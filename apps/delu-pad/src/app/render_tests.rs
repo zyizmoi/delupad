@@ -980,6 +980,7 @@ fn ready_remote_as(
             |p| {
                 p.reader.provider = provider;
                 p.reader.model.clear();
+                p.reader.consent_once = false;
                 p.reader.confirmed.clear();
             },
             cx,

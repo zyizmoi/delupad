@@ -6,13 +6,13 @@ The visual reference is [design/mockup-privacy.html](../../design/mockup-privacy
 
 ## 0. The decision, in one page
 
-**D2 is resolved as: one sheet per remote provider per device, and a hold until it is answered.**
+**D2 is resolved as: one sheet, asked once ever per library, and a hold until it is answered (ux-simplify slice 13).**
 
 - The sheet appears when a remote provider first has a key and is picked (on save or sign-in), or on the first send if the key was already there: a paragraph has settled, Check me is pressed, a relation check is due, or voice routing would ask the model. Saving a key does not send anything; it opens the sheet.
 - Until the sheet is confirmed, **nothing from Delu leaves the device**. The reader shows "Only when I ask"; automatic reads, relation checks and voice AI routing wait. Check me opens the sheet instead of sending.
 - The sheet has four facts (where the text goes, what is sent, where the key lives, when it reads) and two actions of the same size: **Turn on Delu** and **Not now**. The "When it reads" choice is made in the sheet, so confirming is an explicit choice about cadence as well as destination.
 - **Not now** records no consent. Nothing is sent, the hold stays, and the sheet reopens only when the user asks to send again (Check me) or presses **Review**. It never reopens by itself during automatic work.
-- The choice is per provider and per device, stored with the app's local preferences, not in a note and not in `.delu/`. Removing the provider's key forgets the choice, so pasting a key again asks again.
+- The choice is asked once ever per library and stored with the app's local preferences, not in a note and not in `.delu/`. Switching provider, note, or crossing the daily cap never asks again. Removing a key forgets the choice, so pasting a key again asks again.
 - Mock and local models (Ollama, LM Studio, the dev fake server) never show the sheet. Nothing leaves the device, and the sheet is only for text leaving it.
 - The same hold covers the two other automatic AI paths: relation checks and voice filing's "Ask your model which note". Manual AI actions (Check me, Check relations, a voice filing that explicitly asks the model) open the sheet first.
 
@@ -36,9 +36,9 @@ The sheet is not a legal notice and not a settings page. It is four facts and a 
 
 ### 2.1 When it appears
 
-The sheet is per remote provider. "Remote" means `Provider::caps().auth` is `ApiKey` or `SignIn`; mock, local and dev-only providers are excluded. The trigger is the first moment the provider is ready to send, which is usually the key save:
+The sheet is asked once ever, per library. "Remote" means `Provider::caps().auth` is `ApiKey` or `SignIn`; mock, local and dev-only providers are excluded. The trigger is the first moment the provider is ready to send, which is usually the key save:
 
-1. The picked provider has a key (or a ChatGPT sign-in) and no confirmed disclosure for this device.
+1. The picked provider has a key (or a ChatGPT sign-in) and no once-ever consent answer for this library.
 2. One of these happens:
    - the key is saved or the ChatGPT sign-in completes, while that provider is picked;
    - an automatic read becomes due (paragraph settled, five-minute cadence, wake-up);
@@ -48,9 +48,9 @@ The sheet is per remote provider. "Remote" means `Provider::caps().auth` is `Api
 3. The sheet opens instead of the request. When it opens on a key save, there is no request yet; the hold simply stays until the choice. When it opens on a send, nothing is captured, queued or sent.
 4. The request that opened the sheet is remembered for the length of the sheet. **Turn on Delu** runs it once after the choice; **Not now** drops it.
 
-It does not open at launch, while the library is in front, or for a provider with no key. It may open in Settings immediately after a key is saved or a provider with a key is picked. On upgrade, an existing key gets the hold and the banner (§3); the sheet opens when the user next sends or presses Review, not at launch.
+It does not open at launch, while the library is in front, or for a provider with no key. It may open in Settings immediately after a key is saved or a provider with a key is picked. A library that already answered before this upgrade carries that answer over and does not get the hold; one with a key but no answer gets the hold and the banner (§3), and the sheet opens when the user next sends or presses Review, not at launch.
 
-The sheet is never shown twice for the same provider on the same device after **Turn on Delu** is confirmed. It is shown again after the key is removed and a new one is saved, or after **Forget this choice** in Settings › Delu.
+The sheet is never shown again on this library after **Turn on Delu** is confirmed — not for another provider or note, and not when the daily cap is crossed. It is shown again only after a key is removed and a new one is saved, or after **Forget this choice** in Settings › Delu.
 
 ### 2.2 Copy
 
@@ -78,8 +78,7 @@ When it reads  [After each paragraph] [Every 5 minutes] [Only when I ask]
 ──────────────────────────────────────────────────────────────
 [ Turn on Delu ]   [ Not now ]
 
-Nothing is sent until you choose. Delu never writes in your text.
-```
+Nothing is sent until you choose. Delu never writes in your text. Asked once: another provider or note never re-asks.
 
 Exact strings:
 
@@ -109,7 +108,7 @@ Exact strings:
 - **When it reads label:** `When it reads`; the same three segments as Settings (§4.3). Pre-select the saved cadence; on a new install that is `After each paragraph`. On a held device that has never chosen, the sheet still pre-selects `After each paragraph` because the sheet is the choice; the hold applies until the sheet is confirmed.
 - **Primary:** `Turn on Delu`
 - **Secondary:** `Not now`
-- **Footnote:** `Nothing is sent until you choose. Delu never writes in your text.`
+- **Footnote:** `Nothing is sent until you choose. Delu never writes in your text. Asked once: another provider or note never re-asks.`
 - The voice row is not shown when voice routing is off. It is a fifth fact, not a second consent; the same `Turn on Delu` answers for it. If the owner prefers one sheet per path, split it into a voice sheet in Settings › Voice; the hold still applies.
 
 Do not add "We value your privacy", "Your data is safe", a shield illustration, a checkbox ("I agree"), a countdown, or a second consent for marketing. The only character allowed is the small outgoing-arrow glyph in a `--paper-3` tile; Delu's face is not on this sheet (the same rule as the voice consent sheet, `DESIGN.md` §11b).
@@ -263,8 +262,8 @@ The primary is ink, not pear. Pear means "yours, here" and belongs to Check me a
 | `Turn on Delu` with `Only when I ask` | Sheet closes; cadence reads Only when I ask | Confirms; sends the held request once if there was one; no automatic reads |
 | `Not now` | Sheet closes; banner and hold remain; status says "Nothing sent" | No consent; drops the held request; no network |
 | Esc, scrim click, system back | Same as `Not now` | No consent |
-| Provider switched to another unconfirmed remote | Hold returns; the next send opens the sheet with the new provider | Nothing sent until confirmed |
-| Provider key removed | Hold clears; provider reads No key yet | Forgets the provider's disclosure |
+| Provider switched to another remote after consent | No sheet, no hold; the next send goes to the new provider | The once-ever answer covers it |
+| Provider key removed | Hold clears; provider reads No key yet | Forgets the once-ever choice |
 | Key invalid after a live call | Sheet already confirmed; the call fails; provider reads Not accepted | No retry loop; the key is kept; one sentence says what the provider answered |
 | Offline / no network | The sheet still opens; `Turn on Delu` confirms, then the call fails with a normal error | Consent is about destination, not connectivity |
 | Mock or local provider | No sheet; Settings says "Nothing leaves this device" | No network |
@@ -283,7 +282,7 @@ The sheet has no loading state. It never checks the key before opening; a key th
 
 ### 3.1 What "held" means
 
-A remote provider has a key, but no confirmed disclosure for this device. Nothing from Delu is sent: no automatic read, no relation check, no voice routing. The reader is not "off"; it is waiting for a choice.
+A remote provider has a key, but no once-ever consent answer for this library. Nothing from Delu is sent: no automatic read, no relation check, no voice routing. The reader is not "off"; it is waiting for a choice.
 
 The hold covers the three automatic AI paths:
 
@@ -740,7 +739,7 @@ Delu Pad has no account, no telemetry, no crash reporting, no update check and n
 - **Voice** runs on the device where the browser can; cloud speech sends audio to Google (Chrome) or Apple (Safari), and to the browser's own service otherwise, only after a sheet names the maker. Groq is planned, not in this build.
 - **Links and web search** open in your browser and send the address or the selected text to the site you chose.
 
-The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch. Delu never writes your text.
+The guide in the app (`Learn/Network and privacy.md`) and `docs/architecture/network.md` list every host and switch. Delu never writes your text.
 ```
 
 Also change the `?debug` row in the dev table to `?debug (dev builds only)` and add `Release builds ignore it.` to the cell. That is the F14 documentation fix: release builds have no dev options.
@@ -779,7 +778,7 @@ Also add a sentence under the table: `Browser speech is the browser's own networ
 | **F36** no privacy page, `network.md` drift | §8 guide, README, `network.md` rows | The guide exists and is linked from Settings and Welcome; README has the section; `network.md` has the CDN, search and browser-speech rows and Groq is planned |
 | **F35** voice sheet generic; Groq reads live; reserved names | §7.1–§7.5 | Chrome says Google, Safari says Apple, every other browser keeps the generic sentence; the Groq row is gone/planned; `CON`/`NUL` are refused with one sentence |
 | **F24** web storage is not encrypted (guide sentence assigned to B8) | §5 Browser storage row; §8.1 guide "The web build"; §8.2 `Your files.md` | The web build says storage is not encrypted and clearing site data erases it |
-| **D2** disclosure design | §0, §2, §3 | One sheet per remote provider per device; automatic reads, relation checks and voice routing held until confirmed; the sheet includes the cadence choice |
+| **D2** disclosure design | §0, §2, §3 | One sheet asked once ever per library; automatic reads, relation checks and voice routing held until answered; the sheet includes the cadence choice |
 
 ## 11. Files the dev batch changes
 
