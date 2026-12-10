@@ -1611,13 +1611,30 @@ concluded that drawing was a thing you either had or did not have, and went off 
 at something else. Talent is a rumour you heard about yourself at the age of nine, and \
 everybody else in the class concluded that drawing was a thing you either had or did not.";
 
-fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32) {
+type StreamWords = Vec<(
+    std::ops::Range<usize>,
+    gpui::Point<gpui::Pixels>,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+)>;
 type StreamSamples = Vec<(
     u64,
     OriginMap,
     Vec<crate::editor::text::GlyphPaint>,
     StreamWords,
 )>;
+
+/// Open `STREAM_TEXT` at `from_w`, resize to `to_w`, and capture the frozen-clock samples
+/// plus the landed rest map and per-cluster rest advances. Resets the motion clock and
+/// touch mode before returning; the returned data is pure, so callers assert offline.
+fn collect_stream_samples(
+    cx: &mut TestAppContext,
+    from_w: f32,
+    to_w: f32,
+    to_h: f32,
 ) -> (
     StreamSamples,
     OriginMap,
@@ -1723,16 +1740,73 @@ fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32
         spread,
         "{from_w}->{to_w}: no line-changing word's glyphs departed from shaped distance mid-glide: G never painted"
     );
-    motion::freeze(None);
-    if to_w < 600. {
-        cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// L9 (spec §3a, slice 1b): no moving line-changing glyph at `opacity > 0.45` overlaps a
+/// resting glyph's ink box (advance wide, baseline-split 0.45/0.15 row tall, >0.5 px on
+/// both axes). Resting = painted place (`laid + by`, paragraph coordinates) equals the
+/// rest place (`to_at`) within 1 px. Returns the number of faded (≤0.45) crossings seen,
+/// the positive control that the corridor crossings the fade exists for do occur.
+fn assert_no_full_ink_crossing(
+    label: &str,
+    glyphs: &[crate::editor::text::GlyphPaint],
+    lh: f32,
+    advances: &std::collections::HashMap<usize, f32>,
+) -> usize {
+    let placed = |g: &crate::editor::text::GlyphPaint| {
+        (
+            f32::from(g.laid_at.x) + f32::from(g.by.x),
+            f32::from(g.laid_at.y) + f32::from(g.by.y),
+        )
+    };
+    let at_rest = |g: &crate::editor::text::GlyphPaint| {
+        let p = placed(g);
+        (p.0 - f32::from(g.to_at.x)).abs() <= 1. && (p.1 - f32::from(g.to_at.y)).abs() <= 1.
+    };
+    let advance = |g: &crate::editor::text::GlyphPaint| {
         advances
             .get(&g.range.start)
             .copied()
             .filter(|a| *a > 0.5)
             .unwrap_or(8.)
+    };
+    let ink_box = |x: f32, y: f32, adv: f32| (x, x + adv, y - 0.45 * lh, y + 0.15 * lh);
+    let overlaps = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| {
+        a.1.min(b.1) - a.0.max(b.0) > 0.5 && a.3.min(b.3) - a.2.max(b.2) > 0.5
+    };
+    let resting: Vec<(std::ops::Range<usize>, (f32, f32, f32, f32))> = glyphs
+        .iter()
+        .filter(|g| at_rest(g))
+        .map(|g| {
+            (
+                g.range.clone(),
+                ink_box(f32::from(g.to_at.x), f32::from(g.to_at.y), advance(g)),
+            )
+        })
+        .collect();
+    let mut faded_crossings = 0usize;
+    let mut checked = 0usize;
+    for g in glyphs {
         let line_changing = (f32::from(g.to_at.y) - f32::from(g.from_at.y)).abs() >= 0.5;
+        if !line_changing || at_rest(g) {
+            continue;
+        }
+        let p = placed(g);
+        let movers = ink_box(p.0, p.1, advance(g));
+        for (range, rest_box) in &resting {
+            if *range == g.range || !overlaps(movers, *rest_box) {
+                continue;
+            }
+            if g.opacity > 0.45 {
+                panic!(
+                    "{label}: glyph {:?} at opacity {:.2} sits on resting glyph {range:?} \
+                     (painted {:.1},{:.1})",
                     g.range, g.opacity, p.0, p.1
+                );
+            }
+            faded_crossings += 1;
+        }
+        checked += 1;
     }
     assert!(checked > 0, "{label}: L9 checked no moving glyph");
     faded_crossings
