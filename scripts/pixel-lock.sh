@@ -9,6 +9,15 @@
 # and a lock whose pid is dead is stale and stolen (by an atomic rename,
 # so two stealers cannot both win). Holding it is the caller's process
 # lifetime: release on exit (trap) or explicitly.
+# Holders whose pid sits in another pid namespace (Orca worker terminals
+# see pids >= 2^30, invisible to kill -0 from here) cannot be kept alive by
+# the pid alone: pixel_lock_stale then hinges on the lock dir's age, and a
+# contender steals a live holder once the dir is older than the stale
+# window. Such holders must heartbeat instead (touch the dir every 60 s):
+#   pixel_lock_acquire && trap pixel_lock_release EXIT
+#   while true; do pixel_lock_heartbeat; sleep 60; done
+# A dead holder stops touching, its dir ages past the window, and only then
+# is the lock stolen. Never `exec sleep` a namespace pid as the holder.
 #
 #   scripts/pixel-lock.sh path    print the lock directory path
 #   scripts/pixel-lock.sh try     exit 0 if the lock is free, 1 if held
@@ -71,6 +80,41 @@ pixel_lock_release() {
   if [[ "$(pixel_lock_holder)" == "$$" ]]; then
     rm -rf -- "$dir"
   fi
+}
+
+# Refresh the lock dir's mtime so pixel_lock_stale keeps seeing a live holder
+# whose pid kill -0 cannot verify (another pid namespace). No-op unless the
+# pid file names this process. Holders loop this every 60 s (see header).
+pixel_lock_heartbeat() {
+  local dir
+  dir=$(pixel_lock_dir)
+  if [[ "$(pixel_lock_holder)" == "$$" ]]; then
+    touch "$dir"
+  fi
+}
+
+# Send one `adb shell input` command only under our lease and only while
+# <package> is the resumed activity (protocol amendment, 2026-12-11: a lost
+# lease once put taps on the launcher). Ownership: the pid file must name
+# PIXEL_HOLDER_PID (default $$, the acquiring shell); a separate holder
+# process exports its pid there in the driving shell. On any doubt this
+# prints why and returns 1 having sent nothing.
+#   pixel_input "$serial" app.delu.pad tap 540 1200
+pixel_input() {
+  local serial=$1 package=$2 expected holder fg
+  shift 2
+  expected=${PIXEL_HOLDER_PID:-$$}
+  holder=$(pixel_lock_holder)
+  if [[ -z "$holder" || "$holder" != "$expected" ]]; then
+    printf '%s\n' "pixel_input: lease holder is '${holder:-none}', expected $expected; sending nothing" >&2
+    return 1
+  fi
+  fg=$(adb -s "$serial" shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity')
+  if [[ "$fg" != *"$package"* ]]; then
+    printf '%s\n' "pixel_input: foreground is not $package (${fg:-no resumed activity}); sending nothing" >&2
+    return 1
+  fi
+  adb -s "$serial" shell input "$@"
 }
 
 # CLI only when executed, not when sourced (ZSH_EVAL_CONTEXT is "toplevel"
