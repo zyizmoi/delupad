@@ -1,4 +1,4 @@
-#![recursion_limit = "1024"]
+#![recursion_limit = "2048"]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 // std calls that panic in a browser (clippy.toml); natively web_time is std, so only here.
 #![cfg_attr(target_family = "wasm", deny(clippy::disallowed_methods))]
@@ -165,6 +165,7 @@ mod fonts;
 #[cfg(not(target_family = "wasm"))]
 mod gallery;
 mod hot;
+mod joyride;
 mod loading;
 mod local_files;
 mod local_folders;
