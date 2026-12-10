@@ -37,7 +37,8 @@ features=(); # window.__delu (src/delu_reader/debug.rs, feature debug-api) is de
 if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed,debug-api); fi
 # The Perf HUD is a dev overlay: only a quick build that asks for it passes the feature
 # (`PERF_HUD=1`, set by scripts/web-dev.sh). The release build and CI's FAST build ask for nothing.
-if [ -n "$FAST" ] && [ -n "${PERF_HUD:-}" ]; then features+=(--features perf-hud); fi
+# The dock mic (`dock-mic`) rides along: present in dev web builds, hidden in production.
+if [ -n "$FAST" ] && [ -n "${PERF_HUD:-}" ]; then features+=(--features perf-hud,dock-mic); fi
 if [ -n "$FAST" ]; then
   DELU_PROXY_PORT=$proxy_port cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
 else

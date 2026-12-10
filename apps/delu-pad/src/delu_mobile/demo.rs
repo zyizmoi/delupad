@@ -159,12 +159,6 @@ fn bottom_bar_stills() -> AnyElement {
         .gap(px(10.))
         .child(phone_bottom_bar(
             4,
-            &[
-                Kind::Counterpoint,
-                Kind::Assumption,
-                Kind::Fallacy,
-                Kind::Contradiction,
-            ],
             None,
             34.,
             390.,
@@ -175,7 +169,6 @@ fn bottom_bar_stills() -> AnyElement {
         ))
         .child(phone_bottom_bar(
             4,
-            &[Kind::Counterpoint, Kind::Assumption],
             Some(6),
             34.,
             390.,
