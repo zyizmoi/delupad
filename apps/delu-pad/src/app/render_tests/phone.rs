@@ -1311,6 +1311,40 @@ fn the_phone_drawer_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
     assert!(drawn, "the scrolled-to row is drawn");
 }
 
+/// Frames-rootcause: the drawer's first build, measurement and shaping happen once at idle
+/// after the note settles, off-edge, so the first real open is warm. One-shot, and it never
+/// opens the drawer or takes the keyboard.
+#[gpui::test]
+fn the_phone_drawer_prewarms_once_at_idle(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    draw(cx, &ws, (390., 844.));
+    // the opening fade settles (it runs on the real clock: `motion::since`)
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (built, open, hides) = ws.read_with(cx, |w, _| {
+        (
+            w.mobile.drawer_built.get(),
+            w.mobile.drawer,
+            w.mobile.keyboard_hides,
+        )
+    });
+    assert!(
+        built > 0,
+        "the drawer built no rows at idle before any open (built {built})"
+    );
+    assert!(!open, "prewarm opened the drawer");
+    assert_eq!(hides, 0, "prewarm took the keyboard");
+    // one-shot: a settled window does not build it again
+    ws.update(cx, |w, _| w.mobile.drawer_built.set(0));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.mobile.drawer_built.get()),
+        0,
+        "prewarm ran again after settling"
+    );
+}
+
 /// QA 60 F3: a tap lands on the row drawn under it after the phone list scrolls, and after a list
 /// change puts new rows in view. The drawn row is the hit row, and the tap opens that note.
 #[gpui::test]

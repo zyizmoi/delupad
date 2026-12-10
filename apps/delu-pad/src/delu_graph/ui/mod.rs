@@ -72,6 +72,42 @@ pub(crate) enum PanelTab {
     Tensions,
 }
 
+/// One Connections row that can be previewed in place (slice A of the Connections
+/// redesign): ids only, never titles or text, so a snapshot can ride the navigation
+/// history (`Pos::Text.panel`) and be restored on Back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ExpandedRow {
+    /// A graph edge row (confirmed, tension, similar and proposed rows): the edge and
+    /// the other note's library path.
+    Edge {
+        edge: delu_graph::EdgeId,
+        other: String,
+    },
+    /// A Linked here line: the linking entry's id and the block ordinal in that note.
+    Linked { from: String, block: u32 },
+}
+
+/// The row currently previewed in the panel or sheet, and whether its compare card is
+/// open over it (the compare card itself lands with slice B; the flag is part of the
+/// Esc ladder and of the panel snapshot from the start).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PanelPreview {
+    pub(crate) row: ExpandedRow,
+    pub(crate) compare: bool,
+}
+
+/// Where the Connections panel was left, taken with the note's `Pos::Text` when the
+/// note is left and put back on Back: the panel or sheet open, its tab, its scroll
+/// offset and the row previewed in it. Session state only — the web mirror does not
+/// carry it, so a reload restores the note, scroll and caret with `panel: None`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PanelPos {
+    pub(crate) open: bool,
+    pub(crate) expanded: Option<PanelPreview>,
+    pub(crate) tab: PanelTab,
+    pub(crate) scroll_y: f32,
+}
+
 /// One line of a path appears this often, and the whole path takes no longer than the total.
 const REVEAL_STEP: std::time::Duration = std::time::Duration::from_millis(60);
 const REVEAL_TOTAL: std::time::Duration = std::time::Duration::from_millis(600);
@@ -193,6 +229,10 @@ pub(crate) struct GraphUi {
     pub(crate) note_connections: bool,
     /// The panel's List / Graph / Tensions switch.
     pub(crate) panel_tab: PanelTab,
+    /// The Connections row previewed in place, if any (slice A): a tap on a row or a
+    /// mini-graph node expands it here instead of navigating. Session-only; the panel
+    /// snapshot in the navigation history carries it across an Open and back.
+    pub(crate) expanded: Option<PanelPreview>,
     /// Relation chips on (bit per [Filter]).
     pub(crate) mask: u16,
     pub(crate) selected: Option<String>,
@@ -279,6 +319,7 @@ impl Default for GraphUi {
             mode: Mode::Graph,
             note_connections: false,
             panel_tab: PanelTab::List,
+            expanded: None,
             mask: ALL_ON,
             selected: None,
             focus_auto: false,
@@ -348,6 +389,18 @@ impl GraphUi {
                     *p = n;
                 }
             }
+        }
+        // A previewed edge row follows its note's new path. Its edge id is derived from
+        // paths and goes stale on a rename; the preview then resolves its quotes through
+        // the row's other path, which this keeps true (panel.rs `gx_preview_data`).
+        if let Some(preview) = self.expanded.as_mut()
+            && let ExpandedRow::Edge { other, .. } = &mut preview.row
+            && let Some(n) = moved
+                .iter()
+                .find(|(old, _)| old == other)
+                .map(|m| m.1.clone())
+        {
+            *other = n;
         }
         *self.memo.borrow_mut() = Memo::default();
         self.dirty = true;

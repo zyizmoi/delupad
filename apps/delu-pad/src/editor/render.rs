@@ -817,11 +817,13 @@ impl R<'_> {
             },
             landing_glide: self.ed.text_landing_glide(id),
             // W2: the gliding caret (the overlay) is the only one drawn while it travels.
+            // The blink's on/off is the overlay's (the sink), not this element's: recording
+            // here is blink-independent, visibility is decided where the rects paint.
             show_caret: (caret_here || has_extra_carets)
                 && self.focused
-                && self.ed.caret_visible
                 && !self.ed.read_only
                 && !self.ed.fx.hides_caret(),
+            caret_sink: (!self.ghost && preview.is_none()).then(|| self.ed.caret_sink.clone()),
             block_caret: !self.ghost && self.ed.vim_block_caret(),
             line_select: visual && self.ed.vim.is_visual_line(),
             highlight: None,
@@ -3498,6 +3500,9 @@ fn code_rows(cache: &HashMap<BlockId, super::text::TextLayout>) -> HashMap<Block
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t0 = web_time::Instant::now();
+        // This render's blocks refill the blink sink as they paint; a cached
+        // replay (a blink frame) keeps last frame's rects, which still stand.
+        self.caret_sink.borrow_mut().rects.clear();
         // Which caption (if any) is being typed in this frame. Captions that
         // are not focused render their inline formulas instead of the source.
         let editing = self
