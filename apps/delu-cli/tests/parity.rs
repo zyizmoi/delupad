@@ -390,8 +390,6 @@ fn info_props_and_convert() {
             "wide",
             "--reading",
             "on",
-            "--refs",
-            "off",
         ],
     );
     let p = json(&lib, &["props", "Plan"]);
@@ -399,10 +397,9 @@ fn info_props_and_convert() {
         (
             p["icon"].as_str(),
             p["width"].as_str(),
-            p["reading"].as_bool(),
-            p["refs"].as_bool()
+            p["reading"].as_bool()
         ),
-        (Some("📝"), Some("wide"), Some(true), Some(false)),
+        (Some("📝"), Some("wide"), Some(true)),
         "{p}"
     );
     let xml = std::fs::read_to_string(lib.join("Plan.xml")).unwrap();

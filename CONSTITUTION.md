@@ -48,6 +48,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Compressed web download | 9 to 16 MB | stated | BRIEF §3.3. Measured 9.3 MB brotli for the folder. Same gate checks the 16 MB ceiling |
 | Desktop installer (.dmg) | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB. Not measured on this tree yet (needs the dist build). Gate: `size-gate-macos` in `cicd/release-native.yaml` (`scripts/size-gate.py macos`), on the .dmg |
 | macOS .app folder | no number yet | proposed | The same gate prints it. Set a budget in `cicd/budgets.json` (`macos.app`) from the first measurement; it holds the `delu` command line tool too |
+| Release binary (plain executable) | <= 75 MB (guardrail; 65.8 MB measured) | measured | 65,806,832 bytes, 10 Dec 2026 (`cargo build --release -p delu-pad --bin delu-pad`). Gate: `perf-sizes` in `cicd/ci.yaml` (`scripts/size-gate.py binary`, budget `macos.binary`) |
 | Android APK | < 60 MB | measured | 4 Dec 2026, arm64-v8a: debug variant 74.9 MB (`libdelu_pad.so` 71.2 MB stored); release variant 23.5 MB (`VARIANT=release scripts/android-build.sh`: opt-level s, fat LTO, symbols stripped, library deflated; the .so is 45.7 MB, so about 52 MB if stored, still under). The 110 MB in older notes predates this tree. Gate: `size-gate-apk` in `cicd/release-native.yaml` |
 | Idle memory on Android, one note open | < 200 MB | proposed | Not measured yet |
 | Memory growth, open and close a note with images, three cycles | within +10 % of the first cycle | proposed | The `docs/architecture/MEMORY.md` experiments took Home from 1,160 MB to 207 MB; keep it there. Manual: `tools/perf/mem_probe.py`; not in the perf DAG |
@@ -56,8 +57,8 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 **How to measure.**
 
-- Desktop idle footprint: `cicd/perf.yaml` (`idle` step: `tools/perf/idle_probe.py` on scratch libraries of 2,000 and 15,000 notes, macOS physical footprint) judged against `cicd/budgets.json`. Run on demand and nightly by Dagu's schedule; not in the default CI. Growth over cycles: `tools/perf/mem_probe.py`, manual.
-- Sizes: `scripts/size-gate.py` fails the build over a size budget. Web: `size-gate-web` in `cicd/nightly.yaml` (on the nightly release web build) and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
+- Desktop idle footprint: `cicd/ci.yaml` (`perf-idle`/`perf-report` steps, every run: `tools/perf/idle_probe.py` on scratch libraries of 2,000 and 15,000 notes, macOS physical footprint) and `cicd/perf.yaml`, which adds the bench scenes and a diff against the previous run. Run the latter on an idle Mac.
+- Sizes: `scripts/size-gate.py` fails the build over a size budget. Main CI: the release binary and the FAST (no wasm-opt) wasm (`perf-sizes`). Web release: `size-gate-web` in `cicd/nightly.yaml` (on the nightly release web build) and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
 - Binary and RSS cost of a dependency: build it in a probe and compare, as the harness spike (`docs/research/research-harness-spike.md`) and the graph spike (`docs/research/research-graph-engine-spike.md`) did. Manual.
 - Graph memory: `cargo bench -p delu-graph` (benches `budgets` and `incremental`); the perf DAG runs it and records the result.
 
@@ -84,9 +85,9 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 | Metric | Budget | Status | Source or baseline |
 |---|---|---|---|
-| Idle CPU after 30 s, note open | 0 % (no redraw loop); the gate allows 0.3 % at 2,000 notes | stated, measured | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`fork-history.md`): close, not zero. Gate: `idle` and `report` steps of `cicd/perf.yaml` (`idle.cpu_pct.2k`) |
-| Idle CPU, 15k-note library, one window | < 0.5 % over 60 s | proposed | Fork measured elevated multi-window CPU (up to 20 % in some runs, unexplained): investigate before shipping. Gate: `cicd/perf.yaml` (`idle.cpu_pct.15k`) |
-| Idle CPU, window hidden or minimised | < 0.1 % | proposed | Fork measured 0.1 to 0.2 % (0.20 % on 2,001 notes hidden, so this is over today). Gate: `cicd/perf.yaml` (`idle.cpu_pct.hidden`) |
+| Idle CPU after 30 s, note open | 0 % (no redraw loop); the gate allows 0.3 % at 2,000 notes | stated, measured | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`fork-history.md`): close, not zero. Gate: `perf-idle`/`perf-report` in `cicd/ci.yaml` and `idle`/`report` in `cicd/perf.yaml` (`idle.cpu_pct.2k`) |
+| Idle CPU, 15k-note library, one window | < 0.5 % over 60 s | proposed | Fork measured elevated multi-window CPU (up to 20 % in some runs, unexplained): investigate before shipping. Gate: `cicd/ci.yaml` and `cicd/perf.yaml` (`idle.cpu_pct.15k`) |
+| Idle CPU, window hidden or minimised | < 0.1 % | proposed | Fork measured 0.1 to 0.2 % (0.20 % on 2,001 notes hidden, so this was over at measurement; 0.036 % measured 10 Dec 2026). Gate: `cicd/ci.yaml` and `cicd/perf.yaml` (`idle.cpu_pct.hidden`) |
 | Timers and wake-ups while idle | 0 recurring | proposed | The reader schedules one wake-up at `ReaderSession::next_wake` (`delu_reader/glue.rs`). The library, `folders.json` and the theme files are OS file events (`delu_native::PathWatcher`, `notify`, debounced; one watcher per window, `apps/delu-pad/src/fs_watch.rs`), one wake per batch; the picture sweep sleeps while no decoded picture is in memory; the reminder panel's 30 s tick runs only while the panel is open. Still recurring from the code: the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, while the editor is focused (ten blinks after a key, then it settles). On macOS one `notify` watcher costs about 2 wake-ups a second while calm (`RUNLOOP_STOP_RECHECK_SECONDS` = 0.5 s in notify's FSEvents backend); inotify and the Windows backends block. Measured 6 Dec 2026: Android 0.1 wake-ups/s and 0.0 % CPU at idle (from 15.7/s and 0.33 %), macOS 2.3/s and 0.033 % (from 7.3/s and 0.133 %). Method: `docs/architecture/PERFORMANCE.md` |
 | Battery drain, 30 min idle with a note open | recorded, then proposed: no worse than a minimised GPUI window plus 1 % | stated / proposed | BRIEF §3.1 marks it "Recorded". No number exists |
 | AI calls while idle | 0 | stated | BRIEF §7 |
@@ -97,8 +98,8 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 
 **How to measure.**
 
-- Idle CPU and hidden-window CPU: `cicd/perf.yaml`, which runs `tools/perf/idle_probe.py` (macOS only) and writes `perf-results/<run>/report.json` plus a diff against the last run. There is no hosted Mac runner; the gate is the local DAG.
-- Wake-ups: macOS `sample` or Instruments (Energy Log, Timer Profiler) for 60 s at idle. Manual. Proposed: a scripted check that counts wake-ups per second.
+- Idle CPU and hidden-window CPU: `tools/perf/idle_probe.py` (macOS only), run by `cicd/ci.yaml` (`perf-idle`/`perf-report`, every run) and `cicd/perf.yaml` (nightly/on demand, which also writes `perf-results/<run>/report.json` plus a diff against the last run). There is no hosted Mac runner; the gate is the local DAG.
+- Wake-ups: scripted in the idle probe (rusage package-idle + interrupt wake-ups over the same samples; budget `idle.wakeups_per_s` in `cicd/budgets.json`, 5/s guardrail over a 2.42/s measurement on 10 Dec 2026). `sample` or Instruments (Energy Log, Timer Profiler) remain the manual deep dive.
 - Polling cost: the `add_folder_bench` example, as in `fork-history.md`. Manual.
 - Battery drain: 30 min idle with a note open, reading the system's battery or `pmset` data. Not yet recorded. Web and Android: not yet measured.
 - Reader gates: unit tests in `crates/delu-reader` and `delu-ai` cover focus, power, the 90 s gap, and the hourly and daily caps. They run in CI.

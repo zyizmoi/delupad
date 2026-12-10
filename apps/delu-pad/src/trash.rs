@@ -4,7 +4,7 @@
 //! deleted page together with the child pages that went with it.
 
 use crate::app::{Confirm, ConfirmCancel, ConfirmOk, Workspace};
-use crate::design::{Button, ButtonSize, Checkbox, Dialog};
+use crate::design::{Button, ButtonSize, Dialog};
 use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover};
 use crate::search::doc_icon_named;
 use crate::settings::display_title;
@@ -987,14 +987,6 @@ impl Workspace {
             Confirm::Purge(id) => self.purge_doc(&id, cx),
             Confirm::EmptyTrash => self.empty_trash(cx),
             Confirm::RemoveUnused(files) => self.remove_unused_assets(files, window, cx),
-            Confirm::Refs { show, no_ask } => {
-                if no_ask {
-                    let mut s = self.store.settings();
-                    s.refs_hide_no_ask = true;
-                    let _ = self.store.save_settings(&s);
-                }
-                self.set_refs_hidden(!show, cx);
-            }
             Confirm::SaveFailed => self.resolve_save_failed(true, window, cx),
             Confirm::Migrate(_) => self.migrate_library(window, cx),
             Confirm::RemoveFolder(key, _) => self.remove_folder(&key, window, cx),
@@ -1091,13 +1083,6 @@ impl Workspace {
                 crate::settings::text("移出"),
                 true,
             ),
-            Confirm::Refs { show: false, .. } => (
-                crate::settings::text("是否隐藏引用列表？").to_string(),
-                crate::settings::text("选择隐藏后，协作者将无法查看本文的引用列表。如需重新显示，可点击文档右上角的更多按钮“...”，打开“显示引用列表”开关。").to_string(),
-                crate::settings::text("隐藏"),
-                false,
-            ),
-            Confirm::Refs { show: true, .. } => (crate::settings::text("是否显示引用列表？").to_string(), crate::settings::text("选择显示后，协作者可再次查看本文的引用列表。").to_string(), crate::settings::text("显示"), false),
             Confirm::Migrate(reason) => {
                 use crate::store::{ConsentReason, DeviceHint, SyncService};
                 let why = match reason {
@@ -1156,13 +1141,6 @@ impl Workspace {
                 false,
             ),
         };
-        let no_ask = match c {
-            Confirm::Refs {
-                show: false,
-                no_ask,
-            } => Some(*no_ask),
-            _ => None,
-        };
         // The focus goes to the button ↩ answers (`autofocus`): 取消 on one that deletes or empties (Radix's
         // AlertDialog focuses Cancel), so a stray ↩ never throws anything away; the action on the others.
         let ok = if danger {
@@ -1204,25 +1182,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_1().children(no_ask.map(|on| {
-                        crate::design::focus::focusable(
-                            div()
-                                .id("confirm-no-ask")
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .cursor_default()
-                                .on_click(cx.listener(|w, _, _, cx| {
-                                    if let Some(Confirm::Refs { no_ask, .. }) = &mut w.confirm {
-                                        *no_ask = !*no_ask;
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(Checkbox::new(on))
-                                .child(ui_text(crate::settings::text("不再提示"))),
-                            6.,
-                        )
-                    })))
+                    .child(div().flex_1())
                     .child(
                         Button::outline("confirm-cancel")
                             .label(if matches!(c, Confirm::Migrate(_)) {
