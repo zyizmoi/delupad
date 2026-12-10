@@ -114,6 +114,8 @@ struct Key {
     settle: u32,
     /// The depth planes (G5): a frame while a camera moves is a different picture.
     planes: Depth,
+    /// The first-open card stands over the canvas: labels declutter around it (F03).
+    card: bool,
 }
 
 impl Key {
@@ -620,6 +622,7 @@ impl GraphCanvas {
             hover: (hover_node, level.to_bits()),
             settle: scene.settle_bits(),
             planes,
+            card: inp.onboarding,
         };
         let frame = match &self.last {
             Some((k, f)) if *k == key => f.clone(),
@@ -660,6 +663,8 @@ impl GraphCanvas {
                     hover: near.as_deref().map(|s| (s, level)),
                     draw: inp.draw.as_ref().map(|(id, t)| (id, *t)),
                     depth: planes,
+                    // the card: left 20 + 320 wide, top 16 (52 under the notice), ~170 tall
+                    card: inp.onboarding.then_some([0., 0., 352., 232.]),
                 };
                 let f = Rc::new(scene.frame(&p));
                 self.last = Some((key.clone(), f.clone()));

@@ -559,7 +559,12 @@ pub(crate) fn paint_frame_cached(
         );
         stats.quads += 1;
     }
-    // glyph tiles and count pills
+    // glyph tiles and count pills — decluttered in edge order (F03 at 800: midpoints of a
+    // dense cluster converge on the hub, and every tile drew over its neighbours)
+    let mut placed: Vec<[f32; 4]> = Vec::new();
+    let clash = |placed: &Vec<[f32; 4]>, r: [f32; 4]| {
+        placed.iter().any(|k| super::scene::rects_meet(r, *k, 2.))
+    };
     for e in f.edges.iter().filter(|e| e.vis && !detail.moving()) {
         stats.tiles += 1;
         let m = [(e.a[0] + e.b[0]) / 2., (e.a[1] + e.b[1]) / 2.];
@@ -572,6 +577,11 @@ pub(crate) fn paint_frame_cached(
                 Tile::Plus => (16., "+", tok(Token::Ink3)),
             };
             let b = Bounds::new(pt([m[0] - s / 2., m[1] - s / 2.], o), size(px(s), px(s)));
+            let tile_r = [m[0] - s / 2., m[1] - s / 2., m[0] + s / 2., m[1] + s / 2.];
+            if clash(&placed, tile_r) {
+                continue;
+            }
+            placed.push(tile_r);
             let q = match t {
                 Tile::NotEqual => fill(b, plum().tint).corner_radii(px(5.)),
                 Tile::Plus => quad(
@@ -627,6 +637,11 @@ pub(crate) fn paint_frame_cached(
                 e.a[1] + (e.b[1] - e.a[1]) * 0.3,
             ];
             let b = Bounds::new(pt([at[0] - 9., at[1] - 7.], o), size(px(18.), px(14.)));
+            let pill_r = [at[0] - 9., at[1] - 7., at[0] + 9., at[1] + 7.];
+            if clash(&placed, pill_r) {
+                continue;
+            }
+            placed.push(pill_r);
             window.paint_quad(fill(b, tok(Token::Paper3)).corner_radii(px(7.)));
             text(
                 window,
