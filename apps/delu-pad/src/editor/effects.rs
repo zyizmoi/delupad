@@ -247,7 +247,7 @@ impl Editor {
                         start: motion::now(),
                         line_height: lh,
                     });
-                    self.caret_visible = true;
+                    self.caret_sink.borrow_mut().visible = true;
                 }
             }
         }

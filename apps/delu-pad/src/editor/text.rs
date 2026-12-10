@@ -842,6 +842,27 @@ pub struct ReflowPaint {
     pub units: Rc<RefCell<Vec<UnitShift>>>,
 }
 
+/// One caret quad a block's paint measured, in window coordinates: the blink
+/// overlay paints these instead of the block painting its own caret, so a
+/// blink toggles only the overlay (frames-rootcause). `block` is Vim's
+/// covering caret (translucent, character-wide); the rest are 2 pt bars.
+#[derive(Clone, Copy, Debug)]
+pub struct CaretRect {
+    pub bounds: Bounds<Pixels>,
+    pub block: bool,
+}
+
+/// Where a note's carets were last measured, and whether the blink shows
+/// them. The editor clears `rects` when it renders and its blocks refill it
+/// as they paint; between editor renders the rects stand, which is exactly
+/// what a blink frame replays. Bounded by the carets on screen (one primary,
+/// plus any extra selections in view).
+#[derive(Debug, Default)]
+pub struct CaretSink {
+    pub visible: bool,
+    pub rects: Vec<CaretRect>,
+}
+
 pub struct RichTextElement {
     pub id: BlockId,
     pub text: RichText,
@@ -863,6 +884,11 @@ pub struct RichTextElement {
     pub marked: Option<Range<usize>>,
     pub cache: SharedLayoutCache,
     pub show_caret: bool,
+    /// Record caret rects here instead of painting them (the note's primary
+    /// elements only): the [`super::view::CaretBlink`] overlay paints them,
+    /// so a blink never re-renders the editor. `None` paints as before
+    /// (fields, captions, previews).
+    pub caret_sink: Option<Rc<RefCell<CaretSink>>>,
     /// A text drag is moving this block's words: paint each glyph at its
     /// interpolated offset and hide the lifted run.
     pub reflow: Option<Rc<ReflowPaint>>,
@@ -3159,14 +3185,10 @@ impl Element for RichTextElement {
                 .filter(|w| *w > px(0.))
                 .unwrap_or(px(self.spec.size * 0.55));
             let font_h = px(self.spec.size * 1.18);
-            let mut color = Theme::caret();
-            color.a = 0.35;
-            window.paint_quad(
-                fill(
-                    Bounds::new(point(p.x, p.y + (lh - font_h) / 2.), size(w, font_h)),
-                    color,
-                )
-                .corner_radii(px(1.)),
+            self.caret_quad(
+                Bounds::new(point(p.x, p.y + (lh - font_h) / 2.), size(w, font_h)),
+                true,
+                window,
             );
         }
         for eq in prepaint.placed.iter().filter(|e| e.geom.ext.is_none()) {
@@ -3434,12 +3456,10 @@ impl Element for RichTextElement {
             // The caret: the accent, 2pt wide, the font's ascent + descent tall.
             let font_h = px(self.spec.size * 1.18);
             let top = p.y + (lh - font_h) / 2.;
-            window.paint_quad(
-                fill(
-                    Bounds::new(point(p.x, top), size(px(2.), font_h)),
-                    Theme::caret(),
-                )
-                .corner_radii(px(1.)),
+            self.caret_quad(
+                Bounds::new(point(p.x, top), size(px(2.), font_h)),
+                false,
+                window,
             );
         }
         if self.show_caret && !self.block_caret {
@@ -3451,12 +3471,10 @@ impl Element for RichTextElement {
                     layout.position_for(c)
                 };
                 let top = p.y + (lh - font_h) / 2.;
-                window.paint_quad(
-                    fill(
-                        Bounds::new(point(p.x, top), size(px(2.), font_h)),
-                        Theme::caret(),
-                    )
-                    .corner_radii(px(1.)),
+                self.caret_quad(
+                    Bounds::new(point(p.x, top), size(px(2.), font_h)),
+                    false,
+                    window,
                 );
             }
         }
@@ -3465,6 +3483,21 @@ impl Element for RichTextElement {
     }
 }
 
+impl RichTextElement {
+    /// One caret quad: recorded for the blink overlay when this element
+    /// feeds it (the note's primary elements), painted here otherwise.
+    fn caret_quad(&self, bounds: Bounds<Pixels>, block: bool, window: &mut Window) {
+        if let Some(sink) = &self.caret_sink {
+            sink.borrow_mut().rects.push(CaretRect { bounds, block });
+            return;
+        }
+        let mut color = Theme::caret();
+        if block {
+            color.a = 0.35;
+        }
+        window.paint_quad(fill(bounds, color).corner_radii(px(1.)));
+    }
+}
 impl RichTextElement {
     fn paint_button(&self, eq: &PlacedEq, window: &mut Window, cx: &mut App) {
         let EqBody::Button {
