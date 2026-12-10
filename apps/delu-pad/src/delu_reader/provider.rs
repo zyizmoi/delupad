@@ -122,12 +122,12 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
         },
         (delu_ai::AuthMethod::ApiKey, None) => {
             return Err(format!(
-                "Add your {} key in Settings, or pick Mock",
+                "Add your {} key in Settings, or pick Sample notes",
                 c.provider.name()
             ));
         }
         (delu_ai::AuthMethod::ChatGptOAuth, _) if !c.chatgpt => {
-            return Err("Sign in with ChatGPT in Settings, or pick Mock".to_owned());
+            return Err("Sign in with ChatGPT in Settings, or pick Sample notes".to_owned());
         }
         // The token itself is asked for on every call (`chatgpt::Bearer`).
         (delu_ai::AuthMethod::ChatGptOAuth, _) => ProviderAuth::default(),
