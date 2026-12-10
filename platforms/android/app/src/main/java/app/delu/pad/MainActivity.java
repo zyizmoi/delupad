@@ -165,7 +165,7 @@ public class MainActivity extends GameActivity {
             Saf.persist(this, data.getData());
         }
         super.onActivityResult(requestCode, resultCode, data);
-        // Codes gpui_android did not issue are dropped on the native side with a log line.
+        // Codes gpui_platform_android did not issue are dropped on the native side with a log line.
         NativeBridge.onActivityResult(requestCode, resultCode, data);
     }
 }

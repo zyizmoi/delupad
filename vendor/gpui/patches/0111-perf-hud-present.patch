@@ -1,0 +1,73 @@
+The Perf HUD times the platform draw, and the frame ring carries it
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/render_counts.rs b/crates/gpui/src/render_counts.rs
+index 80073facc3ac88654ccc64412dc9b5c9054f8530..7b7152da7441d93fcf4916ebee15952630681994 100644
+--- a/crates/gpui/src/render_counts.rs
++++ b/crates/gpui/src/render_counts.rs
+@@ -108,6 +108,9 @@ pub struct FrameSample {
+     pub prepaint_ns: u32,
+     /// Painting into the scene.
+     pub paint_ns: u32,
++    /// `PlatformWindow::draw`: walking the scene through the GPU, submitting it and presenting
++    /// it. Outside `draw_ns`, and on Android the part a frame spends in the driver.
++    pub present_ns: u32,
+     /// Input-to-paint latency when this frame answered an input event; 0 otherwise.
+     pub input_to_paint_ns: u32,
+     /// Time since the previous presented frame; 0 for the first frame or after a pause.
+@@ -207,6 +210,7 @@ pub(crate) fn frame_painted(
+             request_layout_ns: nanos(request_layout),
+             prepaint_ns: nanos(prepaint),
+             paint_ns: nanos(paint),
++            present_ns: 0,
+             input_to_paint_ns: input.map_or(0, |at| nanos(now.saturating_duration_since(at))),
+             present_interval_ns: 0,
+         };
+@@ -217,8 +221,11 @@ pub(crate) fn frame_painted(
+     });
+ }
+ 
+-/// Records a present: the interval since the previous one goes on the frame just drawn.
+-pub(crate) fn frame_presented() {
++/// Records a present: the interval since the previous one and the time `present` took go on the
++/// frame just drawn. `present` is the platform's draw, from the scene walk through the GPU to the
++/// compositor hand-off: the frame's cost outside `draw_ns`, which is where a phone spends its
++/// Vulkan time.
++pub(crate) fn frame_presented(present: Duration) {
+     if !recording() {
+         return;
+     }
+@@ -235,6 +242,7 @@ pub(crate) fn frame_presented() {
+         f.awaiting_present = false;
+         let newest = (f.next + FRAME_SAMPLES - 1) % FRAME_SAMPLES;
+         f.frames[newest].present_interval_ns = interval.map_or(0, nanos);
++        f.frames[newest].present_ns = nanos(present);
+     });
+ }
+ 
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 615818c0ca4f3b483bec94dd5f315256638c6be9..dc6938ea83af02e2c36389a790125c8688ec3bc6 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -4398,15 +4398,19 @@ impl Window {
+     fn present(&mut self) {
+         #[cfg(feature = "profiler")]
+         let _foreground_turn = profiler::journal::foreground_turn();
++        // delu: the Perf HUD times this draw (scene walk, GPU submission, compositor hand-off);
++        // the profiler's clock also covers the bookkeeping after it.
++        #[cfg(feature = "render-counts")]
++        let draw_started = Instant::now();
+         #[cfg(feature = "profiler")]
+         let present_start = Instant::now();
+-        #[cfg(feature = "render-counts")]
+-        crate::render_counts::frame_presented(); // delu: Perf HUD frame interval
+         if self.present_in_transaction.take() {
+             self.platform_window.draw_in_transaction(&self.rendered_frame.scene);
+         } else {
+             self.platform_window.draw(&self.rendered_frame.scene);
+         }
++        #[cfg(feature = "render-counts")]
++        crate::render_counts::frame_presented(draw_started.elapsed());
+         #[cfg(feature = "profiler")]
+         self.window_profiler.record_present(
+             present_start,

@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn every_bundled_weight_is_a_face_of_its_family() {
         use gpui::{FontWeight, PlatformTextSystem as _};
-        let ts = gpui_wgpu::CosmicTextSystem::new_without_system_fonts("sans-serif");
+        let ts = gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("sans-serif");
         ts.add_fonts(embedded().map(Cow::Borrowed).collect())
             .unwrap();
         let id = |family: &str, weight: f32| {

@@ -1,0 +1,78 @@
+Seed the window's system insets when it opens and re-read them on resume, so a cold start's early InsetsChanged is not lost; log each change.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index c36aa9295c6c34dcbce60492a927d90bd3762f58..1476f2d6123536113d419ce75bfc0f4657a09e0b 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -133,22 +133,25 @@ impl AndroidPlatform {
+     /// Reads the native window's size and the density, updates the display and
+     /// (re)attaches or resizes the window's surface.
+     fn sync_surface(&self, app: &AndroidApp, attach: bool) {
++        let scale_factor = scale_factor_from_app(app);
++        // Query the insets before the native window and GPUI window checks: a cold start's
++        // first InsetsChanged can arrive before either exists, and no later event repeats it.
++        let insets = super::insets::window_insets(app, scale_factor);
+         let Some(native_window) = app.native_window() else { return };
+         let physical_size = Size {
+             width: DevicePixels(native_window.width()),
+             height: DevicePixels(native_window.height()),
+         };
+-        let scale_factor = scale_factor_from_app(app);
+         self.active_display.set_bounds(logical_bounds(physical_size, scale_factor));
+-        let window = self.window.borrow().clone();
+-        let Some(window) = window else { return };
+-        if attach {
+-            if let Err(error) = window.attach_surface(native_window, physical_size) {
+-                log::error!("Failed to attach Android surface: {error:#}");
++        if let Some(window) = self.window.borrow().clone() {
++            if attach {
++                if let Err(error) = window.attach_surface(native_window, physical_size) {
++                    log::error!("Failed to attach Android surface: {error:#}");
++                }
+             }
++            window.update_size(physical_size, scale_factor);
++            window.update_insets(insets);
+         }
+-        window.update_size(physical_size, scale_factor);
+-        window.update_insets(super::insets::window_insets(app, scale_factor));
+     }
+ 
+     fn lifecycle(&self, phase: AppLifecyclePhase) {
+@@ -172,6 +175,10 @@ impl AndroidPlatform {
+                 if let Some(window) = self.window.borrow().as_ref() {
+                     window.dispatch_active_status(true);
+                 }
++                // A resume after a system-bar change may produce no inset event of its own.
++                if matches!(event, MainEvent::Resume { .. }) {
++                    self.sync_surface(app, false);
++                }
+                 self.lifecycle(if matches!(event, MainEvent::Resume { .. }) {
+                     AppLifecyclePhase::Foreground
+                 } else {
+@@ -560,6 +567,9 @@ impl Platform for AndroidPlatform {
+ 
+         *self.window.borrow_mut() = Some(window.clone());
+         *self.active_window.borrow_mut() = Some(handle);
++        // A cold start's first inset event can precede this window. Seed it from the activity
++        // now, so the first frame pads the header below the status bar. One query per window.
++        window.update_insets(super::insets::window_insets(&app, scale_factor));
+         Ok(Box::new(AndroidWindowHandle(window)))
+     }
+ 
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index aad8403d194323b126cc314e5a3c4292422258ed..af74d3d194c4edba2abd4e777635459142cfa7b5 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -503,6 +503,11 @@ impl AndroidWindow {
+                 return;
+             }
+             state.insets = insets.clone();
++        log::info!(
++            "window insets: safe={:?} ime={:?}",
++            insets.safe_area,
++            insets.ime
++        );
+         }
+         invoke_callback(self, |callbacks| {
+             if let Some(changed) = callbacks.insets_changed.as_mut() {

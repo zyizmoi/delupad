@@ -68,7 +68,7 @@ fn note_page_offscreen() {
     delu_doc::store::Store::set_active_dir(&root);
     crate::settings::load();
 
-    let text = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+    let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
     let mut cx = HeadlessAppContext::with_platform(text, std::sync::Arc::new(()), || {
         gpui_platform::current_headless_renderer()
     });

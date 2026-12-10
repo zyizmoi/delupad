@@ -1,0 +1,148 @@
+The wgpu renderer keeps its per-batch instance bind groups instead of rebuilding them every frame
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index b73fa89dfaff2fb4ac4b8ceabf6f42cc79664d2e..e3a34818a77dcc47057fd22651e2f05c83beddd0 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -136,6 +136,13 @@ struct WgpuPipelines {
+     premultiplied_alpha: bool,
+ }
+ 
++/// A bind group from an earlier frame and the offset it was built for. The binding runs to the
++/// end of the instance buffer, so the batch's length is not part of its identity.
++struct CachedInstanceBindGroup {
++    offset: u64,
++    bind_group: wgpu::BindGroup,
++}
++
+ /// One frame allocation of instance data, ready to bind.
+ struct InstanceBinding {
+     bind_group: wgpu::BindGroup,
+@@ -223,6 +230,12 @@ struct WgpuRendererCore {
+     is_bgr: bool,
+     dual_source_blending: bool,
+     transient_attachments: bool,
++    /// Instance bind groups, one per batch label, with the allocation they bind. A frame writes
++    /// each batch's instances at the same offset while the scene keeps its shape, so the group
++    /// (and the descriptor set behind it) is reused instead of being created every frame —
++    /// seven `create_bind_group` calls a frame on a text-heavy scene, each a descriptor-set
++    /// allocation in the driver. Cleared whenever the instance buffer or texture is replaced.
++    instance_bind_groups: FxHashMap<&'static str, CachedInstanceBindGroup>,
+     adapter_info: wgpu::AdapterInfo,
+     depth_texture: Option<DepthTexture>,
+     /// Read by the headless renderer to create its render target.
+@@ -398,6 +411,14 @@ impl WgpuRenderer {
+         wgpu::CompositeAlphaMode,
+     )> {
+         let surface_caps = surface.get_capabilities(adapter);
++        // delu: the present modes the driver offers decide whether a present blocks (Fifo) or
++        // replaces a pending image (Mailbox); worth a line when a device paces badly.
++        log::debug!(
++            "surface {:?}: present modes {:?}, alpha modes {:?}",
++            surface_caps.formats.first(),
++            surface_caps.present_modes,
++            surface_caps.alpha_modes,
++        );
+         let preferred_formats = [
+             wgpu::TextureFormat::Bgra8Unorm,
+             wgpu::TextureFormat::Rgba8Unorm,
+@@ -1293,6 +1314,7 @@ impl WgpuRendererCore {
+             max_instance_data_size,
+             instance_data_alignment,
+             uses_texture_instance_data,
++            instance_bind_groups: FxHashMap::default(),
+             rendering_params,
+             is_bgr: false,
+             dual_source_blending,
+@@ -1808,6 +1830,16 @@ impl WgpuRendererCore {
+         instances: &[T],
+     ) -> Result<InstanceAllocation> {
+         let data = unsafe { Self::instance_bytes(instances) };
++        if data.is_empty() {
++            // An empty batch is never drawn, so it can share the first allocation's offset: that
++            // keeps its bind group cacheable instead of moving it every time an earlier batch
++            // changes length.
++            return Ok(InstanceAllocation {
++                offset: 0,
++                size: 16,
++                first_instance: 0,
++            });
++        }
+         let stride = (std::mem::size_of::<T>() as u64).max(1);
+         let (alignment, allocation_size) =
+             self.instance_allocation_layout(stride, data.len() as u64);
+@@ -1848,7 +1880,11 @@ impl WgpuRendererCore {
+             InstanceData::Storage(buffer) => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                 buffer,
+                 offset: allocation.offset,
+-                size: NonZeroU64::new(allocation.size),
++                // The shader indexes the array from the offset, so the exact length must not be
++                // bound: a batch whose length changes every frame (a screen of glyphs while
++                // scrolling) would otherwise need a new bind group, and a new descriptor set,
++                // every frame. Binding the rest of the buffer keeps the group stable.
++                size: None,
+             }),
+             InstanceData::Texture { view, .. } => wgpu::BindingResource::TextureView(view),
+         }
+@@ -1856,22 +1892,40 @@ impl WgpuRendererCore {
+ 
+     fn write_instance_binding<T>(
+         &mut self,
+-        label: &str,
++        label: &'static str,
+         instance_offset: &mut u64,
+         instances: &[T],
+     ) -> Result<InstanceBinding> {
+         let allocation = self.write_instance_data(instance_offset, instances)?;
+-        let resources = self.resources();
+-        let bind_group = resources
+-            .device
+-            .create_bind_group(&wgpu::BindGroupDescriptor {
+-                label: Some(label),
+-                layout: &resources.bind_group_layouts.instances,
+-                entries: &[wgpu::BindGroupEntry {
+-                    binding: 0,
+-                    resource: self.instance_binding_resource(&allocation),
+-                }],
+-            });
++        let cached = self
++            .instance_bind_groups
++            .get(label)
++            .filter(|cached| cached.offset == allocation.offset)
++            .map(|cached| cached.bind_group.clone());
++        let bind_group = match cached {
++            Some(bind_group) => bind_group,
++            None => {
++                let bind_group =
++                    self.resources()
++                        .device
++                        .create_bind_group(&wgpu::BindGroupDescriptor {
++                            label: Some(label),
++                            layout: &self.resources().bind_group_layouts.instances,
++                            entries: &[wgpu::BindGroupEntry {
++                                binding: 0,
++                                resource: self.instance_binding_resource(&allocation),
++                            }],
++                        });
++                self.instance_bind_groups.insert(
++                    label,
++                    CachedInstanceBindGroup {
++                        offset: allocation.offset,
++                        bind_group: bind_group.clone(),
++                    },
++                );
++                bind_group
++            }
++        };
+         Ok(InstanceBinding {
+             bind_group,
+             first_instance: allocation.first_instance,
+@@ -2044,6 +2098,7 @@ impl WgpuRendererCore {
+             "frame instance data exceeds the {}-byte maximum",
+             self.max_instance_data_size
+         );
++        self.instance_bind_groups.clear();
+         log::debug!(
+             "instance data grown from {} to {capacity}",
+             self.instance_data_capacity

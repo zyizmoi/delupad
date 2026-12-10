@@ -1,0 +1,75 @@
+gpui: Window::with_muted_hitboxes draws a subtree paint only: its elements register no hitbox, so a surface fading out does not answer clicks, hover or scroll and the place under it keeps them (the consent sheet's exit).
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index f02fa48e0e4a83f6041929b2958c322fb1d87b14..2fd84e1eebef7c584dc6863b38f8d19e76155a23 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1494,6 +1494,10 @@ pub struct Window {
+     pub(crate) rendered_frame: Frame,
+     pub(crate) next_frame: Frame,
+     next_hitbox_id: HitboxId,
++    /// delu: while set, hitboxes are made but not registered, so the elements drawn are paint only
++    /// (a surface on its way out must not answer clicks, hover or scroll). See
++    /// [`Window::with_muted_hitboxes`].
++    hitboxes_muted: bool,
+     native_views: Vec<std::rc::Weak<NativeViewState>>,
+     next_native_view_id: u64,
+     pub(crate) next_tooltip_id: TooltipId,
+@@ -2701,6 +2705,7 @@ impl Window {
+             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+             next_frame_callbacks,
+             next_hitbox_id: HitboxId(0),
++            hitboxes_muted: false,
+             native_views: Vec::new(),
+             next_native_view_id: 0,
+             next_tooltip_id: TooltipId::default(),
+@@ -4889,11 +4894,14 @@ impl Window {
+     }
+ 
+     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+-        self.next_frame.hitboxes.extend(
+-            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+-                .iter()
+-                .cloned(),
+-        );
++        // delu: a paint-only subtree (see `with_muted_hitboxes`) adds no hitboxes, cached or not
++        if !self.hitboxes_muted {
++            self.next_frame.hitboxes.extend(
++                self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
++                    .iter()
++                    .cloned(),
++            );
++        }
+         self.next_frame.tooltip_requests.extend(
+             self.rendered_frame.tooltip_requests
+                 [range.start.tooltips_index..range.end.tooltips_index]
+@@ -6481,10 +6489,27 @@ impl Window {
+             #[cfg(feature = "debug-selectors")]
+             debug_selector: None,
+         };
+-        self.next_frame.hitboxes.push(hitbox.clone());
++        // delu: a paint-only surface (an exit that is still drawn) leaves the pointer to what is
++        // under it: its elements keep their layout and paint, and register no hitbox this frame.
++        if !self.hitboxes_muted {
++            self.next_frame.hitboxes.push(hitbox.clone());
++        }
+         hitbox
+     }
+ 
++    /// delu: skips registering hitboxes for everything drawn inside `f` this frame, so the surface
++    /// is paint only: it takes no clicks, hover or scroll, and the elements under it keep them.
++    /// Layout and paint are unchanged. Used for a surface drawn for its exit (the settings page's
++    /// and the consent sheet's fades).
++    pub fn with_muted_hitboxes<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
++        self.invalidator.debug_assert_paint_or_prepaint();
++        let was = self.hitboxes_muted;
++        self.hitboxes_muted = true;
++        let out = f(self);
++        self.hitboxes_muted = was;
++        out
++    }
++
+     /// delu: marks hitbox `id` as a free touch pan surface: the touch recognizer follows both axes for a
+     /// gesture that starts here, instead of locking it to the dominant one (`InteractiveElement::free_touch_pan`).
+     pub fn set_hitbox_free_pan(&mut self, id: HitboxId) {

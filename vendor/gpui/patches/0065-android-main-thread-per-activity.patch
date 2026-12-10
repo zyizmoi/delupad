@@ -1,0 +1,115 @@
+gpui_android: record the main thread per platform, not once per process. Android keeps the process after an Activity is destroyed, and the next android_main runs on a new native thread; App::new_app's is_main_thread check then failed with "must construct App on main thread". Each AndroidDispatcher now records the thread that built it, so a re-entered android_main builds a fresh App instead of panicking.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index fc3089b083934882fa5ca3805b75cd0ddba49f13..5241247342327be64d20c63691efca7d942283aa 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -52,8 +52,11 @@ use std::rc::Rc;
+ ///
+ /// Returns an [`Rc<dyn Platform>`] (so it must be held on the same thread
+ /// that constructed it). The returned platform's [`Platform::run`] method
+-/// blocks the calling thread; that thread becomes GPUI's "main" thread for
+-/// the rest of the process's life.
++/// blocks the calling thread; that thread becomes that platform's "main"
++/// thread. A later `android_main` in the same process (an Activity the system
++/// destroyed and recreated while the process lived) gets its own platform and
++/// records its own main thread, so the second `App` builds instead of failing
++/// `App::new_app`'s main-thread check. (delu 0065)
+ ///
+ /// [`gpui_platform::current_platform`]: https://docs.rs/gpui_platform/latest/gpui_platform/fn.current_platform.html
+ /// [`gpui_platform::application`]: https://docs.rs/gpui_platform/latest/gpui_platform/fn.application.html
+diff --git a/crates/gpui_platform_android/src/android/dispatcher.rs b/crates/gpui_platform_android/src/android/dispatcher.rs
+index 5616bb66b35294f12809bead8f9aa93b53ab65f8..2462446ec83bdb369401e7c841786e59a27ab458 100644
+--- a/crates/gpui_platform_android/src/android/dispatcher.rs
++++ b/crates/gpui_platform_android/src/android/dispatcher.rs
+@@ -1,6 +1,6 @@
+ use std::{
+     sync::{
+-        Arc, Condvar, Mutex, OnceLock,
++        Arc, Condvar, Mutex,
+         atomic::{AtomicBool, Ordering},
+     },
+     thread,
+@@ -13,20 +13,6 @@ use gpui::{
+ };
+ use parking_lot::Mutex as PlMutex;
+ 
+-static MAIN_THREAD_ID: OnceLock<thread::ThreadId> = OnceLock::new();
+-
+-/// Records the calling thread as the GPUI main thread. Idempotent — only the
+-/// first call wins. Should be invoked early in `android_main` (or whichever
+-/// thread will pump the foreground executor).
+-pub(crate) fn record_main_thread_id() {
+-    // `set` returns `Err` when the cell was already initialised, which
+-    // is the documented idempotent case — explicitly accept it.
+-    match MAIN_THREAD_ID.set(thread::current().id()) {
+-        Ok(()) => {}
+-        Err(_already_set) => {}
+-    }
+-}
+-
+ const MIN_BACKGROUND_THREADS: usize = 2;
+ 
+ struct TimerEntry {
+@@ -135,11 +121,17 @@ pub(crate) struct AndroidDispatcher {
+     // is `Sync`. Wrapping in a `Mutex` makes shared-`&self` sends legal.
+     timer_sender: PlMutex<std::sync::mpsc::Sender<TimerEntry>>,
+     _background_threads: Vec<thread::JoinHandle<()>>,
++    /// delu 0065: the thread that constructed this dispatcher — the `android_main` thread of
++    /// the Activity that owns this platform. Kept per instance, not in a process-wide cell:
++    /// Android keeps the process after an Activity is destroyed, and a game activity's
++    /// next `android_main` runs on a new native thread. A one-shot global made that second
++    /// `App` fail `App::new_app`'s main-thread check ("must construct App on main thread").
++    main_thread: thread::ThreadId,
+ }
+ 
+ impl AndroidDispatcher {
+     pub(crate) fn new() -> (Arc<Self>, Arc<MainThreadMailbox>) {
+-        record_main_thread_id();
++        let main_thread = thread::current().id();
+ 
+         let main_mailbox = MainThreadMailbox::new();
+ 
+@@ -174,6 +166,7 @@ impl AndroidDispatcher {
+             background_sender,
+             timer_sender: PlMutex::new(timer_sender),
+             _background_threads: background_threads,
++            main_thread,
+         });
+ 
+         (dispatcher, main_mailbox)
+@@ -216,10 +209,9 @@ fn timer_loop(
+ 
+ impl PlatformDispatcher for AndroidDispatcher {
+     fn is_main_thread(&self) -> bool {
+-        match MAIN_THREAD_ID.get() {
+-            Some(id) => *id == thread::current().id(),
+-            None => false,
+-        }
++        // delu 0065: this platform's own main thread, so an App re-entered in the same process
++        // after an Activity was destroyed builds on its own android_main thread.
++        self.main_thread == thread::current().id()
+     }
+ 
+     fn dispatch(&self, runnable: RunnableVariant, priority: Priority) {
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index 5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5..c3933f47d329439585e93a5a46501369567dd842 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -65,9 +65,12 @@ struct PlatformCallbacks {
+ ///
+ /// # Singleton-by-convention
+ ///
+-/// `AndroidPlatform` doesn't enforce uniqueness, but `android-activity` only
+-/// spawns one `android_main` thread per process and the Android system only
+-/// gives you one Activity at a time. Treat it as a singleton.
++/// One platform per `android_main`. Android may keep the process after the
++/// Activity is destroyed, and a game activity starts a new `android_main`
++/// thread for the next Activity; each platform records the thread that built
++/// it as its main thread, so a re-entered `android_main` builds a fresh `App`
++/// instead of tripping the process-wide main-thread check. Two platforms never
++/// run at once: the previous `Platform::run` returns on `MainEvent::Destroy`. (delu 0065)
+ pub struct AndroidPlatform {
+     background_executor: BackgroundExecutor,
+     foreground_executor: ForegroundExecutor,

@@ -1,0 +1,120 @@
+The ADPF session also names the display's frame clock, which must run before a frame starts (delu 0122)
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index f63152b236f24581238fa76c9722a682fac85aee..f0984e023bfc00891edc21ccc1768c230069338d 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -320,6 +320,13 @@ impl Platform for AndroidPlatform {
+         // The ADPF session for the frame loop (delu 0120): open while frames are being produced,
+         // closed on the same idle edge as the refresh-rate vote, so an idle app holds no session.
+         let mut hint: Option<super::performance_hint::PerformanceHint> = None;
++        // The threads that build one frame, named to the hint service: this one, where the wgpu
++        // render runs inline, and the display's frame clock, whose callback has to run before the
++        // frame can start (delu 0122). The phone trace found that helper costing 150 µs of CPU and
++        // about 110 µs runnable per frame on the little cores, so it is on the frame's critical
++        // path and belongs in the session.
++        let mut frame_threads = vec![super::performance_hint::current_thread_id()];
++        frame_threads.extend(vsync.thread_id());
+         let display_interval = self
+             .active_display
+             .refresh_interval()
+@@ -445,7 +452,7 @@ impl Platform for AndroidPlatform {
+                 if fast {
+                     if hint.is_none() {
+                         hint = super::performance_hint::PerformanceHint::start(
+-                            &[super::performance_hint::current_thread_id()],
++                            &frame_threads,
+                             display_interval,
+                         );
+                     }
+diff --git a/crates/gpui_platform_android/src/android/vsync.rs b/crates/gpui_platform_android/src/android/vsync.rs
+index 3b96a3d489e6b66dcbbcedc4fc1f37f1588991ae..c46160b07c6dfb2d2b71cf9001c0b3dad3a0cb6e 100644
+--- a/crates/gpui_platform_android/src/android/vsync.rs
++++ b/crates/gpui_platform_android/src/android/vsync.rs
+@@ -103,6 +103,9 @@ struct Shared {
+ pub(crate) struct VsyncClock {
+     shared: Arc<Shared>,
+     thread: Option<JoinHandle<()>>,
++    /// The helper's Linux thread id, for the ADPF session (delu 0122). `None` in the degraded
++    /// clock, where there is no helper to name.
++    tid: Option<i32>,
+ }
+ 
+ impl VsyncClock {
+@@ -118,7 +121,7 @@ impl VsyncClock {
+             stopped: AtomicBool::new(false),
+             degraded: false,
+         });
+-        let (ready_tx, ready_rx) = mpsc::sync_channel::<bool>(1);
++        let (ready_tx, ready_rx) = mpsc::sync_channel::<Option<i32>>(1);
+         let thread_shared = Arc::clone(&shared);
+         let thread = thread::Builder::new()
+             .name("gpui-vsync".to_owned())
+@@ -127,15 +130,18 @@ impl VsyncClock {
+         match thread {
+             // The helper prepares its looper and asks for the Choreographer before replying, so
+             // the app thread never arms a clock that has nowhere to post.
+-            Ok(thread) if ready_rx.recv().unwrap_or(false) => Self {
+-                shared,
+-                thread: Some(thread),
++            Ok(thread) => match ready_rx.recv().ok().flatten() {
++                Some(tid) => Self {
++                    shared,
++                    thread: Some(thread),
++                    tid: Some(tid),
++                },
++                None => {
++                    let _ = thread.join();
++                    log::warn!("gpui: no AChoreographer on this platform; drawing on input events");
++                    Self::degraded()
++                }
+             },
+-            Ok(thread) => {
+-                let _ = thread.join();
+-                log::warn!("gpui: no AChoreographer on this platform; drawing on input events");
+-                Self::degraded()
+-            }
+             Err(error) => {
+                 log::warn!("gpui: cannot start the vsync thread ({error}); drawing on input events");
+                 Self::degraded()
+@@ -157,9 +163,16 @@ impl VsyncClock {
+                 degraded: true,
+             }),
+             thread: None,
++            tid: None,
+         }
+     }
+ 
++    /// The helper's Linux thread id, to name it in the ADPF session (delu 0122). `None` when the
++    /// clock is degraded and there is no helper.
++    pub(crate) fn thread_id(&self) -> Option<i32> {
++        self.tid
++    }
++
+     /// Asks for display frames until [`VsyncClock::idle`]: one callback per vsync, posted by the
+     /// helper as each one fires. `delay` postpones them, which the loop uses for a window that is
+     /// not focused: GPUI caps such a window at 30 fps, so holding the display's full rate would
+@@ -215,17 +228,19 @@ impl Drop for VsyncClock {
+ 
+ /// The helper thread: post one callback at a time while the app thread wants frames, and block
+ /// between them.
+-fn run(shared: Arc<Shared>, ready: mpsc::SyncSender<bool>) {
++fn run(shared: Arc<Shared>, ready: mpsc::SyncSender<Option<i32>>) {
+     let looper = ThreadLooper::prepare();
+     let foreign = ForeignLooper::for_thread();
+     // SAFETY: the looper belongs to this thread for the whole of `run`, and Choreographer binds to
+     // the calling thread's looper. A null pointer is the NDK's "this thread has no looper".
+     let choreographer = unsafe { AChoreographer_getInstance() };
+     let Some(foreign) = foreign.filter(|_| !choreographer.is_null()) else {
+-        let _ = ready.send(false);
++        let _ = ready.send(None);
+         return;
+     };
+-    if shared.looper.set(foreign).is_err() || ready.send(true).is_err() {
++    if shared.looper.set(foreign).is_err()
++        || ready.send(Some(super::performance_hint::current_thread_id())).is_err()
++    {
+         return;
+     }
+     loop {
