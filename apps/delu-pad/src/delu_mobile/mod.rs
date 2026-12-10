@@ -219,10 +219,17 @@ pub(crate) fn selection_fill() -> gpui::Hsla {
 /// Registers the global and the keystroke observer. Call once at start-up.
 pub(crate) fn init(cx: &mut App) {
     cx.set_global(Env::default());
-    cx.observe_keystrokes(|_, window, cx| {
+    cx.observe_keystrokes(|ev, window, cx| {
         // Natively every keystroke is a physical key; on the web the page script says so.
+        // A plain character typed while the soft keyboard is up is the IME, not a hardware
+        // keyboard (QA3: Gboard typing switched the ⌘ caps on across the whole palette);
+        // a modified or named key still counts.
         let changed = web::physical_key_seen(cx) || cfg!(not(target_family = "wasm"));
-        if changed && !cx.global::<Env>().input.hardware_keyboard() {
+        let m = &ev.keystroke.modifiers;
+        let ime_plain = cx.global::<Env>().input.soft_keyboard()
+            && !(m.platform || m.control || m.alt)
+            && ev.keystroke.key.chars().count() == 1;
+        if changed && !ime_plain && !cx.global::<Env>().input.hardware_keyboard() {
             cx.global_mut::<Env>().input.physical_key();
             window.refresh();
         }

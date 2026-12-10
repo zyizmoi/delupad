@@ -492,3 +492,30 @@ fn a_detached_highlight_can_be_reattached_to_new_text() {
         Err(Error::InvalidRange { .. })
     ));
 }
+
+/// QA3: undoing a text move reattaches the moved run's quotes; a card the user dismissed
+/// must stay dismissed (reattach moves the anchor, it does not reopen a decided card).
+#[test]
+fn reattaching_a_dismissed_annotation_keeps_it_dismissed() {
+    let vault = fixture();
+    let mut ws = open(vault);
+    let path = p(ESSAY_PATH);
+    let id = annotate(&mut ws);
+    block_on(ws.set_state(&path, &id, State::Dismissed)).unwrap();
+    assert_eq!(
+        block_on(ws.annotations(&path)).unwrap()[0].state,
+        State::Dismissed
+    );
+    let (s, e) = span(ws.text(&path).unwrap(), QUOTE);
+    block_on(ws.reattach_annotation(&path, &id, s, e)).unwrap();
+    let a = &block_on(ws.annotations(&path)).unwrap()[0];
+    assert_eq!(a.state, State::Dismissed, "reattach must not reopen it");
+    assert_eq!(a.anchor.exact, QUOTE, "the anchor still moved");
+    // and an accepted card is a decision too: it stays accepted
+    block_on(ws.set_state(&path, &id, State::Accepted)).unwrap();
+    block_on(ws.reattach_annotation(&path, &id, s, e)).unwrap();
+    assert_eq!(
+        block_on(ws.annotations(&path)).unwrap()[0].state,
+        State::Accepted
+    );
+}

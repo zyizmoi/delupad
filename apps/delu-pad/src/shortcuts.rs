@@ -1539,9 +1539,11 @@ impl Workspace {
             .try_global::<Shortcuts>()
             .is_some_and(|s| s.custom.keys().any(|k| !is_global(k)));
         div()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
+            .justify_end()
             .gap(px(8.))
             .when(customized, |d| {
                 d.child(
@@ -1555,7 +1557,9 @@ impl Workspace {
             .child(
                 crate::design::Field::new("shortcuts-search")
                     .sized(crate::design::FieldSize::Sm)
-                    .w(px(200.))
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(px(200.))
                     .child(crate::design::icon(
                         "search",
                         14.,
