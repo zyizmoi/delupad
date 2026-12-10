@@ -185,6 +185,10 @@ pub struct Preferences {
     pub appearance: String,
     /// The last version that opened this library (changelog.rs).
     pub seen_version: String,
+    /// The joyride tour was finished or skipped on this device (joyride.rs). Per device and
+    /// local only: never in a note or `.delu/`, so a library moved to a new device tours again.
+    #[serde(default)]
+    pub joyride_seen: bool,
     /// Motion (design/motion.md): "off" is Off, "low" is Gentle, and empty (the default) or the
     /// older "high" are Playful. The OS reduced-motion setting overrides all three with Off.
     pub motion: String,
@@ -324,6 +328,7 @@ impl Default for Preferences {
             quick_hotkey: true,
             appearance: String::new(),
             seen_version: String::new(),
+            joyride_seen: false,
             motion: String::new(),
             new_default: String::new(),
             last_new: String::new(),
@@ -3189,6 +3194,8 @@ impl Workspace {
                     self.select("quick-new", vec![tr("记住上次", "Last used"), tr("文档", "Note"), "Markdown"], sel,
                         |w, i, cx| w.set_pref(|p| p.new_default = ["", "doc", "markdown"][i].into(), cx), cx)
                 }).into_any_element(),
+                row(tr("开始导览", "Take the tour"), desc(tr("再看一遍简短导览。", "Watch the short tour again.")),
+                    button("take-tour", tr("开始", "Start")).on_click(cx.listener(|w, _, window, cx| w.joyride_replay(window, cx)))).into_any_element(),
             ]))
             .child(group("group-links", Some(tr("链接与搜索", "Links and search")), links.into_iter().chain([
                 // 网页搜索 opens the selection in the browser; which site is the

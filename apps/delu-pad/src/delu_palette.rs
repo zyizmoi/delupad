@@ -80,6 +80,8 @@ pub(crate) enum Act {
     /// History: the place Back or Forward goes to (DESIGN.md 10b: both commands, each named).
     Back,
     Forward,
+    /// Replay the first-run tour (joyride.rs).
+    Tour,
 }
 
 /// One command row.
@@ -124,7 +126,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 35] = [
+pub(crate) const COMMANDS: [Cmd; 36] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -405,6 +407,14 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
         keys: &["\u{2318}", "/"],
         act: Act::Shortcuts,
         action: Some("workspace::ToggleShortcuts"),
+    },
+    Cmd {
+        title: "Take the tour",
+        sub: Some("a quick tour"),
+        icon: "dl-route",
+        keys: &[],
+        act: Act::Tour,
+        action: None,
     },
 ];
 
@@ -1046,6 +1056,7 @@ impl Workspace {
                     Act::TextActual => self.zoom_text(None, cx),
                     Act::Back => self.go(crate::nav_history::Dir::Back, window, cx),
                     Act::Forward => self.go(crate::nav_history::Dir::Forward, window, cx),
+                    Act::Tour => self.joyride_replay(window, cx),
                 }
             }
             None => {}

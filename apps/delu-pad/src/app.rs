@@ -954,6 +954,8 @@ pub struct Workspace {
     /// The built-in "Network and privacy" guide, read-only, when the library has no such note (the
     /// viewer never imports one; owner decision, 5 Dec 2026).
     pub(crate) guide: Option<std::rc::Rc<Vec<crate::model::Block>>>,
+    /// The joyride tour's per-window state (joyride.rs); the seen flag itself is a preference.
+    pub(crate) joyride: crate::joyride::Tour,
     _subs: Vec<Subscription>,
 }
 
@@ -1483,6 +1485,7 @@ impl Workspace {
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
             guide: None,
+            joyride: Default::default(),
             _subs: subs,
         };
         ws.sort();
