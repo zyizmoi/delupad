@@ -6,7 +6,7 @@ use super::settings::draw_until_view;
 use super::{
     assert_inside, crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready, open_files,
     open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text, phone_touch,
-    select_text, sidebar_frames_keep_their_edge,
+    select_text, sidebar_frames_keep_their_edge, text_blocks,
 };
 use crate::app::View;
 use crate::delu_graph::ui::Mode;
@@ -105,6 +105,132 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-panel-sheet").is_some(),
         "the sheet at 1000"
     );
+}
+
+/// The block handle ("+" and grip) sits in the editor pane's left gutter, its left edge
+/// 48 px left of the text column's edge (`handle_dx`), centred on the block's first line,
+/// never over the sidebar: at 1440 the text starts 98 px inside the pane with the sidebar
+/// open (214 px with it closed), so a handle anchored to the pane's edge instead of the
+/// text's lands on the sidebar's right edge with the sidebar open and snaps to the window
+/// edge with it closed, and one anchored to the row top instead of the content top
+/// floats in the margin above the block by its collapsed top gap.
+#[gpui::test]
+fn the_block_handle_sits_in_the_panes_gutter_beside_the_text(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# T\n\n## N\n\none two three\n\nsix seven eight\n");
+    let (first, _) = text_blocks(&ws, cx)[0];
+    let heading = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| {
+                matches!(
+                    e.core.kind_of(u.id),
+                    Some(crate::model::BlockKind::Heading { level: 2, .. })
+                )
+            })
+            .map(|u| u.id)
+            .expect("an H2")
+    });
+    for (width, open, panel) in [
+        (1440., true, false),
+        (1440., false, false),
+        (1440., true, true),
+        (1024., true, false),
+        (1024., false, false),
+    ] {
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = open;
+            w.sidebar_auto_hidden = false;
+            w.sidebar_user = true;
+            w.gx.note_connections = panel;
+            cx.notify();
+        });
+        draw(cx, &ws, (width, 900.));
+        // a hovered paragraph, as a pointer resting on it leaves it
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.update(cx, |e, cx| {
+                e.hover = Some(first);
+                e.hover_clipped = false;
+                e.typing = false;
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, (width, 900.));
+        let pane = cx.debug_bounds("page").expect("the editor pane");
+        let text = cx.debug_bounds("page-text").expect("the text column");
+        let handle = cx
+            .debug_bounds("block-handle")
+            .expect("the handle is drawn");
+        let dims = || {
+            format!(
+                "at {width} sidebar_open={open} panel={panel}: pane={pane:?} text={text:?} handle={handle:?}"
+            )
+        };
+        assert!(
+            f32::from(handle.left()) >= f32::from(pane.left()) - 0.5,
+            "the handle starts inside the pane, {}",
+            dims()
+        );
+        assert!(
+            f32::from(handle.right()) <= f32::from(pane.right()) + 0.5,
+            "the handle ends inside the pane, {}",
+            dims()
+        );
+        assert!(
+            f32::from(handle.right()) <= f32::from(text.left()) + 0.5,
+            "the handle sits left of the text, {}",
+            dims()
+        );
+        assert!(
+            (f32::from(text.left()) - f32::from(handle.left()) - 48.).abs() <= 1.,
+            "the handle's left edge is 48 px left of the text edge, {}",
+            dims()
+        );
+        let centre = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&first).expect("the paragraph was laid out");
+            f32::from(l.position_for(0).y) + f32::from(l.line_height) / 2.
+        });
+        assert!(
+            (f32::from(handle.top()) + 13. - centre).abs() <= 2.,
+            "the paragraph handle centres on its first line (want centre {centre}), {}",
+            dims()
+        );
+        // the H2: centred on its first line too, and inside the pane
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.update(cx, |e, cx| {
+                e.hover = Some(heading);
+                e.hover_clipped = false;
+                e.typing = false;
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, (width, 900.));
+        let handle = cx
+            .debug_bounds("block-handle")
+            .expect("the heading handle is drawn");
+        let centre = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&heading).expect("the heading was laid out");
+            f32::from(l.position_for(0).y) + f32::from(l.line_height) / 2.
+        });
+        assert!(
+            f32::from(handle.left()) >= f32::from(pane.left()) - 0.5
+                && f32::from(handle.right()) <= f32::from(text.left()) + 0.5,
+            "the heading handle sits in the pane gutter left of the text, \
+             at {width} sidebar_open={open} panel={panel}: pane={pane:?} text={text:?} handle={handle:?}"
+        );
+        assert!(
+            (f32::from(handle.top()) + 13. - centre).abs() <= 2.,
+            "the heading handle centres on its first line (want centre {centre}), \
+             at {width} sidebar_open={open} panel={panel}: handle={handle:?}"
+        );
+    }
 }
 
 /// Motion v2 step 3: the note's room changes once, when the sidebar's move lands. Until then the
