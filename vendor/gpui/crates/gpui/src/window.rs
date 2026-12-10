@@ -1612,6 +1612,7 @@ pub struct Window {
     prev_deferred_draws: usize,
     prev_line_layout_end: LineLayoutIndex,
     prev_prepaint_end: PrepaintStateIndex,
+    prev_appearance: WindowAppearance,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -2829,6 +2830,7 @@ impl Window {
             prev_deferred_draws: 0,
             prev_line_layout_end: LineLayoutIndex::default(),
             prev_prepaint_end: PrepaintStateIndex::default(),
+            prev_appearance: WindowAppearance::Light,
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -4783,6 +4785,7 @@ impl Window {
         self.prev_deferred_draws = self.next_frame.deferred_draws.len();
         self.prev_line_layout_end = self.text_system.layout_index();
         self.prev_prepaint_end = partial_prepaint_end;
+        self.prev_appearance = self.appearance; // delu: partial redraw gate
 
         #[cfg(feature = "profiler")]
         self.window_profiler
@@ -5311,7 +5314,14 @@ impl Window {
         cx: &mut App,
         tooltip_none: bool,
     ) -> Option<(std::time::Duration, std::time::Duration)> {
+        // delu: the profiler debug overlay paints into the scene after
+        // draw_roots; replaying it would accumulate it across blink frames.
+        #[cfg(feature = "profiler")]
+        let profiler_on = true;
+        #[cfg(not(feature = "profiler"))]
+        let profiler_on = false;
         if self.refreshing
+            || profiler_on
             || !tooltip_none
             || self.prompt.is_some()
             || cx.active_drag.is_some()
@@ -5319,6 +5329,9 @@ impl Window {
             || self.inspector_open()
             || self.viewport_size != self.prev_viewport_size
             || self.scale_factor != self.prev_scale_factor
+            || self.appearance != self.prev_appearance
+            || self.prev_line_layout_end.generation()
+                != self.text_system.layout_index().generation()
             || self.prev_deferred_draws != 0
             || self.notified_views.len() != 1
         {
@@ -5332,7 +5345,7 @@ impl Window {
         {
             return None;
         }
-        let (rerender, bounds, content_mask, leaf_paint) = {
+        let (rerender, bounds, content_mask, leaf_prepaint, leaf_paint) = {
             let record = self.prev_view_records.get(&leaf_id)?;
             let pre_range = record.prepaint_range.as_ref()?;
             let paint_range = record.paint_range.as_ref()?;
@@ -5371,6 +5384,7 @@ impl Window {
                 rerender,
                 record.bounds,
                 record.content_mask.clone(),
+                pre_range.clone(),
                 paint_range.clone(),
             )
         };
@@ -5426,11 +5440,82 @@ impl Window {
             line_layout_index: self.prev_line_layout_end.clone(),
             painted_images_index: self.rendered_frame.painted_images.len(),
         };
+        // delu: validate the recorded ranges against the previous frame's
+        // actual lengths before slicing them below; a corrupt rebase must
+        // fall back here, not panic inside reuse_prepaint/reuse_paint.
+        let pre = &self.prev_prepaint_end;
+        let rendered = &self.rendered_frame;
+        let ranges_ok = pre.hitboxes_index <= rendered.hitboxes.len()
+            && pre.tooltips_index <= rendered.tooltip_requests.len()
+            && pre.deferred_draws_index <= rendered.deferred_draws.len()
+            && pre.dispatch_tree_index <= rendered.dispatch_tree.len()
+            && pre.accessed_element_states_index <= rendered.accessed_element_states.len()
+            && pre.line_layout_index.generation() == self.prev_line_layout_end.generation()
+            && pre.line_layout_index.lines_index() <= self.prev_line_layout_end.lines_index()
+            && pre.line_layout_index.wrapped_lines_index()
+                <= self.prev_line_layout_end.wrapped_lines_index()
+            && leaf_prepaint.start.hitboxes_index <= leaf_prepaint.end.hitboxes_index
+            && leaf_prepaint.end.hitboxes_index <= pre.hitboxes_index
+            && leaf_prepaint.start.tooltips_index <= leaf_prepaint.end.tooltips_index
+            && leaf_prepaint.end.tooltips_index <= pre.tooltips_index
+            && leaf_prepaint.start.deferred_draws_index <= leaf_prepaint.end.deferred_draws_index
+            && leaf_prepaint.end.deferred_draws_index <= pre.deferred_draws_index
+            && leaf_prepaint.start.dispatch_tree_index <= leaf_prepaint.end.dispatch_tree_index
+            && leaf_prepaint.end.dispatch_tree_index <= pre.dispatch_tree_index
+            && leaf_prepaint.start.accessed_element_states_index
+                <= leaf_prepaint.end.accessed_element_states_index
+            && leaf_prepaint.end.accessed_element_states_index
+                <= pre.accessed_element_states_index
+            && leaf_prepaint.start.line_layout_index.lines_index()
+                <= leaf_prepaint.end.line_layout_index.lines_index()
+            && leaf_prepaint.end.line_layout_index.lines_index()
+                <= pre.line_layout_index.lines_index()
+            && leaf_prepaint.start.line_layout_index.wrapped_lines_index()
+                <= leaf_prepaint.end.line_layout_index.wrapped_lines_index()
+            && leaf_prepaint.end.line_layout_index.wrapped_lines_index()
+                <= pre.line_layout_index.wrapped_lines_index()
+            && leaf_paint.start.scene_index <= leaf_paint.end.scene_index
+            && leaf_paint.end.scene_index <= full_paint_end.scene_index
+            && leaf_paint.start.mouse_listeners_index <= leaf_paint.end.mouse_listeners_index
+            && leaf_paint.end.mouse_listeners_index <= full_paint_end.mouse_listeners_index
+            && leaf_paint.start.input_handlers_index <= leaf_paint.end.input_handlers_index
+            && leaf_paint.end.input_handlers_index <= full_paint_end.input_handlers_index
+            && leaf_paint.start.cursor_styles_index <= leaf_paint.end.cursor_styles_index
+            && leaf_paint.end.cursor_styles_index <= full_paint_end.cursor_styles_index
+            && leaf_paint.start.accessed_element_states_index
+                >= full_paint_start.accessed_element_states_index
+            && leaf_paint.start.accessed_element_states_index
+                <= leaf_paint.end.accessed_element_states_index
+            && leaf_paint.end.accessed_element_states_index
+                <= full_paint_end.accessed_element_states_index
+            && leaf_paint.start.tab_handle_index <= leaf_paint.end.tab_handle_index
+            && leaf_paint.end.tab_handle_index <= full_paint_end.tab_handle_index
+            && leaf_paint.start.line_layout_index.lines_index()
+                >= full_paint_start.line_layout_index.lines_index()
+            && leaf_paint.start.line_layout_index.lines_index()
+                <= leaf_paint.end.line_layout_index.lines_index()
+            && leaf_paint.end.line_layout_index.lines_index()
+                <= full_paint_end.line_layout_index.lines_index()
+            && leaf_paint.start.line_layout_index.wrapped_lines_index()
+                >= full_paint_start.line_layout_index.wrapped_lines_index()
+            && leaf_paint.start.line_layout_index.wrapped_lines_index()
+                <= leaf_paint.end.line_layout_index.wrapped_lines_index()
+            && leaf_paint.end.line_layout_index.wrapped_lines_index()
+                <= full_paint_end.line_layout_index.wrapped_lines_index()
+            && leaf_paint.start.painted_images_index <= leaf_paint.end.painted_images_index
+            && leaf_paint.end.painted_images_index <= full_paint_end.painted_images_index;
+        #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+        let ranges_ok = ranges_ok
+            && leaf_paint.start.debug_bounds_index <= leaf_paint.end.debug_bounds_index
+            && leaf_paint.end.debug_bounds_index <= full_paint_end.debug_bounds_index;
+        if !ranges_ok {
+            return None;
+        }
         #[cfg(feature = "trace-slices")]
         let roots_scope = crate::trace_slice::scope(c"gpui.roots");
         #[cfg(feature = "trace-slices")]
         drop(roots_scope);
-        let prepaint_start = std::time::Instant::now();
+        let prepaint_start = Instant::now(); // delu: scheduler clock (std panics on wasm)
         #[cfg(feature = "trace-slices")]
         let prepaint_scope = crate::trace_slice::scope(c"gpui.prepaint");
         self.reuse_prepaint(full_prepaint);
@@ -5453,13 +5538,55 @@ impl Window {
         // Prepare the leaf's repaint (render + layout + prepaint) now, while
         // the phase allows layout; its scratch prepaint side effects go to
         // vectors swapped out for the duration and restored after.
+        let dispatch_len_before = self.next_frame.dispatch_tree.len();
+        let layout_before = self.text_system.layout_index();
         let saved_dispatch = self.next_frame.dispatch_tree.snapshot();
         let saved_hitboxes = mem::take(&mut self.next_frame.hitboxes);
         let saved_tooltips = mem::take(&mut self.next_frame.tooltip_requests);
         let saved_deferred = mem::take(&mut self.next_frame.deferred_draws);
+        let saved_accessed = mem::take(&mut self.next_frame.accessed_element_states);
         let mut leaf_element = rerender(self, cx, bounds, content_mask.clone());
+        // delu: the fresh render must not grow side channels last frame's
+        // record said were empty (M3): a leaf that diverges fails loudly in
+        // debug builds instead of silently dropping or leaking pieces.
+        #[cfg(debug_assertions)]
+        {
+            debug_assert_eq!(self.next_frame.hitboxes.len(), 0, "partial leaf scratch hitboxes");
+            debug_assert_eq!(self.next_frame.tooltip_requests.len(), 0, "partial leaf scratch tooltips");
+            debug_assert_eq!(self.next_frame.deferred_draws.len(), 0, "partial leaf scratch deferred draws");
+            debug_assert_eq!(
+                self.next_frame.dispatch_tree.len() - dispatch_len_before,
+                leaf_prepaint.end.dispatch_tree_index
+                    - leaf_prepaint.start.dispatch_tree_index,
+                "partial leaf scratch dispatch nodes diverge from its record"
+            );
+            debug_assert_eq!(
+                self.next_frame.accessed_element_states.len(),
+                leaf_prepaint.end.accessed_element_states_index
+                    - leaf_prepaint.start.accessed_element_states_index,
+                "partial leaf scratch accessed states diverge from its record"
+            );
+            let layout_after = self.text_system.layout_index();
+            debug_assert_eq!(
+                layout_after.lines_index() - layout_before.lines_index(),
+                leaf_prepaint.end.line_layout_index.lines_index()
+                    - leaf_prepaint.start.line_layout_index.lines_index(),
+                "partial leaf scratch line layouts diverge from its record"
+            );
+            debug_assert_eq!(
+                layout_after.wrapped_lines_index() - layout_before.wrapped_lines_index(),
+                leaf_prepaint.end.line_layout_index.wrapped_lines_index()
+                    - leaf_prepaint.start.line_layout_index.wrapped_lines_index(),
+                "partial leaf scratch wrapped layouts diverge from its record"
+            );
+            debug_assert!(leaf_element.is_some(), "partial leaf rerender produced no element");
+        }
+        // The accessed-states list is restored before paint (unlike the
+        // dispatch tree, paint appends to it legitimately); the scratch
+        // entries from the prepare step are discarded with the swap.
+        self.next_frame.accessed_element_states = saved_accessed;
         let prepaint_dur = prepaint_start.elapsed();
-        let paint_start = std::time::Instant::now();
+        let paint_start = Instant::now(); // delu: scheduler clock (std panics on wasm)
         #[cfg(feature = "trace-slices")]
         drop(prepaint_scope);
         #[cfg(feature = "trace-slices")]
@@ -5495,6 +5622,7 @@ impl Window {
         self.prev_scale_factor = self.scale_factor();
         self.prev_deferred_draws = self.next_frame.deferred_draws.len();
         self.prev_line_layout_end = self.text_system.layout_index();
+        self.prev_appearance = self.appearance; // delu: partial redraw gate
         Some((prepaint_dur, paint_dur))
     }
 
