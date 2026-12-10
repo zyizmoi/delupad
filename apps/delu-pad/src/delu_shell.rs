@@ -2067,6 +2067,7 @@ impl Workspace {
     pub(crate) fn shell_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // the phone's home is its library screen
         if self.view != View::Default
+            || self.nav.landed_by_step()
             || crate::settings::prefs().start_folder
             || self.entries.is_empty()
             || self.shell.home_tries >= 3
