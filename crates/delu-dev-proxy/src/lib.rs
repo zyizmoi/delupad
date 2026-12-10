@@ -7,7 +7,9 @@
 //! from the dev keychain (`scripts/keys.sh`, read through delu-native's `DevKeys`) and adds CORS
 //! headers. The page sends a placeholder key, which the proxy discards.
 //!
-//! Safety, in short: it binds to loopback only; it answers only requests whose `Host` is its own
+//! Safety, in short: it binds to loopback only, unless `--host` opts into one RFC 1918 local
+//! address for a VM on the NAT network (peer /24 only, every `Origin` refused; see
+//! [`bind_host`]); it answers only requests whose `Host` is its own
 //! address and whose `Origin` (when there is one) is a page on localhost ([`Guard`]); it never
 //! forwards the page's own credentials; it never follows a redirect; it logs a method, a path and
 //! a status, never a header, a body or a key. A release build has no dev keys to read, so the
@@ -74,4 +76,21 @@ pub fn serve(listener: &TcpListener, proxy: &Arc<Proxy>) -> io::Result<()> {
 /// If the port is taken.
 pub fn bind(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+}
+
+/// Binds `ip:port` for host mode (`--host`): `ip` must be an RFC 1918
+/// private address (the NAT gateway a VM reaches); the unspecified and
+/// every public address are refused. Binding also fails when `ip` is not
+/// a local interface address, so a typo cannot widen the listener.
+///
+/// # Errors
+/// If `ip` is not private, or the port is taken, or `ip` is not local.
+pub fn bind_host(ip: std::net::Ipv4Addr, port: u16) -> io::Result<TcpListener> {
+    if !ip.is_private() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--host must be an RFC 1918 private address (e.g. 192.168.64.1)",
+        ));
+    }
+    TcpListener::bind((ip, port))
 }
