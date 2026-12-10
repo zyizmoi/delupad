@@ -1,0 +1,534 @@
+GPUI render counters for the perf harness and the Perf HUD: per-view renders, cache reuses and window draws (as before), plus, behind the same render-counts feature, a fixed 240-frame ring of draw and layout/prepaint/paint durations, the input-to-paint latency of the frame that answered an input event, the present interval on each frame, and shaped-line and glyph-atlas hit/miss counts. Only the app's devtools and perf-hud features turn the feature on.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
+index 3616a17d748b157fd84fcbe3d37b75c5d939da30..a5d1177a24c51d95de67fa9ba287b34760f92515 100644
+--- a/crates/gpui/Cargo.toml
++++ b/crates/gpui/Cargo.toml
+@@ -35,6 +35,9 @@ inspector = ["gpui_macros/inspector"]
+ # Tracks every entity handle so tests can assert nothing leaked. Also enabled
+ # by setting `GPUI_LEAK_DETECTION` when building; see `build.rs`.
+ leak-detection = []
++# delu: per-view render and cache-reuse counters for the perf harness (render_counts.rs). Only the
++# app's `devtools` feature turns it on.
++render-counts = []
+ font-kit = []
+ wayland = []
+ x11 = [
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+index eba72dc2b2e51dcd30560579dc014ef122c9fb96..a67a603915b629ae2475545d59e716a1904a0772 100644
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -59,6 +59,8 @@ mod taffy;
+ mod text_system;
+ mod util;
+ mod view;
++#[cfg(feature = "render-counts")]
++pub mod render_counts;
+ mod window;
+ 
+ #[cfg(feature = "profiler")]
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 23dcf704c5e9837b24c17184452f8635615e1f5f..4059a15496558b7c3e986cd44ce7c58d2c35d73a 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1976,9 +1976,17 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
+         key: AtlasKey,
+         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+     ) -> Result<Option<AtlasTile>> {
++        #[cfg(feature = "render-counts")]
++        let glyph = matches!(&key, AtlasKey::Glyph(_));
+         match self.tiles_by_key.entry(key) {
+-            Entry::Occupied(entry) => Ok(Some(*entry.get())),
++            Entry::Occupied(entry) => {
++                #[cfg(feature = "render-counts")]
++                crate::render_counts::atlas_lookup(glyph, true); // delu: Perf HUD glyph hits
++                Ok(Some(*entry.get()))
++            }
+             Entry::Vacant(entry) => {
++                #[cfg(feature = "render-counts")]
++                crate::render_counts::atlas_lookup(glyph, false); // delu: Perf HUD glyph misses
+                 profiling::scope!("new tile");
+                 let Some((size, bytes)) = build()? else {
+                     return Ok(None);
+diff --git a/crates/gpui/src/render_counts.rs b/crates/gpui/src/render_counts.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..80073facc3ac88654ccc64412dc9b5c9054f8530
+--- /dev/null
++++ b/crates/gpui/src/render_counts.rs
+@@ -0,0 +1,299 @@
++//! delu: per-view render counters for the perf harness and the app's Perf HUD (feature
++//! `render-counts`, reached through the app's `devtools` or `perf-hud` feature).
++//!
++//! Counts, per view type, how many times a view rendered and how many times a cached view was
++//! reused instead of rendered, plus how many times a window drew. The harness (`devtools bench`,
++//! `devtools idle`) takes a snapshot before and after a step and reports the difference.
++//!
++//! The second half, turned on only while the app shows its Perf HUD ([`set_frame_recording`]),
++//! keeps a fixed ring of per-frame costs (draw, its layout/prepaint/paint split and the
++//! input-to-paint latency) and counts shaped-line and glyph-atlas cache lookups. It allocates
++//! nothing per frame: the ring is a fixed thread-local array. Everything runs on the main thread,
++//! so the counters are thread-local and take no lock.
++
++use crate::EntityId;
++use scheduler::Instant;
++use std::{
++    cell::{Cell, RefCell},
++    collections::BTreeMap,
++    time::Duration,
++};
++
++/// What the counters hold at one moment. Subtract an earlier snapshot with [`RenderCounts::since`].
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct RenderCounts {
++    /// Renders per view type name (`std::any::type_name` of the entity's state).
++    pub renders: BTreeMap<&'static str, u64>,
++    /// Cache hits per view type name: a cached view replayed last frame instead of rendering.
++    pub reused: BTreeMap<&'static str, u64>,
++    /// Calls of `Window::draw`.
++    pub draws: u64,
++}
++
++impl RenderCounts {
++    /// The counts accumulated since `earlier`, which must be an earlier snapshot.
++    pub fn since(&self, earlier: &RenderCounts) -> RenderCounts {
++        fn diff(
++            now: &BTreeMap<&'static str, u64>,
++            before: &BTreeMap<&'static str, u64>,
++        ) -> BTreeMap<&'static str, u64> {
++            now.iter()
++                .filter_map(|(k, v)| {
++                    let d = v.saturating_sub(before.get(k).copied().unwrap_or(0));
++                    (d > 0).then_some((*k, d))
++                })
++                .collect()
++        }
++        RenderCounts {
++            renders: diff(&self.renders, &earlier.renders),
++            reused: diff(&self.reused, &earlier.reused),
++            draws: self.draws.saturating_sub(earlier.draws),
++        }
++    }
++}
++
++/// Entity ids kept to name a reused view; cleared when it grows past this many (dev builds only).
++const MAX_NAMES: usize = 8192;
++
++#[derive(Default)]
++struct State {
++    counts: RenderCounts,
++    names: std::collections::HashMap<EntityId, &'static str>,
++}
++
++thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
++
++/// A view of type `name` rendered.
++pub(crate) fn render(name: &'static str, id: EntityId) {
++    STATE.with_borrow_mut(|s| {
++        *s.counts.renders.entry(name).or_default() += 1;
++        if s.names.len() >= MAX_NAMES {
++            s.names.clear();
++        }
++        s.names.insert(id, name);
++    });
++}
++
++/// A cached view was replayed instead of rendered.
++pub(crate) fn reuse(id: EntityId) {
++    STATE.with_borrow_mut(|s| {
++        let name = s.names.get(&id).copied().unwrap_or("(unrendered)");
++        *s.counts.reused.entry(name).or_default() += 1;
++    });
++}
++
++/// A window drew.
++pub(crate) fn draw() {
++    STATE.with_borrow_mut(|s| s.counts.draws += 1);
++}
++
++/// The counters now.
++pub fn snapshot() -> RenderCounts {
++    STATE.with_borrow(|s| s.counts.clone())
++}
++
++// ---- per-frame and cache sampling for the Perf HUD
++
++/// How many frames the [`FrameSample`] ring keeps: four seconds at 60 Hz.
++pub const FRAME_SAMPLES: usize = 240;
++
++/// What one drawn frame cost. Durations are nanoseconds, clamped to `u32`.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct FrameSample {
++    /// From the start of the root layout to the end of paint.
++    pub draw_ns: u32,
++    /// `request_layout`, the root views rendered and laid out.
++    pub request_layout_ns: u32,
++    /// Prepaint: layout and element prepaint, deferred draws and prompts included.
++    pub prepaint_ns: u32,
++    /// Painting into the scene.
++    pub paint_ns: u32,
++    /// Input-to-paint latency when this frame answered an input event; 0 otherwise.
++    pub input_to_paint_ns: u32,
++    /// Time since the previous presented frame; 0 for the first frame or after a pause.
++    pub present_interval_ns: u32,
++}
++
++/// Shaped-line and glyph-atlas cache lookups since the last [`set_frame_recording`].
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct CacheCounts {
++    /// A shaped line found in the current or previous frame's line layout cache.
++    pub line_hits: u64,
++    /// A line the text system had to shape.
++    pub line_misses: u64,
++    /// A glyph found in the sprite atlas.
++    pub atlas_hits: u64,
++    /// A glyph the atlas had to rasterise.
++    pub atlas_misses: u64,
++}
++
++/// A gap longer than this between presents is an idle pause, not a frame interval.
++const PAUSE: Duration = Duration::from_millis(250);
++
++struct FrameRecording {
++    frames: [FrameSample; FRAME_SAMPLES],
++    /// Where the next frame goes.
++    next: usize,
++    /// Frames recorded in total; the ring holds the last `min(written, FRAME_SAMPLES)`.
++    written: u64,
++    /// An input event that caused a frame, waiting for it to paint.
++    input_at: Option<Instant>,
++    /// The last present, for the interval to the next.
++    last_present: Option<Instant>,
++    /// Whether the newest frame has been presented (an animation-only present must not
++    /// overwrite its interval).
++    awaiting_present: bool,
++    caches: CacheCounts,
++}
++
++impl Default for FrameRecording {
++    fn default() -> Self {
++        Self {
++            frames: [FrameSample::default(); FRAME_SAMPLES],
++            next: 0,
++            written: 0,
++            input_at: None,
++            last_present: None,
++            awaiting_present: false,
++            caches: CacheCounts::default(),
++        }
++    }
++}
++
++thread_local! {
++    static FRAMES: RefCell<FrameRecording> = RefCell::new(FrameRecording::default());
++    static RECORDING: Cell<bool> = const { Cell::new(false) };
++}
++
++fn recording() -> bool {
++    RECORDING.with(Cell::get)
++}
++
++fn nanos(duration: Duration) -> u32 {
++    u32::try_from(duration.as_nanos()).unwrap_or(u32::MAX)
++}
++
++/// Turns the frame and cache sampling on or off and starts a fresh ring. The render and draw
++/// counters above stay as they are (the perf harness reads them even when the HUD is hidden);
++/// when this is off, nothing below is recorded and the hooks are one branch.
++pub fn set_frame_recording(on: bool) {
++    RECORDING.with(|c| c.set(on));
++    FRAMES.with_borrow_mut(|f| *f = FrameRecording::default());
++}
++
++/// The start of a draw, when sampling is on.
++pub(crate) fn frame_begin() -> Option<Instant> {
++    recording().then(Instant::now)
++}
++
++/// Records a painted frame from the start returned by [`frame_begin`].
++pub(crate) fn frame_painted(
++    start: Instant,
++    request_layout: Duration,
++    prepaint: Duration,
++    paint: Duration,
++) {
++    if !recording() {
++        return;
++    }
++    let now = Instant::now();
++    FRAMES.with_borrow_mut(|f| {
++        let input = f
++            .input_at
++            .take()
++            .filter(|at| now.saturating_duration_since(*at) <= Duration::from_secs(1));
++        let sample = FrameSample {
++            draw_ns: nanos(now.saturating_duration_since(start)),
++            request_layout_ns: nanos(request_layout),
++            prepaint_ns: nanos(prepaint),
++            paint_ns: nanos(paint),
++            input_to_paint_ns: input.map_or(0, |at| nanos(now.saturating_duration_since(at))),
++            present_interval_ns: 0,
++        };
++        f.frames[f.next] = sample;
++        f.next = (f.next + 1) % FRAME_SAMPLES;
++        f.written = f.written.saturating_add(1);
++        f.awaiting_present = true;
++    });
++}
++
++/// Records a present: the interval since the previous one goes on the frame just drawn.
++pub(crate) fn frame_presented() {
++    if !recording() {
++        return;
++    }
++    let now = Instant::now();
++    FRAMES.with_borrow_mut(|f| {
++        let interval = f
++            .last_present
++            .map(|at| now.saturating_duration_since(at))
++            .filter(|gap| *gap <= PAUSE);
++        f.last_present = Some(now);
++        if !f.awaiting_present {
++            return;
++        }
++        f.awaiting_present = false;
++        let newest = (f.next + FRAME_SAMPLES - 1) % FRAME_SAMPLES;
++        f.frames[newest].present_interval_ns = interval.map_or(0, nanos);
++    });
++}
++
++/// An input event began, when sampling is on: the start of its latency measurement.
++pub(crate) fn input_began() -> Option<Instant> {
++    recording().then(Instant::now)
++}
++
++/// The input at `start` caused a frame: that frame's paint end is its latency.
++pub(crate) fn input_caused_frame(start: Instant) {
++    if !recording() {
++        return;
++    }
++    FRAMES.with_borrow_mut(|f| f.input_at = Some(start));
++}
++
++/// Copies the ring oldest first, up to `out.len()` samples, and returns how many samples were
++/// copied. Allocates nothing.
++pub fn copy_frames(out: &mut [FrameSample]) -> usize {
++    FRAMES.with_borrow(|f| {
++        let held = f.written.min(FRAME_SAMPLES as u64) as usize;
++        let n = held.min(out.len());
++        let first = (f.next + FRAME_SAMPLES - n) % FRAME_SAMPLES;
++        for (i, slot) in out[..n].iter_mut().enumerate() {
++            *slot = f.frames[(first + i) % FRAME_SAMPLES];
++        }
++        n
++    })
++}
++
++/// The shaped-line and glyph-atlas lookups since sampling was turned on.
++pub fn cache_counts() -> CacheCounts {
++    FRAMES.with_borrow(|f| f.caches)
++}
++
++/// A shaped line was found (`hit`) or shaped (`miss`).
++pub(crate) fn line_lookup(hit: bool) {
++    if !recording() {
++        return;
++    }
++    FRAMES.with_borrow_mut(|f| {
++        if hit {
++            f.caches.line_hits += 1;
++        } else {
++            f.caches.line_misses += 1;
++        }
++    });
++}
++
++/// A glyph-atlas lookup: `glyph` is false for images and SVGs, which share the atlas.
++pub(crate) fn atlas_lookup(glyph: bool, hit: bool) {
++    if !glyph || !recording() {
++        return;
++    }
++    FRAMES.with_borrow_mut(|f| {
++        if hit {
++            f.caches.atlas_hits += 1;
++        } else {
++            f.caches.atlas_misses += 1;
++        }
++    });
++}
+diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
+index 187230698326cced609fc1c22aba349cb308c91a..150cd3a0365531958a6e27f4072eff650e706d31 100644
+--- a/crates/gpui/src/text_system/line_layout.rs
++++ b/crates/gpui/src/text_system/line_layout.rs
+@@ -819,6 +819,8 @@ impl LineLayoutCache {
+ 
+         let state = self.state.borrow();
+         if let Some(layout) = state.current_frame.wrapped_lines.get(key) {
++            #[cfg(feature = "render-counts")]
++            crate::render_counts::line_lookup(true); // delu: Perf HUD shaped-line hits
+             return layout.clone();
+         }
+         drop(state);
+@@ -826,6 +828,8 @@ impl LineLayoutCache {
+         let mut state = self.state.borrow_mut();
+         let previous_frame_entry = state.previous_frame.wrapped_lines.remove_entry(key);
+         if let Some((key, layout)) = previous_frame_entry {
++            #[cfg(feature = "render-counts")]
++            crate::render_counts::line_lookup(true); // delu: Perf HUD shaped-line hits
+             state
+                 .current_frame
+                 .wrapped_lines
+@@ -833,6 +837,8 @@ impl LineLayoutCache {
+             state.current_frame.used_wrapped_lines.push(key);
+             layout
+         } else {
++            #[cfg(feature = "render-counts")]
++            crate::render_counts::line_lookup(false); // delu: Perf HUD shaped-line misses
+             drop(state);
+             let text = SharedString::from(text);
+             let mut unwrapped_layout =
+@@ -981,6 +987,8 @@ impl LineLayoutCache {
+ 
+         let state = self.state.borrow();
+         if let Some(layout) = state.current_frame.lines.get(key) {
++            #[cfg(feature = "render-counts")]
++            crate::render_counts::line_lookup(true); // delu: Perf HUD shaped-line hits
+             return layout.clone();
+         }
+         drop(state);
+@@ -991,10 +999,14 @@ impl LineLayoutCache {
+             current_frame,
+         } = &mut *state;
+         if let Some((key, layout)) = previous_frame.lines.remove_entry(key) {
++            #[cfg(feature = "render-counts")]
++            crate::render_counts::line_lookup(true); // delu: Perf HUD shaped-line hits
+             current_frame.lines.insert(key.clone(), layout.clone());
+             current_frame.used_lines.push(key);
+             layout
+         } else {
++            #[cfg(feature = "render-counts")]
++            crate::render_counts::line_lookup(false); // delu: Perf HUD shaped-line misses
+             let text = SharedString::from(text);
+             let mut layout = self
+                 .platform_text_system
+diff --git a/crates/gpui/src/view.rs b/crates/gpui/src/view.rs
+index 8173b28fdd4f641830333013764d2547be1651f1..e56a220bf121d52d6fe3eb98285fdeaca23a127c 100644
+--- a/crates/gpui/src/view.rs
++++ b/crates/gpui/src/view.rs
+@@ -190,6 +190,8 @@ mod any_view {
+             .a11y
+             .view_type_names
+             .insert(view.entity_id(), std::any::type_name::<V>());
++        #[cfg(feature = "render-counts")]
++        crate::render_counts::render(std::any::type_name::<V>(), view.entity_id()); // delu:
+         view.update(cx, |view, cx| view.render(window, cx).into_any_element())
+     }
+ }
+@@ -240,6 +242,8 @@ impl<T: Render> View for Entity<T> {
+ 
+     #[inline]
+     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
++        #[cfg(feature = "render-counts")]
++        crate::render_counts::render(type_name::<T>(), Entity::entity_id(&self)); // delu:
+         self.update(cx, |this, cx| {
+             Render::render(this, window, cx).into_any_element()
+         })
+@@ -549,6 +553,8 @@ fn prepaint_view(
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
+                 {
++                    #[cfg(feature = "render-counts")]
++                    crate::render_counts::reuse(entity_id); // delu:
+                     let prepaint_start = window.prepaint_index();
+                     window.reuse_prepaint(element_state.prepaint_range.clone());
+                     cx.entities
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index a2884dd7cc9a92746ee79379171b090e5fa7f46d..8c37bb365e91c36b3384599640be557e90bbdab5 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -4166,6 +4166,8 @@ impl Window {
+     /// the contents of the new [`Scene`], use [`Self::present`].
+     #[profiling::function]
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        #[cfg(feature = "render-counts")]
++        crate::render_counts::draw(); // delu:
+         // Drain every draw in profiler builds so a previous frame's
+         // first-invalidation timestamp can't be attributed to this one.
+         #[cfg(feature = "profiler")]
+@@ -4368,6 +4370,8 @@ impl Window {
+         let _foreground_turn = profiler::journal::foreground_turn();
+         #[cfg(feature = "profiler")]
+         let present_start = Instant::now();
++        #[cfg(feature = "render-counts")]
++        crate::render_counts::frame_presented(); // delu: Perf HUD frame interval
+         if self.present_in_transaction.take() {
+             self.platform_window.draw_in_transaction(&self.rendered_frame.scene);
+         } else {
+@@ -4435,6 +4439,8 @@ impl Window {
+     }
+ 
+     fn draw_roots(&mut self, cx: &mut App) {
++        #[cfg(feature = "render-counts")]
++        let frame_start = crate::render_counts::frame_begin(); // delu: Perf HUD
+         self.invalidator.set_phase(DrawPhase::Prepaint);
+         self.tooltip_bounds.take();
+ 
+@@ -4465,11 +4471,11 @@ impl Window {
+         // stretches to fill the viewport unless explicitly sized, window roots
+         // fill the window when their size is `auto`.
+         let scale_factor = self.scale_factor();
+-        #[cfg(feature = "profiler")]
++        #[cfg(any(feature = "profiler", feature = "render-counts"))]
+         let request_layout_start = Instant::now();
+         let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
+         let root_layout_id = root_element.request_layout(self, cx);
+-        #[cfg(feature = "profiler")]
++        #[cfg(any(feature = "profiler", feature = "render-counts"))]
+         let prepaint_start = Instant::now();
+         self.layout_engine
+             .as_mut()
+@@ -4508,7 +4514,7 @@ impl Window {
+         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+ 
+         // Now actually paint the elements.
+-        #[cfg(feature = "profiler")]
++        #[cfg(any(feature = "profiler", feature = "render-counts"))]
+         let paint_start = Instant::now();
+         self.invalidator.set_phase(DrawPhase::Paint);
+         root_element.paint(self, cx);
+@@ -4536,6 +4542,15 @@ impl Window {
+                 prepaint: paint_start.duration_since(prepaint_start),
+                 paint: Instant::now().duration_since(paint_start),
+             });
++        #[cfg(feature = "render-counts")]
++        if let Some(frame_start) = frame_start {
++            crate::render_counts::frame_painted(
++                frame_start,
++                prepaint_start.duration_since(request_layout_start),
++                paint_start.duration_since(prepaint_start),
++                Instant::now().duration_since(paint_start),
++            );
++        }
+ 
+         // a11y may have been activated/deactivated halfway through the frame
+         let a11y_active_start_of_frame = self.a11y.is_active();
+@@ -6603,6 +6618,8 @@ impl Window {
+     /// Dispatch a mouse, keyboard, or touch event on the window.
+     #[profiling::function]
+     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
++        #[cfg(feature = "render-counts")]
++        let input_began = crate::render_counts::input_began(); // delu: Perf HUD input latency
+         #[cfg(feature = "profiler")]
+         self.window_profiler.begin_input(event.kind_name());
+         let update_count_before = self.invalidator.update_count();
+@@ -6767,6 +6784,10 @@ impl Window {
+         if caused_invalidation {
+             self.input_rate_tracker.borrow_mut().record_input();
+         }
++        #[cfg(feature = "render-counts")]
++        if caused_invalidation && let Some(start) = input_began {
++            crate::render_counts::input_caused_frame(start); // delu: Perf HUD
++        }
+         #[cfg(feature = "profiler")]
+         self.window_profiler.end_input(caused_invalidation);
+ 

@@ -1,0 +1,137 @@
+Per-glyph paint opacity for WrappedLine: the text-drag reflow fades words that change line while their offsets move them, without shaping per frame. paint_rows_with_offsets_and_fade takes the same byte-indexed offset callback plus an opacity callback; glyph colours multiply their alpha. Emoji and decorations keep their existing paint (alpha is only on glyph colour), so a line-changing emoji or underline does not fade; the run's words are the common case.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
+index 1ab9f01f0380acf39fd6084637ff0ee481693906..7cd4f25985b70b2486ff462b0a43ce6a240da6ce 100644
+--- a/crates/gpui/src/text_system/line.rs
++++ b/crates/gpui/src/text_system/line.rs
+@@ -12,6 +12,10 @@ use std::{ops::Range, sync::Arc};
+ /// and strikethrough strokes it belongs to); shaping and layout are unchanged.
+ pub type GlyphOffsetFn<'a> = dyn Fn(usize) -> Point<Pixels> + 'a;
+ 
++/// A paint-time opacity for a glyph, keyed by its byte index in the shaped
++/// line. Shaping and layout are unchanged; only the painted colour fades.
++pub type GlyphFadeFn<'a> = dyn Fn(usize) -> f32 + 'a;
++
+ /// Pre-computed glyph data for efficient painting without per-glyph cache lookups.
+ ///
+ /// This is produced by `ShapedLine::compute_glyph_raster_data` during prepaint
+@@ -156,6 +160,7 @@ impl ShapedLine {
+             &[],
+             &[],
+             None,
++            None,
+             window,
+             &mut paint_underline,
+         )
+@@ -184,6 +189,7 @@ impl ShapedLine {
+             &[],
+             &[],
+             Some(offsets),
++            None,
+             window,
+             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
+         )
+@@ -441,6 +447,7 @@ impl LineLayout {
+             &[],
+             &[],
+             None,
++            None,
+             window,
+             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
+         )
+@@ -538,6 +545,7 @@ impl WrappedLine {
+             &self.wrap_boundaries,
+             &[],
+             None,
++            None,
+             window,
+             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
+         )?;
+@@ -606,6 +614,39 @@ impl WrappedLine {
+             &self.wrap_boundaries,
+             &[],
+             Some(offsets),
++            None,
++            window,
++            &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
++        )
++    }
++
++    /// Paint rows with a per-glyph paint offset and opacity (see
++    /// [`GlyphOffsetFn`] and [`GlyphFadeFn`]); shaping, wrapping and
++    /// decorations are those of [`Self::paint`].
++    pub fn paint_rows_with_offsets_and_fade(
++        &self,
++        origin: Point<Pixels>,
++        line_height: Pixels,
++        row_tops: &[Pixels],
++        align: TextAlign,
++        bounds: Option<Bounds<Pixels>>,
++        offsets: &GlyphOffsetFn<'_>,
++        fade: &GlyphFadeFn<'_>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> Result<()> {
++        let align_width = bounds.map(|b| b.size.width).or(self.layout.wrap_width);
++        paint_line(
++            origin,
++            &self.layout.unwrapped_layout,
++            line_height,
++            align,
++            align_width,
++            &self.decoration_runs,
++            &self.wrap_boundaries,
++            row_tops,
++            Some(offsets),
++            Some(fade),
+             window,
+             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
+         )
+@@ -634,6 +675,7 @@ impl WrappedLine {
+             &self.wrap_boundaries,
+             row_tops,
+             Some(offsets),
++            None,
+             window,
+             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
+         )
+@@ -662,6 +704,7 @@ impl WrappedLine {
+             &self.wrap_boundaries,
+             row_tops,
+             None,
++            None,
+             window,
+             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
+         )
+@@ -715,6 +758,7 @@ fn paint_line(
+     wrap_boundaries: &[WrapBoundary],
+     row_tops: &[Pixels],
+     offsets: Option<&GlyphOffsetFn<'_>>,
++    fade: Option<&GlyphFadeFn<'_>>,
+     window: &mut Window,
+     paint_underline: &mut dyn FnMut(
+         Range<usize>,
+@@ -939,12 +983,13 @@ fn paint_line(
+                             layout.font_size,
+                         )?;
+                     } else {
++                        let alpha = fade.map_or(1., |f| f(glyph.index));
+                         window.paint_glyph(
+                             at + baseline_offset + vertical_offset,
+                             run.font_id,
+                             glyph.id,
+                             layout.font_size,
+-                            color,
++                            color.opacity(alpha),
+                         )?;
+                     }
+                 }
+@@ -1552,6 +1597,7 @@ mod tests {
+                     &wrapped.wrap_boundaries,
+                     &[],
+                     None,
++                    None,
+                     window,
+                     &mut |range, origin, width, style, window| {
+                         strokes.push((range, origin, width, *style));

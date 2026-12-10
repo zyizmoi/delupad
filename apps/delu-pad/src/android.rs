@@ -13,7 +13,7 @@
 )]
 
 use crate::*;
-use gpui_android::{AndroidApp, android_app, set_android_app, with_activity};
+use gpui_platform_android::{AndroidApp, android_app, set_android_app, with_activity};
 use jni::{JValue, jni_sig, jni_str};
 use std::sync::atomic::{AtomicBool, Ordering};
 

@@ -1,0 +1,399 @@
+Touch pans follow both axes on a surface that asks for it
+
+GPUI's touch recognizer locks a one-finger pan to its dominant axis, as list scrolling wants, so the Graph canvas could only pan along x or along y. A hitbox flag (InteractiveElement::free_touch_pan, recorded on Hitbox::free_pan) lets a surface opt out: the window reads it in the hit test at a touch's start and the recognizer keeps the finger's 2D deltas, and its release velocity too, so the fling keeps the diagonal. Every other surface keeps the lock; the wheel and pinch are untouched.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index f01dfa66a9ca911dddcaf326e07ad16443095648..8a0efaf73e2634ab9a148ec7c5cbb760b27f7e92 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -767,6 +767,14 @@ impl Interactivity {
+         self.hitbox_behavior = HitboxBehavior::BlockMouse;
+     }
+ 
++    /// delu: a touch pan that starts on this element follows both axes instead of locking to its dominant one, so the
++    /// content stays under the finger (a graph canvas). A touch that starts elsewhere keeps the lock a list wants.
++    ///
++    /// The imperative API equivalent to [`InteractiveElement::free_touch_pan`].
++    pub fn free_touch_pan(&mut self) {
++        self.free_pan = true;
++    }
++
+     /// Set the bounds of this element as a window control area for the platform window.
+     /// The imperative API equivalent to [`InteractiveElement::window_control_area`]
+     pub fn window_control_area(&mut self, area: WindowControlArea) {
+@@ -1298,6 +1306,14 @@ pub trait InteractiveElement: Sized {
+         self
+     }
+ 
++    /// delu: a touch pan that starts on this element follows both axes instead of locking to its dominant one, so the
++    /// content stays under the finger (a graph canvas). The fluent API equivalent to
++    /// [`Interactivity::free_touch_pan`].
++    fn free_touch_pan(mut self) -> Self {
++        self.interactivity().free_touch_pan();
++        self
++    }
++
+     /// Set the bounds of this element as a window control area for the platform window.
+     /// The fluent API equivalent to [`Interactivity::window_control_area`].
+     fn window_control_area(mut self, area: WindowControlArea) -> Self {
+@@ -2276,6 +2292,9 @@ pub struct Interactivity {
+     pub(crate) tooltip_show_delay: Option<Duration>,
+     pub(crate) window_control: Option<WindowControlArea>,
+     pub(crate) hitbox_behavior: HitboxBehavior,
++    /// delu: a touch pan that starts on this element follows both axes; the recognizer's dominant-axis lock is off
++    /// for that gesture (`Window::touch_pan_is_free`).
++    pub(crate) free_pan: bool,
+     pub(crate) tab_index: Option<isize>,
+     pub(crate) tab_group: bool,
+     pub(crate) tab_stop: bool,
+@@ -2479,6 +2498,9 @@ impl Interactivity {
+                         |window| {
+                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
+                                 let hitbox = window.insert_hitbox(bounds, self.hitbox_behavior);
++                                if self.free_pan {
++                                    window.set_hitbox_free_pan(hitbox.id);
++                                }
+                                 #[cfg(feature = "debug-selectors")]
+                                 if let Some(debug_selector) = &self.debug_selector {
+                                     window.set_hitbox_debug_selector(
+@@ -2519,6 +2541,7 @@ impl Interactivity {
+ 
+     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
+         self.hitbox_behavior != HitboxBehavior::Normal
++            || self.free_pan
+             || self.window_control.is_some()
+             || style.mouse_cursor.is_some()
+             || self.group.is_some()
+diff --git a/crates/gpui/src/gestures.rs b/crates/gpui/src/gestures.rs
+index a982adc21255c785e0eb54226126a4b8057a3d73..aa9bb0de08a2da264fcbea8bbce69363234e0f9f 100644
+--- a/crates/gpui/src/gestures.rs
++++ b/crates/gpui/src/gestures.rs
+@@ -531,6 +531,9 @@ pub(crate) struct TouchGestureRecognizer {
+     state: TouchGestureState,
+     momentum: Option<Momentum>,
+     last_tap: Option<CompletedTap>,
++    /// delu: the touch at the start of this gesture began on a free-pan surface (a graph canvas), so its pan follows
++    /// both axes; false keeps the dominant-axis lock a list wants. `Window::dispatch_touch_event` sets it at a touch start.
++    free_pan: bool,
+ }
+ 
+ /// A semantic event recognized from raw touches, ready to dispatch through
+@@ -592,7 +595,9 @@ enum TouchGestureState {
+     /// movement flows out as scroll events.
+     Panning {
+         touch: ActiveTouch,
+-        axis: Axis,
++        /// delu: the axis the pan is locked to, chosen by its first movement; `None` on a free-pan surface, whose
++        /// pan follows x and y together (and so does its fling).
++        lock: Option<Axis>,
+     },
+     /// The touch caught a fling: it is a pan from its first pixel, and can
+     /// never be a tap, but its axis is its own — decided by its first
+@@ -649,9 +654,16 @@ impl TouchGestureRecognizer {
+             state: TouchGestureState::Idle,
+             momentum: None,
+             last_tap: None,
++            free_pan: false,
+         }
+     }
+ 
++    /// delu: whether the gesture starting now follows both axes (a free-pan surface) or keeps the
++    /// dominant-axis lock. Set by the window from the hit test at a touch's start.
++    pub(crate) fn set_free_pan(&mut self, free_pan: bool) {
++        self.free_pan = free_pan;
++    }
++
+     pub(crate) fn handle_event(
+         &mut self,
+         event: &TouchEvent,
+@@ -783,15 +795,22 @@ impl TouchGestureRecognizer {
+                         // step: the content catches up to the finger instead
+                         // of losing the slop distance.
+                         let mut target = event.predicted_position.unwrap_or(event.position);
+-                        let axis = dominant_axis(accumulated);
++                        // delu: a free-pan surface keeps both components; everything else locks to its first axis
++                        let lock = (!self.free_pan).then_some(dominant_axis(accumulated));
+                         let mut delta = target - touch.start_position;
+-                        lock_delta_to_axis(&mut delta, axis);
++                        if let Some(axis) = lock {
++                            lock_delta_to_axis(&mut delta, axis);
++                        }
+                         touch.last_movement = accumulated;
+-                        lock_delta_to_axis(&mut touch.last_movement, axis);
++                        if let Some(axis) = lock {
++                            lock_delta_to_axis(&mut touch.last_movement, axis);
++                        }
+                         if movements_oppose(delta, touch.last_movement) {
+                             target = event.position;
+                             delta = accumulated;
+-                            lock_delta_to_axis(&mut delta, axis);
++                            if let Some(axis) = lock {
++                                lock_delta_to_axis(&mut delta, axis);
++                            }
+                         }
+                         touch.emitted_position = target;
+                         recognized.push(RecognizedTouchGesture::Scroll(scroll_event(
+@@ -799,7 +818,7 @@ impl TouchGestureRecognizer {
+                             delta,
+                             TouchPhase::Started,
+                         )));
+-                        self.state = TouchGestureState::Panning { touch, axis };
++                        self.state = TouchGestureState::Panning { touch, lock };
+                     } else {
+                         self.state = TouchGestureState::Pending {
+                             touch,
+@@ -816,14 +835,16 @@ impl TouchGestureRecognizer {
+                     } else {
+                         // The first movement picks the axis; from here on this
+                         // is an ordinary pan, so let the pan arm emit it.
+-                        let axis = dominant_axis(accumulated);
+-                        self.state = TouchGestureState::Panning { touch, axis };
++                        let lock = (!self.free_pan).then_some(dominant_axis(accumulated));
++                        self.state = TouchGestureState::Panning { touch, lock };
+                         return self.handle_event_at(event, now);
+                     }
+                 }
+-                TouchGestureState::Panning { mut touch, axis } if touch.id == event.id => {
++                TouchGestureState::Panning { mut touch, lock } if touch.id == event.id => {
+                     let mut raw_delta = event.position - touch.last_position;
+-                    lock_delta_to_axis(&mut raw_delta, axis);
++                    if let Some(axis) = lock {
++                        lock_delta_to_axis(&mut raw_delta, axis);
++                    }
+                     if raw_delta != Point::default() {
+                         touch.last_movement = raw_delta;
+                     }
+@@ -831,14 +852,18 @@ impl TouchGestureRecognizer {
+                     touch.last_position = event.position;
+                     let mut target = event.predicted_position.unwrap_or(event.position);
+                     let mut delta = target - touch.emitted_position;
+-                    lock_delta_to_axis(&mut delta, axis);
++                    if let Some(axis) = lock {
++                        lock_delta_to_axis(&mut delta, axis);
++                    }
+                     // Prediction error must not reverse content while the raw
+                     // touch still advances. Fall back to the raw position so a
+                     // real finger reversal remains responsive.
+                     if movements_oppose(delta, touch.last_movement) {
+                         target = event.position;
+                         delta = target - touch.emitted_position;
+-                        lock_delta_to_axis(&mut delta, axis);
++                        if let Some(axis) = lock {
++                            lock_delta_to_axis(&mut delta, axis);
++                        }
+                         if movements_oppose(delta, touch.last_movement) {
+                             target = touch.emitted_position;
+                             delta = Point::default();
+@@ -850,7 +875,7 @@ impl TouchGestureRecognizer {
+                         delta,
+                         TouchPhase::Moved,
+                     )));
+-                    self.state = TouchGestureState::Panning { touch, axis };
++                    self.state = TouchGestureState::Panning { touch, lock };
+                 }
+                 TouchGestureState::LongPressing(mut touch) if touch.id == event.id => {
+                     touch.last_position = event.position;
+@@ -933,7 +958,7 @@ impl TouchGestureRecognizer {
+                         TouchPhase::Ended,
+                     )));
+                 }
+-                TouchGestureState::Panning { touch, axis } if touch.id == event.id => {
++                TouchGestureState::Panning { touch, lock } if touch.id == event.id => {
+                     // The release deliberately contributes no velocity
+                     // sample: it usually repeats the last movement's position
+                     // with a later timestamp, which would dilute the
+@@ -952,13 +977,18 @@ impl TouchGestureRecognizer {
+                     } else {
+                         touch.velocity_tracker.velocity()
+                     };
+-                    match axis {
+-                        Axis::Vertical => velocity.x = 0.,
+-                        Axis::Horizontal => velocity.y = 0.,
++                    // delu: a free pan keeps its 2D release velocity, so its fling keeps the finger's direction
++                    if let Some(axis) = lock {
++                        match axis {
++                            Axis::Vertical => velocity.x = 0.,
++                            Axis::Horizontal => velocity.y = 0.,
++                        }
+                     }
+                     let speed = (velocity.x.powi(2) + velocity.y.powi(2)).sqrt();
+                     let mut release_delta = event.position - touch.emitted_position;
+-                    lock_delta_to_axis(&mut release_delta, axis);
++                    if let Some(axis) = lock {
++                        lock_delta_to_axis(&mut release_delta, axis);
++                    }
+                     if speed >= self.tuning.min_fling_velocity {
+                         let direction = point(velocity.x / speed, velocity.y / speed);
+                         let speed = speed.min(MAX_FLING_VELOCITY);
+@@ -1573,6 +1603,36 @@ mod tests {
+         assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(20.), px(0.)));
+     }
+ 
++    /// delu: a free-pan surface (the Graph canvas) follows both axes; every other pan keeps the lock of the two tests
++    /// above, which a list wants.
++    #[test]
++    fn free_touch_pan_keeps_both_axes() {
++        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
++        recognizer.set_free_pan(true);
++        let now = Instant::now();
++        let touch = TouchId(1);
++
++        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 100.), now);
++
++        let recognized = recognizer.handle_event_at(
++            &touch_event(touch, TouchPhase::Moved, 104., 120.),
++            now + Duration::from_millis(16),
++        );
++        let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
++            panic!("expected scroll, got {recognized:?}");
++        };
++        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(4.), px(20.)));
++
++        let recognized = recognizer.handle_event_at(
++            &touch_event(touch, TouchPhase::Moved, 134., 125.),
++            now + Duration::from_millis(32),
++        );
++        let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
++            panic!("expected scroll, got {recognized:?}");
++        };
++        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(30.), px(5.)));
++    }
++
+     #[test]
+     fn predicted_positions_lead_the_pan_but_totals_converge_on_release() {
+         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+@@ -1831,6 +1891,57 @@ mod tests {
+         }
+     }
+ 
++    /// delu: a free pan's fling keeps the finger's diagonal instead of projecting it onto one axis.
++    #[test]
++    fn free_touch_pan_fling_keeps_its_diagonal() {
++        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
++        recognizer.set_free_pan(true);
++        let now = Instant::now();
++        let touch = TouchId(1);
++
++        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 300.), now);
++        for step in 1..=5 {
++            let recognized = recognizer.handle_event_at(
++                &touch_event(
++                    touch,
++                    TouchPhase::Moved,
++                    100. + step as f32 * 10.,
++                    300. - step as f32 * 20.,
++                ),
++                now + Duration::from_millis(step * 16),
++            );
++            let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
++                panic!("expected scroll, got {recognized:?}");
++            };
++            let delta = scroll.delta.pixel_delta(px(16.));
++            assert!(
++                delta.x > px(0.) && delta.y < px(0.),
++                "a free pan step keeps both axes: {delta:?}"
++            );
++        }
++        recognizer.handle_event_at(
++            &touch_event(touch, TouchPhase::Ended, 150., 200.),
++            now + Duration::from_millis(6 * 16),
++        );
++        assert!(recognizer.has_momentum());
++
++        let mut time = now + Duration::from_millis(6 * 16);
++        let mut steps = 0;
++        while recognizer.has_momentum() {
++            time += Duration::from_millis(16);
++            if let Some(RecognizedTouchGesture::Scroll(scroll)) = recognizer.tick_momentum_at(time)
++            {
++                let delta = scroll.delta.pixel_delta(px(16.));
++                assert!(
++                    delta.x > px(0.) && delta.y < px(0.),
++                    "the fling keeps the diagonal: {delta:?}"
++                );
++                steps += 1;
++            }
++        }
++        assert!(steps > 1, "the fling ran: {steps} steps");
++    }
++
+     #[test]
+     fn slow_release_does_not_start_momentum() {
+         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index dc6938ea83af02e2c36389a790125c8688ec3bc6..f37b16ce476905b5e242cfc0cc93a31738b393e6 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -857,6 +857,9 @@ pub struct Hitbox {
+     pub content_mask: ContentMask<Pixels>,
+     /// Flags that specify hitbox behavior.
+     pub behavior: HitboxBehavior,
++    /// delu: a free touch pan starts here: GPUI's touch recognizer follows both axes for the gesture instead
++    /// of locking it to its dominant one (`InteractiveElement::free_touch_pan`).
++    pub free_pan: bool,
+     /// delu: the debug selector of the element that inserted it (`debug-selectors` builds only),
+     /// so a debug API can say what a tap at a point would hit.
+     #[cfg(feature = "debug-selectors")]
+@@ -6416,6 +6419,7 @@ impl Window {
+             bounds,
+             content_mask,
+             behavior,
++            free_pan: false,
+             #[cfg(feature = "debug-selectors")]
+             debug_selector: None,
+         };
+@@ -6423,6 +6427,20 @@ impl Window {
+         hitbox
+     }
+ 
++    /// delu: marks hitbox `id` as a free touch pan surface: the touch recognizer follows both axes for a
++    /// gesture that starts here, instead of locking it to the dominant one (`InteractiveElement::free_touch_pan`).
++    pub fn set_hitbox_free_pan(&mut self, id: HitboxId) {
++        if let Some(hitbox) = self
++            .next_frame
++            .hitboxes
++            .iter_mut()
++            .rev()
++            .find(|hitbox| hitbox.id == id)
++        {
++            hitbox.free_pan = true;
++        }
++    }
++
+     /// delu: names the hitbox `id` inserted by the current element, for `debug-selectors` builds.
+     #[cfg(feature = "debug-selectors")]
+     pub fn set_hitbox_debug_selector(&mut self, id: HitboxId, selector: String) {
+@@ -6974,6 +6992,12 @@ impl Window {
+         if !self.touch_prediction_enabled {
+             event.predicted_position = None;
+         }
++        // delu: a gesture that starts on a free-pan surface follows both axes; every other touch pan keeps the
++        // recognizer's dominant-axis lock, as list scrolling wants (InteractiveElement::free_touch_pan).
++        if event.phase == crate::TouchPhase::Started {
++            self.touch_gestures
++                .set_free_pan(self.touch_pan_is_free(event.position));
++        }
+         let recognized_gestures = self.touch_gestures.handle_event(&event);
+         if event.phase == crate::TouchPhase::Started
+             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
+@@ -7008,6 +7032,19 @@ impl Window {
+         }
+     }
+ 
++    /// delu: whether a touch at `position` starts on a free touch pan surface: a hitbox whose element called
++    /// `InteractiveElement::free_touch_pan`, with nothing occluding it in front. The touch recognizer runs before the
++    /// event reaches an element, so the hit test at the touch's start is how it learns which surface the gesture is for.
++    fn touch_pan_is_free(&self, position: Point<Pixels>) -> bool {
++        let hit = self.rendered_frame.hit_test(position);
++        hit.ids.iter().any(|id| {
++            self.rendered_frame
++                .hitboxes
++                .iter()
++                .any(|hitbox| hitbox.id == *id && hitbox.free_pan)
++        })
++    }
++
+     fn dispatch_recognized_touch_gesture(&mut self, gesture: RecognizedTouchGesture, cx: &mut App) {
+         match gesture {
+             RecognizedTouchGesture::Scroll(scroll_wheel) => {

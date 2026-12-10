@@ -1,0 +1,28 @@
+gpui: Window::set_back_handler and set_back_enabled wrap the platform back hook
+
+`PlatformWindow` already had `set_back_handler` and `set_back_enabled`, but `Window` had no wrapper, so the app could not reach the system back action. The wrapper sets what Android's back button or gesture does and declares whether the app would handle one now; with `false`, Android sends the app to the background instead of closing it. Other platforms never call either method; this patch is only the wrapper, the Android backend is 0061.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index d4ddcf04eae1c0af1d6bef1b64131bc9c46d08fa..6e07f9a85cc52f28fd5c66db514f4351d2e5c13d 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -7475,6 +7475,18 @@ impl Window {
+         self.platform_window.gpu_specs()
+     }
+ 
++    /// Sets what the system back action does (Android's back button or gesture; other
++    /// platforms never call it). delu: GPUI had the platform hook but no `Window` wrapper.
++    pub fn set_back_handler(&self, callback: impl FnMut() + 'static) {
++        self.platform_window.set_back_handler(Box::new(callback));
++    }
++
++    /// Declares whether the app would handle the system back action now; when not, Android
++    /// sends the app to the background. delu: see [`Self::set_back_handler`].
++    pub fn set_back_enabled(&self, enabled: bool) {
++        self.platform_window.set_back_enabled(enabled);
++    }
++
+     /// Perform titlebar double-click action.
+     /// This is macOS specific.
+     pub fn titlebar_double_click(&self) {

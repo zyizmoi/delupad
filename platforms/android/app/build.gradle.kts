@@ -41,7 +41,7 @@ android {
     defaultConfig {
         applicationId = "app.delu.pad"
         minSdk = 26
-        // Edge to edge is forced from 35; the app reads the insets from gpui_android (WindowInsets).
+        // Edge to edge is forced from 35; the app reads the insets from gpui_platform_android (WindowInsets).
         targetSdk = 36
         // The version comes from scripts/version.sh (root Cargo.toml is the source), through -P
         // properties that scripts/android-build.sh passes. Nothing is typed here, so nothing drifts.

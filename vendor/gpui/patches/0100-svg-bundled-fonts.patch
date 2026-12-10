@@ -1,0 +1,34 @@
+gpui: load the app's bundled faces for SVG text; a missing optional face is debug
+
+`load_bundled_fonts` loads only Zed's Plex and Lilex faces into usvg's font database (on top of the
+system fonts), so SVG `<text>` naming one of the app's faces was measured and drawn in a system
+fallback: Mermaid labels name the interface font, and the Graph compass's side words are Geist Mono.
+It now loads Delu's four bundled faces from `fonts/delu/` (Geist Mono Regular and Medium, Bricolage
+Grotesque, Newsreader) when the asset source has them. A face an app does not bundle is a debug
+line, not a warning: each app ships the faces it uses, and the upstream list includes faces Delu Pad
+does not.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/svg_renderer.rs b/crates/gpui/src/svg_renderer.rs
+index 0ac8d6718c4f63bd263f7247f7a353ef57719332..c4822c182cf3856774dcbedd391e6f2b43feb21d 100644
+--- a/crates/gpui/src/svg_renderer.rs
++++ b/crates/gpui/src/svg_renderer.rs
+@@ -508,11 +508,17 @@ fn load_bundled_fonts(asset_source: &dyn AssetSource, db: &mut usvg::fontdb::Dat
+     let font_paths = [
+         "fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf",
+         "fonts/lilex/Lilex-Regular.ttf",
++        // delu: the app's own faces, for SVG <text> (the Graph compass's side words are Geist Mono)
++        "fonts/delu/GeistMono-Regular.ttf",
++        "fonts/delu/GeistMono-Medium.ttf",
++        "fonts/delu/BricolageGrotesque-Regular.ttf",
++        "fonts/delu/Newsreader-Regular.ttf",
+     ];
+     for path in font_paths {
+         match asset_source.load(path) {
+             Ok(Some(data)) => db.load_font_data(data.into_owned()),
+-            Ok(None) => log::warn!("Bundled font not found: {path}"),
++            // delu: an app bundles only the faces it uses; one that isn't there is not a warning
++            Ok(None) => log::debug!("Bundled font not found: {path}"),
+             Err(error) => log::warn!("Failed to load bundled font {path}: {error}"),
+         }
+     }

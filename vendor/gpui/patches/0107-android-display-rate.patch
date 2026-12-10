@@ -1,0 +1,313 @@
+Android: pace frames at the display's rate
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android/display.rs b/crates/gpui_platform_android/src/android/display.rs
+index 74fbfb13b733049760d9a9fd4ed3c6a942b8f89d..97a1992b8ded47960ed225d52363b4e3301b3a3e 100644
+--- a/crates/gpui_platform_android/src/android/display.rs
++++ b/crates/gpui_platform_android/src/android/display.rs
+@@ -1,4 +1,9 @@
++use std::ffi::{c_char, c_void};
++use std::sync::OnceLock;
++use std::sync::atomic::{AtomicU32, Ordering};
++
+ use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, Point, Size, px};
++use ndk::native_window::NativeWindow;
+ use parking_lot::RwLock;
+ 
+ /// Default fallback bounds when no real display metrics have been published
+@@ -14,6 +19,92 @@ const FALLBACK_BOUNDS: Bounds<Pixels> = Bounds {
+     },
+ };
+ 
++/// The display's maximum supported refresh rate in millihertz, reported by the Java activity
++/// from `Display.getSupportedModes()` (`NativeBridge.setDisplayMaxRefreshRate`). `0` until then,
++/// which keeps the 60 Hz default.
++static MAX_REFRESH_MHZ: AtomicU32 = AtomicU32::new(0);
++
++/// Records the display's top rate. Called from Java; an implausible value is ignored.
++pub(crate) fn set_max_refresh_hz(hz: f32) {
++    if hz.is_finite() && (1.0..=1000.0).contains(&hz) {
++        MAX_REFRESH_MHZ.store((hz * 1000.0) as u32, Ordering::Relaxed);
++    }
++}
++
++/// The display's top rate once Java has reported it.
++pub(crate) fn max_refresh_hz() -> Option<f32> {
++    let millihertz = MAX_REFRESH_MHZ.load(Ordering::Relaxed);
++    (millihertz > 0).then(|| millihertz as f32 / 1000.0)
++}
++
++/// The Java side's `dev.zed.gpui.NativeBridge.setDisplayMaxRefreshRate(float)`: a static native
++/// method, so the JVM passes the class rather than an instance and no JNI calls are needed.
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_dev_zed_gpui_NativeBridge_setDisplayMaxRefreshRate(
++    _env: jni::sys::JNIEnv,
++    _class: jni::sys::jclass,
++    hz: jni::sys::jfloat,
++) {
++    set_max_refresh_hz(hz);
++}
++
++/// `ANativeWindow_setFrameRate` is API 30. The symbol is absent on older phones, where a direct
++/// reference would keep the app from loading at all, so it is looked up on first use.
++type SetFrameRate = unsafe extern "C" fn(*mut c_void, f32, i8) -> i32;
++
++const RTLD_NOW: i32 = 2;
++/// `ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT`: UI content, and the system may choose a
++/// different rate to save power.
++const FRAME_RATE_COMPATIBILITY_DEFAULT: i8 = 0;
++
++#[link(name = "dl")]
++unsafe extern "C" {
++    fn dlopen(filename: *const c_char, flag: i32) -> *mut c_void;
++    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
++}
++
++fn set_frame_rate_symbol() -> Option<SetFrameRate> {
++    static SYMBOL: OnceLock<Option<SetFrameRate>> = OnceLock::new();
++    *SYMBOL.get_or_init(|| {
++        // SAFETY: libandroid.so is loaded in every Android process, the literals outlive the
++        // calls, and the handle stays open for the life of the process. The cast only runs when
++        // dlsym found the symbol, whose signature is the NDK's ANativeWindow_setFrameRate.
++        unsafe {
++            let handle = dlopen(c"libandroid.so".as_ptr(), RTLD_NOW);
++            if handle.is_null() {
++                return None;
++            }
++            let symbol = dlsym(handle, c"ANativeWindow_setFrameRate".as_ptr());
++            (!symbol.is_null()).then(|| std::mem::transmute::<*mut c_void, SetFrameRate>(symbol))
++        }
++    })
++}
++
++/// Ask the compositor to run this surface at the display's top rate (API 30 and up). `DEFAULT`
++/// compatibility is the documented hint for UI content: the system owns the mode switch and may
++/// still choose a lower rate to save power. Called when a surface attaches; the vote ends with
++/// the surface, so a paused app holds no high-rate request.
++pub(crate) fn request_max_frame_rate(native_window: &NativeWindow) {
++    let Some(hz) = max_refresh_hz() else {
++        return;
++    };
++    let Some(set_frame_rate) = set_frame_rate_symbol() else {
++        return;
++    };
++    // SAFETY: the window is alive for the call (the caller holds it), and the signature is
++    // ANativeWindow_setFrameRate's from API 30.
++    let status = unsafe {
++        set_frame_rate(
++            native_window.ptr().as_ptr().cast(),
++            hz,
++            FRAME_RATE_COMPATIBILITY_DEFAULT,
++        )
++    };
++    if status != 0 {
++        log::debug!("ANativeWindow_setFrameRate({hz}) failed: {status}");
++    }
++}
++
+ #[derive(Debug)]
+ pub(crate) struct AndroidDisplay {
+     id: DisplayId,
+@@ -57,6 +148,9 @@ impl PlatformDisplay for AndroidDisplay {
+     }
+ 
+     fn refresh_interval(&self) -> Option<std::time::Duration> {
+-        gpui::refresh_interval_from_hz(f64::from(*self.refresh_hz.read()))
++        // The panel's top rate drives animations and the HUD's frame budget; until Java reports
++        // it, the 60 Hz default stands in.
++        let hz = max_refresh_hz().unwrap_or(*self.refresh_hz.read());
++        gpui::refresh_interval_from_hz(f64::from(hz))
+     }
+ }
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index 5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5..aebcb364f0d611500cf1c2993d0468aab83d0093 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -3,7 +3,7 @@ use std::{
+     path::{Path, PathBuf},
+     rc::Rc,
+     sync::Arc,
+-    time::Duration,
++    time::{Duration, Instant},
+ };
+ 
+ use anyhow::Result;
+@@ -298,14 +298,53 @@ impl Platform for AndroidPlatform {
+             Some(on_finish_launching);
+         let mut launched = false;
+ 
++        // Frame pacing (delu 0107). While GPUI keeps asking for frames (an animation or
++        // next-frame callbacks), dispatch on a grid of the display's interval, so a 120 Hz phone
++        // draws at 120. The grid advances by exactly one interval per frame, which keeps the
++        // average rate right even though ALooper's timeout is whole milliseconds. Otherwise the
++        // loop keeps the 16 ms heartbeat that drains the foreground mailbox and picks up timers;
++        // a resting window still presents nothing, because GPUI skips the draw when nothing is
++        // dirty.
++        let mut next_frame: Option<Instant> = None;
++
+         loop {
+             // Drain anything queued via dispatch_on_main_thread before yielding
+             // to android-activity, so user code that wraps blocking work in
+             // `cx.spawn(...)` makes progress promptly.
+             self.main_mailbox.drain();
+ 
++            // A window in the background follows GPUI's 33 ms inactive cap, not the panel's
++            // rate: it must not hold 120 wake-ups a second while the user is elsewhere.
++            let window_active = self
++                .window
++                .borrow()
++                .as_ref()
++                .is_none_or(|window| window.is_active());
++            let frame_interval = self
++                .active_display
++                .refresh_interval()
++                .unwrap_or(Duration::from_millis(16))
++                .clamp(Duration::from_millis(4), Duration::from_millis(50));
++            let frame_interval = if window_active {
++                frame_interval
++            } else {
++                frame_interval.max(Duration::from_millis(33))
++            };
++            let pending_demand = self
++                .window
++                .borrow()
++                .as_ref()
++                .is_some_and(|window| window.has_frame_demand());
++            // The display grid owns the wait while a run is under way; a demand that arrived
++            // outside a frame (a pending effect) is served with no wait at all.
++            let timeout = match next_frame {
++                Some(due) => poll_timeout(due.saturating_duration_since(Instant::now())),
++                None if pending_demand => Duration::ZERO,
++                None => Duration::from_millis(16),
++            };
++
+             let mut should_quit = false;
+-            app.poll_events(Some(Duration::from_millis(16)), |event| match event {
++            app.poll_events(Some(timeout), |event| match event {
+                 PollEvent::Wake => {}
+                 PollEvent::Timeout => {}
+                 PollEvent::Main(main_event) => {
+@@ -328,17 +367,29 @@ impl Platform for AndroidPlatform {
+                 launched = true;
+             }
+ 
+-            // Drive `request_frame` continuously so GPUI's internal dirty
+-            // tracker can re-render after `cx.notify()`. GPUI is smart
+-            // enough to skip the actual draw when nothing has changed, so
+-            // calling this every ~16ms is the same shape every other GPUI
+-            // backend uses (`requestAnimationFrame` on web, surface frame
+-            // callbacks on wayland) — without it, click handlers fire but
+-            // the screen never updates, which looks for all the world like
+-            // touch is broken.
++            // Drive `request_frame` so GPUI's internal dirty tracker can re-render after
++            // `cx.notify()`. GPUI skips the actual draw when nothing has changed, and asks for
++            // another frame through `schedule_frame` only while one is needed; the timeout above
++            // turns that into the display's cadence (or the idle heartbeat).
+             if launched {
+                 if let Some(window) = self.window.borrow().as_ref() {
+-                    window.dispatch_request_frame(RequestFrameOptions::default());
++                    let now = Instant::now();
++                    if next_frame.is_none_or(|due| now >= due) {
++                        window.dispatch_request_frame(RequestFrameOptions::default());
++                        if window.take_frame_demand() {
++                            // A run of frames (an animation): the next one is one display
++                            // interval on the grid. A long frame skips its missed slots instead
++                            // of presenting a burst to catch up.
++                            let mut due = next_frame.unwrap_or(now) + frame_interval;
++                            while due <= now {
++                                due += frame_interval;
++                            }
++                            next_frame = Some(due);
++                        } else {
++                            // A lone frame is not paced, so the next input paints at once.
++                            next_frame = None;
++                        }
++                    }
+                     // After the frame has settled, reconcile the soft keyboard with whatever
+                     // input handler GPUI ended up wanting registered (it takes and sets the
+                     // handler on every paint; only the post-frame state is real focus).
+@@ -900,3 +951,12 @@ impl<T> ContextFor<T> for Option<T> {
+         self.ok_or_else(|| anyhow::anyhow!(msg))
+     }
+ }
++
++/// ALooper takes a whole-millisecond timeout. Round a wait up, so a sub-millisecond remainder
++/// waits once instead of spinning at zero, and a 120 Hz grid (8.333 ms) alternates 9 and 8 ms
++/// without drifting.
++fn poll_timeout(wait: Duration) -> Duration {
++    let millis = wait.as_millis() as u64;
++    let rounded = (u128::from(millis) * 1_000_000 < wait.as_nanos()) as u64;
++    Duration::from_millis(millis + rounded)
++}
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index bdd5304b2ae5ac75e8664d28cc90d8a4ac4c0e4d..11812013c17519c603140ae5c3a87cb269427607 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -3,6 +3,7 @@ use std::{
+     ops::Range,
+     rc::Rc,
+     sync::Arc,
++    sync::atomic::{AtomicBool, Ordering},
+ };
+ 
+ use android_activity::input::{ImeOptions, TextInputState, TextSpan};
+@@ -221,6 +222,9 @@ pub(crate) struct AndroidWindow {
+     /// Mirrors whether the surface is currently alive. Read by `draw` to skip
+     /// frames that arrive after `surfaceDestroyed`.
+     surface_alive: Cell<bool>,
++    /// Set by `schedule_frame` when GPUI has another frame to draw. The platform loop reads it
++    /// to pace at the display's interval; idle windows never set it.
++    frame_demand: Arc<AtomicBool>,
+ }
+ 
+ impl AndroidWindow {
+@@ -275,6 +279,7 @@ impl AndroidWindow {
+             gpu_context,
+             surface: Mutex::new(None),
+             surface_alive: Cell::new(false),
++            frame_demand: Arc::new(AtomicBool::new(false)),
+             touches: RefCell::new(super::input::TouchTracker::default()),
+         }
+     }
+@@ -319,6 +324,9 @@ impl AndroidWindow {
+         native_window: NativeWindow,
+         physical_size: Size<DevicePixels>,
+     ) -> Result<()> {
++        // delu 0107: ask the compositor for the panel's top rate, so a 120 Hz phone presents at
++        // 120 while the app animates. No-op before Java reports the rate or below API 30.
++        super::request_max_frame_rate(&native_window);
+         let surface = WindowSurface(native_window);
+         *self.surface.lock() = Some(surface.clone());
+         self.surface_alive.set(true);
+@@ -680,6 +688,17 @@ impl AndroidWindow {
+         }
+     }
+ 
++    /// Whether GPUI has asked for another frame since the last check.
++    pub(crate) fn has_frame_demand(&self) -> bool {
++        self.frame_demand.load(Ordering::Acquire)
++    }
++
++    /// Takes the demand flag: the platform loop uses it to decide how long to wait before the
++    /// next dispatch. Only `schedule_frame` sets it.
++    pub(crate) fn take_frame_demand(&self) -> bool {
++        self.frame_demand.swap(false, Ordering::AcqRel)
++    }
++
+     pub(crate) fn dispatch_request_frame(&self, options: RequestFrameOptions) {
+         invoke_callback(self, |callbacks| {
+             if let Some(handler) = callbacks.request_frame.as_mut() {
+@@ -1082,6 +1101,13 @@ impl PlatformWindow for AndroidWindow {
+         self.callbacks.borrow_mut().request_frame = Some(callback);
+     }
+ 
++    fn schedule_frame(&self) {
++        // delu 0107: GPUI has another frame to draw (an animation, next-frame callbacks or a
++        // pending effect). The platform loop reads this and waits the display's interval rather
++        // than its 60 Hz heartbeat, so animations run at 120 Hz on a 120 Hz panel.
++        self.frame_demand.store(true, Ordering::Release);
++    }
++
+     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
+         self.callbacks.borrow_mut().input = Some(callback);
+     }

@@ -174,6 +174,7 @@ pub fn run() -> Result<()> {
         ":!docs",
         ":!design",
         ":!xtask/src/guard/brand.rs",
+        ":!vendor/gpui/crates/gpui/src/profiler/journal.rs",
         ":!vendor/zed/crates/gpui/src/profiler/journal.rs",
         // CC0's "quiet enjoyment" clause in upstream notify's licence file (vendor/notify).
         ":!vendor/notify/LICENSE-CC0",
