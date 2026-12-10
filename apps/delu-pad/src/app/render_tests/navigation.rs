@@ -2125,10 +2125,13 @@ fn the_view_submenu_shows_the_checked_preset_at_both_widths(cx: &mut TestAppCont
             "dm-view-read",
             "dm-view-focus",
             "dm-view-width",
-            "dm-view-refs",
         ] {
             assert!(cx.debug_bounds(row).is_some(), "{w}: {row} in View ▸");
         }
+        assert!(
+            cx.debug_bounds("dm-view-refs").is_none(),
+            "{w}: the references row left View ▸ with slice 12"
+        );
         if crate::on_top::SUPPORTED {
             assert!(
                 cx.debug_bounds("dm-view-on-top").is_some(),
@@ -2260,6 +2263,69 @@ fn the_doc_menu_is_cut_to_six_rows_at_both_widths(cx: &mut TestAppContext) {
             cx.notify();
         });
     }
+}
+
+/// UX slice 12 (E2): references merge into the Connections panel's Linked here.
+/// A note with backlinks draws no references foot at either width, the ⋯ menu
+/// has no references row, and the panel still lists the linking note.
+#[gpui::test]
+fn a_linked_note_draws_no_references_foot_at_either_width(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nQuotas everywhere.\n".to_owned(),
+        ),
+        (
+            "Newsletter".to_owned(),
+            "# Newsletter\n\nFirst para.\n\nSecond para links [[Parking]] here.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    // The startup listing is unparsed until loading ends; end it and re-list parsed, so
+    // the listing's wiki scan names Newsletter as linking to Parking (the production path).
+    ws.update(cx, |w, cx| {
+        #[cfg(not(target_family = "wasm"))]
+        w.store.end_loading(Vec::new());
+        let listed = w.store.list();
+        w.entries.set(listed);
+        w.sort();
+        cx.notify();
+    });
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the linked-to note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        assert!(
+            cx.debug_bounds("refs").is_none(),
+            "{w}: no references foot under a note with backlinks"
+        );
+        assert!(
+            cx.debug_bounds("refs-tab-back").is_none(),
+            "{w}: no backlinks tab either"
+        );
+        assert!(
+            cx.debug_bounds("dm-view-refs").is_none(),
+            "{w}: no references row"
+        );
+    }
+    // The panel's Linked here still carries the linking note (slice 11's home).
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-linked-here").is_some(),
+        "Linked here heads the panel List"
+    );
 }
 
 /// Coordinator follow-up on slice 7: on a phone the ⋯ submenus drill into the same

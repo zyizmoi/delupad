@@ -562,8 +562,6 @@ pub enum Confirm {
     EmptyTrash,
     /// 设置 › 文档库 → 清理未使用资源: the sweep's file names and sizes (#237).
     RemoveUnused(Vec<(String, u64)>),
-    /// 隐藏引用列表 (with 不再提示) / 显示引用列表.
-    Refs { show: bool, no_ask: bool },
     /// The open document could not be written before it was to be replaced
     /// (another document, 新建, 退出): 重试 / 放弃修改, then carry on.
     SaveFailed,
@@ -2413,8 +2411,6 @@ impl Workspace {
                 EditorEvent::OpenRelative(url) => this.open_relative(url, window, cx),
                 EditorEvent::OpenFile(path) => this.open_in_own_window(path, window, cx),
                 EditorEvent::OpenDoc(id) => this.open(id, window, cx),
-                EditorEvent::OpenDocAt(id, ordinal) => this.open_at(id, *ordinal, window, cx),
-                EditorEvent::HideRefs => this.ask_refs(false, cx),
                 // from inside the editor's own update: leave once that finishes
                 EditorEvent::FocusEscape => {
                     cx.defer_in(window, |w, window, cx| w.leave_focus(window, cx))
@@ -3925,18 +3921,12 @@ impl Workspace {
                 opened: e.meta.opened,
             })
             .collect();
-        let backlinks = self.linked_here(&id);
-        let hidden = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .is_some_and(|e| e.meta.refs_hidden);
-        ed.update(cx, |e, cx| e.set_links(id, docs, backlinks, hidden, cx));
+        ed.update(cx, |e, cx| e.set_links(id, docs, cx));
         self.shell_sync_props(cx);
     }
 
-    /// The notes linking to `id`, with the paragraphs that do: the editor's reference list and
-    /// the Connections panel's Linked here section read this one list.
+    /// The notes linking to `id`, with the paragraphs that do: the Connections
+    /// panel's Linked here section reads this list.
     pub(crate) fn linked_here(&self, id: &str) -> Vec<crate::editor::links::Backlink> {
         self.entries
             .iter()
@@ -3949,63 +3939,6 @@ impl Workspace {
                 })
             })
             .collect()
-    }
-
-    /// A 反向引用 line: open that document at its `ordinal`th block.
-    pub(crate) fn open_at(
-        &mut self,
-        id: &str,
-        ordinal: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.try_open(id, window, cx) {
-            return;
-        }
-        let Some(ed) = self.editor.clone() else {
-            return;
-        };
-        ed.update(cx, |e, cx| {
-            let mut n = 0;
-            let mut target = None;
-            e.core.doc.for_each_block(|b| {
-                if n == ordinal {
-                    target = Some(b.id);
-                }
-                n += 1;
-            });
-            if let Some(b) = target {
-                e.scroll_to_block(b, cx);
-            }
-        });
-    }
-
-    /// 隐藏引用列表 / 显示引用列表: confirm first (hiding can skip it with 不再提示).
-    pub(crate) fn ask_refs(&mut self, show: bool, cx: &mut Context<Self>) {
-        if !show && self.store.settings().refs_hide_no_ask {
-            return self.set_refs_hidden(true, cx);
-        }
-        self.confirm = Some(Confirm::Refs {
-            show,
-            no_ask: false,
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn set_refs_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
-        let Some(id) = self.current.clone() else {
-            return;
-        };
-        if self
-            .store
-            .update_meta(&id, |m| m.refs_hidden = hidden)
-            .is_ok()
-            && let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id)
-        {
-            e.meta.refs_hidden = hidden;
-        }
-        self.sync_links(cx);
-        cx.notify();
     }
 }
 
