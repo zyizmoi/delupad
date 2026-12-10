@@ -448,6 +448,9 @@ pub enum Decoration {
         /// left-reading mark starts at `left`, a right-reading one ends at `width - right`.
         left: Pixels,
         right: Pixels,
+        /// The row's collapsed margin above the block: the first line starts this far
+        /// below the row top, and the mark centres on it.
+        gap: Pixels,
         rtl: bool,
         line_height: Pixels,
         /// The mark's flex margin on the text side: the row's spacer is this wider than the
@@ -601,6 +604,7 @@ impl Element for NotePageElement {
                         Decoration::LineMark {
                             left,
                             right,
+                            gap,
                             rtl,
                             line_height,
                             trailing,
@@ -618,7 +622,7 @@ impl Element for NotePageElement {
                             } else {
                                 left
                             };
-                            let y = ((line_height - measured.height) / 2.).max(px(0.));
+                            let y = gap + ((line_height - measured.height) / 2.).max(px(0.));
                             decs.push((el, point(x, y + shift)));
                         }
                     }
@@ -680,6 +684,7 @@ impl Element for NotePageElement {
                         Decoration::LineMark {
                             left,
                             right,
+                            gap,
                             rtl,
                             line_height,
                             trailing,
@@ -697,7 +702,7 @@ impl Element for NotePageElement {
                             } else {
                                 left
                             };
-                            let y = ((line_height - measured.height) / 2.).max(px(0.));
+                            let y = gap + ((line_height - measured.height) / 2.).max(px(0.));
                             decs.push((el, point(x, y + shift)));
                         }
                     }
