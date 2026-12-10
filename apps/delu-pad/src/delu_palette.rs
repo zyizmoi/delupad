@@ -1229,7 +1229,7 @@ impl Workspace {
                             .children(sub),
                     )
                     .child(div().flex_none().flex().items_center().gap(px(4.)).when(
-                        pm.hints || cmd.act == Act::TurnTodo,
+                        pm.hints,
                         |d| {
                             d.children(caps.into_iter().map(|cap| {
                                 kbd(cap.clone()).debug_selector(|| format!("pal-cap-{cap}"))
@@ -1409,12 +1409,12 @@ fn chips_bar(press: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> S
         let p = press.clone();
         div()
             .id(id)
-            .flex_none()
+            .debug_selector(move || id.to_owned())
             .h(px(36.))
-            .px(px(14.))
+            .px(px(10.))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(4.))
             .rounded_full()
             .border_1()
             .border_color(ink(Token::Rule3))
@@ -1424,14 +1424,14 @@ fn chips_bar(press: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> S
             .child(
                 div()
                     .font_family(theme::MONO_FONT)
-                    .text_size(px(14.))
+                    .text_size(px(12.5))
                     .text_color(ink(Token::Ink3))
                     .child(sym),
             )
             .child(
                 div()
-                    .text_size(px(14.5))
-                    .font_weight(FontWeight(650.))
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight(600.))
                     .text_color(ink(Token::Ink))
                     .child(label),
             )
@@ -1452,11 +1452,11 @@ fn chips_bar(press: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> S
                 .id("pal-chips-scroll")
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(6.))
                 .flex_1()
                 .min_w_0()
                 .overflow_x_scroll()
-                .px(px(10.))
+                .px(px(8.))
                 .child(chip("chip-cmd", ">", "Commands", ">"))
                 .child(chip("chip-tag", "#", "Tags", "#"))
                 .child(chip("chip-link", "[[", "Links", "[["))

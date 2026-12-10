@@ -18,14 +18,7 @@ fn main_views_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     for s in SIZES {
         draw(cx, &ws, s);
-        for v in [
-            View::Default,
-            View::Folder,
-            View::Trash,
-            View::List(crate::delu_shell::Quick::Today),
-            View::List(crate::delu_shell::Quick::Inbox),
-            View::List(crate::delu_shell::Quick::Pinned),
-        ] {
+        for v in [View::Default, View::Folder, View::Trash, View::Pinned] {
             ws.update(cx, |w, cx| w.show_view(v, cx));
             draw(cx, &ws, s);
         }
@@ -72,7 +65,7 @@ fn settings_pages_draw(cx: &mut TestAppContext) {
 
 /// The sidebar toggle is in one place on every screen and width, open or closed, and it works
 /// from both states. Screens: the note, the Graph, Table, a folder page, Trash, Settings, Home
-/// and a Today page. (The palette is a modal layer over the screen, not a screen: its own close
+/// and a Pinned page. (The palette is a modal layer over the screen, not a screen: its own close
 /// is its top-left control, and the page's toggle is under it and unchanged when it closes.)
 #[gpui::test]
 fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
@@ -88,7 +81,7 @@ fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
         (note, folder)
     });
     let screens = [
-        "note", "graph", "table", "folder", "trash", "settings", "home", "today",
+        "note", "graph", "table", "folder", "trash", "settings", "home", "pinned",
     ];
     // The toggle's box is read at rest, and a shell move runs on the real animation clock
     // (`design::motion::since`); a state change is drawn synchronously before the next read, so
@@ -132,7 +125,7 @@ fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
                             }
                         }
                         "home" => w.show_view(View::Default, cx),
-                        _ => w.show_view(View::List(crate::delu_shell::Quick::Today), cx),
+                        _ => w.show_view(View::Pinned, cx),
                     }
                     cx.notify();
                 });
@@ -380,11 +373,14 @@ fn the_sidebar_rows_carry_row_probes(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
         crate::devtools::shown_rows(window)
     });
-    for title in [
-        "Today", "Inbox", "Pinned", "Graph", "Project", "Alpha", "Beta",
-    ] {
+    for title in ["Today", "Pinned", "Graph", "Project", "Alpha", "Beta"] {
         assert!(shown.iter().any(|t| t == title), "{title}: {shown:?}");
     }
+    // every note is filed in Project: no Inbox section, so no Inbox probe either
+    assert!(
+        !shown.iter().any(|t| t == "Inbox"),
+        "Inbox is absent at zero: {shown:?}"
+    );
 }
 
 /// The cached regions fill their slots: the status bar and the top bar span the content (to the
@@ -1051,6 +1047,19 @@ fn key_hints_follow_the_platform(cx: &mut TestAppContext) {
         cx.debug_bounds("pal-cap-Ctrl").is_none() && cx.debug_bounds("pal-cap-⌘").is_none(),
         "no key caps without a keyboard"
     );
+    assert!(
+        cx.debug_bounds("pal-cap-- []").is_none(),
+        "no Turn-block cap without a keyboard either (QA3)"
+    );
+    // QA3: the bottom chip row clipped at the phone's right edge; every chip fits inside it
+    let chips = cx.debug_bounds("pal-chips").expect("the chip row");
+    for chip in ["chip-cmd", "chip-tag", "chip-link", "chip-blk"] {
+        let b = cx.debug_bounds(chip).unwrap_or_else(|| panic!("{chip}"));
+        assert!(
+            b.right() <= chips.right() + px(1.),
+            "{chip} runs past the chip row: {b:?} vs {chips:?}"
+        );
+    }
 
     // a hardware keyboard: the PC notation, in the palette and the menu alike
     touch_device(cx, true);
