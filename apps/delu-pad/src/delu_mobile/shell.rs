@@ -2384,16 +2384,6 @@ impl Workspace {
     ) -> impl IntoElement {
         let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
-        let kinds: Vec<delu_annot::Kind> = {
-            // one glyph per kind, in the order the notes come (the mockup's pill)
-            let mut k: Vec<delu_annot::Kind> = vec![];
-            for c in self.reader.live() {
-                if !k.contains(&c.kind) {
-                    k.push(c.kind);
-                }
-            }
-            k
-        };
         let count = self.reader.live().count();
         let reading = self
             .reader
@@ -2423,7 +2413,6 @@ impl Workspace {
         };
         phone_bottom_bar(
             count,
-            &kinds,
             reading,
             safe,
             super::env(cx).size.0,

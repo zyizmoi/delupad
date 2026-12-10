@@ -63,7 +63,7 @@ Every UI feature has its own cropped screenshot (pear box shows the feature); in
 | Inbox | `lists.inbox` | Notes waiting to be filed |
 | Motion | `motion.level` | Off / Gentle / Playful animation setting |
 | Themes | `theme.page` | Light/dark and the page style (serif/sans/mono, sizes) |
-| Phone dock | `phone.dock` | Bottom bar on a phone: search, notes count, mic, Check me |
+| Phone dock | `phone.dock` | Bottom bar on a phone: search, notes count, Check me (mic in dev builds only) |
 | Library drawer | `phone.drawer` | The sidebar slides over the page on a phone |
 | Note sheet | `phone.sheet` | A reader note opens as a sheet above the keyboard |
 | Android IME and insets | `android.ime` | Keyboard, safe zones and system Back on Android |
@@ -226,7 +226,7 @@ Open with ⌘, or the palette. On a phone it is a list first, then one page at a
 
 Phones and tablets get the whole app; only the layout moves.
 
-- **Phone dock** (`phone.dock`) — Bottom bar: search, "7 notes" reader button, mic, and Check me. Where: phone (compact width). Status: shipped. Media: [features/phone-dock.webp](features/phone-dock.webp). Code: `delu_mobile/bottom_bar.rs`.
+- **Phone dock** (`phone.dock`) — Bottom bar: search, "7 notes" reader button, and Check me; the mic is in dev builds only (production-pending, TODO in `bottom_bar.rs`). Where: phone (compact width). Status: shipped. Media: [features/phone-dock.webp](features/phone-dock.webp). Code: `delu_mobile/bottom_bar.rs`.
 - **Library drawer** (`phone.drawer`) — The sidebar icon (top-left) slides the library over the page; opening it hides the keyboard in the same frame so focus stays put. Where: phone/tablet portrait. Status: shipped. Media: [features/phone-drawer.webp](features/phone-drawer.webp), [features/clip-phone-drawer.webm](features/clip-phone-drawer.webm). Code: `delu_mobile/shell.rs`, `layer.rs`.
 - **Note sheet** (`phone.sheet`) — Tapping a glyph or underline raises a reader sheet above the drawn sentence; glyph tabs move between notes; Argue back grows it to full height. Swipe right = Fair point, left = Dismiss (Undo 8 s). Where: phone. Status: shipped. Media: [features/phone-sheet.webp](features/phone-sheet.webp), [features/clip-phone-sheet.webm](features/clip-phone-sheet.webm). Code: `delu_mobile/sheet.rs`, `delu_reader/touch_card.rs`, `delu_mobile/swipe.rs`.
 - **Glyph gutter** (`phone.gutter`) — On narrow screens each note is one kind glyph at the top of its block (pear for yours). Where: phone/tablet. Status: shipped. Media: [features/phone-gutter.webp](features/phone-gutter.webp). Code: `delu_mobile/gutter.rs`.

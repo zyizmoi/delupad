@@ -50,8 +50,9 @@ dev_library_path "$root"
 
 build() {
   # perf-hud: the two personal dev builds (debug and RELEASE=1) carry the Perf HUD; the
-  # release, web and CI builds never pass the feature.
-  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features dev-keys,perf-hud)
+  # release, web and CI builds never pass the feature. dock-mic rides along: the phone dock's
+  # mic is present in dev builds and hidden in production.
+  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features dev-keys,perf-hud,dock-mic)
 }
 
 # Quits the process this script started, and only while it still runs this checkout's binary.
