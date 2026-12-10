@@ -35,6 +35,9 @@ fi
 mkdir -p "$root/target/perf-results"
 for mode in cold warm; do
   echo "perf-startup: $mode start of $bin ($runs runs)"
-  "$hf" --runs "$runs" --export-json "$root/target/perf-results/startup-$mode.json" \
+  # --warmup 1: the first probe invocation pays filesystem-cache costs hyperfine flags
+  # as an outlier; the warmup invocation is discarded and is cold/warm in its own right
+  # (fresh library, or an uncounted first launch), so the modes stay honest.
+  "$hf" --warmup 1 --runs "$runs" --export-json "$root/target/perf-results/startup-$mode.json" \
     "python3 tools/perf/startup_probe.py --binary '$bin' --mode $mode"
 done
