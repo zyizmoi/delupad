@@ -1,7 +1,7 @@
 //! The joyride tour (docs/plans/joyride.md): card bounds at desktop widths,
 //! anchor clearance, deck walking, and the borrowed selection.
 
-use super::draw;
+use super::{draw, open_library};
 use crate::joyride::Stop;
 use gpui::px;
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
@@ -166,10 +166,16 @@ fn tour_restores_the_caret_it_borrowed(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
     let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
-    // Park the caret at the end of the first body block.
+    // Park the caret inside the first text block (the paragraph, not the
+    // heading): the block stop 3 borrows.
     let (block, at) = ed.read_with(cx, |e, _| {
         let units = e.core.units();
-        let u = units.get(1).or_else(|| units.first()).expect("a block");
+        let u = units
+            .iter()
+            .skip(1)
+            .find(|u| e.core.text_of(u.id).is_some_and(|t| t.text.contains('.')))
+            .or_else(|| units.get(1))
+            .expect("a text block");
         let len = e.core.text_of(u.id).map_or(0, |t| t.text.len());
         (u.id, len.min(3))
     });
@@ -185,6 +191,17 @@ fn tour_restores_the_caret_it_borrowed(cx: &mut TestAppContext) {
     assert_ne!(
         borrowed.head.offset, at,
         "stop 3 selected the first sentence over the parked caret"
+    );
+    assert_eq!(
+        borrowed.anchor.block, block,
+        "the borrowed selection is on the first text block"
+    );
+    let block_bounds = ed
+        .read_with(cx, |e, _| e.painted_block_bounds(block))
+        .expect("the block is painted");
+    assert!(
+        !hits(card(cx), block_bounds),
+        "the card sits clear of its block: {block_bounds:?}"
     );
     ws.update(cx, |w, cx| w.joyride_end(cx));
     let restored = ed.read_with(cx, |e, _| e.core.sel);
@@ -484,4 +501,36 @@ fn tour_keys_never_reach_the_editor(cx: &mut TestAppContext) {
         current(cx, &ws).is_some(),
         "the tour is still up after plain keys"
     );
+}
+
+#[gpui::test]
+fn joyride_graph_card_sits_beside_the_graph_row(cx: &mut TestAppContext) {
+    // At 12+ notes the Graph stop joins the deck, anchored to the sidebar
+    // Graph row: its card sits beside the row, not across the editor.
+    let owned: Vec<String> = (0..13).map(|i| format!("Note {i}")).collect();
+    let names: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let (ws, cx) = open_library(cx, &names);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.joyride_seen = false, cx);
+        w.joyride_start(cx);
+    });
+    draw(cx, &ws, (1920., 1080.));
+    let mut found = false;
+    for _ in 0..7 {
+        advance(cx, &ws, 1);
+        draw(cx, &ws, (1920., 1080.));
+        if current(cx, &ws) == Some(Stop::Graph) {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "the Graph stop joined the deck at 13 notes");
+    let row = cx.debug_bounds("dl-graph-row").expect("the Graph row");
+    let page = cx.debug_bounds("page-text").expect("the text column");
+    let card = card(cx);
+    assert!(
+        card.origin.x < page.origin.x,
+        "the card sits beside the sidebar row, left of the text column: {card:?} vs {page:?}"
+    );
+    assert!(!hits(card, row), "the card must not cover the Graph row");
 }
