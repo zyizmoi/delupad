@@ -150,6 +150,9 @@ fn frames_line(
     label: &str,
     samples: &[gpui::render_counts::FrameSample],
     refresh: Option<Duration>,
+    active: bool,
+    power: gpui::PowerMode,
+    thermal: gpui::ThermalState,
 ) -> String {
     let budget_ns = refresh.map_or(16_666_667u128, |i| i.as_nanos().max(8_333_333));
     let budget_ms = budget_ns as f64 / 1e6;
@@ -212,12 +215,15 @@ fn frames_line(
     let who =
         |w: Option<&gpui::render_counts::FrameSample>| w.map_or_else(|| "none".into(), phases);
     format!(
-        "frames {} refresh {} budget {:.2} n {} iv {} missed {} of {} cost [{}] over {} present [{}] input [{}] worst-iv {} worst-cost {}",
+        "frames {} refresh {} active {} power {:?} thermal {:?} budget {:.2} n {} iv {} missed {} of {} cost [{}] over {} present [{}] input [{}] worst-iv {} worst-cost {}",
         label,
         refresh.map_or_else(
             || "assumed60".into(),
             |i| format!("{:.2}", i.as_secs_f64() * 1e3)
         ),
+        active,
+        power,
+        thermal,
         budget_ms,
         samples.len(),
         stats(intervals.clone()),
@@ -666,7 +672,14 @@ pub fn start(window: &mut Window, cx: &mut App) {
                             gpui::render_counts::FRAME_SAMPLES
                         ];
                         let n = gpui::render_counts::copy_frames(&mut buf);
-                        frames_line(&label, &buf[..n], window.refresh_interval(cx))
+                        frames_line(
+                            &label,
+                            &buf[..n],
+                            window.refresh_interval(cx),
+                            window.is_window_active(),
+                            cx.power_mode(),
+                            cx.thermal_state(),
+                        )
                     })
                     .unwrap_or_else(|e| format!("frames {label} error {e:#}"));
                 eprintln!("devtools: {line}");
@@ -850,6 +863,12 @@ pub fn start(window: &mut Window, cx: &mut App) {
             if cmd == "activate" {
                 native::activate(ns_view);
                 cx.background_executor().timer(Duration::from_millis(300)).await;
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if cmd == "place2" {
+                native::place_second(ns_view);
+                cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
             }
             #[cfg(target_os = "macos")]
@@ -1398,6 +1417,29 @@ mod native {
         }
     }
 
+    /// Moves the window to the second screen's top-left area (the fps probe's fallback when
+    /// the main display is covered by another app: an occluded window gets no display-link
+    /// ticks at all). No-op with fewer than two screens.
+    pub fn place_second(ns_view: usize) {
+        unsafe {
+            let view = ns_view as *mut Object;
+            let win: *mut Object = msg_send![view, window];
+            let screens: *mut Object = msg_send![class!(NSScreen), screens];
+            let count: usize = msg_send![screens, count];
+            if count < 2 {
+                return;
+            }
+            let screen: *mut Object = msg_send![screens, objectAtIndex: 1usize];
+            let frame: CGRect = msg_send![screen, frame];
+            let win_frame: CGRect = msg_send![win, frame];
+            let origin = CGPoint::new(
+                frame.origin.x + 40.,
+                frame.origin.y + frame.size.height - win_frame.size.height - 40.,
+            );
+            let _: () = msg_send![win, setFrameOrigin: origin];
+        }
+    }
+
     /// A parked window stays out of the user's way: an ordinary level (it never floats over
     /// anything), only the Space it opened on (NSWindowCollectionBehaviorDefault, so it neither
     /// joins every desktop nor full-screen Spaces: that showed it over the owner's work), out of the
@@ -1521,6 +1563,7 @@ mod native {
             let _: () = msg_send![app, activateIgnoringOtherApps: true];
             let nil: *mut Object = std::ptr::null_mut();
             let _: () = msg_send![win, makeKeyAndOrderFront: nil];
+            let _: () = msg_send![win, orderFront: nil];
         }
     }
 
