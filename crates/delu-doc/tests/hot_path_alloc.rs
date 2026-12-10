@@ -121,9 +121,21 @@ fn hot_path_allocations_stay_exact() {
         .plain_text();
     assert!(typed.contains("ab hello"), "typing landed: {typed:?}");
 
-    assert_eq!(parse_blocks, PARSE_BLOCKS, "note-open parse allocations changed");
-    assert_eq!(units_blocks, UNITS_BLOCKS, "unit layout allocations changed");
-    assert_eq!(type_char_blocks, TYPE_CHAR_BLOCKS, "one-char typing allocations changed");
-    assert_eq!(type_word_blocks, TYPE_WORD_BLOCKS, "one-word typing allocations changed");
+    assert_eq!(
+        parse_blocks, PARSE_BLOCKS,
+        "note-open parse allocations changed"
+    );
+    assert_eq!(
+        units_blocks, UNITS_BLOCKS,
+        "unit layout allocations changed"
+    );
+    assert_eq!(
+        type_char_blocks, TYPE_CHAR_BLOCKS,
+        "one-char typing allocations changed"
+    );
+    assert_eq!(
+        type_word_blocks, TYPE_WORD_BLOCKS,
+        "one-word typing allocations changed"
+    );
     assert_eq!(nav_blocks, 0, "glyph navigation must stay allocation-free");
 }
