@@ -5299,6 +5299,12 @@ impl Workspace {
                     return;
                 }
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && w.joyride_key(k.key.as_str(), window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.voice_key(k.key.as_str(), window, cx)
                 {
                     cx.stop_propagation();
