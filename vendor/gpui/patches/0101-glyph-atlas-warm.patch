@@ -1,0 +1,107 @@
+gpui: Window::warm_glyphs rasterizes a shaped line into the sprite atlas ahead of a scroll
+
+Zed rasterizes a glyph into an atlas tile on the frame that first paints it, so a line scrolled
+into view pays for every glyph in that frame. `warm_glyphs` walks an already-shaped `LineLayout`
+and fills the window's sprite atlas for it without drawing: one tile per glyph and horizontal
+subpixel origin (`variants`, clamped to `SUBPIXEL_VARIANTS_X`), with the same font, dilation and
+subpixel settings `paint_glyph` uses, emoji included. It adds no cache of its own, so the caller
+bounds the work by what it warms; it returns the number of tiles filled. The editor warms the
+lines just below a scroll before they are needed (`apps/delu-pad/src/editor/render.rs`).
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index ee144169d4a75e0aaf7a6e89468dd34fd6a39f07..7b85c7ce2b429eac0e5990524799f957ef5b6932 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -13,7 +13,8 @@ use crate::{
+     Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
+     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
+     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
+-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
++    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayout,
++    LineLayoutIndex,
+     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
+     MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
+     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
+@@ -5734,6 +5735,81 @@ impl Window {
+         Ok(())
+     }
+ 
++    /// Rasterises an already-shaped line into this window's sprite atlas without drawing it.
++    ///
++    /// Zed keeps atlas tiles per glyph and paints them from `paint_glyph`; a glyph first seen
++    /// mid-scroll is rasterised on that frame. Callers preparing the next screen ahead of a
++    /// scroll can hide that cost by filling the tiles here. `variants` is the number of
++    /// horizontal subpixel origins to prepare (1..=`SUBPIXEL_VARIANTS_X`); the vertical one is
++    /// always zero on macOS. Each glyph/variant is one atlas tile, so the caller must bound the
++    /// work: this method does not add tiles to a cache of its own.
++    pub fn warm_glyphs(
++        &mut self,
++        layout: &LineLayout,
++        color: Hsla,
++        variants: u8,
++    ) -> Result<usize> {
++        let scale_factor = self.scale_factor();
++        let dilation = self.text_system().glyph_dilation_for_color(color);
++        let variants = variants.clamp(1, SUBPIXEL_VARIANTS_X);
++        let mut seen = FxHashSet::default();
++        let mut tiles = 0;
++        for run in &layout.runs {
++            let subpixel_rendering =
++                self.should_use_subpixel_rendering(run.font_id, layout.font_size);
++            for glyph in &run.glyphs {
++                if glyph.is_emoji {
++                    let params = RenderGlyphParams {
++                        font_id: run.font_id,
++                        glyph_id: glyph.id,
++                        font_size: layout.font_size,
++                        subpixel_variant: Point::default(),
++                        scale_factor,
++                        is_emoji: true,
++                        subpixel_rendering: false,
++                        dilation: 0,
++                    };
++                    if !seen.insert(params.clone()) {
++                        continue;
++                    }
++                    if !self.text_system().raster_bounds(&params)?.is_zero() {
++                        self.sprite_atlas
++                            .get_or_insert_with(params.clone().into(), &mut || {
++                                let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
++                                Ok(Some((size, Cow::Owned(bytes))))
++                            })?;
++                        tiles += 1;
++                    }
++                    continue;
++                }
++                for x in 0..variants {
++                    let params = RenderGlyphParams {
++                        font_id: run.font_id,
++                        glyph_id: glyph.id,
++                        font_size: layout.font_size,
++                        subpixel_variant: Point::new(x, 0),
++                        scale_factor,
++                        is_emoji: false,
++                        subpixel_rendering,
++                        dilation,
++                    };
++                    if !seen.insert(params.clone()) {
++                        continue;
++                    }
++                    if !self.text_system().raster_bounds(&params)?.is_zero() {
++                        self.sprite_atlas
++                            .get_or_insert_with(params.clone().into(), &mut || {
++                                let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
++                                Ok(Some((size, Cow::Owned(bytes))))
++                            })?;
++                        tiles += 1;
++                    }
++                }
++            }
++        }
++        Ok(tiles)
++    }
++
+     fn should_use_subpixel_rendering(&self, font_id: FontId, font_size: Pixels) -> bool {
+         // Checked first because it's cheap, while some platforms lock the window to read its
+         // background appearance, and this runs for every glyph.

@@ -1,0 +1,105 @@
+Android asks the IME about the editor only when something may have changed
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index d11eb6681fb13f8d8e7f64302598a4aba727eeb5..e2b0d5238426b21e7b9ef37465acd50c8f61be02 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -4,6 +4,7 @@ use std::{
+     rc::Rc,
+     sync::Arc,
+     sync::atomic::{AtomicBool, Ordering},
++    time::{Duration, Instant},
+ };
+ 
+ use android_activity::AndroidAppWaker;
+@@ -14,7 +15,8 @@ use gpui::{
+     DispatchEventResult,
+     GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+     PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+-    Scene, Size, TextInputConfiguration, WindowAppearance, WindowBackgroundAppearance,
++    Scene, Size, TextInputConfiguration, TouchEvent, TouchPhase, WindowAppearance,
++    WindowBackgroundAppearance,
+     WindowBounds, WindowControlArea, WindowInsets, WindowParams, WindowVisibility, px,
+ };
+ 
+@@ -128,6 +130,14 @@ struct WindowState {
+     /// the gesture itself could send an empty state (the handler is still being installed),
+     /// which the IME took as the new buffer and later re-sent as an insertion.
+     ime_needs_push: bool,
++    /// Input arrived that may have moved the caret, the selection or the text, so the IME's
++    /// buffer may no longer match the editor's. Set by [`AndroidWindow::dispatch_input`] for
++    /// everything but a touch move; `reconcile_keyboard` consumes it.
++    ime_recheck: bool,
++    /// When the editor's state was last compared with the IME's. A slow fallback for a caret
++    /// that moved without input (an undo from a menu, an external edit), so the comparison does
++    /// not have to run on every frame.
++    ime_resynced_at: Option<Instant>,
+     /// Whether the app would handle the system Back action (navigation depth > 0).
+     back_enabled: bool,
+     /// Whether frames drawn now are shown (a surface is alive).
+@@ -273,6 +283,8 @@ impl AndroidWindow {
+                 ime_inset_seen: false,
+                 ime_hidden_ticks: 0,
+                 ime_needs_push: false,
++                ime_recheck: true,
++                ime_resynced_at: None,
+                 focused_field_bottom_y: None,
+                 insets: WindowInsets::default(),
+                 back_enabled: false,
+@@ -460,6 +472,14 @@ impl AndroidWindow {
+ 
+     /// Forwards one input event to GPUI's input callback and returns what it did with it.
+     pub(crate) fn dispatch_input(&self, event: PlatformInput) -> DispatchEventResult {
++        // A touch move is a scroll: it cannot move the caret. Everything else can.
++        if !matches!(
++            event,
++            PlatformInput::MouseMove(_)
++                | PlatformInput::Touch(TouchEvent { phase: TouchPhase::Moved, .. })
++        ) {
++            self.state.borrow_mut().ime_recheck = true;
++        }
+         if let PlatformInput::MouseMove(ev) = &event {
+             self.state.borrow_mut().mouse_position = ev.position;
+         }
+@@ -768,11 +788,14 @@ impl AndroidWindow {
+     /// reading this does nothing, which also keeps devices whose inset query
+     /// is unavailable (pre-API-30) on the old behaviour.
+     fn note_system_keyboard(&self) {
+-        let inset = super::ime::keyboard_bottom_inset();
+-        let mut state = self.state.borrow_mut();
+-        if !state.keyboard_visible {
++        // delu 0110: check the flag first. The inset query crosses into the activity (FindClass,
++        // GetStaticField, root window insets) and used to run on every frame even with the
++        // keyboard down, which is every frame of a scroll.
++        if !self.state.borrow().keyboard_visible {
+             return;
+         }
++        let inset = super::ime::keyboard_bottom_inset();
++        let mut state = self.state.borrow_mut();
+         if inset > px(0.) {
+             state.ime_inset_seen = true;
+             state.ime_hidden_ticks = 0;
+@@ -903,7 +926,22 @@ impl AndroidWindow {
+     /// focus moves to another block. Typing then diffs against the IME's stale buffer and lands
+     /// in the wrong place, so when the editor's text or selection differs from the last state the
+     /// IME and the editor agreed on (and nothing is being composed), push the editor's.
++    ///
++    /// delu 0110: only after input that can move the caret or the text. This used to run on every
++    /// frame, and each run clones the focused block's text twice (once for the state, once for
++    /// the snapshot) and compares them, on the main thread after every draw.
+     fn resync_ime(&self, app: &android_activity::AndroidApp) {
++        let now = Instant::now();
++        {
++            let mut state = self.state.borrow_mut();
++            let stale = state
++                .ime_resynced_at
++                .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(500));
++            if !std::mem::take(&mut state.ime_recheck) && !stale {
++                return;
++            }
++            state.ime_resynced_at = Some(now);
++        }
+         let Some(last) = self.state.borrow().last_ime_state.clone() else { return };
+         if last.compose_range().is_some() {
+             return;

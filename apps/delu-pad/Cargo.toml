@@ -60,12 +60,12 @@ devtools = ["gpui/render-counts"]
 # as trace sections so a Perfetto capture names them (patch 0123).
 perf-hud = ["gpui/render-counts", "trace-slices"]
 # Named sections for a frame's phases (vendor patch 0123): `gpui` opens them around the draw and
-# its phases, `gpui_wgpu` around acquire, scene, upload, encode, submit and present, and
-# `gpui_android` installs ATrace as the sink, so Android's System Tracing records them as slices
+# its phases, `gpui_renderer_wgpu` around acquire, scene, upload, encode, submit and present, and
+# `gpui_platform_android` installs ATrace as the sink, so Android's System Tracing records them as slices
 # next to the Vulkan and BufferQueue ones. Cost when the device is not tracing: one
 # `ATrace_isEnabled` per frame plus a thread-local read per section. Dev and personal builds only
 # (docs/development/phone-trace.md); a release graph has none of the calls.
-trace-slices = ["gpui/trace-slices", "gpui_android/trace-slices"]
+trace-slices = ["gpui/trace-slices", "gpui_platform_android/trace-slices"]
 # The owner's personal builds (scripts/linux-personal.sh, scripts/android-build.sh --personal): the
 # provider key the compiler bakes in at build time (build.rs, DELU_PERSONAL_KEY_FILE). Never a
 # release or CI graph: `cargo xtask guard no-hotpatch` keeps it off by default, and the guard's
@@ -84,7 +84,7 @@ delu-doc.workspace = true
 anyhow.workspace = true
 async-lock = "3.4"
 dirs.workspace = true
-gpui = { path = "../../vendor/zed/crates/gpui" }
+gpui = { path = "../../vendor/gpui/crates/gpui" }
 quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -137,7 +137,7 @@ subsecond = { version = "=0.7.10", optional = true }
 
 # The web build (wasm32, a live demo for the site) runs single-threaded on stable.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
+gpui_platform = { path = "../../vendor/gpui/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
 # Delu's providers on desktop: the OS keychain for keys, rig (delu-llm) for the
 # providers, and the battery state for the "not on battery" gate. Also built-in git sync, the
 # folder watcher and the local embedding model.
@@ -155,8 +155,8 @@ starship-battery = { version = "0.12", default-features = false }
 libc = { workspace = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", default-features = false }
-gpui_web = { path = "../../vendor/zed/crates/gpui_web", default-features = false }
+gpui_platform = { path = "../../vendor/gpui/crates/gpui_platform", default-features = false }
+gpui_platform_web = { path = "../../vendor/gpui/crates/gpui_platform_web", default-features = false }
 uuid = { workspace = true, features = ["js"] }
 wasm-bindgen = "0.2"
 # `hotpatch` on the web: joins the dx dev server's websocket, as dioxus-web does (GPUI's own hot reload is desktop only).
@@ -168,11 +168,11 @@ wasm-bindgen-futures = "0.4"
 
 # Android (platforms/android, scripts/android-build.sh): the platform backend and its logger.
 [target.'cfg(target_os = "android")'.dependencies]
-gpui_android = { path = "../../vendor/zed/crates/gpui_android" }
+gpui_platform_android = { path = "../../vendor/gpui/crates/gpui_platform_android" }
 # libgit2's TLS: OpenSSL built from source for the NDK (there is no system OpenSSL to link).
 delu-git = { workspace = true, features = ["vendored-openssl"] }
 android_logger = "0.14"
-# The JNI bridges (power state, shared folders); the same version gpui_android builds with.
+# The JNI bridges (power state, shared folders); the same version gpui_platform_android builds with.
 jni = "0.22"
 # The on-device git probe (src/android/probe.rs) makes its own bare remote.
 git2 = { version = "0.21", default-features = false }
@@ -189,7 +189,7 @@ objc = "0.2"
 # VisualTestContext draw whole views in a debug build, where its debug_asserts
 # (one `hover` per element, one tooltip, ...) fire. Test builds only.
 [dev-dependencies]
-gpui = { path = "../../vendor/zed/crates/gpui", features = ["test-support", "debug-selectors"] }
+gpui = { path = "../../vendor/gpui/crates/gpui", features = ["test-support", "debug-selectors"] }
 delu-doc = { workspace = true, features = ["test-state-root"] }
 
 # editor::text::tests drives the macOS text system directly.
@@ -198,15 +198,15 @@ delu-doc = { workspace = true, features = ["test-state-root"] }
 git2 = { version = "0.21", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { path = "../../vendor/zed/crates/gpui_apple", features = ["font-kit"] }
+gpui_platform_apple = { path = "../../vendor/gpui/crates/gpui_platform_apple", features = ["font-kit"] }
 # The Metal headless renderer for the offscreen pixel captures (src/app/offscreen_capture.rs).
-gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", features = ["test-support"] }
+gpui_platform = { path = "../../vendor/gpui/crates/gpui_platform", features = ["test-support"] }
 
 # A window-less text system for the bundled emoji font test (src/editor/emoji.rs)
 # and the system font test (src/theme.rs).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_wgpu = { path = "../../vendor/zed/crates/gpui_wgpu" }
-gpui_linux = { path = "../../vendor/zed/crates/gpui_linux" }
+gpui_renderer_wgpu = { path = "../../vendor/gpui/crates/gpui_renderer_wgpu" }
+gpui_platform_linux = { path = "../../vendor/gpui/crates/gpui_platform_linux" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-registry = "0.5"
