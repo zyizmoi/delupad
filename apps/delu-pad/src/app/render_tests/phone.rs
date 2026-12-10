@@ -2144,6 +2144,54 @@ fn phone_focus_chip_exits_focus_mode(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// QA3: a late tap at the Moved toast went through it and hit Check me behind it. The
+/// toast's whole bounds take the tap while it is visible: a tap on the card (away from
+/// its Undo button) reaches nothing beneath.
+#[gpui::test]
+fn phone_tap_on_the_toast_does_not_reach_beneath_it(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        w.show_toast_with(
+            crate::design::Toast::new(crate::ui::ToastKind::Success, "Moved")
+                .action(crate::settings::tr("撤销", "Undo"), |_, _| {}),
+            cx,
+        );
+        let _ = window;
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let toast = cx.debug_bounds("toaster").expect("the toast stack");
+    let search = cx
+        .debug_bounds("bb-search")
+        .expect("the dock search button");
+    // a point inside both the toast card and the search button beneath it, away from Undo
+    let point = gpui::point(
+        toast.left().max(search.left()) + px(6.),
+        toast.top().max(search.top()) + px(6.),
+    );
+    assert!(
+        point.x < search.right() && point.y < search.bottom() && point.y < toast.bottom(),
+        "the tap point sits on both: toast {toast:?}, search {search:?}, at {point:?}"
+    );
+    cx.simulate_click(point, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            !w.search_open,
+            "the tap stayed on the toast: the dock search beneath did not open"
+        );
+    });
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.iter().any(|t| t == "Moved"),
+        "the toast is still up: {titles:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// UI audit F09: a long press on a URL selects the word and never opens the browser;
 /// the release after it keeps the selection and stays in the note.
 #[gpui::test]
