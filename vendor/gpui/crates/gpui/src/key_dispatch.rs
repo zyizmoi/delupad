@@ -79,6 +79,17 @@ pub(crate) struct DispatchTree {
     action_registry: Rc<ActionRegistry>,
 }
 
+/// delu: a `DispatchTree` shape snapshot for partial redraw's scratch
+/// discard (see `DispatchTree::snapshot`).
+pub(crate) struct DispatchTreeSnapshot {
+    nodes: usize,
+    node_stack: usize,
+    context_stack: usize,
+    view_stack: usize,
+    focusable_node_ids: FxHashMap<FocusId, DispatchNodeId>,
+    view_node_ids: FxHashMap<EntityId, DispatchNodeId>,
+}
+
 #[derive(Default)]
 pub(crate) struct DispatchNode {
     pub key_listeners: Vec<KeyListener>,
@@ -161,6 +172,28 @@ impl DispatchTree {
 
     pub fn len(&self) -> usize {
         self.nodes.len()
+    }
+
+    /// delu: partial redraw snapshots the tree before a leaf's scratch
+    /// prepaint and restores it after, discarding the scratch nodes.
+    pub(crate) fn snapshot(&self) -> DispatchTreeSnapshot {
+        DispatchTreeSnapshot {
+            nodes: self.nodes.len(),
+            node_stack: self.node_stack.len(),
+            context_stack: self.context_stack.len(),
+            view_stack: self.view_stack.len(),
+            focusable_node_ids: self.focusable_node_ids.clone(),
+            view_node_ids: self.view_node_ids.clone(),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snapshot: DispatchTreeSnapshot) {
+        self.nodes.truncate(snapshot.nodes);
+        self.node_stack.truncate(snapshot.node_stack);
+        self.context_stack.truncate(snapshot.context_stack);
+        self.view_stack.truncate(snapshot.view_stack);
+        self.focusable_node_ids = snapshot.focusable_node_ids;
+        self.view_node_ids = snapshot.view_node_ids;
     }
 
     pub fn push_node(&mut self) -> DispatchNodeId {

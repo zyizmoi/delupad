@@ -359,6 +359,14 @@ pub struct Editor {
     /// beside the cached editor element).
     pub caret_blink: Entity<CaretBlink>,
     blink: Option<Task<()>>,
+    /// Blink timer tasks spawned; tests read it (one per focus, not one per key).
+    #[allow(dead_code, reason = "tests read it; the app only counts")]
+    blink_spawns: u64,
+    /// Restart generation of the one blink timer task (bumped by every key,
+    /// click or focus; the task recounts when it sees it move).
+    blink_gen: u64,
+    /// Whether the blink timer task is running (one per focus).
+    blink_running: bool,
     pub goal_x: Option<Pixels>,
     /// The caret was placed on a wrap boundary from the row above: draw it at
     /// that row's end instead of the next row's start (same text offset).
@@ -540,6 +548,12 @@ impl Editor {
     #[cfg(test)]
     pub fn struct_gen(&self) -> u64 {
         self.struct_gen
+    }
+
+    /// Blink timer tasks spawned (tests: one per focus, not one per key).
+    #[cfg(test)]
+    pub fn blink_spawns(&self) -> u64 {
+        self.blink_spawns
     }
 
     pub fn new(
@@ -752,6 +766,9 @@ impl Editor {
             caret_sink,
             caret_blink,
             blink: None,
+            blink_spawns: 0,
+            blink_gen: 0,
+            blink_running: false,
             goal_x: None,
             caret_row_end: None,
             slash: None,
@@ -899,36 +916,72 @@ impl Editor {
 
     /// Shows the caret and blinks it for a while: it stops after [`BLINKS`] blinks of idling and
     /// when the editor loses focus, so a settled or unfocused editor asks for no frames (CONSTITUTION
-    /// Article 2). Any key, click or focus restarts it, as Zed's `BlinkManager` does. A toggle
-    /// flips the sink and notifies the blink overlay alone (frames-rootcause): the editor
-    /// entity is never dirtied by a blink, so its cached frame replays untouched.
+    /// Article 2). Any key, click or focus restarts it, as Zed's `BlinkManager` does — but through
+    /// one timer task per focus: a restart bumps `blink_gen` and the running task resets its count
+    /// on its next wake, instead of spawning (and dropping) a task per key. A toggle flips the
+    /// sink and notifies the blink overlay alone (frames-rootcause): the editor entity is never
+    /// dirtied by a blink, so its cached frame replays untouched.
     pub fn restart_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.caret_sink.borrow_mut().visible = true;
+        self.blink_gen += 1;
         // Screenshot comparisons need a steady caret.
         if std::env::var_os("FDL_NOBLINK").is_some() {
             self.blink = None;
+            self.blink_running = false;
             return;
         }
+        if self.blink_running {
+            return;
+        }
+        self.blink_running = true;
+        self.blink_spawns += 1;
+        let startup_gen = self.blink_gen;
         self.blink = Some(cx.spawn_in(window, async move |this, cx| {
-            for _ in 0..BLINKS * 2 {
+            #[derive(PartialEq)]
+            enum Step {
+                Toggle,
+                Reset,
+                Stop,
+            }
+            let mut seen_gen = startup_gen;
+            let mut remaining = BLINKS * 2;
+            let mut first = true;
+            loop {
                 cx.background_executor().timer(BLINK_HALF).await;
-                let live = this.update_in(cx, |e, window, cx| {
+                let step = this.update_in(cx, |e, window, cx| {
                     if !e.focus.is_focused(window) {
-                        return false;
+                        return Step::Stop;
                     }
+                    if e.blink_gen != seen_gen {
+                        seen_gen = e.blink_gen;
+                        remaining = BLINKS * 2;
+                        if !first {
+                            // A key since the last wake: stay on and recount from here.
+                            return Step::Reset;
+                        }
+                    }
+                    first = false;
                     {
                         let mut sink = e.caret_sink.borrow_mut();
                         sink.visible = !sink.visible;
                     }
                     e.caret_blink.update(cx, |_, cx| cx.notify());
-                    true
+                    remaining -= 1;
+                    if remaining == 0 {
+                        Step::Stop
+                    } else {
+                        Step::Toggle
+                    }
                 });
-                if !live.unwrap_or(false) {
-                    break;
+                match step {
+                    Ok(Step::Toggle | Step::Reset) => {}
+                    _ => break,
                 }
             }
             // end with the caret on, so the settled editor is the same frame as at rest
             let _ = this.update(cx, |e, cx| {
+                e.blink = None;
+                e.blink_running = false;
                 if !e.caret_sink.borrow().visible {
                     e.caret_sink.borrow_mut().visible = true;
                     e.caret_blink.update(cx, |_, cx| cx.notify());

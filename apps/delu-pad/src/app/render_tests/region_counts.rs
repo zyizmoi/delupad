@@ -70,6 +70,105 @@ fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
     assert_eq!(count(&d.renders, "Editor"), 0, "{d:?}");
 }
 
+/// One caret blink renders only the caret overlay: not the Editor, not the
+/// cached shell regions, and not the Workspace root itself
+/// (`docs/plans/caret-blink-cost.md`).
+#[gpui::test]
+fn a_caret_blink_renders_only_the_caret_overlay(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let ed = ws
+        .read_with(cx, |w, _| w.editor.clone())
+        .expect("a note is open");
+    let focus = ed.read_with(cx, |e, _| e.focus.clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    ed.update_in(cx, |e, window, cx| e.restart_blink(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    for _ in 0..2 {
+        let before = gpui::render_counts::snapshot();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert_eq!(
+            count(&d.renders, "Workspace"),
+            0,
+            "a caret blink re-rendered the Workspace root: {d:?}"
+        );
+        assert!(
+            count(&d.renders, "CaretBlink") >= 1,
+            "a caret blink did not render the caret overlay: {d:?}"
+        );
+        for region in ["Sidebar", "TopBar", "StatusBar"] {
+            assert_eq!(count(&d.renders, region), 0, "{region} on a blink: {d:?}");
+        }
+    }
+}
+
+/// Restarts reuse the focus's one blink timer task: a burst of keys spawns
+/// nothing, the blink still runs after the burst, and only an expiry (or a
+/// blur) lets the next restart spawn again
+/// (`docs/plans/caret-blink-cost.md`).
+#[gpui::test]
+fn blink_restarts_reuse_one_timer_task(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let ed = ws
+        .read_with(cx, |w, _| w.editor.clone())
+        .expect("a note is open");
+    let focus = ed.read_with(cx, |e, _| e.focus.clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+    let spawned = |cx: &mut TestAppContext| ed.read_with(cx, |e, _| e.blink_spawns());
+    let before = spawned(cx);
+    for _ in 0..5 {
+        ed.update_in(cx, |e, window, cx| e.restart_blink(window, cx));
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        spawned(cx) - before,
+        0,
+        "each key spawned a new blink timer task"
+    );
+    // The blink still runs after the burst.
+    draw(cx, &ws, (1360., 900.));
+    let before_counts = gpui::render_counts::snapshot();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1100));
+    cx.run_until_parked();
+    let d = gpui::render_counts::snapshot().since(&before_counts);
+    assert!(
+        count(&d.renders, "CaretBlink") >= 1,
+        "no blink after a restart burst: {d:?}"
+    );
+    // Let the blink expire (10 blinks of 500 ms), then a restart spawns again.
+    for _ in 0..24 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+    }
+    let settled = gpui::render_counts::snapshot();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    let d = gpui::render_counts::snapshot().since(&settled);
+    assert_eq!(
+        count(&d.renders, "CaretBlink"),
+        0,
+        "blink still running after expiry: {d:?}"
+    );
+    ed.update_in(cx, |e, window, cx| e.restart_blink(window, cx));
+    assert_eq!(
+        spawned(cx) - before,
+        1,
+        "a restart after expiry must spawn the next focus's one timer task"
+    );
+}
+
 /// A hover in the sidebar notifies the sidebar: the folder page behind it, the biggest region
 /// of the window, is replayed (batch 5; it was laid out and painted on every hover frame).
 #[gpui::test]
