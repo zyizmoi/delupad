@@ -5,6 +5,7 @@
 //! per-device `joyride_seen` preference. State is per window, like the consent
 //! sheet's; the card is drawn by `joyride_layer` in slice 2 onward.
 
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use crate::app::{View, Workspace};
@@ -139,6 +140,13 @@ pub(crate) struct Tour {
     ix: usize,
     /// The card's keyboard scope (kept across stops, synced by the layer).
     pub scope: Option<crate::design::focus::Scope>,
+    /// Stop 3 borrowed this selection (desktop); restored on exit.
+    sel_active: bool,
+    saved_sel: Option<delu_doc::editor::core::Selection>,
+    /// The first body block, measured at start for the editor anchors.
+    first_block: Option<delu_doc::model::BlockId>,
+    /// The last drawn card (stop, step ix, step len, x, y, width), for the exit fade.
+    last_card: Option<(Stop, usize, usize, f32, f32, f32)>,
 }
 
 impl Tour {
@@ -147,6 +155,9 @@ impl Tour {
         self.deck = deck;
         self.ix = 0;
         self.open = true;
+        self.sel_active = false;
+        self.saved_sel = None;
+        self.last_card = None;
     }
 
     /// The current stop, when the tour is open.
@@ -226,7 +237,12 @@ impl Workspace {
     /// note view is available now or one step away.
     pub(crate) fn joyride_start(&mut self, cx: &mut Context<Self>) {
         let opts = self.joyride_opts(cx);
+        let first_block = self.editor.as_ref().and_then(|ed| {
+            let units = ed.read(cx).core.units();
+            units.get(1).or_else(|| units.first()).map(|u| u.id)
+        });
         self.joyride.start(deck(opts));
+        self.joyride.first_block = first_block;
         cx.notify();
     }
 
@@ -247,9 +263,393 @@ impl Workspace {
     /// Ends the tour, writing the device's seen flag: the only two writers
     /// are Done on the last card and any dismiss (Skip, Esc, system Back).
     pub(crate) fn joyride_end(&mut self, cx: &mut Context<Self>) {
+        self.joyride_restore_selection(cx);
         self.joyride.end();
         self.set_pref(|p| p.joyride_seen = true, cx);
         cx.notify();
+    }
+
+    /// Stop 3's temporary selection (desktop): saves the caret and selects
+    /// the first sentence of the first body block, so the subject is on
+    /// screen. Restored when the stop is left by any path. On a phone this
+    /// never runs: a forced selection raises the keyboard over the card.
+    fn joyride_sync_selection(&mut self, cx: &mut Context<Self>) {
+        use delu_doc::editor::core::{Pos, Selection};
+        let compact = crate::delu_mobile::metrics::current() == Layout::Compact;
+        let on_selection = self.joyride.current() == Some(Stop::Selection);
+        if on_selection && !compact && !self.joyride.sel_active {
+            let Some(ed) = self.editor.clone() else {
+                return;
+            };
+            let Some(id) = self.joyride.first_block else {
+                return;
+            };
+            let saved = {
+                let s = ed.read(cx).core.sel;
+                Selection {
+                    anchor: s.anchor,
+                    head: s.head,
+                }
+            };
+            let end = {
+                let core = &ed.read(cx).core;
+                core.text_of(id).map(|t| {
+                    let text = &t.text;
+                    let mut end = text.find('.').map_or(text.len(), |i| i + 1);
+                    if end > 96 {
+                        end = 96;
+                    }
+                    while end > 0 && !text.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    end
+                })
+            };
+            let Some(end) = end.filter(|candidate| *candidate > 0) else {
+                return;
+            };
+            self.joyride.saved_sel = Some(saved);
+            self.joyride.sel_active = true;
+            ed.update(cx, |e, cx| {
+                e.core.sel = Selection {
+                    anchor: Pos::new(id, 0),
+                    head: Pos::new(id, end),
+                };
+                cx.notify();
+            });
+        } else if !on_selection && self.joyride.sel_active {
+            self.joyride_restore_selection(cx);
+        }
+    }
+
+    /// Gives the borrowed selection back, exactly as it was found.
+    fn joyride_restore_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.joyride.sel_active {
+            return;
+        }
+        self.joyride.sel_active = false;
+        if let (Some(ed), Some(saved)) = (self.editor.clone(), self.joyride.saved_sel.take()) {
+            ed.update(cx, |e, cx| {
+                e.core.sel = saved;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Next (or Done on the last card, which ends the tour and writes seen).
+    pub(crate) fn joyride_next(&mut self, cx: &mut Context<Self>) {
+        if self.joyride.is_last() {
+            self.joyride_end(cx);
+            return;
+        }
+        if self.joyride.next() {
+            self.joyride_sync_selection(cx);
+            cx.notify();
+        }
+    }
+
+    /// Back one stop.
+    pub(crate) fn joyride_back(&mut self, cx: &mut Context<Self>) {
+        if self.joyride.back() {
+            self.joyride_sync_selection(cx);
+            cx.notify();
+        }
+    }
+
+    /// Skip (the ghost button): ends the tour and writes seen.
+    pub(crate) fn joyride_skip_click(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.joyride_end(cx);
+    }
+
+    /// Next / Done (the primary button).
+    pub(crate) fn joyride_next_click(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.joyride_next(cx);
+    }
+
+    /// Back (the outline button).
+    pub(crate) fn joyride_back_click(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.joyride_back(cx);
+    }
+
+    /// The chrome-cut view the card stays inside: the editor viewport (below
+    /// the top bar, above the dock), its bottom cut at the on-screen
+    /// keyboard, and the text column when the card fits there. The touch
+    /// layer builds the same view for the selection bar.
+    fn joyride_view(
+        &self,
+        cx: &App,
+        card_w: f32,
+    ) -> Option<crate::delu_mobile::selection::BarView> {
+        use crate::delu_mobile::selection::{BarView, EDGE};
+        let e = self.editor.as_ref()?.read(cx);
+        let vp = e.page.viewport_bounds();
+        let (col_left, col_right) = e.text_column();
+        let (left, right) = if col_right - col_left >= card_w + 2. * EDGE {
+            (col_left, col_right)
+        } else {
+            (f32::from(vp.left()), f32::from(vp.right()))
+        };
+        let env = crate::delu_mobile::env(cx);
+        Some(BarView {
+            left,
+            right,
+            top: f32::from(vp.top()),
+            bottom: f32::from(vp.bottom()).min(env.size.1 - env.keyboard),
+        })
+    }
+
+    /// The anchor rectangle for a stop, from last frame's painted bounds.
+    /// Editor and phone-selection stops anchor to the top of the text
+    /// column (the `page-text` strip the layout probes draw): the first
+    /// block's own bounds are the editor's paint cache, used for the
+    /// desktop selection stop where the borrowed selection lives.
+    fn joyride_anchor(&self, stop: Stop, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+        let compact = crate::delu_mobile::metrics::current() == Layout::Compact;
+        let first_block = |window: &Window| {
+            let page = window.debug_bounds("page-text")?;
+            Some(Bounds::new(
+                page.origin,
+                size(px(f32::from(page.size.width).min(260.)), px(40.)),
+            ))
+        };
+        match stop {
+            Stop::First | Stop::Last => None,
+            Stop::Editor => first_block(window),
+            Stop::CheckMe => {
+                if let Some(id) = &self.reader.selected {
+                    if let Some(b) = window.debug_bounds(&format!("mn-card-{id}")) {
+                        return Some(b);
+                    }
+                }
+                window.debug_bounds(if compact { "bb-check" } else { "reader-check" })
+            }
+            Stop::Selection => {
+                if compact {
+                    return first_block(window);
+                }
+                let from_block = self.joyride.first_block.and_then(|id| {
+                    self.editor
+                        .as_ref()
+                        .and_then(|ed| ed.read(cx).painted_block_bounds(id))
+                });
+                from_block.or_else(|| first_block(window))
+            }
+            Stop::Links => window.debug_bounds(if compact { "phone-conn" } else { "tb-conn" }),
+            Stop::Search => window.debug_bounds(if compact { "bb-search" } else { "dl-search" }),
+            Stop::Graph => window.debug_bounds("dl-graph-row"),
+        }
+    }
+
+    /// The card for one stop: a `design::Popover` surface (raised, rule-2
+    /// edge, pop shadow) holding the title, its one fact line when it earns
+    /// one, and the step controls from `crate::design` buttons.
+    fn joyride_card(
+        &self,
+        stop: Stop,
+        ix: usize,
+        len: usize,
+        compact: bool,
+        btn_h: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::delu_theme::{self as delu, Token};
+        let (title, line) = copy_for(stop, compact);
+        let text = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .debug_selector(|| "joyride-title".into())
+                    .text_size(px(16.))
+                    .line_height(px(21.))
+                    .font_weight(FontWeight(650.))
+                    .text_color(delu::color(Token::Ink))
+                    .child(title),
+            )
+            .children(line.map(|l| {
+                div()
+                    .text_size(px(13.5))
+                    .line_height(px(19.))
+                    .text_color(delu::color(Token::Ink2))
+                    .child(l)
+            }));
+        let mut row = div().flex().items_center().gap(px(8.));
+        row = row.child(
+            div()
+                .flex_none()
+                .font_family(crate::theme::MONO_FONT)
+                .text_size(px(11.))
+                .text_color(delu::color(Token::Ink3))
+                .mr_auto()
+                .child(format!("{ix} of {len}")),
+        );
+        row = row.child(tour_button(
+            cx,
+            "joyride-skip",
+            "Skip tour",
+            1,
+            btn_h,
+            false,
+            Workspace::joyride_skip_click,
+        ));
+        if ix > 1 {
+            row = row.child(tour_button(
+                cx,
+                "joyride-back",
+                "Back",
+                2,
+                btn_h,
+                false,
+                Workspace::joyride_back_click,
+            ));
+        }
+        row = row.child(tour_button(
+            cx,
+            "joyride-next",
+            if ix >= len { "Done" } else { "Next" },
+            0,
+            btn_h,
+            true,
+            Workspace::joyride_next_click,
+        ));
+        crate::design::Popover::new("joyride-card")
+            .padded()
+            .debug_selector("joyride-card")
+            .child(text)
+            .child(row)
+            .into_any_element()
+    }
+
+    /// The tour's deferred layer (priority 11: under the consent sheet at
+    /// 12, over the guide at 6). Drawn only while a note is on screen and no
+    /// higher layer covers it; hidden, never dismissed, under consent.
+    pub(crate) fn joyride_layer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        use crate::delu_mobile::selection::place_card;
+        self.joyride_maybe_start(cx);
+        let layout = crate::delu_mobile::metrics::current();
+        let compact = layout == Layout::Compact;
+        let shown = self.joyride.open
+            && self.view == View::Doc
+            && self.editor.is_some()
+            && !crate::delu_consent::is_open(cx, cx.entity_id())
+            && self.guide.is_none()
+            && !self.search_open
+            && !self.doc_menu
+            && self.confirm.is_none()
+            && self.nav_menu.is_none()
+            && !self.outline_sheet
+            && !self.mobile.drawer;
+        let pres =
+            crate::design::motion::presence("joyride", cx.entity_id().as_u64(), shown, window);
+        let leaving = pres.leaving();
+        let mut scope = self
+            .joyride
+            .scope
+            .take()
+            .unwrap_or_else(|| crate::design::focus::Scope::new(cx));
+        scope.sync(shown, window, cx);
+        let handle = scope.handle.clone();
+        self.joyride.scope = Some(scope);
+        if !pres.shown() {
+            return Vec::new();
+        }
+        let btn_h = if compact {
+            48.
+        } else if layout == Layout::Overlay {
+            44.
+        } else {
+            28.
+        };
+        // Resolve (stop, x, y, width, step) fresh, or replay the last drawn
+        // card through its exit fade.
+        let (stop, ix, len, x, y, w) = if leaving.is_some() {
+            let Some((stop, ix, len, x, y, w)) = self.joyride.last_card else {
+                return Vec::new();
+            };
+            (stop, ix, len, x, y, w)
+        } else {
+            let desired_w = if compact { 360. } else { 320. };
+            let Some(view) = self.joyride_view(cx, desired_w) else {
+                return Vec::new();
+            };
+            let view_w = (view.right - view.left).max(0.);
+            let w = desired_w.min((view_w - 16.).max(240.));
+            let mut placed = None;
+            for _ in 0..16 {
+                let Some(stop) = self.joyride.current() else {
+                    break;
+                };
+                let (title, line) = copy_for(stop, compact);
+                let h = card_height(&title, line.as_deref(), w, btn_h);
+                let spot = match (stop, self.joyride_anchor(stop, window, cx)) {
+                    (Stop::First | Stop::Last, _) => Some((
+                        view.left + ((view_w - w) / 2.).max(8.),
+                        view.top
+                            + (((view.bottom - view.top) - h) / 2.)
+                                .clamp(8., (view.bottom - view.top - h - 8.).max(8.)),
+                    )),
+                    (_, Some(b)) => {
+                        let p = place_card(
+                            f32::from(b.top()),
+                            f32::from(b.bottom()),
+                            f32::from(b.center().y),
+                            f32::from(b.center().x),
+                            w,
+                            h,
+                            12.,
+                            view,
+                        );
+                        let hits_anchor = p.x < f32::from(b.right())
+                            && p.x + w > f32::from(b.left())
+                            && p.y < f32::from(b.bottom())
+                            && p.y + h > f32::from(b.top());
+                        if hits_anchor { None } else { Some((p.x, p.y)) }
+                    }
+                    (_, None) => None,
+                };
+                match spot {
+                    Some((x, y)) => {
+                        let (ix, len) = self.joyride.step().unwrap_or((0, 0));
+                        placed = Some((stop, ix, len, x, y, w));
+                        break;
+                    }
+                    None => {
+                        // Missing anchor (or pinned over its own control):
+                        // skip this stop silently and recount.
+                        if !self.joyride.next() {
+                            break;
+                        }
+                    }
+                }
+            }
+            let Some(placed) = placed else {
+                return Vec::new();
+            };
+            self.joyride_sync_selection(cx);
+            self.joyride.last_card = Some(placed);
+            placed
+        };
+        let card = self.joyride_card(stop, ix, len, compact, btn_h, cx);
+        let card = crate::design::motion::arrive("joyride-card-arrive", card)
+            .from(0., 4.)
+            .over(crate::design::motion::LONG)
+            .leave_if(leaving);
+        let keys = crate::design::focus::trap(
+            div().id("joyride-keys").key_context("Joyride").child(card),
+            &handle,
+        );
+        let body = div().absolute().left(px(x)).top(px(y)).w(px(w)).child(keys);
+        let body = if leaving.is_some() {
+            crate::design::motion::inert(body).into_any_element()
+        } else {
+            body.into_any_element()
+        };
+        vec![deferred(body).with_priority(11).into_any_element()]
     }
 
     /// The auto-start gate (section 3.1): an unseen device, a note on screen,
@@ -275,6 +675,65 @@ impl Workspace {
         }
         self.joyride_start(cx);
     }
+}
+
+/// Estimated wrapped lines for `text` at an average character width.
+fn est_lines(text: &str, inner_w: f32, char_w: f32) -> f32 {
+    ((text.chars().count() as f32 * char_w) / inner_w.max(1.))
+        .ceil()
+        .max(1.)
+}
+
+/// The card's height before it is drawn (the Popover's 16 px padding and
+/// 16 px gap, the title and line at their faces, the button row), plus a
+/// slack line: placement happens from the estimate, so err generous.
+fn card_height(title: &str, line: Option<&str>, w: f32, btn_h: f32) -> f32 {
+    let inner = (w - 32.).max(120.);
+    let mut h = 32. + est_lines(title, inner, 7.8) * 21.;
+    if let Some(line) = line {
+        h += 4. + est_lines(line, inner, 6.1) * 19.5;
+    }
+    h + 16. + btn_h + 6.
+}
+
+/// One card control: a `crate::design` button (tab stop, focus ring,
+/// autofocus) inside a touch-height hit row (48 on a phone, 44 on touch
+/// tablets, the button's own 28 with a pointer). `variant`: 0 primary,
+/// 1 ghost, 2 outline.
+fn tour_button(
+    cx: &mut Context<Workspace>,
+    id: &'static str,
+    label: &'static str,
+    variant: u8,
+    h: f32,
+    autofocus: bool,
+    act: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
+) -> AnyElement {
+    use crate::design::{Button, ButtonSize};
+    let btn = match variant {
+        0 => Button::primary(id),
+        1 => Button::ghost(id),
+        _ => Button::outline(id),
+    };
+    let btn = btn.label(label).sized(if h >= 44. {
+        ButtonSize::Lg
+    } else {
+        ButtonSize::Default
+    });
+    let btn = if autofocus { btn.autofocus() } else { btn };
+    let btn = btn.on_click(cx.listener(move |w, _, window, cx| {
+        cx.stop_propagation();
+        act(w, window, cx);
+    }));
+    div()
+        .debug_selector(move || id.to_owned())
+        .h(px(h))
+        .flex()
+        .items_center()
+        .flex_none()
+        .on_click(cx.listener(move |w, _, window, cx| act(w, window, cx)))
+        .child(btn)
+        .into_any_element()
 }
 
 #[cfg(test)]
