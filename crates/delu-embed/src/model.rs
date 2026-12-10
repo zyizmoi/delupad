@@ -46,6 +46,7 @@ pub struct StaticModel {
     dim: usize,
 }
 
+    marks: Vec<usize>,
 fn f16_to_f32(bits: u16) -> f32 {
     let sign = u32::from(bits >> 15) << 31;
     let exp = u32::from((bits >> 10) & 0x1f);
