@@ -1,0 +1,15 @@
+wait 120000
+shot home
+key cmd-shift-g
+wait 2000
+shot graph
+key cmd-,
+wait 2000
+shot settings
+key cmd-k
+wait 1200
+shot search
+key escape
+wait 800
+shot note-back
+quit
