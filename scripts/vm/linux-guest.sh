@@ -664,6 +664,10 @@ for c in json.load(open(sys.argv[1])):
         sway_cmd "seat seat0 cursor set 640 400" >/dev/null 2>&1 || true
       fi
       sleep 3; screenshot "$comp" "$OUT/shot-hover.png"
+      # Focus mode on Linux is Ctrl+Shift+Enter (app.rs/focus.rs hint differs per platform).
+      wtype -M ctrl -M shift -k Return -m shift -m ctrl 2>/dev/null; sleep 2
+      screenshot "$comp" "$OUT/shot-focus.png"
+      wtype -M ctrl -M shift -k Return -m shift -m ctrl 2>/dev/null; sleep 1
       local a2=""
       if [ "$comp" = hyprland ]; then
         a2=$(python3 -c 'import json,sys

@@ -187,6 +187,7 @@ run_all() {
     log "clipboard harvest: $(head -c 120 "$OUT/clipboard.txt" 2>/dev/null)"
     # Audit theme launches (best effort): forced Dark pref, then System
     # follow with the guest appearance set to Dark.
+    mkdir -p "$OUT/shots-dark" "$OUT/shots-sysdark"
     seed_appearance "$WORK/home" dark || true
     DELU_HOME="$WORK/home" FDL_SCRIPT="$LIB/macos-steps-dark.txt" FDL_SHOTS="$OUT/shots-dark" \
       "$devbin" > "$OUT/shots-dark.log" 2>&1 || log "dark shots launch rc=$?"
