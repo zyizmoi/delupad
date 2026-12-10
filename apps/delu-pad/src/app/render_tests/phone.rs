@@ -1946,6 +1946,58 @@ fn phone_own_note_editor_saves_edits_and_deletes(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// QA3/F03 follow-up: with Gboard up, the peek sheet's Delete sat at the window's bottom
+/// edge behind the keyboard, so three taps landed in the text. The peek sheet now ends
+/// above the keyboard, and a tap at Delete's drawn centre deletes the note.
+#[gpui::test]
+fn phone_own_note_delete_tap_works_with_the_keyboard_up(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five six\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 7);
+    ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let field = ws.read_with(cx, |w, _| w.reader.note_field.clone());
+    field.update(cx, |f, cx| f.set_text("my margin words", cx));
+    ws.update(cx, |w, cx| w.reader_note_submit(cx));
+    draw(cx, &ws, (390., 844.));
+    let own = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.is_own() && c.body == "my margin words")
+            .map(|c| c.id.clone())
+            .expect("Done saved the own note")
+    });
+    // reopen the saved note without editing: the peek sheet, keyboard still up
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(own.clone()), window, cx)
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let delete = cx
+        .debug_bounds("own-delete")
+        .expect("the peek sheet's Delete");
+    assert!(
+        delete.bottom() <= px(844. - 320. + 1.),
+        "Delete ends above the keyboard: {delete:?}"
+    );
+    cx.simulate_click(delete.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            !w.reader.cards.iter().any(|c| c.id == own),
+            "the tap on Delete removed the own note"
+        );
+    });
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// UI audit F08: the margin sheet's glyph tabs are 48 px hit targets and tapping one
 /// moves to that note, even with several notes on the page.
 #[gpui::test]
@@ -2048,6 +2100,23 @@ fn phone_opening_the_drawer_closes_the_margin_sheet(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| {
         assert!(!w.mobile.drawer, "the drawer shut");
         assert!(w.reader.selected.is_none(), "no stale sheet underneath");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// QA3: Settings opened over a still-open drawer hid behind it (the drawer must be closed
+/// with its toggle first). Opening Settings closes the drawer: one transient layer.
+#[gpui::test]
+fn phone_opening_settings_closes_the_drawer(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    ws.update(cx, |w, cx| w.show_view(crate::app::View::Settings, cx));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, crate::app::View::Settings, "Settings is up");
+        assert!(!w.mobile.drawer, "the drawer closed under Settings");
     });
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
