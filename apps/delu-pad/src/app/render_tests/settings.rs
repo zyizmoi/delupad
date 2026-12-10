@@ -203,7 +203,7 @@ fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
 fn settings_esc_goes_from_a_phone_page_to_the_list_then_out(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| {
-        w.open_settings(Page::Editor, cx);
+        w.open_settings(Page::General, cx);
         w.sidebar_open = false;
         w.sidebar_auto_hidden = false;
         cx.notify();
@@ -436,10 +436,8 @@ fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppC
     let phone = (390., 844.);
     for page in [
         Page::General,
-        Page::Editor,
         Page::Appearance,
         Page::Shortcuts,
-        Page::Library,
         Page::About,
         Page::Graph,
         Page::Voice,
@@ -489,7 +487,7 @@ fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppC
 #[gpui::test]
 fn settings_sync_rows_start_at_the_column_edge(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.open_settings(Page::Library, cx));
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
     draw(cx, &ws, (1440., 900.));
     let neighbour = cx
         .debug_bounds("settings-row-title")
@@ -562,7 +560,8 @@ fn a_settings_address_draws_its_page_and_the_phone_list(cx: &mut TestAppContext)
         "the phone opens on the list"
     );
 
-    // an inner page's address, as Back and Forward reach it
+    // an inner page's address, as Back and Forward reach it. The Editor
+    // address is the retired page's: it lands on General now (slice 10).
     ws.update(cx, |w, cx| {
         w.web_apply_settings_hash("#/settings/editor", cx)
     });
@@ -572,8 +571,13 @@ fn a_settings_address_draws_its_page_and_the_phone_list(cx: &mut TestAppContext)
         "a page, not the list"
     );
     assert!(
-        cx.debug_bounds("settings-page-Editor").is_some(),
+        cx.debug_bounds("settings-page-General").is_some(),
         "the page the address names is drawn"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.settings_page),
+        Page::General,
+        "the retired Editor address opens General"
     );
 
     // Back, onto the list's address: the list is drawn, Settings stays open
@@ -845,14 +849,22 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
     );
 }
 
-/// UX slice 7 (A): Typewriter scrolling's Settings home (Editor › Editing, first row):
-/// the switch is there at both widths and turns the global preference both ways.
+/// UX slice 7 (A), moved by slice 10 (F): Typewriter scrolling's Settings home
+/// (General › Editing, first row): the switch is there at both widths and
+/// turns the global preference both ways.
 #[gpui::test]
 fn typewriter_scrolling_has_a_settings_switch(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     let before = crate::settings::typewriter();
-    for (w, h) in [(1440., 900.), (390., 844.)] {
-        ws.update(cx, |x, cx| x.open_settings(Page::Editor, cx));
+    // Taller than the usual phone/desktop heights: General's Editing group
+    // sits past one screen (after Network and privacy), and the switch must
+    // be inside the window to click. The widths are the usual ones.
+    for (w, h) in [(1440., 1400.), (390., 2400.)] {
+        ws.update(cx, |x, cx| {
+            x.open_settings(Page::General, cx);
+            x.settings_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        });
         draw(cx, &ws, (w, h));
         draw(cx, &ws, (w, h));
         let b = cx
@@ -875,5 +887,139 @@ fn typewriter_scrolling_has_a_settings_switch(cx: &mut TestAppContext) {
         draw(cx, &ws, (w, h));
         cx.run_until_parked();
         assert_eq!(crate::settings::typewriter(), before, "and back at {w}");
+    }
+}
+
+/// UX slice 10 (F): the settings nav is the six pages (General absorbs
+/// Editor and Vault and files); About leaves the nav for the footer row.
+#[gpui::test]
+fn settings_nav_is_six_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
+    let pages: Vec<Page> = crate::settings::NAV.iter().flatten().copied().collect();
+    assert_eq!(
+        pages[..6],
+        [
+            Page::General,
+            Page::Appearance,
+            Page::Reader,
+            Page::Graph,
+            Page::Voice,
+            Page::Shortcuts
+        ],
+        "the six pages, in order"
+    );
+    assert!(!pages.contains(&Page::About), "About is not a nav page");
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (1440., 900.));
+    let general = cx
+        .debug_bounds("settings-nav-General")
+        .expect("the General nav row");
+    let about = cx
+        .debug_bounds("settings-nav-About")
+        .expect("the About footer row");
+    assert!(
+        about.origin.y > general.origin.y,
+        "the footer row sits below the pages: {about:?} under {general:?}"
+    );
+    cx.simulate_click(about.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.settings_page),
+        Page::About,
+        "the footer row opens About"
+    );
+}
+
+/// UX slice 10 (F): Delu's Advanced disclosure is closed by default at both
+/// widths — no kinds, no caps steppers — with the daily line and the privacy
+/// line on screen; opening it reveals kinds, caps and battery, closing hides
+/// them again. The frames are taller than the usual 900/844 so the whole
+/// scroll page is painted (bounds only exist for painted elements); the
+/// widths are the desktop and phone ones.
+#[gpui::test]
+fn delu_advanced_is_closed_by_default_and_opens_the_caps_and_kinds(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 1500.), (390., 2100.)] {
+        ws.update(cx, |x, cx| {
+            x.open_settings(Page::Reader, cx);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, h));
+        assert!(
+            !cx.update(|_, cx| crate::delu_settings::reader_advanced_open(cx)),
+            "Advanced starts closed at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-advanced").is_some(),
+            "the Advanced row at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-usage-line").is_some(),
+            "the daily line is Tier 1 at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-privacy-line").is_some(),
+            "the privacy line is Tier 1 at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-kind-0").is_none(),
+            "no kinds while closed at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-less").is_none(),
+            "no caps stepper while closed at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-battery").is_none(),
+            "no battery row while closed at {w}"
+        );
+        let b = cx
+            .debug_bounds("reader-advanced")
+            .unwrap_or_else(|| panic!("the Advanced row at {w}"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        assert!(
+            cx.update(|_, cx| crate::delu_settings::reader_advanced_open(cx)),
+            "the click opens Advanced at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-kind-0").is_some(),
+            "the kinds are revealed at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-less").is_some(),
+            "the caps stepper is revealed at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-battery").is_some(),
+            "the battery row is revealed at {w}"
+        );
+        // The daily line is Tier 1's only copy (slice 10 review): with
+        // Advanced open its recorded bounds still sit above the disclosure.
+        // The bounds map keeps the last-painted entry per selector, so a
+        // second copy under Daily limit would move it below Advanced.
+        let line = cx
+            .debug_bounds("reader-usage-line")
+            .unwrap_or_else(|| panic!("the daily line, Advanced open, at {w}"));
+        let adv = cx
+            .debug_bounds("reader-advanced")
+            .unwrap_or_else(|| panic!("the Advanced row, open, at {w}"));
+        assert!(
+            line.origin.y < adv.origin.y,
+            "the usage line appears once, in Tier 1, at {w}: {line:?} vs {adv:?}"
+        );
+        let b = cx
+            .debug_bounds("reader-advanced")
+            .unwrap_or_else(|| panic!("the Advanced row, open, at {w}"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        assert!(
+            !cx.update(|_, cx| crate::delu_settings::reader_advanced_open(cx)),
+            "the click closes Advanced at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-kind-0").is_none(),
+            "the kinds hide again at {w}"
+        );
     }
 }

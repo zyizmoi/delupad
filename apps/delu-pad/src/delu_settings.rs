@@ -1144,6 +1144,9 @@ pub(crate) struct ReaderUi {
     /// Why the last sign-in failed.
     signin_error: Option<String>,
     model_open: bool,
+    /// The Delu page's Advanced disclosure is open (session-only, closed by
+    /// default; ux-simplify slice 10). Tier 1 stays on screen either way.
+    advanced_open: bool,
     /// Where the model field was drawn last, for the menu under it.
     model_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     _sub: Subscription,
@@ -1251,6 +1254,12 @@ pub(crate) fn model_trigger(cx: &App) -> (Option<Bounds<Pixels>>, bool) {
         .map_or((None, false), |ui| (ui.model_bounds.get(), ui.model_open))
 }
 
+/// Whether the Delu page's Advanced disclosure is open.
+pub(crate) fn reader_advanced_open(cx: &App) -> bool {
+    cx.try_global::<ReaderUi>()
+        .is_some_and(|ui| ui.advanced_open)
+}
+
 /// Makes the session state on first use.
 fn ensure_ui(cx: &mut Context<Workspace>) {
     if cx.has_global::<ReaderUi>() {
@@ -1300,6 +1309,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         waiting: false,
         signin_error: None,
         model_open: false,
+        advanced_open: false,
         model_bounds: Default::default(),
         _sub: sub,
     });
@@ -1613,6 +1623,43 @@ impl Workspace {
                     .child("Settings"),
             )
             .child(div().flex().flex_col().gap(px(1.)).children(rows))
+            .child(div().flex_1())
+            .child(
+                // About is the column's footer row, not one of the six pages
+                // (ux-simplify slice 10); it stays a route of its own.
+                div()
+                    .id("settings-nav-About")
+                    .debug_selector(|| "settings-nav-About".to_string())
+                    .h(px(if t { 44. } else { 28. }))
+                    .px(px(if t { 12. } else { 8. }))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(px(if t { 10. } else { 6. }))
+                    .font_family(theme::UI_FONT)
+                    .text_size(px(if t { 15. } else { 13. }))
+                    .line_height(px(18.))
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .text_color(if current == crate::settings::Page::About {
+                        ink(Token::Ink)
+                    } else {
+                        ink(Token::Ink2)
+                    })
+                    .when(current == crate::settings::Page::About, |d| {
+                        d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
+                    })
+                    .when(current != crate::settings::Page::About, |d| {
+                        d.hover(|s| s.bg(ink(Token::Paper3)))
+                    })
+                    .child(crate::settings::Page::About.title_en())
+                    .on_click(
+                        cx.listener(|w, _, _, cx| {
+                            w.open_settings(crate::settings::Page::About, cx)
+                        }),
+                    ),
+            )
+            .child(div().h(px(8.)).flex_none())
             .into_any_element()
     }
 
@@ -1677,30 +1724,36 @@ impl Workspace {
             } else {
                 36.
             };
-            let rows = crate::settings::NAV.iter().flatten().map(|&page| {
-                div()
-                    .id(SharedString::from(format!("settings-page-{page:?}")))
-                    .h(px(row_h))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .text_size(px(if delu_mobile::touch_targets() {
-                        15.5
-                    } else {
-                        13.5
-                    }))
-                    .text_color(ink(Token::Ink))
-                    .when(page == self.settings_page, |d| {
-                        d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
-                    })
-                    .child(page.title_en())
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        cx.set_global(PagesOpen(false));
-                        w.open_settings(page, cx);
-                    }))
-            });
+            // Six pages, then About last (the footer row's popup shape).
+            let rows = crate::settings::NAV
+                .iter()
+                .flatten()
+                .copied()
+                .chain(std::iter::once(crate::settings::Page::About))
+                .map(|page| {
+                    div()
+                        .id(SharedString::from(format!("settings-page-{page:?}")))
+                        .h(px(row_h))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .text_size(px(if delu_mobile::touch_targets() {
+                            15.5
+                        } else {
+                            13.5
+                        }))
+                        .text_color(ink(Token::Ink))
+                        .when(page == self.settings_page, |d| {
+                            d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
+                        })
+                        .child(page.title_en())
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            cx.set_global(PagesOpen(false));
+                            w.open_settings(page, cx);
+                        }))
+                });
             deferred(
                 div()
                     .absolute()
@@ -1826,7 +1879,10 @@ impl Workspace {
     /// (design/navigation/phone-settings.png). A row opens the page; the chevron of the bar then
     /// reads "‹ Settings".
     pub(crate) fn phone_settings_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let pages: Vec<_> = crate::settings::NAV.iter().flatten().copied().collect();
+        // The six pages, then About as the list's last row (the column
+        // footer's phone shape; ux-simplify slice 10).
+        let mut pages: Vec<_> = crate::settings::NAV.iter().flatten().copied().collect();
+        pages.push(crate::settings::Page::About);
         let last = pages.len().saturating_sub(1);
         let rows: Vec<_> = pages
             .into_iter()
@@ -1914,7 +1970,7 @@ impl Workspace {
     pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let (secrets, editing, test, model_open, field, removing, signed_in) = {
+        let (secrets, editing, test, model_open, field, removing, signed_in, advanced) = {
             let ui = cx.global::<ReaderUi>();
             (
                 ui.secrets.clone(),
@@ -1924,6 +1980,7 @@ impl Workspace {
                 ui.field.clone(),
                 ui.removing,
                 ui.account.is_some(),
+                ui.advanced_open,
             )
         };
         let p = prefs.provider;
@@ -1960,7 +2017,20 @@ impl Workspace {
             .map(|q| self.provider_row(q, &prefs, &secrets, signed_in, cx))
             .collect();
         let held = settings_consent_held(&prefs, &secrets, signed_in);
-        let privacy = self.privacy_block(&prefs, &secrets, held, cx);
+        // Tier 1 (ux-simplify slice 10): the privacy line and the daily-limit
+        // line stay; the full block, kinds, caps and the daily stepper sit
+        // behind the one Advanced disclosure, closed by default.
+        let privacy_line = div()
+            .id("reader-privacy-line")
+            .debug_selector(|| "reader-privacy-line".into())
+            .text_size(px(if td() { 13. } else { 12.5 }))
+            .line_height(px(if td() { 19. } else { 18. }))
+            .text_color(ink(Token::Ink2))
+            .child(self.privacy_line(&prefs, &secrets, held, cx))
+            .into_any_element();
+        let privacy = advanced.then(|| self.privacy_block(&prefs, &secrets, held, cx));
+        let daily_line = self.daily_line();
+        let advanced_row = self.advanced_row(cx);
         let key = self.key_field(
             p, &prefs, &secrets, editing, test, removing, &field, window, cx,
         );
@@ -1970,7 +2040,8 @@ impl Workspace {
             || p.is_dev_proxy()
             || (p.caps().auth == Auth::SignIn && signed_in);
         let when = self.when_it_reads(&prefs, held, keyed, cx);
-        let looks = self.what_it_looks_for(&prefs, held, keyed, cx);
+        let caps = advanced.then(|| self.reader_caps(&prefs, cx));
+        let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed, cx));
         let page = div()
             .id("reader-page")
             .size_full()
@@ -1998,9 +2069,13 @@ impl Workspace {
                 .child(gap(div()).child(label("Provider").mb(px(9.))).child(grid))
                 .child(gap(div()).child(key))
                 .child(gap(div()).child(model))
-                .child(div().mt(px(22.)).child(privacy))
+                .child(div().mt(px(22.)).child(privacy_line))
                 .child(gap(div()).child(when))
-                .child(gap(div()).child(looks))
+                .child(gap(div()).child(daily_line))
+                .child(gap(div()).child(advanced_row))
+                .children(caps)
+                .children(looks.map(|l| gap(div()).child(l).into_any_element()))
+                .children(privacy)
                 .into_any_element();
         }
         let (side, gutter, px_, top) = if medium {
@@ -2015,7 +2090,10 @@ impl Workspace {
             .flex_none()
             .child(label("Provider").mb(px(8.)))
             .child(div().flex().flex_col().gap(px(2.)).children(rows))
-            .child(privacy);
+            .child(match privacy {
+                Some(block) => block,
+                None => privacy_line,
+            });
         let right = div()
             .flex_1()
             .min_w_0()
@@ -2026,7 +2104,10 @@ impl Workspace {
             .child(key)
             .child(model)
             .child(when)
-            .child(looks);
+            .child(daily_line)
+            .child(advanced_row)
+            .children(caps)
+            .children(looks);
         page.px(px(px_))
             .pt(px(top))
             .pb(px(24.))
@@ -2041,9 +2122,9 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// "What leaves this device": four short rows, no card (design §4.4). The host is named, and a
-    /// held provider says so before anything is sent.
-    fn privacy_block(
+    /// The one privacy line Tier 1 keeps (ux-simplify slice 10): held or
+    /// not, and what goes where. The full block is the Advanced tier's.
+    fn privacy_line(
         &self,
         prefs: &ReaderPrefs,
         secrets: &Secrets,
@@ -2058,8 +2139,7 @@ impl Workspace {
                 && cx
                     .try_global::<ReaderUi>()
                     .is_some_and(|ui| ui.account.is_some()));
-        let host = p.host();
-        let first: AnyElement = if p.is_remote() {
+        if p.is_remote() {
             if held {
                 div()
                     .flex()
@@ -2097,7 +2177,21 @@ impl Workspace {
                     p.address()
                 ))
                 .into_any_element()
-        };
+        }
+    }
+
+    /// "What leaves this device": four short rows, no card (design §4.4). The host is named, and a
+    /// held provider says so before anything is sent.
+    fn privacy_block(
+        &self,
+        prefs: &ReaderPrefs,
+        secrets: &Secrets,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = prefs.provider;
+        let host = p.host();
+        let first = self.privacy_line(prefs, secrets, held, cx);
         let goes: Option<String> = if p.is_remote() && !host.is_empty() {
             Some(format!("It goes to {} ({}).", p.disclosure_name(), host))
         } else if p.is_local() {
@@ -2907,6 +3001,24 @@ impl Workspace {
                         }
                     }))
             }));
+        // on touch layouts the earlier-note search sits with the reader's choices, as in the design
+        let sync_el = t.then(|| self.sync_search_row(cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(label("When Delu reads"))
+            .child(seg)
+            .child(hint)
+            .children(sync_el)
+            .into_any_element()
+    }
+
+    /// The caps and battery rows (ux-simplify slice 10): split out of
+    /// `when_it_reads`, behind the Advanced disclosure with the kinds, the
+    /// daily-cap stepper and the full privacy block. Every row is verbatim.
+    fn reader_caps(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+        let t = td();
         let opt = |first: bool| {
             div()
                 .flex()
@@ -2980,16 +3092,10 @@ impl Workspace {
                     .child("+")
                     .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
             );
-        let daily_el = (!t).then(|| self.daily_limit(prefs, cx));
-        // on touch layouts the earlier-note search sits with the reader's choices, as in the design
-        let sync_el = t.then(|| self.sync_search_row(cx));
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(label("When Delu reads"))
-            .child(seg)
-            .child(hint)
             .child(
                 opt(true).child("Never while I am mid-sentence").child(
                     div()
@@ -3023,20 +3129,70 @@ impl Workspace {
                     .child(titled("At most", "notes per read, one per paragraph"))
                     .child(stepper),
             )
-            .children(sync_el)
-            .children(daily_el)
+            .child(self.daily_limit(prefs, cx))
             .into_any_element()
     }
 
-    /// The daily spend limit and what has been used: after the reader's choices on the desktop, and
-    /// after "What it looks for" on touch layouts (the design's phone and tablet pages stop at the kinds).
-    pub(crate) fn daily_limit(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
-        let t = td();
+    /// Tier 1's daily-limit line (ux-simplify slice 10): spend today against
+    /// the cap, text only. The stepper is `daily_limit`, behind Advanced.
+    fn daily_line(&self) -> AnyElement {
         let usage = self
             .reader
             .spend
             .borrow()
             .summary(crate::delu_reader::clock::now_ms());
+        div()
+            .id("reader-usage-line")
+            .debug_selector(|| "reader-usage-line".into())
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(ink(Token::Ink3))
+            .child(usage)
+            .into_any_element()
+    }
+
+    /// The one Advanced disclosure row (ux-simplify slice 10): toggles
+    /// `ReaderUi.advanced_open`, session-only, closed by default.
+    fn advanced_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open = reader_advanced_open(cx);
+        let t = td();
+        div()
+            .id("reader-advanced")
+            .debug_selector(|| "reader-advanced".into())
+            .h(px(if t { 44. } else { 30. }))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .child(glyph(
+                if open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                16.,
+                ink(Token::Ink3),
+            ))
+            .child(
+                div()
+                    .text_size(px(if t { 15. } else { 13. }))
+                    .font_weight(FontWeight(650.))
+                    .text_color(ink(Token::Ink))
+                    .child("Advanced"),
+            )
+            .on_click(cx.listener(|_, _, _, cx| {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.advanced_open = !ui.advanced_open;
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// The daily spend limit and what has been used: the stepper half, behind
+    /// the Advanced disclosure in `reader_caps` (ux-simplify slice 10). Tier 1
+    /// keeps only the text line (`daily_line`).
+    pub(crate) fn daily_limit(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+        let t = td();
         let note = (!crate::delu_reader::env::battery_known())
             .then_some("Battery status is not available here, so it counts as plugged in.");
         div()
@@ -3092,15 +3248,16 @@ impl Workspace {
                             ))),
                     ),
             )
-            .child(
+            // No usage line here: Tier 1's daily line is the one copy
+            // (ux-simplify slice 10 review). The battery note stays.
+            .children(note.map(|n| {
                 div()
-                    .id("reader-usage")
                     .text_size(px(12.))
                     .line_height(px(17.))
                     .text_color(ink(Token::Ink3))
-                    .child(usage)
-                    .when_some(note, |d, n| d.child(div().mt(px(2.)).child(n))),
-            )
+                    .child(n)
+                    .into_any_element()
+            }))
             .into_any_element()
     }
 
@@ -3204,6 +3361,7 @@ impl Workspace {
                         SharedString::from(format!("reader-kind-{i}")),
                         prefs.kinds[i],
                     )
+                    .debug_selector(move || format!("reader-kind-{i}"))
                     .ml_auto()
                     .on_click(cx.listener(move |w, _, _, cx| {
                         w.set_pref(|p| p.reader.kinds[i] = !p.reader.kinds[i], cx)
@@ -3216,7 +3374,6 @@ impl Workspace {
             .gap(px(8.))
             .child(label("What it looks for"))
             .child(div().flex().flex_col().children(rows))
-            .children(td().then(|| self.daily_limit(prefs, cx)))
             .into_any_element()
     }
 }

@@ -87,7 +87,7 @@ Real examples from the mockups:
 | On a proposed relation | Confirm, Not related, Open |
 | On-device work | "On this device, no network" |
 | A single note | note — never document, page or subdocument |
-| The collection | library — except the settings page name "Vault and files" and Obsidian's own "vault folder" |
+| The collection | library — except Obsidian's own "vault folder" |
 
 Other copy to reuse as a pattern: "Search or jump to…", "Nothing here yet", "Nothing matches. Try fewer letters.", "Nothing to draw yet", "Added `supports` to this note's frontmatter · Undo", "The grey text is what lands in the file. Type it instead and skip the menu.", "Swipe right for fair point, left to dismiss. Undo for 8 seconds.", "You dismissed two fallacy notes. Fewer like this?"
 
@@ -413,7 +413,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - Stepper: bordered `--rule-3`, mono 12.5, 28 × 26 keys.
 - Kind rows show a sample: the label, then "underlined like this" in serif with that kind's underline.
 - A privacy line with a lock icon sits under the provider list and names where the key lives.
-- Do: put cost-related settings beside the key. Don't: hide a setting behind "Advanced".
+- Do: put cost-related settings beside the key. The Delu page is two tiers (owner, ux-simplify slice 10): providers, key, model, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one Advanced disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
 
 <a href="design/settings.png"><img src="design/settings.png" width="420" alt="Delu settings"></a>
 
@@ -421,7 +421,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 
 | Page shape | Columns | Pages |
 |---|---|---|
-| One list of rows | One column, 620 wide (the page measure), from the page's left padding. Not centred, so the heading stays put from page to page | General, Editor, Vault and files, Shortcuts, About |
+| One list of rows | One column, 620 wide (the page measure), from the page's left padding. Not centred, so the heading stays put from page to page | General (its Editing and Vault-and-files groups included), Shortcuts, About (the section column's footer row, not a page) |
 | A list and its detail | 300 + rest, gap 48 | Delu |
 | Rows and a preview | 460 + rest, gap 48. The sample page stays in view while the rows scroll | Appearance |
 | More rows than one screen holds | Two columns of rows (560 + 470, gap 56 in Connections and graph) | Connections and graph, Voice |
