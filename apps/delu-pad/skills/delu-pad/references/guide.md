@@ -74,7 +74,7 @@ delu duplicate ITEM [TITLE] a copy beside it ("<title> copy")
 delu pin|unpin ITEM…        the sidebar's Pinned list
 delu info ITEM              where, created/modified, words, characters, size, versions
 delu props DOC [--icon EMOJI|none] [--width standard|wide|full]
-              [--reading on|off] [--refs on|off] [--outline on|off] [--info-row off|created,modified]
+              [--reading on|off] [--outline on|off] [--info-row off|created,modified]
 delu convert DOC --to md|doc [--force]      error confirm lists what would be lost
 delu export DOC --to FILE.md [--all] [--force]   --all: pictures and files in FILE.assets/
 
@@ -191,7 +191,7 @@ Over MCP (`delu_run`) a script only previews its changes until the call passes `
 - `doc.setText(ref, text)` (inline Markdown), `doc.setDone(ref, done = true)`, `doc.setKind(ref, kind)`
 - `doc.rename(title)`, `doc.moveTo(folder, {before, after, to: "start"|"end"})`, `doc.trash()`, `doc.duplicate(title?)`, `doc.pin(on = true)` — applied when the script ends
 - `doc.style(ref, {align, bg, color, highlight})`; `doc.replaceText(find, with, {regex})` → count; `doc.tidySpacing()` → spaces added
-- `doc.info()`; `doc.props({icon, width, reading, refs, outline, infoRow})` → the settings (no argument: just read); `doc.convert("md"|"doc", {force})`
+- `doc.info()`; `doc.props({icon, width, reading, outline, infoRow})` → the settings (no argument: just read); `doc.convert("md"|"doc", {force})`
 - `doc.links()` → `{out: [{to, broken, text}], back: [{from, title, text}]}` (out: as edited in this script; back: as on disk)
 - `doc.history(version?)` → `{versions}` or `{diff}`; `doc.restore(version)`; `doc.saveVersion(label?)`, `doc.labelVersion(v, label)`, `doc.deleteVersions(vs)`, `doc.copyVersion(v, title?)`
 - `console.log(...)` / `print(...)`: objects print as JSON
