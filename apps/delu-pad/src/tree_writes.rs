@@ -105,7 +105,7 @@ struct Crossed {
 fn move_failed(e: &anyhow::Error) -> String {
     crate::localized_format!(
         "移动失败：{}",
-        "Moving the document failed: {}",
+        "Moving the note failed: {}",
         crate::settings::diagnostic(&e.to_string())
     )
 }

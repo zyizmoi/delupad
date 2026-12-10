@@ -1,6 +1,6 @@
 # Delu Pad constitution
 
-The non-negotiable engineering principles of Delu Pad. Last amended 6 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
+The non-negotiable engineering principles of Delu Pad. Last amended 8 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
 
 ## Preamble
 
@@ -43,7 +43,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `docs/architecture/fork-history.md`): at the limit, no headroom |
 | Memory, 50k notes | < 300 MB | stated | BRIEF §7. Graph at 20k notes: petgraph +32 MB native, +22.6 MB wasm; relate +440 MB, rejected for this reason |
 | Vector table, 50k chunks | about 13 MB | stated | BRIEF §3 stack table, flat int8 table |
-| Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the owner relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
+| Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the owner relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/nightly.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
 | Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `docs/architecture/APP.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
 | Compressed web download | 9 to 16 MB | stated | BRIEF §3.3. Measured 9.3 MB brotli for the folder. Same gate checks the 16 MB ceiling |
 | Desktop installer (.dmg) | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB. Not measured on this tree yet (needs the dist build). Gate: `size-gate-macos` in `cicd/release-native.yaml` (`scripts/size-gate.py macos`), on the .dmg |
@@ -57,7 +57,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 **How to measure.**
 
 - Desktop idle footprint: `cicd/perf.yaml` (`idle` step: `tools/perf/idle_probe.py` on scratch libraries of 2,000 and 15,000 notes, macOS physical footprint) judged against `cicd/budgets.json`. Run on demand and nightly by Dagu's schedule; not in the default CI. Growth over cycles: `tools/perf/mem_probe.py`, manual.
-- Sizes: `scripts/size-gate.py` fails the build over a size budget. Web: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
+- Sizes: `scripts/size-gate.py` fails the build over a size budget. Web: `size-gate-web` in `cicd/nightly.yaml` (on the nightly release web build) and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
 - Binary and RSS cost of a dependency: build it in a probe and compare, as the harness spike (`docs/research/research-harness-spike.md`) and the graph spike (`docs/research/research-graph-engine-spike.md`) did. Manual.
 - Graph memory: `cargo bench -p delu-graph` (benches `budgets` and `incremental`); the perf DAG runs it and records the result.
 
@@ -189,6 +189,8 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Typing latency, 10k-word note | < 8 ms per frame | stated, measured | BRIEF §7. Measured on 1M characters: P50 5.06 ms, P95 5.78 ms, max 6.94 ms (`docs/architecture/PERFORMANCE.md`). Gate: `bench` step of `cicd/perf.yaml` (`latency.typing_p95_ms`, and `latency.typing_step_p95_ms` < 8 ms for the key event itself, so the work behind a keystroke stays O(edit)) |
 | Scrolling | no frame over 16 ms at P95 | proposed | Measured P50 2.08 ms, P95 4.14 ms, max 9.23 ms. Gate: `bench` step of `cicd/perf.yaml` (`latency.scroll_p95_ms`) |
 | Note scroll, 1M and 5 KB notes | p95 ≤ 6 ms | measured | 5 Dec 2026: 4.16 ms (1M) and 2.51 ms (5 KB), release, off-screen harness (`docs/architecture/PERFORMANCE.md`, B7). Gate: `bench` step of `cicd/perf.yaml` (`latency.note_scroll_p95_ms`) |
+| Android navigation frame | ≤ 33.3 ms (3 display frames at 90 Hz) worst frame | stated | Owner, 10 Dec 2026 (`internal-notes/spec-android-pixel.md` F6): one navigation tap, three runs, cold and warm recorded separately after the HUD's reset clears its window. Gate: `android.navigation_frame_ms` in `cicd/budgets.json` |
+| Android navigation input→paint | p95 ≤ 50 ms | stated | Same decision and recipe: the HUD's input→paint after a real clear, cold and warm separate. Gate: `android.navigation_input_to_paint_p95_ms` |
 | Scrollbar drag, million-character note | no dropped frames at 60 Hz | proposed | The `scrollbar-drag` script records drops per quarter of the drag |
 | Typing on the web build | < 16 ms per frame | proposed | Not measured. `opt-level = "z"` favours size over speed and typing was not timed. Manual only: the Orca browser gives no frame times without `orca eval`, so the perf DAG records "manual" (`web-typing` step) |
 | Open a note | < 100 ms for a 10k-word note | measured | 5 Dec 2026: median 10.89 ms on the perf bench's 5,000-note vault, after "Linked here" stopped reading every note on open (it was 150.8 ms on the same machine before; 158-162 ms on the reference setup, `docs/audits/gpui-sync-native-2026-12-05.md`). `docs/architecture/PERFORMANCE.md`. Gate: `bench` step of `cicd/perf.yaml` (`latency.open_note_ms`, `tools/harness/examples/perf-open.txt`); it times the step plus the first frame after Enter, not background work |

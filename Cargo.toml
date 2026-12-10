@@ -8,7 +8,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask", "vendor/xim-ctext"]
-exclude = ["vendor/zed", "vendor/pele-rs"]
+exclude = ["vendor/zed", "vendor/pele-rs", "vendor/notify"]
 # GPUI is not built by a bare cargo build, test or clippy. CI and the owner name the app with -p delu-pad.
 default-members = ["crates/*", "apps/delu-cli", "xtask"]
 
@@ -90,13 +90,18 @@ zeroize = { version = "1", default-features = false, features = ["alloc", "serde
 # (vendor/xim-ctext/README.md).
 [patch.crates-io]
 xim-ctext = { path = "vendor/xim-ctext" }
+# notify 9.0.0 starts its first FSEvents stream from a concrete event id, which makes macOS slow to
+# report the first changes and can leave the stream silent (notify-rs/notify#1120, merged as
+# ba202f05 after 9.0.0). vendor/notify carries that change; see vendor/notify/PATCHES.md.
+notify = { path = "vendor/notify" }
 
 # Dev profile, after Zed's Cargo.toml (zed-industries/zed, [profile.dev] and [profile.dev.package]): Zed keeps
 # incremental builds, 16 codegen units and limited debuginfo, and compiles the hot dependencies (taffy, resvg,
 # tree-sitter, the proc-macro stack) at opt-level 3. A plain opt-level 0 build runs GPUI layout, text shaping and
 # SVG at a tenth of release speed, so `just dev` scrolled badly. Here every dependency (the vendored GPUI crates
-# are not workspace members, so "*" covers them, and pele-rs) is optimised and carries no debuginfo, while our own
-# library crates (workspace members) stay debuggable at opt-level 1.
+# are not workspace members, so "*" covers them, and pele-rs) is optimised except the few named below that are
+# not on a frame path, and carries no debuginfo, while our own library crates (workspace members) stay debuggable
+# at opt-level 1.
 [profile.dev]
 opt-level = 1
 debug = "limited"
@@ -106,12 +111,35 @@ codegen-units = 16
 
 # The app crate is rebuilt on nearly every edit and is mostly GPUI glue (the heavy generic code is in the optimised
 # dependencies), so it stays at opt-level 0: an incremental rebuild of it took 48 s at opt-level 1 and 10 s at 0.
+# This package override also reaches the `cargo test` binary: its rustc invocation carries no opt-level flag
+# (measured with `cargo test -p delu-pad --no-run -v`), so it is already 0 and needs no test-profile entry.
 [profile.dev.package.delu-pad]
 opt-level = 0
 
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+
+# Not on a frame path: a diagram, a LaTeX document, an AI request or a battery poll is a one-off, not
+# per-frame work. Compiling these at opt-level 3 costs more than it saves (pele-rs alone is 104 k lines
+# and is not a workspace member, so "*" would otherwise build it at 3 without incremental compilation).
+[profile.dev.package.pele-rs]
+opt-level = 1
+
+[profile.dev.package.katex-rs]
+opt-level = 1
+
+[profile.dev.package.rig-core]
+opt-level = 1
+
+[profile.dev.package.reqwest]
+opt-level = 1
+
+[profile.dev.package.starship-battery]
+opt-level = 1
+
+[profile.dev.package.uom]
+opt-level = 1
 
 # Build scripts and proc macros (serde_derive, gpui_macros) run on every build: Zed builds them at opt-level 3 too.
 [profile.dev.build-override]

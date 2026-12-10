@@ -166,12 +166,21 @@ fn caption_label(id: BlockId, text: &str) -> RichTextElement {
         placeholder_color: None,
         placeholder_dx: 0.,
         selection: None,
+        extra_selections: vec![],
         caret: None,
+        extra_carets: vec![],
         caret_row_end: false,
         marked: None,
         cache: Default::default(),
         reflow: None,
+        reflow_anim: None,
         hidden: None,
+        cache_id: None,
+        paint_glyphs: true,
+        place_equations: true,
+        tint: Vec::new(),
+        preview_glide: None,
+        landing_glide: None,
         show_caret: false,
         block_caret: false,
         line_select: false,
@@ -180,10 +189,14 @@ fn caption_label(id: BlockId, text: &str) -> RichTextElement {
         marks: vec![],
         mark_active: None,
         mark_sink: None,
+        first_line_sink: None,
+        card_block_top: None,
         eq_counter: 0,
         button_edit: None,
         scroll: None,
         fit_content: false,
+        window_rows: false,
+        overdraw: gpui::px(0.),
     }
 }
 
@@ -301,7 +314,7 @@ impl Editor {
                 .font_weight(FontWeight::LIGHT)
                 .text_color(Theme::caption())
                 .text_center()
-                .child(caption_placeholder(kind).to_string())
+                .child(crate::settings::text(caption_placeholder(kind)).to_string())
                 .into_any_element()
         } else {
             let parts = caption_parts(&text);
@@ -449,6 +462,24 @@ impl Editor {
     }
 }
 
+#[cfg(test)]
+mod english_caption_tests {
+    use super::{CaptionKind, caption_placeholder};
+
+    /// N3: an empty code/image block's caption is app copy, so it goes through the localizer before
+    /// it reaches the read-only label.
+    #[test]
+    fn empty_captions_are_english() {
+        assert_eq!(
+            crate::settings::text(caption_placeholder(CaptionKind::Code)),
+            "Enter code block name"
+        );
+        assert_eq!(
+            crate::settings::text(caption_placeholder(CaptionKind::Image)),
+            "Enter image caption"
+        );
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::{CaptionKind, CaptionPart, caption_parts, caption_rich, captions_in};

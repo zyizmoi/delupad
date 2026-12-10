@@ -1487,19 +1487,21 @@ impl RenderOnce for MenuItem {
 /// spacing, so the glyphs sit apart by it).
 fn shortcut_text(s: SharedString, c: Hsla) -> Div {
     let xs = geo().text_xs;
-    div()
-        .flex_none()
-        .ml_auto()
-        .flex()
-        .gap(px(xs * 0.1))
-        .pr(px(xs * 0.1))
-        .text_size(px(xs))
-        .line_height(px(super::text::XS_LINE))
-        .text_color(c)
-        .children(
-            s.chars()
-                .map(|ch| div().child(SharedString::from(ch.to_string()))),
-        )
+    let cap = s.clone();
+    crate::design::badge::key_hint_style(
+        div()
+            .debug_selector(move || format!("menu-shortcut-{cap}"))
+            .flex_none()
+            .ml_auto()
+            .flex()
+            .gap(px(xs * 0.1))
+            .pr(px(xs * 0.1))
+            .text_color(c)
+            .children(
+                s.chars()
+                    .map(|ch| div().child(SharedString::from(ch.to_string()))),
+            ),
+    )
 }
 
 /// A small heading over a group of rows (`DropdownMenuLabel`: px-2 py-1.5, text-xs, `muted-foreground`;

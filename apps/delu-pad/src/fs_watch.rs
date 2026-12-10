@@ -48,6 +48,18 @@ impl Watch {
         }
     }
 
+    /// A watcher fed by hand: the app's layer over [`PathWatcher`] without the OS or a clock.
+    #[cfg(test)]
+    fn from_source(
+        paths: Vec<(PathBuf, bool)>,
+        source: delu_native::WatchEventSource<PathBatch>,
+    ) -> Self {
+        Self {
+            watcher: PathWatcher::from_source(source),
+            paths,
+        }
+    }
+
     /// The paths this watcher follows.
     pub(crate) fn paths(&self) -> &[(PathBuf, bool)] {
         &self.paths
@@ -74,8 +86,13 @@ impl Watch {
 /// watched ancestor (FSEvents reports the root with a must-scan-subdirs flag), and an ancestor
 /// covers a theme file's change just as the file's own path does.
 pub(crate) fn is_theme(path: &Path) -> bool {
-    let dir = crate::themes::dir();
-    path.starts_with(&dir) || dir.starts_with(path)
+    is_theme_in(path, &crate::themes::dir())
+}
+
+/// The same check with the folder supplied: a test can hold one folder while other tests move
+/// the active library root.
+fn is_theme_in(path: &Path, dir: &Path) -> bool {
+    path.starts_with(dir) || dir.starts_with(path)
 }
 
 /// The app's own metadata (`.delu`, and a synced folder's `.git`) cannot change the note list.
@@ -84,15 +101,6 @@ pub(crate) fn is_internal(path: &Path) -> bool {
         let name = c.as_os_str();
         name == ".delu" || name == ".git"
     })
-}
-
-/// FSEvents serves every watcher in the process and the backends share OS resources: tests that
-/// start a watcher take turns, so a delayed batch under load cannot starve a sibling test.
-#[cfg(test)]
-pub(crate) fn watcher_test_serial() -> std::sync::MutexGuard<'static, ()> {
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    ONE.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -111,62 +119,53 @@ mod tests {
         d
     }
 
+    /// The read side on synthetic batches: a calm folder reports nothing, a batch is sorted and
+    /// deduplicated, and a coalesced or lost batch asks the caller to read everything. No OS
+    /// watcher, no sleep, no deadline; the live stream is the smoke test in `tests/watch_live.rs`.
     #[test]
-    fn a_calm_folder_reports_nothing_and_a_write_is_reported_once() {
-        let _serial = watcher_test_serial();
+    fn a_calm_folder_reports_nothing_and_a_batch_is_sorted_and_deduped() {
+        use delu_native::WatchEventSource;
+
         let dir = temp();
-        let (tx, woken) = std::sync::mpsc::channel();
-        let watch = Watch::start(vec![(dir.clone(), true)], move || {
-            let _ = tx.send(());
-        })
-        .expect("the temporary folder is watchable");
+        let (source, events) = WatchEventSource::scripted();
+        let watch = Watch::from_source(vec![(dir.clone(), true)], source);
         let calm = watch.take();
-        assert!(calm.paths.is_empty(), "a calm folder: {calm:?}");
-        let written = dir.join("a.md");
-        // FSEvents can start its stream asynchronously and lose the write made straight after
-        // `Watch::start`, which no deadline can bring back: write again until a batch covers it
-        // (the watcher's contract is eventual, not exactly once). The deadline is the debounce
-        // plus the OS's delivery latency: a loaded machine has taken tens of seconds to deliver.
-        let mut paths = Vec::new();
-        let mut covered = false;
-        for _ in 0..4 {
-            std::fs::write(&written, "x").unwrap();
-            let deadline = std::time::Instant::now() + DEBOUNCE + Duration::from_secs(15);
-            while !covered {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() || woken.recv_timeout(left).is_err() {
-                    break;
-                }
-                // A batch may name the file, or an ancestor it was coalesced to: a path covers
-                // its subtree, and a rescan stands for every change (the watcher's contract).
-                let changed = watch.take();
-                covered |= changed.rescan || changed.paths.iter().any(|p| written.starts_with(p));
-                paths.extend(changed.paths);
-            }
-            if covered {
-                break;
-            }
-        }
         assert!(
-            covered,
-            "the written file is covered by the batch: {paths:?}"
+            calm.paths.is_empty() && !calm.rescan,
+            "a calm folder: {calm:?}"
         );
-        // Stop the OS stream before the folder goes: the next test in this process starts from
-        // no live watcher, not one that happens to be ending.
-        drop(watch);
+        let (b, a) = (dir.join("b.md"), dir.join("a.md"));
+        events.send(Ok(PathBatch::Changed(vec![
+            b.clone(),
+            a.clone(),
+            a.clone(),
+        ])));
+        assert_eq!(
+            watch.take(),
+            Changed {
+                paths: vec![a, b],
+                rescan: false,
+            },
+            "a batch is sorted and each path reported once"
+        );
+        // A coalesced batch or a drop flag stands for everything under the watched paths.
+        events.send(Ok(PathBatch::Rescan));
+        let rescan = watch.take();
+        assert!(rescan.rescan && rescan.paths.is_empty(), "{rescan:?}");
+        assert_eq!(watch.paths(), [(dir.clone(), true)]);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn a_theme_batch_covers_the_theme_folder_and_the_folders_above_it() {
         let dir = crate::themes::dir();
-        assert!(is_theme(&dir), "the theme folder itself");
+        assert!(is_theme_in(&dir, &dir), "the theme folder itself");
         assert!(
-            is_theme(dir.parent().expect("the folder above")),
+            is_theme_in(dir.parent().expect("the folder above"), &dir),
             "a coalesced batch on the folder above still covers a theme file"
         );
         assert!(
-            !is_theme(Path::new("/definitely/not-a-delu-theme")),
+            !is_theme_in(Path::new("/definitely/not-a-delu-theme"), &dir),
             "an unrelated path is not a theme change"
         );
     }

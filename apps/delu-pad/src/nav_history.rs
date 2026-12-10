@@ -255,6 +255,28 @@ impl NavHistory {
         self.next_seq
     }
 
+    /// Back to `place` with nothing behind it (Android's system back from a note whose history is
+    /// empty, spec 6.3 case 5): the place on screen goes to Forward and Back is left as it is, so
+    /// the next Back has nothing to do and the system sends the app away. A move would put the
+    /// note on Back and the next Back would come straight back to it, so repeated Back would
+    /// bounce between the note and the library and never leave. Never called for a place already
+    /// on screen (a repeat adds nothing, as in [`Self::visit`]).
+    #[cfg(any(target_os = "android", test))]
+    pub fn step_back_without_entry(&mut self, place: Place) {
+        if self.at.as_ref().is_some_and(|e| e.place == place) {
+            return;
+        }
+        self.going = None;
+        if let Some(out) = self.at.take() {
+            Self::push_bounded(&mut self.forward, out);
+        }
+        self.at = Some(Entry {
+            seq: self.take_seq(),
+            place,
+            pos: None,
+        });
+    }
+
     /// The entries a step in `dir` can reach, nearest first, as (steps, entry). The same place
     /// twice in a row (a gone place between them) is one entry, and the step goes past the repeats;
     /// an entry that would land where you already are is then skipped, but kept. The order matters:
@@ -924,8 +946,27 @@ impl Workspace {
             .unwrap_or_else(|| "Notes".into())
     }
 
-    /// 后退 / 前进.
+    /// End a held text drag, if there is one; true when there was. Every
+    /// Back route calls this first: the system Back, the GoBack key/button and
+    /// the browser's popstate. A thumb can leave the drag without leaving the
+    /// note, and a release then has no stale drop to land.
+    fn cancel_held_text_drag(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(ed) = self.editor.clone() else {
+            return false;
+        };
+        if !ed.read(cx).text_drag_active() {
+            return false;
+        }
+        ed.update(cx, |e, cx| e.cancel_text_drag(window, cx));
+        true
+    }
+
+    /// 后退 / 前进. A held text drag takes Back first: it cancels and consumes
+    /// the step, so a thumb can leave the drag without leaving the note.
     pub(crate) fn go(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
+        if dir == Dir::Back && self.cancel_held_text_drag(window, cx) {
+            return;
+        }
         self.go_nth(dir, 0, window, cx);
     }
 
@@ -1010,8 +1051,6 @@ impl Workspace {
                 crate::delu_settings::set_phone_list(false, cx);
             }
         }
-        #[cfg(target_os = "android")]
-        self.android_sync_back(window, cx);
     }
 
     /// Whether a transient layer is open: the full-screen palette, the note sheet, a menu, a
@@ -1020,6 +1059,7 @@ impl Workspace {
     #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn nav_layer_open(&self) -> bool {
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        let on_note = self.view == crate::app::View::Doc;
         self.guide.is_some()
             || self.nav_menu.is_some()
             || self.search_open
@@ -1027,8 +1067,8 @@ impl Workspace {
             || self.mode_menu
             || self.mobile.drawer
             || self.confirm.is_some()
-            || connections_sheet_is_layer(self.gx.panel, compact)
-            || (self.reader.selected.is_some() && compact)
+            || (on_note && connections_sheet_is_layer(self.gx.note_connections, compact))
+            || (on_note && self.reader.selected.is_some() && compact)
     }
 
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
@@ -1051,19 +1091,19 @@ impl Workspace {
         } else if self.close_connections_sheet(window, cx) {
             // the Connections sheet is the top layer over a phone note; Esc closes it first too
             // (QA 52 F4)
-        } else if self.reader.selected.is_some() {
+        } else if self.view == crate::app::View::Doc && self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
         }
         cx.notify();
     }
 }
 
-/// The Connections panel is a layer only where it is a sheet — the phone layout — and part of the
-/// page where it is the column beside the note. Back closes it before history there, as the
-/// drawer and the settings page close (spec 6.3); on a wide window it stays while the page changes.
+/// The note's Connections sheet is a layer only over a phone note: it belongs to that surface and
+/// `show_view` clears it when the note is left, so no full-page view can inherit a phantom sheet
+/// (N1, Pixel QA 4). On a wide window it is the column beside the note, not a layer at all.
 #[cfg(any(target_family = "wasm", target_os = "android", test))]
-pub(crate) fn connections_sheet_is_layer(panel_open: bool, compact: bool) -> bool {
-    panel_open && compact
+pub(crate) fn connections_sheet_is_layer(sheet_open: bool, compact: bool) -> bool {
+    sheet_open && compact
 }
 
 /// The settings page in an address: an id of the page, never text of the user's.
@@ -1210,6 +1250,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The browser has already stepped; a run in hand ends before the page
+        // changes, so the note keeps no drop or stale frame for its next open.
+        let _ = self.cancel_held_text_drag(window, cx);
         if layer {
             // a layer entry nothing is open for (a reload on it, or forward onto it): nothing to do
             return;
@@ -1362,9 +1405,12 @@ impl Workspace {
     }
 }
 
-#[cfg(target_os = "android")]
+/// The system back of the Android build. Compiled for the tests too: the decision and the step
+/// are what the emulator cases (spec 6.3) check, and a test platform's window takes the calls.
+#[cfg(any(target_os = "android", test))]
 impl Workspace {
     /// The system back action: one pure decision (`back_step`), then the step.
+    #[cfg(target_os = "android")]
     pub(crate) fn android_back_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
         let handle = window.window_handle();
@@ -1375,6 +1421,11 @@ impl Workspace {
                 let _ = me.update(cx, |w, cx| w.android_back(window, cx));
             });
         });
+        // Every press is the app's, the last one included: `BackStep::Unhandled` sends the task to
+        // the background itself. Reporting it unhandled is not enough on Android 13+: the window's
+        // input method keeps an `OnBackInvoked` callback registered, so the unhandled press goes
+        // to it and the app stays (found on emulator-5554, API 36).
+        window.set_back_enabled(true);
     }
 
     /// The phone's settings page, as opposed to its list of pages (back goes to the list).
@@ -1384,41 +1435,55 @@ impl Workspace {
             && !crate::delu_settings::phone_list_open(cx)
     }
 
+    /// Whether the history holds a place to go back to. Not `nav_dest`: that answers the button,
+    /// which is never greyed and falls back to the library, so it is always `Some` for Back and
+    /// the system would never be told that nothing is left (the app could not be left with Back).
+    fn nav_can_go_back(&self) -> bool {
+        self.nav.peek(Dir::Back, |p| self.nav_exists(p)).is_some()
+    }
+
     /// What `back_step` sees now. The Connections sheet is a layer wherever it is a sheet, which
     /// `nav_layer_open` cannot see without the window.
-    fn android_back_step(&self, window: &Window, cx: &App) -> BackStep {
+    pub(crate) fn android_back_step(&self, window: &Window, cx: &App) -> BackStep {
         let sheet = self.view == crate::app::View::Doc
-            && self.gx.panel
+            && self.gx.note_connections
             && self.reader.path.is_some()
             && self.gx_panel_is_sheet(window);
         back_step(
             self.nav_layer_open() || sheet,
             self.settings_page_open(cx),
-            self.nav_dest(Dir::Back).is_some(),
+            self.nav_can_go_back(),
             self.view == crate::app::View::Doc,
         )
     }
 
-    fn android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let step = self.android_back_step(window, cx);
-        match step {
+    pub(crate) fn android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The drag is the top layer: Back ends it and consumes the press before
+        // a sheet closes or the library opens (QA case 14 / F7).
+        if self.cancel_held_text_drag(window, cx) {
+            return;
+        }
+        match self.android_back_step(window, cx) {
             BackStep::CloseLayer => self.nav_close_layer(window, cx),
             BackStep::SettingsList => {
                 crate::delu_settings::set_phone_list(true, cx);
                 cx.notify();
             }
             BackStep::History => self.go(Dir::Back, window, cx),
-            BackStep::Library => self.show_view(crate::app::View::Default, cx),
-            BackStep::Unhandled => {}
+            BackStep::Library => {
+                // A step, not a move: the note goes to Forward and Back stays empty, so the next
+                // press leaves the app. The position is captured while the note is still the
+                // place on screen.
+                self.nav_capture(cx);
+                self.shell_hold_home();
+                self.nav.step_back_without_entry(Place::Default);
+                self.show_view(crate::app::View::Default, cx);
+            }
+            BackStep::Unhandled => {
+                #[cfg(target_os = "android")]
+                crate::android::leave_app();
+            }
         }
-        self.android_sync_back(window, cx);
-    }
-
-    /// The app takes the system back unless there is nothing for it to do: in the library with
-    /// nothing before it (case 6), where the system sends the app to the background with its
-    /// own animation. Asked each frame, so a note opened by a tap enables it too.
-    pub(crate) fn android_sync_back(&self, window: &Window, cx: &App) {
-        window.set_back_enabled(self.android_back_step(window, cx) != BackStep::Unhandled);
     }
 }
 
@@ -1920,5 +1985,100 @@ mod tests {
         // The column beside a wide note is part of the page: Back takes history.
         let column = connections_sheet_is_layer(true, false);
         assert_eq!(back_step(column, false, true, true), BackStep::History);
+    }
+
+    /// One Android system-back press, as `Workspace::android_back` dispatches the decision.
+    /// The note on screen is the place on screen.
+    fn android_press(h: &mut NavHistory, layer: &mut bool, settings_page: &mut bool) -> BackStep {
+        let note_open = matches!(h.here(), Some(Place::Note(_)));
+        let step = back_step(*layer, *settings_page, h.can_go(Dir::Back), note_open);
+        match step {
+            BackStep::CloseLayer => *layer = false,
+            BackStep::SettingsList => *settings_page = false,
+            BackStep::History => {
+                let place = h
+                    .target(Dir::Back, 0, |_| true)
+                    .expect("the decision promised a place");
+                h.visit(place);
+            }
+            BackStep::Library => {
+                h.step_back_without_entry(Place::Default);
+                h.visit(Place::Default);
+            }
+            BackStep::Unhandled => {}
+        }
+        step
+    }
+
+    /// Spec 6.3 case 5 then 6: from a note whose history is empty, Back goes to the library as a
+    /// step, not a move. The back stack stays empty (the bug: the move put the note on it, and
+    /// the next Back came back), Forward holds the note, and the next press is unhandled, so the
+    /// system sends the app to the launcher.
+    #[test]
+    fn android_back_out_of_a_note_with_nothing_behind_ends_in_leave() {
+        let mut h = NavHistory::default();
+        h.visit(n("a"));
+        assert!(!h.can_go(Dir::Back));
+        assert_eq!(
+            back_step(false, false, h.can_go(Dir::Back), true),
+            BackStep::Library
+        );
+        h.step_back_without_entry(Place::Default);
+        h.visit(Place::Default); // what `nav_here` does after the view changes
+        assert_eq!(h.here(), Some(&Place::Default));
+        assert!(!h.can_go(Dir::Back), "Back grew the back stack");
+        assert_eq!(
+            h.peek(Dir::Forward, |_| true),
+            Some(&n("a")),
+            "Forward returns to the note"
+        );
+        assert_eq!(
+            back_step(false, false, h.can_go(Dir::Back), false),
+            BackStep::Unhandled,
+            "nothing is left: the system leaves"
+        );
+    }
+
+    /// The same, from any history: repeated Back never adds a back entry and always ends in
+    /// "leave" within the entries it started with (one step each, then the note's library step
+    /// and the unhandled press).
+    #[test]
+    fn repeated_android_back_never_grows_the_back_stack_and_ends_in_leave() {
+        let cases: Vec<Vec<Place>> = vec![
+            vec![],
+            vec![n("a")],
+            vec![Place::Default, n("a")],
+            vec![Place::Default, n("a"), n("b"), n("c")],
+            vec![n("a"), Place::Default, n("b")],
+        ];
+        for places in &cases {
+            let mut h = NavHistory::default();
+            for p in places {
+                h.visit(p.clone());
+            }
+            let (mut layer, mut settings_page) = (false, false);
+            let start = h.back.len();
+            let mut presses = 0;
+            loop {
+                let step = android_press(&mut h, &mut layer, &mut settings_page);
+                presses += 1;
+                assert!(
+                    h.back.len() <= start,
+                    "{places:?}: press {presses} grew the back stack from {start}"
+                );
+                if step == BackStep::Unhandled {
+                    break;
+                }
+                assert!(
+                    presses <= start + 2,
+                    "{places:?}: no leave after {presses} presses"
+                );
+            }
+            // one history step each, then the library step and the unhandled press at most
+            assert!(
+                presses <= start + 2,
+                "{places:?}: {presses} presses for {start} entries"
+            );
+        }
     }
 }

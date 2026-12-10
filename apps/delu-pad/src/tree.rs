@@ -430,7 +430,7 @@ impl Workspace {
             Err(e) => {
                 self.status = crate::app::SaveStatus::Failed(crate::localized_format!(
                     "新建失败：{}",
-                    "Could not create document: {}",
+                    "Could not create note: {}",
                     crate::settings::diagnostic(&e.to_string())
                 ))
             }
@@ -438,9 +438,9 @@ impl Workspace {
         self.remember_files(
             file_before,
             if plain_folder {
-                crate::settings::tr("新建文档", "New document")
+                crate::settings::tr("新建文档", "New note")
             } else {
-                crate::settings::tr("新建子文档", "New subdocument")
+                crate::settings::tr("新建子文档", "New child note")
             },
         );
         cx.notify();

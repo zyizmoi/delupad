@@ -86,6 +86,19 @@ pub(crate) struct MarginView {
     last_sheet: std::cell::RefCell<Option<Card>>,
 }
 
+/// What the margin places its cards from besides the editor's follow key: the painted top of
+/// every block on screen. A held text drag shifts rows without moving the selection, the scroll or
+/// the column, so the key alone would keep a cached card where the rows used to be (web QA 74 N2).
+pub(crate) fn bounds_signature(ed: &Editor) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = rustc_hash::FxHasher::default();
+    let bounds = ed.block_bounds.borrow();
+    for (id, b) in bounds.iter() {
+        (id.0, f32::from(b.origin.y).to_bits()).hash(&mut h);
+    }
+    h.finish()
+}
+
 impl MarginView {
     pub(crate) fn new(ws: WeakEntity<Workspace>, editor: Entity<Editor>) -> Self {
         Self {
@@ -106,12 +119,7 @@ impl Render for MarginView {
             return div().into_any_element();
         };
         let r = &ws.read(cx).reader;
-        let (cards, selected, hover, replying) = (
-            r.cards.clone(),
-            r.selected.clone(),
-            r.hover.clone(),
-            r.replying.clone(),
-        );
+        let (cards, selected, replying) = (r.cards.clone(), r.selected.clone(), r.replying.clone());
         let undo: Vec<(String, web_time::Instant)> = r.undo.clone();
         let (fewer, focus, field, heights) = (
             r.fewer,
@@ -133,6 +141,9 @@ impl Render for MarginView {
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
         let (ml, content) = ed.margin.column.get();
+        // The text column's own x glide (`reflow_anim`): the margin follows the prose it anchors,
+        // cards and glyph gutter alike, so a re-wrap or a resize carries it with the words.
+        let cards_x = ed.reflow_cards_x();
         let bounds = {
             let cur = ed.block_bounds.borrow();
             if cur.is_empty() {
@@ -142,11 +153,47 @@ impl Render for MarginView {
             }
         };
         let lines = ed.margin.first_lines.borrow().clone();
+        // While a run is held the frame's mark can move to another line before
+        // the recording canvas publishes `first_lines`. Place the card from
+        // the current painted quad so it never lags one frame behind.
+        let live: HashMap<String, (f32, f32)> = if ed.text_drag_is_moving() {
+            let painted = ed.margin.painted.borrow();
+            let block_of: HashMap<&str, u64> = ed
+                .margin
+                .by_block
+                .iter()
+                .flat_map(|(b, ms)| ms.iter().map(move |m| (m.ann.as_str(), *b)))
+                .map(|(id, b)| (id, ed.mark_painted_block(id).map_or(b, |bid| bid.0)))
+                .collect();
+            let mut next = HashMap::new();
+            for (id, rects) in painted.iter() {
+                if let (Some(r), Some(b)) = (
+                    rects.iter().min_by(|a, b| {
+                        a.top()
+                            .partial_cmp(&b.top())
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    }),
+                    block_of
+                        .get(id.as_str())
+                        .and_then(|b| bounds.get(&BlockId(*b))),
+                ) {
+                    next.insert(
+                        id.clone(),
+                        (f32::from(r.top() - b.top()), f32::from(r.size.height)),
+                    );
+                }
+            }
+            next
+        } else {
+            HashMap::new()
+        };
         // each note wants the top of its quote's first line, else the top of its block
         let placed: Vec<(&Card, f32, bool)> = cards
             .iter()
             .filter_map(|c| {
-                let b = bounds.get(&BlockId(c.block?))?;
+                let source = BlockId(c.block?);
+                let painted = ed.mark_painted_block(&c.id).unwrap_or(source);
+                let b = bounds.get(&painted)?;
                 let open = selected.as_deref() == Some(c.id.as_str())
                     || replying.as_deref() == Some(c.id.as_str());
                 // level with its paragraph (mockup `.mn`: 3 px below the row's top), not with the underlined line
@@ -156,19 +203,35 @@ impl Render for MarginView {
                 } else {
                     0.
                 };
-                let want =
-                    f32::from(b.top()) - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
+                let block_top = f32::from(b.top());
+                let line = live.get(&c.id).or_else(|| lines.get(&c.id));
+                let mark_top = line.map_or(block_top, |(offset, _)| block_top + *offset);
+                let want = mark_top - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
                 Some((c, want, open))
             })
             .collect();
         let used: Vec<(String, f32)> = placed
             .iter()
-            .map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0)))
+            .map(|(c, ..)| {
+                (
+                    c.id.clone(),
+                    live.get(&c.id)
+                        .or_else(|| lines.get(&c.id))
+                        .map_or(0., |l| l.0),
+                )
+            })
             .collect();
         // phones and tablets: one glyph per note in the gutter beside the text (design-notes 11.4)
         if crate::delu_mobile::metrics::current_shape()
             == crate::delu_mobile::metrics::MarginShape::Gutter
         {
+            // The gutter draws no in-flow card, so the room an earlier shape asked the editor to
+            // leave under a block is not the page's any more: drop it (and lay the page out).
+            if crate::delu_mobile::metrics::inflow().is_some() {
+                crate::delu_mobile::metrics::set_inflow(None);
+                let editor = self.editor.clone();
+                window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
+            }
             let calm = ws.read(cx).reader.calm;
             return self.gutter_view(
                 &cards,
@@ -176,6 +239,7 @@ impl Render for MarginView {
                 &bounds,
                 f32::from(oy),
                 (ml, content),
+                cards_x,
                 (calm, replying.is_some()),
                 (field, heights, now),
                 window,
@@ -216,12 +280,27 @@ impl Render for MarginView {
         // the card column: just right of the text column, or at the panel's left edge
         let calm = ws.read(cx).reader.calm;
         let base = if composed {
-            ml + content
+            let mut x = ml
+                + content
                 + if calm {
                     super::state::DELU_GAP
                 } else {
                     COLUMN_GAP
                 }
+                + f32::from(cards_x);
+            // While the column glides (a 1440 to 1280 step, the landing) the card column is
+            // still at its old place for a few frames: keep its right edge inside the pane then,
+            // rather than letting the card text run past the window (web QA 72 N4). At rest the
+            // cards fit by construction, and a frame that has not started gliding keeps the
+            // paint it had even where the new window clips it.
+            if cards_x != px(0.) {
+                let pane = crate::delu_mobile::metrics::pane_w();
+                let margin = crate::delu_mobile::metrics::margin_w();
+                if pane > 0. && margin > 1. {
+                    x = x.min((pane - margin).max(0.));
+                }
+            }
+            x
         } else {
             PANEL_LEFT
         };
@@ -284,7 +363,6 @@ impl Render for MarginView {
             .zip(tops)
             .map(|((c, _, open), top)| {
                 let open = *open;
-                let lit = open || hover.as_deref() == Some(c.id.as_str());
                 let strip_end = undo.iter().find(|(i, _)| *i == c.id).map(|(_, end)| *end);
                 let dismissed = strip_end.is_some() && c.state == State::Dismissed;
                 if c.state != State::Dismissed && !c.is_own() {
@@ -353,7 +431,6 @@ impl Render for MarginView {
                     card(
                         c,
                         open,
-                        lit,
                         replying.as_deref() == Some(c.id.as_str()),
                         field.clone(),
                         (seen_live, n_live),
@@ -430,7 +507,6 @@ impl Render for MarginView {
                         let was = card(
                             c,
                             true,
-                            true,
                             false,
                             field.clone(),
                             (seen_live, n_live),
@@ -461,7 +537,6 @@ impl Render for MarginView {
                     .map(|p| {
                         let old = card(
                             c,
-                            false,
                             false,
                             false,
                             field.clone(),
@@ -538,6 +613,7 @@ impl Render for MarginView {
                         .by_block
                         .iter()
                         .flat_map(|(b, ms)| ms.iter().map(move |m| (m.ann.as_str(), *b)))
+                        .map(|(id, b)| (id, ed.mark_painted_block(id).map_or(b, |bid| bid.0)))
                         .collect();
                     let mut next: HashMap<String, (f32, f32)> = HashMap::new();
                     for (id, rects) in painted.iter() {
@@ -602,6 +678,7 @@ impl MarginView {
         bounds: &HashMap<BlockId, Bounds<Pixels>>,
         oy: f32,
         (ml, content): (f32, f32),
+        cards_x: Pixels,
         (calm, replying): (bool, bool),
         (field, heights, now): (
             Entity<crate::input::TextField>,
@@ -729,7 +806,7 @@ impl MarginView {
                 div()
                     .absolute()
                     .top_0()
-                    .left(px(text_right + gap))
+                    .left(px(text_right + gap + f32::from(cards_x)))
                     .h_full()
                     .child(glyph_gutter(&items, width, pick)),
             )
@@ -1012,7 +1089,6 @@ fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
 fn card(
     c: &Card,
     open: bool,
-    lit: bool,
     replying: bool,
     field: Entity<crate::input::TextField>,
     pos: (usize, usize),
@@ -1080,7 +1156,8 @@ fn card(
             .ml(px(INSET))
             .w(px(margin_w() - 2. * INSET))
             .py(px(2.))
-            .opacity(if lit { 1. } else { 0.9 })
+            // Closed cards are not dimmed: --ink-3 on --well is 5.3:1 light / 5.5:1 dark
+            // (DESIGN.md margin states + §3 token table). A 0.9 fade dropped light to 4.32:1.
             .child(col);
     }
     let mut col = div().pl(px(28.)).flex().flex_col().gap(px(6.));

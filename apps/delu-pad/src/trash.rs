@@ -76,7 +76,11 @@ pub(crate) fn page_header(
     title: &'static str,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_with(ws, crate::shell::chrome::title(title), cx)
+    page_header_with(
+        ws,
+        crate::shell::chrome::crumb_title_named(crate::settings::text(title), "trash-title"),
+        cx,
+    )
 }
 
 /// `page_header` with any title element (a folder page puts its breadcrumbs there). The caller
@@ -243,7 +247,7 @@ impl Workspace {
         let close = self.surface_close("trash-close", cx);
         let (header, tools) = if phone {
             (
-                page_header(self, "回收站", cx).child(search).child(close),
+                page_header(self, "Trash", cx).child(search).child(close),
                 Some(
                     div()
                         .id("trash-tools")
@@ -261,7 +265,7 @@ impl Workspace {
             )
         } else {
             (
-                page_header(self, "回收站", cx)
+                page_header(self, "Trash", cx)
                     .child(auto)
                     .children(empty)
                     .child(search)
@@ -736,7 +740,7 @@ impl Workspace {
                     if moved {
                         t.description(crate::settings::tr(
                             "原位置已删除的文档放在了“我的文档”",
-                            "Pages whose folder is gone are in My documents",
+                            "Pages whose folder is gone are in My library",
                         ))
                     } else {
                         t
@@ -752,7 +756,7 @@ impl Workspace {
                     .join(": ");
                 let msg = crate::localized_format!(
                     "恢复失败：{}",
-                    "Restoring the document failed: {}",
+                    "Restoring the note failed: {}",
                     detail
                 );
                 self.show_toast_kind(crate::ui::ToastKind::Error, &msg, cx);
@@ -842,7 +846,7 @@ impl Workspace {
                         .map(|e| {
                             crate::localized_format!(
                                 "删除失败：{}",
-                                "Deleting the document failed: {}",
+                                "Deleting the note failed: {}",
                                 crate::settings::diagnostic(e)
                             )
                         })
@@ -1059,7 +1063,7 @@ impl Workspace {
                 {
                     // A folder goes with what is in it: say how much (备忘录's 「其中的 N 条笔记也会删除」).
                     let m = crate::tree::Tree::new(&self.entries).docs_inside(ids);
-                    let body = if m > 0 { crate::localized_count!(m, "包括其中的 {} 篇文档。删除的内容将进入回收站，30 天后自动彻底删除", "This includes the {} document inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", "This includes the {} documents inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", m) }
+                    let body = if m > 0 { crate::localized_count!(m, "包括其中的 {} 篇文档。删除的内容将进入回收站，30 天后自动彻底删除", "This includes the {} note inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", "This includes the {} notes inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", m) }
                     else { crate::settings::text("删除的内容将进入回收站，30 天后自动彻底删除").to_string() };
                     // A folder that is (or holds) a top-level folder of its own (workspaces.md 2.6): it leaves the sidebar too.
                     let dirs: Vec<std::path::PathBuf> = ids.iter().filter(|id| self.entries.iter().any(|e| e.id == **id && e.meta.folder.is_some())).filter_map(|id| self.store.folder_dir(Some(id))).collect();
@@ -1125,7 +1129,7 @@ impl Workspace {
                 false,
             ),
             Confirm::Convert { markdown, losses, .. } => (
-                if *markdown { crate::settings::tr("转换为 Markdown？", "Convert to Markdown?") } else { crate::settings::tr("转换为 Delu Pad 文档？", "Convert to a Delu Pad document?") }.to_string(),
+                if *markdown { crate::settings::tr("转换为 Markdown？", "Convert to Markdown?") } else { crate::settings::tr("转换为 Delu Pad 文档？", "Convert to a Delu Pad note?") }.to_string(),
                 crate::localized_format!("转换后会丢失：{}。原文件会移到回收站，可以从那里恢复。", "Converting drops {}. The original file goes to the Trash, where you can restore it.",
                     losses.iter().map(|l| crate::docmenu::loss_label(*l)).collect::<Vec<_>>().join(crate::settings::tr("、", ", "))),
                 crate::settings::tr("转换", "Convert"),
@@ -1140,14 +1144,14 @@ impl Workspace {
                 (
                     crate::localized_format!("添加「{}」？", "Add “{}”?", name),
                     why + crate::settings::tr("Delu Pad 只显示其中的 Markdown 文件和 Delu Pad 文档，不进入依赖、构建产物和 .gitignore 忽略的文件夹；添加后，文件夹里会多一个隐藏的 .delu/library 文件夹。",
-                        "Delu Pad shows only its Markdown files and Delu Pad documents, and skips dependencies, build output and what .gitignore leaves out. Adding it puts a hidden .delu/library folder inside."),
+                        "Delu Pad shows only its Markdown files and Delu Pad notes, and skips dependencies, build output and what .gitignore leaves out. Adding it puts a hidden .delu/library folder inside."),
                     crate::settings::tr("添加", "Add"),
                     false,
                 )
             }
             Confirm::SaveFailed => (
                 crate::settings::text("文档保存失败").to_string(),
-                crate::localized_format!("{}。可以重试或另存副本；重新载入将放弃未保存的修改并载入磁盘内容。", "{}. Retry or save a copy. Reload discards unsaved changes and loads the document from disk.", self.save_error()),
+                crate::localized_format!("{}。可以重试或另存副本；重新载入将放弃未保存的修改并载入磁盘内容。", "{}. Retry or save a copy. Reload discards unsaved changes and loads the note from disk.", self.save_error()),
                 crate::settings::text("重试"),
                 false,
             ),

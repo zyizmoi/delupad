@@ -464,35 +464,6 @@ pub(crate) fn hits(text: &str, q: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// "3 days ago", "14 Mar" or "Mar 2025": when a note was last written, as the palette says it.
-pub(crate) fn when(now: u64, then: u64) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let ago = now.saturating_sub(then);
-    match ago {
-        0..=59 => "just now".into(),
-        60..=3599 => format!("{} min ago", ago / 60),
-        3600..=86_399 => format!("{} h ago", ago / 3600),
-        86_400..=604_799 => match ago / 86_400 {
-            1 => "yesterday".into(),
-            d => format!("{d} days ago"),
-        },
-        _ => {
-            let (y, mo, d, _, _) = crate::time::civil(then);
-            let month = MONTHS
-                .get(mo.saturating_sub(1) as usize)
-                .copied()
-                .unwrap_or("");
-            if y == crate::time::civil(now).0 {
-                format!("{d} {month}")
-            } else {
-                format!("{month} {y}")
-            }
-        }
-    }
-}
-
 /// The soft shadow of transient layers (design notes: one shadow recipe): 0 16 40 -16 on ink.
 pub(crate) fn pop_shadow() -> Vec<BoxShadow> {
     let (c, a) = if crate::theme::dark() {
@@ -962,6 +933,7 @@ impl Workspace {
                 .child(text)
         };
         let footer = div()
+            .debug_selector(|| "pal-footer".into())
             .flex_none()
             .px(px(16.))
             .py(px(9.))
@@ -1208,16 +1180,14 @@ impl Workspace {
                             .child(title)
                             .children(sub),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .when(pm.hints || cmd.act == Act::TurnTodo, |d| {
-                                d.children(caps.into_iter().map(kbd))
-                            }),
-                    )
+                    .child(div().flex_none().flex().items_center().gap(px(4.)).when(
+                        pm.hints || cmd.act == Act::TurnTodo,
+                        |d| {
+                            d.children(caps.into_iter().map(|cap| {
+                                kbd(cap.clone()).debug_selector(|| format!("pal-cap-{cap}"))
+                            }))
+                        },
+                    ))
                     .into_any_element()
             }
             Row::Tag(i) => {
@@ -1352,7 +1322,7 @@ impl Workspace {
                     ),
                     (None, None) => None,
                 };
-                let stamp = when(now, e.meta.modified.max(e.meta.opened));
+                let stamp = crate::ui::when_at(now, e.meta.modified.max(e.meta.opened));
                 base.child(icon_cell("doc"))
                     .child(
                         div()
@@ -1600,14 +1570,18 @@ mod tests {
                 |_| crate::shortcuts::caps_of(key, c.keys),
             )
         };
-        // the built-in keys, drawn one cap each
-        assert_eq!(caps("Open settings", None), ["\u{2318}", ","]);
-        assert_eq!(caps("Open graph", None), ["\u{2318}", "\u{21e7}", "G"]);
-        // a shortcut changed in settings › Shortcuts
-        assert_eq!(
-            caps("Open settings", Some("cmd-shift-p")),
-            ["\u{2318}", "\u{21e7}", "P"]
-        );
+        // the built-in keys, drawn one cap each in the platform's notation (B3)
+        let mac = crate::shortcuts::key_hints() == crate::shortcuts::KeyHints::Mac;
+        let (cmd, shift) = if mac {
+            ("\u{2318}", "\u{21e7}")
+        } else {
+            ("Ctrl", "Shift")
+        };
+        assert_eq!(caps("Open settings", None), [cmd, ","]);
+        assert_eq!(caps("Open graph", None), [cmd, shift, "G"]);
+        // a shortcut changed in settings › Shortcuts, stored as the platform writes it
+        let mine = if mac { "cmd-shift-p" } else { "ctrl-shift-p" };
+        assert_eq!(caps("Open settings", Some(mine)), [cmd, shift, "P"]);
         // cleared, the row shows nothing rather than a key it no longer has
         assert!(caps("Open settings", Some("")).is_empty());
         // no binding at all: blank, never invented
@@ -1672,19 +1646,5 @@ mod tests {
         assert_eq!(hits("Check the check", "che"), [0..3, 10..13]);
         assert!(hits("anything", "").is_empty());
         assert!(hits("none", "xyz").is_empty());
-    }
-
-    #[test]
-    fn when_reads_like_the_mockup() {
-        let day = 86_400;
-        let now = 1_800_000_000; // Jan 2027
-        assert_eq!(when(now, now - 30), "just now");
-        assert_eq!(when(now, now - 5 * 60), "5 min ago");
-        assert_eq!(when(now, now - 3 * 3600), "3 h ago");
-        assert_eq!(when(now, now - day - 5), "yesterday");
-        assert_eq!(when(now, now - 3 * day), "3 days ago");
-        assert_eq!(when(now, now - 10 * day), "5 Jan");
-        assert_eq!(when(now, now - 30 * day), "Dec 2026");
-        assert_eq!(when(now, now - 400 * day), "Dec 2025");
     }
 }

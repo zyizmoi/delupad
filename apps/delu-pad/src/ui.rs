@@ -1,7 +1,7 @@
 //! Small shared UI pieces: icons, tooltips, popover shells.
 
 use crate::theme::{self, Theme, craft};
-use crate::time::civil;
+use crate::time::{civil, days_from_civil};
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -533,40 +533,43 @@ pub fn format_relative(secs: u64) -> String {
     }
 }
 
-/// Search result times (`space.date_format.*`): "刚刚", "N 分钟前",
-/// "今天 / 昨天 / 前天 HH:mm", "M月D日 HH:mm", across years "YYYY年M月D日".
-pub fn format_visit(secs: u64) -> String {
-    let now = crate::time::now();
-    let ago = now.saturating_sub(secs);
-    if ago < 60 {
-        return crate::settings::tr("刚刚", "just now").into();
-    }
-    if ago < 3600 {
-        return crate::localized_format!("{} 分钟前", "{} min ago", ago / 60);
-    }
-    let (y, mo, d, h, mi) = civil(secs);
-    let day = |back: u64| {
-        let (y, mo, d, _, _) = civil(now.saturating_sub(back * 86_400));
-        (y, mo, d)
-    };
-    let names = [
-        crate::settings::tr("今天", "Today"),
-        crate::settings::tr("昨天", "Yesterday"),
-        crate::settings::tr("前天", "Two days ago"),
+/// The one short-date ladder for note lists, headers, the palette and phone rows
+/// (DESIGN.md §2: "2 min ago", "yesterday", "3 days ago", "14 Mar", "Dec 2026").
+/// No clock times and no numeric month-day strings. Both times are inputs: this
+/// function never reads the clock and is deterministic for a given local offset.
+pub(crate) fn when_at(now: u64, then: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    if let Some(name) = (0..3)
-        .find(|&b| day(b) == (y, mo, d))
-        .map(|b| names[b as usize])
-    {
-        format!("{name} {h:02}:{mi:02}")
-    } else if y == civil(now).0 {
-        crate::localized_format!(
-            "{mo}月{d}日 {h:02}:{mi:02}",
-            "{mo:02}-{d:02} {h:02}:{mi:02}"
-        )
-    } else {
-        crate::localized_format!("{y}年{mo}月{d}日", "{y}-{mo:02}-{d:02}")
+    if then == 0 || then > now {
+        return String::new();
     }
+    let age = now - then;
+    if age < 60 {
+        return "just now".into();
+    }
+    if age < 3600 {
+        return format!("{} min ago", age / 60);
+    }
+    let (ny, nm, nd, _, _) = civil(now);
+    let (ty, tm, td, _, _) = civil(then);
+    let days = days_from_civil(ny, nm, nd) - days_from_civil(ty, tm, td);
+    let month = MONTHS
+        .get(tm.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or("");
+    match days {
+        0 => format!("{} h ago", age / 3600),
+        1 => "yesterday".into(),
+        2..=6 => format!("{days} days ago"),
+        _ if ty == ny => format!("{td} {month}"),
+        _ => format!("{month} {ty}"),
+    }
+}
+
+/// [`when_at`] with the process's clock, for callers that only hold a timestamp.
+pub(crate) fn when(then: u64) -> String {
+    when_at(crate::time::now(), then)
 }
 
 /// Full-width CJK punctuation (、。〈〉《》「」『』【】〔〕（）：，… in U+3001–301B / U+FF01–FF65).
@@ -1067,4 +1070,40 @@ pub fn header_icon(id: &'static str, name: &'static str) -> crate::design::Butto
         .icon(name)
         .size(px(crate::app::HEADER_ACTIONS_H))
         .no_drag()
+}
+#[cfg(test)]
+mod tests {
+    use super::when_at;
+
+    /// F15: one short-date ladder for every list, header and phone row. Explicit local wall-clock
+    /// times make the midnight cases stable; `civil` uses the process's local offset.
+    #[test]
+    fn when_at_reads_like_the_design() {
+        let at = |y, m, d, h, mi| delu_doc::time::local_to_unix(y, m, d, h, mi) as u64;
+        let now = at(2026, 12, 10, 10, 0);
+        assert_eq!(when_at(now, now - 59), "just now");
+        assert_eq!(when_at(now, now - 60), "1 min ago");
+        assert_eq!(when_at(now, now - 59 * 60), "59 min ago");
+        assert_eq!(when_at(now, now - 60 * 60), "1 h ago");
+        assert_eq!(when_at(now, now - 23 * 3600), "yesterday");
+        assert_eq!(when_at(now, now - 2 * 86_400), "2 days ago");
+        assert_eq!(when_at(now, now - 6 * 86_400), "6 days ago");
+        assert_eq!(when_at(now, now - 7 * 86_400), "3 Dec");
+        assert_eq!(when_at(now, at(2025, 12, 3, 8, 20)), "Dec 2025");
+        // A late-night clock keeps the hour on the same local day.
+        let late = at(2026, 12, 10, 23, 30);
+        assert_eq!(when_at(late, at(2026, 12, 10, 0, 30)), "23 h ago");
+        // Age wins over the calendar day: 20 minutes across midnight is not "yesterday".
+        let past_midnight = at(2026, 12, 11, 0, 10);
+        assert_eq!(
+            when_at(past_midnight, at(2026, 12, 10, 23, 50)),
+            "20 min ago"
+        );
+        // 25.5 h old, but two local days back: not "yesterday".
+        assert_eq!(
+            when_at(at(2026, 12, 11, 0, 30), at(2026, 12, 9, 23, 0)),
+            "2 days ago"
+        );
+        assert_eq!(when_at(now, 0), "");
+    }
 }

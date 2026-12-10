@@ -413,7 +413,7 @@ pub fn fatal(what: &str, err: &anyhow::Error) -> ! {
     ));
     #[cfg(target_os = "windows")]
     {
-        let text = format!("{what}\n\n{err:#}\n\n日志 / Log: {}", path().display());
+        let text = format!("{what}\n\n{err:#}\n\nLog: {}", path().display());
         let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
         #[link(name = "user32")]
         unsafe extern "system" {

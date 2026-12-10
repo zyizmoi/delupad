@@ -471,6 +471,15 @@ impl Scene {
         self.edges.iter().filter(|e| e.mask & mask != 0).count()
     }
 
+    /// Relations that pass the relation chips, counted on the underlying edges (not the merged lines).
+    pub(crate) fn connections_visible(&self, mask: u16) -> usize {
+        self.edges
+            .iter()
+            .flat_map(|e| &e.rels)
+            .filter(|(ty, _, _)| Filter::of(*ty).bit() & mask != 0)
+            .count()
+    }
+
     /// Notes that connect to something: the ones the canvas draws.
     pub(crate) fn connected(&self) -> usize {
         self.nodes.len() - self.loose.len()
@@ -1181,9 +1190,11 @@ impl Scene {
             }
             let n = &self.nodes[i as usize];
             let Some(dn) = by_ix.get(&i) else { continue };
+            let cell_w = if p.size[0] < 600. { 96. } else { 120. };
+            let cell_h = if p.size[0] < 600. { 28. } else { 32. };
             let cell = (
-                (dn.p[0] / 120.).floor() as i32,
-                (dn.p[1] / 32.).floor() as i32,
+                (dn.p[0] / cell_w).floor() as i32,
+                (dn.p[1] / cell_h).floor() as i32,
             );
             // The cell rule is a cheap stand-in for overlap. In a scope it would drop notes the
             // user singled out, so let declutter decide on their real boxes instead.
@@ -1222,7 +1233,16 @@ impl Scene {
                 l.p = [l.p[0] + o[0], l.p[1] + o[1]];
             }
         }
-        declutter(&mut f.labels, w, h);
+        let mut occupied: Vec<[f32; 4]> = Vec::new();
+        for e in &f.edges {
+            if e.vis && e.tile.is_some() {
+                let x = (e.a[0] + e.b[0]) / 2.;
+                let y = (e.a[1] + e.b[1]) / 2.;
+                occupied.push([x - 12., y - 12., x + 12., y + 12.]);
+            }
+        }
+
+        declutter(&mut f.labels, w, h, &occupied);
         f
     }
 }
@@ -1271,7 +1291,7 @@ fn label_rect(l: &DrawLabel) -> [f32; 4] {
 /// kept, or run past an edge, is dropped. Counts inside discs stay. A note the scope singles out tries the
 /// other sides of its point first (above, below, further up and down): in a tight area the six notes of a
 /// folder sit closer than their titles are wide, and the scope exists to name them (QA 47 item 9).
-fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32) {
+fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32, occupied: &[[f32; 4]]) {
     const SIDES: [[f32; 2]; 7] = [
         [0., 0.],
         [0., -18.],
@@ -1281,10 +1301,14 @@ fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32) {
         [0., -54.],
         [0., 54.],
     ];
-    let mut kept: Vec<[f32; 4]> = Vec::with_capacity(labels.len());
+    let mut kept: Vec<[f32; 4]> = occupied.to_vec();
+    // The builder emits an area's count before its name, but a later area's count can overlap
+    // an earlier name. Reserve every badge first; names and keywords then give way (N11).
+    for l in labels.iter().filter(|l| l.style == LabelStyle::Count) {
+        kept.push(label_rect(l));
+    }
     labels.retain_mut(|l| {
         if l.style == LabelStyle::Count {
-            kept.push(label_rect(l));
             return true;
         }
         let positions: Vec<[f32; 2]> = if l.scoped {
@@ -1848,9 +1872,66 @@ mod tests {
                 alpha: 1.,
             },
         ];
-        declutter(&mut v, 400., 400.);
+        declutter(&mut v, 400., 400., &[]);
         let names: Vec<&str> = v.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(names, ["Parking reform", "Far away note"]);
+    }
+
+    #[test]
+    fn label_rects_never_touch_a_count_or_a_tile() {
+        let mut labels = vec![
+            DrawLabel {
+                text: "52".into(),
+                p: [120., 120.],
+                style: LabelStyle::Count,
+                scoped: false,
+                alpha: 1.,
+            },
+            DrawLabel {
+                text: "A long note that would sit on the badge".into(),
+                p: [120., 120.],
+                style: LabelStyle::Note,
+                scoped: false,
+                alpha: 1.,
+            },
+        ];
+        let tile = [[108., 108., 132., 132.]];
+        declutter(&mut labels, 390., 844., &tile);
+        assert_eq!(labels.len(), 1, "the note label gives way");
+        assert_eq!(labels[0].style, LabelStyle::Count);
+    }
+
+    #[test]
+    fn count_badges_are_reserved_before_labels() {
+        let mut labels = vec![
+            DrawLabel {
+                text: "Earlier area".into(),
+                p: [100., 100.],
+                style: LabelStyle::Area,
+                scoped: false,
+                alpha: 1.,
+            },
+            DrawLabel {
+                text: "3".into(),
+                p: [104., 104.],
+                style: LabelStyle::Count,
+                scoped: false,
+                alpha: 1.,
+            },
+        ];
+        declutter(&mut labels, 390., 844., &[]);
+        let count = labels
+            .iter()
+            .find(|l| l.style == LabelStyle::Count)
+            .expect("the count stays");
+        let rect = label_rect(count);
+        assert!(
+            labels
+                .iter()
+                .filter(|l| l.style != LabelStyle::Count)
+                .all(|l| !rects_meet(label_rect(l), rect, 1.)),
+            "no area name is kept on top of a count badge: {labels:?}"
+        );
     }
 
     #[test]

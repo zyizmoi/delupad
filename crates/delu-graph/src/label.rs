@@ -14,11 +14,12 @@ const STOPWORDS: &[&str] = &[
     "her", "here", "hers", "him", "his", "how", "into", "its", "just", "more", "most", "much",
     "must", "not", "now", "off", "once", "only", "other", "our", "ours", "out", "over", "own",
     "same", "she", "should", "some", "such", "than", "that", "the", "their", "theirs", "them",
-    "then", "there", "these", "they", "this", "those", "through", "too", "under", "until", "very",
     "was", "were", "what", "when", "where", "which", "while", "who", "whom", "why", "will", "with",
     "would", "you", "your", "yours", "yourself", "one", "two", "may", "might", "per", "via", "yet",
     "still", "even", "ever", "get", "got", "like", "make", "made", "many", "say", "said", "see",
-    "seen", "take", "than", "thing", "things", "use", "used", "way", "well",
+    "seen", "take", "than", "thing", "things", "use", "used", "way", "well", "either", "neither",
+    "whether", "though", "although", "unless", "perhaps", "maybe", "really", "quite", "almost",
+    "least", "less", "else",
 ];
 
 fn is_stop(w: &str) -> bool {
@@ -307,4 +308,19 @@ pub fn words_grounded_in(label: &str, text: &str) -> bool {
         .split(|c: char| !(c.is_alphanumeric() || c == '\''))
         .filter(|w| !w.is_empty())
         .all(|w| lower.contains(&w.to_lowercase()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shared_keywords;
+
+    #[test]
+    fn shared_keywords_skips_function_words() {
+        let words = shared_keywords(
+            "Either good parking or good rents, whether we like it or not",
+            "Either good parking or good rents, perhaps less well designed",
+            4,
+        );
+        assert_eq!(words, ["good", "parking", "rents"]);
+    }
 }

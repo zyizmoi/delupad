@@ -34,6 +34,22 @@ fn ann(id: &str, text: &str, needle: &str) -> Annotation {
     )
 }
 
+/// The owner's move: the quoted run walks across the paragraph and the one
+/// space at the source seam changes length. The quote is still in the note
+/// once, so it must stay attached.
+#[test]
+fn moving_an_annotated_run_keeps_it_attached() {
+    let old = "I have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.";
+    let new = "I have started to think that a. It has walls, which are the fronts of the street is a room without a ceiling buildings.";
+    let quote = "street is a room without a ceiling";
+    let mut a = ann("long", old, quote);
+    a.state = State::Open;
+    let out = reanchor_all(&[a], old, new);
+    eprintln!("{:?} {:?}", out[0].state, out[0].anchor);
+    assert_eq!(out[0].state, State::Open);
+    assert_eq!(out[0].anchor.exact, quote);
+}
+
 const QUOTE: &str = "developers will build exactly as much parking";
 
 #[test]

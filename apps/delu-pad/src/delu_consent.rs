@@ -309,6 +309,9 @@ impl Workspace {
             }
             (sheet.pending.clone(), sheet.cadence, sheet.provider)
         };
+        // The held request is the person's own send: no automatic read may take its place while
+        // the settings change below evaluates the gates.
+        self.reader.defer_auto = true;
         self.set_pref(
             move |prefs| {
                 prefs.reader.confirm(provider);
@@ -327,6 +330,7 @@ impl Workspace {
         // The consent is part of the choice's state: the client's own gate opens before the held
         // request runs.
         self.reader_sync_client(cx);
+        let held_a_run = matches!(&pending, Some(Action::CheckMe | Action::Reply { .. }));
         match pending {
             Some(Action::CheckMe) => self.reader_check_me(cx),
             Some(Action::AutoRead) => self.reader_evaluate(cx),
@@ -344,6 +348,11 @@ impl Workspace {
                     .update(cx, |f, cx| f.set_text("", cx));
             }
             None => {}
+        }
+        self.reader.defer_auto = false;
+        // A check or a reply evaluates again when it lands; anything else may read now.
+        if !held_a_run {
+            self.reader_evaluate(cx);
         }
     }
 
@@ -836,6 +845,16 @@ impl Workspace {
                             .on_click(cx.listener(move |_, _, _, cx| pick(cad, cx))),
                     );
             }
+            col = col.child(
+                div()
+                    .px(px(10.))
+                    .pb(px(8.))
+                    .text_size(px(12.5))
+                    .line_height(px(17.))
+                    .text_color(c(Token::Ink3))
+                    .debug_selector(|| "consent-cadence-note".into())
+                    .child(cadence.consequence()),
+            );
             return col;
         }
         let mut seg = div()
@@ -881,7 +900,14 @@ impl Workspace {
                     .on_click(cx.listener(move |_, _, _, cx| pick(cad, cx))),
             );
         }
-        seg
+        div().flex().flex_col().gap(px(6.)).child(seg).child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(17.))
+                .text_color(c(Token::Ink3))
+                .debug_selector(|| "consent-cadence-note".into())
+                .child(cadence.consequence()),
+        )
     }
 }
 

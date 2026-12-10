@@ -13,6 +13,7 @@
     )
 )]
 
+pub(crate) mod capability;
 pub(crate) mod model;
 pub(crate) mod prefs;
 
@@ -20,6 +21,8 @@ pub(crate) mod prefs;
 mod embed;
 #[cfg(not(target_family = "wasm"))]
 mod engine;
+#[cfg(not(target_family = "wasm"))]
+mod focus;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]

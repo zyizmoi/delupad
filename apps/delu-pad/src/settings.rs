@@ -23,25 +23,64 @@ use std::sync::{Arc, LazyLock, RwLock};
 
 // ---- preferences
 
+#[cfg(not(test))]
 static FEISHU: AtomicBool = AtomicBool::new(false);
+#[cfg(not(test))]
 static TYPEWRITER: AtomicBool = AtomicBool::new(false);
+#[cfg(not(test))]
 static PARAGRAPH_FOCUS: AtomicBool = AtomicBool::new(false);
 static PREFS: RwLock<Option<Preferences>> = RwLock::new(None);
+
+#[cfg(test)]
+thread_local! {
+    // The look flags `apply` writes, per test thread: a test beside this one
+    // cannot change the base or the typewriter between two reads.
+    static TEST_FEISHU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_TYPEWRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// The active document theme draws blocks the 飞书 way (else Craft's).
 pub fn feishu() -> bool {
     #[cfg(test)]
-    if let Some(f) = crate::themes::test_base() {
-        return f;
+    {
+        crate::themes::test_base().unwrap_or_else(|| TEST_FEISHU.with(|f| f.get()))
     }
-    FEISHU.load(Ordering::Relaxed)
+    #[cfg(not(test))]
+    {
+        FEISHU.load(Ordering::Relaxed)
+    }
 }
 pub(crate) fn set_base(feishu: bool) {
-    FEISHU.store(feishu, Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        TEST_FEISHU.with(|f| f.set(feishu));
+    }
+    #[cfg(not(test))]
+    {
+        FEISHU.store(feishu, Ordering::Relaxed);
+    }
 }
 /// 打字机模式 is on (typewriter.rs).
 pub fn typewriter() -> bool {
-    TYPEWRITER.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        TEST_TYPEWRITER.with(|f| f.get())
+    }
+    #[cfg(not(test))]
+    {
+        TYPEWRITER.load(Ordering::Relaxed)
+    }
+}
+
+fn set_typewriter(on: bool) {
+    #[cfg(test)]
+    {
+        TEST_TYPEWRITER.with(|f| f.set(on));
+    }
+    #[cfg(not(test))]
+    {
+        TYPEWRITER.store(on, Ordering::Relaxed);
+    }
 }
 /// 段落聚焦 is on (typewriter.rs).
 pub fn paragraph_focus() -> bool {
@@ -236,6 +275,9 @@ pub struct Preferences {
     pub paragraph_focus: bool,
     /// Vim 编辑模式 (src/editor/vim.rs, from #286): the editor takes Vim's keys. Off by default.
     pub vim: bool,
+    /// 代码编辑器快捷键 (docs/plans/code-editor-keys.md): VS Code / Zed style editing keys
+    /// (line commands now, occurrences and multi-cursor next). Off by default.
+    pub code_keys: bool,
     /// Vim 编辑模式 › 自动切换输入法: outside Insert the system input method steps aside
     /// (macOS, Windows). On by default (the struct's `serde(default)`).
     pub vim_ime: bool,
@@ -314,6 +356,7 @@ impl Default for Preferences {
             paragraph_focus: true,
             vim: false,
             vim_ime: true,
+            code_keys: false,
             reader: Default::default(),
             graph: Default::default(),
             voice: Default::default(),
@@ -472,13 +515,15 @@ fn apply(p: Preferences) {
     // back between a `set_pref` and the frame that acts on it (test_state::fresh starts from here).
     #[cfg(test)]
     TEST_PREFS.with(|t| *t.borrow_mut() = Some(p.clone()));
-    FEISHU.store(p.feishu, Ordering::Relaxed);
+    set_base(p.feishu);
     crate::model::set_untitled(localize(crate::model::UNTITLED));
     crate::design::motion::set_level(crate::design::motion::level_of_setting(&p.motion));
-    TYPEWRITER.store(p.typewriter, Ordering::Relaxed);
+    set_typewriter(p.typewriter);
+    #[cfg(not(test))]
     PARAGRAPH_FOCUS.store(p.paragraph_focus, Ordering::Relaxed);
     VIM.store(p.vim, Ordering::Relaxed);
     VIM_IME.store(p.vim_ime, Ordering::Relaxed);
+    CODE_KEYS.store(p.code_keys, Ordering::Relaxed);
     // Before the themes are read (startup) the base comes from `feishu`.
     themes::select(&p.theme_id());
     themes::set_doc_font(&p.doc_family);
@@ -669,6 +714,7 @@ pub fn sync_dark(cx: &App) -> bool {
 /// The current preferences (loaded on first use).
 static VIM: AtomicBool = AtomicBool::new(false);
 static VIM_IME: AtomicBool = AtomicBool::new(true);
+static CODE_KEYS: AtomicBool = AtomicBool::new(false);
 /// Vim 编辑模式 is on (read on every key and frame, so not through `prefs()`).
 pub fn vim() -> bool {
     VIM.load(Ordering::Relaxed)
@@ -676,6 +722,19 @@ pub fn vim() -> bool {
 /// Vim 编辑模式 › 自动切换输入法.
 pub fn vim_ime() -> bool {
     VIM_IME.load(Ordering::Relaxed)
+}
+/// 代码编辑器快捷键 is on: the editor takes the EditorCode context.
+pub fn code_keys() -> bool {
+    #[cfg(test)]
+    {
+        // A test reads its own snapshot (as `paragraph_focus` does), so the
+        // process-wide atomic another test's `load` resets cannot change it.
+        prefs().code_keys
+    }
+    #[cfg(not(test))]
+    {
+        CODE_KEYS.load(Ordering::Relaxed)
+    }
 }
 
 #[cfg(test)]
@@ -884,6 +943,7 @@ pub(crate) fn group(
     }
     div()
         .w_full()
+        .debug_selector(|| "settings-group".into())
         .flex()
         .flex_col()
         .gap(px(8.))
@@ -914,14 +974,43 @@ pub(crate) fn row(
     desc: Option<SharedString>,
     control: impl IntoElement,
 ) -> Div {
+    row_named(title, desc, control, "settings-row-title")
+}
+
+/// The same row with an addressable title, for tests that compare left edges across row helpers.
+pub(crate) fn row_named(
+    title: impl Into<SharedString>,
+    desc: Option<SharedString>,
+    control: impl IntoElement,
+    selector: &'static str,
+) -> Div {
     let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
     div().w_full().child(
         crate::design::Item::new(title)
-            .description(desc)
+            .title_debug_selector(selector)
+            .description_with_key_hints(desc)
             .px(px(0.))
             .py(px(7.))
             .min_h(px(44.))
             .when(compact, |i| i.flex_wrap())
+            .child(control),
+    )
+}
+/// A row whose control drops under the label when it cannot fit (the Appearance text-size presets
+/// are wider than the 460 px rows column).
+pub(crate) fn row_wrapped(
+    title: impl Into<SharedString>,
+    desc: Option<SharedString>,
+    control: impl IntoElement,
+) -> Div {
+    div().w_full().child(
+        crate::design::Item::new(title)
+            .title_debug_selector("settings-row-title")
+            .description(desc)
+            .px(px(0.))
+            .py(px(7.))
+            .min_h(px(44.))
+            .flex_wrap()
             .child(control),
     )
 }
@@ -1740,13 +1829,13 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         .child(row(tr("按键", "Keys"), tr("作用", "Does"), true, false))
         .child(row(
             crate::shortcuts::keys("⌘ N"),
-            tr("新建文档", "New document"),
+            tr("新建文档", "New note"),
             false,
             false,
         ))
         .child(row(
             crate::shortcuts::keys("⌘ J"),
-            tr("搜索所有文档", "Search documents"),
+            tr("搜索所有文档", "Search notes"),
             false,
             true,
         ));
@@ -1838,7 +1927,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
             "1",
             vec![
                 tok("# ", syn("comment")),
-                tok(tr("备份文档库", "back up your documents"), syn("comment")),
+                tok(tr("备份文档库", "back up your notes"), syn("comment")),
             ],
         ))
         .child(code_line(
@@ -1923,7 +2012,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
                             false,
                             crate::shortcuts::keys(tr(
                                 "按 ⌘ N 新建一篇文档",
-                                "Press ⌘ N for a new document",
+                                "Press ⌘ N for a new note",
                             )),
                         )),
                 )
@@ -2140,7 +2229,10 @@ impl Workspace {
         );
         let m = data?;
         if self.view != View::Settings
-            || !matches!(self.settings_page, Page::General | Page::Library)
+            || !matches!(
+                self.settings_page,
+                Page::General | Page::Editor | Page::Library
+            )
         {
             return None;
         }
@@ -2761,6 +2853,13 @@ impl Workspace {
         {
             ed.update(cx, |e, cx| e.vim_pref_changed(cx));
         }
+        // The key context is built in the editor's render: repaint it so the
+        // next key already sees the new mode.
+        if p.code_keys != old.code_keys
+            && let Some(ed) = &self.editor
+        {
+            ed.update(cx, |_, cx| cx.notify());
+        }
         if p.theme_id() != old.theme_id()
             || p.doc_family != old.doc_family
             || p.doc_size != old.doc_size
@@ -2929,7 +3028,7 @@ impl Workspace {
                                     d.debug_selector(|| "settings-column".into())
                                 })
                                 .w_full()
-                                .max_w(px(COLUMN_W))
+                                .when(page != Page::Appearance, |d| d.max_w(px(COLUMN_W)))
                                 .flex()
                                 .flex_col()
                                 .gap(px(28.))
@@ -3021,8 +3120,11 @@ impl Workspace {
             .child(group("group-editing", Some(tr("编辑", "Editing")), vec![
                 row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("在正文开头按退格键时回到标题，第一段文字并入标题。关闭后光标留在正文。", "Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.")),
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
-                row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the document: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
+                row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the note: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
                     switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
+                row(tr("快捷键", "Shortcuts"), Some(tr("使用代码编辑器的按键：⌥↑/↓ 移动行、⇧⌥↑/↓ 复制行、⌘⇧K 删除行、⌘↵ 插入行、⌘L 选中整行、⌃J 合并行、⌘[ / ⌘] 缩进、⌘D 选择匹配、⌘⌥↑/↓ 加光标、⌃⇧→/← 扩大/缩小选择。关闭时沿用 Delu 的标准按键。", "Code editor keys: ⌥↑/↓ move lines, ⇧⌥↑/↓ duplicate, ⌘⇧K deletes, ⌘↵ inserts, ⌘L selects the line, ⌃J joins, ⌘[ / ⌘] indent, ⌘D selects matches, ⌘⌥↑/↓ adds cursors, ⌃⇧→/← expands the selection. Off keeps Delu's standard shortcuts.").into()),
+                    self.select("code-keys", vec![tr("标准", "Standard"), tr("代码编辑器（VS Code、Zed）", "Code editor (VS Code, Zed)")], if p.code_keys { 1 } else { 0 },
+                        |w, i, cx| w.set_pref(|p| p.code_keys = i == 1, cx), cx)).into_any_element(),
             ].into_iter().chain((p.vim && !cfg!(target_os = "linux")).then(|| {
                 row(tr("自动切换输入法", "Switch input method automatically"), desc(tr("离开插入模式时切到英文输入，回到插入模式时切回来。", "Switches to English input outside Insert mode and back when you insert.")),
                     switch("pref-vim-ime", p.vim_ime).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim_ime = !p.vim_ime, cx)))).into_any_element()
@@ -3078,13 +3180,13 @@ impl Workspace {
         let g = crate::design::geo();
         div().w_full().flex().flex_col().gap(px(g.section_gap))
             .child(group("group-general", Some(tr("基本", "Basics")), vec![
-                row(tr("启动时打开", "On launch"), desc(tr("上次阅读的文档，或文档文件夹。", "The document read last, or the documents folder.")),
-                    segmented("pref-start", &[tr("上次文档", "Last document"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
+                row(tr("启动时打开", "On launch"), desc(tr("上次阅读的文档，或文档文件夹。", "The note read last, or the Documents folder.")),
+                    segmented("pref-start", &[tr("上次文档", "Last note"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
                         |w, i, cx| w.set_pref(|p| p.start_folder = i == 1, cx), cx)).into_any_element(),
                 // The key as bound (Ctrl+N off macOS, or the user's own), in every language's text.
                 row(tr("快捷新建默认类型", "Quick new (⌘N)").replace("⌘N", new_key), Some(tr("⌘N 新建时创建的类型；「记住上次」沿用你上次从新建菜单选的类型。", "What ⌘N creates; “Last used” repeats the type you last picked from the New menu.").replace("⌘N", new_key).into()), {
                     let sel = match p.new_default.as_str() { "doc" => 1, "markdown" => 2, _ => 0 };
-                    self.select("quick-new", vec![tr("记住上次", "Last used"), tr("文档", "Document"), "Markdown"], sel,
+                    self.select("quick-new", vec![tr("记住上次", "Last used"), tr("文档", "Note"), "Markdown"], sel,
                         |w, i, cx| w.set_pref(|p| p.new_default = ["", "doc", "markdown"][i].into(), cx), cx)
                 }).into_any_element(),
             ]))
@@ -3243,7 +3345,7 @@ impl Workspace {
         let (edit_id, dup_id, rm_id, open_id) =
             (sel_id.clone(), sel_id.clone(), sel_id.clone(), sel_id);
         let anchor = self.theme_anchor.clone();
-        let picker = popup_button("theme-picker", sel_name, self.theme_menu.is_some())
+        let picker = popup_button("theme-picker", sel_name.clone(), self.theme_menu.is_some())
             .child(
                 canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {})
                     .absolute()
@@ -3263,9 +3365,9 @@ impl Workspace {
                 };
                 cx.notify();
             }));
-        // One group, top to bottom: the choice, how it looks, its stylesheet.
-        // The preview is a page of the theme on a calm band, like a sheet on a desk.
-        // The page itself, the group's last row: no frame around it.
+        // Rows left, sample right (DESIGN.md §7: 460 + rest, gap 48). On touch they stack and
+        // the page scrolls; on the desktop only the rows scroll, so the picture stays in view.
+        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let shown = {
             let list = themes::themes();
             list.iter()
@@ -3273,90 +3375,133 @@ impl Workspace {
                 .or_else(|| list.first())
                 .map(|t| sample_page(t, PAGE_S))
         };
+        let size_label = if prefs().doc_size.is_empty() || prefs().doc_size == "default" {
+            "default".to_owned()
+        } else {
+            format!(
+                "{} pt",
+                themes::doc_size_pt(&prefs().doc_size, themes::active().num("page.size"))
+            )
+        };
         let sample = div()
             .debug_selector(|| "settings-preview-page".into())
             .w_full()
-            .h(px(640.))
-            .children(shown);
-        div().w_full().flex().flex_col().gap(px(SECTION_GAP))
-            .child(div().w_full().flex().flex_col().gap(px(SECTION_GAP))
-                .child(group("group-appearance", None, vec![
-                    row(tr("外观", "Appearance"), None, {
-                        let at = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
-                        segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
-                            |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
-                    }).into_any_element(),
-                    row(tr("动画", "Motion"), Some(tr("关闭：界面不动，直接到终态。柔和：短暂的淡入淡出和一点点位移，没有弹簧。活泼：有弹簧、错落的入场，Delu 也会有反应。", "Off: nothing moves, surfaces are simply there. Gentle: short fades and a small nudge, no springs. Playful: springs, staggered entrances, and Delu reacts to what you do.").into()),
-                        segmented("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
-                            |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
-                ]))
-                // 界面, then 文档: each font before its size, and the document theme last, right above
-                // the sample it shapes (the user's order, 2026-11-25)
-                .child(group("group-interface", Some(tr("界面", "Interface")), vec![
-                    // 界面字体: the chrome — sidebar, menus, this page.
-                    self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"),
-                        tr("侧栏、菜单和设置页用这个字体；文档用下面的「文档字体」。", "The sidebar, menus and settings use it; the note has its own below."), cx).into_any_element(),
-                    // 界面字号: the sidebar and this page together, so the pairs
-                    // (label, description) stay in proportion.
-                    row(tr("界面字号", "Interface size"), None, {
-                        let sel = match prefs().ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
-                        segmented("ui-font", &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")], sel,
-                            |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx)
-                    }).into_any_element(),
-                ]))
-                .child(group("group-document", Some(tr("文档", "Document")), vec![
-                    // 文档字体: every family the system has, for the note's
-                    // body text and headings (code keeps the theme's).
-                    self.font_row(FontTarget::Doc, tr("文档字体", "Document font"),
-                        tr("正文和标题用这个字体，代码块仍用主题的等宽字体。", "Body text and headings use it; code keeps the theme's monospace face."), cx).into_any_element(),
-                    // 正文字号: the note's text, headings and code together (themes::doc_len).
-                    // Presets and 自定义: a custom size (12–28pt) steps by 1 under the presets; a size that
-                    // is a preset's lights that preset unless 自定义 was picked this time.
-                    row(tr("正文字号", "Text size"), None, {
-                        let body = themes::active().num("page.size");
-                        let pref = prefs().doc_size.clone();
-                        let pt = themes::doc_size_pt(&pref, body);
-                        let preset = themes::DOC_PRESETS.iter().position(|n| themes::doc_size_pt(n, body) == pt);
-                        let custom = DOC_CUSTOM.with(|c| c.get()) || preset.is_none();
-                        let sel = if custom { 4 } else { preset.unwrap_or(1) };
-                        let step = move |d: f32| move |w: &mut Workspace, _: &ClickEvent, _: &mut Window, cx: &mut Context<Workspace>| {
-                            let next = (pt + d).clamp(themes::DOC_MIN, themes::DOC_MAX);
-                            if next != pt { w.set_doc_size_soon(format!("{next}"), cx) }
-                        };
-                        div().flex_none().flex().flex_col().items_end().gap(px(10.))
-                            .child(segmented("doc-size", &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large"), tr("特大", "Extra large"), tr("自定义", "Custom")], sel,
-                                move |w, i, cx| {
-                                    DOC_CUSTOM.with(|c| c.set(i == 4));
-                                    // 自定义 starts at the size in force; a preset brings its own
-                                    w.set_pref(|p| p.doc_size = if i == 4 { format!("{pt}") } else { themes::DOC_PRESETS[i].into() }, cx)
-                                }, cx))
-                            .when(custom, |d| d.child(div().flex_none().flex().items_center().gap(px(12.))
-                                .child(button("doc-size-minus", "−").on_click(cx.listener(step(-1.))))
-                                .child(div().w(px(56.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(format!("{pt} pt")))
-                                .child(button("doc-size-plus", "+").on_click(cx.listener(step(1.))))))
-                    }).into_any_element(),
-                    row(tr("文档大纲", "Outline"), desc(tr("在正文左侧显示标题目录。", "Shows the headings beside the text.")),
-                        switch("pref-outline", !prefs().hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
-                    // W3 段落雾: the paragraph being written stays at full ink, the rest
-                    // recedes into paper. The "…" menu's switch and ⌘⇧F set the same pref.
-                    row(tr("段落雾", "Paragraph fog"), desc(tr("正在写的段落保持全墨，其余文字退到纸色后面。", "The paragraph you are in stays at full ink; the rest recedes into the paper.")),
-                        switch("pref-fog", crate::settings::paragraph_focus()).on_click(cx.listener(|w, _, _, cx| {
-                            let on = !crate::settings::paragraph_focus();
-                            w.set_paragraph_focus(on, false, cx);
-                        }))).into_any_element(),
-                    row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
-                    sample.into_any_element(),
-                ].into_iter().chain(THEME_CSS.then(|| {
-                    row(tr("主题 CSS", "Theme CSS"), Some(where_),
-                        div().flex().items_center().gap(px(8.))
-                            .when(customized || own, |d| d.child(link_button("theme-remove", if customized { tr("恢复默认", "Restore") } else { tr("删除", "Delete") })
-                                .on_click(cx.listener(move |w, _, _, cx| w.remove_theme(&rm_id, cx)))))
-                            .child(button("theme-duplicate", tr("复制为新主题", "Duplicate")).on_click(cx.listener(move |w, _, _, cx| w.duplicate_theme(&dup_id, cx))))
-                            .child(button("theme-edit", tr("编辑 CSS", "Edit CSS")).on_click(cx.listener(move |w, _, _, cx| w.edit_theme(&edit_id, cx))))).into_any_element()
-                })).collect()))
-                .children(errors.into_iter().chain(warnings.into_iter().take(8).map(|w| format!("{}：{w}", tr("未生效", "Ignored")))).map(|e| div().px(px(4.)).text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.)).text_color(Theme::danger()).child(e)))
+            .child(
+                div()
+                    .id("settings-preview-frame")
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+                    .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+                    .h(px(620.))
+                    .overflow_y_scroll()
+                    .children(shown),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "settings-preview-caption".into())
+                    .pt(px(8.))
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
+                    .child(format!(
+                        "document theme {sel_name} · text size {size_label}"
+                    )),
+            );
+        let rows = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(SECTION_GAP))
+            .child(group("group-appearance", None, vec![
+                row(tr("外观", "Appearance"), None, {
+                    let at = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
+                    segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
+                        |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
+                }).into_any_element(),
+                row(tr("动画", "Motion"), Some(tr("关闭：界面不动，直接到终态。柔和：短暂的淡入淡出和一点点位移，没有弹簧。活泼：有弹簧、错落的入场，Delu 也会有反应。", "Off: nothing moves, surfaces are simply there. Gentle: short fades and a small nudge, no springs. Playful: springs, staggered entrances, and Delu reacts to what you do.").into()),
+                    segmented("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
+                        |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
+            ]))
+            // 界面, then 文档: each font before its size, and the document theme last.
+            .child(group("group-interface", Some(tr("界面", "Interface")), vec![
+                self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"),
+                    tr("侧栏、菜单和设置页用这个字体；文档用下面的「文档字体」。", "The sidebar, menus and settings use it; the note has its own below."), cx).into_any_element(),
+                row(tr("界面字号", "Interface size"), None, {
+                    let sel = match prefs().ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
+                    segmented("ui-font", &[tr("小", "Small"), tr("标准", "System font"), tr("大", "Large")], sel,
+                        |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx)
+                }).into_any_element(),
+            ]))
+            .child(group("group-document", Some(tr("文档", "Document")), vec![
+                self.font_row(FontTarget::Doc, tr("文档字体", "Document font"),
+                    tr("正文和标题用这个字体，代码块仍用主题的等宽字体。", "Body text and headings use it; code keeps the theme's monospace face."), cx).into_any_element(),
+                row(tr("段落雾", "Paragraph fog"), desc(tr("正在写的段落保持全墨，其余文字退到纸色后面。", "The paragraph you are in stays at full ink; the rest recedes into the paper.")),
+                    switch("pref-fog", crate::settings::paragraph_focus()).on_click(cx.listener(|w, _, _, cx| {
+                        let on = !crate::settings::paragraph_focus();
+                        w.set_paragraph_focus(on, false, cx);
+                    }))).into_any_element(),
+                row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
+                row_wrapped(tr("正文字号", "Text size"), None, {
+                    let body = themes::active().num("page.size");
+                    let pref = prefs().doc_size.clone();
+                    let pt = themes::doc_size_pt(&pref, body);
+                    let preset = themes::DOC_PRESETS.iter().position(|n| themes::doc_size_pt(n, body) == pt);
+                    let custom = DOC_CUSTOM.with(|c| c.get()) || preset.is_none();
+                    let sel = if custom { 4 } else { preset.unwrap_or(1) };
+                    let step = move |d: f32| move |w: &mut Workspace, _: &ClickEvent, _: &mut Window, cx: &mut Context<Workspace>| {
+                        let next = (pt + d).clamp(themes::DOC_MIN, themes::DOC_MAX);
+                        if next != pt { w.set_doc_size_soon(format!("{next}"), cx) }
+                    };
+                    div().flex_none().flex().flex_col().items_end().gap(px(10.))
+                        .child(segmented("doc-size", &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large"), tr("特大", "Extra large"), tr("自定义", "Custom")], sel,
+                            move |w, i, cx| {
+                                DOC_CUSTOM.with(|c| c.set(i == 4));
+                                w.set_pref(|p| p.doc_size = if i == 4 { format!("{pt}") } else { themes::DOC_PRESETS[i].into() }, cx)
+                            }, cx))
+                        .when(custom, |d| d.child(div().flex_none().flex().items_center().gap(px(12.))
+                            .child(button("doc-size-minus", "−").on_click(cx.listener(step(-1.))))
+                            .child(div().w(px(56.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(format!("{pt} pt")))
+                            .child(button("doc-size-plus", "+").on_click(cx.listener(step(1.))))))
+                }).into_any_element(),
+                row(tr("文档大纲", "Outline"), desc(tr("在正文左侧显示标题目录。", "Shows the headings beside the text.")),
+                    switch("pref-outline", !prefs().hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
+            ].into_iter().chain(THEME_CSS.then(|| {
+                row(tr("主题 CSS", "Theme CSS"), Some(where_),
+                    div().flex().items_center().gap(px(8.))
+                        .when(customized || own, |d| d.child(link_button("theme-remove", if customized { tr("恢复默认", "Restore") } else { tr("删除", "Delete") })
+                            .on_click(cx.listener(move |w, _, _, cx| w.remove_theme(&rm_id, cx)))))
+                        .child(button("theme-duplicate", tr("复制为新主题", "Duplicate")).on_click(cx.listener(move |w, _, _, cx| w.duplicate_theme(&dup_id, cx))))
+                        .child(button("theme-edit", tr("编辑 CSS", "Edit CSS")).on_click(cx.listener(move |w, _, _, cx| w.edit_theme(&edit_id, cx))))).into_any_element()
+            })).collect()))
+            .children(errors.into_iter().chain(warnings.into_iter().take(8).map(|w| format!("{}：{w}", tr("未生效", "Ignored")))).map(|e| div().px(px(4.)).text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.)).text_color(Theme::danger()).child(e)));
+        if compact {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(SECTION_GAP))
+                .child(rows)
+                .child(sample)
+                .into_any_element()
+        } else {
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .gap(px(48.))
+                .child(
+                    div()
+                        .id("appearance-rows-scroll")
+                        .w(px(460.))
+                        .flex_none()
+                        .h(px(1000.))
+                        .overflow_y_scroll()
+                        .child(rows),
                 )
-            .into_any_element()
+                .child(div().flex_1().min_w_0().child(sample))
+                .into_any_element()
+        }
     }
 
     /// 版本历史: the retention count is stored in the library, so every
@@ -3499,10 +3644,10 @@ impl Workspace {
             .children(self.sync_groups(cx))
             .children(self.cli_group(cx))
             .child(group("group-library", None, vec![
-                row(tr("回收站", "Trash"), Some(crate::localized_format!("删除的文档保留 {} 天后自动清除。", "Deleted documents are kept for {} days.", self.store.trash_days()).into()),
+                row(tr("回收站", "Trash"), Some(crate::localized_format!("删除的文档保留 {} 天后自动清除。", "Deleted notes are kept for {} days.", self.store.trash_days()).into()),
                     button("open-trash", tr("打开", "Open")).on_click(cx.listener(|w, _, _, cx| w.show_view(View::Trash, cx)))).into_any_element(),
                 // #237: files no document (the Trash included) mentions.
-                row(tr("未使用资源", "Unused assets"), Some(tr("资源文件夹里没有任何文档（含回收站、版本历史和单独打开过的文件）引用的图片和文件。检查后确认才会移出。", "Images and files in the asset folder that no document mentions, including the Trash, version history and files opened on their own. Nothing is moved until you confirm.").into()),
+                row(tr("未使用资源", "Unused assets"), Some(tr("资源文件夹里没有任何文档（含回收站、版本历史和单独打开过的文件）引用的图片和文件。检查后确认才会移出。", "Images and files in the asset folder that no note mentions, including the Trash, version history and files opened on their own. Nothing is moved until you confirm.").into()),
                     button("sweep-assets", tr("检查", "Check")).on_click(cx.listener(|w, _, window, cx| {
                         let root = crate::store::Store::active_dir();
                         let (live, outside) = w.sweep_inputs(window, cx);
@@ -3516,7 +3661,7 @@ impl Workspace {
                         }).detach();
                     }))).into_any_element(),
                 row(tr("版本历史", "Version history"),
-                    desc(tr("每篇文档保留的历史版本数（1–30 份）", "Snapshots kept for each document (1–30)")),
+                    desc(tr("每篇文档保留的历史版本数（1–30 份）", "Snapshots kept for each note (1–30)")),
                     div().flex_none().flex().items_center().gap(px(12.))
                         .child(button("history-minus", "−").on_click(cx.listener(|w, _, window, cx| w.change_history_limit(-1, window, cx))))
                         .child(div().w(px(40.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(self.history_limit.to_string()))
@@ -3586,21 +3731,21 @@ pub fn text(text: &str) -> &str {
 /// The English text of a UI string keyed by its upstream Chinese original; an unknown key is returned as is.
 pub(crate) fn localize(text: &str) -> &str {
     match text {
-        "我的文档" => "My documents",
+        "我的文档" => "My library",
         "置顶" => "Pinned",
         "收藏" => "Favorites",
         "设置" => "Settings",
         "新建" => "New",
-        "新建文档" => "New document",
+        "新建文档" => "New note",
         "搜索" => "Search",
-        "搜索文档…" => "Search documents…",
-        "搜索文档..." => "Search documents...",
+        "搜索文档…" => "Search notes…",
+        "搜索文档..." => "Search notes...",
         "最近访问" => "Recently visited",
         "最近访问时间" => "Last visited",
         "最近修改时间" => "Last modified",
         "创建时间" => "Date created",
         "修改时间" => "Date modified",
-        "文档名称" => "Document name",
+        "文档名称" => "Note name",
         "名称" => "Name",
         "回收站" => "Trash",
         "存储管理" => "Storage",
@@ -3625,18 +3770,18 @@ pub(crate) fn localize(text: &str) -> &str {
         "下载" => "Download",
         "移动到" => "Move to",
         "取消置顶" => "Unpin",
-        "文档信息" => "Document information",
+        "文档信息" => "Note information",
         "快捷键" => "Keyboard shortcuts",
         "最近浏览" => "Recently viewed",
-        "所有文档" => "All documents",
+        "所有文档" => "All notes",
         "按名称" => "By name",
         "上次浏览" => "Last viewed",
         "创建" => "Created",
         "修改" => "Modified",
         "访问" => "Visited",
-        "文档标题" => "Document title",
-        "暂无文档" => "No documents yet",
-        "没有找到相关文档" => "No documents found",
+        "文档标题" => "Note title",
+        "暂无文档" => "No notes yet",
+        "没有找到相关文档" => "No notes found",
         "左对齐" => "Align left",
         "居中对齐" => "Align center",
         "右对齐" => "Align right",
@@ -3673,7 +3818,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "添加图标" => "Add icon",
         "自动换行" => "Wrap lines",
         "取消换行" => "Unwrap lines",
-        "文档库内搜索" => "Search documents",
+        "文档库内搜索" => "Search notes",
         "网页搜索" => "Search the web",
         "展开" => "Expand",
         "收起" => "Collapse",
@@ -3714,7 +3859,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "逐字扩选" => "Extend selection by character",
         "逐行扩选" => "Extend selection by line",
         "选到行首 / 行尾" => "Select to start / end of line",
-        "选到文档开头 / 结尾" => "Select to start / end of document",
+        "选到文档开头 / 结尾" => "Select to start / end of note",
         "# 空格" => "# Space",
         "## 空格" => "## Space",
         "### 空格" => "### Space",
@@ -3738,13 +3883,14 @@ pub(crate) fn localize(text: &str) -> &str {
             "Only text within one paragraph can become an equation"
         }
         "--- 或 ***" => "--- or ***",
+        "⌥ 点击" => "Alt+click",
         "阅读模式" => "Reading mode",
         "已切换为阅读模式" => "Switched to reading mode",
         "已切换为编辑模式" => "Switched to editing mode",
         "编辑" => "Edit",
-        "可编辑文档" => "Edit this document",
+        "可编辑文档" => "Edit this note",
         "阅读" => "Read",
-        "仅查看或评论文档" => "View this document",
+        "仅查看或评论文档" => "View this note",
         "键盘快捷键" => "Keyboard shortcuts",
         "Markdown 是一种快速输入带格式文本的方式，让你书写文档时行云流水，一气呵成，例如输入#空格，即可输入一级标题。" => {
             "Markdown lets you format text as you type. For example, type # followed by Space to create a heading."
@@ -3776,7 +3922,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "几秒前" => "a few seconds ago",
         "今天" => "Today",
         "昨天" => "Yesterday",
-        "前天" => "Two days ago",
         "天" => "d",
         "时" => "h",
         "分" => "min",
@@ -3793,7 +3938,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "退出批量操作" => "Exit selection mode",
         "点击展开" => "Click to expand",
         "点击折叠" => "Click to collapse",
-        "批量操作" => "Select documents",
+        "批量操作" => "Select notes",
         "批量管理" => "Manage",
         "无法选中，选择的页面数已到达上限" => "Selection limit reached",
         "在新窗口中打开" => "Open in new window",
@@ -3804,7 +3949,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "信息与数据" => "Information and data",
         "概览" => "Overview",
         "最近修改" => "Last modified",
-        "文档统计" => "Document statistics",
+        "文档统计" => "Note statistics",
         "总字数" => "Words",
         "总字符数" => "Characters",
         "大小" => "Size",
@@ -3817,7 +3962,7 @@ pub(crate) fn localize(text: &str) -> &str {
             "No results. Try another search term."
         }
         "请先关闭正在编辑这些文档的其他窗口，再删除" => {
-            "Close other windows editing these documents before deleting them."
+            "Close other windows editing these notes before deleting them."
         }
         "删除成功" => "Deleted successfully",
         "资源都在使用中" => "All assets are in use",
@@ -3826,8 +3971,8 @@ pub(crate) fn localize(text: &str) -> &str {
         "保存失败" => "Save failed",
         "搜索(⌘ + J)" => "Search (⌘ + J)",
         "导出失败，请重试" => "Export failed. Please try again.",
-        "正在导出文档" => "Exporting document",
-        "文档打印中" => "Printing document",
+        "正在导出文档" => "Exporting note",
+        "文档打印中" => "Printing note",
         "文件格式不支持" => "Unsupported file format",
         "导入失败，请检查文件格式" => "Import failed. Check the file format.",
         "导出 Markdown 设置" => "Export Markdown",
@@ -3848,37 +3993,35 @@ pub(crate) fn localize(text: &str) -> &str {
         "删除的内容将进入回收站，30 天后自动彻底删除" => {
             "Deleted items will be moved to Trash and permanently deleted after 30 days."
         }
-        "确认恢复？" => "Restore this document?",
-        "确认后将恢复至原位置" => {
-            "The document will be restored to its original location."
-        }
+        "确认恢复？" => "Restore this note?",
+        "确认后将恢复至原位置" => "The note will be restored to its original location.",
         "确认彻底删除？" => "Delete this note for good?",
         "彻底删除后，该页面及其子页面将无法恢复" => {
             "This note and the notes inside it cannot be recovered after you delete them for good."
         }
         "是否隐藏引用列表？" => "Hide references?",
         "选择隐藏后，协作者将无法查看本文的引用列表。如需重新显示，可点击文档右上角的更多按钮“...”，打开“显示引用列表”开关。" => {
-            "The reference list will be hidden. To show it again, open the document’s More menu and turn on Show references."
+            "The reference list will be hidden. To show it again, open the note’s More menu and turn on Show references."
         }
         "隐藏" => "Hide",
         "是否显示引用列表？" => "Show references?",
         "选择显示后，协作者可再次查看本文的引用列表。" => {
-            "The document’s reference list will be visible again."
+            "The note’s reference list will be visible again."
         }
         "显示" => "Show",
-        "文档保存失败" => "Could not save document",
+        "文档保存失败" => "Could not save note",
         "重试" => "Retry",
         "不再提示" => "Do not ask again",
         "放弃修改" => "Discard changes",
         "Delu Pad · 快速笔记" => "Delu Pad · Quick note",
         "没有匹配结果，换个关键词试试吧" => "No results. Try another search term.",
-        "本文被以下文档所引用" => "Referenced by these documents",
+        "本文被以下文档所引用" => "Referenced by these notes",
         "隐藏引用列表" => "Hide references",
         "反向引用" => "Backlinks",
-        "本文引用" => "Links from this document",
-        "此文档已被删除" => "This document was deleted",
+        "本文引用" => "Links from this note",
+        "此文档已被删除" => "This note was deleted",
         "本文暂未被其它文档引用" => "No backlinks yet",
-        "本文暂未引用其它文档" => "No linked documents yet",
+        "本文暂未引用其它文档" => "No linked notes yet",
         "查看更多" => "Show more",
         "表情符号" => "Emoji",
         "动物" => "Animals",
@@ -3899,7 +4042,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "链接已复制到剪贴板" => "Link copied to clipboard",
         "编辑链接" => "Edit link",
         "移除链接" => "Remove link",
-        "展示文档信息" => "Show document information",
+        "展示文档信息" => "Show note information",
         "更换图标" => "Change icon",
         "新增分栏" => "Add column",
         "图片格式仅支持 jpeg、jpg、png、gif、webp、bmp" => {
@@ -3910,7 +4053,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "文件不存在" => "File not found",
         "文件夹不存在" => "Folder not found",
         "这个文件夹在文档库里，它的内容已经在我的文档中" => {
-            "This folder is inside the library; its notes are already in My documents"
+            "This folder is inside the library; its notes are already in My library"
         }
         "加载失败，" => "Could not load. ",
         "点击重试" => "Retry",
@@ -4028,7 +4171,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "均分列宽" => "Distribute columns evenly",
         "粘贴或输入链接" => "Paste or enter a link",
         "输入文本" => "Enter text",
-        "在文档内查找" => "Find in document",
+        "在文档内查找" => "Find in note",
         "请输入文字" => "Enter text",
         "编号" => "Number",
         "请输入公式" => "Enter an equation",
@@ -4309,17 +4452,17 @@ pub(crate) fn localize(text: &str) -> &str {
         "重置缩放" => "Reset zoom",
         "缩放到全部内容" => "Zoom to fit all elements",
         "打开超链接" => "Open link",
-        "关注文档更新" => "Follow document updates",
+        "关注文档更新" => "Follow note updates",
         "刚刚" => "just now",
-        "文档不存在" => "Document not found",
+        "文档不存在" => "Note not found",
         "文档文件已不在原处，可能已被移动或删除" => {
-            "The document's file is no longer where it was. It may have been moved or deleted."
+            "The note's file is no longer where it was. It may have been moved or deleted."
         }
         "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本" => {
-            "Another instance modified this document. The file was not overwritten. Save a copy or reload the version on disk."
+            "Another instance modified this note. The file was not overwritten. Save a copy or reload the version on disk."
         }
         "这个文档库由更新版本的 Delu Pad 创建，部分内容可能无法正确显示，请升级后再编辑" => {
-            "These documents were created by a newer version of Delu Pad. Update the app before editing them."
+            "These notes were created by a newer version of Delu Pad. Update the app before editing them."
         }
         _ => text,
     }
@@ -4349,11 +4492,11 @@ pub fn display_title(title: &str) -> String {
 /// are translated here; captured paths, document IDs and OS errors are preserved.
 pub fn diagnostic(message: &str) -> String {
     const TEMPLATES: &[(&str, &str)] = &[
-        ("无法读取文档索引：{}", "Could not read document index: {}"),
+        ("无法读取文档索引：{}", "Could not read note index: {}"),
         ("无法读取回收站索引：{}", "Could not read Trash index: {}"),
         (
             "文档索引已损坏，已从备份恢复（原文件保留为 {}）",
-            "Document index was damaged and restored from backup (original retained as {}).",
+            "Note index was damaged and restored from backup (original retained as {}).",
         ),
         (
             "回收站索引已损坏，已从备份恢复（原文件保留为 {}）",
@@ -4361,7 +4504,7 @@ pub fn diagnostic(message: &str) -> String {
         ),
         (
             "文档索引已损坏且没有可用备份，部分文档的置顶、层级等信息已重置（原文件保留为 {}）",
-            "Document index was damaged with no usable backup. Some pins and document hierarchy were reset (original retained as {}).",
+            "Note index was damaged with no usable backup. Some pins and note hierarchy were reset (original retained as {}).",
         ),
         (
             "回收站索引已损坏且没有可用备份，部分文档的置顶、层级等信息已重置（原文件保留为 {}）",
@@ -4369,15 +4512,15 @@ pub fn diagnostic(message: &str) -> String {
         ),
         (
             "回收站已存在同名文档，未覆盖：{}",
-            "A document with this ID already exists in Trash and was not overwritten: {}",
+            "A note with this ID already exists in Trash and was not overwritten: {}",
         ),
         (
             "文档库已存在同名文档，未覆盖：{}",
-            "A document with this ID already exists in Documents and was not overwritten: {}",
+            "A note with this ID already exists in Documents and was not overwritten: {}",
         ),
         (
             "文档已移入回收站，文档索引清理失败：{}",
-            "Document moved to Trash, but the document index could not be cleaned up: {}",
+            "Note moved to Trash, but the note index could not be cleaned up: {}",
         ),
         (
             "回收站目录读取不完整：{}",
@@ -4385,17 +4528,17 @@ pub fn diagnostic(message: &str) -> String {
         ),
         (
             "无法清理过期回收站文档 {}：{}",
-            "Could not remove expired Trash document {}: {}",
+            "Could not remove expired Trash note {}: {}",
         ),
         ("回收站索引保存失败：{}", "Could not save Trash index: {}"),
-        ("无效的文档编号", "Invalid document ID"),
+        ("无效的文档编号", "Invalid note ID"),
         (
             "回收站中的这项内容指向文档库以外，未恢复",
             "This Trash item points outside the library and was not restored",
         ),
         (
             "恢复的文档原是文档库以外的文件，已放进文档库",
-            "The restored document was a file outside the library; it was put in the library",
+            "The restored note was a file outside the library; it was put in the library",
         ),
         (
             "上次未完成的格式升级留下的记录无效，没有按它清理（记录保留为 {}）",
@@ -4411,11 +4554,11 @@ pub fn diagnostic(message: &str) -> String {
         ),
         (
             "恢复文档 {} 失败，已恢复的文档保留在文档库",
-            "Could not restore document {}. Documents already restored remain in Documents.",
+            "Could not restore note {}. Notes already restored remain in Documents.",
         ),
         (
             "文档已恢复，回收站索引清理失败：{}",
-            "Document restored, but the Trash index could not be cleaned up: {}",
+            "Note restored, but the Trash index could not be cleaned up: {}",
         ),
         // 移到另一个顶层文件夹（core across.rs）
         ("已在这个文件夹里", "Already in this folder"),
@@ -4533,17 +4676,108 @@ mod localization_tests {
             group.keywords.iter().for_each(|k| english(k));
         }
     }
+    /// N3: raw CJK in a UI sink or a log macro is a launch-language bug. Source keys in `tr` /
+    /// `text` / `label` / `localized_*` maps, comments, tests and the developer gallery are not.
+    #[test]
+    fn no_raw_cjk_in_ui_sinks_or_logs() {
+        fn has_cjk(s: &str) -> bool {
+            s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+        }
+        fn literals(line: &str) -> Vec<&str> {
+            let mut out = Vec::new();
+            let bytes = line.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'"' {
+                    let start = i + 1;
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != b'"' {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                    if i <= bytes.len() && start < i {
+                        out.push(&line[start..i]);
+                    }
+                }
+                i += 1;
+            }
+            out
+        }
+        fn wrapped(line: &str, lit: &str) -> bool {
+            let at = line.find(lit).unwrap_or(0);
+            let before = &line[..at];
+            [
+                "tr(",
+                "text(",
+                "label(",
+                "localized_format!(",
+                "localized_count!(",
+            ]
+            .iter()
+            .any(|w| before.ends_with(w))
+        }
+        fn scan(dir: &std::path::Path) {
+            for entry in delu_doc::vfs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.fs_is_dir() {
+                    if !path.ends_with("gallery") {
+                        scan(&path);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let source = delu_doc::vfs::read_to_string(&path).unwrap();
+                    for line in source.split("#[cfg(test)]").next().unwrap().lines() {
+                        let code = line.split("//").next().unwrap_or("");
+                        let raw = literals(code)
+                            .into_iter()
+                            .any(|lit| has_cjk(lit) && !wrapped(code, lit));
+                        if !raw {
+                            continue;
+                        }
+                        let ui = [
+                            "page_header(",
+                            ".child(\"",
+                            ".label(\"",
+                            ".title(\"",
+                            "Toast::new(",
+                            "Button::new(",
+                        ]
+                        .iter()
+                        .any(|sink| code.contains(sink));
+                        let log = [
+                            "eprintln!(",
+                            "println!(",
+                            "log::error!(",
+                            "log::warn!(",
+                            "log::info!(",
+                            "log::debug!(",
+                            "error!(",
+                            "warn!(",
+                            "info!(",
+                        ]
+                        .iter()
+                        .any(|sink| code.contains(sink));
+                        assert!(
+                            !(ui || log),
+                            "raw CJK in a UI or log sink: {}: {code}",
+                            path.display()
+                        );
+                    }
+                }
+            }
+        }
+        scan(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+        assert_eq!(crate::settings::text("回收站"), "Trash");
+    }
 
     #[test]
     fn diagnostics_preserve_paths_and_identifiers() {
         let source = "无法清理过期回收站文档 我的笔记.xml：Permission denied";
         assert_eq!(
             diagnostic(source),
-            "Could not remove expired Trash document 我的笔记.xml: Permission denied"
+            "Could not remove expired Trash note 我的笔记.xml: Permission denied"
         );
         assert_eq!(
             diagnostic("文档索引已损坏，已从备份恢复（原文件保留为 index.json.bad）"),
-            "Document index was damaged and restored from backup (original retained as index.json.bad)."
+            "Note index was damaged and restored from backup (original retained as index.json.bad)."
         );
         assert_eq!(
             diagnostic("已存在同名文件：项目/甲.xml"),
@@ -4596,7 +4830,7 @@ mod preference_tests {
         use crate::design::motion::{Level, level_of_setting};
         let p = Preferences::default();
         assert_eq!(p.prefs_schema, PREFS_SCHEMA, "a new file is current");
-        assert!(!p.hide_outline, "the document outline is shown");
+        assert!(!p.hide_outline, "the note outline is shown");
         assert!(p.paragraph_focus, "W3 paragraph fog is on");
         assert!(p.typewriter, "typewriter mode is on");
         assert_eq!(

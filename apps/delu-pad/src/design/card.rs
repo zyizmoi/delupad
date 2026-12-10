@@ -88,7 +88,9 @@ impl RenderOnce for Separator {
 pub struct Item {
     base: Div,
     title: SharedString,
+    title_selector: Option<&'static str>,
     description: Option<SharedString>,
+    description_key_hints: bool,
     actions: Vec<AnyElement>,
 }
 impl Styled for Item {
@@ -106,24 +108,64 @@ impl Item {
         Item {
             base: div(),
             title: title.into(),
+            title_selector: None,
             description: None,
+            description_key_hints: false,
             actions: vec![],
         }
+    }
+    /// A debug selector on the title text, so render tests can compare a row's left edge with
+    /// another row's (the Item's own box includes padding and would hide a padding bug).
+    pub fn title_debug_selector(mut self, selector: &'static str) -> Self {
+        self.title_selector = Some(selector);
+        self
     }
     pub fn description(mut self, s: Option<impl Into<SharedString>>) -> Self {
         self.description = s.map(Into::into);
         self
     }
+
+    /// The same description, with key sequences drawn in the key-hint face.
+    pub fn description_with_key_hints(mut self, s: Option<impl Into<SharedString>>) -> Self {
+        self.description = s.map(Into::into);
+        self.description_key_hints = true;
+        self
+    }
 }
 impl RenderOnce for Item {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let g = geo();
         let Item {
             base: mut d,
             title,
+            title_selector,
             description,
+            description_key_hints,
             actions,
         } = self;
+        let title_row = div()
+            .text_size(px(g.text))
+            .line_height(px(g.text * 1.375))
+            .text_color(color::foreground())
+            .child(label(title));
+        let title_row = match title_selector {
+            Some(selector) => title_row.debug_selector(move || selector.into()),
+            None => title_row,
+        };
+        let description = description.map(|s| {
+            let mut style = window.text_style();
+            style.color = color::muted_foreground();
+            let text = if description_key_hints {
+                crate::design::badge::key_hint_prose(s, &style).into_any_element()
+            } else {
+                crate::ui::ui_para(s).into_any_element()
+            };
+            div()
+                .text_size(px(g.text))
+                .line_height(px(g.text * 1.5))
+                .text_color(color::muted_foreground())
+                .child(text)
+        });
         let caller = std::mem::take(d.style());
         let mut d = d
             .w_full()
@@ -142,22 +184,8 @@ impl RenderOnce for Item {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(g.text))
-                            .line_height(px(g.text * 1.375))
-                            .text_color(color::foreground())
-                            .child(label(title)),
-                    )
-                    .when_some(description, |d, s| {
-                        d.child(
-                            div()
-                                .text_size(px(g.text))
-                                .line_height(px(g.text * 1.5))
-                                .text_color(color::muted_foreground())
-                                .child(crate::ui::ui_para(s)),
-                        )
-                    }),
+                    .child(title_row)
+                    .when_some(description, |d, s| d.child(s)),
             )
             .child(
                 div()

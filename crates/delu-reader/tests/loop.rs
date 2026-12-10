@@ -508,6 +508,66 @@ fn streamed_cards_show_early_and_the_final_reply_adds_nothing_twice() {
     });
 }
 
+/// Two notes read at once each keep their own streamed cards: one run's count or failure never
+/// wipes another's, and both land under their own note (check-nav: a check belongs to its note).
+#[test]
+fn two_notes_keep_their_streamed_cards_apart() {
+    use delu_ai::CardStream;
+    block_on(async {
+        let mut ws = open(&[("a.md", DRAFT), ("b.md", DRAFT)]);
+        let llm = Arc::new(MockLlm::new());
+        let mut r = session(&llm, ReaderSettings::default());
+        let (pa, pb) = (p("a.md"), p("b.md"));
+        for path in [&pa, &pb] {
+            r.open_note(&ws, path).unwrap();
+            for (i, t) in [P1, P2, P3].iter().enumerate() {
+                ws.apply_block_edit(path, i + 1, t).await.unwrap();
+            }
+            r.note_changed(&ws, path, 1_000).unwrap();
+        }
+        let blocks = [BlockRef::Index(1), BlockRef::Index(2), BlockRef::Index(3)];
+        let run_a = r.check_me(&ws, &pa, &blocks, 1_010).unwrap();
+        let run_b = r.check_me(&ws, &pb, &blocks, 1_011).unwrap();
+        let reply_a = run_a.call(&*llm).await.unwrap();
+        let reply_b = run_b.call(&*llm).await.unwrap();
+        let mut stream = CardStream::new();
+        let cards_a = stream.push(&reply_a.text);
+        let mut stream = CardStream::new();
+        let cards_b = stream.push(&reply_b.text);
+        assert!(
+            cards_a.len() >= 2 && cards_b.len() >= 2,
+            "both answers have cards"
+        );
+        let (mut made_a, mut made_b) = (0, 0);
+        for i in 0..cards_a.len().max(cards_b.len()) {
+            if let Some(c) = cards_a.get(i) {
+                made_a += r
+                    .finish_card(&mut ws, &run_a, c, 1_012)
+                    .await
+                    .unwrap()
+                    .len();
+            }
+            if let Some(c) = cards_b.get(i) {
+                made_b += r
+                    .finish_card(&mut ws, &run_b, c, 1_013)
+                    .await
+                    .unwrap()
+                    .len();
+            }
+        }
+        assert!(
+            made_a >= 2 && made_b >= 2,
+            "each run showed its own cards: {made_a}, {made_b}"
+        );
+        r.finish(&mut ws, run_a, Ok(reply_a), 1_014).await.unwrap();
+        r.finish(&mut ws, run_b, Ok(reply_b), 1_015).await.unwrap();
+        assert!(ws.annotations(&pa).await.unwrap().len() >= 2);
+        assert!(ws.annotations(&pb).await.unwrap().len() >= 2);
+        assert!(ws.annotations(&pa).await.unwrap().len() <= 3);
+        assert!(ws.annotations(&pb).await.unwrap().len() <= 3);
+    });
+}
+
 #[test]
 fn check_me_reports_bad_requests() {
     block_on(async {

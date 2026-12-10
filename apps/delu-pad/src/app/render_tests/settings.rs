@@ -1,0 +1,818 @@
+//! Settings entry, pages, appearance, fades and hit-testing.
+//!
+//! Tests moved verbatim from `app::render_tests`; library data is temporary.
+
+use super::{
+    SIZES, consent_open, draw, editor_focused, long_note, note_place, open_files, open_with_note,
+    open_with_text, ready_remote, set_note_place,
+};
+use crate::app::{View, Workspace};
+use crate::delu_graph::ui::Mode;
+use crate::settings::Page;
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
+
+/// Draw until the workspace shows `view`, bounded. A surface's close is a Back deferred to after
+/// the event (navigation spec 9.2 and 9.3), so one frame is not a guarantee on a loaded machine
+/// (QA 56 follow-up: the Graph close was still one step behind under CI load).
+pub(super) fn draw_until_view(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    at: (f32, f32),
+    view: View,
+    what: &str,
+) {
+    for _ in 0..32 {
+        if ws.read_with(cx, |w, _| w.view == view) {
+            return;
+        }
+        draw(cx, ws, at);
+    }
+    let got = ws.read_with(cx, |w, _| w.view);
+    assert_eq!(got, view, "{what}");
+}
+
+/// Bounds within a pixel: a paint offset can land between device pixels, and a layout's own
+/// rounding moves an origin by a fraction; a real shift (a column's width) is tens of pixels.
+fn assert_near(a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>, what: &str) {
+    assert!(
+        (a.origin.x - b.origin.x).abs() <= px(1.)
+            && (a.origin.y - b.origin.y).abs() <= px(1.)
+            && (a.size.width - b.size.width).abs() <= px(1.)
+            && (a.size.height - b.size.height).abs() <= px(1.),
+        "{what}: {a:?} vs {b:?}"
+    );
+}
+
+/// Opens Settings by one of the five ways the owner listed, from the open note: the sidebar's
+/// button, ⌘,, the palette's "Open settings", the "Add key" toast's action, and the library
+/// switcher's Settings.
+fn open_settings_by(entry: usize, ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    match entry {
+        0 => {
+            let b = cx
+                .debug_bounds("sidebar-settings")
+                .expect("the sidebar's Settings button");
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+        }
+        1 => cx.simulate_keystrokes("cmd-,"),
+        2 => cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text("Open settings", cx));
+                let ix = w
+                    .palette_rows(cx)
+                    .iter()
+                    .position(
+                        |r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Open settings"),
+                    )
+                    .expect("the command is listed");
+                w.run_palette_row(ix, window, cx);
+            })
+        }),
+        3 => {
+            cx.update(|window, cx| ws.update(cx, |w, cx| w.open_reader_settings(true, window, cx)))
+        }
+        _ => {
+            let b = ws
+                .read_with(cx, |w, _| w.library_trigger_bounds())
+                .expect("the library switcher");
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            let row = cx
+                .debug_bounds("library-settings-row")
+                .expect("the switcher's Settings row");
+            cx.simulate_click(row.center(), gpui::Modifiers::none());
+        }
+    }
+    cx.run_until_parked();
+}
+
+/// QA 47 item 2: the palette's "Open settings" from the Graph. The entries above call the
+/// palette's row directly from a note; the real route is the field's Enter on the Graph page,
+/// where the old dispatched action reached no handler and the page stayed on the Graph.
+#[gpui::test]
+fn open_settings_from_the_graph_by_the_palettes_enter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("Open settings", cx));
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    // the field's own Enter: the keymap's Submit, then the palette's run
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Settings,
+        "the Graph's palette Enter opens Settings"
+    );
+}
+
+/// Every way into Settings has the same close, and it returns to the same note with the caret,
+/// the selection and the scroll where they were.
+#[gpui::test]
+fn settings_close_returns_to_the_same_note_from_every_entry(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    set_note_place(&ws, cx, "nobody checks the numbers", 4);
+    draw(cx, &ws, (1440., 900.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    let want = ws.read_with(cx, note_place);
+    assert!(want.0.anchor != want.0.head, "the test sets a selection");
+    for entry in 0..5 {
+        open_settings_by(entry, &ws, cx);
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Settings,
+            "entry {entry} opens Settings"
+        );
+        let b = cx
+            .debug_bounds("settings-close")
+            .unwrap_or_else(|| panic!("entry {entry}: the close is drawn"));
+        assert!(f32::from(b.size.width) >= 28., "entry {entry}");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc, "entry {entry}");
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.current.clone()),
+            Some(id.clone()),
+            "entry {entry}"
+        );
+        let got = ws.read_with(cx, note_place);
+        assert_eq!(got.0, want.0, "the selection, entry {entry}");
+        assert_eq!(got.1, want.1, "the scroll, entry {entry}");
+        assert!(
+            editor_focused(&ws, cx),
+            "entry {entry}: the caret has the focus again"
+        );
+    }
+}
+
+#[gpui::test]
+fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h, sidebar) in [
+        (1440., 900., true),
+        (1100., 900., true),
+        (1000., 900., false),
+        (820., 1100., true),
+        (390., 844., true),
+    ] {
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = sidebar;
+            v.sidebar_auto_hidden = false;
+            v.open_settings(Page::General, cx);
+        });
+        draw(cx, &ws, (w, h));
+        let at = format!("{w} wide, sidebar {sidebar}");
+        let b = cx
+            .debug_bounds("settings-close")
+            .unwrap_or_else(|| panic!("the close at {at}"));
+        assert!(f32::from(b.size.width) >= 28., "a button at {at}");
+        assert!(
+            b.origin.x >= px(0.) && b.right() <= px(w),
+            "in the window at {at}: {b:?}"
+        );
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Doc, "back at {at}");
+    }
+}
+
+/// Esc in Settings is one layer at a time: a phone page goes to the page list, then Settings
+/// leaves.
+#[gpui::test]
+fn settings_esc_goes_from_a_phone_page_to_the_list_then_out(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Editor, cx);
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !cx.update(|_, cx| crate::delu_settings::phone_list_open(cx)),
+        "a page, not the list"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+    assert!(
+        cx.update(|_, cx| crate::delu_settings::phone_list_open(cx)),
+        "the first Esc goes to the list"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Doc,
+        "the second Esc leaves Settings"
+    );
+}
+
+/// The tablet portrait's section list closes first; a second Esc leaves Settings.
+#[gpui::test]
+fn settings_esc_closes_the_tablet_section_list_first(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        w.open_settings(Page::General, cx);
+    });
+    draw(cx, &ws, (820., 1100.));
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the tablet's section button");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (820., 1100.));
+    assert!(
+        cx.update(|_, cx| crate::delu_settings::pages_popup_open(cx)),
+        "the list is open"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+    assert!(
+        !cx.update(|_, cx| crate::delu_settings::pages_popup_open(cx)),
+        "the first Esc closes the list"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+}
+
+/// Settings opened from the Trash or the Graph closes back there, not to a note; the next close
+/// (the Trash's or the Graph's own) goes to the note. The tooltip names that place.
+#[gpui::test]
+fn settings_closed_after_trash_or_graph_returns_there(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    for (what, open) in [("Trash", 0), ("Graph", 1)] {
+        ws.update(cx, |w, cx| {
+            if open == 0 {
+                w.show_view(View::Trash, cx)
+            } else {
+                w.gx_open(Mode::Graph, cx)
+            }
+        });
+        draw(cx, &ws, (1440., 900.));
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(super::OpenSettings), cx);
+        });
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings, "{what}");
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.back_name()),
+            what,
+            "the tooltip names where the close goes"
+        );
+        let b = cx
+            .debug_bounds("settings-close")
+            .expect("the close is drawn");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw_until_view(
+            cx,
+            &ws,
+            (1440., 900.),
+            if open == 0 { View::Trash } else { View::Graph },
+            &format!("back on the {what}"),
+        );
+        // its own close goes back to the note
+        let probe = if open == 0 {
+            "trash-close"
+        } else {
+            "graph-close"
+        };
+        let b = cx.debug_bounds(probe).expect("the surface's close");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw_until_view(
+            cx,
+            &ws,
+            (1440., 900.),
+            View::Doc,
+            &format!("and on to the note from {what}"),
+        );
+        assert!(
+            editor_focused(&ws, cx),
+            "the caret has the focus after {what}"
+        );
+    }
+}
+
+/// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
+/// past the right edge by the controls that keep their place.
+#[gpui::test]
+fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            "Project/Alpha".to_owned(),
+            long_note().replace("# Parking", "# Alpha"),
+        )],
+    );
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        (
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_none())
+                .map(|e| e.id.clone())
+                .expect("the note"),
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_some())
+                .map(|e| e.id.clone())
+                .expect("the folder"),
+        )
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
+    draw(cx, &ws, (390., 844.));
+    for (what, probe) in [
+        ("trash", "trash-close"),
+        ("graph", "graph-close"),
+        ("folder", "folder-close"),
+    ] {
+        ws.update_in(cx, |w, window, cx| match what {
+            "trash" => w.show_view(View::Trash, cx),
+            "graph" => w.gx_open(Mode::Graph, cx),
+            _ => w.open(&folder, window, cx),
+        });
+        draw(cx, &ws, (390., 844.));
+        let b = cx
+            .debug_bounds(probe)
+            .unwrap_or_else(|| panic!("the close on {what}"));
+        assert!(
+            b.origin.x >= px(0.) && b.right() <= px(390.),
+            "the close on {what} on screen: {b:?}"
+        );
+        // and it works from the phone
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Doc,
+            "back from {what}"
+        );
+    }
+}
+
+/// QA 47 item 2: "Open settings" from the Graph page, through the palette as it is used (⌘K, the
+/// query typed, ↩), stayed on the Graph. The action is dispatched once the palette has closed and
+/// the workspace root has the keys; the direct row call in the test above never typed the query.
+#[gpui::test]
+fn open_settings_from_the_graph_through_the_palettes_enter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_input("Open settings");
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.view,
+            View::Settings,
+            "the palette's Enter opened Settings"
+        );
+        assert!(!w.search_open, "and closed the palette");
+    });
+}
+
+/// QA 58 item 3, the sweep: every Settings page at 390 keeps its column inside the window, and
+/// the Document theme preview's callout wraps inside the page instead of running off the edge
+/// with its words clipped (two text runs on one flex row measured at full width).
+#[gpui::test]
+fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let phone = (390., 844.);
+    for page in [
+        Page::General,
+        Page::Editor,
+        Page::Appearance,
+        Page::Shortcuts,
+        Page::Library,
+        Page::About,
+        Page::Graph,
+        Page::Voice,
+    ] {
+        ws.update(cx, |w, cx| w.open_settings(page, cx));
+        draw(cx, &ws, phone);
+        let column = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("{page:?} draws its column"));
+        assert!(
+            column.left() >= px(0.) && column.right() <= px(phone.0) + px(0.5),
+            "{page:?}'s column runs off the phone's window: {column:?}"
+        );
+    }
+    // the sample page at the bottom of Appearance: its callout is inside the page's text column
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Appearance, cx);
+        w.settings_scroll.set_offset(point(px(0.), px(2000.)));
+        cx.notify();
+    });
+    draw(cx, &ws, phone);
+    draw(cx, &ws, phone);
+    let page = cx
+        .debug_bounds("settings-preview-page")
+        .expect("the theme preview is drawn");
+    let callout = cx
+        .debug_bounds("settings-callout")
+        .expect("the callout is drawn");
+    let text = cx
+        .debug_bounds("settings-callout-text")
+        .expect("the callout's words are drawn");
+    assert!(
+        callout.right() <= page.right() + px(0.5),
+        "the callout runs past its page: {callout:?} in {page:?}"
+    );
+    assert!(
+        text.right() <= callout.right() + px(0.5),
+        "the callout's words run past it: {text:?} in {callout:?}"
+    );
+    assert!(
+        f32::from(callout.right()) <= phone.0 + 0.5,
+        "the callout runs off the phone's window: {callout:?}"
+    );
+}
+/// F14: the sync row uses the same settings row geometry as its neighbours, so its title starts
+/// on the same left edge (264 vs 248 before the fix).
+#[gpui::test]
+fn settings_sync_rows_start_at_the_column_edge(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Library, cx));
+    draw(cx, &ws, (1440., 900.));
+    let neighbour = cx
+        .debug_bounds("settings-row-title")
+        .expect("a normal settings row title is drawn");
+    let sync = cx
+        .debug_bounds("sync-row-title")
+        .expect("the sync row title is drawn");
+    assert!(
+        (sync.left() - neighbour.left()).abs() <= px(0.5),
+        "the sync row is indented: {sync:?} beside {neighbour:?}"
+    );
+}
+
+/// N7: Appearance is 460 + rest at 1440; the framed sample is to the right of the rows, with its
+/// caption, and fully in view. Before the fix it sits below the groups in the 620 column.
+#[gpui::test]
+fn appearance_preview_sits_beside_the_rows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, (1440., 900.));
+    let column = cx
+        .debug_bounds("settings-column")
+        .expect("Appearance draws its content column");
+    assert!(
+        f32::from(column.size.width) > 620.5,
+        "Appearance is still capped at the one-list measure: {column:?}"
+    );
+    let group = cx
+        .debug_bounds("settings-group")
+        .expect("the Document group is drawn");
+    let preview = cx
+        .debug_bounds("settings-preview-page")
+        .expect("the sample page is drawn");
+    assert!(
+        preview.left() > group.right(),
+        "the sample sits below the rows instead of beside them: {preview:?} after {group:?}"
+    );
+    assert!(
+        preview.bottom() <= px(900.5),
+        "the sample is cut off at the bottom of the window: {preview:?}"
+    );
+    assert!(
+        cx.debug_bounds("settings-preview-caption").is_some(),
+        "the sample has a mono caption"
+    );
+}
+/// Check me with a provider that has no key opens Settings at the key field (QA 29).
+#[gpui::test]
+fn the_key_prompt_opens_settings_on_the_delu_page(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_reader_settings(true, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Settings);
+        assert_eq!(w.settings_page, Page::Reader);
+    });
+}
+
+/// QA 48 A12: Browser Back from an inner Settings page left Settings in one step; the phone's list
+/// of pages was never a stop. Each page is a browser entry of its own and `#/settings` is the
+/// list's address: this drives the address the browser reaches and asserts the screen drawn.
+#[gpui::test]
+fn a_settings_address_draws_its_page_and_the_phone_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Settings, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("settings-phone-list").is_some(),
+        "the phone opens on the list"
+    );
+
+    // an inner page's address, as Back and Forward reach it
+    ws.update(cx, |w, cx| {
+        w.web_apply_settings_hash("#/settings/editor", cx)
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("settings-phone-list").is_none(),
+        "a page, not the list"
+    );
+    assert!(
+        cx.debug_bounds("settings-page-Editor").is_some(),
+        "the page the address names is drawn"
+    );
+
+    // Back, onto the list's address: the list is drawn, Settings stays open
+    ws.update(cx, |w, cx| w.web_apply_settings_hash("#/settings", cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("settings-phone-list").is_some(),
+        "Back lands on the list of pages"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+}
+
+#[gpui::test]
+fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for s in SIZES {
+        draw(cx, &ws, s);
+        assert!(
+            cx.debug_bounds("cadence-held").is_some(),
+            "{s:?}: the held hint is drawn"
+        );
+    }
+}
+
+/// Closing Settings mirrors the open (owner, 6 Dec 2026): the page and its section column stay
+/// drawn at the place they had, over the place underneath (drawn on the same frame), and fade out
+/// over `--dur-exit`; the column is part of the surface, so the page never shifts when the
+/// library's sidebar comes back. At desktop width and on a phone.
+#[gpui::test]
+fn settings_close_fades_out_from_where_it_was(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        let at = format!("{w} wide");
+        // settled open: the open arrival is older than its 240 ms
+        crate::design::motion::freeze(Some(Duration::from_millis(500)));
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = true;
+            v.sidebar_auto_hidden = false;
+            v.open_settings(Page::General, cx);
+        });
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Settings, "{at}");
+        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 1., "{at}");
+        let open_col = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the settings page at {at}"));
+        let open_nav = cx.debug_bounds("settings-nav-General");
+        if w >= 1000. {
+            assert!(open_nav.is_some(), "{at}: the section column is drawn");
+        }
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
+            Some("Parking".to_owned()),
+            "{at}: the exit row names the note"
+        );
+        // close, held on the first frame of the exit: the whole surface is still there, at its place
+        crate::design::motion::freeze(Some(Duration::ZERO));
+        ws.update_in(cx, |v, window, cx| v.close_surface(window, cx));
+        draw(cx, &ws, (w, h));
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.view),
+            View::Doc,
+            "{at}: the note is back"
+        );
+        assert!(
+            cx.debug_bounds("page-text").is_some(),
+            "{at}: the note is drawn underneath"
+        );
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
+            Some("Parking".to_owned()),
+            "{at}: the exit row keeps the note's name while the page fades"
+        );
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.settings_fade.p()),
+            1.,
+            "{at}: the close starts fully there, not from a jump"
+        );
+        assert_near(
+            cx.debug_bounds("settings-column")
+                .unwrap_or_else(|| panic!("the page on the close frame at {at}")),
+            open_col,
+            "the page is where it was, not shifted by the library's room",
+        );
+        if let Some(nav) = open_nav {
+            assert_near(
+                cx.debug_bounds("settings-nav-General")
+                    .unwrap_or_else(|| panic!("the column on the close frame at {at}")),
+                nav,
+                "the column goes with the page",
+            );
+        }
+        // 60 ms into the 120 ms exit: still drawn, at the opacity and paint offset of that frame
+        crate::design::motion::freeze(Some(Duration::from_millis(60)));
+        draw(cx, &ws, (w, h));
+        let p = ws.read_with(cx, |v, _| v.settings_fade.p());
+        assert!(p > 0.8 && p < 1., "{at}: mid-close, p {p}");
+        let mid = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the page is still drawn mid-close at {at}"));
+        assert_eq!(
+            mid, open_col,
+            "{at}: the exit fades the page where it was, with no sideways jump and no travel"
+        );
+        // the exit is over: nothing of Settings is drawn, and nothing is kept
+        crate::design::motion::freeze(Some(Duration::from_millis(120)));
+        draw(cx, &ws, (w, h));
+        assert!(!ws.read_with(cx, |v, _| v.settings_fade.moving()));
+        assert_eq!(
+            cx.debug_bounds("settings-column"),
+            None,
+            "{at}: gone on the frame the exit ends"
+        );
+        assert_eq!(cx.debug_bounds("settings-nav-General"), None, "{at}");
+        crate::design::motion::freeze(None);
+        draw(cx, &ws, (w, h));
+    }
+}
+
+/// A close mid-open, and an open mid-close, turn the fade around from the value on screen: no
+/// frame of either direction starts from an end (motion.md §3 rule 3). At desktop width and on
+/// a phone.
+#[gpui::test]
+fn settings_fade_turns_around_mid_flight(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        let at = format!("{w} wide");
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = true;
+            v.sidebar_auto_hidden = false;
+            v.show_view(View::Doc, cx);
+        });
+        // a settled close from a previous pass, then a clean start at 0
+        crate::design::motion::freeze(Some(Duration::from_millis(500)));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 0., "{at}");
+        // opening, stopped at 120 ms of the 240 ms arrival
+        crate::design::motion::freeze(Some(Duration::ZERO));
+        ws.update(cx, |v, cx| v.open_settings(Page::General, cx));
+        draw(cx, &ws, (w, h));
+        crate::design::motion::freeze(Some(Duration::from_millis(120)));
+        draw(cx, &ws, (w, h));
+        let opening = ws.read_with(cx, |v, _| v.settings_fade.p());
+        assert!(opening > 0.9 && opening < 1., "{at}: {opening}");
+        let open_col = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the page at {at}"));
+        // closed mid-open: it starts the exit where it is, not from a full page
+        crate::design::motion::freeze(Some(Duration::ZERO));
+        ws.update_in(cx, |v, window, cx| v.close_surface(window, cx));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Doc, "{at}");
+        let (closing, rise) = ws.read_with(cx, |v, _| v.settings_fade.frame());
+        assert_eq!(closing, opening, "{at}: the turn keeps where it was");
+        let ghost = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the ghost mid-close at {at}"));
+        assert_eq!(ghost.origin.x, open_col.origin.x, "{at}: no sideways jump");
+        assert!(
+            (ghost.origin.y - (open_col.origin.y + px(rise))).abs() < px(1.),
+            "{at}: the ghost continues from the page's place: {open_col:?} -> {ghost:?}, rise {rise}"
+        );
+        // 60 ms into the exit, reopened: the page is drawn from the same value and place, so
+        // the frame the ghost became the page again does not jump
+        crate::design::motion::freeze(Some(Duration::from_millis(60)));
+        draw(cx, &ws, (w, h));
+        let before_turn = ws.read_with(cx, |v, _| v.settings_fade.frame());
+        let before = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the ghost at 60 ms at {at}"));
+        crate::design::motion::freeze(Some(Duration::ZERO));
+        ws.update(cx, |v, cx| v.open_settings(Page::General, cx));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Settings, "{at}");
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.settings_fade.frame()),
+            before_turn,
+            "{at}: the open keeps where it was"
+        );
+        assert_near(
+            cx.debug_bounds("settings-column")
+                .unwrap_or_else(|| panic!("the page after the turn at {at}")),
+            before,
+            "the page takes over the ghost's frame without a jump",
+        );
+        // and it settles fully open, with no frame left asked for
+        crate::design::motion::freeze(Some(Duration::from_millis(500)));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 1., "{at}");
+        assert!(!ws.read_with(cx, |v, _| v.settings_fade.moving()));
+        // leave the next pass a closed page, not a ghost mid-exit
+        ws.update(cx, |v, cx| v.show_view(View::Doc, cx));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 0., "{at}");
+        crate::design::motion::freeze(None);
+        draw(cx, &ws, (w, h));
+    }
+}
+
+// ---- a control must hit where it is painted (QA 54)
+
+/// After a width change the Settings page must still answer a click at the painted center of a
+/// control.
+#[gpui::test]
+fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (390., 844.));
+    }
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    let b = cx
+        .debug_bounds("reader-cadence-five")
+        .expect("the segment is drawn");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let cadence = crate::settings::prefs().reader.cadence;
+    assert_eq!(
+        cadence,
+        crate::delu_settings::Cadence::FiveMinutes,
+        "the click at the painted segment reached it"
+    );
+}
+
+/// The Delu page's hint grows when the provider starts holding (one line to the held sentence with
+/// Review), moving every control below it down. A click at the painted segment must still reach it.
+#[gpui::test]
+fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    ready_remote(&ws, cx);
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1440., 900.));
+    }
+    let b = cx
+        .debug_bounds("reader-cadence-five")
+        .expect("the segment is drawn");
+    assert!(
+        cx.debug_bounds("cadence-held").is_some(),
+        "the page shows the held hint after the key is saved"
+    );
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        consent_open(&ws, cx),
+        "the click at the painted segment reached it (held: Review)"
+    );
+}
