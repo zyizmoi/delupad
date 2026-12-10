@@ -1898,6 +1898,19 @@ pub fn full_title(front: &str, stem: &str) -> String {
             }
         }
     }
+    // A stem Delu itself gave a title-less note (`Untitled`, `Untitled 2` —
+    // `free_name`'s numbered siblings) is a placeholder, not title text: the
+    // title field paints it while the title is empty. Kept as text, the
+    // typed title prepends it and Enter in the title splits the tail into
+    // the first body block ("bodyUntitled" in a newly created note).
+    let placeholder = crate::model::untitled();
+    let numbered = stem
+        .strip_prefix(placeholder)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if stem == placeholder || numbered {
+        return String::new();
+    }
     stem.to_string()
 }
 
@@ -3412,6 +3425,33 @@ fn lost_in(bs: &[Block], cell: bool, out: &mut std::collections::BTreeSet<Loss>)
 
 #[cfg(test)]
 mod tests {
+    /// A new note's file is created empty under the placeholder stem
+    /// (`Untitled`, `Untitled 2`): loading it must not make the placeholder
+    /// the title text, or the first typed title prepends it and Enter splits
+    /// the tail into the body.
+    #[test]
+    fn a_placeholder_stem_is_not_a_title() {
+        use super::*;
+        let saved = crate::model::untitled();
+        crate::model::set_untitled("Untitled");
+        assert_eq!(full_title("", "Untitled"), "");
+        assert_eq!(full_title("", "Untitled 2"), "");
+        assert_eq!(full_title("", "Untitled 23"), "");
+        assert_eq!(full_title("", "Untitled chapters"), "Untitled chapters");
+        assert_eq!(full_title("", "Untitled2"), "Untitled2");
+        assert_eq!(full_title("", "Parking"), "Parking");
+        // A front-matter title Delu kept still wins over the stem.
+        assert_eq!(
+            full_title(
+                "---\ndelu-title: A long title here\n---\n",
+                "A long title here"
+            ),
+            "A long title here"
+        );
+        assert_eq!(parse_file("", "Untitled", None).title.text, "");
+        crate::model::set_untitled(saved);
+    }
+
     /// What a page holds, as typed: an empty paragraph, a row of them, one of
     /// only spaces, spaces at the start, in the middle and at the end, a line
     /// break (and a blank line) inside a paragraph.
