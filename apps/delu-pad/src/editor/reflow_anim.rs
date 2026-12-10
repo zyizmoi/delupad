@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use web_time::Instant;
 
-use super::text::{ReflowPaint, UnitShift};
+use super::text::{GlyphPaint, ReflowPaint, UnitShift};
 use super::text_reflow;
 use crate::design::motion;
 use crate::model::BlockId;
@@ -85,6 +85,111 @@ pub(crate) fn ink_anchors(painted_y: f32, y_old: f32, y_new: f32, target_y: f32)
     let d_old = (painted_y - y_old).abs();
     let d_new = (painted_y - y_new).abs();
     (if d_old <= d_new { y_old } else { y_new }, target_y)
+}
+
+/// The one eligibility predicate for per-glyph stream painting (docs/plans/glyph-flow.md §1.3):
+/// animation on, no RTL, no hard break or inline object, and both caps respected. Every writer
+/// asks here; an ineligible paragraph leaves `glyphs` empty and the word table paints (B).
+pub(crate) fn stream_glyphs_for(text: &str, unit_count: usize, cluster_count: usize) -> bool {
+    motion::animating()
+        && unit_count <= MAX_UNITS
+        && cluster_count <= text_reflow::MAX_CLUSTERS
+        && !text.contains('\n')
+        && !text.contains('\u{fffc}')
+        && !super::bidi::has_rtl(text)
+}
+
+/// One glyph entry's offset from its laid place, given its word's table offset `by_word` (also
+/// from the word's laid place): same-row glyphs slide with their word; line-changing glyphs
+/// take the stream path ([`motion::stream_point`]) around the line edge, and their ink is read
+/// from the path's y. The leg's progress is projected from the painted word place against the
+/// glyph's own start and target, so a table whose laid place differs from its target (the
+/// drag's speculative layouts) expands correctly too.
+pub(crate) fn flow_glyph_by(
+    g: &GlyphPaint,
+    by_word: Point<Pixels>,
+    lh: f32,
+) -> (Point<Pixels>, f32) {
+    let from = (f32::from(g.from_at.x), f32::from(g.from_at.y));
+    let to = (f32::from(g.to_at.x), f32::from(g.to_at.y));
+    let laid = (f32::from(g.laid_at.x), f32::from(g.laid_at.y));
+    if (to.1 - from.1).abs() < 0.5 {
+        return (by_word, 1.);
+    }
+    let remaining = (
+        laid.0 + f32::from(by_word.x) - to.0,
+        laid.1 + f32::from(by_word.y) - to.1,
+    );
+    let (x, y) = motion::stream_point(from, to, remaining, g.edge_from, g.edge_to);
+    (
+        point(px(x - laid.0), px(y - laid.1)),
+        motion::ink_fade(y, from.1, to.1, lh),
+    )
+}
+
+/// Rewrite every glyph entry from its word's current offset and ink: the one expansion all
+/// paint-table writers (re-wrap, held preview, same-block drag, target gap) share. A hidden
+/// word (the lifted run) hides its glyphs; a same-row word's glyphs copy it exactly. Pure
+/// function of the word leg, so a retarget cannot desynchronise glyphs from words (§1.5).
+pub(crate) fn expand_flow(glyphs: &mut [GlyphPaint], words: &[UnitShift], lh: f32) {
+    for g in glyphs.iter_mut() {
+        let Some(w) = words.get(g.unit) else {
+            continue;
+        };
+        if w.opacity <= 0. {
+            g.by = w.by;
+            g.opacity = 0.;
+            continue;
+        }
+        let (by, opacity) = flow_glyph_by(g, w.by, lh);
+        g.by = by;
+        g.opacity = if (f32::from(g.to_at.y) - f32::from(g.from_at.y)).abs() < 0.5 {
+            w.opacity
+        } else {
+            opacity
+        };
+    }
+}
+
+/// Build the per-cluster entries for one registration: shaped clusters from `line`, each with
+/// its word's old (`from_of`) and new (`to_of`) places plus its `dx`. Returns empty when
+/// [`stream_glyphs_for`] says the paragraph keeps the word table, or past
+/// [`text_reflow::MAX_CLUSTERS`].
+pub(crate) fn build_flow_glyphs(
+    text: &str,
+    line: &gpui::LineLayout,
+    units: &[text_reflow::Unit],
+    edge_from: f32,
+    edge_to: f32,
+    from_of: &dyn Fn(usize, Pixels, &std::ops::Range<usize>) -> Point<Pixels>,
+    to_of: &dyn Fn(usize, Pixels, &std::ops::Range<usize>) -> Point<Pixels>,
+) -> Vec<GlyphPaint> {
+    if !stream_glyphs_for(text, units.len(), 0) {
+        return Vec::new();
+    }
+    let clusters = text_reflow::clusters(line, text.len(), units);
+    if clusters.is_empty() || !stream_glyphs_for(text, units.len(), clusters.len()) {
+        return Vec::new();
+    }
+    clusters
+        .iter()
+        .map(|c| {
+            let from_at = from_of(c.unit, c.dx, &c.range);
+            let to_at = to_of(c.unit, c.dx, &c.range);
+            GlyphPaint {
+                range: c.range.clone(),
+                unit: c.unit,
+                dx: c.dx,
+                from_at,
+                to_at,
+                laid_at: to_at,
+                by: from_at - to_at,
+                opacity: 1.,
+                edge_from,
+                edge_to,
+            }
+        })
+        .collect()
 }
 
 /// One leg of a glide: where it started, with what velocity, and when it began. `at` is set by
@@ -194,6 +299,7 @@ impl Block {
             paint: Rc::new(ReflowPaint {
                 block: id,
                 units: Rc::new(RefCell::new(Vec::new())),
+                glyphs: Rc::new(RefCell::new(Vec::new())),
             }),
             units: Vec::new(),
             width: 0.,
@@ -402,6 +508,14 @@ impl ReflowAnim {
             .collect()
     }
 
+    /// Tests: the glyph-stream table of a moving block (empty when B paints or at rest).
+    #[cfg(test)]
+    pub(crate) fn debug_glyphs(&self, id: BlockId) -> Vec<GlyphPaint> {
+        self.blocks
+            .get(&id)
+            .map_or_else(Vec::new, |b| b.paint.glyphs.borrow().clone())
+    }
+
     /// Tests: (units, legs waiting for a start, frame() calls, calls that said moving).
     #[cfg(test)]
     pub(crate) fn debug_legs(&self) -> (u32, u32, u32, u32) {
@@ -486,6 +600,10 @@ impl ReflowAnim {
                     let y = f32::from(u.laid.y) + f32::from(by.y);
                     s.opacity = motion::ink_fade(y, u.y_old, u.y_new, b.line_height);
                 }
+            }
+            if !b.paint.glyphs.borrow().is_empty() {
+                let mut glyphs = b.paint.glyphs.borrow_mut();
+                expand_flow(&mut glyphs, &table, b.line_height);
             }
         }
         if !moving {
@@ -658,6 +776,9 @@ impl ReflowAnim {
         }
         let mut table = entry.paint.units.borrow_mut();
         table.clear();
+        let prev_glyphs = std::mem::take(&mut *entry.paint.glyphs.borrow_mut());
+        let mut word_froms: Vec<Point<Pixels>> = Vec::with_capacity(units.len());
+        let mut prev_bys: Vec<Point<Pixels>> = Vec::with_capacity(units.len());
         // Reuse the row's unit storage: the old legs are read in place and overwritten, so a
         // resize in flight allocates nothing per frame (web QA 70 F7's long frame).
         let mut prev = std::mem::take(&mut entry.units);
@@ -704,6 +825,12 @@ impl ReflowAnim {
                 )
             };
             let by = leg.value(over);
+            word_froms.push(laid + by);
+            prev_bys.push(if have_prev {
+                prev[i].leg.value(over)
+            } else {
+                Point::default()
+            });
             prev[i] = Unit {
                 laid,
                 leg,
@@ -720,6 +847,26 @@ impl ReflowAnim {
                     f32::from(lh),
                 ),
             });
+        }
+        {
+            let from_of = |unit: usize, dx: Pixels, range: &std::ops::Range<usize>| {
+                let i = prev_glyphs.partition_point(|g| g.range.start < range.start);
+                if let Some(pg) = prev_glyphs
+                    .get(i)
+                    .filter(|g| g.range.start == range.start && g.unit == unit)
+                {
+                    let by_word = prev_bys.get(unit).copied().unwrap_or_default();
+                    return pg.laid_at + flow_glyph_by(pg, by_word, f32::from(lh)).0;
+                }
+                word_froms.get(unit).copied().unwrap_or_default() + point(dx, px(0.))
+            };
+            let to_of = |unit: usize, dx: Pixels, _: &std::ops::Range<usize>| {
+                units.get(unit).map_or(Point::default(), |u| u.at) + point(dx, px(0.))
+            };
+            let mut glyphs =
+                build_flow_glyphs(p.text, p.line, &units, old_w, new_w, &from_of, &to_of);
+            expand_flow(&mut glyphs, &table, f32::from(lh));
+            *entry.paint.glyphs.borrow_mut() = glyphs;
         }
         entry.units = prev;
         Some(entry.paint.clone())
@@ -944,5 +1091,63 @@ mod tests {
                 assert!((0. - 16. ..=20. + 16.).contains(&x), "v {v} t {t:?}: {x}");
             }
         }
+    }
+
+    #[test]
+    fn glyph_paint_is_bounded() {
+        let entry = std::mem::size_of::<GlyphPaint>();
+        assert!(entry <= 80, "GlyphPaint is {entry} B, over the 80 B bound");
+        assert!(
+            text_reflow::MAX_CLUSTERS * entry <= 2400 * 80,
+            "a maximal paragraph's glyph table exceeds 187 KiB"
+        );
+    }
+
+    /// The expansion half of the stream cost, measured (not asserted). Run with
+    /// `cargo test --release -p delu-pad --bin delu-pad stream_expansion_cost -- --ignored
+    /// --nocapture`; GPUI's test-only probe is debug-gated, so a release test build needs
+    /// `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true` (this bench does not use the probe).
+    /// A maximal paragraph is 480 words by 5 clusters at the caps.
+    #[test]
+    #[ignore = "wall-clock bench: run with --release --ignored --nocapture"]
+    fn stream_expansion_cost() {
+        let words: Vec<UnitShift> = (0..480)
+            .map(|i| UnitShift {
+                range: i * 20..i * 20 + 16,
+                by: point(px(-40. - i as f32 * 0.1), px(31.)),
+                opacity: 0.8,
+            })
+            .collect();
+        let mut glyphs: Vec<GlyphPaint> = Vec::with_capacity(2400);
+        for w in 0..480 {
+            for k in 0..5 {
+                glyphs.push(GlyphPaint {
+                    range: w * 20 + k * 3..w * 20 + k * 3 + 3,
+                    unit: w,
+                    dx: px(k as f32 * 9.),
+                    from_at: point(px(100. + k as f32 * 9.), px(0.)),
+                    to_at: point(px(60. + k as f32 * 9.), px(31.)),
+                    laid_at: point(px(60. + k as f32 * 9.), px(31.)),
+                    by: point(px(40.), px(-31.)),
+                    opacity: 1.,
+                    edge_from: 600.,
+                    edge_to: 600.,
+                });
+            }
+        }
+        let iters = 2000;
+        let t = std::time::Instant::now();
+        for _ in 0..iters {
+            expand_flow(&mut glyphs, &words, 31.);
+        }
+        let per_frame_us = t.elapsed().as_secs_f64() * 1e6 / iters as f64;
+        println!(
+            "stream expansion: {per_frame_us:.1} us/frame for {} glyphs; GlyphPaint {} B, \
+             maximal paragraph table {} KiB, typical 400-cluster paragraph {} KiB",
+            glyphs.len(),
+            std::mem::size_of::<GlyphPaint>(),
+            glyphs.len() * std::mem::size_of::<GlyphPaint>() / 1024,
+            400 * std::mem::size_of::<GlyphPaint>() / 1024
+        );
     }
 }

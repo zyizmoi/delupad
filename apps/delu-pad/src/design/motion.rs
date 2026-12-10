@@ -359,10 +359,6 @@ pub(crate) fn flow_q(remaining: (f32, f32), delta: (f32, f32)) -> f32 {
 /// with its own path length and letters stream through the wrap point one after another.
 /// Paint clipping at the column edges (the element bounds) keeps the edge leg from spilling
 /// into the margin. At `q = 0` this is `from`, at `q = 1` it is `to`.
-#[allow(
-    dead_code,
-    reason = "pure layer landed ahead of the paint wiring (slice 1)"
-)]
 pub fn stream_point(
     from: (f32, f32),
     to: (f32, f32),

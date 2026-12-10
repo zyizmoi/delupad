@@ -105,18 +105,10 @@ pub(super) fn units_painted(
 
 /// The most shaped glyph clusters one paragraph may glide per glyph. Past it the caller keeps
 /// the word units: the glyph table stays bounded (about 2,400 entries, one long paragraph).
-#[allow(
-    dead_code,
-    reason = "pure layer landed ahead of the paint wiring (slice 1)"
-)]
 pub(super) const MAX_CLUSTERS: usize = 2400;
 
 /// One shaped glyph cluster: a glyph and the bytes it covers (a ligature's two letters, or a
 /// base and the marks that share its source byte), placed relative to its word unit.
-#[allow(
-    dead_code,
-    reason = "pure layer landed ahead of the paint wiring (slice 1)"
-)]
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Cluster {
     pub range: Range<usize>,
@@ -137,10 +129,6 @@ pub(super) struct Cluster {
 /// order; callers keep right-to-left text on the word table, where advances run backwards.
 /// Returns more than [`MAX_CLUSTERS`] entries when the paragraph is past the bound; the caller
 /// decides to snap.
-#[allow(
-    dead_code,
-    reason = "pure layer landed ahead of the paint wiring (slice 1)"
-)]
 pub(super) fn clusters(line: &LineLayout, text_len: usize, units: &[Unit]) -> Vec<Cluster> {
     if units.is_empty() || text_len == 0 {
         return Vec::new();
