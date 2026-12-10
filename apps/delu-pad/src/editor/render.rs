@@ -247,9 +247,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Vec<super::page::Decoration> {
         use super::page::Decoration;
-        let Some(Item::Block { path, .. }) = self.items.get(ix) else {
+        let Some(Item::Block { path, gap }) = self.items.get(ix) else {
             return vec![];
         };
+        let gap = px(*gap);
         let [bi] = path.as_slice() else {
             return vec![];
         };
@@ -270,7 +271,7 @@ impl Editor {
         let mut out = vec![];
         if let Some((left, top, w, h, el)) = self.fold_button_body(b, env, false, cx) {
             out.push(Decoration::At {
-                offset: point(px(self.layout.ml) + left, top),
+                offset: point(px(self.layout.ml) + left, gap + top),
                 size: size(w, h),
                 shift: row_shift,
                 el,
@@ -293,6 +294,7 @@ impl Editor {
             out.push(Decoration::LineMark {
                 left: px(self.layout.ml),
                 right: px(self.layout.mr),
+                gap,
                 rtl,
                 line_height: px(self.spec_for_block(b, env).line_height),
                 trailing,
@@ -300,10 +302,12 @@ impl Editor {
                 el: marker,
             });
         }
-        // The block menu's plus and grip: hover-only. The page hosts it at the row origin
-        // (the pane's left edge) and the row pads its text by `layout.ml`, so the offset
-        // shifts right by that much: the handle's own gutter offset (`handle_dx`) then
-        // lands it left of the text, inside the pane — never over the sidebar.
+        // The block menu's plus and grip: hover-only, centred on the block's first line.
+        // The page hosts it at the row origin (the pane's left edge, above the block's
+        // collapsed margin `gap`); the row pads left by `layout.ml` and down by `gap`, so
+        // the offset shifts by both: the handle's own gutter offset (`handle_dx`) and
+        // first-line centring then land it in the gutter, inside the pane, level with
+        // the text — never over the sidebar, never floating in the margin above.
         if self.handle_block() == Some(b.id) {
             let first_line = match &b.kind {
                 BlockKind::Text
@@ -317,7 +321,7 @@ impl Editor {
             };
             if let Some(el) = self.handle(b.id, first_line, cx) {
                 out.push(Decoration::At {
-                    offset: point(px(self.layout.ml), px(0.)),
+                    offset: point(px(self.layout.ml), gap),
                     size: Size::default(),
                     shift: row_shift,
                     el,
