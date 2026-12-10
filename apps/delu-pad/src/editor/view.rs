@@ -23,6 +23,40 @@ const BLINK_HALF: Duration = Duration::from_millis(500);
 /// Blinks before an idle caret settles on (10 s); typing or a click starts them again.
 const BLINKS: u32 = 10;
 
+/// The caret blink's own view (frames-rootcause): the block elements record
+/// their caret rects into a shared [`super::text::CaretSink`] as they paint,
+/// and this overlay paints them when the sink says visible. A blink toggle
+/// notifies this view alone — GPUI replays the editor's cached prepaint and
+/// paint untouched, so a blink costs a caret quad, not a note rebuild.
+pub struct CaretBlink {
+    sink: Rc<RefCell<super::text::CaretSink>>,
+}
+
+impl Render for CaretBlink {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let sink = self.sink.clone();
+        div().absolute().inset_0().child(
+            canvas(
+                |bounds, _, _| bounds,
+                move |_, _, window, _| {
+                    let sink = sink.borrow();
+                    if !sink.visible {
+                        return;
+                    }
+                    for rect in &sink.rects {
+                        let mut color = crate::editor_theme::Theme::caret();
+                        if rect.block {
+                            color.a = 0.35;
+                        }
+                        window.paint_quad(fill(rect.bounds, color).corner_radii(px(1.)));
+                    }
+                },
+            )
+            .size_full(),
+        )
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     /// Virtual-keyboard requests a tap in the text made since the last take (the test
@@ -321,7 +355,13 @@ pub struct Editor {
     pub handle_targets: Vec<BlockId>,
     /// Painted bounds of the callout bar and its colour panel (last frame).
     pub callout_zone: Rc<RefCell<Vec<Bounds<Pixels>>>>,
-    pub caret_visible: bool,
+    /// Caret rects as last painted, and whether the blink shows them; the
+    /// blocks refill `rects` on every editor render, the blink toggles
+    /// `visible` and notifies [`Self::caret_blink`] alone.
+    pub caret_sink: Rc<RefCell<super::text::CaretSink>>,
+    /// The blink overlay view over this editor (rendered by the workspace
+    /// beside the cached editor element).
+    pub caret_blink: Entity<CaretBlink>,
     blink: Option<Task<()>>,
     pub goal_x: Option<Pixels>,
     /// The caret was placed on a wrap boundary from the row above: draw it at
@@ -513,6 +553,13 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let caret_sink = Rc::new(RefCell::new(super::text::CaretSink {
+            visible: true,
+            rects: vec![],
+        }));
+        let caret_blink = cx.new(|_| CaretBlink {
+            sink: caret_sink.clone(),
+        });
         let link_field = cx.new(|cx| {
             let mut f = TextField::new("粘贴或输入链接", cx);
             f.tab_events = true;
@@ -706,7 +753,8 @@ impl Editor {
             fx: Default::default(),
             handle_targets: vec![],
             callout_zone: Rc::default(),
-            caret_visible: true,
+            caret_sink,
+            caret_blink,
             blink: None,
             goal_x: None,
             caret_row_end: None,
@@ -855,9 +903,11 @@ impl Editor {
 
     /// Shows the caret and blinks it for a while: it stops after [`BLINKS`] blinks of idling and
     /// when the editor loses focus, so a settled or unfocused editor asks for no frames (CONSTITUTION
-    /// Article 2). Any key, click or focus restarts it, as Zed's `BlinkManager` does.
+    /// Article 2). Any key, click or focus restarts it, as Zed's `BlinkManager` does. A toggle
+    /// flips the sink and notifies the blink overlay alone (frames-rootcause): the editor
+    /// entity is never dirtied by a blink, so its cached frame replays untouched.
     pub fn restart_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.caret_visible = true;
+        self.caret_sink.borrow_mut().visible = true;
         // Screenshot comparisons need a steady caret.
         if std::env::var_os("FDL_NOBLINK").is_some() {
             self.blink = None;
@@ -870,8 +920,11 @@ impl Editor {
                     if !e.focus.is_focused(window) {
                         return false;
                     }
-                    e.caret_visible = !e.caret_visible;
-                    cx.notify();
+                    {
+                        let mut sink = e.caret_sink.borrow_mut();
+                        sink.visible = !sink.visible;
+                    }
+                    e.caret_blink.update(cx, |_, cx| cx.notify());
                     true
                 });
                 if !live.unwrap_or(false) {
@@ -880,9 +933,9 @@ impl Editor {
             }
             // end with the caret on, so the settled editor is the same frame as at rest
             let _ = this.update(cx, |e, cx| {
-                if !e.caret_visible {
-                    e.caret_visible = true;
-                    cx.notify();
+                if !e.caret_sink.borrow().visible {
+                    e.caret_sink.borrow_mut().visible = true;
+                    e.caret_blink.update(cx, |_, cx| cx.notify());
                 }
             });
         }));

@@ -4152,7 +4152,7 @@ impl Workspace {
 
     /// The open note's opening fade start: one per note, created when the note opens (or here,
     /// for a note that was open before this state existed). Never restarted by a frame.
-    fn note_arrive_at(&mut self) -> Instant {
+    pub(crate) fn note_arrive_at(&mut self) -> Instant {
         let note = self.current.clone().unwrap_or_default();
         match &self.note_arrive {
             Some((seen, at)) if *seen == note => *at,
@@ -4422,12 +4422,24 @@ impl Workspace {
         crate::delu_mobile::metrics::set_beside(crate::delu_mobile::sidebar_beside(
             layout, sb_shown,
         ));
-        // phone pages other than the library screen open it as a drawer too (owner's change, 5 Dec 2026)
         self.sync_drawer(window, cx);
-        let drawer = if (layout == crate::delu_mobile::Layout::Overlay && !settings_view)
-            || (compact && self.view != View::Default)
-        {
-            self.mobile_drawer(window, cx)
+        // Frames-rootcause: after the note settles, schedule the one-shot
+        // off-edge drawer prewarm (see `drawer_prewarm_due`); it builds on
+        // its own frame and is not the drawer being up.
+        let drawer_place = (layout == crate::delu_mobile::Layout::Overlay && !settings_view)
+            || (compact && self.view != View::Default);
+        self.drawer_prewarm_due(window, drawer_place, cx);
+        let prewarm_now = self.mobile.drawer_prewarm && !self.mobile.drawer;
+        let drawer = if prewarm_now || drawer_place {
+            let drawer = self.mobile_drawer(window, cx);
+            // The prewarm frame is invisible, but its tree is the real
+            // drawer's — scrim included. Mute its hitboxes (`inert`) so that
+            // one frame cannot take clicks meant for the page beneath it.
+            if prewarm_now {
+                drawer.map(|e| crate::design::motion::inert(e).into_any_element())
+            } else {
+                drawer
+            }
         } else {
             None
         };
@@ -4440,7 +4452,7 @@ impl Workspace {
         // the flow has drawn it) the page does not reserve the IME inset, so the keyboard sliding
         // away under the first frames of the slide cannot resize the frame it covers (the
         // drawer's own box already spans the window).
-        let drawer_up = drawer.is_some() || self.mobile.drawer;
+        let drawer_up = self.mobile.drawer || (drawer.is_some() && !prewarm_now);
         let keyboard_pad = if drawer_up { 0. } else { keyboard };
         // The page keeps its room while the sidebar is on its way out, and the sidebar keeps its
         // width while it is on its way in; either way it glides over the page, and the room
@@ -4753,6 +4765,12 @@ impl Workspace {
                                                 e,
                                             ),
                                         )
+                                    }))
+                                    // The caret blink's overlay: paints the rects the
+                                    // editor's blocks recorded, over the cached
+                                    // editor element, so a blink never dirties it.
+                                    .children(self.editor.as_ref().map(|e| {
+                                        gpui::AnyView::from(e.read(cx).caret_blink.clone())
                                     }))
                                     .children(
                                         self.editor
