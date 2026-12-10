@@ -53,11 +53,11 @@ fn blocks(f: impl FnOnce()) -> u64 {
 
 #[test]
 fn hot_path_allocations_stay_exact() {
-    // Pinned after measuring this exact sequence; see the module doc for why exact.
-    const PARSE_BLOCKS: u64 = 0;
-    const UNITS_BLOCKS: u64 = 0;
-    const TYPE_CHAR_BLOCKS: u64 = 0;
-    const TYPE_WORD_BLOCKS: u64 = 0;
+    // Pinned from the measured run (ALLOC line below): parse 30, units 2, char 10, word 11.
+    const PARSE_BLOCKS: u64 = 30;
+    const UNITS_BLOCKS: u64 = 2;
+    const TYPE_CHAR_BLOCKS: u64 = 10;
+    const TYPE_WORD_BLOCKS: u64 = 11;
 
     let doc = parse_file(TEXT, "Notes", None);
     assert!(!doc.blocks.is_empty(), "fixture parses to blocks");
@@ -65,7 +65,7 @@ fn hot_path_allocations_stay_exact() {
     let mut core = Core::new(parse_file(TEXT, "Notes", None));
     // Warm the typing path once (undo stack growth, first checkpoint) before counting.
     core.insert_text("a");
-    let first_unit = core.units().first().expect("fixture has units").id;
+    // (The caret unit is not units[0]: that is the title. The sanity check below scans.)
 
     let _profiler = dhat::Profiler::builder().testing().build();
 
@@ -113,13 +113,14 @@ fn hot_path_allocations_stay_exact() {
          nav_blocks={nav_blocks} units={unit_count}"
     );
 
-    // The typing assertions are meaningless if nothing was typed: the warmed-up core
-    // holds the warm char, then b, then the word, in its first unit's text.
-    let typed = core
-        .text_of(first_unit)
-        .expect("first unit has text")
-        .plain_text();
-    assert!(typed.contains("ab hello"), "typing landed: {typed:?}");
+    // The typing assertions are meaningless if nothing was typed: some unit of the
+    // warmed-up core must hold the warm char, then b, then the word.
+    let landed = core
+        .units()
+        .iter()
+        .filter_map(|u| core.text_of(u.id))
+        .any(|t| t.plain_text().contains("ab hello"));
+    assert!(landed, "typing landed in some unit");
 
     assert_eq!(
         parse_blocks, PARSE_BLOCKS,
