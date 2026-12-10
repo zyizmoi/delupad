@@ -3057,7 +3057,7 @@ impl Editor {
             crate::settings::tr("已移动", "Moved"),
         )
         .action(crate::settings::tr("撤销", "Undo"), move |window, cx| {
-            let _ = me.update(cx, |e, cx| {
+            me.update(cx, |e, cx| {
                 window.focus(&e.focus, cx);
                 e.on_undo(&k::Undo, window, cx);
             });
