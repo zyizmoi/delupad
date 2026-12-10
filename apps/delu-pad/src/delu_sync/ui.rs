@@ -508,7 +508,8 @@ impl Workspace {
                 rows.push(row(
                     "SSH key",
                     format!(
-                        "For ssh remotes. Choose your private key file (press \u{2318}\u{21e7}. in the panel to see the hidden .ssh folder). A copy is kept in your system keychain; the file is not read again. Keys with a passphrase are not supported: use an https address and a token instead.{keychain_note}"
+                        "For ssh remotes. Choose your private key file (press {} in the panel to see the hidden .ssh folder). A copy is kept in your system keychain; the file is not read again. Keys with a passphrase are not supported: use an https address and a token instead.{keychain_note}",
+                        crate::shortcuts::display_keys("\u{2318}\u{21e7}.")
                     ),
                     div().flex().items_center().gap(px(8.))
                         .child(div().text_size(px(12.5)).text_color(delu::color(Token::Ink3)).child(if key_saved { "saved" } else { "none yet" }))
