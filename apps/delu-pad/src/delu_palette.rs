@@ -152,7 +152,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Speak a note",
-        sub: Some("voice, filed for you"),
+        sub: None,
         icon: "dl-mic",
         keys: &["\u{2318}", "\u{21e7}", "M"],
         act: Act::Speak,
@@ -184,7 +184,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Write",
-        sub: Some("View preset"),
+        sub: None,
         icon: "pen-line",
         keys: &[],
         act: Act::Write,
@@ -192,7 +192,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Read",
-        sub: Some("View preset"),
+        sub: None,
         icon: "eye-open",
         keys: &[],
         act: Act::Read,
@@ -200,7 +200,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Page width: Default",
-        sub: Some("View"),
+        sub: None,
         icon: "page-width",
         keys: &[],
         act: Act::WidthDefault,
@@ -208,7 +208,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Page width: Wide",
-        sub: Some("View"),
+        sub: None,
         icon: "page-width",
         keys: &[],
         act: Act::WidthWide,
@@ -216,7 +216,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Page width: Full",
-        sub: Some("View"),
+        sub: None,
         icon: "page-width",
         keys: &[],
         act: Act::WidthFull,
@@ -224,7 +224,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Keep window on top",
-        sub: Some("View"),
+        sub: None,
         icon: "layer-front",
         keys: &[],
         act: Act::OnTop,
@@ -263,7 +263,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
         action: None,
     },
     Cmd {
-        title: "Tensions — in Graph",
+        title: "Tensions in Graph",
         sub: Some("passages that pull against each other"),
         icon: "dl-graph",
         keys: &[],
@@ -272,7 +272,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Proposed relations",
-        sub: Some("to confirm"),
+        sub: None,
         icon: "dl-graph",
         keys: &[],
         act: Act::Proposed,
@@ -312,7 +312,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Zoom in",
-        sub: Some("text size"),
+        sub: None,
         icon: "dl-plus",
         keys: &["\u{2318}", "+"],
         act: Act::TextBigger,
@@ -320,7 +320,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Zoom out",
-        sub: Some("text size"),
+        sub: None,
         icon: "dl-minus",
         keys: &["\u{2318}", "\u{2212}"],
         act: Act::TextSmaller,
@@ -328,7 +328,7 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
     },
     Cmd {
         title: "Actual size",
-        sub: Some("text size"),
+        sub: None,
         icon: "ft-text",
         keys: &["\u{2318}", "0"],
         act: Act::TextActual,
@@ -351,8 +351,8 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
         action: None,
     },
     Cmd {
-        title: "Pin this note",
-        sub: Some("or unpin it"),
+        title: "Pin or unpin this note",
+        sub: None,
         icon: "pin",
         keys: &[],
         act: Act::Pin,
@@ -1815,9 +1815,9 @@ mod tests {
                 .map(|i| COMMANDS[i].title)
                 .collect()
         };
-        assert_eq!(found("graph"), ["Open graph", "Tensions — in Graph"]);
+        assert_eq!(found("graph"), ["Open graph", "Tensions in Graph"]);
         assert_eq!(found("connections"), ["Connections of this note"]);
-        assert_eq!(found("tension"), ["Tensions — in Graph"]);
+        assert_eq!(found("tension"), ["Tensions in Graph"]);
         assert_eq!(found("proposed"), ["Proposed relations"]);
     }
 
@@ -1926,7 +1926,7 @@ mod tests {
             "Page width: Wide",
             "Page width: Full",
             "Move to folder",
-            "Pin this note",
+            "Pin or unpin this note",
             "Duplicate this note",
             "New child note",
             "Copy as Markdown",
@@ -1958,7 +1958,7 @@ mod tests {
             "Page width: Full",
             "Keep window on top",
             "Move to folder",
-            "Pin this note",
+            "Pin or unpin this note",
             "Duplicate this note",
             "New child note",
             "Open in new window",
@@ -1970,7 +1970,7 @@ mod tests {
         // the rest stay reachable everywhere (QA 47's Graph and Trash commands)
         for t in [
             "Open graph",
-            "Tensions — in Graph",
+            "Tensions in Graph",
             "Trash",
             "Open settings",
             "New note",
@@ -2053,7 +2053,7 @@ mod tests {
         };
         for t in [
             "Move to folder",
-            "Pin this note",
+            "Pin or unpin this note",
             "Duplicate this note",
             "New child note",
             "Copy as Markdown",
@@ -2092,7 +2092,7 @@ mod tests {
         };
         for t in [
             "Move to folder",
-            "Pin this note",
+            "Pin or unpin this note",
             "Duplicate this note",
             "New child note",
             "Open in new window",

@@ -740,7 +740,7 @@ impl Workspace {
                     if moved {
                         t.description(crate::settings::tr(
                             "原位置已删除的文档放在了“我的文档”",
-                            "Pages whose folder is gone are in My library",
+                            "Notes whose folder is gone are in My library",
                         ))
                     } else {
                         t
@@ -1055,8 +1055,9 @@ impl Workspace {
                 {
                     // A folder goes with what is in it: say how much (备忘录's 「其中的 N 条笔记也会删除」).
                     let m = crate::tree::Tree::new(&self.entries).docs_inside(ids);
-                    let body = if m > 0 { crate::localized_count!(m, "包括其中的 {} 篇文档。删除的内容将进入回收站，30 天后自动彻底删除", "This includes the {} note inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", "This includes the {} notes inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", m) }
-                    else { crate::settings::text("删除的内容将进入回收站，30 天后自动彻底删除").to_string() };
+                    let days = self.store.trash_days();
+                    let body = if m > 0 { crate::localized_count!(m, "包括其中的 {} 篇文档。删除的内容将进入回收站，{} 天后自动彻底删除", "This includes the {} note inside. Moved to Trash, then deleted for good after {} days.", "This includes the {} notes inside. Moved to Trash, then deleted for good after {} days.", m, days) }
+                    else { crate::localized_format!("删除的内容将进入回收站，{} 天后自动彻底删除", "Moved to Trash, then deleted for good after {} days.", days) };
                     // A folder that is (or holds) a top-level folder of its own (workspaces.md 2.6): it leaves the sidebar too.
                     let dirs: Vec<std::path::PathBuf> = ids.iter().filter(|id| self.entries.iter().any(|e| e.id == **id && e.meta.folder.is_some())).filter_map(|id| self.store.folder_dir(Some(id))).collect();
                     match self.store.tops_within(&dirs).as_slice() {
