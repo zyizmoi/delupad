@@ -139,24 +139,30 @@ pub(crate) enum Anchor {
     Graph,
 }
 
+/// One anchor cell: the control's bounds and the window size they were
+/// painted at. A resize invalidates them (a control dropped by the new
+/// layout must not keep anchoring the card from stale bounds).
+pub(crate) type AnchorCell = std::rc::Rc<std::cell::Cell<Option<(Bounds<Pixels>, Size<Pixels>)>>>;
+
 /// The anchored controls' last painted bounds.
 #[derive(Default)]
 pub(crate) struct AnchorCells {
-    check_me: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    links: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    search: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    graph: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    check_me: AnchorCell,
+    links: AnchorCell,
+    search: AnchorCell,
+    graph: AnchorCell,
 }
 
 /// A paint marker recording its bounds into an anchor cell (the pattern the
 /// phone dock's Check me pill already uses for the keyboard toolbar).
-pub(crate) fn anchor_marker(
-    cell: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-) -> AnyElement {
-    canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
-        .absolute()
-        .inset_0()
-        .into_any_element()
+pub(crate) fn anchor_marker(cell: AnchorCell) -> AnyElement {
+    canvas(
+        move |b, window, _| cell.set(Some((b, window.viewport_size()))),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
 
 /// One window's tour state. Empty (closed, no deck) draws nothing and costs
@@ -195,16 +201,20 @@ impl Tour {
 
     /// The bounds cell a control's builder records into with
     /// [`anchor_marker`].
-    pub(crate) fn anchor_cell(
-        &self,
-        anchor: Anchor,
-    ) -> std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> {
+    pub(crate) fn anchor_cell(&self, anchor: Anchor) -> AnchorCell {
         match anchor {
             Anchor::CheckMe => self.anchors.check_me.clone(),
             Anchor::Links => self.anchors.links.clone(),
             Anchor::Search => self.anchors.search.clone(),
             Anchor::Graph => self.anchors.graph.clone(),
         }
+    }
+
+    /// The anchor's bounds when they were painted at the window's current
+    /// size (see [`AnchorCell`]).
+    pub(crate) fn anchor_bounds(&self, anchor: Anchor, window: &Window) -> Option<Bounds<Pixels>> {
+        let (bounds, size) = self.anchor_cell(anchor).get()?;
+        (size == window.viewport_size()).then_some(bounds)
     }
 
     /// The current stop, when the tour is open.
@@ -449,7 +459,7 @@ impl Workspace {
     /// canvas-recorded cells for chrome controls, the editor's paint cache
     /// for the selected block, and the top of the text column for the
     /// editor stop. Nothing here needs a debug build.
-    fn joyride_anchor(&self, stop: Stop, cx: &App) -> Option<Bounds<Pixels>> {
+    fn joyride_anchor(&self, stop: Stop, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
         let compact = crate::delu_mobile::metrics::current() == Layout::Compact;
         let first_block = |cx: &App| {
             let e = self.editor.as_ref()?.read(cx);
@@ -463,7 +473,7 @@ impl Workspace {
         match stop {
             Stop::First | Stop::Last => None,
             Stop::Editor => first_block(cx),
-            Stop::CheckMe => self.joyride.anchor_cell(Anchor::CheckMe).get(),
+            Stop::CheckMe => self.joyride.anchor_bounds(Anchor::CheckMe, window),
             Stop::Selection => {
                 if compact {
                     return first_block(cx);
@@ -475,9 +485,9 @@ impl Workspace {
                 });
                 from_block.or_else(|| first_block(cx))
             }
-            Stop::Links => self.joyride.anchor_cell(Anchor::Links).get(),
-            Stop::Search => self.joyride.anchor_cell(Anchor::Search).get(),
-            Stop::Graph => self.joyride.anchor_cell(Anchor::Graph).get(),
+            Stop::Links => self.joyride.anchor_bounds(Anchor::Links, window),
+            Stop::Search => self.joyride.anchor_bounds(Anchor::Search, window),
+            Stop::Graph => self.joyride.anchor_bounds(Anchor::Graph, window),
         }
     }
 
@@ -562,6 +572,62 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Whether the card is on screen: tour open on a note, with no higher
+    /// layer over it (consent, guide, palette, menus, drawer). Shared by the
+    /// layer (draw or hide) and the root key handler (keys or editor).
+    pub(crate) fn joyride_shown(&self, cx: &App, id: EntityId) -> bool {
+        self.joyride.open
+            && self.view == View::Doc
+            && self.editor.is_some()
+            && !crate::delu_consent::is_open(cx, id)
+            && self.guide.is_none()
+            && !self.search_open
+            && !self.doc_menu
+            && self.confirm.is_none()
+            && self.nav_menu.is_none()
+            && !self.outline_sheet
+            && !self.mobile.drawer
+    }
+
+    /// The card's keys at the window root (the consent sheet's pattern):
+    /// tour keys win over the editor even if focus raced to the caret, so
+    /// Enter/arrows/Esc always drive the card while it is shown. Enter on a
+    /// focused button stays that button's (GPUI clicks it); the card-local
+    /// handler in the layer covers the same keys when focus is inside.
+    pub(crate) fn joyride_key(
+        &mut self,
+        key: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.joyride_shown(cx, cx.entity_id()) {
+            return false;
+        }
+        match key {
+            "escape" => {
+                self.joyride_end(cx);
+                true
+            }
+            "right" => {
+                self.joyride_next(cx);
+                true
+            }
+            "left" => {
+                self.joyride_back(cx);
+                true
+            }
+            "enter" => {
+                // Enter is Next while the card is shown (the consent sheet's
+                // pattern: its Enter confirms). Skip and Back keep their
+                // keyboard path through Esc and the arrows; Space still
+                // activates a focused button through GPUI.
+                self.joyride_next(cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The tour's deferred layer (priority 11: under the consent sheet at
     /// 12, over the guide at 6). Drawn only while a note is on screen and no
     /// higher layer covers it; hidden, never dismissed, under consent.
@@ -574,17 +640,7 @@ impl Workspace {
         self.joyride_maybe_start(cx);
         let layout = crate::delu_mobile::metrics::current();
         let compact = layout == Layout::Compact;
-        let shown = self.joyride.open
-            && self.view == View::Doc
-            && self.editor.is_some()
-            && !crate::delu_consent::is_open(cx, cx.entity_id())
-            && self.guide.is_none()
-            && !self.search_open
-            && !self.doc_menu
-            && self.confirm.is_none()
-            && self.nav_menu.is_none()
-            && !self.outline_sheet
-            && !self.mobile.drawer;
+        let shown = self.joyride_shown(cx, cx.entity_id());
         let pres =
             crate::design::motion::presence("joyride", cx.entity_id().as_u64(), shown, window);
         let leaving = pres.leaving();
@@ -627,7 +683,7 @@ impl Workspace {
                 };
                 let (title, line) = copy_for(stop, compact);
                 let h = card_height(&title, line.as_deref(), w, btn_h);
-                let spot = match (stop, self.joyride_anchor(stop, cx)) {
+                let spot = match (stop, self.joyride_anchor(stop, window, cx)) {
                     (Stop::First | Stop::Last, _) => Some((
                         view.left + ((view_w - w) / 2.).max(8.),
                         view.top
@@ -828,7 +884,9 @@ fn tour_button(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // No glob import here: super::* would pull gpui::test into scope,
+    // where it shadows the builtin #[test] and expands forever.
+    use super::{DeckOpts, Stop, copy_for, deck};
 
     #[test]
     fn joyride_seen_defaults_false_and_round_trips() {

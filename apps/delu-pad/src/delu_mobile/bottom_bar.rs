@@ -61,8 +61,8 @@ pub(crate) struct BottomBarActions {
     pub(crate) troubled: bool,
     /// The joyride tour's painted-bounds cells for the dock Check me and
     /// search buttons (joyride.rs `anchor_marker`).
-    pub(crate) joyride_check: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub(crate) joyride_search: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) joyride_check: crate::joyride::AnchorCell,
+    pub(crate) joyride_search: crate::joyride::AnchorCell,
 }
 
 /// The bar. `safe_bottom` the bottom inset.
