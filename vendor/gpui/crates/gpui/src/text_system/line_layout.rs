@@ -703,6 +703,29 @@ pub(crate) struct LineLayoutIndex {
     wrapped_lines_index: usize,
 }
 
+impl LineLayoutIndex {
+    // delu: partial redraw rebases recorded ranges by component.
+    pub(crate) fn lines_index(&self) -> usize {
+        self.lines_index
+    }
+
+    pub(crate) fn generation(&self) -> usize {
+        self.font_generation
+    }
+
+    pub(crate) fn wrapped_lines_index(&self) -> usize {
+        self.wrapped_lines_index
+    }
+
+    pub(crate) fn with_indices(self, lines_index: usize, wrapped_lines_index: usize) -> Self {
+        Self {
+            lines_index,
+            wrapped_lines_index,
+            ..self
+        }
+    }
+}
+
 impl LineLayoutCache {
     pub fn new(
         platform_text_system: Arc<dyn PlatformTextSystem>,

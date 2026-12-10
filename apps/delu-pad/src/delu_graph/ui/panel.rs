@@ -68,6 +68,17 @@ pub(crate) fn quote(who: &str, text: &str, lines: usize) -> Div {
         )
 }
 
+/// A quote as shown: verbatim, with an ellipsis where the passage was cut at the
+/// cap, so an excerpt never reads as a whole passage. Display only — a preview's
+/// needle (what Open selects) always stays the verbatim quote.
+pub(crate) fn shown_quote(quote: &str, cut: bool) -> String {
+    if cut && !quote.ends_with('\u{2026}') {
+        format!("{quote}\u{2026}")
+    } else {
+        quote.to_owned()
+    }
+}
+
 pub(crate) fn title_of(h: &Hop) -> String {
     match &h.other {
         Endpoint::Note { title, .. } => title.clone(),
@@ -330,16 +341,16 @@ impl Workspace {
                 )
                 .then(|| self.gx_link_line(&me, other))
                 .flatten();
-                let (quote, block) = match (link_line, theirs) {
-                    (Some((b, line)), _) => (line, Some(b)),
-                    (None, Some(q)) => (q.exact.clone(), Some(q.block as usize)),
-                    (None, None) => (String::new(), None),
+                let (quote, block, cut) = match (link_line, theirs) {
+                    (Some((b, line)), _) => (line, Some(b), false),
+                    (None, Some(q)) => (q.exact.clone(), Some(q.block as usize), q.cut),
+                    (None, None) => (String::new(), None, false),
                 };
                 Some(PreviewData {
                     rel: other.clone(),
                     title: title_for(&self.entries, other),
                     needle: quote.clone(),
-                    quote,
+                    quote: shown_quote(&quote, cut),
                     block,
                     edge: Some(
                         hop.as_ref()
@@ -393,7 +404,7 @@ impl Workspace {
                     rel: note.clone(),
                     title: title_for(&self.entries, note),
                     needle: hit.quote.clone(),
-                    quote: hit.quote.clone(),
+                    quote: shown_quote(&hit.quote, hit.cut),
                     block: Some(*block as usize),
                     edge: None,
                     similar: false,
@@ -440,7 +451,7 @@ impl Workspace {
                     .font_weight(FontWeight(650.))
                     .text_size(px(10.5))
                     .text_color(c(Token::Ink3))
-                    .child("PREVIEW \u{b7} IN THIS NOTE"),
+                    .child("Preview in this note"),
             )
             .child(
                 div()
@@ -453,7 +464,7 @@ impl Workspace {
                 div()
                     .text_size(px(13.))
                     .text_color(c(Token::Ink3))
-                    .child("No passage is saved for this connection yet.")
+                    .child("No passage saved for this connection.")
                     .into_any_element()
             } else {
                 quote("Theirs", &d.quote, 3).into_any_element()
@@ -669,7 +680,7 @@ impl Workspace {
                     .font_weight(FontWeight(650.))
                     .text_size(px(10.5))
                     .text_color(c(Token::Ink3))
-                    .child("COMPARE \u{2260} \u{b7} PULLS AGAINST"),
+                    .child("Compare \u{2260} \u{b7} pulls against"),
             )
             .child(
                 div()
@@ -772,7 +783,7 @@ impl Workspace {
                     .child(
                         btn(
                             "gx-compare-keep-both",
-                            "Keep both \u{b7} link as pulls-against",
+                            "Keep both \u{b7} link as Pulls against",
                         )
                         .h(px(28.))
                         .px(px(10.))
@@ -933,7 +944,10 @@ impl Workspace {
                             d.child(
                                 div().ml_auto().child(
                                     btn("gx-undo", "Undo")
-                                        .child(kbd_s("\u{2318}Z", c(Token::Ink3)))
+                                        .child(kbd_s(
+                                            crate::shortcuts::keys("\u{2318}Z"),
+                                            c(Token::Ink3),
+                                        ))
                                         .on_click(
                                             cx.listener(|w, _, window, cx| w.gx_undo(window, cx)),
                                         ),
@@ -1105,7 +1119,7 @@ impl Workspace {
                     .font_family(mono())
                     .text_size(px(11.))
                     .text_color(c(Token::Ink3))
-                    .child(format!("Confirm adds {key}: to {whose} frontmatter")),
+                    .child(format!("Confirm writes {key}: in {whose} frontmatter")),
             )
             .into_any_element()
     }
@@ -1560,9 +1574,18 @@ impl Workspace {
                     .gx_why(&h.edge.id, cx)
                     .iter()
                     .find(|q| q.note.as_str() != me)
-                    .map(|q| q.exact.clone())
+                    .map(|q| shown_quote(&q.exact, q.cut))
                     .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| quotes_of(h, me).1);
+                    .unwrap_or_else(|| {
+                        shown_quote(
+                            &quotes_of(h, me).1,
+                            h.edge
+                                .quotes
+                                .iter()
+                                .find(|q| q.note.as_str() != me)
+                                .is_some_and(|q| q.cut),
+                        )
+                    });
                 let pick = row_ref.clone();
                 let row = div()
                     .id(SharedString::from(format!("sm-{i}")))
@@ -2066,9 +2089,20 @@ impl Workspace {
         let compare_open = !sheet && self.gx.expanded.as_ref().is_some_and(|p| p.compare);
         let groups = self.gx_groups(&me, cx);
         let body = if groups.is_empty() {
-            div().flex().flex_col().pt(px(20.)).gap(px(10.)).text_size(px(13.)).text_color(c(Token::Ink2))
-                .child(div().font_weight(FontWeight(650.)).text_color(c(Token::Ink)).child("No connections yet"))
-                .child(div().child("Link a note with [[ or keep writing. Similar notes appear once earlier-note search is on."))
+            div()
+                .flex()
+                .flex_col()
+                .pt(px(20.))
+                .gap(px(10.))
+                .text_size(px(13.))
+                .text_color(c(Token::Ink2))
+                .child(
+                    div()
+                        .font_weight(FontWeight(650.))
+                        .text_color(c(Token::Ink))
+                        .child("No connections yet"),
+                )
+                .child(div().child("Link with [[, or keep writing."))
                 .into_any_element()
         } else {
             div().flex().flex_col().children(groups).into_any_element()
@@ -2689,6 +2723,7 @@ impl Workspace {
                 score: h.score,
                 quote: ev.anchor.exact,
                 hit_text: hit_text.to_owned(),
+                cut: ev.cut,
             });
             if hits.len() >= 5 {
                 break;
@@ -2857,7 +2892,10 @@ impl Workspace {
                             .line_height(px(20.4))
                             .font_weight(prose_weight())
                             .text_color(c(Token::Ink))
-                            .child(format!("\u{201c}{}\u{201d}", hit.quote)),
+                            .child(format!(
+                                "\u{201c}{}\u{201d}",
+                                shown_quote(&hit.quote, hit.cut)
+                            )),
                     )
                     .child(
                         div()
@@ -2972,7 +3010,8 @@ impl Workspace {
             LiveState::DesktopOnly => {
                 out.push(note(
                     "gx-live-desktop-only",
-                    "Similar while you write is in the desktop app. The browser build does not download the search model.".to_owned(),
+                    "Desktop app only. This browser build does not download the search model."
+                        .to_owned(),
                     None,
                 ));
             }
@@ -2987,7 +3026,7 @@ impl Workspace {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(c(Token::Ink2))
-                        .child("Search by meaning is off. While you write, Delu can silently compare this paragraph with your other notes on this device and list the closest passages here \u{2014} quoted, never rewritten.")
+                        .child("Off. Delu compares this paragraph with your other notes on this device and lists the closest passages here, word for word.")
                         .child(
                             div()
                                 .font_family(mono())
@@ -3033,7 +3072,7 @@ impl Workspace {
                                 .text_size(px(13.))
                                 .line_height(px(18.))
                                 .text_color(c(Token::Ink2))
-                                .child("On this device only. A 30 MB model downloads once and stays here; your paragraphs never leave the device. You can turn this off whenever you like."),
+                                .child("On this device only. A 30 MB model downloads once and stays here. Your paragraphs never leave the device."),
                         )
                         .child(
                             div()
@@ -3103,14 +3142,14 @@ impl Workspace {
                 out.push(note(
                     "gx-live-indexing",
                     "Indexing your notes on this device\u{2026}".to_owned(),
-                    Some("sliced across idle moments \u{b7} typing never waits"),
+                    Some("between keystrokes \u{b7} typing never waits"),
                 ));
             }
             LiveState::Empty => {
                 out.push(note(
                     "gx-live-empty",
-                    "Nothing close yet. Write a paragraph and pause \u{2014} related passages from your own notes will be listed here, word for word.".to_owned(),
-                    Some("checked on a pause, never per keystroke \u{b7} nothing shows when nothing is close"),
+                    "Nothing close yet. Write a paragraph, pause, and close passages from your notes appear here, word for word.".to_owned(),
+                    Some("checked on a pause, never per keystroke"),
                 ));
             }
             LiveState::Hits => {

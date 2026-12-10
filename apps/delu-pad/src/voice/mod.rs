@@ -72,7 +72,7 @@ pub(crate) enum TitleState {
     /// Nothing asked, or nothing to show: the first words stand.
     #[default]
     Idle,
-    /// The call is out: the row is reserved and reads "thinking of a title".
+    /// The call is out: the row is reserved and reads "Thinking of a title…".
     Thinking,
     /// A checked proposal is shown with "Use it".
     Proposed,

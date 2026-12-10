@@ -60,6 +60,35 @@ export async function opfsMarkReady(name) {
   await w.close();
 }
 
+// The embedding model (slice E): one private folder beside the libraries, two files.
+// Reads and writes are single files; the Rust side checks size and SHA-256 before
+// keeping any bytes, so an interrupted write is fetched again next time.
+const MODEL_STORE = "delu-model-potion-base-8M";
+export async function readModelFile(name) {
+  try {
+    const dir = await opfsDir(MODEL_STORE, false);
+    const f = await dir.getFileHandle(name);
+    return new Uint8Array(await (await f.getFile()).arrayBuffer());
+  } catch (e) {
+    if (notFound(e)) return null;
+    throw e;
+  }
+}
+export async function writeModelFile(name, bytes) {
+  const dir = await opfsDir(MODEL_STORE, true);
+  const f = await dir.getFileHandle(name, { create: true });
+  const w = await f.createWritable();
+  await w.write(bytes);
+  await w.close();
+}
+export async function fetchModelFile(url, maxBytes) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("the server answered " + r.status);
+  const b = new Uint8Array(await r.arrayBuffer());
+  if (b.length > maxBytes) throw new Error("the file is larger than expected (" + b.length + " bytes)");
+  return b;
+}
+
 async function dirAt(root, segs, create) {
   let d = root;
   for (const s of segs) d = await d.getDirectoryHandle(s, { create });
