@@ -1101,11 +1101,13 @@ impl Workspace {
             let mut f =
                 TextField::new(crate::settings::tr("搜索或跳转…", "Search or jump to…"), cx);
             f.placeholder_color = Theme::text_disabled();
+            f.suggestions = false; // search: no autocorrect or suggestions (11.8)
             f
         });
         let settings_filter = cx.new(|cx| {
             let mut f = TextField::new(crate::settings::tr("搜索快捷键", "Search shortcuts"), cx);
             f.placeholder_color = Theme::text_disabled();
+            f.suggestions = false;
             f
         });
         let quick_field = |placeholder: &'static str, text: &str, cx: &mut Context<Self>| {

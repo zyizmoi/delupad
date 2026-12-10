@@ -1295,6 +1295,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         f.size = 12.5;
         f.line_height = 18.;
         f.placeholder_color = ink(Token::Ink4);
+        f.suggestions = false; // a key is not prose (11.8)
         f
     });
     let sub = cx.subscribe(&field, |w, f, ev: &TextFieldEvent, cx| match ev {
