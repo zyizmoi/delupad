@@ -127,11 +127,13 @@ impl Toast {
             ToastTone::Error => "octagon-x",
             ToastTone::Info => "info",
         };
+        // the card never wider than the window it floats over (UI audit F16)
+        let total = WIDTH.min((f32::from(window.viewport_size().width) - 24.).max(200.));
         // the text's column: the card less its padding, the mark and the action's button
         let action_w = self.action.as_ref().map_or(0., |(name, _)| {
             line_w(&crate::settings::label(name), g.text_xs, window) + 16. + 6.
         });
-        let width = WIDTH - 2. * g.toast_px - 16. - 6. - action_w;
+        let width = total - 2. * g.toast_px - 16. - 6. - action_w;
         let text = |s: &SharedString| {
             div()
                 .min_w_0()
@@ -140,7 +142,7 @@ impl Toast {
         div()
             .id(("toast", id as usize))
             .relative()
-            .w(px(WIDTH))
+            .w(px(total))
             .flex()
             .items_center()
             .gap(px(6.))

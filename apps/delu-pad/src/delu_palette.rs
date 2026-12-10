@@ -1390,6 +1390,7 @@ fn chips_bar(press: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> S
     };
     div()
         .id("pal-chips")
+        .debug_selector(|| "pal-chips".into())
         .occlude()
         .w_full()
         .h(px(CHIPS_H))
