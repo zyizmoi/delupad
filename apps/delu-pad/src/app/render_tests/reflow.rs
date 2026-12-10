@@ -3018,38 +3018,48 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
         let (ws, cx) = open_with_text(cx, text);
         let (body, _) = text_block(&ws, cx);
         let title = crate::editor::core::TITLE;
-        draw(cx, &ws, (w, h));
-        draw(cx, &ws, (w, h));
-        gpui::start_glyph_probe();
-        draw(cx, &ws, (w, h));
-        let taken = gpui::take_glyph_probe();
-        // last paint of a glyph wins (a resize frame may paint the column twice)
-        let mut by_index: std::collections::HashMap<(u64, usize), (f32, f32)> =
-            std::collections::HashMap::new();
-        for (tag, _, _, _, index, origin, advance, _) in &taken {
-            if *index != usize::MAX {
-                by_index.insert((*tag, *index), (f32::from(origin.x), f32::from(*advance)));
+        // Settle first: a cold open can still be gliding (the sidebar landing, the re-wrap)
+        // on a thread a sibling test left mid-animation; the settled layout is the claim.
+        // Probe frame by frame until title and body agree (bounded), then assert for good.
+        let mut settled = None;
+        for _ in 0..40 {
+            gpui::start_glyph_probe();
+            draw(cx, &ws, (w, h));
+            let taken = gpui::take_glyph_probe();
+            // last paint of a glyph wins (a resize frame may paint the column twice)
+            let mut by_index: std::collections::HashMap<(u64, usize), (f32, f32)> =
+                std::collections::HashMap::new();
+            for (tag, _, _, _, index, origin, advance, _) in &taken {
+                if *index != usize::MAX {
+                    by_index.insert((*tag, *index), (f32::from(origin.x), f32::from(*advance)));
+                }
+            }
+            let min_x = |block: u64| {
+                by_index
+                    .iter()
+                    .filter(|((tag, _), _)| *tag == block)
+                    .map(|(_, (x, _))| *x)
+                    .min_by(f32::total_cmp)
+            };
+            if let (Some(title_x), Some(body_x)) = (min_x(title.0), min_x(body.0))
+                && (title_x - body_x).abs() <= 1.5
+            {
+                let body_right = by_index
+                    .iter()
+                    .filter(|((tag, _), _)| *tag == body.0)
+                    .map(|(_, (x, adv))| x + adv)
+                    .max_by(f32::total_cmp)
+                    .expect("body");
+                settled = Some((title_x, body_x, body_right));
+                break;
             }
         }
-        let min_x = |block: u64| {
-            by_index
-                .iter()
-                .filter(|((tag, _), _)| *tag == block)
-                .map(|(_, (x, _))| *x)
-                .min_by(f32::total_cmp)
-        };
-        let title_x = min_x(title.0).unwrap_or_else(|| panic!("{w}: the title painted no glyphs"));
-        let body_x = min_x(body.0).unwrap_or_else(|| panic!("{w}: the body painted no glyphs"));
+        let (title_x, body_x, body_right) =
+            settled.unwrap_or_else(|| panic!("{w}x{h}: title and body never settled to one edge"));
         assert!(
             (title_x - body_x).abs() <= 1.5,
             "{w}x{h}: title at {title_x} but body at {body_x}"
         );
-        let body_right = by_index
-            .iter()
-            .filter(|((tag, _), _)| *tag == body.0)
-            .map(|(_, (x, adv))| x + adv)
-            .max_by(f32::total_cmp)
-            .expect("body");
         assert!(
             body_right <= w - 16.,
             "{w}x{h}: body runs to {body_right}, past the pane"

@@ -95,6 +95,7 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         hover: None,
         draw: None,
         depth: Default::default(),
+        card: None,
     }
 }
 
