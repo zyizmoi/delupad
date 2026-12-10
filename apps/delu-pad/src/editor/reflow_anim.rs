@@ -116,10 +116,12 @@ pub(crate) fn take_stream_reg_times() -> Vec<std::time::Duration> {
 
 /// One glyph entry's offset from its laid place, given its word's table offset `by_word` (also
 /// from the word's laid place): same-row glyphs slide with their word; line-changing glyphs
-/// take the stream path ([`motion::stream_point`]) around the line edge, and their ink is read
-/// from the path's y. The leg's progress is projected from the painted word place against the
-/// glyph's own start and target, so a table whose laid place differs from its target (the
-/// drag's speculative layouts) expands correctly too.
+/// take the corridor path ([`motion::stream_point`], glyph-flow §3a: dip into the
+/// leading, travel in the gap past the line end, settle into the slot), and their ink
+/// is [`motion::stream_ink`] on the path's y (0.40 floor in the corridor). The leg's
+/// progress is projected from the painted word place against the glyph's own start and
+/// target, so a table whose laid place differs from its target (the drag's speculative
+/// layouts) expands correctly too.
 pub(crate) fn flow_glyph_by(
     g: &GlyphPaint,
     by_word: Point<Pixels>,
@@ -135,10 +137,10 @@ pub(crate) fn flow_glyph_by(
         laid.0 + f32::from(by_word.x) - to.0,
         laid.1 + f32::from(by_word.y) - to.1,
     );
-    let (x, y) = motion::stream_point(from, to, remaining, g.edge_from, g.edge_to);
+    let (x, y) = motion::stream_point(from, to, remaining, g.edge_from, g.edge_to, lh);
     (
         point(px(x - laid.0), px(y - laid.1)),
-        motion::ink_fade(y, from.1, to.1, lh),
+        motion::stream_ink(y, from.1, to.1, lh),
     )
 }
 
