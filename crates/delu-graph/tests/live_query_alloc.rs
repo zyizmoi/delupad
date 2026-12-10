@@ -104,7 +104,13 @@ fn fixture() -> (
     let model_embedded = embed_notes(&model, &parsed, None);
     let model_rows: Vec<_> = parsed.iter().map(|p| p.node).zip(model_embedded).collect();
     let model_index = SimilarityIndex::build(model_rows, model.dim(), SimilarConfig::default());
-    (index, emb, model_index, model, NoteKey::new("a.md").unwrap())
+    (
+        index,
+        emb,
+        model_index,
+        model,
+        NoteKey::new("a.md").unwrap(),
+    )
 }
 
 #[test]
@@ -115,7 +121,10 @@ fn live_query_allocations_stay_at_the_result_floor() {
     let warm = index.query_passages(&emb, &exclude, PASSAGE_C, 5);
     let model_first = model_index.query_passages(&model, &exclude, PASSAGE_A, 5);
     let model_warm = model_index.query_passages(&model, &exclude, PASSAGE_C, 5);
-    assert!(!first.is_empty() || !warm.is_empty(), "fixture produces hits");
+    assert!(
+        !first.is_empty() || !warm.is_empty(),
+        "fixture produces hits"
+    );
     assert!(
         !model_first.is_empty() || !model_warm.is_empty(),
         "potion fixture produces hits"
