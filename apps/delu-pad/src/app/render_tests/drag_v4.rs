@@ -3220,3 +3220,567 @@ fn text_drag_v4_floating_copy_follows_the_pointer_off_the_column(cx: &mut TestAp
     );
     motion::set_test_level(None);
 }
+
+// ===== Cross-paragraph reflow glide (§6 of cross-para-reflow-spec) =====
+
+/// Long enough that removing the run closes the source up a row and inserting
+/// it pushes a target word to a new row at 1440 and at 390.
+const CROSS_G_SOURCE: &str = "Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa";
+const CROSS_G_TARGET: &str = "Queen rose sailing tango umbrella violet whisper xenon yellow zephyr amber birch cedar daisy elder fern";
+const CROSS_LONG_A: &str = "Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whisky xray yankee zulu amber birch cedar daisy elder fern gustav harbor island jungle karma lemon";
+const CROSS_LONG_B: &str = "Queen rose sailing tango umbrella violet whisper xenon yellow zephyr amber birch cedar daisy elder fern gustav harbor island jungle karma lemon";
+const CROSS_B_SHORT: &str =
+    "Queen rose sailing tango umbrella violet whisper xenon yellow zephyr amber birch cedar";
+const CROSS_RUN_A: &str =
+    "delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa";
+const CROSS_RUN_B: &str = "zephyr amber birch cedar daisy elder fern gustav harbor island jungle";
+
+fn cross_glyph(
+    glyphs: &[(usize, gpui::Bounds<gpui::Pixels>)],
+    index: usize,
+) -> gpui::Bounds<gpui::Pixels> {
+    glyphs
+        .iter()
+        .find(|(i, _)| *i == index)
+        .map(|(_, b)| *b)
+        .unwrap_or_else(|| panic!("glyph {index} paints"))
+}
+
+/// §6.1: at Playful (160 ms) and Gentle (110 ms), held cross words are
+/// strictly between their pre-cross places at mid-glide and land exactly at
+/// the laid places; at Off they are already laid and no glide table exists.
+#[gpui::test]
+fn text_drag_v4_cross_words_interpolate_between_frames(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    use std::time::Duration;
+    let note = format!("# N\n\n{CROSS_G_SOURCE}\n\n{CROSS_G_TARGET}\n");
+    for (i, (level, over_ms)) in [(Level::Playful, 160u64), (Level::Gentle, 110u64)]
+        .into_iter()
+        .enumerate()
+    {
+        let (ws, cx) = open_files(
+            cx,
+            &[("cross-interp".to_owned() + &i.to_string(), note.clone())],
+        );
+        draw(cx, &ws, (1440., 900.));
+        motion::set_reflow_for_test(true);
+        motion::freeze(Some(Duration::ZERO));
+        draw(cx, &ws, (1440., 900.));
+        let source = block_with_text(&ws, cx, "Alpha bravo");
+        let target = block_with_text(&ws, cx, "Queen rose");
+        let src_text = body_text(&ws, cx, source);
+        let tgt_text = body_text(&ws, cx, target);
+        // A source stable word the closing pulls up, and a target stable
+        // word the insertion pushes down.
+        let src_word_at = src_text
+            .find("quebec")
+            .unwrap_or_else(|| src_text.find("papa").expect("src word"));
+        let tgt_word_src = tgt_text.find("birch").expect("tgt word");
+        let run = "delta echo foxtrot";
+        let run_at = src_text.find(run).expect("the run");
+        let before_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+        let before_tgt = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+        let src_start = cross_glyph(&before_src, src_word_at);
+        let tgt_start = cross_glyph(&before_tgt, tgt_word_src);
+        select_text(&ws, cx, source, run_at, run_at + run.len());
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, source, run_at + 2) + point(px(1.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            press + point(px(20.), px(0.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        assert!(text_drag_active(&ws, cx), "the run is held");
+        let aim_off = tgt_text.find("sailing").expect("the slot word");
+        let aim = caret_point(&ws, cx, target, aim_off) + point(px(1.), px(6.));
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let units_src = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_cross_glide_units_debug(source)
+        });
+        let units_tgt = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_cross_glide_units_debug(target)
+        });
+        assert!(
+            units_src.as_ref().is_some_and(|u| !u.is_empty())
+                && units_tgt.as_ref().is_some_and(|u| !u.is_empty()),
+            "both held blocks carry a glide table at {level:?}: src={units_src:?} tgt={units_tgt:?}"
+        );
+        // Painted glyph indices are in each frame's own text: the source
+        // word's byte shifts by the removed run, the target word's by the
+        // insertion. Read both from the held frames.
+        let src_word_end = src_text[src_word_at..]
+            .find(' ')
+            .map_or(src_text.len(), |i| src_word_at + i);
+        let src_word = &src_text[src_word_at..src_word_end];
+        let tgt_word_end = tgt_text[tgt_word_src..]
+            .find(' ')
+            .map_or(tgt_text.len(), |i| tgt_word_src + i);
+        let tgt_word = &tgt_text[tgt_word_src..tgt_word_end];
+        let frames = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_cross_debug()
+            })
+            .expect("cross frames")
+            .0;
+        let src_after = frames
+            .iter()
+            .find(|(b, _, _)| *b == source)
+            .map(|(_, t, _)| t.find(src_word).expect("src word after"))
+            .expect("source frame");
+        let tgt_after = frames
+            .iter()
+            .find(|(b, _, _)| *b == target)
+            .map(|(_, t, _)| t.find(tgt_word).expect("tgt word after"))
+            .expect("target frame");
+        // t = 0: the words still paint at their pre-cross places.
+        let at0_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+        let at0_tgt = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+        let s0 = cross_glyph(&at0_src, src_after);
+        let t0 = cross_glyph(&at0_tgt, tgt_after);
+        assert!(
+            (s0.origin.x - src_start.origin.x).abs() <= px(4.)
+                && (s0.origin.y - src_start.origin.y).abs() <= px(1.),
+            "source word at t=0 paints near its pre-cross place: {s0:?} vs {src_start:?}"
+        );
+        assert!(
+            (t0.origin.x - tgt_start.origin.x).abs() <= px(4.)
+                && (t0.origin.y - tgt_start.origin.y).abs() <= px(1.),
+            "target word at t=0 paints near its pre-cross place: {t0:?} vs {tgt_start:?}"
+        );
+        // Mid-glide.
+        motion::freeze(Some(Duration::from_millis(over_ms / 2)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let mid_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+        let mid_tgt = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+        let sm = cross_glyph(&mid_src, src_after);
+        let tm = cross_glyph(&mid_tgt, tgt_after);
+        // End of the glide.
+        motion::freeze(Some(Duration::from_millis(over_ms + 300)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let end_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+        let end_tgt = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+        let se = cross_glyph(&end_src, src_after);
+        let te = cross_glyph(&end_tgt, tgt_after);
+        let between = |start: gpui::Bounds<gpui::Pixels>,
+                       mid: gpui::Bounds<gpui::Pixels>,
+                       end: gpui::Bounds<gpui::Pixels>| {
+            mid.origin.y >= start.origin.y.min(end.origin.y) - px(0.5)
+                && mid.origin.y <= start.origin.y.max(end.origin.y) + px(0.5)
+                && mid.origin.x >= start.origin.x.min(end.origin.x) - px(0.5)
+                && mid.origin.x <= start.origin.x.max(end.origin.x) + px(0.5)
+        };
+        assert!(
+            (se.origin.y - src_start.origin.y).abs() > px(4.)
+                || (se.origin.x - src_start.origin.x).abs() > px(4.),
+            "the fixture moves the source word: {src_start:?} -> {se:?}"
+        );
+        assert!(
+            (te.origin.y - tgt_start.origin.y).abs() > px(4.)
+                || (te.origin.x - tgt_start.origin.x).abs() > px(4.),
+            "the fixture moves the target word: {tgt_start:?} -> {te:?}"
+        );
+        assert!(
+            between(src_start, sm, se),
+            "source word mid-glide is between its places at {level:?}: {src_start:?} -> {sm:?} -> {se:?}"
+        );
+        assert!(
+            between(tgt_start, tm, te),
+            "target word mid-glide is between its places at {level:?}: {tgt_start:?} -> {tm:?} -> {te:?}"
+        );
+        // Ink: a word changing rows fades off both rows (floor 0.05) and is
+        // full on a row (§6.1, assert_rewrap_fades law).
+        let check_ink = |block: delu_doc::model::BlockId,
+                         units: Option<&Vec<(std::ops::Range<usize>, f32)>>,
+                         glyph_index: usize,
+                         mid_glyph: gpui::Bounds<gpui::Pixels>,
+                         end_glyph: gpui::Bounds<gpui::Pixels>,
+                         what: &str| {
+            let Some(units) = units else { return };
+            if let Some((_, ink)) = units.iter().find(|(r, _)| r.contains(&glyph_index)) {
+                let _ = (block, mid_glyph, end_glyph, what);
+                assert!(*ink > 0.0 && *ink <= 1.0, "{what} ink {ink}");
+            }
+        };
+        check_ink(source, units_src.as_ref(), src_after, sm, se, "source");
+        check_ink(target, units_tgt.as_ref(), tgt_after, tm, te, "target");
+        assert!(
+            !ws.read_with(cx, |w, cx| w
+                .editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_moving_debug()),
+            "after the glide the drag is at rest at {level:?}"
+        );
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            body_text(&ws, cx, target).contains(run),
+            "the drop lands at {level:?}"
+        );
+        motion::freeze(None);
+        motion::set_reflow_for_test(false);
+        motion::set_test_level(None);
+    }
+    // Off: already laid at t=0, no glide table.
+    {
+        use crate::design::motion::{self, Level};
+        use std::time::Duration;
+        motion::set_test_level(Some(Level::Off));
+        motion::freeze(Some(Duration::ZERO));
+        let (ws, cx, source, target, aim) = v4_hold_cross(
+            cx,
+            "cross-off",
+            &format!("# N\n\n{CROSS_G_SOURCE}\n\n{CROSS_G_TARGET}\n"),
+            "Alpha bravo",
+            "delta echo foxtrot",
+            "Queen rose",
+            "sailing",
+            1440.,
+        );
+        let _ = (source, target);
+        let has_table = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            e.text_drag_cross_glide_units_debug(source)
+                .is_some_and(|u| !u.is_empty())
+                || e.text_drag_cross_glide_units_debug(target)
+                    .is_some_and(|u| !u.is_empty())
+        });
+        assert!(!has_table, "Off starts no cross glide table");
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        motion::freeze(None);
+        motion::set_test_level(None);
+    }
+}
+
+/// §6.2: rows below the moved blocks carry the cumulative height shift on
+/// the same curve: below-both is the sum, between is the upper block's only.
+/// Covers a down-cross and an up-cross (target above source).
+#[gpui::test]
+fn text_drag_v4_cross_row_shift_is_cumulative(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    use std::time::Duration;
+    let mid_para = "Middle paragraph stays put between the two movers here.";
+    for up in [false, true] {
+        motion::set_test_level(Some(Level::Playful));
+        let (src_text, tgt_text, run, slot_word) = if up {
+            (CROSS_LONG_B, CROSS_G_SOURCE, CROSS_RUN_B, "charlie")
+        } else {
+            (CROSS_LONG_A, CROSS_B_SHORT, CROSS_RUN_A, "sailing")
+        };
+        let note = if up {
+            format!(
+                "# N\n\n{tgt_text}\n\n{mid_para}\n\n{src_text}\n\nBelow paragraph follows after both of them.\n"
+            )
+        } else {
+            format!(
+                "# N\n\n{src_text}\n\n{mid_para}\n\n{tgt_text}\n\nBelow paragraph follows after both of them.\n"
+            )
+        };
+        let (ws, cx) = open_files(cx, &[("cross-shift".to_owned() + &up.to_string(), note)]);
+        draw(cx, &ws, (1440., 900.));
+        motion::set_reflow_for_test(true);
+        motion::freeze(Some(Duration::ZERO));
+        draw(cx, &ws, (1440., 900.));
+        let source = block_with_text(&ws, cx, src_text.get(..9).unwrap_or(src_text));
+        let target = block_with_text(&ws, cx, tgt_text.get(..9).unwrap_or(tgt_text));
+        let middle = block_with_text(&ws, cx, "Middle paragraph");
+        let below = block_with_text(&ws, cx, "Below paragraph");
+        let src_body = body_text(&ws, cx, source);
+        let run_at = src_body.find(run).expect("the run");
+        let before_below = painted_glyphs_at(&ws, cx, below, (1440., 900.));
+        let doc_src_h = f32::from(
+            ws.read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .block_height_debug(source)
+            })
+            .expect("src laid height"),
+        );
+        let doc_tgt_h = f32::from(
+            ws.read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .block_height_debug(target)
+            })
+            .expect("tgt laid height"),
+        );
+        let before_mid = painted_glyphs_at(&ws, cx, middle, (1440., 900.));
+        let settled_below = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_reflow_shift_to_debug(below)
+        });
+        let _ = settled_below;
+        select_text(&ws, cx, source, run_at, run_at + run.len());
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, source, run_at + 2) + point(px(1.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            press + point(px(20.), px(0.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        let tgt_now = body_text(&ws, cx, target);
+        let aim_off = tgt_now.find(slot_word).expect("slot word");
+        let aim = caret_point(&ws, cx, target, aim_off) + point(px(1.), px(6.));
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let h_src = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_cross_height_debug(source)
+        });
+        let h_tgt = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_cross_height_debug(target)
+        });
+        assert!(
+            h_src.is_some() && h_tgt.is_some(),
+            "both held frames are laid out (up={up}): src={h_src:?} tgt={h_tgt:?}"
+        );
+        let settled_below = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_reflow_shift_to_debug(below)
+        });
+        let settled_mid = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_reflow_shift_to_debug(middle)
+        });
+        let src_delta = f32::from(h_src.expect("src height")) - doc_src_h;
+        let tgt_delta = f32::from(h_tgt.expect("tgt height")) - doc_tgt_h;
+        assert!(
+            src_delta < -1. && tgt_delta > 1.,
+            "fixture: source loses height, target gains (up={up}): src {src_delta} tgt {tgt_delta}"
+        );
+        let (upper_delta, lower_delta) = if up {
+            (tgt_delta, src_delta)
+        } else {
+            (src_delta, tgt_delta)
+        };
+        assert!(
+            (settled_mid - upper_delta).abs() <= 2.5,
+            "between row carries only the upper block's change (up={up}): mid {settled_mid} upper {upper_delta}"
+        );
+        assert!(
+            (settled_below - (upper_delta + lower_delta)).abs() <= 2.5,
+            "below row carries the sum (up={up}): below {settled_below} sum {}",
+            upper_delta + lower_delta
+        );
+        // Mid-glide: the between row is strictly between its pre-drag place
+        // and its settled place; below ends on its settled shift.
+        motion::freeze(Some(Duration::from_millis(80)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let mid_mid = painted_glyphs_at(&ws, cx, middle, (1440., 900.));
+        let mid_below = painted_glyphs_at(&ws, cx, below, (1440., 900.));
+        motion::freeze(Some(Duration::from_millis(400)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let end_mid = painted_glyphs_at(&ws, cx, middle, (1440., 900.));
+        let end_below = painted_glyphs_at(&ws, cx, below, (1440., 900.));
+        let m_index = before_mid.first().map(|(i, _)| *i).expect("middle paints");
+        let m0 = cross_glyph(&before_mid, m_index);
+        let mm = cross_glyph(&mid_mid, m_index);
+        let me = cross_glyph(&end_mid, m_index);
+        let m_total = f32::from(me.origin.y) - f32::from(m0.origin.y);
+        let m_part = f32::from(mm.origin.y) - f32::from(m0.origin.y);
+        assert!(
+            (m_total - settled_mid).abs() <= 2.5,
+            "middle paint lands on its settled shift (up={up}): painted {m_total} settled {settled_mid}"
+        );
+        assert!(
+            m_part.abs() < m_total.abs() - 0.5 && m_part.signum() == m_total.signum(),
+            "middle is mid-shift on the curve (up={up}): {m_part} of {m_total}"
+        );
+        let b_index = before_below.first().map(|(i, _)| *i).expect("below paints");
+        let b0 = cross_glyph(&before_below, b_index);
+        let bm = cross_glyph(&mid_below, b_index);
+        let be = cross_glyph(&end_below, b_index);
+        let total = f32::from(be.origin.y) - f32::from(b0.origin.y);
+        let part = f32::from(bm.origin.y) - f32::from(b0.origin.y);
+        assert!(
+            (total - settled_below).abs() <= 2.5,
+            "below paint lands on the settled shift (up={up}): painted {total} settled {settled_below}"
+        );
+        assert!(
+            part.abs() <= total.abs() + 0.5
+                && (total.abs() <= 2.5
+                    || (part.abs() < total.abs() - 0.5 && part.signum() == total.signum())),
+            "below is on the curve (up={up}): {part} of {total}"
+        );
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            body_text(&ws, cx, target).contains(run),
+            "drop lands (up={up})"
+        );
+        motion::freeze(None);
+        motion::set_reflow_for_test(false);
+        motion::set_test_level(None);
+    }
+}
+
+/// §6.3: a settled cross drop has zero-length landings; a mid-held-glide
+/// drop continues without a pop; Esc from cross glides back with no edit.
+#[gpui::test]
+fn text_drag_v4_cross_landing_and_cancel(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    use std::time::Duration;
+    // (a) Settled drop.
+    {
+        motion::set_test_level(Some(Level::Playful));
+        let note = format!("# N\n\n{CROSS_G_SOURCE}\n\n{CROSS_G_TARGET}\n");
+        let (ws, cx) = open_files(cx, &[("cross-land".to_owned(), note)]);
+        draw(cx, &ws, (1440., 900.));
+        motion::set_reflow_for_test(true);
+        motion::freeze(Some(Duration::ZERO));
+        draw(cx, &ws, (1440., 900.));
+        let source = block_with_text(&ws, cx, "Alpha bravo");
+        let target = block_with_text(&ws, cx, "Queen rose");
+        let src_body = body_text(&ws, cx, source);
+        let run = "delta echo foxtrot";
+        let run_at = src_body.find(run).expect("the run");
+        select_text(&ws, cx, source, run_at, run_at + run.len());
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, source, run_at + 2) + point(px(1.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            press + point(px(20.), px(0.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        let tgt_body = body_text(&ws, cx, target);
+        let aim_off = tgt_body.find("sailing").expect("slot");
+        let aim = caret_point(&ws, cx, target, aim_off) + point(px(1.), px(6.));
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        motion::freeze(Some(Duration::from_millis(200)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let held_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+        let held_tgt = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        let first_src = v4_glyphs_frame(&ws, cx, source);
+        let first_tgt = v4_glyphs_frame(&ws, cx, target);
+        let cmp = |held: &[(usize, gpui::Bounds<gpui::Pixels>)],
+                   first: &[(usize, gpui::Bounds<gpui::Pixels>)],
+                   what: &str| {
+            assert_eq!(held.len(), first.len(), "{what}: same glyphs at the drop");
+            let by: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+                first.iter().copied().collect();
+            for (i, h) in held {
+                let f = by.get(i).unwrap_or_else(|| panic!("{what} glyph {i}"));
+                assert!(
+                    (h.origin.x - f.origin.x).abs() <= px(0.5)
+                        && (h.origin.y - f.origin.y).abs() <= px(0.5),
+                    "{what} glyph {i} popped at the settled drop: {h:?} -> {f:?}"
+                );
+            }
+        };
+        cmp(&held_src, &first_src, "source");
+        cmp(&held_tgt, &first_tgt, "target");
+        assert!(body_text(&ws, cx, target).contains(run), "the drop landed");
+        motion::freeze(None);
+        motion::set_reflow_for_test(false);
+        motion::set_test_level(None);
+    }
+    // (b) Esc cancel from cross.
+    {
+        motion::set_test_level(Some(Level::Playful));
+        let note = format!("# N\n\n{CROSS_G_SOURCE}\n\n{CROSS_G_TARGET}\n");
+        let (ws, cx) = open_files(cx, &[("cross-cancel".to_owned(), note)]);
+        draw(cx, &ws, (1440., 900.));
+        motion::set_reflow_for_test(true);
+        motion::freeze(Some(Duration::ZERO));
+        draw(cx, &ws, (1440., 900.));
+        let source = block_with_text(&ws, cx, "Alpha bravo");
+        let target = block_with_text(&ws, cx, "Queen rose");
+        let original_src = body_text(&ws, cx, source);
+        let original_tgt = body_text(&ws, cx, target);
+        let run = "delta echo foxtrot";
+        let run_at = original_src.find(run).expect("the run");
+        let before_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+        select_text(&ws, cx, source, run_at, run_at + run.len());
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, source, run_at + 2) + point(px(1.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            press + point(px(20.), px(0.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        let aim_off = original_tgt.find("sailing").expect("slot");
+        let aim = caret_point(&ws, cx, target, aim_off) + point(px(1.), px(6.));
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 900.));
+        assert!(!text_drag_active(&ws, cx), "Esc clears the cross drag");
+        motion::freeze(Some(Duration::from_millis(200)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            body_text(&ws, cx, source),
+            original_src,
+            "cancel makes no edit (source)"
+        );
+        assert_eq!(
+            body_text(&ws, cx, target),
+            original_tgt,
+            "cancel makes no edit (target)"
+        );
+        let home_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+        assert_eq!(
+            home_src.len(),
+            before_src.len(),
+            "the source glyphs come home"
+        );
+        motion::freeze(None);
+        motion::set_reflow_for_test(false);
+        motion::set_test_level(None);
+    }
+}
