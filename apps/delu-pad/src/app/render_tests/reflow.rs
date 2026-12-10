@@ -1274,3 +1274,704 @@ fn a_rewrap_fades_line_changing_words_by_position(cx: &mut TestAppContext) {
     motion::set_test_level(None);
     motion::freeze(None);
 }
+
+// ===== Per-glyph stream re-wrap (variant G, docs/plans/glyph-flow.md slice 1) =====
+
+fn stream_glyphs_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<crate::editor::text::GlyphPaint> {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_glyphs_debug(block))
+            .unwrap_or_default()
+    })
+}
+
+fn stream_words_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<(
+    std::ops::Range<usize>,
+    gpui::Point<gpui::Pixels>,
+    f32,
+    f32,
+    f32,
+    f32,
+    f32,
+)> {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_units_debug(block))
+            .unwrap_or_default()
+    })
+}
+
+type OriginMap = std::collections::HashMap<usize, (f32, f32)>;
+
+fn origin_map(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    size: (f32, f32),
+) -> OriginMap {
+    painted_glyphs_at(ws, cx, block, size)
+        .into_iter()
+        .map(|(i, b)| (i, (f32::from(b.origin.x), f32::from(b.origin.y))))
+        .collect()
+}
+
+fn median_f(mut v: Vec<f32>) -> f32 {
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[v.len() / 2]
+}
+
+/// Painted glyph places in paragraph coordinates: the window origin of a glyph's word is the
+/// median probe-minus-table offset over that word's glyphs (the greedy wrap can differ from
+/// the laid wrap by a row for a word, which a per-word origin absorbs).
+fn para_points(glyphs: &[crate::editor::text::GlyphPaint], map: &OriginMap) -> OriginMap {
+    let mut by_unit: std::collections::HashMap<usize, Vec<(f32, f32)>> =
+        std::collections::HashMap::new();
+    for g in glyphs {
+        if let Some(p) = map.get(&g.range.start) {
+            by_unit.entry(g.unit).or_default().push((
+                p.0 - (f32::from(g.laid_at.x) + f32::from(g.by.x)),
+                p.1 - (f32::from(g.laid_at.y) + f32::from(g.by.y)),
+            ));
+        }
+    }
+    assert!(
+        !by_unit.is_empty(),
+        "no glyph of the table painted ({} glyphs, {} probed)",
+        glyphs.len(),
+        map.len()
+    );
+    let origins: std::collections::HashMap<usize, (f32, f32)> = by_unit
+        .iter()
+        .map(|(u, offs)| {
+            (
+                *u,
+                (
+                    median_f(offs.iter().map(|o| o.0).collect()),
+                    median_f(offs.iter().map(|o| o.1).collect()),
+                ),
+            )
+        })
+        .collect();
+    let mut out = OriginMap::new();
+    for g in glyphs {
+        if let (Some(p), Some(o)) = (map.get(&g.range.start), origins.get(&g.unit)) {
+            out.insert(g.range.start, (p.0 - o.0, p.1 - o.1));
+        }
+    }
+    out
+}
+
+fn dist_seg(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 < 1e-6 {
+        0.
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0., 1.)
+    };
+    let (qx, qy) = (a.0 + dx * t, a.1 + dy * t);
+    ((p.0 - qx).powi(2) + (p.1 - qy).powi(2)).sqrt()
+}
+
+/// The §3 limits on one frozen sample; returns true when a line-changing word's glyphs
+/// spread past their shaped distance (the positive control: G painted, B cannot).
+#[allow(clippy::too_many_arguments)]
+fn assert_stream_sample(
+    label: &str,
+    glyphs: &[crate::editor::text::GlyphPaint],
+    words: &[(
+        std::ops::Range<usize>,
+        gpui::Point<gpui::Pixels>,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+    )],
+    para: &OriginMap,
+    rest: &OriginMap,
+    lh: f32,
+    exempt_seen: &mut std::collections::HashMap<(usize, usize), u32>,
+) -> bool {
+    let mut exempt_now: Vec<(usize, usize)> = Vec::new();
+    assert!(!glyphs.is_empty(), "{label}: the stream table never built");
+    let mut spread_seen = false;
+    let line_changing = |g: &crate::editor::text::GlyphPaint| {
+        (f32::from(g.to_at.y) - f32::from(g.from_at.y)).abs() >= 0.5
+    };
+    for g in glyphs {
+        let Some(p) = para.get(&g.range.start) else {
+            continue;
+        };
+        let from = (f32::from(g.from_at.x), f32::from(g.from_at.y));
+        let to = (f32::from(g.to_at.x), f32::from(g.to_at.y));
+        if !line_changing(g) {
+            continue;
+        }
+        // L3 bounds.
+        let xmax = g.edge_from.max(g.edge_to);
+        assert!(
+            p.0 >= -1.5 && p.0 <= xmax + 1.5,
+            "{label}: glyph {:?} past the column at {p:?} (edge {xmax})",
+            g.range
+        );
+        assert!(
+            p.1 >= from.1.min(to.1) - 1.5 && p.1 <= from.1.max(to.1) + 1.5,
+            "{label}: glyph {:?} off its rows at {p:?}",
+            g.range
+        );
+        // L1 on-path: the painted place sits on the stream polyline, and within 2.5 px of
+        // the recomputed stream point for the word leg's current offset.
+        let (e1, e2) = if to.1 > from.1 {
+            (g.edge_from, g.edge_to)
+        } else {
+            (0., 0.)
+        };
+        let pts = [from, (e1, from.1), (e2, to.1), to];
+        let dpath = (0..3)
+            .map(|i| dist_seg(*p, pts[i], pts[i + 1]))
+            .fold(f32::MAX, f32::min);
+        assert!(
+            dpath <= 1.5,
+            "{label}: glyph {:?} {dpath:.2} px off its stream path at {p:?}",
+            g.range
+        );
+        if let Some(w) = words.get(g.unit) {
+            let remaining = (
+                f32::from(g.laid_at.x) + f32::from(w.1.x) - to.0,
+                f32::from(g.laid_at.y) + f32::from(w.1.y) - to.1,
+            );
+            let expect =
+                crate::design::motion::stream_point(from, to, remaining, g.edge_from, g.edge_to);
+            let d = ((p.0 - expect.0).powi(2) + (p.1 - expect.1).powi(2)).sqrt();
+            assert!(
+                d <= 2.5,
+                "{label}: glyph {:?} {d:.2} px from its stream point {expect:?} at {p:?}",
+                g.range
+            );
+        }
+        // L2 ink.
+        let off = (p.1 - from.1).abs().min((p.1 - to.1).abs());
+        if off > 0.35 * lh {
+            assert!(
+                g.opacity <= 0.05,
+                "{label}: glyph {:?} ink {} between rows at y {:.1}",
+                g.range,
+                g.opacity,
+                p.1
+            );
+        } else {
+            // On/near a row: ink must match ink_fade at the painted y (probe y noise
+            // moves the fade a little, hence the tolerance).
+            let expected = crate::design::motion::ink_fade(p.1, from.1, to.1, lh);
+            assert!(
+                (g.opacity - expected).abs() <= 0.12,
+                "{label}: glyph {:?} ink {} vs ink_fade {expected:.3} at y {:.1}",
+                g.range,
+                g.opacity,
+                p.1
+            );
+        }
+    }
+    // L4/L5 on consecutive clusters of one word.
+    for pair in glyphs.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if a.unit != b.unit {
+            continue;
+        }
+        let (Some(pa), Some(pb), Some(ra), Some(rb)) = (
+            para.get(&a.range.start),
+            para.get(&b.range.start),
+            rest.get(&a.range.start),
+            rest.get(&b.range.start),
+        ) else {
+            continue;
+        };
+        let rest_gap = (rb.0 - ra.0).abs();
+        if line_changing(a) || line_changing(b) {
+            // Positive control (every pair, rest guard or not): a word glide keeps
+            // neighbours at their shaped distance all glide; the stream path moves
+            // them through it (neighbours converge toward the wrap, then re-separate
+            // on the return leg), so mid-glide distance departs from shaped by >25%.
+            let ta = (
+                f32::from(a.laid_at.x) + f32::from(a.by.x),
+                f32::from(a.laid_at.y) + f32::from(a.by.y),
+            );
+            let tb = (
+                f32::from(b.laid_at.x) + f32::from(b.by.x),
+                f32::from(b.laid_at.y) + f32::from(b.by.y),
+            );
+            let tdist = ((tb.0 - ta.0).powi(2) + (tb.1 - ta.1).powi(2)).sqrt();
+            let shaped0 = (f32::from(b.dx) - f32::from(a.dx)).abs();
+            if shaped0 > 1. && (tdist - shaped0).abs() > 0.25 * shaped0 {
+                spread_seen = true;
+            }
+        }
+        if rest_gap <= 1. || (rb.1 - ra.1).abs() > 1. {
+            continue;
+        }
+        if line_changing(a) || line_changing(b) {
+            // L4/spread read the table's painted places (laid + by): the stream geometry
+            // itself. The probe adds the laid line's own advance differences (the greedy
+            // wrap and the laid wrap break a word differently), which are not the path's.
+            let ta = (
+                f32::from(a.laid_at.x) + f32::from(a.by.x),
+                f32::from(a.laid_at.y) + f32::from(a.by.y),
+            );
+            let tb = (
+                f32::from(b.laid_at.x) + f32::from(b.by.x),
+                f32::from(b.laid_at.y) + f32::from(b.by.y),
+            );
+            let tdist = ((tb.0 - ta.0).powi(2) + (tb.1 - ta.1).powi(2)).sqrt();
+            let shaped = (f32::from(b.dx) - f32::from(a.dx)).abs();
+            let shaped = if shaped > 1. { shaped } else { rest_gap };
+            if a.opacity > 0.05 && b.opacity > 0.05 && tdist < 0.15 * shaped - 0.5 {
+                // Corner exemption (spec L4): both glyphs within one shaped advance of
+                // a shared corner point, never fully coincident, at most 2 consecutive
+                // samples per pair (bookkept below and by the caller across samples).
+                let (fy, ty) = (f32::from(a.from_at.y), f32::from(a.to_at.y));
+                let corners = if ty > fy {
+                    [(a.edge_from, fy), (a.edge_to, ty)]
+                } else {
+                    [(0., fy), (0., ty)]
+                };
+                let near = |p: (f32, f32), c: (f32, f32)| {
+                    ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt() <= shaped
+                };
+                assert!(
+                    line_changing(a)
+                        && line_changing(b)
+                        && corners.iter().any(|c| near(ta, *c) && near(tb, *c)),
+                    "{label}: coincident ink {:?}..{:?} at {tdist:.2} px \
+                     (shaped {shaped:.1}, rest {rest_gap:.1}), not at a shared corner",
+                    a.range,
+                    b.range
+                );
+                assert!(
+                    tdist >= 0.05 * shaped - 0.5,
+                    "{label}: glyphs {:?}..{:?} fully coincident at the corner ({tdist:.2} px)",
+                    a.range,
+                    b.range
+                );
+                exempt_now.push((a.range.start, b.range.start));
+            }
+        } else {
+            assert!(
+                pb.0 > pa.0,
+                "{label}: same-row glyphs {:?}..{:?} out of order",
+                a.range,
+                b.range
+            );
+            let ratio = (pb.0 - pa.0) / rest_gap;
+            assert!(
+                (0.90..=1.15).contains(&ratio),
+                "{label}: same-row gap {:?}..{:?} is {ratio:.2}x shaped",
+                a.range,
+                b.range
+            );
+        }
+    }
+    exempt_seen.retain(|k, _| exempt_now.contains(k));
+    for k in exempt_now {
+        let n = exempt_seen.entry(k).or_insert(0);
+        *n += 1;
+        assert!(
+            *n <= 2,
+            "{label}: pair {k:?} exempt at the corner for {n} consecutive samples"
+        );
+    }
+    spread_seen
+}
+
+const STREAM_TEXT: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard \
+about themselves at the age of nine. Somebody in the class could do horses. Everybody else \
+concluded that drawing was a thing you either had or did not have, and went off to be good \
+at something else. Talent is a rumour you heard about yourself at the age of nine, and \
+everybody else in the class concluded that drawing was a thing you either had or did not.";
+
+fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32) {
+    use crate::design::motion;
+    let (ws, cx, block) = if to_w < 600. {
+        // Phone width opens in touch mode from the start (the desktop shell does not
+        // paint the editor there if touch is toggled on mid-session).
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+        let (ws, cx) = open_with_text(cx, STREAM_TEXT);
+        motion::set_reflow_for_test(true);
+        draw(cx, &ws, (from_w, to_h));
+        draw(cx, &ws, (from_w, to_h));
+        settle_open(&ws, cx);
+        let (block, _) = text_block(&ws, cx);
+        (ws, cx, block)
+    } else {
+        let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, from_w);
+        let (block, _) = text_block(&ws, cx);
+        (ws, cx, block)
+    };
+    // Land any glide the open registered, in real time: a frozen-clock entry surviving
+    // into the resize would seed glyphs from mid-flight places of an unrelated glide.
+    motion::freeze(None);
+    for _ in 0..500 {
+        frame(&ws, cx);
+        if reflow_state(&ws, cx).1 == 0 {
+            break;
+        }
+    }
+    motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (to_w, to_h));
+    let mut samples = Vec::new();
+    for ms in [0u64, 16, 32, 48, 80, 120, 152] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let map = origin_map(&ws, cx, block, (to_w, to_h));
+        let glyphs = stream_glyphs_of(&ws, cx, block);
+        let words = stream_words_of(&ws, cx, block);
+        assert!(
+            !map.is_empty(),
+            "{from_w}->{to_w} at {ms} ms: glyph probe empty ({} table glyphs)",
+            glyphs.len()
+        );
+        samples.push((ms, map, glyphs, words));
+    }
+    motion::freeze(Some(std::time::Duration::from_millis(168)));
+    frame(&ws, cx);
+    let rest = origin_map(&ws, cx, block, (to_w, to_h));
+    assert!(
+        !rest.is_empty(),
+        "{from_w}->{to_w}: the landed frame painted nothing"
+    );
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0,
+        "{from_w}->{to_w}: the stream table outlived its glide"
+    );
+    assert!(
+        stream_glyphs_of(&ws, cx, block).is_empty(),
+        "{from_w}->{to_w}: glyph entries survived landing"
+    );
+    let mut spread = false;
+    let mut exempt_seen: std::collections::HashMap<(usize, usize), u32> = Default::default();
+    for (ms, map, glyphs, words) in &samples {
+        let lh = words.first().map_or(31., |w| w.5);
+        let para = para_points(glyphs, map);
+        spread |= assert_stream_sample(
+            &format!("{from_w}->{to_w} at {ms} ms"),
+            glyphs,
+            words,
+            &para,
+            &rest,
+            lh,
+            &mut exempt_seen,
+        );
+    }
+    assert!(
+        spread,
+        "{from_w}->{to_w}: no line-changing word's glyphs departed from shaped distance mid-glide: G never painted"
+    );
+    motion::freeze(None);
+    if to_w < 600. {
+        cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    }
+}
+
+#[gpui::test]
+fn a_resize_streams_line_changers_along_the_text_path_and_lands(cx: &mut TestAppContext) {
+    stream_resize_case(cx, 1440., 1000., 900.);
+    stream_resize_case(cx, 1000., 1440., 900.);
+    stream_resize_case(cx, 500., 390., 844.);
+}
+
+#[gpui::test]
+fn a_continuous_resize_restreams_without_a_jump(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, 1440.);
+    let (block, _) = text_block(&ws, cx);
+    motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1000., 900.));
+    motion::freeze(Some(std::time::Duration::from_millis(48)));
+    frame(&ws, cx);
+    let before_glyphs = stream_glyphs_of(&ws, cx, block);
+    assert!(
+        !before_glyphs.is_empty(),
+        "no stream table before the retarget"
+    );
+    let before: std::collections::HashMap<usize, (f32, f32)> = before_glyphs
+        .iter()
+        .map(|g| {
+            (
+                g.range.start,
+                (
+                    f32::from(g.laid_at.x) + f32::from(g.by.x),
+                    f32::from(g.laid_at.y) + f32::from(g.by.y),
+                ),
+            )
+        })
+        .collect();
+    draw(cx, &ws, (700., 900.));
+    let after_glyphs = stream_glyphs_of(&ws, cx, block);
+    assert!(
+        !after_glyphs.is_empty(),
+        "no stream table after the retarget"
+    );
+    let mut checked = 0;
+    for g in &after_glyphs {
+        if let Some(p) = before.get(&g.range.start) {
+            let d = ((f32::from(g.from_at.x) - p.0).powi(2)
+                + (f32::from(g.from_at.y) - p.1).powi(2))
+            .sqrt();
+            assert!(
+                d <= 1.0,
+                "glyph {:?} jumped {d:.2} px at the retarget",
+                g.range
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked > 50,
+        "only {checked} glyphs carried over the retarget"
+    );
+    motion::freeze(Some(std::time::Duration::from_millis(48 + 176)));
+    frame(&ws, cx);
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "the restreamed glide never landed");
+    motion::freeze(None);
+}
+
+#[gpui::test]
+fn a_motion_off_builds_no_stream_table(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, 1440.);
+    let (block, _) = text_block(&ws, cx);
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1000., 900.));
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none(),
+        "Off kept re-wrap state: {change:?}"
+    );
+    assert!(
+        stream_glyphs_of(&ws, cx, block).is_empty(),
+        "Off built a stream table"
+    );
+    let rest = origin_map(&ws, cx, block, (1000., 900.));
+    let again = origin_map(&ws, cx, block, (1000., 900.));
+    assert_eq!(rest, again, "Off did not paint the rest layout at once");
+    motion::set_test_level(Some(motion::Level::Gentle));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1440., 900.));
+    motion::freeze(Some(std::time::Duration::from_millis(48)));
+    frame(&ws, cx);
+    let glyphs = stream_glyphs_of(&ws, cx, block);
+    assert!(!glyphs.is_empty(), "Gentle built no stream table");
+    let map = origin_map(&ws, cx, block, (1440., 900.));
+    let words = stream_words_of(&ws, cx, block);
+    let lh = words.first().map_or(31., |w| w.5);
+    motion::freeze(Some(std::time::Duration::from_millis(120)));
+    frame(&ws, cx);
+    let rest_gentle = origin_map(&ws, cx, block, (1440., 900.));
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "the Gentle glide outlived 110 ms");
+    let para = para_points(&glyphs, &map);
+    let mut exempt_seen: std::collections::HashMap<(usize, usize), u32> = Default::default();
+    assert_stream_sample(
+        "gentle at 48 ms",
+        &glyphs,
+        &words,
+        &para,
+        &rest_gentle,
+        lh,
+        &mut exempt_seen,
+    );
+    motion::set_test_level(None);
+    motion::freeze(None);
+}
+
+#[gpui::test]
+fn a_resize_selection_sits_on_the_streamed_glyphs(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, 1440.);
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, STREAM_TEXT.len());
+    motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1000., 900.));
+    motion::freeze(Some(std::time::Duration::from_millis(48)));
+    frame(&ws, cx);
+    let glyphs = stream_glyphs_of(&ws, cx, block);
+    assert!(
+        glyphs
+            .iter()
+            .any(|g| (f32::from(g.to_at.y) - f32::from(g.from_at.y)).abs() >= 0.5),
+        "no line-changing glyph mid-resize to carry the selection"
+    );
+    crate::editor::text::deco_probe::start();
+    let map = origin_map(&ws, cx, block, (1000., 900.));
+    let deco = crate::editor::text::deco_probe::take();
+    let mut checked = 0;
+    for (id, kind, range, bounds, _) in &deco {
+        if *id != block.0 || *kind != "selection" {
+            continue;
+        }
+        let Some(p) = map.get(&range.start) else {
+            continue;
+        };
+        let inside = p.0 >= f32::from(bounds.left()) - 2.
+            && p.0 <= f32::from(bounds.right()) + 2.
+            && p.1 >= f32::from(bounds.top()) - 2.
+            && p.1 <= f32::from(bounds.bottom()) + 2.;
+        assert!(
+            inside,
+            "selection piece {:?} at ({:.1},{:.1})-({:.1},{:.1}) misses its glyph at {p:?}",
+            range,
+            f32::from(bounds.left()),
+            f32::from(bounds.top()),
+            f32::from(bounds.right()),
+            f32::from(bounds.bottom())
+        );
+        checked += 1;
+    }
+    assert!(
+        checked > 10,
+        "only {checked} selection pieces sat on streamed glyphs"
+    );
+    motion::freeze(None);
+}
+
+/// The stream registration and glide-frame cost (spec Section 5), measured not asserted. Run
+/// with `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release -p delu-pad --bin
+/// delu-pad stream_frame_cost -- --ignored --nocapture`; the profile override only lets GPUI's
+/// debug-gated test probe compile, this bench times plain draws. LTR streams glyphs; the RTL
+/// long note keeps the word glide (B) in the same binary (its shaping differs, so that delta
+/// is indicative). The same LTR long note at motion Off registers nothing, so its layout frame
+/// bounds the registration addition from above (the G delta includes word registration too).
+/// The layout frame is the best of five alternating-width draws (registration runs on every
+/// draw; the best excludes shaping-cache misses and shared-machine load spikes), and the glide
+/// loop runs twice with the second run reported (the first warms caches).
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --release --ignored --nocapture"]
+fn stream_frame_cost(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let arabic = "العلم هو القوة التي تغير العالم من حولنا كل يوم بصمت وحكمة واتساق كبير. ";
+    let long_ltr = REFLOW_NOTE.repeat(12);
+    let long_rtl = arabic.repeat(120);
+    let many = format!("{}\n\n", STREAM_TEXT).repeat(240);
+    for (name, text, height) in [
+        ("LTR stream (G)", long_ltr.as_str(), 900.),
+        (
+            "LTR long note, motion Off (no registration)",
+            long_ltr.as_str(),
+            900.,
+        ),
+        ("RTL word glide (B)", long_rtl.as_str(), 900.),
+        ("240 visible blocks (G)", many.as_str(), 20000.),
+    ] {
+        if name.contains("motion Off") {
+            motion::set_test_level(Some(motion::Level::Off));
+        }
+        let (ws, cx) = if height == 900. {
+            open_reflow_note_with_text(cx, text, 1440.)
+        } else {
+            let (ws, cx) = open_with_text(cx, text);
+            crate::design::motion::set_reflow_for_test(true);
+            draw(cx, &ws, (1440., height));
+            draw(cx, &ws, (1440., height));
+            settle_open(&ws, cx);
+            (ws, cx)
+        };
+        motion::freeze(Some(std::time::Duration::ZERO));
+        let mut layout_ms = f64::INFINITY;
+        for w in [1000., 1440., 1000., 1440., 1000.] {
+            let t = std::time::Instant::now();
+            draw(cx, &ws, (w, height));
+            layout_ms = layout_ms.min(t.elapsed().as_secs_f64() * 1000.);
+            motion::freeze(Some(std::time::Duration::ZERO));
+        }
+        let registered = reflow_state(&ws, cx).1;
+        let mut draws = Vec::new();
+        for _ in 0..2 {
+            draws.clear();
+            for step in 0..32u64 {
+                motion::freeze(Some(std::time::Duration::from_millis(step * 8)));
+                let t = std::time::Instant::now();
+                frame(&ws, cx);
+                draws.push(t.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+        draws.sort_by(|a, b| a.total_cmp(b));
+        let p50 = draws[draws.len() / 2];
+        let p95 = draws[(draws.len() * 95 / 100).min(draws.len() - 1)];
+        println!(
+            "{name}: {registered} registered blocks, rewrap layout frame {layout_ms:.2} ms, \
+             glide frames p50 {p50:.2} ms p95 {p95:.2} ms (release harness)"
+        );
+        motion::set_test_level(None);
+        motion::freeze(None);
+    }
+}
+
+/// Isolated stream-registration cost (spec Section 5 gate): only the work B never does —
+/// `build_flow_glyphs` plus its first `expand_flow`, timed per paragraph in
+/// `ReflowAnim::paragraph` under `cfg(test)` — summed over the long note's registered
+/// paragraphs per draw. Cold: 20 fresh opens at distinct widths (shaping cache cold per
+/// width). Warm: 20 alternating-width draws on one workspace. Run with
+/// `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release -p delu-pad --bin
+/// delu-pad stream_registration_cost -- --ignored --nocapture`.
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --release --ignored --nocapture"]
+fn stream_registration_cost(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use crate::editor::take_stream_reg_times;
+    fn summarize(label: &str, samples_ms: &[f64], paragraphs: usize) {
+        let mut sorted = samples_ms.to_vec();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let median = sorted[sorted.len() / 2];
+        let p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
+        println!(
+            "{label}: {paragraphs} paragraphs/draw, registration median {median:.3} ms \
+             p95 {p95:.3} ms (n={})",
+            samples_ms.len()
+        );
+    }
+    fn draw_reg(cx: &mut VisualTestContext, ws: &Entity<Workspace>, w: f32) -> (f64, usize) {
+        let _ = take_stream_reg_times();
+        crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+        draw(cx, ws, (w, 900.));
+        let times = take_stream_reg_times();
+        (
+            times.iter().map(|t| t.as_secs_f64() * 1000.).sum(),
+            times.len(),
+        )
+    }
+    let long = REFLOW_NOTE.repeat(12);
+    let mut cold = Vec::new();
+    let mut cold_paras = 0;
+    for i in 0..20u32 {
+        let (ws, cx) = open_reflow_note_with_text(cx, &long, 1440.);
+        let (ms, paras) = draw_reg(cx, &ws, 1000. + i as f32 * 7.);
+        cold_paras = paras;
+        cold.push(ms);
+        motion::freeze(None);
+    }
+    summarize("cold (20 fresh opens)", &cold, cold_paras);
+    let (ws, cx) = open_reflow_note_with_text(cx, &long, 1440.);
+    let mut warm = Vec::new();
+    let mut warm_paras = 0;
+    for i in 0..20u32 {
+        let w = if i % 2 == 0 { 1000. } else { 1440. };
+        let (ms, paras) = draw_reg(cx, &ws, w);
+        warm_paras = paras;
+        warm.push(ms);
+    }
+    summarize("warm (20 alternating draws)", &warm, warm_paras);
+    motion::freeze(None);
+}

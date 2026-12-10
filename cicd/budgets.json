@@ -190,6 +190,18 @@
     "source": "CONSTITUTION Article 4: search results < 50 ms at 5k notes",
     "measured": null
   },
+  "latency.live_query_p95_ms.5k": {
+    "max": 0.26,
+    "status": "measured",
+    "source": "CONSTITUTION Article 4: live passage query (Connections), distinct text with embedding included, 5,000 notes. Measured 10 Dec 2026 (release, crates/delu-graph/benches/live_query.rs): hashing p95 0.0849 ms, stand-in potion p95 0.069 ms; before the perf pass hashing p95 was 0.3711 ms. Unchanged repeats are ~0.0001 ms (one-entry cache, text <= 8 KiB, k <= 64)",
+    "measured": 0.0849
+  },
+  "latency.live_query_p95_ms.20k": {
+    "max": 0.7,
+    "status": "measured",
+    "source": "CONSTITUTION Article 4: live passage query (Connections), distinct text with embedding included, 20,000 notes. Measured 10 Dec 2026 (release, crates/delu-graph/benches/live_query.rs): hashing p95 0.3452 ms, stand-in potion p95 0.2935 ms; before the perf pass hashing p95 was 1.1507 ms",
+    "measured": 0.3452
+  },
   "web.typing_frame_ms": {
     "max": 16,
     "status": "proposed",

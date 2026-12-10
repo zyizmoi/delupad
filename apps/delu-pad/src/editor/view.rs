@@ -4620,6 +4620,12 @@ impl Editor {
         self.reflow.borrow().debug_units(id)
     }
 
+    /// Test-only: a moving block's glyph-stream entries (empty when the word table paints).
+    #[cfg(test)]
+    pub(crate) fn reflow_glyphs_debug(&self, id: BlockId) -> Vec<super::text::GlyphPaint> {
+        self.reflow.borrow().debug_glyphs(id)
+    }
+
     /// Test-only: (units gliding, the largest painted offset, the largest row shift).
     #[cfg(test)]
     pub(crate) fn reflow_paint_debug(&self) -> (usize, f32, f32) {
