@@ -1400,3 +1400,52 @@ fn the_light_read_calls_the_model_once_per_spacing_and_marks_nothing_read_withou
         assert_eq!(llm.calls(), 2);
     });
 }
+
+/// A recorded-shaped reply, sanitised: three cards on three paragraphs, as a live Check me
+/// on a similar note returned. The first check stores all three; the second gets the same
+/// reply and stores nothing new, because every card is already on the note. The outcome
+/// distinguishes that (`Empty` with the validated count) from the model flagging nothing.
+#[test]
+fn a_check_me_that_only_repeats_what_is_there_reports_empty_with_the_validated_count() {
+    block_on(async {
+        const T1: &str = "When an adult says they cannot draw, they are repeating a verdict they heard at nine years old in a classroom where one child could draw horses.";
+        const T2: &str = "Nobody is born seeing better than anybody else; seeing is a set of habits that practice can change, like measuring one thing against another over time.";
+        const T3: &str = "Twelve weeks of looking at mugs taught my hand more than my eye, even though nothing about my eyes changed in all that time.";
+        const REPLY: &str = r#"{"annotations":[
+            {"block_id":"b2","quote":"they are repeating a verdict they heard at nine years old","kind":"assumption","fallacy_name":"","severity":"minor","confidence":"low","title":"One route, not the only one","body":"The classroom at nine is one route to this belief; repeated failure later is another.","question_for_author":"What would the adults who tried again and again report?","sources":[]},
+            {"block_id":"b3","quote":"Nobody is born seeing better than anybody else","kind":"steelman","fallacy_name":"","severity":"moderate","confidence":"high","title":"Strongest opposing case: innate differences","body":"Visual acuity and motor precision differ from birth and shape how quickly habits take hold.","question_for_author":"What would you expect in a diligent student who never improves?","sources":[]},
+            {"block_id":"b4","quote":"nothing about my eyes changed in all that time","kind":"question","fallacy_name":"","severity":"minor","confidence":"low","title":"Twelve weeks trained more than looking","body":"Twelve weeks also trains the hand; looking longer is one candidate cause among several.","question_for_author":"What if the twelve weeks mostly trained your hand?","sources":[]}
+        ],"nothing_to_flag":false}"#;
+        const NOTHING: &str = r#"{"annotations":[],"nothing_to_flag":true}"#;
+        let text = format!("# Talent\n\n{T1}\n\n{T2}\n\n{T3}\n");
+        let mut ws = open(&[("note.md", &text)]);
+        let llm = Arc::new(MockLlm::with_responses([REPLY, REPLY, NOTHING]));
+        let mut r = session(&llm, ReaderSettings::default());
+        let path = p("note.md");
+        r.open_note(&ws, &path).unwrap();
+        let blocks: Vec<BlockRef> = [1, 2, 3].map(BlockRef::Index).to_vec();
+        let first = r.check_me(&ws, &path, &blocks, 1_000).unwrap();
+        let out = r.run(&mut ws, first, 1_000).await.unwrap();
+        assert_eq!(
+            out.created().len(),
+            3,
+            "the first check lands its three cards"
+        );
+        assert_eq!(ws.annotations(&path).await.unwrap().len(), 3);
+        let second = r.check_me(&ws, &path, &blocks, 2_000).unwrap();
+        let out = r.run(&mut ws, second, 2_000).await.unwrap();
+        assert_eq!(
+            out,
+            RunOutcome::Empty { validated: 3 },
+            "the same reply again is all duplicates, and says so"
+        );
+        assert_eq!(ws.annotations(&path).await.unwrap().len(), 3);
+        let third = r.check_me(&ws, &path, &blocks, 3_000).unwrap();
+        let out = r.run(&mut ws, third, 3_000).await.unwrap();
+        assert_eq!(
+            out,
+            RunOutcome::Empty { validated: 0 },
+            "nothing to flag is empty with nothing validated"
+        );
+    });
+}

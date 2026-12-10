@@ -39,30 +39,51 @@ pub(super) const MENU_W: f32 = crate::design::menu_w::MD;
 /// Table handle: 44.5 left of the grid, centred on the column-dot row 16.5 above it.
 const TABLE_HANDLE_DX: f32 = 44.5;
 const TABLE_HANDLE_DY: f32 = 16.5 + 13.;
-/// The selection toolbar's items (design::toolbar): T▾, |, Highlight, Note,
-/// ≡▾, |, seven marks and 转为公式, A▾, |, 更多; Markdown documents drop ≡▾
-/// and A▾ (and the rule after ≡▾). Highlight and Note come first because they
-/// are what the app is for (DESIGN.md §7); their widths carry their labels.
-fn toolbar_widths(md: bool, highlight: f32, note: f32) -> Vec<f32> {
+/// The selection toolbar's items (design::toolbar): Highlight, Note, Copy and the
+/// Aa toggle form the primary row; the format group behind Aa adds turn-into,
+/// align (rich documents only), the seven marks, the colour split (rich only)
+/// and the grid/more button. Highlight and Note come first because they are what
+/// the app is for (DESIGN.md §7); their widths carry their labels.
+fn toolbar_widths(
+    md: bool,
+    format_open: bool,
+    highlight: f32,
+    note: f32,
+    copy: f32,
+    aa: f32,
+) -> Vec<f32> {
     use crate::design::toolbar::w;
-    let mut v = vec![w::DROPDOWN, w::SEPARATOR, highlight, note];
-    if !md {
-        v.extend([w::DROPDOWN, w::SEPARATOR])
+    let mut v = vec![highlight, note, copy, aa];
+    if format_open {
+        v.extend([w::SEPARATOR, w::DROPDOWN]);
+        if !md {
+            v.extend([w::DROPDOWN, w::SEPARATOR])
+        }
+        v.extend([w::TOGGLE; 7]);
+        if !md {
+            v.push(w::SPLIT)
+        }
+        v.extend([w::SEPARATOR, w::BUTTON]);
     }
-    v.extend([w::TOGGLE; 7]);
-    if !md {
-        v.push(w::SPLIT)
-    }
-    v.extend([w::SEPARATOR, w::BUTTON]);
     v
 }
 
-/// The x of the colour split in the bar (a Markdown page draws none): after
-/// turn-into, Highlight, Note, align, the seven marks and the split.
-const COLOR_AT: usize = 13;
+/// The x of the colour split in the open format group (a Markdown page draws none):
+/// after the primary row, turn-into, align and the seven marks.
+const COLOR_AT: usize = 15;
 
 fn color_x(at_x: &[f32]) -> f32 {
     at_x.get(COLOR_AT).copied().unwrap_or(0.)
+}
+
+impl Editor {
+    /// Aa's group is open for this selection: it closes when the selection
+    /// collapses or its first block changes (`toolbar` resets the stored state).
+    fn tb_format_open(&self) -> bool {
+        self.tb_format
+            && !self.core.sel.is_collapsed()
+            && self.tb_format_block == Some(self.core.ordered().0.block)
+    }
 }
 /// Callout hover bar: a toolbar with the palette button; it floats 9px
 /// above the callout, centred on it.
@@ -1746,7 +1767,21 @@ impl Editor {
         }
     }
 
-    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn toolbar(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Aa's group belongs to the selection it opened on: a collapsed selection or a
+        // new first block closes it (and any dropdown it held), whatever path made it.
+        if self.tb_format && !self.tb_format_open() {
+            self.tb_format = false;
+            self.tb_format_block = None;
+        }
+        if !self.tb_format
+            && matches!(
+                self.menu,
+                Some(Menu::TurnInto | Menu::Align | Menu::Color | Menu::TbMore)
+            )
+        {
+            self.menu = None;
+        }
         let dropdown = match &self.menu {
             None => None,
             Some(m @ (Menu::TurnInto | Menu::Align | Menu::Color | Menu::TbMore)) => {
@@ -1788,7 +1823,19 @@ impl Editor {
             + 10.;
         let note_w =
             10. + 16. + 6. + crate::delu_shell::bar_text_w(window, "Note", g.text, weight) + 10.;
-        let (at_x, tw) = toolbar_layout(&toolbar_widths(self.markdown, hl_w, note_w));
+        let copy_w =
+            10. + 16. + 6. + crate::delu_shell::bar_text_w(window, "Copy", g.text, weight) + 10.;
+        let aa_w =
+            10. + crate::delu_shell::bar_text_w(window, "Aa", g.text, FontWeight::BOLD) + 10.;
+        let format_open = self.tb_format_open();
+        let (at_x, tw) = toolbar_layout(&toolbar_widths(
+            self.markdown,
+            format_open,
+            hl_w,
+            note_w,
+            copy_w,
+            aa_w,
+        ));
         // `hp` and the point-of probes are window coordinates, as is the `at` position below;
         // the column's left is the canvas origin plus the layout's own left margin.
         let origin_x = self.content_origin.get().x;
@@ -1823,6 +1870,7 @@ impl Editor {
                         get: fn(&Marks) -> bool| {
             let active = self.mark_active(get);
             Toggle::new(id)
+                .debug_name(id)
                 .editor_icon(ic)
                 .pressed(active)
                 .tip_md(tip, Some(keys), md)
@@ -1873,6 +1921,7 @@ impl Editor {
         // A menu's trigger: its glyph and a chevron, `muted` while the menu is open.
         let trigger = |id: &'static str, ic: &str, m: Menu| {
             Button::ghost(id)
+                .debug_name(id)
                 .sized(ButtonSize::Sm)
                 .editor_icon(ic.to_string())
                 .icon_end("chevron-down")
@@ -1888,8 +1937,8 @@ impl Editor {
         // Where the dropdowns' buttons start; the colour panel is wider than the
         // bar's right-hand section, so it is right-aligned inside the bar
         // instead of hanging past its edge (#95).
-        let x_turn = at_x[0];
-        let x_align = at_x[2];
+        let x_turn = at_x.get(5).copied().unwrap_or(0.);
+        let x_align = at_x.get(6).copied().unwrap_or(0.);
         // a Markdown page has no colour button (nor the ones before it): nothing to place
         let x_color = if self.markdown {
             0.
@@ -1956,122 +2005,183 @@ impl Editor {
                 .child(tile)
                 .child(label)
         };
-        let bar = Toolbar::new("toolbar")
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                trigger("tb-turn", kind_icon(&head_kind), Menu::TurnInto)
-                    .on_hover(hover(Menu::TurnInto))
-                    .on_mouse_down(MouseButton::Left, open(Menu::TurnInto)),
+        let copy_btn = div()
+            .id("tb-copy")
+            .when(cfg!(test), |d| d.debug_selector(|| "tb-copy".into()))
+            .flex_none()
+            .h(px(32.))
+            .w(px(copy_w))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(g.button_r))
+            .cursor_default()
+            .text_size(px(g.text))
+            .text_color(crate::design::color::foreground())
+            .hover(|s| s.bg(crate::design::color::muted()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |e, _, _, cx| {
+                    cx.stop_propagation();
+                    let _ = e.copy_selection(cx);
+                }),
             )
-            .child(sep())
-            .when(self.markdown, |d| {
-                d.child(reader_btn("tb-highlight", "Highlight", hl_w, true))
-                    .child(reader_btn("tb-note", "Note", note_w, false))
-            })
-            .when(!self.markdown, |d| {
-                d.child(
-                    trigger("tb-align", align_icon, Menu::Align)
-                        .on_hover(hover(Menu::Align))
-                        .on_mouse_down(MouseButton::Left, open(Menu::Align)),
-                )
-                .child(sep())
-            })
-            .child(mark_btn(
-                "tb-b",
-                "bold",
-                crate::settings::text("粗体"),
-                crate::shortcuts::hint("editor::Bold", "⌘ + B"),
-                Some(crate::settings::text("**文本** 空格")),
-                Mark::Bold,
-                |m| m.bold,
+            .tip_md("Copy", Some(crate::shortcuts::hint("Copy", "⌘ + C")), None)
+            .child(crate::design::icon(
+                "copy",
+                16.,
+                crate::design::color::foreground(),
             ))
-            .child(mark_btn(
-                "tb-s",
-                "strikethrough",
-                crate::settings::text("删除线"),
-                crate::shortcuts::hint("editor::Strike", "⌘ + Shift + X"),
-                Some(crate::settings::text("~~文本~~ 空格")),
-                Mark::Strike,
-                |m| m.strike,
-            ))
-            .child(mark_btn(
-                "tb-i",
-                "italic",
-                crate::settings::text("斜体"),
-                crate::shortcuts::hint("editor::Italic", "⌘ + I"),
-                Some(crate::settings::text("*文本* 空格")),
-                Mark::Italic,
-                |m| m.italic,
-            ))
-            .child(mark_btn(
-                "tb-u",
-                "underline",
-                crate::settings::text("下划线"),
-                crate::shortcuts::hint("editor::Underline", "⌘ + U"),
-                Some(crate::settings::text("~文本~ 空格")),
-                Mark::Underline,
-                |m| m.underline,
-            ))
-            .child(
-                // 链接 makes one, so it is never pressed; a toggle for its size
-                Toggle::new("tb-link")
-                    .editor_icon("link")
-                    .tip_above(crate::settings::text("链接"), None)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|e, _, window, cx| {
-                            cx.stop_propagation();
-                            e.link_from_selection(window, cx);
-                        }),
-                    ),
+            .child("Copy");
+        // Aa opens the format group; the toggle's fill is the group's open state.
+        let aa_btn = div()
+            .id("tb-format")
+            .when(cfg!(test), |d| d.debug_selector(|| "tb-format".into()))
+            .flex_none()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |e, _, _, cx| {
+                    cx.stop_propagation();
+                    e.menu = None;
+                    if e.tb_format_open() {
+                        e.tb_format = false;
+                        e.tb_format_block = None;
+                    } else {
+                        e.tb_format = true;
+                        e.tb_format_block = Some(e.core.ordered().0.block);
+                    }
+                    cx.notify();
+                }),
             )
-            .child(mark_btn(
-                "tb-code",
-                "code",
-                crate::settings::text("代码"),
-                crate::shortcuts::hint("editor::InlineCode", "⌘ + Control + C"),
-                Some(crate::settings::text("`代码`")),
-                Mark::Code,
-                |m| m.code,
-            ))
             .child(
-                // 转为公式 acts, it is never pressed; a toggle for its size, as 链接
-                Toggle::new("tb-equation")
-                    .editor_icon("sigma")
-                    .tip_md(
-                        crate::settings::text("转为公式"),
-                        None,
-                        Some(crate::settings::text("$$文字$$")),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|e, _, window, cx| {
-                            cx.stop_propagation();
-                            e.menu = None;
-                            e.selection_to_equation(window, cx);
-                        }),
-                    ),
-            )
-            .when(!self.markdown, |d| {
-                d.child(self.color_split("tb-color", matches!(dropdown, Some(Menu::Color)), cx))
-            })
-            .child(sep())
-            .child(
-                Button::ghost("tb-more")
-                    .sized(ButtonSize::Sm)
-                    .editor_icon("layout-grid")
-                    .has_popup()
-                    .selected(matches!(dropdown, Some(Menu::TbMore)))
-                    .on_hover(hover(Menu::TbMore))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|e, _, _, cx| {
-                            cx.stop_propagation();
-                            e.menu = Some(Menu::TbMore);
-                            cx.notify();
-                        }),
-                    ),
+                Toggle::new("tb-format-toggle")
+                    .label("Aa")
+                    .pressed(format_open)
+                    .tip_above("Format", None),
             );
+        let mut bar = Toolbar::new("toolbar")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(reader_btn("tb-highlight", "Highlight", hl_w, true))
+            .child(reader_btn("tb-note", "Note", note_w, false))
+            .child(copy_btn)
+            .child(aa_btn);
+        if format_open {
+            bar = bar
+                .child(sep())
+                .child(
+                    trigger("tb-turn", kind_icon(&head_kind), Menu::TurnInto)
+                        .on_hover(hover(Menu::TurnInto))
+                        .on_mouse_down(MouseButton::Left, open(Menu::TurnInto)),
+                )
+                .when(!self.markdown, |d| {
+                    d.child(
+                        trigger("tb-align", align_icon, Menu::Align)
+                            .on_hover(hover(Menu::Align))
+                            .on_mouse_down(MouseButton::Left, open(Menu::Align)),
+                    )
+                    .child(sep())
+                })
+                .child(mark_btn(
+                    "tb-b",
+                    "bold",
+                    crate::settings::text("粗体"),
+                    crate::shortcuts::hint("editor::Bold", "⌘ + B"),
+                    Some(crate::settings::text("**文本** 空格")),
+                    Mark::Bold,
+                    |m| m.bold,
+                ))
+                .child(mark_btn(
+                    "tb-s",
+                    "strikethrough",
+                    crate::settings::text("删除线"),
+                    crate::shortcuts::hint("editor::Strike", "⌘ + Shift + X"),
+                    Some(crate::settings::text("~~文本~~ 空格")),
+                    Mark::Strike,
+                    |m| m.strike,
+                ))
+                .child(mark_btn(
+                    "tb-i",
+                    "italic",
+                    crate::settings::text("斜体"),
+                    crate::shortcuts::hint("editor::Italic", "⌘ + I"),
+                    Some(crate::settings::text("*文本* 空格")),
+                    Mark::Italic,
+                    |m| m.italic,
+                ))
+                .child(mark_btn(
+                    "tb-u",
+                    "underline",
+                    crate::settings::text("下划线"),
+                    crate::shortcuts::hint("editor::Underline", "⌘ + U"),
+                    Some(crate::settings::text("~文本~ 空格")),
+                    Mark::Underline,
+                    |m| m.underline,
+                ))
+                .child(
+                    // 链接 makes one, so it is never pressed; a toggle for its size
+                    Toggle::new("tb-link")
+                        .debug_name("tb-link")
+                        .editor_icon("link")
+                        .tip_above(crate::settings::text("链接"), None)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|e, _, window, cx| {
+                                cx.stop_propagation();
+                                e.link_from_selection(window, cx);
+                            }),
+                        ),
+                )
+                .child(mark_btn(
+                    "tb-code",
+                    "code",
+                    crate::settings::text("代码"),
+                    crate::shortcuts::hint("editor::InlineCode", "⌘ + Control + C"),
+                    Some(crate::settings::text("`代码`")),
+                    Mark::Code,
+                    |m| m.code,
+                ))
+                .child(
+                    // 转为公式 acts, it is never pressed; a toggle for its size, as 链接
+                    Toggle::new("tb-equation")
+                        .debug_name("tb-equation")
+                        .editor_icon("sigma")
+                        .tip_md(
+                            crate::settings::text("转为公式"),
+                            None,
+                            Some(crate::settings::text("$$文字$$")),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|e, _, window, cx| {
+                                cx.stop_propagation();
+                                e.menu = None;
+                                e.selection_to_equation(window, cx);
+                            }),
+                        ),
+                )
+                .when(!self.markdown, |d| {
+                    d.child(self.color_split("tb-color", matches!(dropdown, Some(Menu::Color)), cx))
+                })
+                .child(sep())
+                .child(
+                    Button::ghost("tb-more")
+                        .debug_name("tb-more")
+                        .sized(ButtonSize::Sm)
+                        .editor_icon("layout-grid")
+                        .has_popup()
+                        .selected(matches!(dropdown, Some(Menu::TbMore)))
+                        .on_hover(hover(Menu::TbMore))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|e, _, _, cx| {
+                                cx.stop_propagation();
+                                e.menu = Some(Menu::TbMore);
+                                cx.notify();
+                            }),
+                        ),
+                );
+        }
 
         let drop_el: Option<AnyElement> = match dropdown {
             Some(Menu::TurnInto) => {
@@ -2887,17 +2997,24 @@ impl Editor {
 mod tests {
     use super::{COLOR_AT, color_x, toolbar_widths};
 
-    /// The bar's slots: Highlight and Note sit right after turn-into, and the
-    /// colour split still starts at `COLOR_AT` (Markdown draws no colour split).
+    /// The bar's slots: Highlight, Note, Copy and Aa form the primary row, and the
+    /// format group behind Aa keeps the colour split at `COLOR_AT` (Markdown open
+    /// draws no colour split; closed draws no format group at all).
     #[test]
-    fn the_bar_has_a_colour_slot_after_the_reader_buttons() {
-        let md = toolbar_widths(true, 100., 60.);
-        let rich = toolbar_widths(false, 100., 60.);
-        assert_eq!(md.len(), 13);
-        assert_eq!(rich.len(), 16);
-        assert_eq!((rich[2], rich[3]), (100., 60.));
+    fn the_bar_has_a_colour_slot_after_the_format_group() {
+        use crate::design::toolbar::w;
+        let closed = toolbar_widths(false, false, 100., 60., 70., 40.);
+        assert_eq!(closed, vec![100., 60., 70., 40.]);
+        let md = toolbar_widths(true, true, 100., 60., 70., 40.);
+        let rich = toolbar_widths(false, true, 100., 60., 70., 40.);
+        assert_eq!(md.len(), 15);
+        assert_eq!(rich.len(), 18);
+        assert_eq!((rich[0], rich[1], rich[2], rich[3]), (100., 60., 70., 40.));
+        assert_eq!(rich[5], w::DROPDOWN);
+        assert_eq!(rich[6], w::DROPDOWN);
         let (at, _) = crate::design::toolbar::toolbar_layout(&rich);
         assert_eq!(color_x(&at), at[COLOR_AT]);
-        assert_eq!(rich[COLOR_AT], crate::design::toolbar::w::SPLIT);
+        assert_eq!(rich[COLOR_AT], w::SPLIT);
+        assert!(!md.contains(&w::SPLIT));
     }
 }

@@ -374,6 +374,11 @@ pub struct Editor {
     pub menu_hovered: bool,
     /// Toolbar suppressed after typing / Esc until the selection changes.
     pub toolbar_hidden: bool,
+    /// The selection bar shows its format group (the Aa toggle, `overlays::toolbar`).
+    pub(super) tb_format: bool,
+    /// The block the selection started in when Aa opened; the group closes when the
+    /// selection collapses or moves to another block.
+    pub(super) tb_format_block: Option<BlockId>,
     /// The window is in 专注模式: Esc with nothing else to cancel leaves it (`EditorEvent::FocusEscape`).
     pub focus_mode: bool,
     /// Typing hides the mouse pointer until it moves, as browsers do, so the
@@ -758,6 +763,8 @@ impl Editor {
             menu_last: None,
             menu_hovered: false,
             toolbar_hidden: false,
+            tb_format: false,
+            tb_format_block: None,
             focus_mode: false,
             pointer_hidden: false,
             autoscroll: false,
@@ -2789,7 +2796,7 @@ impl Editor {
         self.changed(window, cx);
     }
 
-    fn copy_selection(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn copy_selection(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((text, blocks)) = self.core.copied() else {
             return false;
         };

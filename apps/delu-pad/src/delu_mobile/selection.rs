@@ -34,9 +34,9 @@ pub(crate) enum BarItem {
     Italic,
     /// Wikilink.
     Link,
-    /// Show the rest.
-    More,
-    /// Back from the rest.
+    /// Formatting, behind Aa.
+    Aa,
+    /// Back from the format group.
     Back,
 }
 
@@ -50,11 +50,11 @@ pub(crate) enum BarSlot {
 }
 
 /// The bar's contents. Highlight and Note come first because they are what this app is for, then
-/// Copy; Cut, Paste, bold, italic and link sit on the bar on tablets and behind "more" on phones.
-pub(crate) fn bar_slots(compact: bool, more_open: bool) -> Vec<BarSlot> {
+/// Copy and Aa; Aa opens the format group (Cut, Paste, bold, italic, link) at every width.
+pub(crate) fn bar_slots(format_open: bool) -> Vec<BarSlot> {
     use BarItem::*;
     use BarSlot::{Item, Sep};
-    if compact && more_open {
+    if format_open {
         return vec![
             Item(Back),
             Sep,
@@ -66,23 +66,7 @@ pub(crate) fn bar_slots(compact: bool, more_open: bool) -> Vec<BarSlot> {
             Item(Link),
         ];
     }
-    if compact {
-        vec![Item(Highlight), Item(Note), Sep, Item(Copy), Item(More)]
-    } else {
-        vec![
-            Item(Highlight),
-            Item(Note),
-            Sep,
-            Item(Copy),
-            Item(Cut),
-            Item(Paste),
-            Sep,
-            Item(Bold),
-            Item(Italic),
-            Item(Link),
-            Item(More),
-        ]
-    }
+    vec![Item(Highlight), Item(Note), Sep, Item(Copy), Item(Aa)]
 }
 
 /// An estimate of an item's width, for centring the bar before it is laid out.
@@ -93,7 +77,7 @@ fn item_w(i: BarItem) -> f32 {
         BarItem::Copy => 72.,
         BarItem::Cut => 62.,
         BarItem::Paste => 72.,
-        BarItem::Bold | BarItem::Italic | BarItem::Link | BarItem::More | BarItem::Back => 44.,
+        BarItem::Bold | BarItem::Italic | BarItem::Link | BarItem::Aa | BarItem::Back => 44.,
     }
 }
 
@@ -134,7 +118,7 @@ pub(crate) const TIGHT_ICON_W: f32 = 38.;
 fn tight_item_w(i: BarItem) -> f32 {
     match i {
         BarItem::Highlight => TIGHT_HIGHLIGHT_W,
-        BarItem::Bold | BarItem::Italic | BarItem::Link | BarItem::More | BarItem::Back => {
+        BarItem::Bold | BarItem::Italic | BarItem::Link | BarItem::Aa | BarItem::Back => {
             TIGHT_ICON_W
         }
         other => item_w(other),
@@ -210,10 +194,8 @@ pub(crate) fn knob_centres(
 mod tests {
     use super::*;
 
-    #[test]
-    fn phone_bar_is_highlight_note_copy_more() {
-        use BarItem::*;
-        let items: Vec<_> = bar_slots(true, false)
+    fn items_of(slots: Vec<BarSlot>) -> Vec<BarItem> {
+        slots
             .into_iter()
             .filter_map(|s| {
                 if let BarSlot::Item(i) = s {
@@ -222,38 +204,22 @@ mod tests {
                     None
                 }
             })
-            .collect();
-        assert_eq!(items, vec![Highlight, Note, Copy, More]);
+            .collect()
     }
 
     #[test]
-    fn tablet_bar_adds_cut_paste_bold_italic_link() {
+    fn closed_bar_is_highlight_note_copy_aa_at_every_width() {
         use BarItem::*;
-        let items: Vec<_> = bar_slots(false, false)
-            .into_iter()
-            .filter_map(|s| {
-                if let BarSlot::Item(i) = s {
-                    Some(i)
-                } else {
-                    None
-                }
-            })
-            .collect();
+        assert_eq!(items_of(bar_slots(false)), vec![Highlight, Note, Copy, Aa]);
+    }
+
+    #[test]
+    fn aa_open_shows_the_rest() {
+        use BarItem::*;
         assert_eq!(
-            items,
-            vec![Highlight, Note, Copy, Cut, Paste, Bold, Italic, Link, More]
+            items_of(bar_slots(true)),
+            vec![Back, Cut, Paste, Bold, Italic, Link]
         );
-    }
-
-    #[test]
-    fn phone_more_shows_the_rest() {
-        let w = bar_slots(true, true);
-        assert!(
-            w.contains(&BarSlot::Item(BarItem::Cut))
-                && w.contains(&BarSlot::Item(BarItem::Paste))
-                && w.contains(&BarSlot::Item(BarItem::Back))
-        );
-        assert!(!w.contains(&BarSlot::Item(BarItem::Highlight)));
     }
 
     #[test]

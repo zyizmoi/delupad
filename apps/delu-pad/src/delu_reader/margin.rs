@@ -839,7 +839,11 @@ impl MarginView {
             .leaving()
             .and_then(|_| self.last_sheet.borrow().clone());
         let leaving = pres.leaving();
-        let layer = if consent_up && compact {
+        // One transient layer at a time (QA3/F14): while the drawer is up the sheet is not
+        // drawn at all, not even its exit ghost — the drawer slides in over a sheet that
+        // opening it already closed, so the two never paint together.
+        let drawer_up = compact && self.ws.upgrade().is_some_and(|w| w.read(cx).mobile.drawer);
+        let layer = if (consent_up || drawer_up) && compact {
             None
         } else {
             open.filter(|_| !calm).or(ghost.as_ref()).map(|c| {

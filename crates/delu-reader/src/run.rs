@@ -74,18 +74,27 @@ impl PendingRun {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum RunOutcome {
-    /// The run was applied. May be empty: "nothing to flag" is the normal result.
+    /// The run was applied and stored these annotations.
     Created(Vec<Annotation>),
+    /// The run was applied but stored nothing: the model flagged nothing
+    /// (`validated` is 0), or every card that passed the checks was already
+    /// on the note or could not be anchored there (`validated` counts them).
+    /// A manual Check me can say which of the two it was; an automatic run
+    /// stays silent either way.
+    Empty {
+        /// How many cards passed the checks (0 when the model flagged nothing).
+        validated: usize,
+    },
     /// A reviewed block changed while the model was answering; nothing was stored.
     Discarded,
 }
 
 impl RunOutcome {
-    /// The annotations created, empty for a discarded run.
+    /// The annotations created, empty for a discarded or empty run.
     pub fn created(&self) -> &[Annotation] {
         match self {
             Self::Created(a) => a,
-            Self::Discarded => &[],
+            Self::Empty { .. } | Self::Discarded => &[],
         }
     }
 }
