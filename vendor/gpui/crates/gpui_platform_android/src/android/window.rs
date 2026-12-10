@@ -46,6 +46,10 @@ impl PlatformAtlas for NoopAtlas {
     fn texture_bytes(&self, _texture_id: AtlasTextureId) -> usize {
         0
     }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        false
+    }
 }
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use ndk::native_window::NativeWindow;

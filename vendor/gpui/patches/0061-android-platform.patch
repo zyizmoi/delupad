@@ -5,7 +5,7 @@ Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gp
 
 diff --git a/crates/gpui_platform_android/Cargo.toml b/crates/gpui_platform_android/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f20f76ab6894135209052b4c0e425da8dc3df1e
+index 0000000000000000000000000000000000000000..6bbd7882582a68a71f7b68e6996f35ac4a2463c5
 --- /dev/null
 +++ b/crates/gpui_platform_android/Cargo.toml
 @@ -0,0 +1,31 @@
@@ -54,7 +54,7 @@ index 0000000000000000000000000000000000000000..083c003f0b2cdffb197ecee518417ec6
 +PlatformWindow traits; see vendor/PATCHES.md (patch 0061) for what changed.
 diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..250f10524d2d286b1f646a92bb93937e18417e3c
+index 0000000000000000000000000000000000000000..4531da7d6004baad918d305f2d6c39301c774227
 --- /dev/null
 +++ b/crates/gpui_platform_android/src/android.rs
 @@ -0,0 +1,60 @@
@@ -720,7 +720,7 @@ index 0000000000000000000000000000000000000000..74fbfb13b733049760d9a9fd4ed3c6a9
 +}
 diff --git a/crates/gpui_platform_android/src/android/ime.rs b/crates/gpui_platform_android/src/android/ime.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..752b03a3ca773b5b9e887adac97a7f941dde6d95
+index 0000000000000000000000000000000000000000..30f23f2b76cf259031a9da0f3d0249a78f13e9fb
 --- /dev/null
 +++ b/crates/gpui_platform_android/src/android/ime.rs
 @@ -0,0 +1,184 @@
@@ -2753,7 +2753,7 @@ index 0000000000000000000000000000000000000000..696a7f8235a4c7a81e88a94b4d46f1b9
 +}
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3964255cff431bb1567202c8d3944f2895721e60
+index 0000000000000000000000000000000000000000..cb35fe986b8eacf5f4e03564378da58d93d1d562
 --- /dev/null
 +++ b/crates/gpui_platform_android/src/android/platform.rs
 @@ -0,0 +1,971 @@
@@ -3730,10 +3730,10 @@ index 0000000000000000000000000000000000000000..3964255cff431bb1567202c8d3944f28
 +}
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..37de76bbae8157521cbee0659e5942649b6601bd
+index 0000000000000000000000000000000000000000..3cc300224bcae2b8132a5aa463d9aca1c0ecb573
 --- /dev/null
 +++ b/crates/gpui_platform_android/src/android/window.rs
-@@ -0,0 +1,1111 @@
+@@ -0,0 +1,1115 @@
 +use std::{
 +    cell::{Cell, RefCell},
 +    ops::Range,
@@ -3777,6 +3777,10 @@ index 0000000000000000000000000000000000000000..37de76bbae8157521cbee0659e594264
 +
 +    fn texture_bytes(&self, _texture_id: AtlasTextureId) -> usize {
 +        0
++    }
++
++    fn take_glyphs_invalidated(&self) -> bool {
++        false
 +    }
 +}
 +use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
@@ -4847,7 +4851,7 @@ index 0000000000000000000000000000000000000000..37de76bbae8157521cbee0659e594264
 +}
 diff --git a/crates/gpui_platform_android/src/gpui_platform_android.rs b/crates/gpui_platform_android/src/gpui_platform_android.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8c3a3206a6abc6864b80c13e80fe05c548165da
+index 0000000000000000000000000000000000000000..414fda31900706c5a975d2e4f97c2ea982170fcb
 --- /dev/null
 +++ b/crates/gpui_platform_android/src/gpui_platform_android.rs
 @@ -0,0 +1,120 @@

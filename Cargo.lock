@@ -2750,6 +2750,7 @@ dependencies = [
  "anyhow",
  "console_error_panic_hook",
  "gpui",
+ "gpui_platform_android",
  "gpui_platform_ios",
  "gpui_platform_linux",
  "gpui_platform_macos",
