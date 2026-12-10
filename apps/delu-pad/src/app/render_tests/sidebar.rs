@@ -118,6 +118,20 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
 fn the_block_handle_sits_in_the_panes_gutter_beside_the_text(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# T\n\n## N\n\none two three\n\nsix seven eight\n");
     let (first, _) = text_blocks(&ws, cx)[0];
+    let heading = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| {
+                matches!(
+                    e.core.kind_of(u.id),
+                    Some(crate::model::BlockKind::Heading { level: 2, .. })
+                )
+            })
+            .map(|u| u.id)
+            .expect("an H2")
+    });
     for (width, open, panel) in [
         (1440., true, false),
         (1440., false, false),
