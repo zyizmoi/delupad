@@ -859,8 +859,8 @@ fn the_meaning_tab_carries_its_reason(cx: &mut TestAppContext) {
     );
 }
 
-/// Slice 11 (E1), as amended by Connections slice A: the panel's List opens with Linked here —
-/// quoted lines first — and a quoted line previews in place; only its Open button opens the
+/// Slice 11 (E1), as amended by slices A and B: Linked here stands inside the panel's
+/// Links group — a quoted line previews in place; only its Open button opens the
 /// linking note at its block, with the quoted words selected.
 #[gpui::test]
 fn linked_here_in_the_panel_opens_the_linking_note_at_its_block(cx: &mut TestAppContext) {
@@ -900,8 +900,12 @@ fn linked_here_in_the_panel_opens_the_linking_note_at_its_block(cx: &mut TestApp
     });
     draw(cx, &ws, (1440., 900.));
     assert!(
+        cx.debug_bounds("gx-group-links").is_some(),
+        "the Links group stands in the panel"
+    );
+    assert!(
         cx.debug_bounds("gx-linked-here").is_some(),
-        "Linked here heads the panel List"
+        "Linked here inside the Links group"
     );
     let line = cx
         .debug_bounds("gx-linked-line-0-0")
@@ -951,11 +955,12 @@ fn linked_here_in_the_panel_opens_the_linking_note_at_its_block(cx: &mut TestApp
     });
 }
 
-/// Slice 11 (E1): the panel's three tabs switch its body, and at 1440 the panel is the
-/// 340 px column at the window's right edge with the note's measure intact beside it —
-/// the margin's place, never a sheet over the text.
+/// Slice 11 (E1), as amended by Connections slice B: the panel's filter chips keep one
+/// group on screen, and at 1440 the panel is the 340 px column at the window's right
+/// edge with the note's measure intact beside it — the margin's place, never a sheet
+/// over the text. There is no Graph tab and no mini-graph compass.
 #[gpui::test]
-fn the_connections_panel_tabs_switch_and_stand_beside_the_note(cx: &mut TestAppContext) {
+fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_a_tension(cx);
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
     draw_graph_until_ready(cx, &ws, (1440., 900.));
@@ -982,52 +987,49 @@ fn the_connections_panel_tabs_switch_and_stand_beside_the_note(cx: &mut TestAppC
         text.right() < panel.origin.x - px(40.),
         "the measure keeps its gutter: text {text:?}, panel {panel:?}"
     );
-    assert!(cx.debug_bounds("cx-seg-List").is_some(), "the List tab");
     assert!(
-        cx.debug_bounds("cx-seg-Tensions").is_some(),
-        "the Tensions tab"
-    );
-    assert!(
-        cx.debug_bounds("gx-panel-tensions").is_none(),
-        "List first, no tensions body"
-    );
-    // Tensions: this note's tensions, carded as on the Graph page
-    let seg = cx
-        .debug_bounds("cx-seg-Tensions")
-        .expect("the Tensions tab");
-    cx.simulate_click(seg.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-panel-tensions").is_some(),
-        "the Tensions tab shows this note's tensions"
+        cx.debug_bounds("cx-seg-Graph").is_none(),
+        "no Graph tab on the panel"
     );
     assert!(
-        cx.debug_bounds("gx-tension-card-0").is_some(),
-        "the seeded tension is carded in the panel"
+        cx.debug_bounds("gx-compass-node-0").is_none(),
+        "no mini-graph compass in the panel"
     );
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.gx.panel_tab),
-        crate::delu_graph::ui::PanelTab::Tensions
-    );
-    // Graph: the local map replaces the tensions body
-    let seg = cx.debug_bounds("cx-seg-Graph").expect("the Graph tab");
-    cx.simulate_click(seg.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
     assert!(
-        cx.debug_bounds("gx-panel-tensions").is_none(),
-        "off Tensions on the Graph tab"
+        cx.debug_bounds("gx-filter-All").is_some(),
+        "the All chip first"
     );
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.gx.panel_tab),
-        crate::delu_graph::ui::PanelTab::Graph
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_some(),
+        "the Tensions group stands in the one list"
     );
-    // List again
-    let seg = cx.debug_bounds("cx-seg-List").expect("the List tab");
-    cx.simulate_click(seg.center(), gpui::Modifiers::none());
+    let chip = cx
+        .debug_bounds("cx-filter-Tensions")
+        .expect("the Tensions chip");
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
-        ws.read_with(cx, |w, _| w.gx.panel_tab),
-        crate::delu_graph::ui::PanelTab::List
+        ws.read_with(cx, |w, _| w.gx.panel_filter),
+        crate::delu_graph::ui::PanelFilter::Tensions
+    );
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_some(),
+        "only the Tensions group under its chip"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-links").is_none(),
+        "the Links group filtered out"
+    );
+    let chip = cx.debug_bounds("cx-filter-All").expect("the All chip");
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.panel_filter),
+        crate::delu_graph::ui::PanelFilter::All
+    );
+    assert!(
+        cx.debug_bounds("gx-group-links").is_some(),
+        "All brings the Links group back"
     );
 }
 
@@ -1079,10 +1081,11 @@ fn toggle_connections_without_a_note_opens_the_graph(cx: &mut TestAppContext) {
     );
 }
 
-/// Slice 11 (E1): on the phone the panel is the sheet over the note's foot, and its tabs —
-/// Tensions included — are reachable there.
+/// Slice 11 (E1), as amended by Connections slice B: on the phone the panel is the
+/// sheet over the note's foot, and its filter chips — Tensions included — are
+/// reachable there. There is no Graph tab on the sheet.
 #[gpui::test]
-fn the_phone_connections_sheet_carries_the_tensions_tab(cx: &mut TestAppContext) {
+fn the_phone_connections_sheet_carries_the_tensions_filter(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_a_tension(cx);
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
     draw_graph_until_ready(cx, &ws, (390., 844.));
@@ -1096,27 +1099,35 @@ fn the_phone_connections_sheet_carries_the_tensions_tab(cx: &mut TestAppContext)
         cx.debug_bounds("gx-panel-sheet").is_some(),
         "the sheet at 390"
     );
+    assert!(
+        cx.debug_bounds("cx-seg-Graph").is_none(),
+        "no Graph tab on the phone sheet"
+    );
+    assert!(
+        cx.debug_bounds("gx-tension-row-0").is_some(),
+        "the seeded tension stands in the sheet list"
+    );
     let seg = cx
-        .debug_bounds("cx-seg-Tensions")
-        .expect("the Tensions tab in the sheet");
+        .debug_bounds("cx-filter-Tensions")
+        .expect("the Tensions chip in the sheet");
     cx.simulate_click(seg.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     assert!(
-        cx.debug_bounds("gx-panel-tensions").is_some(),
-        "this note's tensions in the sheet"
+        cx.debug_bounds("gx-group-tensions").is_some(),
+        "only this note's tensions in the sheet"
     );
     assert!(
-        cx.debug_bounds("gx-tension-card-0").is_some(),
-        "the seeded tension is carded in the sheet"
+        cx.debug_bounds("gx-group-links").is_none(),
+        "the Links group filtered out in the sheet"
     );
     let seg = cx
-        .debug_bounds("cx-seg-List")
-        .expect("the List tab in the sheet");
+        .debug_bounds("cx-filter-All")
+        .expect("the All chip in the sheet");
     cx.simulate_click(seg.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     assert!(
-        cx.debug_bounds("gx-panel-tensions").is_none(),
-        "back to List in the sheet"
+        cx.debug_bounds("gx-group-links").is_some(),
+        "All brings every group back in the sheet"
     );
 }
 
@@ -1162,9 +1173,9 @@ fn parking_open_with_newsletter_linking(
     (ws, cx, parking, newsletter)
 }
 
-/// Slice A: a tap on a Connections row — panel at 1440, sheet at 390, and a mini-graph
-/// (compass) node — previews in place and never navigates: the note, its caret and its
-/// scroll do not move. Tapping the row again closes the preview.
+/// Slice A, as amended by slice B (the mini-graph is gone): a tap on a Connections
+/// row — panel at 1440, sheet at 390 — previews in place and never navigates: the
+/// note, its caret and its scroll do not move. Tapping the row again closes it.
 #[gpui::test]
 fn tap_never_navigates(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_a_tension(cx);
@@ -1223,42 +1234,10 @@ fn tap_never_navigates(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-preview").is_some(),
         "the preview expands in the sheet"
     );
-    // a mini-graph node in the panel's Graph tab previews too, never navigates
-    let seg = cx.debug_bounds("cx-seg-Graph").expect("the Graph tab");
-    cx.simulate_click(seg.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    let node = [
-        "gx-compass-node-0",
-        "gx-compass-node-1",
-        "gx-compass-node-2",
-        "gx-compass-node-3",
-        "gx-compass-node-4",
-        "gx-compass-node-5",
-        "gx-compass-node-6",
-        "gx-compass-node-7",
-        "gx-compass-node-8",
-        "gx-compass-node-9",
-        "gx-compass-node-10",
-        "gx-compass-node-11",
-        "gx-compass-node-12",
-        "gx-compass-node-13",
-        "gx-compass-node-14",
-        "gx-compass-node-15",
-    ]
-    .iter()
-    .find_map(|name| cx.debug_bounds(name))
-    .expect("a compass neighbour hit");
-    cx.simulate_click(node.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.current.clone()),
-        before_id,
-        "a mini-graph node tap did not navigate"
-    );
 }
 
 /// Slice A: Open from a preview goes to the note with the quoted words highlighted; Back
-/// restores the note and the panel state it was left in — open, its tab, its scroll and
+/// restores the note and the panel state it was left in — open, its filter, its scroll and
 /// the expanded row.
 #[gpui::test]
 fn back_restores_panel_state(cx: &mut TestAppContext) {
@@ -1339,9 +1318,9 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
         );
         assert!(w.gx.note_connections, "Back restored the open panel");
         assert_eq!(
-            w.gx.panel_tab,
-            crate::delu_graph::ui::PanelTab::List,
-            "Back restored the panel tab"
+            w.gx.panel_filter,
+            crate::delu_graph::ui::PanelFilter::All,
+            "Back restored the panel filter"
         );
         assert_eq!(
             f32::from(w.gx.scroll.offset().y),
