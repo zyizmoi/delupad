@@ -527,6 +527,7 @@ fn read_note(
             note: n.key.clone(),
             block,
             anchor: Anchor::from_range(text, cs, ce),
+            cut: false,
         };
         data.add_edge(edge(ty, node, to, (from, target.as_str()), now, Some(ev)));
         if !link.embed && data.note(to).is_some_and(|t| t.is_source) {
@@ -534,6 +535,7 @@ fn read_note(
                 note: n.key.clone(),
                 block,
                 anchor: Anchor::from_range(text, cs, ce),
+                cut: false,
             };
             data.add_edge(edge(
                 EdgeType::Cites,

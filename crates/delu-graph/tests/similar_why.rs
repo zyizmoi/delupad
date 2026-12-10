@@ -73,6 +73,7 @@ fn stored_quotes_win_when_the_edge_has_them() {
         note: NoteKey::new("a.md").unwrap(),
         block: 1,
         exact: "a stored quote".into(),
+        cut: false,
     };
     edge.evidence.push(delu_graph::Evidence {
         note: stored.note.clone(),
@@ -85,6 +86,7 @@ fn stored_quotes_win_when_the_edge_has_them() {
             end: stored.exact.len(),
             block_hash: None,
         },
+        cut: false,
     });
     data.add_edge(edge);
     let engine = PetGraphEngine::new(data);

@@ -1,12 +1,84 @@
-//! The web build: sync is not available in the browser (git hosts send no CORS headers, and a
-//! page cannot watch a folder). Settings says so; nothing else shows.
+//! The web build: git sync is not available in the browser (git hosts send no CORS headers, and a
+//! page cannot watch a folder). Settings says so; nothing else shows. Earlier-note search is:
+//! the pinned model downloads on opt-in into the browser's private storage (OPFS) and runs
+//! on this device, as on desktop (slice E).
+
+use std::cell::Cell;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px,
 };
 
+use super::{EmbedPhase, embed};
 use crate::app::Workspace;
 use crate::delu_theme::{Token, color};
+/// The demo libraries of the quick builds carry a hashing stand-in instead of a
+/// model (Cargo feature dev-seed), as they did before slice E.
+fn demo_hashing() -> bool {
+    #[cfg(feature = "dev-seed")]
+    {
+        matches!(
+            crate::web::library_name().as_str(),
+            "delu-graph" | "delu-demo"
+        )
+    }
+    #[cfg(not(feature = "dev-seed"))]
+    {
+        false
+    }
+}
+
+thread_local! {
+    /// Invalidates a model load still in flight when the switch goes off.
+    static WEB_MODEL_GEN: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Reads the pinned model from the browser's private storage, fetching and checking
+/// each file on opt-in only. This is the web spelling of `embed::ensure_in`'s loop
+/// (the shared core the native build runs): the browser's storage answers
+/// asynchronously, so the loop cannot be the synchronous one; the pins, the checks
+/// and the errors are the same.
+async fn load_web_model() -> Result<Arc<delu_embed::StaticModel>, String> {
+    let mut weights = None;
+    let mut vocab = None;
+    for f in embed::MODEL_FILES {
+        let kept = crate::web::storage::read_model_file(f.name)
+            .await
+            .map_err(|e| e.to_string())?;
+        let bytes = match kept {
+            Some(b) if embed::verified(&f, &b) => b,
+            _ => {
+                let fetched = crate::web::storage::fetch_model_file(f.url, f.bytes)
+                    .await
+                    .map_err(|e| format!("Could not download the model: {e}"))?;
+                if !embed::verified(&f, &fetched) {
+                    return Err(format!(
+                        "The downloaded {} did not match the expected file, so it was thrown away.",
+                        f.name
+                    ));
+                }
+                crate::web::storage::write_model_file(f.name, &fetched)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                fetched
+            }
+        };
+        if f.name == "vocab.txt" {
+            vocab = Some(bytes);
+        } else {
+            weights = Some(bytes);
+        }
+    }
+    let (Some(weights), Some(vocab)) = (weights, vocab) else {
+        return Err("the model files are incomplete".to_owned());
+    };
+    let vocab = String::from_utf8(vocab).map_err(|_| "vocab.txt is not UTF-8".to_owned())?;
+    delu_embed::StaticModel::from_parts(&weights, &vocab)
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
+}
 
 impl Workspace {
     pub(crate) fn sync_start(_cx: &mut Context<Self>) {}
@@ -21,33 +93,86 @@ impl Workspace {
     pub(crate) fn sync_merge_dialog(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
         None
     }
+    /// The reader bridge stays word-based in the browser (its index syncs all at
+    /// once, with no slicing); the graph gets the model through
+    /// `graph_push_embedder`, as on desktop.
     pub(crate) fn sync_embed_attach(&mut self) {}
-    /// No embedding model in the browser: the graph is links, tags and sources there.
+    /// The embedding model for the graph, once meaning search is on and the model
+    /// is ready: the dev-seed demo's hashing stand-in on the demo libraries, the
+    /// OPFS-loaded model elsewhere.
     pub(crate) fn graph_embedder(&self) -> Option<std::sync::Arc<dyn delu_embed::Embedder>> {
-        // the idea graph and demo libraries of the quick builds have a hashing embedder (Cargo feature dev-seed)
-        #[cfg(feature = "dev-seed")]
-        if matches!(
-            crate::web::library_name().as_str(),
-            "delu-graph" | "delu-demo"
-        ) {
+        if demo_hashing() {
             return Some(std::sync::Arc::new(delu_embed::HashingEmbedder::new(64)));
         }
-        None
+        let ready =
+            crate::delu_sync::prefs::get().meaning_search && self.sync.embed == EmbedPhase::Ready;
+        if !ready {
+            return None;
+        }
+        self.sync
+            .web_embedder
+            .clone()
+            .map(|e| e as std::sync::Arc<dyn delu_embed::Embedder>)
     }
 
-    /// The browser build has no model to download (slice E lifts this), so this
-    /// only saves the preference, exactly as native does minus the download:
-    /// turning on pushes the build's embedder (the dev-seed hashing stand-in on
-    /// the demo libraries, none elsewhere) into the graph model; turning off
-    /// silences any live state.
+    /// Turns earlier-note search on or off. On: loads the pinned model from OPFS
+    /// (fetching it first on the very first turn-on), then hands it to the graph.
+    /// Off: drops the embedder — the model's memory with it, 0 MB while off, as on
+    /// desktop — and silences any live state.
     pub(crate) fn sync_set_meaning_search(&mut self, on: bool, cx: &mut Context<Self>) {
         if !on {
             self.gx_live_clear();
+            WEB_MODEL_GEN.with(|g| g.set(g.get() + 1));
+            self.sync.embed = EmbedPhase::Off;
+            self.sync.web_embedder = None;
         }
         let _ = crate::delu_sync::prefs::update(|p| p.meaning_search = on);
-        if on {
-            self.graph_push_embedder(cx);
+        if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
+            self.sync.embed = EmbedPhase::Off;
         }
+        if on {
+            self.web_embed_kick(cx);
+        }
+        self.graph_push_embedder(cx);
+        cx.notify();
+    }
+
+    /// Starts the OPFS model load when the saved preference is on and nothing is
+    /// loading or loaded (a library opening after a reload). Native ticks the same
+    /// states from `sync_poke`; the web has no such tick, so a library opening is
+    /// the moment (see `graph_open`).
+    pub(crate) fn web_embed_kick(&mut self, cx: &mut Context<Self>) {
+        if demo_hashing()
+            || !crate::delu_sync::prefs::get().meaning_search
+            || self.sync.embed != EmbedPhase::Off
+        {
+            return;
+        }
+        self.sync.embed = EmbedPhase::Downloading;
+        let ticket = WEB_MODEL_GEN.with(|g| g.get());
+        cx.spawn(async move |this, cx| {
+            let loaded = load_web_model().await;
+            let _ = this.update(cx, |w, cx| {
+                if WEB_MODEL_GEN.with(|g| g.get()) != ticket
+                    || !crate::delu_sync::prefs::get().meaning_search
+                {
+                    return;
+                }
+                match loaded {
+                    Ok(model) => {
+                        w.sync.web_embedder =
+                            Some(Arc::new(delu_embed::LazyEmbedder::new(move || {
+                                Ok(model.clone() as Arc<dyn delu_embed::Embedder>)
+                            })));
+                        w.sync.embed = EmbedPhase::Ready;
+                        w.graph_push_embedder(cx);
+                    }
+                    Err(e) => w.sync.embed = EmbedPhase::Failed(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -75,9 +200,22 @@ impl Workspace {
         ]
     }
 
-    /// The "Earlier-note search" row of Settings > Delu, in its web state.
-    pub(crate) fn sync_search_row(&self, _cx: &mut Context<Self>) -> AnyElement {
+    /// The "Earlier-note search" row of Settings > Delu, in its web state: the same
+    /// switch and model states as desktop; only where the model lives differs (the
+    /// browser's private storage instead of the app cache).
+    pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = crate::delu_mobile::touch_targets();
+        let on = crate::delu_sync::prefs::get().meaning_search;
+        let retry = matches!(self.sync.embed, EmbedPhase::Failed(_));
+        let status = if !on {
+            "Downloads a 30 MB model from huggingface.co once, then runs on this device. Nothing is sent anywhere.".to_owned()
+        } else {
+            match &self.sync.embed {
+                EmbedPhase::Ready => "Ready. Search runs on this device.".to_owned(),
+                EmbedPhase::Failed(e) => format!("Could not download from huggingface.co. {e}"),
+                _ => "Downloading from huggingface.co\u{2026}".to_owned(),
+            }
+        };
         div()
             .flex()
             .flex_col()
@@ -104,22 +242,25 @@ impl Workspace {
                                     .child("finds contradictions in your library"),
                             ),
                     )
-                    .child(
-                        div()
-                            .ml_auto()
-                            .flex_none()
-                            .text_size(px(12.5))
-                            .text_color(color(Token::Ink3))
-                            .child("Desktop app only"),
-                    ),
+                    .child(div().ml_auto().flex_none().child(
+                        crate::settings::switch("search-meaning", on).on_click(
+                            cx.listener(move |w, _, _, cx| w.sync_set_meaning_search(!on, cx)),
+                        ),
+                    )),
             )
             .child(
                 div()
                     .whitespace_normal()
                     .text_size(px(12.))
                     .text_color(color(Token::Ink3))
-                    .child("The browser build does not download the model."),
+                    .child(status),
             )
+            .when(retry, |d| {
+                d.child(
+                    crate::settings::button("search-retry", "Try again")
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))),
+                )
+            })
             .into_any_element()
     }
 }
