@@ -103,6 +103,110 @@ pub(super) fn units_painted(
         .collect()
 }
 
+/// The most shaped glyph clusters one paragraph may glide per glyph. Past it the caller keeps
+/// the word units: the glyph table stays bounded (about 2,400 entries, one long paragraph).
+pub(super) const MAX_CLUSTERS: usize = 2400;
+
+/// One shaped glyph cluster: a glyph and the bytes it covers (a ligature's two letters, or a
+/// base and the marks that share its source byte), placed relative to its word unit.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Cluster {
+    pub range: Range<usize>,
+    /// Index into the word units the cluster was measured against.
+    pub unit: usize,
+    /// x from the unit's first painted glyph in the shaped line.
+    pub dx: Pixels,
+    /// Paint-order rank among its unit's clusters (0-based).
+    pub letter: usize,
+    /// The cluster's own advance in the shaped line, px.
+    pub advance: Pixels,
+}
+
+/// The shaped line's glyph clusters, sorted by byte range for the paint lookup. No shaping:
+/// they come from the line the editor already laid out. A glyph and the next glyphs that share
+/// its source byte are one cluster; the cluster's range runs to the next cluster's start, so a
+/// ligature covers both of its letters and is never split. `dx` and `advance` follow paint
+/// order; callers keep right-to-left text on the word table, where advances run backwards.
+/// Returns more than [`MAX_CLUSTERS`] entries when the paragraph is past the bound; the caller
+/// decides to snap.
+pub(super) fn clusters(line: &LineLayout, text_len: usize, units: &[Unit]) -> Vec<Cluster> {
+    if units.is_empty() || text_len == 0 {
+        return Vec::new();
+    }
+    let mut starts: Vec<usize> = line
+        .runs
+        .iter()
+        .flat_map(|run| run.glyphs.iter().map(|g| g.index))
+        .filter(|i| *i < text_len)
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    if starts.is_empty() {
+        return Vec::new();
+    }
+    let mut used = vec![false; starts.len()];
+    let mut order: Vec<(usize, Pixels)> = Vec::with_capacity(starts.len());
+    for run in &line.runs {
+        for glyph in &run.glyphs {
+            let Ok(si) = starts.binary_search(&glyph.index) else {
+                continue;
+            };
+            if std::mem::replace(&mut used[si], true) {
+                continue;
+            }
+            order.push((glyph.index, glyph.position.x));
+        }
+    }
+    let unit_of = |index: usize| -> Option<usize> {
+        let u = units.partition_point(|u| u.range.end <= index);
+        units.get(u).filter(|u| u.range.contains(&index)).map(|_| u)
+    };
+    let mut first_x: Vec<Option<Pixels>> = vec![None; units.len()];
+    for &(index, x) in &order {
+        if let Some(u) = unit_of(index)
+            && first_x[u].is_none()
+        {
+            first_x[u] = Some(x);
+        }
+    }
+    let mut letters = vec![0usize; units.len()];
+    let mut out: Vec<Cluster> = Vec::with_capacity(order.len());
+    for (oi, &(index, x)) in order.iter().enumerate() {
+        let Some(unit) = unit_of(index) else {
+            continue;
+        };
+        let Some(fx) = first_x[unit] else {
+            continue;
+        };
+        let Ok(si) = starts.binary_search(&index) else {
+            continue;
+        };
+        let end = starts.get(si + 1).copied().unwrap_or(text_len);
+        if end <= index || end > units[unit].range.end {
+            continue;
+        }
+        let next_same = order
+            .get(oi + 1)
+            .filter(|&&(ni, _)| unit_of(ni) == Some(unit))
+            .map(|&(_, nx)| nx);
+        let advance = match next_same {
+            Some(nx) => nx - x,
+            None => line.x_for_index(units[unit].range.end.min(text_len)) - x,
+        };
+        let letter = letters[unit];
+        letters[unit] += 1;
+        out.push(Cluster {
+            range: index..end,
+            unit,
+            dx: x - fx,
+            letter,
+            advance,
+        });
+    }
+    out.sort_unstable_by_key(|c| c.range.start);
+    out
+}
+
 /// The byte ranges of the units: a boundary at every whitespace transition and
 /// at both selection edges, so a partially selected word is split exactly.
 pub(super) fn ranges(text: &str, selection: Range<usize>) -> Vec<Range<usize>> {
@@ -475,5 +579,147 @@ mod tests {
                 "x={x} resolved to the inside of a word: {offset}"
             );
         }
+    }
+
+    #[test]
+    fn clusters_keep_ligatures_whole_and_dedupe_shared_bytes() {
+        use gpui::{FontId, GlyphId, ShapedGlyph, ShapedRun};
+        let glyph = |index: usize, x: f32| ShapedGlyph {
+            id: GlyphId(0),
+            position: point(px(x), px(0.)),
+            index,
+            is_emoji: false,
+        };
+        let line = LineLayout {
+            font_size: px(16.),
+            width: px(36.),
+            ascent: px(12.),
+            descent: px(4.),
+            runs: vec![
+                ShapedRun {
+                    font_id: FontId(0),
+                    glyphs: vec![glyph(0, 0.), glyph(2, 24.), glyph(3, 30.)]
+                        .into_iter()
+                        .collect(),
+                },
+                ShapedRun {
+                    font_id: FontId(1),
+                    glyphs: vec![glyph(0, 0.)].into_iter().collect(),
+                },
+            ],
+            len: 4,
+        };
+        let text = "fi x";
+        let units = units(text, &line, 0..0);
+        let got = clusters(&line, text.len(), &units);
+        let ranges: Vec<Range<usize>> = got.iter().map(|c| c.range.clone()).collect();
+        assert_eq!(
+            ranges,
+            vec![0..2, 2..3, 3..4],
+            "the ligature stays one cluster"
+        );
+        assert_eq!(got[0].unit, 0);
+        assert_eq!(got[0].dx, px(0.));
+        assert_eq!(got[0].letter, 0);
+        assert_eq!(got[2].unit, 2);
+        assert_eq!(got[2].dx, px(0.));
+    }
+
+    #[test]
+    fn clusters_split_combining_marks_with_their_base() {
+        use gpui::{FontId, GlyphId, ShapedGlyph, ShapedRun};
+        let glyph = |index: usize, x: f32| ShapedGlyph {
+            id: GlyphId(0),
+            position: point(px(x), px(0.)),
+            index,
+            is_emoji: false,
+        };
+        let text = "e\u{301}!";
+        let line = LineLayout {
+            font_size: px(16.),
+            width: px(20.),
+            ascent: px(12.),
+            descent: px(4.),
+            runs: vec![ShapedRun {
+                font_id: FontId(0),
+                glyphs: vec![glyph(0, 0.), glyph(0, 0.), glyph(3, 10.)]
+                    .into_iter()
+                    .collect(),
+            }],
+            len: text.len(),
+        };
+        let units = units(text, &line, 0..0);
+        let got = clusters(&line, text.len(), &units);
+        let ranges: Vec<Range<usize>> = got.iter().map(|c| c.range.clone()).collect();
+        assert_eq!(
+            ranges,
+            vec![0..3, 3..4],
+            "base+mark is one cluster, never split"
+        );
+    }
+
+    #[test]
+    fn clusters_are_single_glyphs_for_cjk() {
+        use gpui::{FontId, GlyphId, ShapedGlyph, ShapedRun};
+        let glyph = |index: usize, x: f32| ShapedGlyph {
+            id: GlyphId(0),
+            position: point(px(x), px(0.)),
+            index,
+            is_emoji: false,
+        };
+        let text = "漢字字";
+        let line = LineLayout {
+            font_size: px(16.),
+            width: px(48.),
+            ascent: px(12.),
+            descent: px(4.),
+            runs: vec![ShapedRun {
+                font_id: FontId(0),
+                glyphs: vec![glyph(0, 0.), glyph(3, 16.), glyph(6, 32.)]
+                    .into_iter()
+                    .collect(),
+            }],
+            len: text.len(),
+        };
+        let units = units(text, &line, 0..0);
+        let got = clusters(&line, text.len(), &units);
+        let ranges: Vec<Range<usize>> = got.iter().map(|c| c.range.clone()).collect();
+        assert_eq!(ranges, vec![0..3, 3..6, 6..9], "one cluster per CJK glyph");
+        assert_eq!(got[1].dx, px(16.));
+        assert_eq!(got[1].advance, px(16.));
+    }
+
+    #[test]
+    fn clusters_past_the_cap_are_reported_for_the_caller_to_snap() {
+        use gpui::{FontId, GlyphId, ShapedGlyph, ShapedRun};
+        let n = MAX_CLUSTERS + 1;
+        let text = "a".repeat(n);
+        let glyphs: Vec<ShapedGlyph> = (0..n)
+            .map(|i| ShapedGlyph {
+                id: GlyphId(0),
+                position: point(px(i as f32 * 8.), px(0.)),
+                index: i,
+                is_emoji: false,
+            })
+            .collect();
+        let line = LineLayout {
+            font_size: px(16.),
+            width: px(n as f32 * 8.),
+            ascent: px(12.),
+            descent: px(4.),
+            runs: vec![ShapedRun {
+                font_id: FontId(0),
+                glyphs: glyphs.into_iter().collect(),
+            }],
+            len: text.len(),
+        };
+        let units = units(&text, &line, 0..0);
+        let got = clusters(&line, text.len(), &units);
+        assert_eq!(
+            got.len(),
+            n,
+            "past-cap clusters are reported, not truncated"
+        );
+        assert!(got.len() > MAX_CLUSTERS);
     }
 }
