@@ -1560,7 +1560,7 @@ impl Workspace {
         // The pinned scroller's offset is not this list's: `mobile_drawer`'s opening scroll
         // must not set it from a stale `active_y` left by a pinned frame.
         self.mobile.active_y = None;
-        if self.mobile.opening
+        if (self.mobile.opening || self.mobile.drawer_prewarm)
             && let Some(ix) = self.mobile.drawer_active_ix
         {
             // By index, not measured height: on a cold open the items below the first
@@ -2110,13 +2110,16 @@ impl Workspace {
         self.mobile.opening = open && !was;
         if self.mobile.opening {
             // The drawer takes the keys as it arrives, in this frame: the note cannot be typed
-            // into under it, and the keyboard is gone before the slide starts. `blur` drops the
-            // focused text handler on every platform (on Android `reconcile_keyboard` in
-            // vendor/zed/crates/gpui_android/src/android/window.rs hides the IME for a window
-            // with none). `dismiss_virtual_keyboard` is the platform's own hide request, the
-            // path the keyboard toolbar's Done takes (`TouchLayer::hide_keyboard`); the web's
-            // mirror textarea (`gpui_web/src/window.rs`, `hide_soft_keyboard`) and iOS's
-            // `hide_keyboard` (`gpui_ios/src/ios/window.rs`) answer it too.
+            // into under it. `blur` drops the focused text handler on every platform (on
+            // Android `reconcile_keyboard` in
+            // vendor/gpui/crates/gpui_platform_android/src/android/window.rs hides the IME
+            // for a window with none). `dismiss_virtual_keyboard` is the platform's own hide
+            // request, the path the keyboard toolbar's Done takes
+            // (`TouchLayer::hide_keyboard`); the web's mirror textarea
+            // (`gpui_web/src/window.rs`, `hide_soft_keyboard`) and iOS's `hide_keyboard`
+            // (`gpui_ios/src/ios/window.rs`) answer it too. On Android the hide itself is
+            // deferred to the post-frame reconcile (vendor patch 0144): the synchronous
+            // cold Binder call used to sleep inside this frame's render.
             if window.focused(cx).is_some() {
                 window.blur(cx);
             }
@@ -2155,6 +2158,45 @@ impl Workspace {
         }
     }
 
+    /// Frames-rootcause: once, at idle after the note settles, build the
+    /// drawer subtree off-edge so its first real open hits warm caches (list
+    /// measured, rows shaped, icons parsed — the cold open's second frame
+    /// otherwise pays all of it). One-shot and event-driven: scheduled by a
+    /// settled frame, run by the next, never on a timer, and never while the
+    /// window is not visible (CONSTITUTION Article 2). `place` is whether
+    /// the drawer would be built here if it opened now.
+    pub(crate) fn drawer_prewarm_due(
+        &mut self,
+        window: &mut Window,
+        place: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mobile.drawer_prewarmed
+            || self.mobile.drawer_prewarm_scheduled
+            || self.mobile.drawer
+            || !place
+            || window.visibility() != gpui::WindowVisibility::Visible
+        {
+            return;
+        }
+        // After the opening fade: prewarm frames ride the settle, not the fade.
+        if self.view == View::Doc
+            && crate::design::motion::since(self.note_arrive_at()) < crate::design::motion::SHORT
+        {
+            return;
+        }
+        self.mobile.drawer_prewarm_scheduled = true;
+        cx.spawn_in(window, async move |this, cx| {
+            let _ = this.update_in(cx, |w, window, cx| {
+                if w.mobile.drawer || window.visibility() != gpui::WindowVisibility::Visible {
+                    return;
+                }
+                w.mobile.drawer_prewarm = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     /// The Medium layout's drawer over the page, with its flat scrim (design-notes 11.3).
     ///
     /// One flow (owner, 6 Dec 2026): the drawer follows a finger 1:1 and, tapped or let go,
@@ -2183,9 +2225,19 @@ impl Workspace {
             window.request_animation_frame();
         }
         let p = self.mobile.drawer_flow.p();
+        // Frames-rootcause: the one-shot idle prewarm builds this same tree
+        // at p=0 (off the left edge, invisible) so the first real open hits
+        // warm layout, list measurement, shaping and atlas caches — the
+        // element path is identical to a real open's first frame.
+        let prewarm = self.mobile.drawer_prewarm && !open;
+        if prewarm {
+            // Cleared after the sidebar builds below, so `drawer_list`
+            // reveals (and measures at) the current note this frame too.
+            self.mobile.drawer_prewarmed = true;
+        }
         // at rest shut it is gone; on its first opening frame it is already on stage, off the left
         // edge (its rows are drawn where they will arrive)
-        if p <= 0. && !open {
+        if p <= 0. && !open && !prewarm {
             return None;
         }
         // 320 on a tablet; on a phone it leaves the scrim a strip to tap
@@ -2199,6 +2251,9 @@ impl Workspace {
         } else {
             self.render_delu_sidebar(width, window, cx)
         };
+        if prewarm {
+            self.mobile.drawer_prewarm = false;
+        }
         // The touch drawer's list reveals the current note itself (`drawer_list`); this
         // offset is for the mouse drawer's scroller.
         if opening && let Some(y) = self.mobile.active_y {

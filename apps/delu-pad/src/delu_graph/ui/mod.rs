@@ -62,6 +62,52 @@ impl Mode {
     }
 }
 
+/// What the Connections panel shows: the note's groups and neighbours, its small local
+/// graph, or its tensions. List is the panel's home.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum PanelTab {
+    #[default]
+    List,
+    Graph,
+    Tensions,
+}
+
+/// One Connections row that can be previewed in place (slice A of the Connections
+/// redesign): ids only, never titles or text, so a snapshot can ride the navigation
+/// history (`Pos::Text.panel`) and be restored on Back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ExpandedRow {
+    /// A graph edge row (confirmed, tension, similar and proposed rows): the edge and
+    /// the other note's library path.
+    Edge {
+        edge: delu_graph::EdgeId,
+        other: String,
+    },
+    /// A Linked here line: the linking entry's id and the block ordinal in that note.
+    Linked { from: String, block: u32 },
+}
+
+/// The row currently previewed in the panel or sheet, and whether its compare card is
+/// open over it (the compare card itself lands with slice B; the flag is part of the
+/// Esc ladder and of the panel snapshot from the start).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PanelPreview {
+    pub(crate) row: ExpandedRow,
+    pub(crate) compare: bool,
+}
+
+/// Where the Connections panel was left, taken with the note's `Pos::Text` when the
+/// note is left and put back on Back: the panel or sheet open, its tab, its scroll
+/// offset and the row previewed in it. Session state only — the web mirror does not
+/// carry it, so a reload restores the note, scroll and caret with `panel: None`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PanelPos {
+    pub(crate) open: bool,
+    pub(crate) expanded: Option<PanelPreview>,
+    pub(crate) tab: PanelTab,
+    pub(crate) scroll_y: f32,
+}
+
 /// One line of a path appears this often, and the whole path takes no longer than the total.
 const REVEAL_STEP: std::time::Duration = std::time::Duration::from_millis(60);
 const REVEAL_TOTAL: std::time::Duration = std::time::Duration::from_millis(600);
@@ -163,6 +209,9 @@ pub(crate) struct Memo {
     neighbours: Option<(String, Rc<Vec<delu_graph::Hop>>)>,
     /// A note's proposals.
     proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
+    /// The panel's Linked here for one note at one entries generation: @mentions plus
+    /// [[wiki]] lines, the linking notes parsed once (panel.rs `gx_linked_lines`).
+    linked: Option<(String, u64, Rc<Vec<crate::editor::links::Backlink>>)>,
     /// The loose notes, newest first, for the scene (by address) and the library listing (by length).
     pub(crate) loose: Option<((u64, usize, u64), Rc<Vec<loose::LooseRow>>)>,
     /// Lazy similar-edge evidence, only for rows the writer has opened. Cleared with the model.
@@ -178,8 +227,12 @@ pub(crate) struct GraphUi {
     pub(crate) mode: Mode,
     /// The note's Connections sheet/column, only while its note is on screen.
     pub(crate) note_connections: bool,
-    /// The panel's List / Graph switch: true is the local graph.
-    pub(crate) panel_graph: bool,
+    /// The panel's List / Graph / Tensions switch.
+    pub(crate) panel_tab: PanelTab,
+    /// The Connections row previewed in place, if any (slice A): a tap on a row or a
+    /// mini-graph node expands it here instead of navigating. Session-only; the panel
+    /// snapshot in the navigation history carries it across an Open and back.
+    pub(crate) expanded: Option<PanelPreview>,
     /// Relation chips on (bit per [Filter]).
     pub(crate) mask: u16,
     pub(crate) selected: Option<String>,
@@ -265,7 +318,8 @@ impl Default for GraphUi {
             loose_sel: 0,
             mode: Mode::Graph,
             note_connections: false,
-            panel_graph: false,
+            panel_tab: PanelTab::List,
+            expanded: None,
             mask: ALL_ON,
             selected: None,
             focus_auto: false,
@@ -335,6 +389,18 @@ impl GraphUi {
                     *p = n;
                 }
             }
+        }
+        // A previewed edge row follows its note's new path. Its edge id is derived from
+        // paths and goes stale on a rename; the preview then resolves its quotes through
+        // the row's other path, which this keeps true (panel.rs `gx_preview_data`).
+        if let Some(preview) = self.expanded.as_mut()
+            && let ExpandedRow::Edge { other, .. } = &mut preview.row
+            && let Some(n) = moved
+                .iter()
+                .find(|(old, _)| old == other)
+                .map(|m| m.1.clone())
+        {
+            *other = n;
         }
         *self.memo.borrow_mut() = Memo::default();
         self.dirty = true;
@@ -1048,7 +1114,7 @@ impl Workspace {
     /// Cmd+Shift+C.
     /// Shows the Connections of the open note: the panel beside it, or the Graph centred on it when no note is open.
     pub(crate) fn gx_show_connections(&mut self, cx: &mut Context<Self>) {
-        if self.current.is_some() && self.view == View::Doc {
+        if self.current.is_some() {
             self.gx.note_connections = true;
             cx.notify();
         } else {
@@ -1056,14 +1122,14 @@ impl Workspace {
         }
     }
 
-    /// The note's chip and ⌘⇧C toggle its sheet; off the note there is no sheet to toggle, so the
-    /// same command opens the Graph the sheet would lead to.
+    /// The note's chip and ⌘⇧C toggle its panel, from any view, whenever a note is open;
+    /// with no note open the same command opens the Graph the panel leads to.
     pub(crate) fn gx_toggle_panel(&mut self, cx: &mut Context<Self>) {
-        if self.view == View::Doc {
+        if self.current.is_some() {
             self.gx.note_connections = !self.gx.note_connections;
             cx.notify();
         } else {
-            self.gx_show_connections(cx);
+            self.gx_open(Mode::Graph, cx);
         }
     }
 }

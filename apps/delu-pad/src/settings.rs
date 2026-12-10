@@ -850,7 +850,6 @@ fn open_in_editor(p: &std::path::Path, cx: &mut App) {
 pub enum Page {
     #[default]
     General,
-    Editor,
     Appearance,
     Reader,
     Graph,
@@ -859,7 +858,8 @@ pub enum Page {
     /// Development builds only (feature `perf-hud`): the Perf HUD and later dev tools.
     #[cfg(feature = "perf-hud")]
     Developer,
-    Library,
+    /// Not a nav page: reached from the settings list's footer row (and the
+    /// `OpenAbout` action); still a route of its own.
     About,
 }
 
@@ -868,12 +868,10 @@ impl Page {
     pub(crate) fn title_en(self) -> &'static str {
         match self {
             Page::General => "General",
-            Page::Editor => "Editor",
             Page::Appearance => "Appearance",
             Page::Reader => "Delu",
             Page::Graph => "Connections and graph",
             Page::Voice => "Voice",
-            Page::Library => "Vault and files",
             Page::Shortcuts => "Shortcuts",
             #[cfg(feature = "perf-hud")]
             Page::Developer => "Developer",
@@ -883,15 +881,13 @@ impl Page {
     /// The one line under the page heading.
     pub(crate) fn intro_en(self) -> &'static str {
         match self {
-            Page::General => "How Delu Pad opens, saves and finds your notes.",
-            Page::Editor => "How the editor behaves while you write.",
+            Page::General => "Opening, saving, searching, writing and your folders.",
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
             Page::Reader => {
                 "Delu reads what you write and asks questions. It never writes for you."
             }
             Page::Graph => "How notes connect, and what Delu looks for.",
             Page::Voice => "Speak a note instead of typing it.",
-            Page::Library => "Where your notes live, and how long the Trash keeps them.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
             #[cfg(feature = "perf-hud")]
             Page::Developer => "Frame times, input latency and caches. Development builds only.",
@@ -900,20 +896,18 @@ impl Page {
     }
 }
 
-/// The sidebar list, one evenly spaced run (seven rows need no unlabelled
-/// groups); `None` is 回收站 (its own view, shown with this sidebar).
+/// The sidebar list: the six pages, one evenly spaced run (six rows need no
+/// unlabelled groups); `None` is 回收站 (its own view, shown with this sidebar).
+/// About is not here: it is the settings column's footer row.
 pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::General),
-    Some(Page::Editor),
     Some(Page::Appearance),
     Some(Page::Reader),
     Some(Page::Graph),
     Some(Page::Voice),
-    Some(Page::Library),
     Some(Page::Shortcuts),
     #[cfg(feature = "perf-hud")]
     Some(Page::Developer),
-    Some(Page::About),
 ];
 
 // ---- controls (switch on the accent, 30pt buttons, grouped rows)
@@ -2228,12 +2222,7 @@ impl Workspace {
             window,
         );
         let m = data?;
-        if self.view != View::Settings
-            || !matches!(
-                self.settings_page,
-                Page::General | Page::Editor | Page::Library
-            )
-        {
+        if self.view != View::Settings || !matches!(self.settings_page, Page::General) {
             return None;
         }
         let b = *self.pref_anchors.borrow().get(m.id)?;
@@ -2987,12 +2976,10 @@ impl Workspace {
         } else {
             let body = match page {
                 Page::General => self.general_page(cx),
-                Page::Editor => self.editor_page(cx),
                 Page::Appearance => self.appearance_page(cx),
                 Page::Shortcuts => self.shortcut_settings(cx),
                 #[cfg(feature = "perf-hud")]
                 Page::Developer => self.developer_page(cx),
-                Page::Library => self.library_page(cx),
                 Page::About => self.about_page(cx),
                 Page::Graph => self.graph_page(cx),
                 Page::Voice => self.voice_page(cx),
@@ -3121,11 +3108,17 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn editor_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The Editing group, drawn inside General (ux-simplify slice 10: the
+    /// Editor page is gone; its group is General's second part).
+    fn editing_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = prefs();
         let vim_key = crate::shortcuts::hint("workspace::ToggleVim", "⌘ + Shift + J");
-        div().w_full().flex().flex_col().gap(px(SECTION_GAP))
-            .child(group("group-editing", Some(tr("编辑", "Editing")), vec![
+        vec![
+            group("group-editing", Some(tr("编辑", "Editing")), vec![
+                // Typewriter scrolling's home since ux-simplify slice 7: the ⋯ menu row is
+                // gone; ⌘⇧T still turns it, and no View preset touches it.
+                row(tr("打字机模式滚动", "Typewriter scrolling"), desc(tr("正在写的一行停在窗口中间。所有文档都适用。", "Keeps the line you write in the middle. Everywhere, in all notes.")),
+                    switch("pref-typewriter", p.typewriter).on_click(cx.listener(|w, _, _, cx| w.set_typewriter(!crate::settings::typewriter(), false, cx)))).into_any_element(),
                 row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("在正文开头按退格键时回到标题，第一段文字并入标题。关闭后光标留在正文。", "Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.")),
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
                 row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the note: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
@@ -3141,8 +3134,7 @@ impl Workspace {
             .chain((!cfg!(target_family = "wasm")).then(|| {
                 row(tr("中英文之间自动加空格", "Space between Chinese and English"), desc(tr("输入时在汉字和英文字母、数字之间自动加一个空格，代码、链接和公式里不加。已有的文字可用「编辑 › 整理本文空格」。", "While typing, adds a space between Chinese characters and Latin letters or digits, except in code, links and formulas. For existing text use Edit › Add Spaces Between Chinese and English.")),
                     switch("pref-cjk-spacing", p.cjk_spacing).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.cjk_spacing = !p.cjk_spacing, cx)))).into_any_element()
-            })).collect()))
-            .into_any_element()
+            })).collect()).into_any_element()]
     }
 
     fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -3256,6 +3248,8 @@ impl Workspace {
                 }
                 rows
             }))
+            .children(self.editing_groups(cx))
+            .children(self.library_groups(cx))
             .into_any_element()
     }
 
@@ -3541,7 +3535,9 @@ impl Workspace {
         cx.notify();
     }
 
-    fn library_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Vault and files' groups (ux-simplify slice 10: the Library page is
+    /// gone; its groups are General's second half, verbatim).
+    fn library_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let reveal = crate::local_folders::show_in_files();
         let short = |root: &std::path::Path| {
             if cfg!(target_os = "windows") {
@@ -3646,12 +3642,18 @@ impl Workspace {
             row(tr("关闭时删除空白笔记", "Remove empty notes on close"), desc(tr("什么都没写就关掉的快速笔记移到回收站。", "A quick note closed with nothing written in it goes to the Trash.")),
                 switch("pref-quick-drop-empty", drop_empty).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.quick_note_drop_empty = !p.quick_note_drop_empty, cx)))).into_any_element(),
         ];
-        div().w_full().flex().flex_col().gap(px(SECTION_GAP))
-            .child(group("group-folders", Some(tr("文件夹", "Folders")), folders))
-            .child(group("group-quick-notes", Some(tr("快速笔记", "Quick notes")), quick))
-            .children(self.sync_groups(cx))
-            .children(self.cli_group(cx))
-            .child(group("group-library", None, vec![
+        let mut groups: Vec<AnyElement> = vec![
+            group("group-folders", Some(tr("文件夹", "Folders")), folders).into_any_element(),
+            group(
+                "group-quick-notes",
+                Some(tr("快速笔记", "Quick notes")),
+                quick,
+            )
+            .into_any_element(),
+        ];
+        groups.extend(self.sync_groups(cx));
+        groups.extend(self.cli_group(cx));
+        groups.push(group("group-library", None, vec![
                 row(tr("回收站", "Trash"), Some(crate::localized_format!("删除的文档保留 {} 天后自动清除。", "Deleted notes are kept for {} days.", self.store.trash_days()).into()),
                     button("open-trash", tr("打开", "Open")).on_click(cx.listener(|w, _, _, cx| w.show_view(View::Trash, cx)))).into_any_element(),
                 // #237: files no document (the Trash included) mentions.
@@ -3674,8 +3676,8 @@ impl Workspace {
                         .child(button("history-minus", "−").on_click(cx.listener(|w, _, window, cx| w.change_history_limit(-1, window, cx))))
                         .child(div().w(px(40.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(self.history_limit.to_string()))
                         .child(button("history-plus", "+").on_click(cx.listener(|w, _, window, cx| w.change_history_limit(1, window, cx))))).into_any_element(),
-            ]))
-            .into_any_element()
+            ]).into_any_element());
+        groups
     }
 
     fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {

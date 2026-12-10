@@ -1,0 +1,98 @@
+Defer the soft-keyboard hide to the post-frame reconcile instead of calling hide_soft_input synchronously from hide_soft_keyboard. GPUI render can request the hide (the app's drawer sync does), and the cold Binder round-trip slept tens of milliseconds inside that frame on the Pixel 7 (frames-rootcause: cold drawer worst draw 78-88 ms, 42-49 ms of it asleep in roots). State moves immediately (dismissed, pending parked, frame demanded so the reconcile runs even when nothing else is dirty); reconcile_keyboard performs the hide after present and clears keyboard_visible. A show before the reconcile clears the pending hide. Blur-driven hides were already post-frame via reconcile and are unchanged.
+
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index d8534ea7257a2ee38c61f955366fa0565c33000b..bb520a7aea8dec3eceb132225eefa580c69c1896 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -137,6 +137,15 @@ struct WindowState {
+     /// the gesture itself could send an empty state (the handler is still being installed),
+     /// which the IME took as the new buffer and later re-sent as an insertion.
+     ime_needs_push: bool,
++    /// delu 0144: a hide the app asked for during a frame (e.g. GPUI's
++    /// `dismiss_virtual_keyboard` from render) is parked here and performed
++    /// by [`Self::reconcile_keyboard`] after the frame presents, not
++    /// synchronously on the draw thread. The cold `hideSoftInputFromWindow`
++    /// Binder round-trip sleeps tens of milliseconds in a cold IME stack;
++    /// inside a frame it lands in that frame's budget, after present it
++    /// costs the slide a late start instead. A later
++    /// [`Self::show_soft_keyboard`] clears it.
++    ime_hide_pending: bool,
+     /// Input arrived that may have moved the caret, the selection or the text, so the IME's
+     /// buffer may no longer match the editor's. Set by [`AndroidWindow::dispatch_input`] for
+     /// everything but a touch move; `reconcile_keyboard` consumes it.
+@@ -297,6 +306,7 @@ impl AndroidWindow {
+                 ime_inset_seen: false,
+                 ime_hidden_ticks: 0,
+                 ime_needs_push: false,
++                ime_hide_pending: false,
+                 ime_recheck: true,
+                 ime_resynced_at: None,
+                 focused_field_bottom_y: None,
+@@ -940,6 +950,21 @@ impl AndroidWindow {
+         // before deciding what the frame wants, so a still-focused editor does
+         // not reopen the keyboard the user just closed.
+         self.note_system_keyboard();
++        // delu 0144: a hide parked during the frame lands now, after
++        // present — off the frame's budget (see `ime_hide_pending`). The
++        // state was already marked dismissed when it parked, so what
++        // follows wants the keyboard down and simply agrees.
++        let hide_pending = {
++            let mut state = self.state.borrow_mut();
++            state.ime_hide_pending
++        };
++        if hide_pending {
++            self.state.borrow_mut().ime_hide_pending = false;
++            if self.state.borrow().keyboard_visible {
++                app.hide_soft_input(false);
++                self.state.borrow_mut().keyboard_visible = false;
++            }
++        }
+         // A gesture asked for the keyboard; now that the frame has painted, the
+         // focused input handler is the one to give the IME.
+         if self.state.borrow().ime_needs_push
+@@ -1397,6 +1422,8 @@ impl PlatformWindow for AndroidWindow {
+                 let mut state = self.state.borrow_mut();
+                 state.keyboard_dismissed = false;
+                 state.keyboard_visible = true;
++                // delu 0144: a show wins over a hide parked earlier this frame.
++                state.ime_hide_pending = false;
+                 state.ime_inset_seen = false;
+                 state.ime_hidden_ticks = 0;
+             }
+@@ -1409,17 +1436,25 @@ impl PlatformWindow for AndroidWindow {
+     }
+ 
+     fn hide_soft_keyboard(&self) {
+-        if let Some(app) = super::android_app() {
+-            {
+-                let mut state = self.state.borrow_mut();
+-                state.keyboard_visible = false;
+-                state.keyboard_dismissed = true;
+-                state.last_ime_state = None;
+-                state.ime_inset_seen = false;
+-                state.ime_hidden_ticks = 0;
+-                state.ime_needs_push = false;
+-            }
+-            app.hide_soft_input(false);
++        // delu 0144: park the hide for the post-frame reconcile instead of
++        // calling `hide_soft_input` here. Callers include render (the app's
++        // drawer sync), where the synchronous Binder call can sleep tens of
++        // milliseconds in a cold IME stack inside the frame. State moves
++        // now, so nothing this frame wants the keyboard back up; the actual
++        // hide runs in `reconcile_keyboard` after present, and a frame is
++        // demanded so the reconcile runs even when nothing else is dirty.
++        {
++            let mut state = self.state.borrow_mut();
++            state.keyboard_dismissed = true;
++            state.ime_hide_pending = state.keyboard_visible;
++            state.last_ime_state = None;
++            state.ime_inset_seen = false;
++            state.ime_hidden_ticks = 0;
++            state.ime_needs_push = false;
++        }
++        self.frame_demand.store(true, Ordering::Release);
++        if let Some(waker) = &self.waker {
++            waker.wake();
+         }
+     }
+ 

@@ -286,6 +286,21 @@ pub struct PassagePair {
     pub score: f32,
 }
 
+/// One passage a live query found: where it is, never its text. Turn `bytes` into a quote
+/// with [`passage_evidence`] against the note's current text (check the block's byte range
+/// still matches the text first; the index can lag an edit).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimilarPassage {
+    /// The note the passage is in.
+    pub key: NoteKey,
+    /// Index of the block in that note.
+    pub block: u32,
+    /// Byte range of the block in that note's text.
+    pub bytes: Range<usize>,
+    /// Cosine of the query and the block, at or above the config's `min_cosine`.
+    pub score: f32,
+}
+
 /// Builds a [`SimilarityIndex`] a few rows at a time, so a single-threaded app can run it
 /// from idle frames. The nearest-neighbour scan is the cost: 4 ms a row at 20,000 notes.
 #[derive(Debug)]
@@ -860,6 +875,132 @@ impl SimilarityIndex {
         })
     }
 
+    /// Live passage query ("similar while you write"): embeds `text` once and ranks the
+    /// retained block rows against it, best first, at most `k`. Scores below
+    /// [`cfg.min_cosine`](SimilarConfig::min_cosine) drop, the `exclude` note's own rows
+    /// never match, and each (note, block) appears once at its best score. Only pointers
+    /// come back: no text crosses this API. An unavailable embedder, one whose vectors are
+    /// not this index's `dim` long, or text with nothing to embed gives no hits, never a
+    /// panic.
+    ///
+    /// The row-to-owner mapping scans `block_span` for each candidate (`k` is a handful),
+    /// so no owner table is kept in sync through [`update`](Self::update); rows a
+    /// replacement left behind own no span and are dropped. Candidates are fetched wider
+    /// than `k` and widened again, bounded, only when orphaned or duplicate rows ate
+    /// slots above the floor.
+    ///
+    /// ```
+    /// use delu_embed::{Embedder, HashingEmbedder};
+    /// use delu_graph::{ExtractConfig, GraphData, NoteKey, NoteSource, SimilarConfig,
+    ///     SimilarityIndex, StemResolver, embed_notes, ingest};
+    ///
+    /// let emb = HashingEmbedder::new(256);
+    /// let passage = "Rent caps reduce housing supply in cities where tenants struggle.";
+    /// let notes = vec![
+    ///     NoteSource::new(NoteKey::new("a.md")?, format!("# A\n\n{passage}\n")),
+    ///     NoteSource::new(NoteKey::new("b.md")?, format!("# B\n\n{passage}\n")),
+    ///     NoteSource::new(NoteKey::new("c.md")?, "# C\n\nTomato seedlings need sunlight water and patience.\n".to_owned()),
+    /// ];
+    /// let resolver = StemResolver::new(notes.iter().map(|n| &n.key));
+    /// let mut g = GraphData::default();
+    /// let parsed = ingest(&notes, &resolver, &ExtractConfig::default(), 0, &mut g);
+    /// let embedded = embed_notes(&emb, &parsed, None);
+    /// let rows: Vec<_> = parsed.iter().map(|p| p.node).zip(embedded).collect();
+    /// let index = SimilarityIndex::build(rows, emb.dim(), SimilarConfig::default());
+    /// let hits = index.query_passages(&emb, &NoteKey::new("a.md")?, passage, 5);
+    /// assert_eq!(hits.len(), 1);
+    /// assert_eq!(hits[0].key.as_str(), "b.md");
+    /// assert!(hits[0].score > 0.9);
+    /// # Ok::<(), delu_graph::GraphError>(())
+    /// ```
+    #[must_use]
+    pub fn query_passages(
+        &self,
+        embedder: &dyn Embedder,
+        exclude: &NoteKey,
+        text: &str,
+        k: usize,
+    ) -> Vec<SimilarPassage> {
+        // Candidate rows fetched per scan: wider than `k` so floored, orphaned and
+        // duplicate rows cannot starve the result, bounded so a scan stays cheap.
+        const MAX_CANDIDATES: usize = 1024;
+        if k == 0 || self.dim == 0 || !embedder.available() || embedder.dim() != self.dim {
+            return Vec::new();
+        }
+        let mut v = embedder.embed(text);
+        if v.len() != self.dim || !unit(&mut v) {
+            return Vec::new();
+        }
+        let (q_row, q_scale) = quantise(&v);
+        if q_scale <= 0.0 || !q_scale.is_finite() {
+            return Vec::new();
+        }
+        let excluded = self
+            .keys
+            .iter()
+            .position(|key| key == exclude)
+            .and_then(|i| self.block_span.get(i).cloned());
+        let total = self.blocks.len();
+        let mut want = k.saturating_mul(4).min(total.max(1));
+        loop {
+            let candidates = self.blocks.top_k_query(&q_row, q_scale, want, |j| {
+                let row = u32::try_from(j).unwrap_or(u32::MAX);
+                excluded.as_ref().is_none_or(|span| !span.contains(&row))
+            });
+            let mut out: Vec<SimilarPassage> = Vec::with_capacity(k.min(candidates.len()));
+            let mut lost = false;
+            let mut floored = false;
+            for &(row, score) in &candidates {
+                if score < self.cfg.min_cosine {
+                    // Best first: everything after this is floored too, widening
+                    // cannot add a hit above the floor.
+                    floored = true;
+                    break;
+                }
+                let Some(key) = self
+                    .block_span
+                    .iter()
+                    .position(|span| span.contains(&row))
+                    .and_then(|i| self.keys.get(i))
+                else {
+                    lost = true;
+                    continue;
+                };
+                let Some((block, bytes)) = self
+                    .block_meta
+                    .get(usize::try_from(row).unwrap_or(usize::MAX))
+                else {
+                    lost = true;
+                    continue;
+                };
+                if key == exclude || out.iter().any(|p| &p.key == key && p.block == *block) {
+                    lost = true;
+                    continue;
+                }
+                out.push(SimilarPassage {
+                    key: key.clone(),
+                    block: *block,
+                    bytes: bytes.clone(),
+                    score,
+                });
+                if out.len() >= k {
+                    break;
+                }
+            }
+            if out.len() >= k
+                || floored
+                || !lost
+                || candidates.len() < want
+                || want >= total
+                || want >= MAX_CANDIDATES
+            {
+                out.truncate(k);
+                return out;
+            }
+            want = want.saturating_mul(2).min(total);
+        }
+    }
+
     /// The key of the note on row `node`.
     #[must_use]
     pub fn key_of(&self, node: NodeId) -> Option<&NoteKey> {
@@ -1024,5 +1165,228 @@ mod cached_vector_tests {
                 "and exactly: the same scale and the same numbers"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod query_passage_tests {
+    use super::*;
+    use crate::{ExtractConfig, GraphData, NoteKey, NoteSource, ParsedNote, StemResolver, ingest};
+    use delu_embed::{Embedder, HashingEmbedder};
+
+    const A_TEXT: &str =
+        "# A\n\nRent caps reduce housing supply in cities where tenants struggle.\n";
+    const A_PASSAGE: &str = "Rent caps reduce housing supply in cities where tenants struggle.";
+    const B_TEXT: &str =
+        "# B\n\nRent caps reduce housing supply in cities where tenants struggle.\n";
+    const C_TEXT: &str =
+        "# C\n\nRent caps reduce housing supply in suburbs with gardens and lawns.\n";
+    const D_TEXT: &str =
+        "# D\n\nTomato seedlings need sunlight water and patience through spring.\n";
+
+    fn fixture() -> (
+        Vec<ParsedNote>,
+        Vec<EmbeddedNote>,
+        SimilarityIndex,
+        HashingEmbedder,
+    ) {
+        let entries = [
+            ("a.md", A_TEXT),
+            ("b.md", B_TEXT),
+            ("c.md", C_TEXT),
+            ("d.md", D_TEXT),
+        ];
+        let notes: Vec<NoteSource> = entries
+            .iter()
+            .map(|(k, t)| NoteSource::new(NoteKey::new(*k).unwrap(), (*t).to_owned()))
+            .collect();
+        let resolver = StemResolver::new(notes.iter().map(|n| &n.key));
+        let mut g = GraphData::default();
+        let parsed = ingest(&notes, &resolver, &ExtractConfig::default(), 0, &mut g);
+        let emb = HashingEmbedder::new(256);
+        let embedded = embed_notes(&emb, &parsed, None);
+        let rows: Vec<_> = parsed
+            .iter()
+            .map(|p| p.node)
+            .zip(embedded.clone())
+            .collect();
+        let index = SimilarityIndex::build(rows, emb.dim(), SimilarConfig::default());
+        (parsed, embedded, index, emb)
+    }
+
+    fn key(s: &str) -> NoteKey {
+        NoteKey::new(s).unwrap()
+    }
+
+    #[test]
+    fn query_passages_ranks_excludes_and_floors() {
+        let (_, _, index, emb) = fixture();
+        let cfg_floor = index.cfg.min_cosine;
+        let hits = index.query_passages(&emb, &key("a.md"), A_PASSAGE, 5);
+        assert_eq!(
+            hits.first().map(|h| h.key.as_str()),
+            Some("b.md"),
+            "the identical passage ranks first: {hits:?}"
+        );
+        assert!(
+            hits[0].score > 0.9,
+            "identical text scores near 1: {}",
+            hits[0].score
+        );
+        assert!(
+            hits.iter().all(|h| h.score >= cfg_floor),
+            "nothing below min_cosine survives"
+        );
+        assert!(
+            hits.iter().all(|h| h.key.as_str() != "a.md"),
+            "the excluded note never appears: {hits:?}"
+        );
+        assert!(
+            hits.iter().all(|h| h.key.as_str() != "d.md"),
+            "an unrelated passage is floored out: {hits:?}"
+        );
+        assert_eq!(
+            hits.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(),
+            ["b.md", "c.md"]
+        );
+        let seen: std::collections::HashSet<(&NoteKey, u32)> =
+            hits.iter().map(|h| (&h.key, h.block)).collect();
+        assert_eq!(seen.len(), hits.len(), "no (note, block) is doubled");
+        let hit = &hits[0];
+        assert_eq!(
+            &B_TEXT[hit.bytes.clone()],
+            A_PASSAGE,
+            "bytes point at the passage in the hit note"
+        );
+        let ev = passage_evidence(&hit.key, B_TEXT, &hit.bytes, hit.block, 240)
+            .expect("the hit grounds");
+        assert_eq!(ev.note, hit.key);
+        assert_eq!(ev.block, hit.block);
+        assert_eq!(ev.anchor.exact, A_PASSAGE, "the quote is word-for-word");
+    }
+
+    #[test]
+    fn query_passages_rejects_wrong_dim_unavailable_and_empty() {
+        struct WrongDim;
+        impl Embedder for WrongDim {
+            fn dim(&self) -> usize {
+                32
+            }
+            fn embed(&self, _text: &str) -> Vec<f32> {
+                vec![1.0; 32]
+            }
+        }
+        struct Unavailable(HashingEmbedder);
+        impl Embedder for Unavailable {
+            fn dim(&self) -> usize {
+                self.0.dim()
+            }
+            fn embed(&self, text: &str) -> Vec<f32> {
+                self.0.embed(text)
+            }
+            fn available(&self) -> bool {
+                false
+            }
+        }
+        let (_, _, index, emb) = fixture();
+        assert!(
+            index
+                .query_passages(&WrongDim, &key("a.md"), A_PASSAGE, 5)
+                .is_empty(),
+            "a wrong-dimension embedder gives no hits"
+        );
+        assert!(
+            index
+                .query_passages(&Unavailable(emb), &key("a.md"), A_PASSAGE, 5)
+                .is_empty(),
+            "an unavailable embedder gives no hits"
+        );
+        let emb = HashingEmbedder::new(256);
+        assert!(
+            index.query_passages(&emb, &key("a.md"), "", 5).is_empty(),
+            "empty text gives no hits"
+        );
+        assert!(
+            index
+                .query_passages(&emb, &key("a.md"), A_PASSAGE, 0)
+                .is_empty(),
+            "k == 0 gives no hits"
+        );
+    }
+
+    #[test]
+    fn query_passages_dedupes_a_replaced_note() {
+        let (parsed, embedded, mut index, emb) = fixture();
+        // Replacing b appends new block rows; the old rows stay behind unowned.
+        let stats = index.update(vec![(parsed[1].node, embedded[1].clone())], &|_, _| false);
+        assert_eq!(stats.notes, 1);
+        let hits = index.query_passages(&emb, &key("a.md"), A_PASSAGE, 5);
+        let b_hits: Vec<_> = hits.iter().filter(|h| h.key.as_str() == "b.md").collect();
+        assert_eq!(b_hits.len(), 1, "one hit per (note, block): {hits:?}");
+        assert_eq!(hits.first().map(|h| h.key.as_str()), Some("b.md"));
+    }
+
+    /// Budget check for CONSTITUTION article 4 and the connections-redesign
+    /// budget table: a query over 5,000 notes is at most 10 ms at p95, and the
+    /// query retains nothing (it reads the block table the build already paid
+    /// for). Run with:
+    /// `cargo test --release -p delu-graph query_passages_budget -- --ignored --nocapture`
+    #[test]
+    #[ignore = "benchmark: run by hand"]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a bench measures time; core code never does"
+    )]
+    fn query_passages_budget_5k_notes() {
+        use crate::synthetic_vault;
+        use std::time::{Duration, Instant};
+
+        let vault = synthetic_vault(5_000, 7);
+        let resolver = StemResolver::new(vault.notes.iter().map(|n| &n.key));
+        let mut g = GraphData::default();
+        let parsed = ingest(
+            &vault.notes,
+            &resolver,
+            &ExtractConfig::default(),
+            0,
+            &mut g,
+        );
+        let emb = HashingEmbedder::new(384);
+        let embedded = embed_notes(&emb, &parsed, None);
+        let rows: Vec<_> = parsed
+            .iter()
+            .map(|p| p.node)
+            .zip(embedded.clone())
+            .collect();
+        let index = SimilarityIndex::build(rows, emb.dim(), SimilarConfig::default());
+        let blocks_before = index.blocks.len();
+        let table_kib = (blocks_before * emb.dim() + blocks_before * 4) / 1024;
+        let queries: Vec<String> = parsed[10..31]
+            .iter()
+            .filter_map(|p| p.passages.first().map(|b| b.text.clone()))
+            .collect();
+        assert!(!queries.is_empty(), "the vault produced passages to query");
+        let exclude = parsed[0].key.clone();
+        let mut times: Vec<Duration> = queries
+            .iter()
+            .map(|q| {
+                let t = Instant::now();
+                let hits = index.query_passages(&emb, &exclude, q, 5);
+                let _ = hits.len();
+                t.elapsed()
+            })
+            .collect();
+        assert_eq!(index.blocks.len(), blocks_before, "a query retains nothing");
+        times.sort_unstable();
+        let median = times[times.len() / 2];
+        let p95 = times[((times.len() * 95) / 100).min(times.len() - 1)];
+        eprintln!(
+            "query_passages 5,000 notes: {} blocks, block table ~{table_kib} KiB int8 retained by the build (query adds 0), median {median:?}, p95 {p95:?}",
+            index.blocks.len()
+        );
+        assert!(
+            p95 <= Duration::from_millis(10),
+            "p95 {p95:?} over the 10 ms native gate at 5,000 notes"
+        );
     }
 }

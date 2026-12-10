@@ -410,6 +410,8 @@ A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found w
 
 **Where you choose it:** beside the note, in the margin column's "When it reads" header (wide screens); Settings › Delu carries the same choice. On a phone, Settings only, for now. The top bar carries no schedule control.
 
+**Settings › Delu in two tiers:** provider, key, model, when it reads, today's spend and the one privacy line first; what it looks for, the caps and battery rows, the daily-cap stepper and the full privacy list behind one Advanced disclosure, closed by default. Settings has six pages — General (with the editor's groups and your folders), Appearance, Delu, Connections and graph, Voice, Shortcuts; About sits at the foot of the settings list, not in it.
+
 ### 5.3 What it looks for
 
 | Kind | Underline | Example |
@@ -441,7 +443,7 @@ A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found w
 - Dedupe by kind + quote + block, and, once local embeddings are on, by meaning (similarity above 0.9).
 - A second dismissal of one kind offers "fewer like this". A third in a row in the same note mutes that kind there for 7 days.
 - AI notes arrive closed and silent. No scores, streaks or issue counts.
-- Focus mode hides everything except pinned notes.
+- Focus mode (the Focus preset in ⋯ › View ▸, ⌘.) hides everything except pinned notes. The presets are derived, never stored: Read when the note is in reading mode, else Focus in focus mode, else Write.
 
 ### 5.5 Prompt layout, ordered for caching
 

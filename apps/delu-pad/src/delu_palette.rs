@@ -23,6 +23,16 @@ pub(crate) enum Act {
     TurnTodo,
     /// Hide the sidebar and the margin.
     Focus,
+    /// The Write View preset: editable, reading and focus off (ux-simplify slice 7).
+    Write,
+    /// The Read View preset: reading on, focus off.
+    Read,
+    /// Page width: the panel's Default / Wide / Full (View ▸ secondary rows).
+    WidthDefault,
+    WidthWide,
+    WidthFull,
+    /// Keep this window above other apps' windows (only where the platform supports it).
+    OnTop,
     /// Show or hide the sidebar.
     Sidebar,
     /// Open settings.
@@ -35,6 +45,22 @@ pub(crate) enum Act {
     Link,
     /// Find in the open note.
     Find,
+    /// Move the open note to another folder (slice 8; the sidebar row menu keeps it too).
+    Move,
+    /// Pin the open note, or take it out of Pinned.
+    Pin,
+    /// Duplicate the open note.
+    Duplicate,
+    /// A new child note under the open note.
+    Child,
+    /// Open the open note in a window of its own (only where the platform makes windows).
+    Window,
+    /// Copy the open note as Markdown.
+    CopyMd,
+    /// Print the open note (only where printing runs).
+    Print,
+    /// The Shortcuts settings page.
+    Shortcuts,
     /// The Graph of the whole library.
     Graph,
     /// The Connections of the open note.
@@ -74,14 +100,31 @@ impl Cmd {
     /// Where this command applies: the ones that read or change the open note need it (B3-49).
     pub(crate) fn ctx(&self) -> CmdCtx {
         match self.act {
-            Act::CheckMe | Act::TurnTodo | Act::Link | Act::Connections | Act::Find => CmdCtx::Note,
+            Act::CheckMe
+            | Act::TurnTodo
+            | Act::Link
+            | Act::Connections
+            | Act::Find
+            | Act::Move
+            | Act::Pin
+            | Act::Duplicate
+            | Act::Child
+            | Act::Window
+            | Act::CopyMd
+            | Act::Print
+            | Act::Write
+            | Act::Read
+            | Act::WidthDefault
+            | Act::WidthWide
+            | Act::WidthFull
+            | Act::OnTop => CmdCtx::Note,
             _ => CmdCtx::Always,
         }
     }
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 21] = [
+pub(crate) const COMMANDS: [Cmd; 35] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -140,6 +183,54 @@ pub(crate) const COMMANDS: [Cmd; 21] = [
         action: Some("workspace::ToggleFocus"),
     },
     Cmd {
+        title: "Write",
+        sub: Some("View preset"),
+        icon: "pen-line",
+        keys: &[],
+        act: Act::Write,
+        action: Some("workspace::EditMode"),
+    },
+    Cmd {
+        title: "Read",
+        sub: Some("View preset"),
+        icon: "eye-open",
+        keys: &[],
+        act: Act::Read,
+        action: Some("workspace::ReadMode"),
+    },
+    Cmd {
+        title: "Page width: Default",
+        sub: Some("View"),
+        icon: "page-width",
+        keys: &[],
+        act: Act::WidthDefault,
+        action: None,
+    },
+    Cmd {
+        title: "Page width: Wide",
+        sub: Some("View"),
+        icon: "page-width",
+        keys: &[],
+        act: Act::WidthWide,
+        action: None,
+    },
+    Cmd {
+        title: "Page width: Full",
+        sub: Some("View"),
+        icon: "page-width",
+        keys: &[],
+        act: Act::WidthFull,
+        action: None,
+    },
+    Cmd {
+        title: "Keep window on top",
+        sub: Some("View"),
+        icon: "layer-front",
+        keys: &[],
+        act: Act::OnTop,
+        action: None,
+    },
+    Cmd {
         title: "Toggle sidebar",
         sub: None,
         icon: "sidebar",
@@ -172,7 +263,7 @@ pub(crate) const COMMANDS: [Cmd; 21] = [
         action: None,
     },
     Cmd {
-        title: "Tensions",
+        title: "Tensions — in Graph",
         sub: Some("passages that pull against each other"),
         icon: "dl-graph",
         keys: &[],
@@ -250,6 +341,70 @@ pub(crate) const COMMANDS: [Cmd; 21] = [
         keys: &["\u{2318}", "F"],
         act: Act::Find,
         action: Some("workspace::FindInDoc"),
+    },
+    Cmd {
+        title: "Move to folder",
+        sub: None,
+        icon: "folder-input",
+        keys: &[],
+        act: Act::Move,
+        action: None,
+    },
+    Cmd {
+        title: "Pin this note",
+        sub: Some("or unpin it"),
+        icon: "pin",
+        keys: &[],
+        act: Act::Pin,
+        action: None,
+    },
+    Cmd {
+        title: "Duplicate this note",
+        sub: None,
+        icon: "copy",
+        keys: &[],
+        act: Act::Duplicate,
+        action: None,
+    },
+    Cmd {
+        title: "New child note",
+        sub: None,
+        icon: "plus",
+        keys: &[],
+        act: Act::Child,
+        action: None,
+    },
+    Cmd {
+        title: "Open in new window",
+        sub: None,
+        icon: "copy",
+        keys: &[],
+        act: Act::Window,
+        action: None,
+    },
+    Cmd {
+        title: "Copy as Markdown",
+        sub: None,
+        icon: "doc-md",
+        keys: &["\u{2318}", "\u{21e7}", "C"],
+        act: Act::CopyMd,
+        action: Some("editor::CopyMarkdown"),
+    },
+    Cmd {
+        title: "Print note",
+        sub: None,
+        icon: "printer",
+        keys: &[],
+        act: Act::Print,
+        action: None,
+    },
+    Cmd {
+        title: "Keyboard shortcuts",
+        sub: None,
+        icon: "keyboard",
+        keys: &["\u{2318}", "/"],
+        act: Act::Shortcuts,
+        action: Some("workspace::ToggleShortcuts"),
     },
 ];
 
@@ -370,6 +525,10 @@ pub(crate) struct Pm {
     stack: bool,
     /// Key caps and the footer: with a pointer, or a hardware keyboard on touch.
     hints: bool,
+    /// On the phone's full screen, a hardware keyboard has actually been seen in
+    /// touch mode (B3): the only phone case that draws caps (slice 7 refinement —
+    /// a pointer behind a phone-sized window is not a keyboard).
+    phone_keys: bool,
 }
 
 impl Pm {
@@ -388,6 +547,7 @@ impl Pm {
             icon: 18.,
             stack: false,
             hints,
+            phone_keys: false,
         };
         // density from the pointer, never the width (design-notes 11.12)
         let touch_density = env.input.mode() == delu_mobile::InputMode::Touch;
@@ -405,6 +565,7 @@ impl Pm {
                 icon: 16.,
                 stack: false,
                 hints: true,
+                phone_keys: false,
             };
         }
         match env.layout {
@@ -419,6 +580,8 @@ impl Pm {
                 top: 0.,
                 row_h: 52.,
                 stack: true,
+                phone_keys: env.input.mode() == delu_mobile::InputMode::Touch
+                    && env.input.hardware_keyboard(),
                 ..touch
             },
         }
@@ -426,6 +589,20 @@ impl Pm {
 
     fn compact(&self) -> bool {
         self.width.is_none()
+    }
+
+    /// Whether a command row draws its key caps: with a pointer or a hardware
+    /// keyboard at dialog widths; on the phone's full screen only for a hardware
+    /// keyboard seen in touch mode — a touch-only phone (and a phone-sized window
+    /// driven by a pointer) has no keys to show (ux-simplify slice 7; the to-do
+    /// row's `- [ ]` is typed syntax, not a shortcut, so it stays).
+    fn caps_shown(&self, act: Act) -> bool {
+        act == Act::TurnTodo
+            || if self.compact() {
+                self.phone_keys
+            } else {
+                self.hints
+            }
     }
 }
 /// Palette width and distance from the top of the window.
@@ -452,6 +629,9 @@ pub(crate) fn matching_commands_in(q: &str, ctx: CmdCtx) -> Vec<usize> {
         .filter(|&i| {
             let c = &COMMANDS[i];
             (ctx == CmdCtx::Note || c.ctx() == CmdCtx::Always)
+                && (c.act != Act::OnTop || crate::on_top::SUPPORTED)
+                && (c.act != Act::Print || crate::printing::SUPPORTED)
+                && (c.act != Act::Window || crate::quick_note::NEW_WINDOWS)
                 && (q.is_empty()
                     || c.title.to_lowercase().contains(&q)
                     || c.sub.is_some_and(|s| s.to_lowercase().contains(&q)))
@@ -792,7 +972,23 @@ impl Workspace {
                     Act::TurnTodo => {
                         window.dispatch_action(Box::new(crate::editor::keymap::TurnTodo), cx)
                     }
-                    Act::Focus => self.toggle_focus(window, cx),
+                    // The Focus preset when entering (it clears reading); ⌘. semantics
+                    // when leaving, exactly as the keyboard toggle does.
+                    Act::Focus => {
+                        if self.focus_mode.on() {
+                            self.leave_focus(window, cx)
+                        } else {
+                            self.set_view_preset(crate::docmenu::ViewPreset::Focus, window, cx)
+                        }
+                    }
+                    Act::Write => {
+                        self.set_view_preset(crate::docmenu::ViewPreset::Write, window, cx)
+                    }
+                    Act::Read => self.set_view_preset(crate::docmenu::ViewPreset::Read, window, cx),
+                    Act::WidthDefault => self.set_page_width(crate::store::PageWidth::Standard, cx),
+                    Act::WidthWide => self.set_page_width(crate::store::PageWidth::Wide, cx),
+                    Act::WidthFull => self.set_page_width(crate::store::PageWidth::Full, cx),
+                    Act::OnTop => self.set_on_top(!self.on_top, window, cx),
                     Act::Sidebar => window.dispatch_action(Box::new(crate::app::ToggleSidebar), cx),
                     // not a dispatched action: closing the palette leaves the focus where the layer
                     // it came from was, and on the Graph page an action dispatched there reached no
@@ -804,6 +1000,38 @@ impl Workspace {
                     Act::NewNote => self.new_doc(window, cx),
                     Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
                     Act::Find => self.find_in_doc(false, window, cx),
+                    // Slice 8: the rows the ⋯ menu lost, each the fn its row called.
+                    Act::Move => {
+                        if let Some(id) = self.current.clone() {
+                            self.open_move(vec![id], window, cx);
+                        }
+                    }
+                    Act::Pin => {
+                        if let Some(id) = self.current.clone() {
+                            self.toggle_pin(&id, cx);
+                        }
+                    }
+                    Act::Duplicate => {
+                        if let Some(id) = self.current.clone() {
+                            self.duplicate_doc(&id, window, cx);
+                        }
+                    }
+                    Act::Child => {
+                        if let Some(id) = self.current.clone() {
+                            self.new_child(&id, window, cx);
+                        }
+                    }
+                    Act::Window => self.open_current_in_new_window(window, cx),
+                    Act::CopyMd => self.copy_as_markdown(cx),
+                    Act::Print => {
+                        if let Some(id) = self.current.clone() {
+                            self.print_doc(&id, window, cx);
+                        }
+                    }
+                    Act::Shortcuts => {
+                        self.shortcuts = true;
+                        cx.notify();
+                    }
                     Act::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
                     Act::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
                     Act::Loose => {
@@ -1229,7 +1457,7 @@ impl Workspace {
                             .children(sub),
                     )
                     .child(div().flex_none().flex().items_center().gap(px(4.)).when(
-                        pm.hints,
+                        pm.caps_shown(cmd.act),
                         |d| {
                             d.children(caps.into_iter().map(|cap| {
                                 kbd(cap.clone()).debug_selector(|| format!("pal-cap-{cap}"))
@@ -1510,6 +1738,30 @@ mod tests {
         let phone = Pm::of(&env);
         assert!(phone.compact() && phone.stack);
         assert_eq!(phone.row_h, 52.);
+        // key caps (slice 7): a touch-only phone shows none even when the pointer
+        // behind it reports hints (an emulated phone window); the to-do row's typed
+        // syntax is not a shortcut and stays. Desktop keeps its caps.
+        assert!(!phone.caps_shown(Act::Focus));
+        assert!(!phone.caps_shown(Act::Write));
+        assert!(phone.caps_shown(Act::TurnTodo));
+        assert!(desktop.caps_shown(Act::Focus));
+        let mut emu = delu_mobile::Env::default();
+        emu.layout = Layout::Compact;
+        let emu_phone = Pm::of(&emu);
+        assert!(emu_phone.hints, "a pointer behind a phone-sized window");
+        assert!(
+            !emu_phone.caps_shown(Act::Read),
+            "the phone's full screen hides caps regardless"
+        );
+        // …but a phone with a hardware keyboard seen in touch mode keeps them (B3).
+        let mut hw = delu_mobile::Env::default();
+        hw.layout = Layout::Compact;
+        hw.input = delu_mobile::InputState::new(true);
+        hw.input.physical_key();
+        assert!(
+            Pm::of(&hw).caps_shown(Act::Focus),
+            "a hardware keyboard on a phone draws caps again"
+        );
     }
 
     #[test]
@@ -1563,9 +1815,9 @@ mod tests {
                 .map(|i| COMMANDS[i].title)
                 .collect()
         };
-        assert_eq!(found("graph"), ["Open graph"]);
+        assert_eq!(found("graph"), ["Open graph", "Tensions — in Graph"]);
         assert_eq!(found("connections"), ["Connections of this note"]);
-        assert_eq!(found("tension"), ["Tensions"]);
+        assert_eq!(found("tension"), ["Tensions — in Graph"]);
         assert_eq!(found("proposed"), ["Proposed relations"]);
     }
 
@@ -1579,7 +1831,16 @@ mod tests {
     #[test]
     fn a_leading_angle_bracket_is_not_part_of_the_query() {
         assert_eq!(matching_commands(">che"), matching_commands("che"));
-        assert_eq!(matching_commands(">").len(), COMMANDS.len());
+        // ">" lists every command the platform offers: Keep window on top only where
+        // a window can stay on top (slice 7), Print note only where printing runs and
+        // Open in new window only where the platform makes windows (slice 8).
+        assert_eq!(
+            matching_commands(">").len(),
+            COMMANDS.len()
+                - usize::from(!crate::on_top::SUPPORTED)
+                - usize::from(!crate::printing::SUPPORTED)
+                - usize::from(!crate::quick_note::NEW_WINDOWS)
+        );
         assert!(matching_commands("zzz").is_empty());
     }
 
@@ -1650,14 +1911,36 @@ mod tests {
                 .collect()
         };
         let note = titles(CmdCtx::Note);
-        for t in [
+        // The View presets and page widths (slice 7) and the cut menu's rows (slice 8)
+        // are note commands too.
+        let mut with_note: Vec<&str> = vec![
             "Check me",
             "Check from cursor to end",
             "Find in note",
             "Turn block into to-do",
             "Add link",
             "Connections of this note",
-        ] {
+            "Write",
+            "Read",
+            "Page width: Default",
+            "Page width: Wide",
+            "Page width: Full",
+            "Move to folder",
+            "Pin this note",
+            "Duplicate this note",
+            "New child note",
+            "Copy as Markdown",
+        ];
+        if crate::on_top::SUPPORTED {
+            with_note.push("Keep window on top");
+        }
+        if crate::printing::SUPPORTED {
+            with_note.push("Print note");
+        }
+        if crate::quick_note::NEW_WINDOWS {
+            with_note.push("Open in new window");
+        }
+        for t in with_note {
             assert!(note.contains(&t), "{t} with a note");
         }
         let always = titles(CmdCtx::Always);
@@ -1668,17 +1951,31 @@ mod tests {
             "Add link",
             "Find in note",
             "Connections of this note",
+            "Write",
+            "Read",
+            "Page width: Default",
+            "Page width: Wide",
+            "Page width: Full",
+            "Keep window on top",
+            "Move to folder",
+            "Pin this note",
+            "Duplicate this note",
+            "New child note",
+            "Open in new window",
+            "Copy as Markdown",
+            "Print note",
         ] {
             assert!(!always.contains(&t), "{t} away from a note");
         }
         // the rest stay reachable everywhere (QA 47's Graph and Trash commands)
         for t in [
             "Open graph",
-            "Tensions",
+            "Tensions — in Graph",
             "Trash",
             "Open settings",
             "New note",
             "Loose notes",
+            "Keyboard shortcuts",
         ] {
             assert!(always.contains(&t), "{t} everywhere");
         }
@@ -1740,6 +2037,76 @@ mod tests {
             .expect("the command");
         assert_eq!(c.ctx(), CmdCtx::Note);
         assert_eq!(c.action, Some("workspace::FindInDoc"));
+    }
+
+    /// Slice 8: every row the ⋯ menu lost is a `>` command — Move to folder, Pin this
+    /// note, Duplicate this note, New child note, Open in new window, Copy as Markdown,
+    /// Print note, Keyboard shortcuts — gated like the menu rows were (print and new
+    /// window only where the platform offers them).
+    #[test]
+    fn the_cut_menu_rows_are_palette_commands() {
+        let titles = |q: &str| -> Vec<&'static str> {
+            matching_commands(q)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect()
+        };
+        for t in [
+            "Move to folder",
+            "Pin this note",
+            "Duplicate this note",
+            "New child note",
+            "Copy as Markdown",
+            "Keyboard shortcuts",
+        ] {
+            assert!(titles(t).contains(&t), "{t} found by its own title");
+        }
+        if crate::quick_note::NEW_WINDOWS {
+            assert!(
+                titles("Open in new window").contains(&"Open in new window"),
+                "Open in new window where windows exist"
+            );
+        } else {
+            assert!(
+                !titles("Open in new window").contains(&"Open in new window"),
+                "no new window where the browser is one tab"
+            );
+        }
+        if crate::printing::SUPPORTED {
+            assert!(
+                titles("Print note").contains(&"Print note"),
+                "Print note where printing runs"
+            );
+        } else {
+            assert!(
+                !titles("Print note").contains(&"Print note"),
+                "no Print note without printing"
+            );
+        }
+        // The note's own commands need the note; Keyboard shortcuts works anywhere.
+        let cmd = |title: &str| {
+            COMMANDS
+                .iter()
+                .find(|c| c.title == title)
+                .unwrap_or_else(|| panic!("{title} is a command"))
+        };
+        for t in [
+            "Move to folder",
+            "Pin this note",
+            "Duplicate this note",
+            "New child note",
+            "Open in new window",
+            "Copy as Markdown",
+            "Print note",
+        ] {
+            assert_eq!(cmd(t).ctx(), CmdCtx::Note, "{t} needs the open note");
+        }
+        assert_eq!(cmd("Keyboard shortcuts").ctx(), CmdCtx::Always);
+        assert_eq!(cmd("Copy as Markdown").action, Some("editor::CopyMarkdown"));
+        assert_eq!(
+            cmd("Keyboard shortcuts").action,
+            Some("workspace::ToggleShortcuts")
+        );
     }
 
     #[test]

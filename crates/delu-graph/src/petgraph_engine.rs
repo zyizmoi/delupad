@@ -7,9 +7,10 @@ use crate::engine::{
 };
 use crate::{
     Areas, Decisions, Edge, EdgeId, EdgeType, Evidence, GraphData, GraphError, NodeData, NodeId,
-    NoteKey, NoteTexts, Origin, RelationEvent, SimilarityIndex, Status, passage_evidence,
-    shared_keywords,
+    NoteKey, NoteTexts, Origin, RelationEvent, SimilarPassage, SimilarityIndex, Status,
+    passage_evidence, shared_keywords,
 };
+use delu_embed::Embedder;
 use petgraph::algo::astar;
 use petgraph::stable_graph::{NodeIndex, StableUnGraph};
 use petgraph::visit::{EdgeFiltered, EdgeRef};
@@ -594,6 +595,18 @@ impl GraphEngine for PetGraphEngine {
         }
         hits.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.note.cmp(&b.1.note)));
         Ok(hits.into_iter().take(limit).map(|(_, h)| h).collect())
+    }
+
+    fn query_similar_passages(
+        &self,
+        embedder: &dyn Embedder,
+        exclude: &NoteKey,
+        text: &str,
+        k: usize,
+    ) -> Vec<SimilarPassage> {
+        self.similarity.as_ref().map_or_else(Vec::new, |sim| {
+            sim.query_passages(embedder, exclude, text, k)
+        })
     }
 
     fn tensions(&self, q: &TensionQuery) -> Result<Vec<Tension>, GraphError> {
