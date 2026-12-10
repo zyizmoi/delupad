@@ -5123,11 +5123,6 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                // Esc shuts the open cadence list first (the model list closes itself: Popover::keyboard).
-                if ev.keystroke.key == "escape" && w.close_cadence_menu(cx) {
-                    cx.stop_propagation();
-                    return;
-                }
                 // the caret is elsewhere (sidebar, header): Esc still stops a running Check me
                 if ev.keystroke.key == "escape" && w.reader_stop_run() {
                     cx.stop_propagation();
@@ -5237,7 +5232,7 @@ impl Workspace {
                     }
                     // an open popover or menu has Esc before the editor does (Zed's order: the
                     // action of the focused context runs before any key listener)
-                    if w.voice_key("escape", window, cx) || w.close_cadence_menu(cx) {
+                    if w.voice_key("escape", window, cx) {
                         cx.stop_propagation();
                         return;
                     }

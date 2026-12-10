@@ -2,10 +2,11 @@
 //!
 //! `fontdb` 0.23's `load_system_fonts()` has no Android branch, so the platform walks Android's
 //! font directories itself. Small faces load at startup: the default sans, which the fallback
-//! stack asks for, the colour emoji and the symbol fonts. The CJK collections are 26 to 33 MB
-//! each, so they load the first time a line contains a CJK character (`text_system.rs`), the way
-//! the Apple backend gets its CJK fallback faces from CoreText lazily (patch 0080): a Latin-only
-//! library never pays for them.
+//! stack asks for, and the symbol fonts. The CJK collections are 26 to 33 MB each and the colour
+//! emoji face is over 20 MB, so both load the first time a line needs them (`text_system.rs`),
+//! the way the Apple backend gets its CJK fallback faces from CoreText lazily (patch 0080): a
+//! Latin-only library never pays for them, and a library without emoji never pays for the emoji
+//! face's resident bytes (patch 0148).
 //!
 //! Delu Pad still bundles its own Latin families (`delu_fonts.rs`); nothing is bundled for CJK
 //! while the system has a face for it.
@@ -19,14 +20,17 @@ use gpui::PlatformTextSystem;
 const FONT_DIRS: &[&str] = &["/system/fonts", "/system/font", "/data/fonts", "/product/fonts"];
 
 /// The system fonts worth loading at startup: the default sans (what the fallback stack asks
-/// for), the colour emoji and the symbol fonts. Not the other 200.
+/// for) and the symbol fonts. Not the other 200, and not the colour emoji face (lazy, below).
 const SYSTEM_FONT_ALLOWLIST: &[&str] = &[
     "Roboto-Regular.ttf",
-    "NotoColorEmoji.ttf",
     "NotoSansSymbols-Regular-Subsetted.ttf",
     "NotoSansSymbols-Regular-Subsetted2.ttf",
     "DroidSansMono.ttf",
 ];
+
+/// The colour emoji face, loaded on first need (patch 0148): at over 20 MB resident it was the
+/// largest single font byte-range at startup, paid by every launch including emoji-free ones.
+const EMOJI_FONT: &str = "NotoColorEmoji.ttf";
 
 /// Family file stems whose regular faces cover Chinese, Japanese and Korean. Android ships the
 /// collections as `.ttc` (`NotoSansCJK-Regular.ttc`, `NotoSerifCJK-Regular.ttc`); phones with a
@@ -113,6 +117,36 @@ pub(super) fn load_cjk_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem)
     count
 }
 
+/// Whether a character wants the colour emoji face: the emoji planes (pictographs, emoticons,
+/// transport, supplemental symbols, regional indicators, skin tones) and the text-presentable
+/// symbol blocks whose emoji presentation needs it (miscellaneous symbols, dingbats, misc.
+/// symbols and pictographs arrows-stars range). Ordinary punctuation and Coptic/Greek/Cyrillic
+/// text never match, so a plain library's first line still skips the 20 MB face (patch 0148).
+pub(super) fn is_emoji_char(ch: char) -> bool {
+    matches!(ch,
+        '\u{1F000}'..='\u{1FAFF}'
+        | '\u{2600}'..='\u{27BF}'
+        | '\u{2300}'..='\u{23FF}'
+        | '\u{2B00}'..='\u{2BFF}')
+}
+
+/// Whether a line (or any text) contains a character that wants the colour emoji face.
+pub(super) fn is_emoji_text(text: &str) -> bool {
+    text.chars().any(is_emoji_char)
+}
+
+/// Load the system's colour emoji face, the first time a line needs it. Returns how many files
+/// were read (0 when the system has no such face; emoji then show tofu as before).
+pub(super) fn load_emoji_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) -> usize {
+    let (bytes, count) = read_font_files(|name| name == EMOJI_FONT);
+    if bytes.is_empty() {
+        log::info!("No Android colour emoji font found; emoji have no colour face");
+        return 0;
+    }
+    register(text_system, bytes, count, "Android emoji");
+    count
+}
+
 /// Read the font files under [`FONT_DIRS`] whose file name `select` accepts.
 fn read_font_files(select: impl Fn(&str) -> bool) -> (Vec<Cow<'static, [u8]>>, usize) {
     let mut bytes = Vec::new();
@@ -164,7 +198,7 @@ fn register(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_cjk_char, is_cjk_system_font, is_cjk_text};
+    use super::{is_cjk_char, is_cjk_system_font, is_cjk_text, is_emoji_char, is_emoji_text};
 
     #[test]
     fn the_cjk_allowlist_takes_the_regular_collections_and_not_the_weights() {
@@ -198,6 +232,16 @@ mod tests {
         assert!(!is_cjk_char('é'));
         for text in ["中文排版", "日本語の文章", "한국어 문장", "！？。，"] {
             assert!(is_cjk_text(text), "{text} should load the CJK fallback");
+        }
+    }
+
+    #[test]
+    fn emoji_text_covers_pictographs_and_symbol_blocks_but_not_plain_prose() {
+        assert!(!is_emoji_text("A plain English line, avec des accents: naïve."));
+        assert!(!is_emoji_text("中文排版")); // CJK loads its own faces, not emoji.
+        assert!(!is_emoji_char('—'));
+        for text in ["hello 🦥", "a ❤️ b", "★ star", "⌚ watch"] {
+            assert!(is_emoji_text(text), "{text} should load the emoji face");
         }
     }
 }

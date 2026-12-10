@@ -39,9 +39,9 @@ impl Workspace {
                 None,
                 vec![
                     row(
-                        "Speech to text",
+                        "Speak a note",
                         desc(if cfg!(target_family = "wasm") {
-                            "Your voice is turned into text on this device where the browser can do that. Delu keeps no recording and never rewrites a word."
+                            "Turned into text on this device. No recording is kept, and no word is rewritten."
                         } else {
                             "Voice notes aren't available in this build yet. Dictation in the editor still works through your system keyboard."
                         }),
@@ -56,7 +56,7 @@ impl Workspace {
                         maker.row_label(),
                         desc(maker.row_description()),
                         if p.cloud_consent {
-                            button("voice-forget-cloud", "Forget my choice")
+                            button("voice-forget-cloud", "Forget consent")
                                 .on_click(cx.listener(|w, _, _, cx| {
                                     w.set_pref(|p| p.voice.cloud_consent = false, cx)
                                 }))
@@ -101,7 +101,7 @@ impl Workspace {
                     .into_any_element(),
                     row(
                         "Delu reads voice notes after filing",
-                        desc("Once, on the new paragraphs only, like any paragraph you finish. It counts in the hourly limit and may run on battery."),
+                        desc("Once, on the new paragraphs. Counts toward the hourly limit and may run on battery."),
                         switch("voice-read", p.read_after_filing).on_click(cx.listener(|w, _, _, cx| {
                             w.set_pref(|p| p.voice.read_after_filing = !p.voice.read_after_filing, cx)
                         })),
@@ -179,7 +179,7 @@ impl Workspace {
                 .into_any_element()],
             ))
             .child(div().px(px(4.)).text_size(px(12.)).child(
-                "Nothing is heard until you press Speak. The words are saved in this library under .delu/voice the moment they exist, so a closed tab never loses them.",
+                "Nothing is heard until you press Speak. Words save to .delu/voice as they arrive, so closing the tab loses nothing.",
             ));
         col.into_any_element()
     }

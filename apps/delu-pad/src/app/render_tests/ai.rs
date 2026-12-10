@@ -113,23 +113,6 @@ fn cmd_enter_is_check_me_only_on_a_note(cx: &mut TestAppContext) {
     });
 }
 
-/// Esc shuts the open cadence menu before the editor sees it.
-#[gpui::test]
-fn escape_closes_the_cadence_menu_with_the_caret_in_the_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            w.shell.cadence_open = true;
-            if let Some(ed) = w.editor.clone() {
-                window.focus(&ed.read(cx).focus.clone(), cx);
-            }
-        })
-    });
-    cx.simulate_keystrokes("escape");
-    ws.read_with(cx, |w, _| assert!(!w.shell.cadence_open));
-}
-
 /// "Put it here" on the open note, from inside a handler (the path that froze the app).
 #[gpui::test]
 fn putting_a_voice_note_into_the_open_note_does_not_freeze(cx: &mut TestAppContext) {
@@ -179,6 +162,48 @@ fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppCon
             "{s:?}: the sheet is drawn"
         );
     }
+}
+
+/// At 390 the consent sheet stacks each fact label above its value, so the "Your key" row
+/// wraps full width and sits wholly inside the sheet; and the "Goes to" host stands on its
+/// own mono line under "OpenCode Go", with no separator glyph between them on one line.
+#[gpui::test]
+fn the_consent_sheet_at_390_keeps_your_key_whole_and_the_host_on_its_own_line(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (390., 844.));
+    let sheet = cx
+        .debug_bounds("consent-sheet")
+        .expect("the sheet is drawn");
+    let key = cx
+        .debug_bounds("consent-your-key")
+        .expect("the Your key value is drawn");
+    assert!(
+        key.origin.x >= sheet.origin.x
+            && key.origin.y >= sheet.origin.y
+            && key.right() <= sheet.right()
+            && key.bottom() <= sheet.bottom(),
+        "the Your key row is fully visible inside the sheet at 390: {key:?} in {sheet:?}"
+    );
+    let name = cx
+        .debug_bounds("consent-goes-to-name")
+        .expect("the provider name is drawn");
+    let host = cx
+        .debug_bounds("consent-goes-to-host")
+        .expect("the host is drawn");
+    assert!(
+        host.origin.y >= name.bottom(),
+        "the host stands on its own line under OpenCode Go at 390: host {host:?}, name {name:?}"
+    );
+    assert!(
+        (f32::from(host.origin.x) - f32::from(name.origin.x)).abs() <= 0.5,
+        "the host aligns under the provider name, no separator glyph: host {host:?}, name {name:?}"
+    );
 }
 
 /// The consent sheet closes like every other transient surface: it stays drawn for its exit (the
@@ -2012,7 +2037,7 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
     draw(cx, &ws, (390., 844.));
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles.iter().any(|t| t == "Nothing to flag"),
+        titles.iter().any(|t| t == "Nothing to add"),
         "the manual check answers out loud: {titles:?}"
     );
     assert!(

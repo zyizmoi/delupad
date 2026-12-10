@@ -652,6 +652,98 @@ for c in json.load(open(sys.argv[1])):
       screenshot x11 "$OUT/shot-resized.png"
     fi
 
+    # ---- Desktop audit probes: window states (best effort, logged).
+    {
+      # Scale 2.0 and a long hover (tooltip / handle reveal), best effort.
+      set_scale "$comp" 2 >/dev/null 2>&1; sleep 2
+      screenshot "$comp" "$OUT/shot-scale200.png"
+      set_scale "$comp" 1 >/dev/null 2>&1; sleep 1
+      if [ "$comp" = hyprland ]; then
+        hyprctl_cmd dispatch movecursor 300 200 >/dev/null 2>&1 || true
+      else
+        sway_cmd "seat seat0 cursor set 640 400" >/dev/null 2>&1 || true
+      fi
+      sleep 3; screenshot "$comp" "$OUT/shot-hover.png"
+      # Focus mode on Linux is Ctrl+Shift+Enter (app.rs/focus.rs hint differs per platform).
+      wtype -M ctrl -M shift -k Return -m shift -m ctrl 2>/dev/null; sleep 2
+      screenshot "$comp" "$OUT/shot-focus.png"
+      wtype -M ctrl -M shift -k Return -m shift -m ctrl 2>/dev/null; sleep 1
+      local a2=""
+      if [ "$comp" = hyprland ]; then
+        a2=$(python3 -c 'import json,sys
+for c in json.load(open(sys.argv[1])):
+    if "delu" in (c.get("class","")+c.get("title","")).lower(): print(c["address"]); break' "$OUT/clients-after.json" 2>/dev/null)
+        [ -n "$a2" ] && hyprctl_cmd dispatch resizewindowpixel "exact 800 600,address:$a2" >/dev/null 2>&1
+        sleep 2; screenshot hyprland "$OUT/shot-window-small.png"
+        [ -n "$a2" ] && hyprctl_cmd dispatch fullscreen 1 "address:$a2" >/dev/null 2>&1
+        sleep 2; screenshot hyprland "$OUT/shot-window-fullscreen.png"
+        hyprctl_cmd clients -j > "$OUT/clients-fullscreen.json" 2>/dev/null || true
+        [ -n "$a2" ] && hyprctl_cmd dispatch fullscreen 0 "address:$a2" >/dev/null 2>&1
+        sleep 1
+        [ -n "$a2" ] && hyprctl_cmd dispatch fakefullscreen "address:$a2" >/dev/null 2>&1
+        sleep 2; screenshot hyprland "$OUT/shot-window-fakefull.png"
+        [ -n "$a2" ] && hyprctl_cmd dispatch fakefullscreen "address:$a2" >/dev/null 2>&1
+        sleep 1
+        [ -n "$a2" ] && hyprctl_cmd dispatch pseudo "address:$a2" >/dev/null 2>&1
+        sleep 2; screenshot hyprland "$OUT/shot-window-pseudo.png"
+        hyprctl_cmd dispatch workspace 2 >/dev/null 2>&1
+        sleep 2; screenshot hyprland "$OUT/shot-workspace2.png"
+        hyprctl_cmd dispatch workspace 1 >/dev/null 2>&1
+        sleep 1
+        local spare=""
+        for t in foot alacritty kitty wezterm xterm weston-terminal; do
+          command -v "$t" >/dev/null 2>&1 && { spare=$t; break; }
+        done
+        if [ -n "$spare" ]; then
+          hyprctl_cmd dispatch exec "$spare" >/dev/null 2>&1
+          sleep 3
+          [ -n "$a2" ] && hyprctl_cmd dispatch togglegroup "address:$a2" >/dev/null 2>&1
+          sleep 2; screenshot hyprland "$OUT/shot-window-grouped.png"
+          [ -n "$a2" ] && hyprctl_cmd dispatch togglegroup "address:$a2" >/dev/null 2>&1
+          hyprctl_cmd dispatch closewindow "class:$spare" >/dev/null 2>&1 || true
+        else
+          echo "no spare terminal in image; grouping not reached" > "$OUT/grouping.txt"
+        fi
+      elif [ "$comp" = sway ]; then
+        sway_cmd "resize set width 800 height 600" >/dev/null 2>&1 || true
+        sleep 2; screenshot sway "$OUT/shot-window-small.png"
+        sway_cmd "fullscreen enable" >/dev/null 2>&1 || true
+        sleep 2; screenshot sway "$OUT/shot-window-fullscreen.png"
+        sway_cmd -t get_tree > "$OUT/tree-fullscreen.json" 2>/dev/null || true
+        sway_cmd "fullscreen disable" >/dev/null 2>&1 || true
+        sleep 1
+        sway_cmd "floating enable" >/dev/null 2>&1 || true
+        sleep 1; screenshot sway "$OUT/shot-window-floating.png"
+        sway_cmd "workspace 2" >/dev/null 2>&1 || true
+        sleep 2; screenshot sway "$OUT/shot-workspace2.png"
+        sway_cmd "workspace 1" >/dev/null 2>&1 || true
+        sleep 1
+      fi
+      # Live resize while typing + paste probe (palette focus, as below).
+      if [ "$comp" != x11 ]; then
+        wtype -M ctrl -k k -m ctrl 2>/dev/null; sleep 1
+        wtype "Start here" 2>/dev/null; sleep 1
+        wtype -k Return 2>/dev/null; sleep 2
+        wtype " resizeprobe-a" 2>/dev/null; sleep 1
+        if [ "$comp" = hyprland ]; then
+          hyprctl_cmd dispatch resizewindowpixel "exact 1000 750,address:$a2" >/dev/null 2>&1 || true
+        else
+          sway_cmd "resize set width 1000 height 750" >/dev/null 2>&1 || true
+        fi
+        sleep 1
+        wtype " resizeprobe-b" 2>/dev/null; sleep 2
+        screenshot "$comp" "$OUT/shot-resize-typing.png"
+        printf 'delu paste probe' | wl-copy 2>/dev/null || true
+        sleep 1
+        wtype -M ctrl -k v -m ctrl 2>/dev/null; sleep 2
+        screenshot "$comp" "$OUT/shot-paste.png"
+        { grep -o "resizeprobe-[ab]" "$WORK/home/Start here.md" 2>/dev/null | sort | uniq -c;
+          grep -c "delu paste probe" "$WORK/home/Start here.md" 2>/dev/null; } \
+          > "$OUT/resize-paste-probe.txt" 2>&1 || true
+        wtype -k Escape 2>/dev/null || true
+      fi
+    } >> "$OUT/audit-probes.log" 2>&1 || true
+    log "audit window-state probes done (see shot-window-*.png, audit-probes.log)"
     # Clipboard: type into the focused editor (after the Escape above the
     # note holds the keys), screenshot-verify it landed, select all, copy,
     # read back with wl-paste: types offered and text. (ydotool clicks do
@@ -748,6 +840,33 @@ print(f"idle cpu over 15s: {d/15*100:.3f}% ({d:.3f}s cpu)")' "$hz" "$t1" "$t2" \
       ps -o pid,%cpu,rss,comm -p "$app_pid" >> "$OUT/idle-cpu.txt" 2>&1 || true
       cat "$OUT/idle-cpu.txt"
     fi
+    # Dark appearance relaunch (best effort): seed the pref, relaunch.
+    kill "$app_pid" 2>/dev/null; sleep 2; kill -9 "$app_pid" 2>/dev/null; true
+    python3 - "$WORK/home" <<'PYEOF' >> "$OUT/audit-probes.log" 2>&1 || true
+import json, os, sys
+home = sys.argv[1]
+d = os.path.join(home, ".delu", "library") if os.path.exists(os.path.join(home, ".delu")) else home
+p = os.path.join(d, "preferences.json")
+try:
+    data = json.load(open(p))
+except Exception:
+    data = {}
+data["appearance"] = "dark"
+json.dump(data, open(p, "w"), indent=2)
+print(f"seeded {p} appearance='dark'")
+PYEOF
+    DELU_HOME="$WORK/home" LIBGL_ALWAYS_SOFTWARE=1 "$appbin" > "$OUT/app-dark.log" 2>&1 &
+    local dark_pid=$!
+    if wait_window "$comp" "$dark_pid" 60; then sleep 3; else sleep 3; fi
+    screenshot "$comp" "$OUT/shot-home-dark.png"
+    if [ "$comp" = x11 ]; then
+      DISPLAY=:99 xdotool key ctrl+comma 2>/dev/null; sleep 2
+    else
+      wtype -M ctrl -k comma -m ctrl 2>/dev/null; sleep 2
+    fi
+    screenshot "$comp" "$OUT/shot-settings-dark.png"
+    kill "$dark_pid" 2>/dev/null; sleep 1; kill -9 "$dark_pid" 2>/dev/null; true
+    log "dark relaunch done (see shot-home-dark.png)"
     kill "$app_pid" 2>/dev/null; sleep 1; kill -9 "$app_pid" 2>/dev/null; true
   fi
 

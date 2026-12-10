@@ -661,77 +661,10 @@ impl Render for MarginView {
         };
         let detached_el = (!detached.is_empty())
             .then(|| detached_section(&detached, detached_open, (base, foot), cx));
-        // The schedule's one contextual home: a "When it reads" header at the top of the
-        // margin column, its button recording the same cadence bounds the popover anchors
-        // to. It overlays the column (cards pass under it); focus mode (calm) hides it with
-        // the rest of the chrome, and the gutter shape never reaches this branch, so on a
-        // phone the schedule lives in Settings only.
-        let cadence_mode = ws.read(cx).shell_mode_label();
-        let record_cadence = ws.read(cx).shell.cadence_bounds();
-        let cadence_header = (!calm).then(|| {
-            div()
-                .debug_selector(|| "margin-cadence-header".into())
-                .absolute()
-                .top(px(0.))
-                .left(px(base))
-                .w(px(margin_w()))
-                .h(px(36.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .pl(px(2.))
-                .bg(ink(if composed {
-                    Token::Paper
-                } else {
-                    Token::Paper2
-                }))
-                .border_b_1()
-                .border_color(ink(Token::Rule))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(ink(Token::Ink3))
-                        .child("When it reads"),
-                )
-                .child(
-                    div()
-                        .id("reader-mode")
-                        .debug_selector(|| "reader-mode".into())
-                        .relative()
-                        .h(px(28.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(6.))
-                        .flex_none()
-                        .cursor_pointer()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(ink(Token::Ink2))
-                        .whitespace_nowrap()
-                        .hover(|s| s.bg(ink(Token::Paper3)))
-                        .child(cadence_mode)
-                        .child(icon("dl-chev-d", 14., ink(Token::Ink3)))
-                        .child(
-                            canvas(move |b, _, _| record_cadence.set(Some(b)), |_, _, _, _| {})
-                                .absolute()
-                                .inset_0(),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let _ = this.ws.update(cx, |w, cx| {
-                                w.shell.cadence_open = !w.shell.cadence_open;
-                                cx.notify();
-                            });
-                        })),
-                )
-        });
         col.child(watch)
             .children(prompt)
             .children(cards_el)
             .children(detached_el)
-            .children(cadence_header)
             .into_any_element()
     }
 }
@@ -1450,7 +1383,10 @@ fn own_card(
                     .text_size(px(11.))
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
-                    .child("Enter saves \u{b7} Esc cancels"),
+                    .child(format!(
+                        "{} saves \u{b7} Esc cancels",
+                        crate::shortcuts::keys("\u{21b5}")
+                    )),
             );
     } else {
         col = col.child(words(c.body.clone()));
@@ -1597,7 +1533,7 @@ fn detached_section(
         // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     if open {
-        sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("The text these were on is gone. Select new words in the note to re-attach, or delete."));
+        sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Their text is gone. Select new words in the note to re-attach, or delete them."));
         for d in items {
             let (r, x) = (d.id.clone(), d.id.clone());
             let mut item = div()

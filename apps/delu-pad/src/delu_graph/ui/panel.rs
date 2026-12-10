@@ -451,7 +451,7 @@ impl Workspace {
                     .font_weight(FontWeight(650.))
                     .text_size(px(10.5))
                     .text_color(c(Token::Ink3))
-                    .child("PREVIEW \u{b7} IN THIS NOTE"),
+                    .child("Preview in this note"),
             )
             .child(
                 div()
@@ -464,7 +464,7 @@ impl Workspace {
                 div()
                     .text_size(px(13.))
                     .text_color(c(Token::Ink3))
-                    .child("No passage is saved for this connection yet.")
+                    .child("No passage saved for this connection.")
                     .into_any_element()
             } else {
                 quote("Theirs", &d.quote, 3).into_any_element()
@@ -680,7 +680,7 @@ impl Workspace {
                     .font_weight(FontWeight(650.))
                     .text_size(px(10.5))
                     .text_color(c(Token::Ink3))
-                    .child("COMPARE \u{2260} \u{b7} PULLS AGAINST"),
+                    .child("Compare \u{2260} \u{b7} pulls against"),
             )
             .child(
                 div()
@@ -783,7 +783,7 @@ impl Workspace {
                     .child(
                         btn(
                             "gx-compare-keep-both",
-                            "Keep both \u{b7} link as pulls-against",
+                            "Keep both \u{b7} link as Pulls against",
                         )
                         .h(px(28.))
                         .px(px(10.))
@@ -1119,7 +1119,7 @@ impl Workspace {
                     .font_family(mono())
                     .text_size(px(11.))
                     .text_color(c(Token::Ink3))
-                    .child(format!("Confirm adds {key}: to {whose} frontmatter")),
+                    .child(format!("Confirm writes {key}: in {whose} frontmatter")),
             )
             .into_any_element()
     }
@@ -2089,9 +2089,20 @@ impl Workspace {
         let compare_open = !sheet && self.gx.expanded.as_ref().is_some_and(|p| p.compare);
         let groups = self.gx_groups(&me, cx);
         let body = if groups.is_empty() {
-            div().flex().flex_col().pt(px(20.)).gap(px(10.)).text_size(px(13.)).text_color(c(Token::Ink2))
-                .child(div().font_weight(FontWeight(650.)).text_color(c(Token::Ink)).child("No connections yet"))
-                .child(div().child("Link a note with [[ or keep writing. Similar notes appear once earlier-note search is on."))
+            div()
+                .flex()
+                .flex_col()
+                .pt(px(20.))
+                .gap(px(10.))
+                .text_size(px(13.))
+                .text_color(c(Token::Ink2))
+                .child(
+                    div()
+                        .font_weight(FontWeight(650.))
+                        .text_color(c(Token::Ink))
+                        .child("No connections yet"),
+                )
+                .child(div().child("Link with [[, or keep writing."))
                 .into_any_element()
         } else {
             div().flex().flex_col().children(groups).into_any_element()
@@ -2999,7 +3010,8 @@ impl Workspace {
             LiveState::DesktopOnly => {
                 out.push(note(
                     "gx-live-desktop-only",
-                    "Similar while you write is in the desktop app. The browser build does not download the search model.".to_owned(),
+                    "Desktop app only. This browser build does not download the search model."
+                        .to_owned(),
                     None,
                 ));
             }
@@ -3014,7 +3026,7 @@ impl Workspace {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(c(Token::Ink2))
-                        .child("Search by meaning is off. While you write, Delu can silently compare this paragraph with your other notes on this device and list the closest passages here \u{2014} quoted, never rewritten.")
+                        .child("Off. Delu compares this paragraph with your other notes on this device and lists the closest passages here, word for word.")
                         .child(
                             div()
                                 .font_family(mono())
@@ -3060,7 +3072,7 @@ impl Workspace {
                                 .text_size(px(13.))
                                 .line_height(px(18.))
                                 .text_color(c(Token::Ink2))
-                                .child("On this device only. A 30 MB model downloads once and stays here; your paragraphs never leave the device. You can turn this off whenever you like."),
+                                .child("On this device only. A 30 MB model downloads once and stays here. Your paragraphs never leave the device."),
                         )
                         .child(
                             div()
@@ -3130,14 +3142,14 @@ impl Workspace {
                 out.push(note(
                     "gx-live-indexing",
                     "Indexing your notes on this device\u{2026}".to_owned(),
-                    Some("sliced across idle moments \u{b7} typing never waits"),
+                    Some("between keystrokes \u{b7} typing never waits"),
                 ));
             }
             LiveState::Empty => {
                 out.push(note(
                     "gx-live-empty",
-                    "Nothing close yet. Write a paragraph and pause \u{2014} related passages from your own notes will be listed here, word for word.".to_owned(),
-                    Some("checked on a pause, never per keystroke \u{b7} nothing shows when nothing is close"),
+                    "Nothing close yet. Write a paragraph, pause, and close passages from your notes appear here, word for word.".to_owned(),
+                    Some("checked on a pause, never per keystroke"),
                 ));
             }
             LiveState::Hits => {

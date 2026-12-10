@@ -4,8 +4,8 @@
 
 use super::{
     REFLOW_NOTE, assert_rewrap_fades, body_text, caret_point, column_and_fade, draw, forced_frame,
-    frame, open_reflow_note, open_with_text, painted_glyphs_at, reflow_state, select_text,
-    settle_open, text_block, text_drag_active,
+    frame, open_reflow_note, open_with_text, painted_glyphs_at, plain_frame, reflow_state,
+    select_text, settle_open, text_block, text_drag_active, v4_hold_cross,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
@@ -1461,10 +1461,22 @@ fn assert_stream_sample(
             g.range
         );
         if let Some(w) = words.get(g.unit) {
-            let remaining = (
+            let word_delta = (
+                f32::from(g.from_word.x) - (to.0 - f32::from(g.dx)),
+                f32::from(g.from_word.y) - to.1,
+            );
+            let word_remaining = (
                 f32::from(g.laid_at.x) + f32::from(w.1.x) - to.0,
                 f32::from(g.laid_at.y) + f32::from(w.1.y) - to.1,
             );
+            let len2 = word_delta.0 * word_delta.0 + word_delta.1 * word_delta.1;
+            let frac = if len2 < 0.25 {
+                0.
+            } else {
+                ((word_remaining.0 * word_delta.0 + word_remaining.1 * word_delta.1) / len2)
+                    .clamp(0., 1.)
+            };
+            let remaining = ((from.0 - to.0) * frac, (from.1 - to.1) * frac);
             let expect = crate::design::motion::stream_point(
                 from,
                 to,
@@ -1920,6 +1932,47 @@ fn a_motion_off_builds_no_stream_table(cx: &mut TestAppContext) {
     let rest = origin_map(&ws, cx, block, (1000., 900.));
     let again = origin_map(&ws, cx, block, (1000., 900.));
     assert_eq!(rest, again, "Off did not paint the rest layout at once");
+    // Off drag half (test 12): a same-paragraph drag builds no glyph entries
+    // and no word legs, and the held frame is the dropped frame at once.
+    let sb = STREAM_TEXT.find("Somebody").expect("somebody");
+    select_text(&ws, cx, block, sb, sb + "Somebody".len());
+    draw(cx, &ws, (1000., 900.));
+    let press = caret_point(&ws, cx, block, sb + 2) + point(px(1.), px(6.));
+    let aim = caret_point(&ws, cx, block, STREAM_TEXT.len() - 1) + point(px(1.), px(6.));
+    lift_and_move_drag(cx, press, aim, false);
+    draw(cx, &ws, (1000., 900.));
+    assert!(
+        drag_glyphs_of(&ws, cx, block).is_empty(),
+        "Off built a drag stream table"
+    );
+    assert!(
+        drag_words_of(&ws, cx, block).is_empty(),
+        "Off kept preview word legs"
+    );
+    let held_off = origin_map(&ws, cx, block, (1000., 900.));
+    let preview_plain = drag_preview_plain(&ws, cx).expect("the held preview");
+    release_drag(cx, press, aim, false);
+    draw(cx, &ws, (1000., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        preview_plain,
+        "Off: the drop is the held text"
+    );
+    let dropped_off = origin_map(&ws, cx, block, (1000., 900.));
+    assert_eq!(
+        held_off.len(),
+        dropped_off.len(),
+        "Off: glyph counts differ"
+    );
+    for (index, p) in &held_off {
+        let dropped = dropped_off
+            .get(index)
+            .unwrap_or_else(|| panic!("Off: held glyph {index} was not dropped"));
+        assert!(
+            (p.0 - dropped.0).abs() <= 0.5 && (p.1 - dropped.1).abs() <= 0.5,
+            "Off: held glyph {index} at {p:?} dropped at {dropped:?}"
+        );
+    }
     motion::set_test_level(Some(motion::Level::Gentle));
     motion::freeze(Some(std::time::Duration::ZERO));
     draw(cx, &ws, (1440., 900.));
@@ -1948,6 +2001,50 @@ fn a_motion_off_builds_no_stream_table(cx: &mut TestAppContext) {
     );
     motion::set_test_level(None);
     motion::freeze(None);
+}
+
+/// Test 12's cross-drag half: at Motion Off a cross-paragraph drag builds no
+/// stream glyphs and no word legs in either held block, and the drop lands.
+#[gpui::test]
+fn a_motion_off_cross_drag_builds_no_stream_table(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note = "# N\n\none two three four\n\nfive six seven eight\n";
+    let (ws, cx, source, target, aim) = v4_hold_cross(
+        cx,
+        "stream-off-cross",
+        note,
+        "one two",
+        "two",
+        "five six",
+        "seven",
+        1440.,
+    );
+    assert!(
+        drag_glyphs_of(&ws, cx, source).is_empty(),
+        "Off built source stream glyphs"
+    );
+    assert!(
+        drag_glyphs_of(&ws, cx, target).is_empty(),
+        "Off built target stream glyphs"
+    );
+    assert!(
+        drag_words_of(&ws, cx, source).is_empty() && drag_words_of(&ws, cx, target).is_empty(),
+        "Off kept cross preview word legs"
+    );
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        body_text(&ws, cx, target).contains("two"),
+        "the Off cross drop lands in the target"
+    );
+    assert!(
+        !body_text(&ws, cx, source).contains("two"),
+        "the Off cross drop closes the source"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
 }
 
 #[gpui::test]
@@ -1998,6 +2095,782 @@ fn a_resize_selection_sits_on_the_streamed_glyphs(cx: &mut TestAppContext) {
         "only {checked} selection pieces sat on streamed glyphs"
     );
     motion::freeze(None);
+}
+
+// ===== Per-glyph stream held preview (variant G, docs/plans/glyph-flow.md slice 2) =====
+
+fn drag_glyphs_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<crate::editor::text::GlyphPaint> {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).text_drag_flow_glyphs_debug(block))
+            .unwrap_or_default()
+    })
+}
+
+fn drag_words_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> StreamWords {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).text_drag_preview_units_debug(block))
+            .unwrap_or_default()
+    })
+}
+
+fn drag_preview_plain(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_texts_debug()
+            .map(|(_, _, text, _)| text.plain_text())
+    })
+}
+
+/// Lift the selection under `press` and move the pointer to `aim` (mouse on
+/// desktop widths, long-press touch at phone width).
+fn lift_and_move_drag(
+    cx: &mut VisualTestContext,
+    press: gpui::Point<gpui::Pixels>,
+    aim: gpui::Point<gpui::Pixels>,
+    phone: bool,
+) {
+    if phone {
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Started,
+            start_position: press,
+            position: press,
+        });
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Moved,
+            start_position: press,
+            position: aim,
+        });
+    } else {
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            press + point(px(24.), px(0.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    }
+}
+
+fn move_drag_pointer(
+    cx: &mut VisualTestContext,
+    press: gpui::Point<gpui::Pixels>,
+    aim: gpui::Point<gpui::Pixels>,
+    phone: bool,
+) {
+    if phone {
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Moved,
+            start_position: press,
+            position: aim,
+        });
+    } else {
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    }
+}
+
+fn release_drag(
+    cx: &mut VisualTestContext,
+    press: gpui::Point<gpui::Pixels>,
+    aim: gpui::Point<gpui::Pixels>,
+    phone: bool,
+) {
+    if phone {
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Ended,
+            start_position: press,
+            position: aim,
+        });
+    } else {
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    }
+}
+
+/// Open STREAM_TEXT at `width` (touch mode from the start at phone width),
+/// select "Somebody" and hold it at the paragraph end under the frozen clock.
+/// Returns the workspace, context, block and the frozen held samples.
+fn hold_somebody_at_end(
+    cx: &mut TestAppContext,
+    width: f32,
+    height: f32,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    delu_doc::model::BlockId,
+    gpui::Point<gpui::Pixels>,
+    gpui::Point<gpui::Pixels>,
+    StreamSamples,
+) {
+    use crate::design::motion;
+    let phone = width < 600.;
+    let (ws, cx) = if phone {
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+        let (ws, cx) = open_with_text(cx, STREAM_TEXT);
+        motion::set_reflow_for_test(true);
+        draw(cx, &ws, (width, height));
+        draw(cx, &ws, (width, height));
+        settle_open(&ws, cx);
+        (ws, cx)
+    } else {
+        open_reflow_note_with_text(cx, STREAM_TEXT, width)
+    };
+    let (block, _) = text_block(&ws, cx);
+    let sb = STREAM_TEXT.find("Somebody").expect("somebody");
+    select_text(&ws, cx, block, sb, sb + "Somebody".len());
+    draw(cx, &ws, (width, height));
+    let press = caret_point(&ws, cx, block, sb + 2) + point(px(1.), px(6.));
+    let aim = caret_point(&ws, cx, block, STREAM_TEXT.len() - 1) + point(px(1.), px(6.));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    lift_and_move_drag(cx, press, aim, phone);
+    draw(cx, &ws, (width, height));
+    assert!(text_drag_active(&ws, cx), "{width}: the drag never lifted");
+    let mut samples = Vec::new();
+    for ms in [0u64, 16, 32, 48, 80, 120, 152] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let map = origin_map(&ws, cx, block, (width, height));
+        let glyphs = drag_glyphs_of(&ws, cx, block);
+        let words = drag_words_of(&ws, cx, block);
+        assert!(
+            !map.is_empty(),
+            "{width} at {ms} ms: glyph probe empty ({} table glyphs)",
+            glyphs.len()
+        );
+        samples.push((ms, map, glyphs, words));
+    }
+    (ws, cx, block, press, aim, samples)
+}
+
+#[gpui::test]
+fn a_same_paragraph_drag_streams_its_glyphs_and_lands(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    for (width, height) in [(1440., 900.), (390., 844.)] {
+        motion::set_test_level(Some(motion::Level::Playful));
+        let (ws, cx, block, press, aim, samples) = hold_somebody_at_end(cx, width, height);
+        let preview_plain = drag_preview_plain(&ws, cx).expect("the held preview");
+        // The held glide lands on the preview layout itself: the painted map
+        // at 168 ms is the dropped map (held == dropped).
+        motion::freeze(Some(std::time::Duration::from_millis(168)));
+        frame(&ws, cx);
+        let held_landed = origin_map(&ws, cx, block, (width, height));
+        // Drop: the landing glides home under the same clock and lands exact.
+        release_drag(cx, press, aim, width < 600.);
+        draw(cx, &ws, (width, height));
+        assert_eq!(
+            body_text(&ws, cx, block),
+            preview_plain,
+            "{width}: the drop is the held text"
+        );
+        motion::freeze(Some(std::time::Duration::from_millis(168 + 168)));
+        frame(&ws, cx);
+        let mut rest = OriginMap::new();
+        let mut advances: std::collections::HashMap<usize, f32> = std::collections::HashMap::new();
+        for (index, bounds) in painted_glyphs_at(&ws, cx, block, (width, height)) {
+            advances.insert(index, f32::from(bounds.size.width));
+            rest.insert(
+                index,
+                (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
+            );
+        }
+        assert!(
+            !rest.is_empty(),
+            "{width}: the landed frame painted nothing"
+        );
+        assert!(
+            drag_glyphs_of(&ws, cx, block).is_empty(),
+            "{width}: glyph entries survived the landing"
+        );
+        assert_eq!(
+            held_landed.len(),
+            rest.len(),
+            "{width}: held and dropped paint different glyph counts"
+        );
+        for (index, p) in &held_landed {
+            let dropped = rest
+                .get(index)
+                .unwrap_or_else(|| panic!("{width}: held glyph {index} was not dropped"));
+            assert!(
+                (p.0 - dropped.0).abs() <= 0.5 && (p.1 - dropped.1).abs() <= 0.5,
+                "{width}: held glyph {index} at {p:?} dropped at {dropped:?}"
+            );
+        }
+        let mut spread = false;
+        let mut exempt_seen: std::collections::HashMap<(usize, usize), u32> = Default::default();
+        for (ms, map, glyphs, words) in &samples {
+            let lh = words.first().map_or(31., |w| w.5);
+            let para = para_points(glyphs, map);
+            spread |= assert_stream_sample(
+                &format!("drag {width} at {ms} ms"),
+                glyphs,
+                words,
+                &para,
+                &rest,
+                lh,
+                &mut exempt_seen,
+            );
+            assert_no_full_ink_crossing(&format!("drag {width} at {ms} ms"), glyphs, lh, &advances);
+        }
+        assert!(
+            spread,
+            "{width}: no glyphs departed from shaped distance mid-drag: G never painted"
+        );
+        motion::freeze(None);
+        motion::set_test_level(None);
+        if width < 600. {
+            cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+        }
+    }
+}
+
+/// Regression for the owner's "either" frame (spec §1.5/test 7): in a
+/// same-paragraph drag every glyph seeds from its own word's painted place —
+/// never from a previous slot's entry matched by (range, unit), which bound
+/// "either"'s glyphs to other words' start places while neighbours slid.
+#[gpui::test]
+fn a_same_paragraph_drag_paints_either_with_its_word(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    let (_ws, cx, _block, press, aim, samples) = hold_somebody_at_end(cx, 1440., 900.);
+    let (_, _, glyphs, words) = &samples[0];
+    assert!(!words.is_empty(), "the preview glide painted no words");
+    assert!(!glyphs.is_empty(), "the preview glide built no glyph table");
+    for g in glyphs {
+        let Some((_, word_by, _)) = words.get(g.unit).map(|w| ((), w.1, ())) else {
+            panic!("glyph {:?} names missing word unit {}", g.range, g.unit);
+        };
+        let expect = g.laid_at + word_by;
+        assert!(
+            (f32::from(g.from_at.x - expect.x)).abs() < 0.01
+                && (f32::from(g.from_at.y - expect.y)).abs() < 0.01,
+            "glyph {:?} seeded from ({:.1},{:.1}), its word paints from ({:.1},{:.1})",
+            g.range,
+            f32::from(g.from_at.x),
+            f32::from(g.from_at.y),
+            f32::from(expect.x),
+            f32::from(expect.y)
+        );
+    }
+    let either_doc = STREAM_TEXT.find("either").expect("either");
+    let either_preview = either_doc - "Somebody ".len();
+    let either_word = words
+        .iter()
+        .enumerate()
+        .find(|(_, w)| w.0.contains(&either_preview))
+        .map(|(i, w)| (i, w.clone()))
+        .expect("either's word unit");
+    for g in glyphs.iter().filter(|g| g.unit == either_word.0) {
+        assert_eq!(
+            (g.by.x, g.by.y),
+            (either_word.1.1.x, either_word.1.1.y),
+            "either glyph {:?} does not carry its word's offset",
+            g.range
+        );
+    }
+    release_drag(cx, press, aim, false);
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// One glyph's stable identity across preview slots: its word's text, which
+/// occurrence of that word it belongs to, and its ordinal inside the word.
+/// (Byte ranges shift when the run moves; word identity does not.)
+fn glyph_identity(
+    glyphs: &[crate::editor::text::GlyphPaint],
+    words: &StreamWords,
+    preview_plain: &str,
+    seeded: bool,
+) -> std::collections::HashMap<(String, usize, usize), (f32, f32)> {
+    let word_of_unit: Vec<String> = words
+        .iter()
+        .map(|w| {
+            preview_plain
+                .get(w.0.clone())
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        })
+        .collect();
+    let mut occurrence: Vec<usize> = Vec::with_capacity(words.len());
+    let mut counts: std::collections::HashMap<&str, usize> = Default::default();
+    for w in &word_of_unit {
+        let n = counts.entry(w.as_str()).or_insert(0);
+        occurrence.push(*n);
+        *n += 1;
+    }
+    let mut ordinals: std::collections::HashMap<usize, usize> = Default::default();
+    let mut out = std::collections::HashMap::new();
+    for g in glyphs {
+        let ordinal = ordinals.entry(g.unit).or_insert(0);
+        let key = (
+            word_of_unit.get(g.unit).cloned().unwrap_or_default(),
+            occurrence.get(g.unit).copied().unwrap_or(0),
+            *ordinal,
+        );
+        if word_of_unit.get(g.unit).is_some_and(|w| w.is_empty()) {
+            // Space-only units merge and split as the run's seam space moves;
+            // they have no stable occurrence identity to carry over.
+            continue;
+        }
+        *ordinal += 1;
+        let place = if seeded {
+            (f32::from(g.from_at.x), f32::from(g.from_at.y))
+        } else {
+            (
+                f32::from(g.laid_at.x) + f32::from(g.by.x),
+                f32::from(g.laid_at.y) + f32::from(g.by.y),
+            )
+        };
+        out.insert(key, place);
+    }
+    out
+}
+
+/// Spec §1.5/test 8: across successive held slots (including a reversal) no
+/// glyph's seeded place jumps from where the last sample painted it (L7),
+/// and every glyph still seeds from its own word (test 7's invariant).
+#[gpui::test]
+fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, 1440.);
+    let (block, _) = text_block(&ws, cx);
+    let sb = STREAM_TEXT.find("Somebody").expect("somebody");
+    select_text(&ws, cx, block, sb, sb + "Somebody".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, sb + 2) + point(px(1.), px(6.));
+    let horses = STREAM_TEXT.find("horses").expect("horses");
+    let aim_horses = caret_point(&ws, cx, block, horses) + point(px(1.), px(6.));
+    let aim_end = caret_point(&ws, cx, block, STREAM_TEXT.len() - 1) + point(px(1.), px(6.));
+    let class_at = STREAM_TEXT.find("class").expect("class");
+    let aim_class = caret_point(&ws, cx, block, class_at) + point(px(1.), px(6.));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    lift_and_move_drag(cx, press, aim_horses, false);
+    draw(cx, &ws, (1440., 900.));
+    motion::hold_frame_clock();
+    let slot1 = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_stable_slot_debug()
+    });
+    let mut previous: Option<std::collections::HashMap<(String, usize, usize), (f32, f32)>> = None;
+    let mut checked_total = 0usize;
+    let mut previous_ms = 0u64;
+    for (ms, aim, label, retarget) in [
+        (48u64, aim_horses, "first slot, mid-glide", false),
+        (48, aim_end, "second slot (same clock)", true),
+        (96, aim_end, "second slot, later", false),
+        (96, aim_class, "reversal slot (same clock)", true),
+    ] {
+        if retarget {
+            move_drag_pointer(cx, press, aim, false);
+            plain_frame(cx);
+        }
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        // A same-clock retarget sample reads the registering frame itself: an
+        // extra tick would stamp the new legs at the frozen age and step them
+        // a whole glide-age past the seed.
+        if !(retarget && ms == previous_ms) {
+            motion::advance_frame_clock(std::time::Duration::from_millis(3));
+            frame(&ws, cx);
+        }
+        previous_ms = ms;
+        let glyphs = drag_glyphs_of(&ws, cx, block);
+        let words = drag_words_of(&ws, cx, block);
+        assert!(!glyphs.is_empty(), "{label}: no glyph table");
+        let preview_plain = drag_preview_plain(&ws, cx).expect("the held preview");
+        let painted = glyph_identity(&glyphs, &words, &preview_plain, false);
+        let seeded = glyph_identity(&glyphs, &words, &preview_plain, true);
+        if retarget && let Some(prev) = &previous {
+            let mut checked = 0usize;
+            // L7: the new seed (`from_at`) and the painted origin at the
+            // retarget frame are both within 1 px of the last painted place:
+            // glyphs inherit the word leg's progress fraction, so at the seed
+            // frame the stream point is exactly the seed.
+            for (key, p) in &seeded {
+                if let Some(q) = prev.get(key) {
+                    let d = ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+                    assert!(
+                        d <= 1.0,
+                        "{label}: glyph {key:?} seeded {d:.2} px from its last painted place"
+                    );
+                    checked += 1;
+                }
+            }
+            for (key, p) in &painted {
+                if let Some(q) = prev.get(key) {
+                    let d = ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+                    assert!(
+                        d <= 1.0,
+                        "{label}: glyph {key:?} jumped {d:.2} px at the retarget"
+                    );
+                }
+            }
+            assert!(checked > 50, "{label}: only {checked} glyphs carried over");
+            checked_total += checked;
+        }
+        previous = Some(painted);
+    }
+    assert!(
+        checked_total > 150,
+        "retargets checked only {checked_total} glyphs"
+    );
+    let slot_end = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_stable_slot_debug()
+    });
+    assert_ne!(slot1, slot_end, "the slot never moved");
+    release_drag(cx, press, aim_class, false);
+    motion::freeze(None);
+    motion::set_test_level(None);
+    motion::release_frame_clock();
+}
+
+/// Spec test 14 (drag half): mid-stream, the carried run's tint and a margin
+/// mark's underline sit on the streamed glyphs they belong to, split per
+/// glyph where the glyphs part (the resize half is
+/// `a_resize_selection_sits_on_the_streamed_glyphs`).
+#[gpui::test]
+fn a_drag_marks_sit_on_the_streamed_glyphs(cx: &mut TestAppContext) {
+    use crate::delu_reader::marks::Mark;
+    use crate::design::motion;
+    use delu_annot::Kind;
+    motion::set_test_level(Some(motion::Level::Playful));
+    let (ws, cx, block, press, aim, samples) = hold_somebody_at_end(cx, 1440., 900.);
+    let (_, _, glyphs, _) = &samples[3]; // 48 ms: line-changers mid-edge
+    assert!(
+        glyphs
+            .iter()
+            .any(|g| (f32::from(g.to_at.y) - f32::from(g.from_at.y)).abs() >= 0.5),
+        "no line-changing glyph mid-drag to carry the marks"
+    );
+    motion::freeze(Some(std::time::Duration::from_millis(48)));
+    frame(&ws, cx);
+    let every_doc = STREAM_TEXT.find("Everybody").expect("everybody");
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, cx| {
+            e.margin.by_block.insert(
+                block.0,
+                vec![Mark {
+                    ann: "stream-mark".into(),
+                    range: every_doc..every_doc + "Everybody".len(),
+                    kind: Kind::Comment,
+                    quote: "Everybody".into(),
+                    at: 0,
+                }],
+            );
+            cx.notify();
+        });
+    });
+    let _ = crate::editor::text::take_tint_probe();
+    crate::editor::text::deco_probe::start();
+    let map = origin_map(&ws, cx, block, (1440., 900.));
+    let deco = crate::editor::text::deco_probe::take();
+    let tint = crate::editor::text::take_tint_probe();
+    let inside = |range: &std::ops::Range<usize>, bounds: &gpui::Bounds<gpui::Pixels>| {
+        let Some(p) = map.get(&range.start) else {
+            return false;
+        };
+        p.0 >= f32::from(bounds.left()) - 2.
+            && p.0 <= f32::from(bounds.right()) + 2.
+            && p.1 >= f32::from(bounds.top()) - 2.
+            && p.1 <= f32::from(bounds.bottom()) + 2.
+    };
+    let mut tint_checked = 0;
+    for (id, range, bounds) in &tint {
+        if *id != block.0 || !inside(range, bounds) {
+            continue;
+        }
+        tint_checked += 1;
+    }
+    assert!(
+        tint_checked > 3,
+        "only {tint_checked} carried-tint pieces sat on streamed glyphs"
+    );
+    let mut mark_checked = 0;
+    for (id, kind, range, bounds, _) in &deco {
+        if *id != block.0 || *kind != "mark" {
+            continue;
+        }
+        assert!(
+            inside(range, bounds),
+            "mark piece {range:?} misses its glyph"
+        );
+        mark_checked += 1;
+    }
+    assert!(
+        mark_checked > 3,
+        "only {mark_checked} margin-mark pieces sat on streamed glyphs"
+    );
+    release_drag(cx, press, aim, false);
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+// ===== Per-glyph stream speculative drag tables (variant G, slice 3) =====
+
+fn reflow_glyphs_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<crate::editor::text::GlyphPaint> {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).text_drag_reflow_glyphs_debug(block))
+            .unwrap_or_default()
+    })
+}
+
+/// The speculative tables' word units in the stream assertions' shape:
+/// (range, offset, ink, row left, row arrived on, row height, laid y).
+fn reflow_words_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> StreamWords {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).text_drag_units_debug(block))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(range, by, opacity, base_y, to_y, lh)| {
+                (range, by, opacity, base_y, to_y, lh, base_y)
+            })
+            .collect()
+    })
+}
+
+fn rest_map_and_advances(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    size: (f32, f32),
+) -> (OriginMap, std::collections::HashMap<usize, f32>) {
+    let mut rest = OriginMap::new();
+    let mut advances = std::collections::HashMap::new();
+    for (index, bounds) in painted_glyphs_at(ws, cx, block, size) {
+        advances.insert(index, f32::from(bounds.size.width));
+        rest.insert(
+            index,
+            (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
+        );
+    }
+    (rest, advances)
+}
+
+/// Spec test 9: a target gap's words stream into the gap rows on the corridor
+/// path (L1 against the gap layout's from/to), and closing the gap streams
+/// them back to the plain layout (L8).
+#[gpui::test]
+fn a_target_gap_streams_open_and_closed(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, 1440.);
+    let (block, _) = text_block(&ws, cx);
+    // Land any glide the open registered, in real time, so the plain layout
+    // captured here is the wrap the closing gap must return to.
+    for _ in 0..500 {
+        frame(&ws, cx);
+        if !reflow_state(&ws, cx).0 {
+            break;
+        }
+    }
+    draw(cx, &ws, (1440., 900.));
+    let (rest, advances) = rest_map_and_advances(&ws, cx, block, (1440., 900.));
+    assert!(!rest.is_empty(), "the plain layout painted nothing");
+    let sb = STREAM_TEXT.find("Somebody").expect("somebody");
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let opened = ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, _| e.text_drag_gap_for_test(block, sb))
+    });
+    assert!(opened, "the gap never opened");
+    draw(cx, &ws, (1440., 900.));
+    let mut samples = Vec::new();
+    for ms in [0u64, 16, 48, 96, 160, 280] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let glyphs = reflow_glyphs_of(&ws, cx, block);
+        assert!(!glyphs.is_empty(), "gap at {ms} ms: no glyph table");
+        samples.push((
+            ms,
+            origin_map(&ws, cx, block, (1440., 900.)),
+            glyphs,
+            reflow_words_of(&ws, cx, block),
+        ));
+    }
+    // Pointer leaves: the closing gap streams back to the plain layout.
+    let closed = ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, _| e.text_drag_gap_close_for_test(block))
+    });
+    assert!(closed, "the gap never closed");
+    draw(cx, &ws, (1440., 900.));
+    let mut close_samples = Vec::new();
+    for ms in [296u64, 360, 480, 640] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        close_samples.push((
+            ms,
+            origin_map(&ws, cx, block, (1440., 900.)),
+            reflow_glyphs_of(&ws, cx, block),
+            reflow_words_of(&ws, cx, block),
+        ));
+    }
+    motion::freeze(Some(std::time::Duration::from_millis(280 + 470)));
+    frame(&ws, cx);
+    let (landed, _) = rest_map_and_advances(&ws, cx, block, (1440., 900.));
+    assert_eq!(
+        landed.len(),
+        rest.len(),
+        "the closed gap paints other glyphs"
+    );
+    // Paragraph-relative: the column's own glide may still be settling
+    // between the two captures, moving every glyph by the same offset.
+    let first = *rest.keys().min().expect("the plain layout");
+    let origin_rest = rest[&first];
+    let origin_landed = landed[&first];
+    for (index, p) in &landed {
+        let plain = rest
+            .get(index)
+            .unwrap_or_else(|| panic!("closed-gap glyph {index} was not in the plain layout"));
+        assert!(
+            ((p.0 - origin_landed.0) - (plain.0 - origin_rest.0)).abs() <= 0.5
+                && ((p.1 - origin_landed.1) - (plain.1 - origin_rest.1)).abs() <= 0.5,
+            "closed-gap glyph {index} at {p:?}, plain layout at {plain:?}"
+        );
+    }
+    assert!(
+        reflow_glyphs_of(&ws, cx, block).is_empty(),
+        "glyph entries survived the closing gap"
+    );
+    let mut spread = false;
+    let mut exempt_seen: std::collections::HashMap<(usize, usize), u32> = Default::default();
+    for (phase, phase_samples) in [("open", &samples), ("close", &close_samples)] {
+        for (ms, map, glyphs, words) in phase_samples {
+            if glyphs.is_empty() {
+                continue;
+            }
+            let lh = words.first().map_or(31., |w| w.5);
+            let para = para_points(glyphs, map);
+            spread |= assert_stream_sample(
+                &format!("gap {phase} at {ms} ms"),
+                glyphs,
+                words,
+                &para,
+                &rest,
+                lh,
+                &mut exempt_seen,
+            );
+            assert_no_full_ink_crossing(&format!("gap {phase} at {ms} ms"), glyphs, lh, &advances);
+        }
+    }
+    assert!(
+        spread,
+        "no gap word's glyphs departed from shaped distance: G never painted"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// Slice 3's source half: the same-block speculative reflow streams the
+/// closing words on the corridor path while the lifted run's glyphs stay
+/// hidden (opacity 0), and the snapped target is the dropped layout.
+#[gpui::test]
+fn a_source_reflow_streams_and_hides_the_run(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, 1440.);
+    let (block, _) = text_block(&ws, cx);
+    let sb = STREAM_TEXT.find("Somebody").expect("somebody");
+    let run = sb..sb + "Somebody".len();
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let started = ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, _| {
+            e.text_drag_reflow_for_test(block, run.clone(), STREAM_TEXT.len())
+        })
+    });
+    assert!(started, "the source reflow never started");
+    draw(cx, &ws, (1440., 900.));
+    let mut samples = Vec::new();
+    for ms in [0u64, 16, 48, 96, 160, 280] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let glyphs = reflow_glyphs_of(&ws, cx, block);
+        assert!(!glyphs.is_empty(), "reflow at {ms} ms: no glyph table");
+        let hidden = glyphs
+            .iter()
+            .filter(|g| run.start <= g.range.start && g.range.end <= run.end)
+            .count();
+        assert!(
+            hidden > 3,
+            "reflow at {ms} ms: run glyphs missing ({hidden})"
+        );
+        for g in glyphs
+            .iter()
+            .filter(|g| run.start <= g.range.start && g.range.end <= run.end)
+        {
+            assert_eq!(
+                g.opacity, 0.,
+                "reflow at {ms} ms: run glyph {:?} paints at opacity {}",
+                g.range, g.opacity
+            );
+        }
+        samples.push((
+            ms,
+            origin_map(&ws, cx, block, (1440., 900.)),
+            glyphs,
+            reflow_words_of(&ws, cx, block),
+        ));
+    }
+    // The 450 ms deadline snaps every spring to the target layout.
+    motion::freeze(Some(std::time::Duration::from_millis(470)));
+    frame(&ws, cx);
+    let (rest, advances) = rest_map_and_advances(&ws, cx, block, (1440., 900.));
+    let mut spread = false;
+    let mut exempt_seen: std::collections::HashMap<(usize, usize), u32> = Default::default();
+    for (ms, map, glyphs, words) in &samples {
+        let lh = words.first().map_or(31., |w| w.5);
+        let para = para_points(glyphs, map);
+        spread |= assert_stream_sample(
+            &format!("source reflow at {ms} ms"),
+            glyphs,
+            words,
+            &para,
+            &rest,
+            lh,
+            &mut exempt_seen,
+        );
+        assert_no_full_ink_crossing(&format!("source reflow at {ms} ms"), glyphs, lh, &advances);
+    }
+    assert!(
+        spread,
+        "no source word's glyphs departed from shaped distance: G never painted"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
 }
 
 /// The stream registration and glide-frame cost (spec Section 5), measured not asserted. Run
