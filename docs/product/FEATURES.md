@@ -91,7 +91,7 @@ Every UI feature has its own cropped screenshot (pear box shows the feature); in
 - **Quick note** (`library.quick-note`) — A fast capture box for a thought, filed later. Where: desktop. Status: partial. Media: none — opens with ⌘⇧N on desktop; the web capture could not open it. Code: `quick_note.rs`.
 - **Welcome and demo library** (`library.demo`) — On first run (and `?lib=` on web) the app opens a show-off library so people can try it without their own files. Where: all. Status: shipped. Media: [features/library-demo.webp](features/library-demo.webp). Code: `welcome.rs`, `seed.rs`, `platforms/web/demo_library.py`.
 - **Print** (`library.print`) — Print the open note. Where: desktop. Status: partial. Media: none — desktop only. Code: `printing.rs`.
-- **Import** (`library.import`) — Bring notes in from other tools/files. Where: desktop/web. Status: partial. Media: none — import/export controls live in Settings › Vault and files and on desktop. Code: `import_sources.rs`, `transfer.rs`.
+- **Import** (`library.import`) — Bring notes in from other tools/files. Where: desktop/web. Status: partial. Media: none — import/export controls live in Settings › General and on desktop. Code: `import_sources.rs`, `transfer.rs`.
 - **Local files and folders view** (`library.local-files`) — Browse files on disk next to the library. Where: desktop. Status: partial. Media: none — desktop only. Code: `local_files.rs`, `local_folders.rs`.
 
 ## Editor and text
@@ -182,16 +182,16 @@ Delu is the AI reader. It only underlines, asks and objects in the margin — it
 
 Open with ⌘, or the palette. On a phone it is a list first, then one page at a time.
 
-- **General** (`settings.general`) — How the app opens, saves and finds notes. Where: all. Status: shipped. Media: [features/settings-general.webp](features/settings-general.webp). Code: `settings.rs` (`general_page`).
-- **Editor** (`settings.editor`) — How the editor behaves while you write (typewriter line, spellcheck, and similar). Where: all. Status: shipped. Media: [features/settings-editor.webp](features/settings-editor.webp). Code: `settings.rs` (`editor_page`).
+- **General** (`settings.general`) — How the app opens, saves and finds notes; how the editor behaves while you write (the Editing group, typewriter included); and where your notes live and how long Trash keeps them (the Vault and files groups, General's second half). Where: all. Status: shipped. Media: [features/settings-general.webp](features/settings-general.webp). Code: `settings.rs` (`general_page`, `editing_groups`, `library_groups`).
+- **Editor** (`settings.editor`) — Retired (ux-simplify slice 10): its Editing group is in General now. See `settings.general`.
 - **Appearance** (`settings.appearance`) — Theme, fonts and size, with a live preview page. Where: all. Status: shipped. Media: [features/settings-appearance.webp](features/settings-appearance.webp). Code: `settings.rs` (`appearance_page`).
-- **Delu** (`settings.delu`; also called: Reader settings) — Provider, key, model, kinds on/off, triggers, budget and consent. Where: all. Status: shipped. Media: [features/settings-delu.webp](features/settings-delu.webp). Code: `delu_settings.rs` (`reader_page`).
+- **Delu** (`settings.delu`; also called: Reader settings) — Two tiers: providers, key, model, when it reads, today's spend and the privacy line first; kinds on/off, caps and battery, the daily-cap stepper and the full privacy block behind one Advanced disclosure (closed by default). Consent stays per the privacy line's Review. Where: all. Status: shipped. Media: [features/settings-delu.webp](features/settings-delu.webp). Code: `delu_settings.rs` (`reader_page`, `reader_caps`).
 - **Connections and graph** (`settings.graph`) — What is worked out on this device with no network vs what Delu does with your model. Where: all. Status: shipped. Media: [features/settings-graph.webp](features/settings-graph.webp). Code: `delu_graph/page.rs`.
 - **Voice** (`settings.voice`) — Speak-a-note options. Where: all. Status: shipped. Media: [features/settings-voice.webp](features/settings-voice.webp). Code: `voice/page.rs`.
-- **Vault and files** (`settings.library`) — Where your notes live, and how long Trash keeps deleted notes. Where: all. Status: shipped. Media: [features/settings-library.webp](features/settings-library.webp). Code: `settings.rs` (`library_page`).
+- **Vault and files** (`settings.library`) — Retired (ux-simplify slice 10): its groups are General's second half now. See `settings.general`.
 - **Shortcuts** (`settings.shortcuts`) — One key for each command; click a key to change it. Where: all. Status: shipped. Media: [features/settings-shortcuts.webp](features/settings-shortcuts.webp). Code: `settings.rs` (`shortcut_settings`), `shortcuts.rs`.
 - **Developer** (`settings.developer`) — Frame times, input latency and caches. Where: dev builds only. Status: flag (`perf-hud`) Media: [features/settings-developer.webp](features/settings-developer.webp). Code: `settings.rs` (`developer_page`), `perf_hud.rs`.
-- **About** (`settings.about`) — Version, licences and the small print. Where: all. Status: shipped. Media: [features/settings-about.webp](features/settings-about.webp). Code: `settings.rs` (`about_page`), `changelog.rs`.
+- **About** (`settings.about`) — Version, licences and the small print, from the footer row at the foot of the Settings list (not one of the six pages). Where: all. Status: shipped. Media: [features/settings-about.webp](features/settings-about.webp). Code: `settings.rs` (`about_page`), `changelog.rs`.
 
 ## Sync and files
 
@@ -204,7 +204,7 @@ Open with ⌘, or the palette. On a phone it is a list first, then one page at a
 
 ## Trash, Pinned, Today and Inbox
 
-- **Trash** (`lists.trash`) — Deleted notes rest here for the period set in Vault and files, then are gone for good. Reachable from the sidebar foot and the palette. Where: all. Status: shipped. Media: [features/lists-trash.webp](features/lists-trash.webp). Code: `trash.rs`.
+- **Trash** (`lists.trash`) — Deleted notes rest here for the period set in Settings › General, then are gone for good. Reachable from the sidebar foot and the palette. Where: all. Status: shipped. Media: [features/lists-trash.webp](features/lists-trash.webp). Code: `trash.rs`.
 - **Pinned** (`lists.pinned`) — Notes pinned to the sidebar; pinned reader notes also stay visible in focus mode. Where: all. Status: shipped. Media: [features/lists-pinned.webp](features/lists-pinned.webp). Code: `sidebar_model.rs`, `delu_reader/state.rs`.
 - **Today** (`lists.today`) — Notes edited today, as a capped section at the sidebar top: the first five, then "Show all"; the header folds it. Where: all. Status: shipped. Code: `delu_shell.rs` (`quick_section_header`), `sidebar_model.rs`. (No Media: the section replaced the old page.)
 - **Inbox** (`lists.inbox`) — Unfiled notes waiting for a folder, as a capped section at the sidebar top like Today; hidden entirely when empty. Where: all. Status: shipped. Code: `delu_shell.rs`, `sidebar_model.rs`. (No Media: the section replaced the old page.)
@@ -220,7 +220,7 @@ Open with ⌘, or the palette. On a phone it is a list first, then one page at a
 - **Light and dark** (`theme.mode`) — Warm paper tones; dark mode lifts surfaces instead of glowing. A first run follows the system: Appearance › System is the default until Light or Dark is picked. Where: all. Status: shipped. Media: [features/theme-mode-dark.webp](features/theme-mode-dark.webp), [features/theme-mode-light.webp](features/theme-mode-light.webp). Code: `delu_theme.rs`, `theme.rs`, `settings.rs` (`resolved_look`).
 - **Page themes** (`theme.page`; also called: document themes) — Built-in page styles (Craft, Feishu, Notion, Obsidian looks) plus your own copies you can edit. Where: all. Status: shipped. Media: [features/theme-page.webp](features/theme-page.webp). Code: `themes.rs`, `apps/delu-pad/assets/themes/`.
 - **Editor font** (`theme.font`) — Serif (default), sans or mono for your words; Delu's words stay sans whatever you pick. Where: all. Status: shipped. Media: [features/theme-font.webp](features/theme-font.webp). Code: `delu_fonts.rs`, `fonts.rs`, `font_classes.rs`.
-- **Typewriter scrolling** (`theme.typewriter`) — Keeps the line you are writing centred while you type. A global preference with its switch in Settings › Editor › Editing ("Typewriter scrolling — keeps the line you write in the middle. Everywhere, in all notes.") and ⌘⇧T; no View preset changes it. Where: all. Status: shipped. Media: [features/theme-typewriter.webp](features/theme-typewriter.webp). Code: `typewriter.rs`, `settings.rs` (`editor_page`).
+- **Typewriter scrolling** (`theme.typewriter`) — Keeps the line you are writing centred while you type. A global preference with its switch in Settings › General › Editing ("Typewriter scrolling — keeps the line you write in the middle. Everywhere, in all notes.") and ⌘⇧T; no View preset changes it. Where: all. Status: shipped. Media: [features/theme-typewriter.webp](features/theme-typewriter.webp). Code: `typewriter.rs`, `settings.rs` (`editing_groups`).
 
 ## Phone-specific
 
