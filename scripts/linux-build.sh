@@ -204,6 +204,11 @@ mode=build
 (( preflight )) && mode=check
 started=$(date +%s)
 echo "linux-build: ${mode} $arch in the container"
+feature_args=()
+if [ -n "${DELU_APP_FEATURES:-}" ]; then
+  feature_args=(-e "DELU_APP_FEATURES=$DELU_APP_FEATURES")
+  echo "linux-build: DELU_APP_FEATURES=$DELU_APP_FEATURES (a dev-feature variant, never a release artefact)"
+fi
 set +e
 docker run --rm --platform "$platform" \
   -v "$root:/work:ro" \
@@ -218,6 +223,7 @@ docker run --rm --platform "$platform" \
   -e DELU_PROFILE_NAME="$profile" \
   -e DELU_STAMP="$stamp" \
   -e DELU_BUILD_ID="$build_id" \
+  "${feature_args[@]+"${feature_args[@]}"}" \
   -e DELU_BUILD_NUMBER="$build_number" \
   "$image" /work/scripts/linux-release-container.sh "$mode" 2>&1 | tee "$log"
 container_status=${PIPESTATUS[0]}

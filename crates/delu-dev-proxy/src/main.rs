@@ -17,17 +17,21 @@ mod cli {
     use delu_dev_proxy::{DEFAULT_PORT, Guard, Proxy, Route, default_routes};
 
     const USAGE: &str = "usage: delu-dev-proxy [--port 8830] [--allow-port N]... [--service NAME]
-                       [--upstream NAME=URL]...
+                       [--upstream NAME=URL]... [--host IP]
   --allow-port   only pages on these localhost ports may call the proxy (the binary's default is any
                  localhost port; scripts/dev-proxy passes 8791, or PAGE_PORT, unless told otherwise)
   --service      keychain service name (default delu-pad-dev; tests use a throwaway one)
-  --upstream     send /NAME/... to URL instead of the real provider (tests, the fake server)";
+  --upstream     send /NAME/... to URL instead of the real provider (tests, the fake server)
+  --host IP      listen on one RFC 1918 local address instead of loopback (a VM on the NAT
+                 network): only peers in its /24 may connect, every Origin is refused, and
+                 --allow-port is not accepted with it";
 
     struct Args {
         port: u16,
         allow: Vec<u16>,
         service: Option<String>,
         upstream: Vec<(String, String)>,
+        host: Option<std::net::Ipv4Addr>,
     }
 
     fn parse(mut it: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
@@ -36,6 +40,7 @@ mod cli {
             allow: Vec::new(),
             service: None,
             upstream: Vec::new(),
+            host: None,
         };
         while let Some(flag) = it.next() {
             let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -57,8 +62,23 @@ mod cli {
                     a.upstream
                         .push((n.to_owned(), u.trim_end_matches('/').to_owned()));
                 }
+                "--host" => {
+                    let ip: std::net::Ipv4Addr = value()?
+                        .parse()
+                        .map_err(|_| "bad --host (want an IPv4 address)".to_owned())?;
+                    if !ip.is_private() {
+                        return Err(
+                            "--host must be an RFC 1918 private address (e.g. 192.168.64.1)"
+                                .to_owned(),
+                        );
+                    }
+                    a.host = Some(ip);
+                }
                 other => return Err(format!("unknown option {other:?}")),
             }
+        }
+        if a.host.is_some() && !a.allow.is_empty() {
+            return Err("--host takes no --allow-port (host mode refuses every Origin)".to_owned());
         }
         Ok(Some(a))
     }
@@ -86,17 +106,27 @@ mod cli {
             };
             r.upstream.clone_from(url);
         }
-        let listener = match delu_dev_proxy::bind(args.port) {
+        let bind_host = match args.host {
+            Some(ip) => (delu_dev_proxy::bind_host(ip, args.port), ip.to_string()),
+            None => (delu_dev_proxy::bind(args.port), "127.0.0.1".to_owned()),
+        };
+        let listener = match bind_host.0 {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("could not listen on 127.0.0.1:{}: {e}", args.port);
+                eprintln!("could not listen on {}:{}: {e}", bind_host.1, args.port);
                 return ExitCode::from(1);
             }
         };
-        println!(
-            "delu-dev-proxy on http://127.0.0.1:{} (this machine only)",
-            args.port
-        );
+        match args.host {
+            Some(ip) => println!(
+                "delu-dev-proxy on http://{ip}:{} (host mode: peers in its /24 only, no Origin)",
+                args.port
+            ),
+            None => println!(
+                "delu-dev-proxy on http://127.0.0.1:{} (this machine only)",
+                args.port
+            ),
+        }
         for r in &routes {
             let state = match keys.exists(r.name) {
                 Ok(true) => "key found",
@@ -105,13 +135,21 @@ mod cli {
             };
             println!("  /{:<18} -> {:<48} {state}", r.name, r.upstream);
         }
-        let allow = (!args.allow.is_empty()).then_some(args.allow);
-        let proxy = Arc::new(Proxy::new(
+        let guard = match args.host {
+            Some(ip) => Guard::with_host(args.port, ip),
+            None => Guard::new(args.port, (!args.allow.is_empty()).then_some(args.allow)),
+        };
+        let mut proxy = Proxy::new(
             routes,
             Arc::new(delu_dev_proxy::KeychainKeys(keys)),
-            Guard::new(args.port, allow),
+            guard,
             |line| eprintln!("{line}"),
-        ));
+        );
+        if let Some(ip) = args.host {
+            let o = ip.octets();
+            proxy = proxy.with_peer_prefix([o[0], o[1], o[2]]);
+        }
+        let proxy = Arc::new(proxy);
         match delu_dev_proxy::serve(&listener, &proxy) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
