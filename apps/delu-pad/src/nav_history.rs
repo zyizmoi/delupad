@@ -1076,7 +1076,8 @@ impl Workspace {
     pub(crate) fn nav_layer_open(&self) -> bool {
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let on_note = self.view == crate::app::View::Doc;
-        self.guide.is_some()
+        self.joyride.open
+            || self.guide.is_some()
             || self.nav_menu.is_some()
             || self.search_open
             || self.doc_menu
@@ -1090,7 +1091,11 @@ impl Workspace {
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
     #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.guide.is_some() {
+        if self.joyride.open {
+            // the tour card (priority 11): Back closes it before the guide (6) and
+            // the history under it; closing writes seen, like Skip
+            self.joyride_end(cx);
+        } else if self.guide.is_some() {
             // the guide is the top deferral (priority 6): Back closes it before anything under it
             self.guide = None;
         } else if self.confirm.is_some() {
