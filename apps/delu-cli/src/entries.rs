@@ -331,11 +331,7 @@ impl Session {
                 ));
             }
         };
-        let (reading, refs, outline) = (
-            switch(a, "reading")?,
-            switch(a, "refs")?,
-            switch(a, "outline")?,
-        );
+        let (reading, outline) = (switch(a, "reading")?, switch(a, "outline")?);
         let info = match arg(a, "info_row") {
             None => None,
             Some("off" | "hidden" | "hide") => Some(delu_doc::store::InfoRow {
@@ -392,17 +388,11 @@ impl Session {
             d.doc.icon = x;
             d.dirty = true;
         }
-        if width.is_some()
-            || reading.is_some()
-            || refs.is_some()
-            || outline.is_some()
-            || info.is_some()
-        {
+        if width.is_some() || reading.is_some() || outline.is_some() || info.is_some() {
             self.pending.push(Pending::Props {
                 id: it.id.clone(),
                 width,
                 reading,
-                refs,
                 outline,
                 info,
             });
@@ -417,7 +407,7 @@ impl Session {
         let row = info.unwrap_or(m.info);
         Ok(json!({ "path": it.path, "icon": d.doc.icon,
             "width": match w { delu_doc::store::PageWidth::Standard => "standard", delu_doc::store::PageWidth::Wide => "wide", delu_doc::store::PageWidth::Full => "full" },
-            "reading": reading.unwrap_or(m.reading), "refs": refs.unwrap_or(!m.refs_hidden), "outline": outline.unwrap_or(!m.catalogue_closed),
+            "reading": reading.unwrap_or(m.reading), "outline": outline.unwrap_or(!m.catalogue_closed),
             "info_row": if row.hidden { json!("off") } else { json!([row.created.then_some("created"), row.modified.then_some("modified")].into_iter().flatten().collect::<Vec<_>>()) } }))
     }
 

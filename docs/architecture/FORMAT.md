@@ -166,7 +166,6 @@ In FORMAT 4 keys are relative paths. Folder keys end in a slash (e.g. `"Work/"`)
 | `catalogue_closed` | Table of contents collapsed | false |
 | `reading` | Reading mode | false |
 | `info` | Document information line, `{hidden, created, modified}` | Show modification time only |
-| `refs_hidden` | Hide references | false |
 | `kept` | A folder emptied in Delu Pad: shown while empty (see What a folder shows) | false |
 
 The path supplies the parent folder, name and Markdown status. Deleting the index preserves content, structure and links but loses metadata such as pins and manual order. New fields must use `#[serde(default)]` and be omitted when they hold their default value.

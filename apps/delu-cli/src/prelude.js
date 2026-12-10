@@ -55,7 +55,7 @@ class Doc {
   deleteVersions(versions) { this._call("version_delete", { versions: [].concat(versions).map(String) }); }
   copyVersion(version, title) { this._call("version_copy", { version: String(version), title }); }
   info() { return this._call("info"); }
-  props(p = {}) { return this._call("props", { icon: p.icon, width: p.width, reading: p.reading, refs: p.refs, outline: p.outline, info_row: Array.isArray(p.infoRow) ? p.infoRow.join(",") : p.infoRow }); }
+  props(p = {}) { return this._call("props", { icon: p.icon, width: p.width, reading: p.reading, outline: p.outline, info_row: Array.isArray(p.infoRow) ? p.infoRow.join(",") : p.infoRow }); }
   convert(to, o = {}) { return this._call("convert", { to, force: o.force }); }
   style(at, s = {}) { this._call("set", { at: __anchor(at), align: s.align, bg: s.bg, color: s.color, highlight: s.highlight }); }
   replaceText(find, withText, o = {}) { return this._call("replace_text", { find, with: withText ?? "", regex: o.regex }).replaced; }

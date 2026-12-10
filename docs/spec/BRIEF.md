@@ -412,6 +412,8 @@ A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found w
 
 **Settings › Delu in two tiers:** provider, key, model, when it reads, today's spend and the one privacy line first; what it looks for, the caps and battery rows, the daily-cap stepper and the full privacy list behind one Advanced disclosure, closed by default. Settings has six pages — General (with the editor's groups and your folders), Appearance, Delu, Connections and graph, Voice, Shortcuts; About sits at the foot of the settings list, not in it.
 
+**Consent, once.** Before the first live read, one sheet names the provider, its host, and what is sent: the paragraphs Delu reads, and up to five short passages (800 characters each) from earlier notes when it looks for contradictions. The answer is remembered on this device, per library, and asked once ever: switching provider or note, or crossing the daily cap, never asks again. Removing a key, or “Forget this choice” in Settings › Delu › Advanced, makes it ask again. Mock and local models never show it, and the reader stays held — nothing is sent — until the sheet is answered.
+
 ### 5.3 What it looks for
 
 | Kind | Underline | Example |
@@ -530,6 +532,9 @@ The full rationale and colour tokens are in [design/design-notes.md](../../desig
 On phones: swipe right for fair point, left to dismiss, and a bottom sheet for the thread. The full phone and tablet design is in [design/mockup-mobile.html](../../design/mockup-mobile.html) and design-notes.md §11.
 
 **Phone navigation (owner's change, 5 Dec 2026):** the top-left control on a phone page is the sidebar icon, which opens the library as a drawer over the page instead of going Back; History Back and Forward stay on the system back, Android back and the history entries.
+
+**Linked here (owner decision, 10 Dec 2026):** notes that link to the open one live in Connections › Linked here, with the line that links; a line previews the passage, Open goes to it. The note's foot and the sidebar carry no separate references list. On touch screens a short strip at the end of the note still names the linking notes.
+
 
 **First-run theme (owner decision):** a fresh install follows the system light/dark setting. Appearance › System is the default; Light and Dark override it.
 
