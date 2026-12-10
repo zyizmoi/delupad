@@ -1475,3 +1475,402 @@ fn open_highlights_the_quote(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// Slice B fixture: the open note carries two tensions (to Heavy boots and to Why I
+/// quit tracking habits), a [[link]] to the second, and a paragraph word-for-word in
+/// Heavy boots so a hashing embedder makes a Similar edge.
+fn open_with_tensions_and_a_similar(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let ann = |event: &str, id: &str, exact: &str, at: usize, src: &str, quote: &str| {
+        format!(
+            r#"{{"type":"created","event_id":"{event}","at":1,"annotation":{{"id":"{id}","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{{"exact":"{exact}","prefix":"","suffix":"","start":{at},"end":{}}},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{{"note_id":"{src}","block_id":"b1","quote":"{quote}"}}]}}}}"#,
+            at + exact.len()
+        )
+    };
+    let shared =
+        "We bought the same heavy boots and walked the same muddy lane every morning for years.";
+    let ann1 = ann(
+        "ev1",
+        "01QA48CARD00000000000000001",
+        "Pick the dull tool and keep it for ten years.",
+        36,
+        "01QA48SRC",
+        "I kept the tool for six weeks.",
+    );
+    let ann2 = ann(
+        "ev2",
+        "01QA48CARD00000000000000002",
+        "Keep the heavy boots for every walk.",
+        36,
+        "01QA48SRC2",
+        "I sold the boots after a week.",
+    );
+    let files = [
+        (
+            "Essays/In defence of boring software".to_owned(),
+            format!("---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"),
+        ),
+        (
+            "Essays/Why I quit tracking habits".to_owned(),
+            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
+        ),
+        (
+            "Essays/Heavy boots".to_owned(),
+            format!("---\nid: 01QA48SRC2\ncreated: 2026-09-20\n---\n# Heavy boots\n\nI sold the boots after a week.\n\n{shared}\n"),
+        ),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{ann1}\n{ann2}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "In defence of boring software")
+            .map(|e| e.id.clone())
+            .expect("the note with tensions")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    (ws, cx)
+}
+
+fn seed_hashing_embedder(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| {
+            g.set_embedder(
+                Some((
+                    std::sync::Arc::new(delu_embed::HashingEmbedder::new(64))
+                        as std::sync::Arc<dyn delu_embed::Embedder>,
+                    "test-hashing".to_owned(),
+                )),
+                cx,
+            );
+        });
+        w.gx_open(Mode::Graph, cx);
+    });
+}
+
+/// Slice B: the panel header's Show in graph opens the Graph page centred on the open
+/// note — the current note focused, no edge highlighted, camera fitted.
+#[gpui::test]
+fn show_in_graph_focuses_current_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let me = ws.read_with(cx, |w, _| w.reader.path.clone().expect("the open note"));
+    let show = cx
+        .debug_bounds("cx-show-in-graph")
+        .expect("the header's Show in graph");
+    cx.simulate_click(show.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Graph, "Show in graph opened the Graph page");
+        assert_eq!(
+            w.gx.selected.as_deref(),
+            Some(me.as_str()),
+            "the open note is focused"
+        );
+        assert_eq!(
+            w.gx.focus_edge, None,
+            "no edge is highlighted from the header"
+        );
+        assert!(
+            w.gx.fit_next,
+            "the camera fit was asked for, not a leftover camera"
+        );
+    });
+}
+
+/// Slice B: a preview's Show in graph focuses the other note and highlights the edge
+/// back; a manual select clears the highlight; Back restores the note with its panel
+/// state intact; the Graph inspector's Open still navigates (select-then-Open).
+#[gpui::test]
+fn show_in_graph_from_preview_highlights_edge(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let title_id = ws.read_with(cx, |w, _| w.current.clone().expect("the open note"));
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let (edge, other) = ws.read_with(cx, |w, _| match &w.gx.expanded {
+        Some(p) => match &p.row {
+            crate::delu_graph::ui::ExpandedRow::Edge { edge, other } => {
+                (edge.clone(), other.clone())
+            }
+            other_row => panic!("the tension preview row: {other_row:?}"),
+        },
+        None => panic!("the preview is open"),
+    });
+    let show = cx
+        .debug_bounds("gx-preview-show-graph")
+        .expect("the preview's Show in graph");
+    cx.simulate_click(show.center(), gpui::Modifiers::none());
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.view, View::Graph, "the Graph page opened");
+        assert_eq!(
+            w.gx.selected.as_deref(),
+            Some(other.as_str()),
+            "the previewed note is focused"
+        );
+        assert_eq!(
+            w.gx.focus_edge.as_ref(),
+            Some(&edge),
+            "the previewed edge stays highlighted"
+        );
+        let scene = w.gx_scene(cx).expect("the built scene");
+        let mark = w
+            .gx_edge_mark(&scene, &edge)
+            .expect("the focused edge marks its scene line");
+        assert_eq!(mark.nodes.len(), 2, "two notes marked: {mark:?}");
+        assert_eq!(mark.edges.len(), 1, "one edge marked: {mark:?}");
+        let line = &scene.edges[mark.edges[0] as usize];
+        assert!(
+            line.rels.iter().any(|(_, id, _)| id == &edge),
+            "the marked scene line carries the previewed edge"
+        );
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_select(Some(me), cx);
+        assert_eq!(
+            w.gx.focus_edge, None,
+            "gx_select cleared the edge highlight"
+        );
+    });
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc, "Back returned to the note");
+        assert_eq!(w.current.as_deref(), Some(title_id.as_str()));
+        assert!(w.gx.note_connections, "Back restored the open panel");
+        assert!(
+            w.gx.expanded.is_some(),
+            "Back restored the expanded preview"
+        );
+    });
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the preview stands again after Back"
+    );
+    ws.update(cx, |w, cx| {
+        w.gx_show_in_graph(Some(other.clone()), Some(edge.clone()), cx)
+    });
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.gx_open_note(&other, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc, "the inspector's Open navigated");
+        assert_ne!(
+            w.current.as_deref(),
+            Some(title_id.as_str()),
+            "Open landed on the selected note"
+        );
+    });
+}
+
+/// Slice B: one list in spec order (Tensions, Proposed, Related, Links, Similar
+/// passages) behind filter chips, no compass and no Graph tab anywhere, the similar
+/// row's bar with no numeric score, at desktop and phone widths alike.
+#[gpui::test]
+fn panel_order_and_chips(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_tensions_and_a_similar(cx);
+    seed_hashing_embedder(&ws, cx);
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("cx-seg-Graph").is_none(),
+        "no Graph tab on the panel"
+    );
+    assert!(
+        cx.debug_bounds("gx-compass-node-0").is_none(),
+        "no mini-graph compass in the panel"
+    );
+    for chip in ["All", "Live", "Tensions", "Related", "Links"] {
+        assert!(
+            cx.debug_bounds(&format!("cx-filter-{chip}")).is_some(),
+            "the {chip} filter chip"
+        );
+    }
+    assert!(
+        cx.debug_bounds("gx-similar-bar-0").is_some(),
+        "the similar row shows its bar (and no numeric score beside it)"
+    );
+    let tensions = cx
+        .debug_bounds("gx-group-tensions")
+        .expect("the Tensions heading");
+    let links = cx
+        .debug_bounds("gx-group-links")
+        .expect("the Links heading");
+    let similar = cx
+        .debug_bounds("gx-group-similar")
+        .expect("the Similar passages heading");
+    assert!(
+        tensions.origin.y < links.origin.y && links.origin.y < similar.origin.y,
+        "group order Tensions, Links, Similar passages: {tensions:?} {links:?} {similar:?}"
+    );
+    let chip = cx
+        .debug_bounds("cx-filter-Tensions")
+        .expect("the Tensions chip");
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.panel_filter),
+        crate::delu_graph::ui::PanelFilter::Tensions
+    );
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_some(),
+        "tensions shown"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-links").is_none(),
+        "Links filtered out"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-similar").is_none(),
+        "Similar passages filtered out"
+    );
+    let chip = cx.debug_bounds("cx-filter-All").expect("the All chip");
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-group-similar").is_some(),
+        "All restores every group"
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_some(),
+        "the sheet at 390"
+    );
+    assert!(
+        cx.debug_bounds("cx-seg-Graph").is_none(),
+        "no Graph tab on the phone sheet"
+    );
+    let chip = cx
+        .debug_bounds("cx-filter-Links")
+        .expect("the Links chip in the sheet");
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-group-links").is_some(),
+        "Links shown in the sheet"
+    );
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_none(),
+        "Tensions filtered out in the sheet"
+    );
+}
+
+/// Slice B: a tension's preview opens the side-by-side compare in the panel (wide
+/// overlay on desktop, the note's measure untouched); Not a contradiction dismisses,
+/// Keep both writes only the pulls_against frontmatter key.
+#[gpui::test]
+fn tension_compare_in_panel(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_tensions_and_a_similar(cx);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let measure = cx.debug_bounds("page-text").expect("the note's measure");
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the first tension row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let compare = cx
+        .debug_bounds("gx-preview-compare")
+        .expect("the preview's Compare button");
+    cx.simulate_click(compare.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-compare-card").is_some(),
+        "the compare card stands in the panel"
+    );
+    assert!(
+        cx.debug_bounds("gx-compare-side-this").is_some(),
+        "this note's side of the compare"
+    );
+    assert!(
+        cx.debug_bounds("gx-compare-side-other").is_some(),
+        "the other note's side of the compare"
+    );
+    assert!(
+        cx.debug_bounds("gx-panel-wide").is_some(),
+        "the panel widened to the compare overlay"
+    );
+    let after = cx
+        .debug_bounds("page-text")
+        .expect("the note's measure under the overlay");
+    assert!(
+        (f32::from(after.right()) - f32::from(measure.right())).abs() <= 1.
+            && (f32::from(after.origin.x) - f32::from(measure.origin.x)).abs() <= 1.,
+        "the wide overlay did not shrink the note measure: {measure:?} -> {after:?}"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.gx.expanded.as_ref().is_some_and(|p| p.compare),
+            "the compare layer is open over the preview"
+        );
+    });
+    let no = cx
+        .debug_bounds("gx-compare-not-contradiction")
+        .expect("Not a contradiction");
+    cx.simulate_click(no.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-compare-card").is_none(),
+        "the compare closed with the dismissal"
+    );
+    let remaining = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_tensions_of(Some(&me), cx).len()
+    });
+    assert_eq!(remaining, 1, "one tension dismissed, one left");
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the surviving tension row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let compare = cx
+        .debug_bounds("gx-preview-compare")
+        .expect("Compare on the surviving tension");
+    cx.simulate_click(compare.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let keep = cx
+        .debug_bounds("gx-compare-keep-both")
+        .expect("Keep both \u{b7} link as pulls-against");
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("the open note");
+        w.store.file_path(&id).expect("the note's file")
+    });
+    cx.simulate_click(keep.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let text = std::fs::read_to_string(&path).expect("the confirmed note reads back");
+    assert!(
+        text.contains("pulls_against"),
+        "Keep both wrote the pulls_against key: {text}"
+    );
+    assert!(
+        text.contains("Pick the dull tool and keep it for ten years."),
+        "the note's own words are untouched: {text}"
+    );
+}

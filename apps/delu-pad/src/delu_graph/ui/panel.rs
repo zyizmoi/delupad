@@ -449,6 +449,34 @@ impl Workspace {
                                 w.gx_open_at_quote(&rel, block, &needle, window, cx)
                             })),
                     )
+                    .child(
+                        btn("gx-preview-show-graph", "Show in graph")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-preview-show-graph".into())
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx_show_in_graph(Some(show_rel.clone()), show_edge.clone(), cx)
+                            })),
+                    )
+                    .when(d.tension, |x| {
+                        let pick = row.clone();
+                        x.child(
+                            btn("gx-preview-compare", "Compare \u{2260}")
+                                .h(px(28.))
+                                .px(px(10.))
+                                .text_size(px(12.5))
+                                .debug_selector(|| "gx-preview-compare".into())
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    if let Some(p) = w.gx.expanded.as_mut()
+                                        && p.row == pick
+                                    {
+                                        p.compare = true;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .when(dismiss.is_some(), |x| {
                         let edge = dismiss.clone().expect("similar preview has its edge");
                         x.child(
@@ -493,6 +521,234 @@ impl Workspace {
         } else {
             None
         }
+    }
+
+    /// The compare card under `row` when its preview asked for it, else `None`. Never
+    /// on the Graph surface, whose own compare page stands instead.
+    pub(crate) fn gx_compare_under(
+        &mut self,
+        row: &ExpandedRow,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.view == crate::app::View::Graph {
+            return None;
+        }
+        let ExpandedRow::Edge { edge, .. } = row else {
+            return None;
+        };
+        if self
+            .gx
+            .expanded
+            .as_ref()
+            .is_some_and(|p| p.compare && &p.row == row)
+        {
+            Some(self.gx_compare_card(edge, cx))
+        } else {
+            None
+        }
+    }
+
+    /// The tension compare card (slice B): both quoted sides, the reader's one-line
+    /// reason between them, and the decisions — Open this note / Open the other note
+    /// (highlighting each side's quote), Show in graph, Keep both (the frontmatter key
+    /// only) and Not a contradiction. Two columns where the panel is wide, stacked past
+    /// the wrap otherwise, with the ≠ divider either way. No contested span is marked:
+    /// no stored span distinguishes the contested words, and inventing one would fake
+    /// precision.
+    pub(crate) fn gx_compare_card(
+        &mut self,
+        edge: &delu_graph::EdgeId,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(me) = self.reader.path.clone() else {
+            return div().into_any_element();
+        };
+        let Some(h) = self
+            .gx_connections(&me, cx)
+            .iter()
+            .flat_map(|(_, hs)| hs.iter())
+            .find(|h| &h.edge.id == edge)
+            .cloned()
+        else {
+            return div().into_any_element();
+        };
+        let other_rel = h
+            .other
+            .note()
+            .map(|k| k.as_str().to_owned())
+            .unwrap_or_default();
+        let (mine, theirs) = quotes_of(&h, &me);
+        let mine_q = h.edge.quotes.iter().find(|q| q.note.as_str() == me);
+        let theirs_q = h.edge.quotes.iter().find(|q| q.note.as_str() != me);
+        let mine_block = mine_q.map_or(0, |q| q.block as usize);
+        let theirs_block = theirs_q.map_or(0, |q| q.block as usize);
+        let me_title = self
+            .entries
+            .iter()
+            .find(|e| e.meta.rel.eq_ignore_ascii_case(&me))
+            .map_or_else(|| me.clone(), |e| e.title.clone());
+        let this_who = match self.note_date(&me) {
+            d if d.is_empty() => format!("This note \u{b7} {me_title}"),
+            d => format!("This note \u{b7} {d}"),
+        };
+        let other_who = match self.note_date(&other_rel) {
+            d if d.is_empty() => format!("Theirs \u{b7} {}", title_of(&h)),
+            d => format!("Theirs \u{b7} {d}"),
+        };
+        let reason = h.edge.reason.clone();
+        let at = h.edge.at;
+        let edge_open = edge.clone();
+        let (edge_keep, edge_no) = (edge.clone(), edge.clone());
+        let (me_open, other_open) = (me.clone(), other_rel.clone());
+        let (me_keep, other_show) = (me.clone(), other_rel.clone());
+        let (mine_needle, theirs_needle) = (mine.clone(), theirs.clone());
+        div()
+            .id("gx-compare-card")
+            .debug_selector(|| "gx-compare-card".into())
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .mx(px(-4.))
+            .mt(px(2.))
+            .mb(px(8.))
+            .p(px(12.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .bg(c(Token::Raised))
+            .child(
+                div()
+                    .font_family(mono())
+                    .font_weight(FontWeight(650.))
+                    .text_size(px(10.5))
+                    .text_color(c(Token::Ink3))
+                    .child("COMPARE \u{2260} \u{b7} PULLS AGAINST"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .debug_selector(|| "gx-compare-side-this".into())
+                            .flex_1()
+                            .min_w(px(230.))
+                            .child(quote(&this_who, &mine, 3)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(18.))
+                            .text_size(px(20.))
+                            .text_color(c(Token::Ink3))
+                            .child("\u{2260}"),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "gx-compare-side-other".into())
+                            .flex_1()
+                            .min_w(px(230.))
+                            .child(quote(&other_who, &theirs, 3)),
+                    ),
+            )
+            .children(reason.map(|r| {
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(10.))
+                    .text_size(px(13.5))
+                    .text_color(c(Token::Ink2))
+                    .child(icon("delu-mark", 16., c(Token::Ink3)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "gx-compare-reason".into())
+                            .child(r),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(mono())
+                            .text_size(px(12.))
+                            .text_color(c(Token::Ink3))
+                            .child(format!("Delu \u{b7} noticed {}", ago(at))),
+                    )
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(
+                        btn("gx-compare-open-this", "Open this note")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-compare-open-this".into())
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_open_at_quote(&me_open, mine_block, &mine_needle, window, cx)
+                            })),
+                    )
+                    .child(
+                        btn("gx-compare-open-other", "Open the other note")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-compare-open-other".into())
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_open_at_quote(
+                                    &other_open,
+                                    theirs_block,
+                                    &theirs_needle,
+                                    window,
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(
+                        btn("gx-compare-show-graph", "Show in graph")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-compare-show-graph".into())
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx_show_in_graph(
+                                    Some(other_show.clone()),
+                                    Some(edge_open.clone()),
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(
+                        btn(
+                            "gx-compare-keep-both",
+                            "Keep both \u{b7} link as pulls-against",
+                        )
+                        .h(px(28.))
+                        .px(px(10.))
+                        .text_size(px(12.5))
+                        .debug_selector(|| "gx-compare-keep-both".into())
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.gx.expanded = None;
+                            w.gx_confirm_id(&edge_keep, Some(&me_keep), window, cx);
+                        })),
+                    )
+                    .child(
+                        btn("gx-compare-not-contradiction", "Not a contradiction")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-compare-not-contradiction".into())
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx.expanded = None;
+                                w.gx_dismiss(&edge_no, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// Confirm: the key goes into the note's frontmatter, and one toast offers Undo for 8 seconds.
@@ -878,8 +1134,15 @@ impl Workspace {
         let pulls = hops(&[EdgeType::PullsAgainst]);
         if show(PanelFilter::Tensions) && !pulls.is_empty() {
             out.push(
-                self.gx_group_head(Filter::Pulls, "Pulls against", true, pulls.len(), None)
-                    .into_any_element(),
+                self.gx_group_head(
+                    Filter::Pulls,
+                    "tensions",
+                    "Tensions",
+                    true,
+                    pulls.len(),
+                    None,
+                )
+                .into_any_element(),
             );
             for (i, h) in pulls.iter().enumerate() {
                 let rel = h
@@ -1005,7 +1268,7 @@ impl Workspace {
                     qs.len() + agree.len(),
                     None,
                 )
-                    .into_any_element(),
+                .into_any_element(),
             );
             for (i, h) in qs.iter().enumerate() {
                 let rel = h
@@ -1109,7 +1372,7 @@ impl Workspace {
                     links.len() + linked.len(),
                     None,
                 )
-                    .into_any_element(),
+                .into_any_element(),
             );
             for (i, h) in links.iter().enumerate() {
                 let rel = h
@@ -1300,7 +1563,6 @@ impl Workspace {
                                             .rounded(px(2.))
                                             .bg(c(Token::Ink3)),
                                     ),
-                            )
                             ),
                     )
                     .when(!evidence.is_empty(), |d| {
@@ -1751,16 +2013,13 @@ impl Workspace {
         }
         let me = self.reader.path.clone()?;
         let count = self.gx_chip(cx).map_or(0, |c| c.0);
-        let tab = self.gx.panel_tab;
-        let section = (tab == PanelTab::List)
-            .then(|| self.gx_linked_here_section(cx))
-            .flatten();
-        let body = if tab == PanelTab::Tensions {
-            div()
-                .debug_selector(|| "gx-panel-tensions".into())
-                .child(self.gx_tensions_body(Some(&me), true, true, cx))
-                .into_any_element()
-        } else if self.gx_groups_empty(&me, cx) && section.is_none() {
+        // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png),
+        // and so it is wherever a column would eat into the measure (B2-12)
+        let sheet = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
+            || pane_w - PANEL_W < PANEL_MIN_PANE;
+        let compare_open = !sheet && self.gx.expanded.as_ref().is_some_and(|p| p.compare);
+        let groups = self.gx_groups(&me, cx);
+        let body = if groups.is_empty() {
             div().flex().flex_col().pt(px(20.)).gap(px(10.)).text_size(px(13.)).text_color(c(Token::Ink2))
                 .child(div().font_weight(FontWeight(650.)).text_color(c(Token::Ink)).child("No connections yet"))
                 .child(div().child("Link a note with [[ or keep writing. Similar notes appear once earlier-note search is on."))
@@ -1788,17 +2047,95 @@ impl Workspace {
                 }))
                 .into_any_element()
         };
-        let axis = self.gx.local_opened <= 3;
-        let compass_el = (tab == PanelTab::Graph).then(|| {
-            self.gx_compass(&me, PANEL_W, 260., axis, cx)
-                .border_b_1()
-                .border_color(c(Token::Rule))
-        });
-        // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png),
-        // and so it is wherever a column would eat into the measure (B2-12)
-        let sheet = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
-            || pane_w - PANEL_W < PANEL_MIN_PANE;
-        let seg_el = self.gx_panel_tabs(cx);
+        let chips = self.gx_filter_chips(cx);
+        let inner = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .bg(c(Token::Paper))
+            .when(compare_open, |d| {
+                d.debug_selector(|| "gx-panel-wide".into())
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(640.))
+                    .border_l_1()
+                    .border_color(c(Token::Rule))
+                    .shadow(crate::design::shadow::popover())
+                    .occlude()
+            })
+            .when(!compare_open && !sheet, |d| {
+                d.w(px(PANEL_W))
+                    .h_full()
+                    .border_l_1()
+                    .border_color(c(Token::Rule))
+            })
+            .when(sheet, |d| d.h_full())
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .border_b_1()
+                    .border_color(c(Token::Rule))
+                    .child(
+                        div()
+                            .h(px(44.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .pl(px(16.))
+                            .pr(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight(650.))
+                                    .child("Connections"),
+                            )
+                            .child(num(count.to_string()))
+                            .child(
+                                div()
+                                    .ml_auto()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .child(show_el)
+                                    .child(icon_btn("cx-close", "dl-x").size(px(40.)).on_click(
+                                        cx.listener(|w, _, _, cx| {
+                                            w.gx.note_connections = false;
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .child(div().px(px(16.)).pb(px(8.)).child(chips)),
+            )
+            .child(
+                div()
+                    .id("gx-panel-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.gx.scroll)
+                    .pl(px(16.))
+                    .pr(px(12.))
+                    .child(body),
+            )
+            .child(
+                div()
+                    .h(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px(px(16.))
+                    .border_t_1()
+                    .border_color(c(Token::Rule))
+                    .font_family(mono())
+                    .text_size(px(11.))
+                    .text_color(c(Token::Ink3))
+                    .child("found on this device \u{b7} updated just now"),
+            );
         Some(
             div()
                 .id("gx-panel")
@@ -1806,12 +2143,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .when(!sheet, |d| {
-                    d.w(px(PANEL_W))
-                        .h_full()
-                        .border_l_1()
-                        .border_color(c(Token::Rule))
-                })
+                .when(!sheet, |d| d.relative().w(px(PANEL_W)).h_full())
                 .when(sheet, |d| {
                     d.debug_selector(|| "gx-panel-sheet".into())
                         .absolute()

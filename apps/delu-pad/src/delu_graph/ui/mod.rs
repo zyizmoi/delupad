@@ -729,6 +729,28 @@ impl Workspace {
         Some(m)
     }
 
+    /// The mark of one edge on the canvas: its two notes and the scene line between
+    /// them, resolved through the scene's merged lines (the relations each line
+    /// carries) the way `gx_path_mark` resolves a path's endpoints and lines.
+    pub(crate) fn gx_edge_mark(
+        &self,
+        scene: &Scene,
+        edge: &delu_graph::EdgeId,
+    ) -> Option<PathMark> {
+        let ix = scene
+            .edges
+            .iter()
+            .position(|e| e.rels.iter().any(|(_, id, _)| id == edge))? as u32;
+        let line = &scene.edges[ix as usize];
+        if !scene.adj[line.a as usize].contains(&ix) || !scene.adj[line.b as usize].contains(&ix) {
+            return None;
+        }
+        Some(PathMark {
+            nodes: vec![line.a, line.b],
+            edges: vec![ix],
+        })
+    }
+
     /// Proposals and tensions in the library (top bar counts), asked once per model change.
     pub(crate) fn gx_counts(&self, cx: &gpui::App) -> (usize, usize) {
         if let Some(c) = self.gx.memo.borrow().counts {
