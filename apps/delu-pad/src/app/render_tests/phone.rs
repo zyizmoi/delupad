@@ -1673,7 +1673,7 @@ fn the_phone_tensions_view_row_is_in_the_filter_sheet(cx: &mut TestAppContext) {
 }
 
 /// The notes pill is one 48 px row in every reader state: idle, held, reading and after consent.
-/// Its mark, label and glyph tiles never leave the pill's box.
+/// Its mark and label never leave the pill's box (a plain pill: mark + count, no kind tiles).
 #[gpui::test]
 fn the_phone_notes_pill_stays_one_row_in_every_state(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
@@ -1687,7 +1687,7 @@ fn the_phone_notes_pill_stays_one_row_in_every_state(cx: &mut TestAppContext) {
             (f32::from(pill.size.height) - 48.).abs() <= 0.5,
             "{state}: the pill is one row: {pill:?}"
         );
-        for child in ["bb-notes-mark", "bb-notes-label", "bb-notes-tiles"] {
+        for child in ["bb-notes-mark", "bb-notes-label"] {
             let b = cx
                 .debug_bounds(child)
                 .unwrap_or_else(|| panic!("{state}: {child} is drawn"));
@@ -1729,6 +1729,38 @@ fn the_phone_notes_pill_stays_one_row_in_every_state(cx: &mut TestAppContext) {
     }
     draw(cx, &ws, (390., 844.));
     fits(cx, "after consent");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// UX slice 2 (phone dock): the pill is plain — Delu mark + count text ("5 notes", pinned by
+/// the `pill_text` unit test), no kind tiles — and the mic is dev-only (feature `dock-mic`):
+/// present in a dev build, absent in the production graph (the default test graph).
+#[gpui::test]
+fn the_phone_dock_pill_is_plain_and_the_mic_is_dev_only(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files: Vec<(String, String)> = (1..=5)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let label = cx
+        .debug_bounds("bb-notes-label")
+        .expect("the pill's label: \"5 notes\"");
+    assert!(
+        label.size.width > px(20.),
+        "the count label is drawn whole: {label:?}"
+    );
+    assert!(
+        cx.debug_bounds("bb-notes-tiles").is_none(),
+        "no kind tiles in the plain pill"
+    );
+    #[cfg(feature = "dock-mic")]
+    let _ = cx.debug_bounds("bb-speak").expect("the dev dock mic");
+    #[cfg(not(feature = "dock-mic"))]
+    assert!(
+        cx.debug_bounds("bb-speak").is_none(),
+        "no dock mic in a production build"
+    );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
