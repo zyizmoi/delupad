@@ -179,21 +179,26 @@ def bench(a):
         with open(os.path.join(vault, "Perf Short.md"), "w") as fh:
             fh.write("# Perf Short\n\nA short note to switch to.\n")
         ex = os.path.join(ROOT, "tools", "harness", "examples")
-        result = {
-            "typing_scroll": run_script(a.binary, os.path.join(ex, "readme-performance.txt"), lib, os.path.join(tmp, "w1")),
+        scenes = {
+            "typing_scroll": lambda: run_script(a.binary, os.path.join(ex, "readme-performance.txt"), lib, os.path.join(tmp, "w1")),
             # a realistic long note (headings, lists, code, tables, photos): mouse wheel, fast flick, trackpad swipes
-            "note_scroll": run_script(a.binary, os.path.join(ex, "perf-note-scroll.txt"), lib, os.path.join(tmp, "w0")),
+            "note_scroll": lambda: run_script(a.binary, os.path.join(ex, "perf-note-scroll.txt"), lib, os.path.join(tmp, "w0")),
             # the 1,000,000-character note and a typical 5 KB note (B7): same wheel steps in both directions
-            "note_scroll_million": run_script(a.binary, os.path.join(ex, "perf-scroll-million.txt"), lib, os.path.join(tmp, "w6")),
-            "note_scroll_5kb": run_script(a.binary, os.path.join(ex, "perf-scroll-5kb.txt"), lib, os.path.join(tmp, "w7")),
-            "open": run_script(a.binary, os.path.join(ex, "perf-open.txt"), vault, os.path.join(tmp, "w2")),
-            "search": run_script(a.binary, os.path.join(ex, "perf-search.txt"), vault, os.path.join(tmp, "w3")),
+            "note_scroll_million": lambda: run_script(a.binary, os.path.join(ex, "perf-scroll-million.txt"), lib, os.path.join(tmp, "w6")),
+            "note_scroll_5kb": lambda: run_script(a.binary, os.path.join(ex, "perf-scroll-5kb.txt"), lib, os.path.join(tmp, "w7")),
+            "open": lambda: run_script(a.binary, os.path.join(ex, "perf-open.txt"), vault, os.path.join(tmp, "w2")),
+            "search": lambda: run_script(a.binary, os.path.join(ex, "perf-search.txt"), vault, os.path.join(tmp, "w3")),
             # the Graph canvas on a 500-note vault: wheel and pinch zoom, drag pan (the canvas is its own view)
-            "graph_canvas": need_canvas(run_script(a.binary, os.path.join(ex, "perf-graph.txt"), graph_vault(tmp, gen), os.path.join(tmp, "w4"))),
+            "graph_canvas": lambda: need_canvas(run_script(a.binary, os.path.join(ex, "perf-graph.txt"), graph_vault(tmp, gen), os.path.join(tmp, "w4"))),
             # the app shell: hover, sidebar scroll and toggle, folder toggle, palette, blink window, settled window
-            "shell": run_script(a.binary, os.path.join(ex, "perf-shell.txt"), vault, os.path.join(tmp, "w5")),
-            "note": "frame = synchronous window.draw after the step; open and search are the first frame after Enter or a keystroke, not the time until background work finishes",
+            "shell": lambda: run_script(a.binary, os.path.join(ex, "perf-shell.txt"), vault, os.path.join(tmp, "w5")),
         }
+        wanted = [s for s in (a.scenes.split(",") if a.scenes else scenes) if s]
+        unknown = [s for s in wanted if s not in scenes]
+        if unknown:
+            sys.exit("unknown bench scenes: " + ", ".join(unknown) + " (known: " + ", ".join(scenes) + ")")
+        result = {name: scenes[name]() for name in wanted}
+        result["note"] = "frame = synchronous window.draw after the step; open and search are the first frame after Enter or a keystroke, not the time until background work finishes"
         save("bench.json", result)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -231,6 +236,10 @@ def metrics(idle_j, bench_j):
     hidden = [s["hidden"]["cpu"] for s in scenes.values() if "hidden" in s]
     if hidden:
         m["idle.cpu_pct.hidden"] = max(hidden)
+    wakeups = [row["wakeups_per_s"] for s in scenes.values() for row in s.values()
+               if isinstance(row, dict) and "wakeups_per_s" in row]
+    if wakeups:
+        m["idle.wakeups_per_s"] = max(wakeups)
     for s in scenes.values():
         for k in ("added_seconds", "renamed_seconds"):
             if k in s:
@@ -290,7 +299,9 @@ def report(_a):
         verdict = "no budget" if limit is None else ("OVER" if value > limit else "ok")
         failed |= verdict == "OVER"
         rows.append({"metric": key, "value": value, "max": limit, "status": b["status"] if b else None, "verdict": verdict})
-    missing = [k for k in ("idle.cpu_pct.2k", "idle.cpu_pct.15k", "latency.typing_p95_ms", "latency.typing_step_p95_ms", "latency.open_note_ms", "latency.search_keystroke_ms") if k not in m]
+    required = [k for k in _a.required.split(",") if k] if _a.required else \
+        ["idle.cpu_pct.2k", "idle.cpu_pct.15k", "latency.typing_p95_ms", "latency.typing_step_p95_ms", "latency.open_note_ms", "latency.search_keystroke_ms"]
+    missing = [k for k in required if k not in m]
     failed |= bool(missing)
     graph_j, web_j = load("graph.json"), load("web.json")
     # Diff against the last run (perf-results/latest.json), then make this run the latest.
@@ -350,10 +361,12 @@ def main():
     p = sub.add_parser("bench")
     p.add_argument("--binary", required=True)
     p.add_argument("--notes", type=int, default=5000)
+    p.add_argument("--scenes", default="", help="comma-separated subset of bench scenes (default: all)")
     p.set_defaults(fn=bench)
-    sub.add_parser("graph").set_defaults(fn=graph)
+    p = sub.add_parser("report")
+    p.add_argument("--required", default="", help="comma-separated metrics that must be present (default: the idle and latency set the nightly perf DAG produces)")
+    p.set_defaults(fn=report)
     sub.add_parser("web").set_defaults(fn=web)
-    sub.add_parser("report").set_defaults(fn=report)
     sub.add_parser("counts").set_defaults(fn=counts_table)
     a = ap.parse_args()
     if sys.platform != "darwin" and a.cmd in ("idle", "bench"):
