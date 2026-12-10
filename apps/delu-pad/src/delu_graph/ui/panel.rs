@@ -2993,7 +2993,7 @@ impl Workspace {
                                 .font_family(mono())
                                 .text_size(px(11.))
                                 .text_color(c(Token::Ink3))
-                                .child("0 MB while off \u{b7} ~1 ms per check at 5,000 notes \u{b7} silent at idle"),
+                                .child("0 MB while off \u{b7} under a millisecond per check at 5,000 notes \u{b7} silent at idle"),
                         )
                         .child(
                             div()
