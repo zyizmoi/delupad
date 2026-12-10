@@ -2054,7 +2054,7 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
     draw(cx, &ws, (390., 844.));
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles.iter().any(|t| t == "Nothing to flag"),
+        titles.iter().any(|t| t == "Nothing to add"),
         "the manual check answers out loud: {titles:?}"
     );
     assert!(
