@@ -36,6 +36,8 @@ pub mod table;
 pub mod vim;
 pub use delu_doc::editor::table_ops;
 mod reflow_anim;
+#[cfg(test)]
+pub(crate) use reflow_anim::take_stream_reg_times;
 pub mod text;
 mod text_drag;
 pub(crate) use text_drag::MovedRun;
