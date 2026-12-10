@@ -1,8 +1,9 @@
-//! The header's 编辑 / 阅读 mode switch, the 快捷键 drawer (⌘ + /) and the
-//! "?" help button at the bottom right of the page that opens it.
+//! Reading mode (`set_mode`/`reading`, used by the Read View preset, the E/V keys and
+//! history preview), the 快捷键 drawer (⌘ + /) and the "?" help button at the bottom
+//! right of the page that opens it. The header's old 编辑 / 阅读 mode switch is retired
+//! (ux-simplify slice 7): its button was never painted, so its menu could never draw.
 
 use crate::app::Workspace;
-use crate::design::{MenuItem, Popover};
 use crate::ui::ToastKind;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -17,9 +18,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt-n", crate::app::NewDoc, None),
     ]);
 }
-
-/// The mode button: 85×32, 16px left of "…" (whose right edge is
-/// `MENU_RIGHT` from the window's).
+/// The shortcuts drawer's width.
 const DRAWER_W: f32 = 314.;
 
 /// 快捷键 rows: icon, description, keys; `None` separates groups.
@@ -331,7 +330,6 @@ impl Workspace {
     }
 
     pub fn set_mode(&mut self, reading: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.mode_menu = false;
         cx.notify();
         let Some(id) = self.current.clone() else {
             return;
@@ -377,84 +375,6 @@ impl Workspace {
             e.meta.info = info;
         }
         let _ = self.store.update_meta(&id, |m| m.info = info);
-    }
-
-    /// The mode menu: a native menu with two-line rows (name over a
-    /// description); hovering paints the accent, the current mode carries a check.
-    pub(crate) fn render_mode_menu(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let pres = crate::design::motion::presence(
-            "mode-menu",
-            0,
-            self.mode_menu && self.current.is_some(),
-            window,
-        );
-        if !pres.shown() {
-            return None;
-        }
-        let at = self.mode_btn_bounds.get()?;
-        let reading = self.reading();
-        let item = |id: &'static str,
-                    ic: &'static str,
-                    title: &'static str,
-                    desc: &'static str,
-                    selected: bool,
-                    to_reading: bool| {
-            MenuItem::new(id)
-                .icon(ic)
-                .label(crate::settings::label(title))
-                .description(crate::settings::label(desc))
-                .checked(selected)
-                .on_click(cx.listener(move |w, _, window, cx| w.set_mode(to_reading, window, cx)))
-        };
-        let btn = self.mode_btn_bounds.clone();
-        let menu = Popover::new("doc-mode-menu")
-            .leaving(pres.leaving())
-            .menu()
-            .w(px(crate::design::menu_w::MD))
-            // the button toggles the menu itself
-            .dismiss(
-                &[btn.get()],
-                crate::docmenu::on_ws(cx, |w, cx| {
-                    w.mode_menu = false;
-                    cx.notify();
-                }),
-            )
-            .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
-                w.mode_menu = false;
-                cx.notify();
-            }))
-            .child(item(
-                "mode-edit",
-                "pen-line",
-                crate::settings::text("编辑"),
-                crate::settings::text("可编辑文档"),
-                !reading,
-                false,
-            ))
-            .child(item(
-                "mode-read",
-                "eye-open",
-                crate::settings::text("阅读"),
-                crate::settings::text("仅查看或评论文档"),
-                reading,
-                true,
-            ));
-        let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
-        Some(
-            deferred(
-                anchored()
-                    .anchor(corner)
-                    .position(pos)
-                    .snap_to_window_with_margin(px(crate::design::menu::EDGE))
-                    .child(menu.fit(crate::design::room(pos, corner))),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
     }
 
     /// The 快捷键 drawer to the right of the page, below the top bar: shadcn's `Sheet` (side

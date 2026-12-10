@@ -23,6 +23,16 @@ pub(crate) enum Act {
     TurnTodo,
     /// Hide the sidebar and the margin.
     Focus,
+    /// The Write View preset: editable, reading and focus off (ux-simplify slice 7).
+    Write,
+    /// The Read View preset: reading on, focus off.
+    Read,
+    /// Page width: the panel's Default / Wide / Full (View ▸ secondary rows).
+    WidthDefault,
+    WidthWide,
+    WidthFull,
+    /// Keep this window above other apps' windows (only where the platform supports it).
+    OnTop,
     /// Show or hide the sidebar.
     Sidebar,
     /// Open settings.
@@ -74,14 +84,24 @@ impl Cmd {
     /// Where this command applies: the ones that read or change the open note need it (B3-49).
     pub(crate) fn ctx(&self) -> CmdCtx {
         match self.act {
-            Act::CheckMe | Act::TurnTodo | Act::Link | Act::Connections | Act::Find => CmdCtx::Note,
+            Act::CheckMe
+            | Act::TurnTodo
+            | Act::Link
+            | Act::Connections
+            | Act::Find
+            | Act::Write
+            | Act::Read
+            | Act::WidthDefault
+            | Act::WidthWide
+            | Act::WidthFull
+            | Act::OnTop => CmdCtx::Note,
             _ => CmdCtx::Always,
         }
     }
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 21] = [
+pub(crate) const COMMANDS: [Cmd; 27] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -138,6 +158,54 @@ pub(crate) const COMMANDS: [Cmd; 21] = [
         keys: &["\u{2318}", "."],
         act: Act::Focus,
         action: Some("workspace::ToggleFocus"),
+    },
+    Cmd {
+        title: "Write",
+        sub: Some("View preset"),
+        icon: "pen-line",
+        keys: &[],
+        act: Act::Write,
+        action: Some("workspace::EditMode"),
+    },
+    Cmd {
+        title: "Read",
+        sub: Some("View preset"),
+        icon: "eye-open",
+        keys: &[],
+        act: Act::Read,
+        action: Some("workspace::ReadMode"),
+    },
+    Cmd {
+        title: "Page width: Default",
+        sub: Some("View"),
+        icon: "page-width",
+        keys: &[],
+        act: Act::WidthDefault,
+        action: None,
+    },
+    Cmd {
+        title: "Page width: Wide",
+        sub: Some("View"),
+        icon: "page-width",
+        keys: &[],
+        act: Act::WidthWide,
+        action: None,
+    },
+    Cmd {
+        title: "Page width: Full",
+        sub: Some("View"),
+        icon: "page-width",
+        keys: &[],
+        act: Act::WidthFull,
+        action: None,
+    },
+    Cmd {
+        title: "Keep window on top",
+        sub: Some("View"),
+        icon: "layer-front",
+        keys: &[],
+        act: Act::OnTop,
+        action: None,
     },
     Cmd {
         title: "Toggle sidebar",
@@ -370,6 +438,10 @@ pub(crate) struct Pm {
     stack: bool,
     /// Key caps and the footer: with a pointer, or a hardware keyboard on touch.
     hints: bool,
+    /// On the phone's full screen, a hardware keyboard has actually been seen in
+    /// touch mode (B3): the only phone case that draws caps (slice 7 refinement —
+    /// a pointer behind a phone-sized window is not a keyboard).
+    phone_keys: bool,
 }
 
 impl Pm {
@@ -388,6 +460,7 @@ impl Pm {
             icon: 18.,
             stack: false,
             hints,
+            phone_keys: false,
         };
         // density from the pointer, never the width (design-notes 11.12)
         let touch_density = env.input.mode() == delu_mobile::InputMode::Touch;
@@ -405,6 +478,7 @@ impl Pm {
                 icon: 16.,
                 stack: false,
                 hints: true,
+                phone_keys: false,
             };
         }
         match env.layout {
@@ -419,6 +493,8 @@ impl Pm {
                 top: 0.,
                 row_h: 52.,
                 stack: true,
+                phone_keys: env.input.mode() == delu_mobile::InputMode::Touch
+                    && env.input.hardware_keyboard(),
                 ..touch
             },
         }
@@ -426,6 +502,20 @@ impl Pm {
 
     fn compact(&self) -> bool {
         self.width.is_none()
+    }
+
+    /// Whether a command row draws its key caps: with a pointer or a hardware
+    /// keyboard at dialog widths; on the phone's full screen only for a hardware
+    /// keyboard seen in touch mode — a touch-only phone (and a phone-sized window
+    /// driven by a pointer) has no keys to show (ux-simplify slice 7; the to-do
+    /// row's `- [ ]` is typed syntax, not a shortcut, so it stays).
+    fn caps_shown(&self, act: Act) -> bool {
+        act == Act::TurnTodo
+            || if self.compact() {
+                self.phone_keys
+            } else {
+                self.hints
+            }
     }
 }
 /// Palette width and distance from the top of the window.
@@ -452,6 +542,7 @@ pub(crate) fn matching_commands_in(q: &str, ctx: CmdCtx) -> Vec<usize> {
         .filter(|&i| {
             let c = &COMMANDS[i];
             (ctx == CmdCtx::Note || c.ctx() == CmdCtx::Always)
+                && (c.act != Act::OnTop || crate::on_top::SUPPORTED)
                 && (q.is_empty()
                     || c.title.to_lowercase().contains(&q)
                     || c.sub.is_some_and(|s| s.to_lowercase().contains(&q)))
@@ -792,7 +883,23 @@ impl Workspace {
                     Act::TurnTodo => {
                         window.dispatch_action(Box::new(crate::editor::keymap::TurnTodo), cx)
                     }
-                    Act::Focus => self.toggle_focus(window, cx),
+                    // The Focus preset when entering (it clears reading); ⌘. semantics
+                    // when leaving, exactly as the keyboard toggle does.
+                    Act::Focus => {
+                        if self.focus_mode.on() {
+                            self.leave_focus(window, cx)
+                        } else {
+                            self.set_view_preset(crate::docmenu::ViewPreset::Focus, window, cx)
+                        }
+                    }
+                    Act::Write => {
+                        self.set_view_preset(crate::docmenu::ViewPreset::Write, window, cx)
+                    }
+                    Act::Read => self.set_view_preset(crate::docmenu::ViewPreset::Read, window, cx),
+                    Act::WidthDefault => self.set_page_width(crate::store::PageWidth::Standard, cx),
+                    Act::WidthWide => self.set_page_width(crate::store::PageWidth::Wide, cx),
+                    Act::WidthFull => self.set_page_width(crate::store::PageWidth::Full, cx),
+                    Act::OnTop => self.set_on_top(!self.on_top, window, cx),
                     Act::Sidebar => window.dispatch_action(Box::new(crate::app::ToggleSidebar), cx),
                     // not a dispatched action: closing the palette leaves the focus where the layer
                     // it came from was, and on the Graph page an action dispatched there reached no
@@ -1229,7 +1336,7 @@ impl Workspace {
                             .children(sub),
                     )
                     .child(div().flex_none().flex().items_center().gap(px(4.)).when(
-                        pm.hints || cmd.act == Act::TurnTodo,
+                        pm.caps_shown(cmd.act),
                         |d| {
                             d.children(caps.into_iter().map(|cap| {
                                 kbd(cap.clone()).debug_selector(|| format!("pal-cap-{cap}"))
@@ -1510,6 +1617,30 @@ mod tests {
         let phone = Pm::of(&env);
         assert!(phone.compact() && phone.stack);
         assert_eq!(phone.row_h, 52.);
+        // key caps (slice 7): a touch-only phone shows none even when the pointer
+        // behind it reports hints (an emulated phone window); the to-do row's typed
+        // syntax is not a shortcut and stays. Desktop keeps its caps.
+        assert!(!phone.caps_shown(Act::Focus));
+        assert!(!phone.caps_shown(Act::Write));
+        assert!(phone.caps_shown(Act::TurnTodo));
+        assert!(desktop.caps_shown(Act::Focus));
+        let mut emu = delu_mobile::Env::default();
+        emu.layout = Layout::Compact;
+        let emu_phone = Pm::of(&emu);
+        assert!(emu_phone.hints, "a pointer behind a phone-sized window");
+        assert!(
+            !emu_phone.caps_shown(Act::Read),
+            "the phone's full screen hides caps regardless"
+        );
+        // …but a phone with a hardware keyboard seen in touch mode keeps them (B3).
+        let mut hw = delu_mobile::Env::default();
+        hw.layout = Layout::Compact;
+        hw.input = delu_mobile::InputState::new(true);
+        hw.input.physical_key();
+        assert!(
+            Pm::of(&hw).caps_shown(Act::Focus),
+            "a hardware keyboard on a phone draws caps again"
+        );
     }
 
     #[test]
@@ -1579,7 +1710,12 @@ mod tests {
     #[test]
     fn a_leading_angle_bracket_is_not_part_of_the_query() {
         assert_eq!(matching_commands(">che"), matching_commands("che"));
-        assert_eq!(matching_commands(">").len(), COMMANDS.len());
+        // ">" lists every command the platform offers: Keep window on top only where
+        // a window can stay on top (slice 7).
+        assert_eq!(
+            matching_commands(">").len(),
+            COMMANDS.len() - usize::from(!crate::on_top::SUPPORTED)
+        );
         assert!(matching_commands("zzz").is_empty());
     }
 
@@ -1650,14 +1786,24 @@ mod tests {
                 .collect()
         };
         let note = titles(CmdCtx::Note);
-        for t in [
+        // The View presets and page widths (slice 7) are note commands too.
+        let mut with_note: Vec<&str> = vec![
             "Check me",
             "Check from cursor to end",
             "Find in note",
             "Turn block into to-do",
             "Add link",
             "Connections of this note",
-        ] {
+            "Write",
+            "Read",
+            "Page width: Default",
+            "Page width: Wide",
+            "Page width: Full",
+        ];
+        if crate::on_top::SUPPORTED {
+            with_note.push("Keep window on top");
+        }
+        for t in with_note {
             assert!(note.contains(&t), "{t} with a note");
         }
         let always = titles(CmdCtx::Always);
@@ -1668,6 +1814,12 @@ mod tests {
             "Add link",
             "Find in note",
             "Connections of this note",
+            "Write",
+            "Read",
+            "Page width: Default",
+            "Page width: Wide",
+            "Page width: Full",
+            "Keep window on top",
         ] {
             assert!(!always.contains(&t), "{t} away from a note");
         }
