@@ -102,6 +102,14 @@ pub(crate) struct MobileUi {
     /// Rows the drawer built in its last frame (tests): the items in view plus overdraw,
     /// never the library.
     pub(crate) drawer_built: Cell<usize>,
+    /// Frames-rootcause: the drawer subtree has been built once off-edge at
+    /// idle (its list measured, rows shaped, icons parsed), so the first real
+    /// open hits warm caches. One-shot per window; see `Workspace::drawer_prewarm_due`.
+    pub(crate) drawer_prewarmed: bool,
+    /// The one-shot idle prewarm has been scheduled (its task may still be queued).
+    pub(crate) drawer_prewarm_scheduled: bool,
+    /// Build the drawer subtree off-edge on the next frame (the prewarm frame).
+    pub(crate) drawer_prewarm: bool,
     /// The latest drawer-picked note waiting for its frame (see
     /// `Workspace::open_from_drawer`): a newer pick, or the drawer reopening, retires it.
     pub(crate) drawer_open_token: u64,
