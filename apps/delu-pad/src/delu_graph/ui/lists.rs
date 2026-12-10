@@ -284,10 +284,7 @@ impl Workspace {
                 crate::delu_graph::model::Phase::Ready
             );
             let (title, line) = if reading {
-                (
-                    "Reading your notes",
-                    "Tensions appear as soon as the first pass ends.".to_owned(),
-                )
+                ("Reading your notes\u{2026}", String::new())
             } else {
                 // cut to one note: say what the rest of the library has
                 let all = self.gx_tensions_of(None, cx).len();
@@ -298,7 +295,7 @@ impl Workspace {
                     )
                 } else {
                     (
-                        "No tensions found",
+                        "No tensions here",
                         "Delu looks for them while you write.".to_owned(),
                     )
                 }
@@ -477,11 +474,7 @@ impl Workspace {
                                 .child(
                                     btn_primary(
                                         SharedString::from(format!("tn-both-{idx}")),
-                                        if phone {
-                                            "Open both"
-                                        } else {
-                                            "Open both side by side"
-                                        },
+                                        "Open both",
                                     )
                                     .h(px(if phone { 44. } else { 28. }))
                                     .children((!phone).then(|| kbd_s("\u{21b5}", c(Token::Paper3))))
@@ -550,7 +543,7 @@ impl Workspace {
             .pb(px(30.))
             .gap(px(6.));
         col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Proposed"))
-            .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. They count only if you confirm them. Confirming adds one key to a note\u{2019}s frontmatter."));
+            .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. Confirming adds one key to a note\u{2019}s frontmatter."));
         if list.is_empty() {
             let on = crate::settings::prefs().graph.ai_relations;
             col = col.child(
@@ -736,16 +729,11 @@ impl Workspace {
                                         ),
                                 )
                                 .child(
-                                    btn(
-                                        SharedString::from(format!("pq-open-{idx}")),
-                                        "Open both side by side",
-                                    )
-                                    .child(kbd_s("\u{21b5}", c(Token::Ink3)))
-                                    .on_click(cx.listener(
-                                        move |w, _, _, cx| {
+                                    btn(SharedString::from(format!("pq-open-{idx}")), "Open both")
+                                        .child(kbd_s("\u{21b5}", c(Token::Ink3)))
+                                        .on_click(cx.listener(move |w, _, _, cx| {
                                             w.gx_compare(side_l.clone(), side_r.clone(), cx)
-                                        },
-                                    )),
+                                        })),
                                 )
                                 .child(
                                     div()
