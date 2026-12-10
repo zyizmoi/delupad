@@ -608,13 +608,22 @@ fn the_phone_drawer_pinned_row_opens_the_pinned_page(cx: &mut TestAppContext) {
     let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
     ws.update(cx, |w, cx| w.toggle_pin(&note, cx));
     draw(cx, &ws, (390., 844.));
+    // The drawer settles on the real clock (`motion::since`): pin its age past the open and
+    // close spans so each lands on the first frame. A fixed number of draws is not a wait —
+    // how far the close got decided whether the pinned row below was clickable at all, or a
+    // drawer row behind the closing scrim took the tap instead (the flake: view stayed Pinned).
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     let b = cx
         .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()),
+        1.,
+        "the drawer lands open"
+    );
     let row = cx
         .debug_bounds("tr-quick-Pinned")
         .expect("Pinned in the drawer");
@@ -623,6 +632,11 @@ fn the_phone_drawer_pinned_row_opens_the_pinned_page(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(!w.mobile.drawer, "the drawer closed under the page");
+        assert_eq!(
+            w.mobile.drawer_flow.p(),
+            0.,
+            "the close landed: no drawer hitboxes left"
+        );
         assert_eq!(w.view, View::Pinned);
     });
     assert!(
@@ -645,6 +659,7 @@ fn the_phone_drawer_pinned_row_opens_the_pinned_page(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| {
         assert_eq!(w.view, View::Pinned, "Back returns to Pinned")
     });
+    crate::design::motion::freeze(None);
 }
 
 /// Ux-simplify slice 9 (folder pages unchanged) in the drawer: a folder row's chevron
@@ -2224,6 +2239,10 @@ fn phone_own_note_delete_tap_works_with_the_keyboard_up(cx: &mut TestAppContext)
     draw(cx, &ws, (390., 844.));
     let (block, _) = text_block(&ws, cx);
     select_text(&ws, cx, block, 4, 7);
+    // The sheet rises on the real clock over its SHEET span: pin its age past that span so it
+    // is at rest when Delete is measured and tapped. Two draws on a fast machine otherwise
+    // leave it mid-rise, Delete still travelling below the keyboard line (the flake).
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
@@ -2254,6 +2273,7 @@ fn phone_own_note_delete_tap_works_with_the_keyboard_up(cx: &mut TestAppContext)
     );
     cx.simulate_click(delete.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    crate::design::motion::freeze(None);
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(
