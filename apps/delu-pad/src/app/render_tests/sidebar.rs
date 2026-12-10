@@ -107,6 +107,74 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
     );
 }
 
+/// The block handle ("+" and grip) sits in the editor pane's left gutter, its left edge
+/// 48 px left of the text column's edge (`handle_dx`), never over the sidebar: at 1440 the
+/// text starts 98 px inside the pane with the sidebar open (214 px with it closed), so a
+/// handle anchored to the pane's edge instead of the text's lands on the sidebar's right
+/// edge with the sidebar open and snaps to the window edge with it closed.
+#[gpui::test]
+fn the_block_handle_sits_in_the_panes_gutter_beside_the_text(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three\n\nsix seven eight\n");
+    let (first, _) = text_blocks(&ws, cx)[0];
+    for (width, open, panel) in [
+        (1440., true, false),
+        (1440., false, false),
+        (1440., true, true),
+        (1024., true, false),
+        (1024., false, false),
+    ] {
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = open;
+            w.sidebar_auto_hidden = false;
+            w.sidebar_user = true;
+            w.gx.note_connections = panel;
+            cx.notify();
+        });
+        draw(cx, &ws, (width, 900.));
+        // a hovered paragraph, as a pointer resting on it leaves it
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.update(cx, |e, cx| {
+                e.hover = Some(first);
+                e.hover_clipped = false;
+                e.typing = false;
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, (width, 900.));
+        let pane = cx.debug_bounds("page").expect("the editor pane");
+        let text = cx.debug_bounds("page-text").expect("the text column");
+        let handle = cx
+            .debug_bounds("block-handle")
+            .expect("the handle is drawn");
+        let dims = || {
+            format!(
+                "at {width} sidebar_open={open} panel={panel}: pane={pane:?} text={text:?} handle={handle:?}"
+            )
+        };
+        assert!(
+            f32::from(handle.left()) >= f32::from(pane.left()) - 0.5,
+            "the handle starts inside the pane, {}",
+            dims()
+        );
+        assert!(
+            f32::from(handle.right()) <= f32::from(pane.right()) + 0.5,
+            "the handle ends inside the pane, {}",
+            dims()
+        );
+        assert!(
+            f32::from(handle.right()) <= f32::from(text.left()) + 0.5,
+            "the handle sits left of the text, {}",
+            dims()
+        );
+        assert!(
+            (f32::from(text.left()) - f32::from(handle.left()) - 48.).abs() <= 1.,
+            "the handle's left edge is 48 px left of the text edge, {}",
+            dims()
+        );
+    }
+}
+
 /// Motion v2 step 3: the note's room changes once, when the sidebar's move lands. Until then the
 /// page keeps the layout it had (the text column is never re-wrapped per frame) and only its paint
 /// offset glides; the measure is the same in both rooms. The dev clock steps the move.
