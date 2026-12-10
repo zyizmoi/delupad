@@ -222,6 +222,32 @@ pub(crate) fn place_bar(
     }
 }
 
+/// Places a tour card beside its anchor, never over chrome: the same geometry
+/// as [`place_bar`], against the same chrome-cut view. The caller checks the
+/// result does not intersect the anchor itself (a pinned card can, over a tall
+/// anchor) and skips the stop instead of drawing.
+pub(crate) fn place_card(
+    anchor_top: f32,
+    anchor_bottom: f32,
+    head_y: f32,
+    mid_x: f32,
+    card_w: f32,
+    card_h: f32,
+    gap: f32,
+    view: BarView,
+) -> BarPlace {
+    place_bar(
+        anchor_top,
+        anchor_bottom,
+        head_y,
+        mid_x,
+        card_w,
+        card_h,
+        gap,
+        view,
+    )
+}
+
 /// Whether `p` is inside a handle's 44 px hit area centred on `c`.
 pub(crate) fn handle_hit(p: (f32, f32), c: (f32, f32)) -> bool {
     (p.0 - c.0).abs() <= HANDLE_HIT / 2. && (p.1 - c.1).abs() <= HANDLE_HIT / 2.
@@ -382,5 +408,68 @@ mod tests {
         let (s, e) = knob_centres(((50., 100.), 30.), ((200., 140.), 30.));
         assert!(s.1 < 100.);
         assert!(e.1 > 170.);
+    }
+
+    /// A tour card (320x120) in the phone view: above its anchor when it fits, below when it does not.
+    fn card_place(
+        anchor_top: f32,
+        anchor_bottom: f32,
+        head_y: f32,
+        mid_x: f32,
+        view: BarView,
+    ) -> BarPlace {
+        place_card(
+            anchor_top,
+            anchor_bottom,
+            head_y,
+            mid_x,
+            320.,
+            120.,
+            12.,
+            view,
+        )
+    }
+
+    #[test]
+    fn joyride_place_card_prefers_above_then_flips_below() {
+        let view = phone_view();
+        let above = card_place(400., 440., 400., 200., view);
+        assert_eq!(above.y, 400. - 12. - 120.);
+        assert!(!above.below);
+        // A first-line anchor under the top bar: above would cover the bar, so it flips.
+        let below = card_place(60., 100., 60., 200., view);
+        assert!(below.below);
+        assert_eq!(below.y, 100. + 12.);
+    }
+
+    #[test]
+    fn joyride_place_card_pins_inside_when_neither_side_fits() {
+        let view = BarView {
+            left: 0.,
+            right: 390.,
+            top: 47.,
+            bottom: 524.,
+        };
+        let at_bottom = card_place(60., 520., 520., 200., view);
+        assert_eq!(at_bottom.y, 524. - 8. - 120.);
+        let at_top = card_place(60., 520., 60., 200., view);
+        assert_eq!(at_top.y, 47. + 8.);
+    }
+
+    #[test]
+    fn joyride_place_card_clamps_inside_the_chrome_cut_view() {
+        // A 320 card on a 390 view keeps 8 px inside; on a narrower desktop column it aligns to that column.
+        assert_eq!(card_place(300., 340., 300., 10., phone_view()).x, 8.);
+        assert_eq!(
+            card_place(300., 340., 300., 380., phone_view()).x,
+            390. - 320. - 8.
+        );
+        let view = BarView {
+            left: 248.,
+            right: 868.,
+            top: 44.,
+            bottom: 900.,
+        };
+        assert_eq!(card_place(300., 340., 300., 260., view).x, 248. + 8.);
     }
 }
