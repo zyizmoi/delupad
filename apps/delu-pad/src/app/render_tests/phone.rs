@@ -2034,8 +2034,11 @@ fn phone_opening_the_drawer_closes_the_margin_sheet(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     assert!(cx.debug_bounds("touch-sheet").is_some(), "the sheet is up");
     ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
-    cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("touch-sheet").is_none(),
+        "no sheet, not even its exit ghost, under the opening drawer (QA3/F14)"
+    );
     ws.read_with(cx, |w, _| {
         assert!(w.mobile.drawer, "the drawer opened");
         assert!(w.reader.selected.is_none(), "the sheet closed under it");
