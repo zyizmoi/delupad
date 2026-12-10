@@ -3005,7 +3005,7 @@ impl Workspace {
                             && delu_mobile::env(cx).input.shortcut_hints()
                             && delu_mobile::touch_density()
                             && delu_mobile::metrics::current().docked(),
-                        |d| d.child(kbd("\u{2318}\u{21b5}")),
+                        |d| d.child(kbd(crate::shortcuts::keys("\u{2318}\u{21b5}"))),
                     )
                     .on_click(cx.listener(move |w, _, _, cx| {
                         if held {

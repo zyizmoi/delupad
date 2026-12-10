@@ -1341,7 +1341,10 @@ impl Workspace {
                     .flex_none()
                     .text_color(ink3)
                     .glyph_probe_tag(crate::delu_shell::GRAPH_HINT_PROBE_TAG)
-                    .child(crate::shortcuts::keys("\u{21e7}\u{2318}G"))
+                    .child(crate::shortcuts::hint(
+                        "workspace::ShowGraph",
+                        "\u{21e7}\u{2318}G",
+                    ))
                     .debug_selector(|| "sidebar-shortcut-graph".into())
             })))
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {

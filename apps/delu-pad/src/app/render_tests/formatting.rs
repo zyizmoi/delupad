@@ -275,6 +275,216 @@ fn the_touch_selection_bar_stays_inside_the_viewport(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// The words' block and byte range, for scroll placement in the selection-bar tests.
+fn word_range(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    words: &str,
+) -> (delu_doc::model::BlockId, usize) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let mut at = None;
+        e.core.doc.for_each_block(|b| {
+            if let Some(i) = b.text.text.find(words) {
+                at = Some((b.id, i));
+            }
+        });
+        at.expect("the words are in a block")
+    })
+}
+
+/// Scrolls the page so the caret at (`block`, `offset`) sits `gap` px below `top`.
+fn scroll_caret_to(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    offset: usize,
+    top: gpui::Pixels,
+    gap: f32,
+) {
+    let y = f32::from(caret_point(ws, cx, block, offset).y);
+    let delta = y - f32::from(top) - gap;
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_by(px(delta));
+            cx.notify();
+        });
+    });
+}
+
+/// Forty paragraphs, each holding a numbered marker word: enough that the page
+/// scrolls at phone and desktop heights alike.
+fn many_paragraphs() -> String {
+    let mut s = String::from("# Rumour\n\n");
+    for n in 1..=40 {
+        s.push_str(&format!("Point {n} is a rumour nobody checked.\n\n"));
+    }
+    s
+}
+
+/// Scrolls down in steps until `block` has been laid out (its caret can be measured).
+fn scroll_until_laid_out(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    size: (f32, f32),
+) {
+    for _ in 0..40 {
+        let laid = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note is open")
+                .read(cx)
+                .cache
+                .borrow()
+                .get(&block)
+                .is_some()
+        });
+        if laid {
+            return;
+        }
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.update(cx, |e, cx| {
+                e.page.scroll_by(px(300.));
+                cx.notify();
+            });
+        });
+        draw(cx, ws, size);
+    }
+    panic!("the paragraph was never laid out");
+}
+
+/// The selection bar must never cover the top bar: with the selected line just
+/// under it, the bar flips below the selection (1440, desktop bar).
+#[gpui::test]
+fn the_selection_bar_flips_below_a_first_line_at_1440(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &many_paragraphs());
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    select_words(&ws, cx, "Point 30");
+    draw(cx, &ws, (1440., 900.));
+    let (block, off) = word_range(&ws, cx, "Point 30");
+    scroll_until_laid_out(&ws, cx, block, (1440., 900.));
+    let top_bar = cx.debug_bounds("top-bar").expect("the top bar");
+    // Mid-viewport the bar sits above the line; a scroll carries it with the line.
+    scroll_caret_to(&ws, cx, block, off, top_bar.bottom(), 300.);
+    draw(cx, &ws, (1440., 900.));
+    let before = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight on the bar");
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_by(px(120.));
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    let after = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight after the scroll");
+    let moved = f32::from(before.origin.y - after.origin.y);
+    assert!(
+        (moved - 120.).abs() <= 6.,
+        "the bar follows the scroll by the scrolled amount: before={before:?} after={after:?}"
+    );
+    assert!(
+        !after.intersects(&top_bar),
+        "after a scroll the bar still clears the top bar: bar={after:?} top={top_bar:?}"
+    );
+    // With the selected line just under the top bar, the bar flips below it.
+    scroll_caret_to(&ws, cx, block, off, top_bar.bottom(), 4.);
+    draw(cx, &ws, (1440., 900.));
+    let line_y = caret_point(&ws, cx, block, off).y;
+    let hl = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight on the flipped bar");
+    assert!(
+        !hl.intersects(&top_bar),
+        "the bar must not cover the top bar: bar={hl:?} top={top_bar:?} line_y={line_y:?}"
+    );
+    assert!(
+        hl.origin.y >= line_y + px(20.),
+        "the bar flips below the first line under the top bar: bar={hl:?} line_y={line_y:?}"
+    );
+}
+
+/// The same at 390 on the touch bar, with the keyboard up: a selection taller
+/// than the space between the top bar and the keyboard pins inside that space,
+/// near the caret's edge, covering neither.
+#[gpui::test]
+fn the_phone_selection_bar_never_covers_chrome_at_the_top_or_keyboard(cx: &mut TestAppContext) {
+    crate::delu_mobile::set_keyboard(320.);
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, &many_paragraphs());
+    draw(cx, &ws, (390., 844.));
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    // One short selection in the first line under the top bar: the bar flips below.
+    select_words(&ws, cx, "Point 30");
+    draw(cx, &ws, (390., 844.));
+    let (block, off) = word_range(&ws, cx, "Point 30");
+    scroll_until_laid_out(&ws, cx, block, (390., 844.));
+    let top_bar = cx.debug_bounds("top-bar").expect("the phone top bar");
+    scroll_caret_to(&ws, cx, block, off, top_bar.bottom(), 30.);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let line_y = caret_point(&ws, cx, block, off).y;
+    let bar = cx
+        .debug_bounds("selection-bar")
+        .expect("the touch selection bar");
+    assert!(
+        !bar.intersects(&top_bar),
+        "the bar must not cover the phone top bar: bar={bar:?} top={top_bar:?} line_y={line_y:?}"
+    );
+    assert!(
+        bar.origin.y >= line_y + px(20.),
+        "the bar flips below the first line: bar={bar:?} line_y={line_y:?}"
+    );
+    assert!(
+        bar.bottom() <= px(844. - 320.),
+        "the bar stays above the keyboard: {bar:?}"
+    );
+    assert!(
+        bar.left() >= px(8.) && bar.right() <= px(382.),
+        "the bar stays inside the editor column: {bar:?}"
+    );
+    // A selection taller than the view between chrome and keyboard: neither side
+    // fits, so the bar pins inside, near the caret (head) edge at the bottom.
+    crate::delu_mobile::set_keyboard(400.);
+    let (last, last_at) = word_range(&ws, cx, "Point 34");
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = delu_doc::editor::core::Selection {
+                anchor: delu_doc::editor::core::Pos::new(block, 0),
+                head: delu_doc::editor::core::Pos::new(last, last_at + "Point 34".len()),
+            };
+            cx.notify();
+        });
+    });
+    scroll_caret_to(&ws, cx, block, 0, top_bar.bottom(), 4.);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let bar = cx
+        .debug_bounds("selection-bar")
+        .expect("the bar for a tall selection");
+    assert!(
+        !bar.intersects(&top_bar) && bar.bottom() <= px(844. - 400. - 8.),
+        "a tall selection pins the bar between chrome and keyboard: bar={bar:?} top={top_bar:?}"
+    );
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// The annotations of one kind on the open note, as their stored quotes.
 fn quotes_of_kind(
     ws: &Entity<Workspace>,

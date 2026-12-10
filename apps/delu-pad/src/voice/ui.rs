@@ -583,7 +583,10 @@ impl Workspace {
                             .cursor_pointer()
                             .child(div().size(px(9.)).rounded(px(1.5)).bg(c(Token::Paper)))
                             .child("Stop")
-                            .child(kbd("\u{2318}\u{21e7}M", c(Token::Paper3)))
+                            .child(kbd(
+                                crate::shortcuts::keys("\u{2318}\u{21e7}M"),
+                                c(Token::Paper3),
+                            ))
                             .on_click(cx.listener(|w, _, _, cx| w.voice_stop(cx))),
                     )
                     .children(can_pause.then(|| {

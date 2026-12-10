@@ -2004,8 +2004,22 @@ fn start_recording(
 }
 
 #[cfg(not(target_os = "macos"))]
-fn capture(_: &mut Window, _: &mut App, _: &str) -> anyhow::Result<()> {
-    anyhow::bail!("capture is only implemented on macOS")
+fn capture(window: &mut Window, cx: &mut App, path: &str) -> anyhow::Result<()> {
+    // The offscreen frame (Linux `render_to_image` in the wgpu platform
+    // windows), laid on the window colour like the macOS capture: the clear
+    // sidebar would otherwise show transparent black.
+    let mut image = window.render_offscreen(cx)?;
+    let bg = Rgba::from(crate::theme::ca(crate::theme::craft::WINDOW, 1.));
+    let bg = [bg.r, bg.g, bg.b].map(|c| c * 255.);
+    for p in image.pixels_mut() {
+        let rest = 1. - p.0[3] as f32 / 255.;
+        for i in 0..3 {
+            p.0[i] = (p.0[i] as f32 + bg[i] * rest).round().min(255.) as u8;
+        }
+        p.0[3] = 255;
+    }
+    image.save(path)?;
+    Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]

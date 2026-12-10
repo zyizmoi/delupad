@@ -891,19 +891,41 @@ impl Render for TouchLayer {
                 .children(handle(k.1, ex, ey, elh, "he"));
             let slots = selection::bar_slots(self.format_open);
             let (w, tight) = selection::fit(&slots, vw);
+            // The bar's bounds: the editor's own viewport (below the phone top bar,
+            // above the dock), its bottom cut at the on-screen keyboard when one is
+            // up, and horizontally the text column when the bar fits there. The window
+            // edges are not the bounds: against them the bar covered the top bar.
+            let vp = self.ed.read(cx).page.viewport_bounds();
+            let (col_left, col_right) = self.ed.read(cx).text_column();
+            let (left, right) = if col_right - col_left >= w + 2. * selection::EDGE {
+                (col_left, col_right)
+            } else {
+                (f32::from(vp.left()), f32::from(vp.right()))
+            };
             let mid = if (sy - ey).abs() < 1. {
                 (sx + ex) / 2.
             } else {
-                vw / 2.
+                (left + right) / 2.
+            };
+            let head_y = {
+                let ed = self.ed.read(cx);
+                let (a, _) = ed.core.ordered();
+                if ed.core.sel.head == a { sy } else { ey }
             };
             let place = selection::place_bar(
                 sy,
                 ey + elh + selection::KNOB + 2.,
+                head_y,
                 mid,
                 w,
-                vw,
-                vis.origin.y.into(),
-                f32::from(vis.bottom()),
+                selection::BAR_H,
+                selection::BAR_GAP,
+                selection::BarView {
+                    left,
+                    right,
+                    top: f32::from(vp.top()),
+                    bottom: f32::from(vp.bottom()).min(env.size.1 - env.keyboard),
+                },
             );
             let t = this.clone();
             let press: Rc<dyn Fn(BarItem, &mut Window, &mut App)> =
