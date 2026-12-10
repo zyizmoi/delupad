@@ -33,6 +33,8 @@ pub(crate) enum Act {
     NewNote,
     /// Link the selected text.
     Link,
+    /// Find in the open note.
+    Find,
     /// The Graph of the whole library.
     Graph,
     /// The Connections of the open note.
@@ -72,14 +74,14 @@ impl Cmd {
     /// Where this command applies: the ones that read or change the open note need it (B3-49).
     pub(crate) fn ctx(&self) -> CmdCtx {
         match self.act {
-            Act::CheckMe | Act::TurnTodo | Act::Link | Act::Connections => CmdCtx::Note,
+            Act::CheckMe | Act::TurnTodo | Act::Link | Act::Connections | Act::Find => CmdCtx::Note,
             _ => CmdCtx::Always,
         }
     }
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 20] = [
+pub(crate) const COMMANDS: [Cmd; 21] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -241,6 +243,14 @@ pub(crate) const COMMANDS: [Cmd; 20] = [
         act: Act::TextActual,
         action: Some("workspace::ResetTextZoom"),
     },
+    Cmd {
+        title: "Find in note",
+        sub: None,
+        icon: "text-search",
+        keys: &["\u{2318}", "F"],
+        act: Act::Find,
+        action: Some("workspace::FindInDoc"),
+    },
 ];
 
 /// A row of the palette.
@@ -258,12 +268,13 @@ pub(crate) enum Row {
     Tag(usize),
 }
 
-/// The palette list's groups, in the order they appear.
+/// The palette list's groups, in the order they appear: tags before the notes they list
+/// under "#", notes before the commands that tail them unprefixed.
 fn group_of(row: &Row) -> u8 {
     match row {
-        Row::Command(_) => 0,
-        Row::Tag(_) => 1,
-        Row::Note(_) | Row::Folder(_) => 2,
+        Row::Tag(_) => 0,
+        Row::Note(_) | Row::Folder(_) => 1,
+        Row::Command(_) => 2,
     }
 }
 
@@ -448,6 +459,26 @@ pub(crate) fn matching_commands_in(q: &str, ctx: CmdCtx) -> Vec<usize> {
         .collect()
 }
 
+/// The empty palette's command tail (owner spec section 9): the frequent eight, in this
+/// order, kept only where they apply (`CmdCtx`, as in `matching_commands_in`).
+pub(crate) fn frequent_commands(ctx: CmdCtx) -> Vec<usize> {
+    const TITLES: [&str; 8] = [
+        "Check me",
+        "New note",
+        "Find in note",
+        "Focus mode",
+        "Connections of this note",
+        "Open graph",
+        "Open settings",
+        "Add link",
+    ];
+    TITLES
+        .iter()
+        .filter_map(|t| COMMANDS.iter().position(|c| c.title == *t))
+        .filter(|&i| ctx == CmdCtx::Note || COMMANDS[i].ctx() == CmdCtx::Always)
+        .collect()
+}
+
 /// Where `q` (lowercase) occurs in `text`, ignoring case.
 pub(crate) fn hits(text: &str, q: &str) -> Vec<Range<usize>> {
     if q.is_empty() {
@@ -553,9 +584,10 @@ pub(crate) struct RowsMemo {
 }
 
 impl Workspace {
-    /// Every row the palette shows for the current query, commands first. Kept for the last
-    /// (query, library generation): a frame, a selection step or a hover reuses it, and the
-    /// empty query's recency list is sorted once per generation, not per render.
+    /// Every row the palette shows for the current query: notes (and folders) first, then
+    /// commands: the frequent eight on an empty query, every match on a typed one. Kept for
+    /// the last (query, library generation): a frame, a selection step or a hover reuses it,
+    /// and the empty query's recency list is sorted once per generation, not per render.
     pub(crate) fn palette_rows(&self, cx: &App) -> std::rc::Rc<Vec<Row>> {
         let text = &self.search.read(cx).text;
         let (generation, case) = (
@@ -644,35 +676,44 @@ impl Workspace {
             }
             cmds.sort_unstable();
         }
-        let mut rows: Vec<Row> = cmds.into_iter().map(Row::Command).collect();
-        if !only_commands {
-            // folders are rows of their own and never take a note's place (B3-50)
-            if !q.is_empty() {
-                rows.extend(
-                    (0..self.entries.len())
-                        .filter(|&i| {
-                            let e = &self.entries[i];
-                            e.meta.folder.is_some()
-                                && !e.meta.attachment()
-                                && e.title.to_lowercase().contains(&q)
-                        })
-                        .take(FOLDERS_MAX)
-                        .map(Row::Folder),
-                );
-            }
-            let notes = if q.is_empty() {
-                self.search_rows("")
-            } else {
-                self.search_rows(&q)
-            };
+        if only_commands {
+            return cmds.into_iter().map(Row::Command).collect();
+        }
+        // Unprefixed the notes come first (folders are rows of their own and never take a
+        // note's place, B3-50); the commands tail them: every match for a typed query, and
+        // the frequent eight for the empty one (">" above lists them all).
+        let mut rows: Vec<Row> = vec![];
+        if !q.is_empty() {
             rows.extend(
-                notes
-                    .into_iter()
-                    .filter(|&i| self.entries[i].meta.folder.is_none())
-                    .take(if q.is_empty() { 5 } else { NOTES_MAX })
-                    .map(Row::Note),
+                (0..self.entries.len())
+                    .filter(|&i| {
+                        let e = &self.entries[i];
+                        e.meta.folder.is_some()
+                            && !e.meta.attachment()
+                            && e.title.to_lowercase().contains(&q)
+                    })
+                    .take(FOLDERS_MAX)
+                    .map(Row::Folder),
             );
         }
+        let notes = if q.is_empty() {
+            self.search_rows("")
+        } else {
+            self.search_rows(&q)
+        };
+        rows.extend(
+            notes
+                .into_iter()
+                .filter(|&i| self.entries[i].meta.folder.is_none())
+                .take(if q.is_empty() { 5 } else { NOTES_MAX })
+                .map(Row::Note),
+        );
+        let tail = if q.is_empty() {
+            frequent_commands(ctx)
+        } else {
+            cmds
+        };
+        rows.extend(tail.into_iter().map(Row::Command));
         rows
     }
 
@@ -762,6 +803,7 @@ impl Workspace {
                     // dispatched from there reaches no handler on the Trash or a folder page
                     Act::NewNote => self.new_doc(window, cx),
                     Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
+                    Act::Find => self.find_in_doc(false, window, cx),
                     Act::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
                     Act::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
                     Act::Loose => {
@@ -890,9 +932,9 @@ impl Workspace {
                     list = list.child(div().flex_none().h(px(if pm.compact() { 4. } else { 8. })));
                 }
                 list = list.child(section(match g {
-                    0 => "Commands",
-                    1 => "Tags",
-                    _ => "Notes",
+                    0 => "Tags",
+                    1 => "Notes",
+                    _ => "Commands",
                 }));
                 group = Some(g);
             }
@@ -975,6 +1017,19 @@ impl Workspace {
             |_, _, _, _| {},
         )
         .size(px(0.));
+        let make_press = |t: Entity<Workspace>| {
+            move |prefix: &'static str, window: &mut Window, cx: &mut App| {
+                t.update(cx, |w, cx| {
+                    let s = w.search.clone();
+                    s.update(cx, |s, cx| s.set_text(prefix, cx));
+                    window.focus(&s.focus_handle(cx), cx);
+                    w.notify_palette(cx);
+                })
+            }
+        };
+        // on a dialog the prefix chips sit under the input; on the phone they stay over
+        // the keyboard (below)
+        let inline_chips = (!pm.compact()).then(|| chips_bar(make_press(cx.entity())));
         let palette = div()
             .id("search-dialog")
             .when_some(pm.width, |d, w| {
@@ -997,6 +1052,7 @@ impl Workspace {
             .text_color(ink(Token::Ink))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(input)
+            .children(inline_chips)
             .child(list)
             .child(take_focus)
             .children(footer);
@@ -1012,21 +1068,13 @@ impl Workspace {
             })),
             &scope,
         );
-        let chips = (pm.compact() || env.input.soft_keyboard()).then(|| {
-            let t = cx.entity();
+        let chips = pm.compact().then(|| {
             div()
                 .absolute()
                 .left_0()
                 .right_0()
                 .bottom(px(kb))
-                .child(chips_bar(move |prefix, window, cx| {
-                    t.update(cx, |w, cx| {
-                        let s = w.search.clone();
-                        s.update(cx, |s, cx| s.set_text(prefix, cx));
-                        window.focus(&s.focus_handle(cx), cx);
-                        w.notify_palette(cx);
-                    })
-                }))
+                .child(chips_bar(make_press(cx.entity())))
         });
 
         use crate::design::motion;
@@ -1480,7 +1528,7 @@ mod tests {
         );
     }
 
-    /// "trash" finds the Trash command, and commands come before notes.
+    /// "trash" finds the Trash command (`matching_commands` lists commands only).
     #[test]
     fn trash_is_a_command_and_matches_first() {
         let found: Vec<_> = matching_commands("trash")
@@ -1523,8 +1571,8 @@ mod tests {
 
     #[test]
     fn rows_are_children_after_titles_and_spacers() {
-        let rows = [Row::Command(0), Row::Command(1), Row::Note(0), Row::Note(1)];
-        // title, c0, c1, spacer, title, n0, n1
+        let rows = [Row::Note(0), Row::Note(1), Row::Command(0), Row::Command(1)];
+        // title, n0, n1, spacer, title, c0, c1
         assert_eq!([0, 1, 2, 3].map(|i| child_index(&rows, i)), [1, 2, 5, 6]);
     }
 
@@ -1552,10 +1600,10 @@ mod tests {
     }
 
     #[test]
-    fn tag_rows_follow_commands_in_their_own_group() {
-        let rows = [Row::Command(0), Row::Tag(0), Row::Tag(1), Row::Note(0)];
-        // title, c0, spacer, title, t0, t1, spacer, title, n0
-        assert_eq!([0, 1, 2, 3].map(|i| child_index(&rows, i)), [1, 4, 5, 8]);
+    fn tag_rows_lead_their_notes_in_their_own_group() {
+        let rows = [Row::Tag(0), Row::Tag(1), Row::Note(0)];
+        // title, t0, t1, spacer, title, n0
+        assert_eq!([0, 1, 2].map(|i| child_index(&rows, i)), [1, 2, 5]);
     }
 
     /// A command with an action shows the keymap's caps; one without stays blank (B3-48).
@@ -1605,6 +1653,7 @@ mod tests {
         for t in [
             "Check me",
             "Check from cursor to end",
+            "Find in note",
             "Turn block into to-do",
             "Add link",
             "Connections of this note",
@@ -1617,6 +1666,7 @@ mod tests {
             "Check from cursor to end",
             "Turn block into to-do",
             "Add link",
+            "Find in note",
             "Connections of this note",
         ] {
             assert!(!always.contains(&t), "{t} away from a note");
@@ -1636,10 +1686,60 @@ mod tests {
 
     #[test]
     fn folders_draw_before_notes_in_one_group() {
-        let rows = [Row::Command(0), Row::Folder(0), Row::Note(0), Row::Note(1)];
-        // title, c0, spacer, title, f0, n0, n1
-        assert_eq!([0, 1, 2, 3].map(|i| child_index(&rows, i)), [1, 4, 5, 6]);
+        let rows = [Row::Folder(0), Row::Note(0), Row::Note(1)];
+        // title, f0, n0, n1
+        assert_eq!([0, 1, 2].map(|i| child_index(&rows, i)), [1, 2, 3]);
         assert_eq!(group_of(&Row::Folder(0)), group_of(&Row::Note(0)));
+    }
+
+    #[test]
+    fn the_empty_palettes_tail_is_the_frequent_eight() {
+        let titles = |ctx| -> Vec<&'static str> {
+            frequent_commands(ctx)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect()
+        };
+        assert_eq!(
+            titles(CmdCtx::Note),
+            [
+                "Check me",
+                "New note",
+                "Find in note",
+                "Focus mode",
+                "Connections of this note",
+                "Open graph",
+                "Open settings",
+                "Add link",
+            ]
+        );
+        // away from a note the note's own commands drop out, the rest stay
+        assert_eq!(
+            titles(CmdCtx::Always),
+            ["New note", "Focus mode", "Open graph", "Open settings"]
+        );
+    }
+
+    #[test]
+    fn groups_run_tags_then_notes_then_commands() {
+        assert!(group_of(&Row::Tag(0)) < group_of(&Row::Note(0)));
+        assert_eq!(group_of(&Row::Folder(0)), group_of(&Row::Note(0)));
+        assert!(group_of(&Row::Note(0)) < group_of(&Row::Command(0)));
+    }
+
+    #[test]
+    fn find_in_note_is_a_note_command() {
+        let found: Vec<&str> = matching_commands("find in note")
+            .into_iter()
+            .map(|i| COMMANDS[i].title)
+            .collect();
+        assert_eq!(found, ["Find in note"]);
+        let c = COMMANDS
+            .iter()
+            .find(|c| c.title == "Find in note")
+            .expect("the command");
+        assert_eq!(c.ctx(), CmdCtx::Note);
+        assert_eq!(c.action, Some("workspace::FindInDoc"));
     }
 
     #[test]

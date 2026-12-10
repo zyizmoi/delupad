@@ -408,6 +408,8 @@ A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found w
 
 **Gates on every automatic run:** window focused; not on battery (default, can be changed) and not in low-power mode; at least 90 s since the last run; under the hourly run cap (default 12); under the daily dollar cap.
 
+**Where you choose it:** beside the note, in the margin column's "When it reads" header (wide screens); Settings › Delu carries the same choice. On a phone, Settings only, for now. The top bar carries no schedule control.
+
 ### 5.3 What it looks for
 
 | Kind | Underline | Example |
