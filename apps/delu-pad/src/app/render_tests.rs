@@ -2901,6 +2901,11 @@ fn painted_frame(
     // same paint, so two blocks' places can be compared. A frame replayed from the cached view
     // would walk no rows at all, hence the editor's own notify.
     ws.update(cx, |_, cx| cx.notify());
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = &w.editor {
+            ed.update(cx, |_, cx| cx.notify());
+        }
+    });
     cx.run_until_parked();
     gpui::start_glyph_probe();
     crate::editor::text::deco_probe::start();

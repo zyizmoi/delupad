@@ -182,6 +182,7 @@ fn caption_label(id: BlockId, text: &str) -> RichTextElement {
         preview_glide: None,
         landing_glide: None,
         show_caret: false,
+        caret_sink: None,
         block_caret: false,
         line_select: false,
         highlight: None,

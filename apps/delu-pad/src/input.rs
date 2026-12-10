@@ -918,6 +918,7 @@ impl Render for TextField {
             preview_glide: None,
             landing_glide: None,
             show_caret: focused && !self.hide_caret && self.sel.is_empty(),
+            caret_sink: None,
             block_caret: false,
             line_select: false,
             highlight: None,
