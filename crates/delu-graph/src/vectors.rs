@@ -223,7 +223,7 @@ impl Int8Matrix {
         if k == 0
             || self.dim == 0
             || q_row.len() != self.dim
-            || !(q_scale > 0.0)
+            || q_scale <= 0.0
             || !q_scale.is_finite()
         {
             return;
@@ -236,7 +236,7 @@ impl Int8Matrix {
             .zip(&self.scales)
             .enumerate()
         {
-            if !(*scale > 0.0) || !keep(j) {
+            if scale.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || !keep(j) {
                 continue;
             }
             let c = dot_i8(q_row, row) as f32 * q_scale * *scale;
@@ -321,6 +321,10 @@ impl Int8Matrix {
     /// The external-query scan with the cosine floor applied inside it: the
     /// live query's path, which also skips rows whose `owners` entry is
     /// [`u32::MAX`] (orphaned by a replacement) or whose owner is `excluded`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the scan's scalars travel together from its one call site"
+    )]
     pub(crate) fn top_k_query_owned_into(
         &self,
         q_row: &[i8],
@@ -414,7 +418,7 @@ mod tests {
             assert_eq!(dot_i8(&a, &b), naive, "length {n}");
             assert_eq!(dot_i8(&b, &a), naive, "length {n} swapped");
         }
-        assert_eq!(dot_i8(&[1, 2, 3], &[4, 5]), 1 * 4 + 2 * 5);
+        assert_eq!(dot_i8(&[1, 2, 3], &[4, 5]), 4 + 10);
     }
 
     #[test]

@@ -1006,7 +1006,7 @@ impl SimilarityIndex {
         }
         let excluded = self.key_row.get(exclude).copied();
         let generation = (self.edits, self.blocks.len());
-        let embedder_id = (embedder as *const dyn Embedder).addr();
+        let embedder_id = std::ptr::from_ref::<dyn Embedder>(embedder).addr();
         {
             let cache = self.live_cache();
             if let Some(c) = &cache.last

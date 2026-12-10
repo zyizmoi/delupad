@@ -9,7 +9,12 @@
 //! allocate the cached copy (result clone plus the stored query text).
 //! Both the hashing stand-in and a static potion-shaped model are measured:
 //! the latter is the full embedding path.
-#![allow(clippy::unwrap_used, clippy::print_stderr)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::print_stderr,
+    clippy::cast_precision_loss,
+    reason = "a dhat probe prints its counts and casts only synthetic values through 17 to f32"
+)]
 
 use delu_embed::{Embedder, HashingEmbedder, StaticModel};
 use delu_graph::{

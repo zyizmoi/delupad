@@ -553,6 +553,7 @@ These targets make "fast and light" measurable. CI runs the benchmarks on every 
 | Idle CPU | 0 % | GPUI redraws only on change |
 | Download size | <= 35 MB (guardrail against dramatic growth; was < 30 MB until 4 Dec 2026) | Quiet 18 MB; Obsidian 108 to 339 MB |
 | AI calls while idle | 0 | Triggers fire only on edits or a request |
+| Live passage query, 5k and 20k notes | p95 ≤ 0.26 ms at 5k, ≤ 0.70 ms at 20k (distinct query, embedding included); unchanged repeat ≈ 0.1 µs | Measured 10 Dec 2026: hashing 0.085 ms at 5k and 0.345 ms at 20k, potion stand-in 0.069 ms and 0.294 ms; before the perf pass hashing was 0.371 ms and 1.151 ms. Gate: the `live_query` bench in `delu-graph`, budgets in `cicd/budgets.json` |
 
 **How we hit them:**
 - Index lazily, and re-parse only files whose hash changed.
@@ -560,6 +561,7 @@ These targets make "fast and light" measurable. CI runs the benchmarks on every 
 - Keep one SQLite connection.
 - Run no web view.
 - Skip automatic AI runs on battery unless the user allows them.
+- Cache one live query (text ≤ 8 KiB, k ≤ 64) and reuse the embed and scan buffers between queries, so an unchanged passage is neither re-embedded nor re-scanned.
 
 ---
 

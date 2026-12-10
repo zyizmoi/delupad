@@ -12,7 +12,9 @@
     clippy::print_stdout,
     clippy::unwrap_used,
     clippy::cast_precision_loss,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::too_many_lines
 )]
 #![expect(
     clippy::disallowed_methods,
@@ -118,7 +120,7 @@ fn main() {
             .iter()
             .filter_map(|p| p.passages.first().map(|b| b.text.clone()))
             .collect();
-        assert!(!queries.is_empty());
+        assert_ne!(queries.len(), 0, "the synthetic vault must yield passages");
         let exclude = parsed[0].key.clone();
 
         let fixed = index.query_passages(&emb, &exclude, &queries[0], 5);
