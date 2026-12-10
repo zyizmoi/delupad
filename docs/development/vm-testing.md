@@ -78,9 +78,12 @@ for in-app screenshots at the default size.
 
 ## Disk
 
-Tart data is scoped to this checkout: `TART_HOME` defaults to
-`<repo>/target/vm/.tart` (set `TART_HOME` to share goldens between
-worktrees). Budget at 2026-12-10 host state (~114 GB free):
+Tart data lives in the main checkout: `TART_HOME` defaults to
+`<main>/target/vm/.tart`, resolved with `git rev-parse --git-common-dir`
+(the `scripts/cargo-cache.sh` idiom), so the goldens survive worktree
+removal. Outside a git tree it falls back to this checkout's
+`target/vm/.tart`; set `TART_HOME` to override either way. Budget at
+2026-12-10 host state (~114 GB free):
 
 | Item | Size |
 |---|---|

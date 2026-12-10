@@ -17,15 +17,25 @@
 # Linux is Wayland-first: Hyprland headless (direct, then seatd, then nested
 # under headless sway), else sway --headless; Xvfb is explicit-only. Guest
 # drivers live in scripts/vm/ and are baked into the golden images.
-# Tart data is scoped to this checkout: TART_HOME defaults to
-# <repo>/target/vm/.tart (override to share goldens between worktrees).
+# Tart data lives in the main checkout (resolved via --git-common-dir, the
+# scripts/cargo-cache.sh idiom) so goldens survive worktree removal:
+# TART_HOME defaults to <main>/target/vm/.tart, falling back to this
+# checkout outside a git tree. Override TART_HOME to move it.
 # See docs/development/vm-testing.md.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 export PATH="$HOME/.cargo/bin:$PATH"
-export TART_HOME="${TART_HOME:-$root/target/vm/.tart}"
+delu_common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+delu_main=''
+[ -n "$delu_common" ] && delu_main=$(dirname "$delu_common")
+if [ -n "$delu_main" ] && [ -d "$delu_main" ]; then
+  default_tart_home="$delu_main/target/vm/.tart"
+else
+  default_tart_home="$root/target/vm/.tart"
+fi
+export TART_HOME="${TART_HOME:-$default_tart_home}"
 MAC_BASE=delu-mac-base
 LINUX_BASE=delu-linux-base
 MAC_IMAGE=ghcr.io/cirruslabs/macos-tahoe-base:latest
@@ -116,7 +126,7 @@ exec_guest() { # <vm> <logfile> <cmd...> ; returns the guest command's exit code
   info "guest: $*"
   set +e
   tart exec "$vm" "$@" 2>&1 | tee "$log"
-  local codes=${PIPESTATUS[*]}
+  local codes=${PIPESTATUS[*]-}
   set -e
   # PIPESTATUS is "tart-code tee-code"; the guest code is what counts.
   local code=${codes%% *}
