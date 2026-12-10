@@ -13,8 +13,8 @@ use delu_embed::Embedder;
 use delu_graph::{
     AreaView, CACHE_FORMAT, ConfirmRequest, Decisions, EdgeId, EdgeType, EmbeddedNote, GraphCache,
     GraphEngine, GraphError, GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath,
-    PathQuery, PetGraphEngine, Places, Point, RelationEvent, Status, StemResolver, Tension,
-    TensionQuery, confirm_relation, content_hash, link_text, take_back_relation,
+    PathQuery, PetGraphEngine, Places, Point, RelationEvent, SimilarPassage, Status, StemResolver,
+    Tension, TensionQuery, confirm_relation, content_hash, link_text, take_back_relation,
 };
 use delu_md::FrontmatterEdit;
 use delu_ports::IdGen;
@@ -824,6 +824,57 @@ impl GraphCore {
         self.record(ev)
     }
 
+    /// "Not related" for a live passage hit: writes nothing to any note. Records a
+    /// passage-basis dismissal on the derived SimilarTo edge id (the id `add_edges`
+    /// mints for the pair), so if the pair later becomes a Similar edge the decision
+    /// already applies. `basis` is the caller's passage basis (hashes of the query
+    /// text and the hit block); the dismissal lapses only when a passage changes,
+    /// which the live-layer filter decides from the raw log. The pair need not be an
+    /// edge yet.
+    pub(crate) fn dismiss_passage(
+        &mut self,
+        a: &NoteKey,
+        b: &NoteKey,
+        basis: String,
+        now: i64,
+    ) -> Result<(), ActionError> {
+        let ev = RelationEvent::Dismissed {
+            eid: self.ids.new_id(),
+            edge: EdgeId::derive(EdgeType::SimilarTo, a.as_str(), b.as_str(), ""),
+            ty: EdgeType::SimilarTo,
+            a: a.clone(),
+            b: b.clone(),
+            basis,
+            by: delu_graph::Actor::User,
+            at: now,
+        };
+        self.record(ev)
+    }
+
+    /// Passages similar to `text`, best first, at most `k`, over the retained block
+    /// table (pointers only; no text crosses this API). Empty until a build has
+    /// installed a similarity index. The caller filters hits dismissed by passage
+    /// basis (raw decision events) and grounds the quotes.
+    pub(crate) fn live_query(
+        &self,
+        embedder: &dyn Embedder,
+        exclude: &NoteKey,
+        text: &str,
+        k: usize,
+    ) -> Vec<SimilarPassage> {
+        self.engine.as_ref().map_or_else(Vec::new, |e| {
+            e.query_similar_passages(embedder, exclude, text, k)
+        })
+    }
+
+    /// True once a build has installed a similarity index (the block table the live
+    /// query reads); the live group shows its indexing state until then.
+    pub(crate) fn similar_ready(&self) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|e| e.similarity().is_some())
+    }
+
     /// Takes a confirmation back: the toast's Undo and Cmd+Z (`undo`: the relation is proposed again) or
     /// "Remove relation" (it is removed and not proposed again). The note goes back byte for byte when
     /// nothing else changed it.
@@ -1438,6 +1489,101 @@ pub(crate) mod tests {
         );
         assert!(core.ready(), "and the graph is back as it was");
         assert_eq!(core.note_count(), 8);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Slice C: a live "Not related" between two passages is a `Dismissed` event on the
+    /// derived SimilarTo edge id (the id `add_edges` mints), with the passage basis the
+    /// caller computed. It persists in the log and no note is touched.
+    #[test]
+    fn dismiss_passage_persists() {
+        let (dir, mut core) = library();
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Lots.md").unwrap(),
+        );
+        let made_from = basis(
+            content_hash("the query passage"),
+            content_hash("the hit passage"),
+        );
+        core.dismiss_passage(&a, &b, made_from.clone(), 42).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Essay.md")).unwrap(),
+            ESSAY,
+            "no note is written"
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("Lots.md")).unwrap(), LOTS);
+        let derived = EdgeId::derive(EdgeType::SimilarTo, a.as_str(), b.as_str(), "");
+        assert_eq!(
+            derived,
+            EdgeId::derive(EdgeType::SimilarTo, b.as_str(), a.as_str(), ""),
+            "the id add_edges mints for the pair, in either order"
+        );
+        let log = std::fs::read_to_string(dir.join(".delu/graph/relations.jsonl")).unwrap();
+        assert!(
+            log.contains("\"ev\":\"dismissed\"") && log.contains(derived.as_str()),
+            "{log}"
+        );
+        // A fresh session refolds the log alone, and the event keeps its basis.
+        let again = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
+        let folded = Decisions::fold(again.load().decisions.events());
+        assert_eq!(folded.events().len(), 1);
+        let RelationEvent::Dismissed {
+            edge,
+            ty,
+            basis: stored,
+            by,
+            at,
+            ..
+        } = &folded.events()[0]
+        else {
+            panic!("the one event is the dismissal: {:?}", folded.events()[0]);
+        };
+        assert_eq!(*edge, derived);
+        assert_eq!(*ty, EdgeType::SimilarTo);
+        assert_eq!(*stored, made_from);
+        assert_eq!(*by, delu_graph::Actor::User);
+        assert_eq!(*at, 42);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Slice C: live query runs only once the similarity index exists, returns the
+    /// other note's passage as pointers (key, block, bytes, score), and never the
+    /// excluded note itself.
+    #[test]
+    fn delu_live_query_ranks_passages_once_similarity_is_built() {
+        let (dir, mut core) = library();
+        let emb: Arc<dyn Embedder> = Arc::new(delu_embed::HashingEmbedder::new(64));
+        let (essay, lots) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Lots.md").unwrap(),
+        );
+        let passage = "Minimum lot sizes are the same trick, a rule that makes housing cost more.";
+        assert!(!core.similar_ready());
+        assert!(
+            core.live_query(emb.as_ref(), &essay, passage, 5).is_empty(),
+            "no similarity index, no live hits"
+        );
+        build(&mut core, Some(emb.clone()));
+        assert!(core.similar_ready());
+        let hits = core.live_query(emb.as_ref(), &essay, passage, 5);
+        assert!(
+            hits.iter().all(|h| h.key.as_str() != "Essay.md"),
+            "the note being written is excluded: {hits:?}"
+        );
+        assert!(
+            hits.iter().all(|h| h.score >= 0.4),
+            "floored like Similar edges"
+        );
+        let hit = hits
+            .iter()
+            .find(|h| h.key == lots)
+            .unwrap_or_else(|| panic!("the lots passage is found: {hits:?}"));
+        assert_eq!(
+            &LOTS[hit.bytes.clone()],
+            passage,
+            "bytes point at the passage"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

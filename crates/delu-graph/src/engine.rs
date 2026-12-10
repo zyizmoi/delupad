@@ -6,8 +6,10 @@
 //! tools. None carries text that could be written into a note.
 
 use crate::{
-    Actor, AreaId, EdgeId, EdgeType, GraphError, NoteKey, NoteTexts, Origin, SourceKind, Status,
+    Actor, AreaId, EdgeId, EdgeType, GraphError, NoteKey, NoteTexts, Origin, SimilarPassage,
+    SourceKind, Status,
 };
+use delu_embed::Embedder;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -464,6 +466,23 @@ pub trait GraphEngine {
         limit: usize,
         texts: Option<&dyn NoteTexts>,
     ) -> Result<Vec<SimilarHit>, GraphError>;
+
+    /// Passages similar to `text`, best first, at most `k`: pointers (note, block, byte
+    /// range, score) over the retained block table, excluding `exclude`'s own rows and
+    /// dropping scores below the similarity floor. The default is no hits: engines
+    /// without a retained block table (the optional relate adapter) inherit it rather
+    /// than breaking. An unavailable or wrong-dimension embedder, or `k == 0`, also
+    /// gives no hits.
+    fn query_similar_passages(
+        &self,
+        embedder: &dyn Embedder,
+        exclude: &NoteKey,
+        text: &str,
+        k: usize,
+    ) -> Vec<SimilarPassage> {
+        let _ = (embedder, exclude, text, k);
+        Vec::new()
+    }
 
     /// Tensions, most recent first. Only edges with two grounded passages qualify; unconfirmed
     /// proposals are excluded unless [`TensionQuery::include_proposed`] is set.
