@@ -2641,7 +2641,7 @@ impl Workspace {
                 "Similar while you write",
                 false,
                 count,
-                Some("this paragraph \u{b7} on this device \u{b7} "),
+                None,
             )
             .into_any_element(),
             div()
