@@ -1432,13 +1432,27 @@ fn assert_stream_sample(
         );
         // L1 on-path: the painted place sits on the stream polyline, and within 2.5 px of
         // the recomputed stream point for the word leg's current offset.
-        let (e1, e2) = if to.1 > from.1 {
-            (g.edge_from, g.edge_to)
+        let dip = (lh * 0.5).min((to.1 - from.1).abs() * 0.5);
+        let pts = if to.1 > from.1 {
+            [
+                from,
+                (from.0, from.1 + dip),
+                (g.edge_from, from.1 + dip),
+                (g.edge_to, to.1 - dip),
+                (to.0, to.1 - dip),
+                to,
+            ]
         } else {
-            (0., 0.)
+            [
+                from,
+                (from.0, from.1 - dip),
+                (0., from.1 - dip),
+                (0., to.1 + dip),
+                (to.0, to.1 + dip),
+                to,
+            ]
         };
-        let pts = [from, (e1, from.1), (e2, to.1), to];
-        let dpath = (0..3)
+        let dpath = (0..5)
             .map(|i| dist_seg(*p, pts[i], pts[i + 1]))
             .fold(f32::MAX, f32::min);
         assert!(
@@ -1451,8 +1465,14 @@ fn assert_stream_sample(
                 f32::from(g.laid_at.x) + f32::from(w.1.x) - to.0,
                 f32::from(g.laid_at.y) + f32::from(w.1.y) - to.1,
             );
-            let expect =
-                crate::design::motion::stream_point(from, to, remaining, g.edge_from, g.edge_to);
+            let expect = crate::design::motion::stream_point(
+                from,
+                to,
+                remaining,
+                g.edge_from,
+                g.edge_to,
+                lh,
+            );
             let d = ((p.0 - expect.0).powi(2) + (p.1 - expect.1).powi(2)).sqrt();
             assert!(
                 d <= 2.5,
@@ -1460,28 +1480,17 @@ fn assert_stream_sample(
                 g.range
             );
         }
-        // L2 ink.
-        let off = (p.1 - from.1).abs().min((p.1 - to.1).abs());
-        if off > 0.35 * lh {
-            assert!(
-                g.opacity <= 0.05,
-                "{label}: glyph {:?} ink {} between rows at y {:.1}",
-                g.range,
-                g.opacity,
-                p.1
-            );
-        } else {
-            // On/near a row: ink must match ink_fade at the painted y (probe y noise
-            // moves the fade a little, hence the tolerance).
-            let expected = crate::design::motion::ink_fade(p.1, from.1, to.1, lh);
-            assert!(
-                (g.opacity - expected).abs() <= 0.12,
-                "{label}: glyph {:?} ink {} vs ink_fade {expected:.3} at y {:.1}",
-                g.range,
-                g.opacity,
-                p.1
-            );
-        }
+        // L2 ink (slice 1b): stream_ink at the painted y — full on a row, the 0.40
+        // corridor floor beyond ¼ row (probe y noise moves the fade a little, hence
+        // the tolerance).
+        let expected = crate::design::motion::stream_ink(p.1, from.1, to.1, lh);
+        assert!(
+            (g.opacity - expected).abs() <= 0.12,
+            "{label}: glyph {:?} ink {} vs stream_ink {expected:.3} at y {:.1}",
+            g.range,
+            g.opacity,
+            p.1
+        );
     }
     // L4/L5 on consecutive clusters of one word.
     for pair in glyphs.windows(2) {
@@ -1535,15 +1544,18 @@ fn assert_stream_sample(
             let tdist = ((tb.0 - ta.0).powi(2) + (tb.1 - ta.1).powi(2)).sqrt();
             let shaped = (f32::from(b.dx) - f32::from(a.dx)).abs();
             let shaped = if shaped > 1. { shaped } else { rest_gap };
-            if a.opacity > 0.05 && b.opacity > 0.05 && tdist < 0.15 * shaped - 0.5 {
+            // L4 (slice 1b): the 0.15× bound binds glyphs on their rows (ink ≥0.95);
+            // corridor glyphs at the 0.40 floor are exempt (L1/L9 police them).
+            if a.opacity > 0.95 && b.opacity > 0.95 && tdist < 0.15 * shaped - 0.5 {
                 // Corner exemption (spec L4): both glyphs within one shaped advance of
-                // a shared corner point, never fully coincident, at most 2 consecutive
-                // samples per pair (bookkept below and by the caller across samples).
+                // a shared corridor corner point, never fully coincident, at most 2
+                // consecutive samples per pair (bookkept below across samples).
                 let (fy, ty) = (f32::from(a.from_at.y), f32::from(a.to_at.y));
+                let dip = (lh * 0.5).min((ty - fy).abs() * 0.5);
                 let corners = if ty > fy {
-                    [(a.edge_from, fy), (a.edge_to, ty)]
+                    [(a.edge_from, fy + dip), (a.edge_to, ty - dip)]
                 } else {
-                    [(0., fy), (0., ty)]
+                    [(0., fy - dip), (0., ty + dip)]
                 };
                 let near = |p: (f32, f32), c: (f32, f32)| {
                     ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt() <= shaped
@@ -1644,7 +1656,15 @@ fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32
     }
     motion::freeze(Some(std::time::Duration::from_millis(168)));
     frame(&ws, cx);
-    let rest = origin_map(&ws, cx, block, (to_w, to_h));
+    let mut rest = OriginMap::new();
+    let mut advances: std::collections::HashMap<usize, f32> = std::collections::HashMap::new();
+    for (index, bounds) in painted_glyphs_at(&ws, cx, block, (to_w, to_h)) {
+        advances.insert(index, f32::from(bounds.size.width));
+        rest.insert(
+            index,
+            (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
+        );
+    }
     assert!(
         !rest.is_empty(),
         "{from_w}->{to_w}: the landed frame painted nothing"
@@ -1658,6 +1678,15 @@ fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32
         stream_glyphs_of(&ws, cx, block).is_empty(),
         "{from_w}->{to_w}: glyph entries survived landing"
     );
+    motion::freeze(None);
+    if to_w < 600. {
+        cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    }
+    (samples, rest, advances)
+}
+
+fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32) {
+    let (samples, rest, advances) = collect_stream_samples(cx, from_w, to_w, to_h);
     let mut spread = false;
     let mut exempt_seen: std::collections::HashMap<(usize, usize), u32> = Default::default();
     for (ms, map, glyphs, words) in &samples {
@@ -1672,6 +1701,12 @@ fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32
             lh,
             &mut exempt_seen,
         );
+        assert_no_full_ink_crossing(
+            &format!("{from_w}->{to_w} at {ms} ms"),
+            glyphs,
+            lh,
+            &advances,
+        );
     }
     assert!(
         spread,
@@ -1681,6 +1716,32 @@ fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32
     if to_w < 600. {
         cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
     }
+    assert!(checked > 0, "{label}: L9 checked no moving glyph");
+    faded_crossings
+}
+
+/// Slice 1b (spec §3a/L9): streaming letters never sit on still-placed words at full
+/// ink. Resize at desktop and phone width; the corridor crossings the 0.40 floor
+/// exists for must actually occur (positive control), or the fade could pass vacuously.
+#[gpui::test]
+fn a_no_streaming_glyph_at_full_ink_sits_on_resting_ink(cx: &mut TestAppContext) {
+    let mut faded_crossings = 0usize;
+    for (from_w, to_w, to_h) in [(1440., 1000., 900.), (500., 390., 844.)] {
+        let (samples, _rest, advances) = collect_stream_samples(cx, from_w, to_w, to_h);
+        for (ms, _map, glyphs, words) in &samples {
+            let lh = words.first().map_or(31., |w| w.5);
+            faded_crossings += assert_no_full_ink_crossing(
+                &format!("{from_w}->{to_w} at {ms} ms"),
+                glyphs,
+                lh,
+                &advances,
+            );
+        }
+    }
+    assert!(
+        faded_crossings > 0,
+        "no faded corridor crossing occurred: the 0.40 floor was never exercised"
+    );
 }
 
 #[gpui::test]
