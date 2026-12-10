@@ -1918,3 +1918,5 @@ fn stream_frame_cost(cx: &mut TestAppContext) {
         motion::freeze(None);
     }
 }
+
+    fn draw_reg(cx: &mut VisualTestContext, ws: &Entity<Workspace>, w: f32) -> (f64, usize) {

@@ -99,6 +99,21 @@ pub(crate) fn stream_glyphs_for(text: &str, unit_count: usize, cluster_count: us
         && !super::bidi::has_rtl(text)
 }
 
+// Test-only accumulator for the isolated stream-registration bench (`stream_registration_cost`):
+// one duration per paragraph registration, covering exactly the work B never does
+// (`build_flow_glyphs` plus its first `expand_flow` in [`ReflowAnim::paragraph`]).
+#[cfg(test)]
+thread_local! {
+    static STREAM_REG_TIMES: std::cell::RefCell<Vec<std::time::Duration>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Drains the per-paragraph stream-registration durations recorded since the last drain.
+#[cfg(test)]
+pub(crate) fn take_stream_reg_times() -> Vec<std::time::Duration> {
+    STREAM_REG_TIMES.with(|times| std::mem::take(&mut *times.borrow_mut()))
+}
+
 /// One glyph entry's offset from its laid place, given its word's table offset `by_word` (also
 /// from the word's laid place): same-row glyphs slide with their word; line-changing glyphs
 /// take the stream path ([`motion::stream_point`]) around the line edge, and their ink is read
@@ -863,9 +878,13 @@ impl ReflowAnim {
             let to_of = |unit: usize, dx: Pixels, _: &std::ops::Range<usize>| {
                 units.get(unit).map_or(Point::default(), |u| u.at) + point(dx, px(0.))
             };
+            #[cfg(test)]
+            let reg_started = std::time::Instant::now();
             let mut glyphs =
                 build_flow_glyphs(p.text, p.line, &units, old_w, new_w, &from_of, &to_of);
             expand_flow(&mut glyphs, &table, f32::from(lh));
+            #[cfg(test)]
+            STREAM_REG_TIMES.with(|times| times.borrow_mut().push(reg_started.elapsed()));
             *entry.paint.glyphs.borrow_mut() = glyphs;
         }
         entry.units = prev;
