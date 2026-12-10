@@ -1,8 +1,11 @@
-//! The header "…" menu: how the document is seen first (one View ▸ submenu holding the
-//! Write / Read / Focus presets, derived from the note's reading flag and the window's
+//! The header "…" menu, six rows (ux-simplify slice 8): View ▸ first (one submenu holding
+//! the Write / Read / Focus presets, derived from the note's reading flag and the window's
 //! focus mode, plus Page width, Show references and Keep window on top as secondary rows),
-//! then Outline on a phone, find & replace, move, pin, 新建子文档, 在新窗口中打开, duplicate,
-//! 下载为 PDF / Markdown, 复制为 Markdown, 打印, Note… (document info, properties, version history), delete, 快捷键.
+//! then Outline on a phone, find & replace, Connections, Note… (document info, properties,
+//! version history), 下载为 (PDF / Markdown / 复制为 Markdown / 打印 inside it), delete.
+//! Move, pin, duplicate, a child note, a new window, copy as Markdown, print and the
+//! shortcuts page stay reachable from the sidebar row menu, the Download submenu and the
+//! palette (`>` lists them all).
 
 use crate::app::Workspace;
 use crate::design::{MenuItem, MenuSeparator, Popover, menu};
@@ -52,53 +55,32 @@ thread_local! {
     static ROWS: std::cell::RefCell<std::collections::HashMap<&'static str, Bounds<Pixels>>> = Default::default();
 }
 
-/// What a page's 「…」 holds, by what the page is: each kind its own list, nothing in it that the
-/// page can't do. How the page is seen comes first: one View ▸ row (the Write / Read / Focus
-/// presets with Page width, Show references and Keep window on top inside it), then what is
-/// done to it. The phone's Outline row stays here, beside View ▸, never inside it.
+/// What a page's 「…」 holds: six rows (ux-simplify slice 8) — View ▸ first, then what is
+/// done to the note. The phone's Outline row stays here, beside View ▸, never inside it;
+/// on a wide window (no Outline row) the menu is exactly the six. Everything this list
+/// lost already lives where it landed: move / pin / duplicate / child / new window in the
+/// sidebar row menu, copy as Markdown and print in Download ▸, shortcuts in Settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Item {
     View,
     Outline,
     Find,
-    Move,
-    Pin,
-    Child,
-    Window,
-    Copy,
-    Download,
-    CopyMd,
-    Print,
     Connections,
     Note,
+    Download,
     Delete,
-    Shortcuts,
     Rule,
 }
 
-fn items_with(child: bool, windows: bool, outline: bool) -> Vec<Item> {
+fn items_with(outline: bool) -> Vec<Item> {
     use Item::*;
-    let print: &[Item] = if crate::printing::SUPPORTED {
-        &[Print, Rule]
-    } else {
-        &[]
-    };
-    let child: &[Item] = if child { &[Child] } else { &[] };
+    let mut list = vec![View];
     // The phone's outline (spec §5.2): a Compact-only row after View ▸, when the note has headings.
-    let outline: &[Item] = if outline { &[Outline] } else { &[] };
-    // 在新窗口中打开 where the sidebar row's menu has it: after 新建子文档, before 创建副本
-    let window: &[Item] = if windows { &[Window] } else { &[] };
-    let list: [&[Item]; 8] = [
-        &[View],
-        outline,
-        &[Rule, Find, Rule, Move, Pin, Rule],
-        child,
-        window,
-        &[Copy, Download, CopyMd, Rule],
-        print,
-        &[Connections, Note, Rule, Delete, Rule, Shortcuts],
-    ];
-    list.concat()
+    if outline {
+        list.push(Outline);
+    }
+    list.extend([Rule, Find, Connections, Note, Rule, Download, Rule, Delete]);
+    list
 }
 
 /// Records where the row `key` is painted (a submenu's row).
@@ -569,6 +551,40 @@ impl Workspace {
         }
     }
 
+    /// 复制为 Markdown: the open note's Markdown on the clipboard (Download ▸ and the
+    /// palette's Copy as Markdown, slice 8).
+    pub(crate) fn copy_as_markdown(&mut self, cx: &mut Context<Self>) {
+        self.close_doc_menu(cx);
+        if let Some(ed) = self.editor.clone() {
+            ed.update(cx, |e, cx| e.copy_markdown(cx));
+            self.show_toast(crate::settings::text("已复制为 Markdown"), cx);
+        }
+    }
+
+    /// 在新窗口中打开 for the open note (the palette's Open in new window, slice 8; the
+    /// ⋯ row it replaces): from a main window a window of its own, sized and with the
+    /// sidebar as this one; from a document's own window, the window showing it comes
+    /// forward (`show_document`).
+    pub(crate) fn open_current_in_new_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        self.close_doc_menu(cx);
+        let opener = self.opener(window);
+        let main = self.frame == crate::quick_note::Frame::Main;
+        cx.defer(move |cx| {
+            if main {
+                crate::quick_note::open_document(Some(id), opener, cx)
+            } else {
+                crate::quick_note::show_document(id, None, cx)
+            }
+        });
+    }
+
     /// The View submenu's rows: the three checked presets, then the secondary rows
     /// (Page width ▸, Show references, Keep window on top where supported). Shared by
     /// the desktop beside-panel and the phone's drilled-in panel (`drill`): there the
@@ -733,10 +749,13 @@ impl Workspace {
         rows
     }
 
-    /// The Download submenu's rows (PDF where printing runs, then Markdown).
+    /// The Download submenu's rows: PDF export and print where printing runs, the Markdown
+    /// file, and copy the note's Markdown (slice 8: copy and print joined this submenu
+    /// from the menu's own rows).
     fn download_rows(&self, cx: &mut Context<Self>, id: &str) -> Vec<AnyElement> {
         let pdf = id.to_owned();
         let md = id.to_owned();
+        let print = id.to_owned();
         let mut rows = vec![];
         if crate::printing::SUPPORTED {
             rows.push(
@@ -752,6 +771,20 @@ impl Workspace {
                 .on_click(cx.listener(move |w, _, _, cx| w.open_export_md(&md, cx)))
                 .into_any_element(),
         );
+        rows.push(
+            sub_item("dm-copy-md", "复制为 Markdown")
+                .debug_selector(|| "dm-copy-md".into())
+                .on_click(cx.listener(|w, _, _, cx| w.copy_as_markdown(cx)))
+                .into_any_element(),
+        );
+        if crate::printing::SUPPORTED {
+            rows.push(
+                sub_item("dm-print", "打印")
+                    .debug_selector(|| "dm-print".into())
+                    .on_click(cx.listener(move |w, _, window, cx| w.print_doc(&print, window, cx)))
+                    .into_any_element(),
+            );
+        }
         rows
     }
 
@@ -769,7 +802,6 @@ impl Workspace {
             return vec![];
         };
         let entry = self.entries.iter().find(|e| e.id == id);
-        let pinned = entry.is_some_and(|e| e.meta.pinned);
         let width = entry.map(|e| e.meta.width).unwrap_or_default();
         let refs_shown = !entry.is_some_and(|e| e.meta.refs_hidden);
         let preset = self.view_preset();
@@ -786,17 +818,8 @@ impl Workspace {
             ))
         };
         let sub_bounds = self.doc_sub_bounds.clone();
-        let (pin_id, mv_id, del_id, dup_id, print_id) =
-            (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
-        // 新建子文档 (#357): under a document of the library.
-        let child = self.takes_children(&id);
-        let list = items_with(
-            child,
-            crate::quick_note::NEW_WINDOWS,
-            self.outline_row_shown(cx),
-        );
-        let child_id = id.clone();
-        let window_id = id.clone();
+        let del_id = id.clone();
+        let list = items_with(self.outline_row_shown(cx));
         // → opens a row's submenu from the keyboard, as the pointer resting on it does
         let open_sub = |s: DocSub| {
             on_ws(cx, move |w, cx| {
@@ -832,15 +855,7 @@ impl Workspace {
             );
         if !drilled {
             for item in &list {
-                let (pin_id, mv_id, del_id, dup_id, print_id, child_id, window_id) = (
-                    pin_id.clone(),
-                    mv_id.clone(),
-                    del_id.clone(),
-                    dup_id.clone(),
-                    print_id.clone(),
-                    child_id.clone(),
-                    window_id.clone(),
-                );
+                let del_id = del_id.clone();
                 menu = menu.child(match item {
                     Item::Rule => divider().into_any_element(),
                     Item::View => menu_item(
@@ -886,92 +901,12 @@ impl Workspace {
                         false,
                         false,
                     )
+                    .debug_selector(|| "dm-find".into())
                     .when(hints, |d| {
                         d.shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
                     })
                     .on_hover(hover_sub(None))
                     .on_click(cx.listener(|w, _, window, cx| w.find_in_doc(false, window, cx)))
-                    .into_any_element(),
-                    Item::Move => menu_item(
-                        "dm-move",
-                        "folder-input",
-                        crate::settings::text("移动到"),
-                        false,
-                        false,
-                    )
-                    .on_hover(hover_sub(None))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.close_doc_menu(cx);
-                        w.open_move(vec![mv_id.clone()], window, cx);
-                    }))
-                    .into_any_element(),
-                    Item::Pin => menu_item(
-                        "dm-pin",
-                        if pinned { "pin-off" } else { "pin" },
-                        if pinned {
-                            crate::settings::text("从“置顶”移除")
-                        } else {
-                            crate::settings::text("添加到“置顶”")
-                        },
-                        false,
-                        false,
-                    )
-                    .on_hover(hover_sub(None))
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        w.toggle_pin(&pin_id, cx);
-                        w.close_doc_menu(cx);
-                    }))
-                    .into_any_element(),
-                    Item::Child => menu_item(
-                        "dm-child",
-                        "plus",
-                        crate::settings::tr("新建子文档", "New child note"),
-                        false,
-                        false,
-                    )
-                    .on_hover(hover_sub(None))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.close_doc_menu(cx);
-                        w.new_child(&child_id, window, cx);
-                    }))
-                    .into_any_element(),
-                    // as the sidebar row's: from a main window a window of its own, sized and with the sidebar as
-                    // this one; from a document's own window, the window showing it comes forward (`show_document`)
-                    Item::Window => menu_item(
-                        "dm-window",
-                        "copy",
-                        crate::settings::text("在新窗口中打开"),
-                        false,
-                        false,
-                    )
-                    .on_hover(hover_sub(None))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.close_doc_menu(cx);
-                        let (id, opener, main) = (
-                            window_id.clone(),
-                            w.opener(window),
-                            w.frame == crate::quick_note::Frame::Main,
-                        );
-                        cx.defer(move |cx| {
-                            if main {
-                                crate::quick_note::open_document(Some(id), opener, cx)
-                            } else {
-                                crate::quick_note::show_document(id, None, cx)
-                            }
-                        });
-                    }))
-                    .into_any_element(),
-                    Item::Copy => menu_item(
-                        "dm-copy",
-                        "copy",
-                        crate::settings::text("创建副本"),
-                        false,
-                        false,
-                    )
-                    .on_hover(hover_sub(None))
-                    .on_click(
-                        cx.listener(move |w, _, window, cx| w.duplicate_doc(&dup_id, window, cx)),
-                    )
                     .into_any_element(),
                     Item::Download => menu_item(
                         "dm-download",
@@ -980,6 +915,7 @@ impl Workspace {
                         true,
                         sub == Some(DocSub::Download),
                     )
+                    .debug_selector(|| "dm-download".into())
                     .child(record_row("dm-download"))
                     .when(compact, |d| {
                         d.on_click(cx.listener(|w, _, _, cx| {
@@ -992,42 +928,9 @@ impl Workspace {
                             .on_hover(hover_sub(Some(DocSub::Download)))
                     })
                     .into_any_element(),
-                    Item::CopyMd => menu_item(
-                        "dm-copy-md",
-                        "doc-md",
-                        crate::settings::text("复制为 Markdown"),
-                        false,
-                        false,
-                    )
-                    .when(hints, |d| {
-                        d.shortcut(crate::shortcuts::hint(
-                            "editor::CopyMarkdown",
-                            "⌘ + Shift + C",
-                        ))
-                    })
-                    .on_hover(hover_sub(None))
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.close_doc_menu(cx);
-                        if let Some(ed) = w.editor.clone() {
-                            ed.update(cx, |e, cx| e.copy_markdown(cx));
-                            w.show_toast(crate::settings::text("已复制为 Markdown"), cx);
-                        }
-                    }))
-                    .into_any_element(),
-                    Item::Print => menu_item(
-                        "dm-print",
-                        "printer",
-                        crate::settings::text("打印"),
-                        false,
-                        false,
-                    )
-                    .on_hover(hover_sub(None))
-                    .on_click(
-                        cx.listener(move |w, _, window, cx| w.print_doc(&print_id, window, cx)),
-                    )
-                    .into_any_element(),
                     Item::Connections => {
                         menu_item("dm-connections", "dl-graph", "Connections", false, false)
+                            .debug_selector(|| "dm-connections".into())
                             .on_hover(hover_sub(None))
                             .on_click(cx.listener(|w, _, _, cx| {
                                 w.close_doc_menu(cx);
@@ -1054,28 +957,9 @@ impl Workspace {
                         false,
                         false,
                     )
+                    .debug_selector(|| "dm-delete".into())
                     .on_hover(hover_sub(None))
                     .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del_id, cx)))
-                    .into_any_element(),
-                    Item::Shortcuts => menu_item(
-                        "dm-shortcuts",
-                        "keyboard",
-                        crate::settings::text("快捷键"),
-                        false,
-                        false,
-                    )
-                    .when(hints, |d| {
-                        d.shortcut(crate::shortcuts::hint(
-                            "workspace::ToggleShortcuts",
-                            "⌘ + /",
-                        ))
-                    })
-                    .on_hover(hover_sub(None))
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.close_doc_menu(cx);
-                        w.shortcuts = true;
-                        cx.notify();
-                    }))
                     .into_any_element(),
                 });
             }
@@ -1411,22 +1295,51 @@ pub(crate) fn loss_label(l: crate::markdown::Loss) -> &'static str {
 mod tests {
     use super::{Item, ViewPreset, items_with, view_preset};
 
-    /// The web is one tab: its menus offer no window the browser cannot make.
+    /// Slice 8: the ⋯ menu is six rows — View ▸, Find, Connections, Note…, Download as,
+    /// Delete — plus the phone's Outline row after View ▸ when the note has headings.
+    /// Move, pin, child, new window, duplicate, copy as Markdown, print and shortcuts
+    /// left the menu (their homes are the sidebar row menu, Download ▸ and the palette).
     #[test]
-    fn window_rows_follow_the_platform() {
-        assert!(items_with(true, true, false).contains(&Item::Window));
-        assert!(!items_with(true, false, false).contains(&Item::Window));
-        assert!(items_with(false, false, false).contains(&Item::CopyMd));
+    fn the_menu_is_cut_to_six_rows() {
+        let rows = |outline: bool| -> Vec<Item> {
+            items_with(outline)
+                .into_iter()
+                .filter(|i| *i != Item::Rule)
+                .collect()
+        };
+        assert_eq!(
+            rows(false),
+            [
+                Item::View,
+                Item::Find,
+                Item::Connections,
+                Item::Note,
+                Item::Download,
+                Item::Delete
+            ]
+        );
+        assert_eq!(
+            rows(true),
+            [
+                Item::View,
+                Item::Outline,
+                Item::Find,
+                Item::Connections,
+                Item::Note,
+                Item::Download,
+                Item::Delete
+            ]
+        );
     }
 
-    /// Slice 7: the five old top-block switches are gone from the ⋯ menu's own list;
-    /// one View row (plus the phone's Outline row beside it) opens them instead.
+    /// Slice 7 kept as slice 8's first rows: View heads the menu at every width, with
+    /// the phone's Outline row beside it.
     #[test]
     fn the_top_block_is_one_view_row() {
-        let list = items_with(true, true, true);
+        let list = items_with(true);
         assert_eq!(list.first(), Some(&Item::View));
         assert_eq!(list.get(1), Some(&Item::Outline));
-        assert_eq!(items_with(false, false, false).first(), Some(&Item::View));
+        assert_eq!(items_with(false).first(), Some(&Item::View));
     }
 
     /// The derivation's truth table (slice 7 migration core): every old
