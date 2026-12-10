@@ -78,17 +78,16 @@ fn the_columns_fit_the_pane_at_every_width() {
 
 #[test]
 fn the_phone_selection_bar_fits_320() {
-    for compact in [true, false] {
-        for more in [false, true] {
-            let slots = bar_slots(compact, more);
-            for view in [320., 360., 390., 430.] {
-                let (w, _) = super::selection::fit(&slots, view);
-                if compact {
-                    assert!(w <= view - 16., "phone bar more={more} in {view}: {w}");
-                }
-            }
-            assert!(bar_width(&slots) > 0.);
+    for format_open in [false, true] {
+        let slots = bar_slots(format_open);
+        for view in [320., 360., 390., 430.] {
+            let (w, _) = super::selection::fit(&slots, view);
+            assert!(
+                w <= view - 16.,
+                "phone bar format={format_open} in {view}: {w}"
+            );
         }
+        assert!(bar_width(&slots) > 0.);
     }
 }
 

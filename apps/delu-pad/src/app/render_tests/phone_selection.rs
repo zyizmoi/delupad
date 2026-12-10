@@ -6,7 +6,7 @@ use super::{
     HOME_CASES, WRAP_LINE, block_with_text, body_text, caret_point, clear_selection, draw,
     drawer_swipe, glyph_map, home_note, open_files, open_with_text, painted_glyphs_at,
     phone_jitter_setup, phone_long_press_title_word, phone_long_press_word, phone_selection,
-    phone_touch, plain_frame, select_text, select_words, selected_text, text_block,
+    phone_touch, plain_frame, quotes_of, select_text, select_words, selected_text, text_block,
     text_drag_active, wrap_probe,
 };
 use crate::app::Workspace;
@@ -1728,6 +1728,62 @@ fn the_phone_selection_bar_fits_the_window(cx: &mut TestAppContext) {
     assert!(
         b.origin.y >= px(47.) - px(0.5) && b.bottom() <= px(844. - 8.) + px(0.5),
         "the bar stays below the top bar and above the dock: {b:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The phone's closed bar is Highlight · Note · Copy · Aa; Aa opens the format
+/// group (Back, Cut, Paste, Bold, Italic, Link), Back returns, and Highlight on
+/// the closed bar still highlights through the touch editor.
+#[gpui::test]
+fn the_phone_aa_opens_the_format_group_and_highlight_still_works(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities keep copying the same parking quota, and nobody checks the numbers at all.\n",
+    );
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let aa = cx.debug_bounds("selbar-aa").expect("Aa on the closed bar");
+    assert!(
+        cx.debug_bounds("selbar-bold").is_none(),
+        "no format keys while Aa is closed"
+    );
+    assert!(
+        cx.debug_bounds("selbar-copy").is_some(),
+        "Copy sits on the closed bar"
+    );
+    cx.simulate_click(aa.center(), Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("selbar-bold").is_some(),
+        "Aa reveals the format group"
+    );
+    assert!(
+        cx.debug_bounds("selbar-highlight").is_none(),
+        "the closed bar gives way to the group"
+    );
+    let back = cx.debug_bounds("selbar-back").expect("Back in the group");
+    cx.simulate_click(back.center(), Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("selbar-highlight").is_some(),
+        "Back returns to the closed bar"
+    );
+    let hl = cx
+        .debug_bounds("selbar-highlight")
+        .expect("Highlight on the closed bar");
+    cx.simulate_click(hl.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    let quoted: Vec<String> = quotes_of(&ws, cx).into_iter().map(|(_, q)| q).collect();
+    assert_eq!(
+        quoted,
+        vec!["parking quota".to_owned()],
+        "Highlight on the phone bar highlights the selection"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
