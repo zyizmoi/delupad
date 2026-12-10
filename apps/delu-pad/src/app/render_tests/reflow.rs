@@ -1612,6 +1612,17 @@ at something else. Talent is a rumour you heard about yourself at the age of nin
 everybody else in the class concluded that drawing was a thing you either had or did not.";
 
 fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32) {
+type StreamSamples = Vec<(
+    u64,
+    OriginMap,
+    Vec<crate::editor::text::GlyphPaint>,
+    StreamWords,
+)>;
+) -> (
+    StreamSamples,
+    OriginMap,
+    std::collections::HashMap<usize, f32>,
+) {
     use crate::design::motion;
     let (ws, cx, block) = if to_w < 600. {
         // Phone width opens in touch mode from the start (the desktop shell does not
@@ -1715,6 +1726,13 @@ fn stream_resize_case(cx: &mut TestAppContext, from_w: f32, to_w: f32, to_h: f32
     motion::freeze(None);
     if to_w < 600. {
         cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+        advances
+            .get(&g.range.start)
+            .copied()
+            .filter(|a| *a > 0.5)
+            .unwrap_or(8.)
+        let line_changing = (f32::from(g.to_at.y) - f32::from(g.from_at.y)).abs() >= 0.5;
+                    g.range, g.opacity, p.0, p.1
     }
     assert!(checked > 0, "{label}: L9 checked no moving glyph");
     faded_crossings
