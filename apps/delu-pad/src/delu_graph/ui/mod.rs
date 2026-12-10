@@ -274,6 +274,8 @@ pub(crate) struct LiveHit {
     pub(crate) score: f32,
     pub(crate) quote: String,
     pub(crate) hit_text: String,
+    /// True when `quote` is the capped start of `hit_text` (an excerpt).
+    pub(crate) cut: bool,
 }
 
 /// The Graph's view state, one per window.
@@ -1343,10 +1345,24 @@ mod find_tests {
 /// limit while expanding (the panel's view chains are the deepest in the crate).
 #[cfg(test)]
 mod live_panel_tests {
-    use crate::delu_graph::ui::panel::{LiveState, live_hit_dismissed, live_state};
+    use crate::delu_graph::ui::panel::{LiveState, live_hit_dismissed, live_state, shown_quote};
     use crate::delu_sync::EmbedPhase;
     use crate::delu_sync::capability::MeaningSearch;
     use delu_graph::{EdgeType, NoteKey};
+
+    #[test]
+    fn a_cut_quote_shows_an_ellipsis_and_a_whole_one_does_not() {
+        assert_eq!(
+            shown_quote("the notes agree, repeat themselves and", true),
+            "the notes agree, repeat themselves and\u{2026}"
+        );
+        assert_eq!(shown_quote("a whole passage.", false), "a whole passage.");
+        assert_eq!(
+            shown_quote("already marked\u{2026}", true),
+            "already marked\u{2026}",
+            "never two ellipses"
+        );
+    }
 
     /// The group's state is a pure read of capability, preference, phase, index
     /// readiness and hits — off by default, the browser build desktop-only.

@@ -68,6 +68,17 @@ pub(crate) fn quote(who: &str, text: &str, lines: usize) -> Div {
         )
 }
 
+/// A quote as shown: verbatim, with an ellipsis where the passage was cut at the
+/// cap, so an excerpt never reads as a whole passage. Display only — a preview's
+/// needle (what Open selects) always stays the verbatim quote.
+pub(crate) fn shown_quote(quote: &str, cut: bool) -> String {
+    if cut && !quote.ends_with('\u{2026}') {
+        format!("{quote}\u{2026}")
+    } else {
+        quote.to_owned()
+    }
+}
+
 pub(crate) fn title_of(h: &Hop) -> String {
     match &h.other {
         Endpoint::Note { title, .. } => title.clone(),
@@ -330,16 +341,16 @@ impl Workspace {
                 )
                 .then(|| self.gx_link_line(&me, other))
                 .flatten();
-                let (quote, block) = match (link_line, theirs) {
-                    (Some((b, line)), _) => (line, Some(b)),
-                    (None, Some(q)) => (q.exact.clone(), Some(q.block as usize)),
-                    (None, None) => (String::new(), None),
+                let (quote, block, cut) = match (link_line, theirs) {
+                    (Some((b, line)), _) => (line, Some(b), false),
+                    (None, Some(q)) => (q.exact.clone(), Some(q.block as usize), q.cut),
+                    (None, None) => (String::new(), None, false),
                 };
                 Some(PreviewData {
                     rel: other.clone(),
                     title: title_for(&self.entries, other),
                     needle: quote.clone(),
-                    quote,
+                    quote: shown_quote(&quote, cut),
                     block,
                     edge: Some(
                         hop.as_ref()
@@ -393,7 +404,7 @@ impl Workspace {
                     rel: note.clone(),
                     title: title_for(&self.entries, note),
                     needle: hit.quote.clone(),
-                    quote: hit.quote.clone(),
+                    quote: shown_quote(&hit.quote, hit.cut),
                     block: Some(*block as usize),
                     edge: None,
                     similar: false,
@@ -1560,9 +1571,18 @@ impl Workspace {
                     .gx_why(&h.edge.id, cx)
                     .iter()
                     .find(|q| q.note.as_str() != me)
-                    .map(|q| q.exact.clone())
+                    .map(|q| shown_quote(&q.exact, q.cut))
                     .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| quotes_of(h, me).1);
+                    .unwrap_or_else(|| {
+                        shown_quote(
+                            &quotes_of(h, me).1,
+                            h.edge
+                                .quotes
+                                .iter()
+                                .find(|q| q.note.as_str() != me)
+                                .is_some_and(|q| q.cut),
+                        )
+                    });
                 let pick = row_ref.clone();
                 let row = div()
                     .id(SharedString::from(format!("sm-{i}")))
@@ -2689,6 +2709,7 @@ impl Workspace {
                 score: h.score,
                 quote: ev.anchor.exact,
                 hit_text: hit_text.to_owned(),
+                cut: ev.cut,
             });
             if hits.len() >= 5 {
                 break;
@@ -2857,7 +2878,10 @@ impl Workspace {
                             .line_height(px(20.4))
                             .font_weight(prose_weight())
                             .text_color(c(Token::Ink))
-                            .child(format!("\u{201c}{}\u{201d}", hit.quote)),
+                            .child(format!(
+                                "\u{201c}{}\u{201d}",
+                                shown_quote(&hit.quote, hit.cut)
+                            )),
                     )
                     .child(
                         div()

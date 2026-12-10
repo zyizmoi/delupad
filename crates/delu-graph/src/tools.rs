@@ -454,11 +454,13 @@ pub fn check_relation(
             note: a.clone(),
             block: block_a,
             anchor: anchor_a,
+            cut: false,
         },
         crate::Evidence {
             note: b.clone(),
             block: block_b,
             anchor: anchor_b,
+            cut: false,
         },
     ];
     CheckOutcome::Proposed(Box::new(RelationEvent::Proposed {
