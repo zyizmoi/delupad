@@ -1135,12 +1135,16 @@ mod tests {
                 });
             }
         }
+        // Best of five batches: a single batch's mean absorbs shared-machine load spikes.
         let iters = 2000;
-        let t = std::time::Instant::now();
-        for _ in 0..iters {
-            expand_flow(&mut glyphs, &words, 31.);
+        let mut per_frame_us = f64::INFINITY;
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            for _ in 0..iters {
+                expand_flow(&mut glyphs, &words, 31.);
+            }
+            per_frame_us = per_frame_us.min(t.elapsed().as_secs_f64() * 1e6 / iters as f64);
         }
-        let per_frame_us = t.elapsed().as_secs_f64() * 1e6 / iters as f64;
         println!(
             "stream expansion: {per_frame_us:.1} us/frame for {} glyphs; GlyphPaint {} B, \
              maximal paragraph table {} KiB, typical 400-cluster paragraph {} KiB",

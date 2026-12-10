@@ -1852,7 +1852,11 @@ fn a_resize_selection_sits_on_the_streamed_glyphs(cx: &mut TestAppContext) {
 /// delu-pad stream_frame_cost -- --ignored --nocapture`; the profile override only lets GPUI's
 /// debug-gated test probe compile, this bench times plain draws. LTR streams glyphs; the RTL
 /// long note keeps the word glide (B) in the same binary (its shaping differs, so that delta
-/// is indicative). The third shape is 240 visible paragraphs, the `MAX_BLOCKS` cap.
+/// is indicative). The same LTR long note at motion Off registers nothing, so its layout frame
+/// bounds the registration addition from above (the G delta includes word registration too).
+/// The layout frame is the best of five alternating-width draws (registration runs on every
+/// draw; the best excludes shaping-cache misses and shared-machine load spikes), and the glide
+/// loop runs twice with the second run reported (the first warms caches).
 #[gpui::test]
 #[ignore = "wall-clock bench: run with --release --ignored --nocapture"]
 fn stream_frame_cost(cx: &mut TestAppContext) {
@@ -1866,6 +1870,9 @@ fn stream_frame_cost(cx: &mut TestAppContext) {
         ("RTL word glide (B)", long_rtl.as_str(), 900.),
         ("240 visible blocks (G)", many.as_str(), 20000.),
     ] {
+        if name.contains("motion Off") {
+            motion::set_test_level(Some(motion::Level::Off));
+        }
         let (ws, cx) = if height == 900. {
             open_reflow_note_with_text(cx, text, 1440.)
         } else {
@@ -1877,16 +1884,23 @@ fn stream_frame_cost(cx: &mut TestAppContext) {
             (ws, cx)
         };
         motion::freeze(Some(std::time::Duration::ZERO));
-        let t = std::time::Instant::now();
-        draw(cx, &ws, (1000., height));
-        let layout_ms = t.elapsed().as_secs_f64() * 1000.;
+        let mut layout_ms = f64::INFINITY;
+        for w in [1000., 1440., 1000., 1440., 1000.] {
+            let t = std::time::Instant::now();
+            draw(cx, &ws, (w, height));
+            layout_ms = layout_ms.min(t.elapsed().as_secs_f64() * 1000.);
+            motion::freeze(Some(std::time::Duration::ZERO));
+        }
         let registered = reflow_state(&ws, cx).1;
         let mut draws = Vec::new();
-        for step in 0..32u64 {
-            motion::freeze(Some(std::time::Duration::from_millis(step * 8)));
-            let t = std::time::Instant::now();
-            frame(&ws, cx);
-            draws.push(t.elapsed().as_secs_f64() * 1000.);
+        for _ in 0..2 {
+            draws.clear();
+            for step in 0..32u64 {
+                motion::freeze(Some(std::time::Duration::from_millis(step * 8)));
+                let t = std::time::Instant::now();
+                frame(&ws, cx);
+                draws.push(t.elapsed().as_secs_f64() * 1000.);
+            }
         }
         draws.sort_by(|a, b| a.total_cmp(b));
         let p50 = draws[draws.len() / 2];
@@ -1895,6 +1909,7 @@ fn stream_frame_cost(cx: &mut TestAppContext) {
             "{name}: {registered} registered blocks, rewrap layout frame {layout_ms:.2} ms, \
              glide frames p50 {p50:.2} ms p95 {p95:.2} ms (release harness)"
         );
+        motion::set_test_level(None);
         motion::freeze(None);
     }
 }
