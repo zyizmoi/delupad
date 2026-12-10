@@ -1133,6 +1133,10 @@ fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
     set_for_test(Some(MeaningSearch::Ready));
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.live_wake.is_none()),
+        "idle: no wake before an edit"
+    );
     // The test window reports inactive on attach; the run's focus gate reads this.
     ws.update(cx, |w, _cx| w.reader.window_active = true);
     let note = ws.read_with(cx, |w, _| w.reader.path.clone().expect("a note is open"));
@@ -1154,6 +1158,10 @@ fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.gx.live_queries_run),
         1,
         "due: exactly one query"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.live_wake.is_none()),
+        "the one-shot wake is dropped after it fires"
     );
     ws.update(cx, |w, cx| w.gx_live_evaluate(13_000, cx));
     assert_eq!(
@@ -1216,6 +1224,8 @@ fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
         "pref off: no query at any time"
     );
     crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    // Background: an edit while the window is not focused schedules no wake and
+    // runs no query at any time. The gates hold at arm time, not only at run time.
     ws.update(cx, |w, cx| {
         w.reader.window_active = false;
         cx.notify();
@@ -1230,14 +1240,43 @@ fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
             cx,
         )
     });
-    assert!(armed);
+    assert!(!armed, "unfocused: nothing is armed");
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.live_wake.is_none()),
+        "unfocused: no wake scheduled"
+    );
     ws.update(cx, |w, cx| w.gx_live_evaluate(41_500, cx));
     assert_eq!(
         ws.read_with(cx, |w, _| w.gx.live_queries_run),
         1,
-        "unfocused: dropped"
+        "unfocused: no query"
     );
-    ws.update(cx, |w, _cx| w.reader.window_active = true);
+    ws.update(cx, |w, cx| {
+        w.reader.window_active = true;
+        cx.notify();
+    });
+    for (label, power) in [
+        ("on battery", Some((Some(true), None))),
+        ("low power", Some((None, Some(true)))),
+    ] {
+        crate::delu_reader::env::set_power_for_test(power);
+        let text = format!("The {label} gate needs five whole words to hold.");
+        let armed = ws.update(cx, |w, cx| {
+            w.gx_live_arm_text(50_000, 1_500, &note, 0, &text, cx)
+        });
+        assert!(!armed, "{label}: nothing is armed");
+        assert!(
+            ws.read_with(cx, |w, _| w.gx.live_wake.is_none()),
+            "{label}: no wake scheduled"
+        );
+        ws.update(cx, |w, cx| w.gx_live_evaluate(51_500, cx));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.gx.live_queries_run),
+            1,
+            "{label}: no query"
+        );
+    }
+    crate::delu_reader::env::set_power_for_test(None);
     crate::delu_sync::prefs::set_meaning_for_test(None);
     set_for_test(None);
 }
@@ -1337,9 +1376,28 @@ fn live_group_states(cx: &mut TestAppContext) {
         w.sync.embed = crate::delu_sync::EmbedPhase::Ready;
     });
     draw(cx, &ws, (1440., 900.));
+    let seen = [
+        "gx-panel",
+        "gx-panel-sheet",
+        "gx-live-group",
+        "gx-live-off",
+        "gx-live-empty",
+        "gx-live-indexing",
+        "gx-live-desktop-only",
+    ]
+    .iter()
+    .map(|s| format!("{s}={}", cx.debug_bounds(s).is_some()))
+    .collect::<Vec<_>>()
+    .join(" ");
+    let where_ = ws.read_with(cx, |w, _| {
+        format!(
+            "view={:?} tab={:?} open={} note={:?}",
+            w.view, w.gx.panel_tab, w.gx.note_connections, w.reader.path
+        )
+    });
     assert!(
         cx.debug_bounds("gx-live-group").is_some(),
-        "the live group heads the list at 1440 (its exact state is the unit-tested derivation)"
+        "the live group heads the list at 1440 ({seen}; {where_})"
     );
     let (note, other) = ws.read_with(cx, |w, _| {
         let note = w.reader.path.clone().expect("a note is open");
@@ -1397,6 +1455,10 @@ fn live_group_states(cx: &mut TestAppContext) {
         "phone Links dot"
     );
     let ran_before = ws.read_with(cx, |w, _| w.gx.live_queries_run);
+    ws.update(cx, |w, cx| {
+        w.reader.window_active = true;
+        cx.notify();
+    });
     let armed_wake = ws.update(cx, |w, cx| {
         let now = crate::delu_reader::clock::now_ms();
         assert!(
