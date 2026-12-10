@@ -1527,7 +1527,10 @@ impl Workspace {
         let id = self
             .entries
             .iter()
-            .filter(|e| e.meta.opened > 0)
+            // Notes only: folders carry opened stamps too (visited), and a
+            // folder winning here lands first launch on the folder page
+            // (shell_home then never fires: it needs the Default view).
+            .filter(|e| e.meta.opened > 0 && e.meta.folder.is_none())
             .max_by_key(|e| e.meta.opened)
             .map(|e| e.id.clone())
             .or_else(|| {
@@ -4164,6 +4167,11 @@ impl Workspace {
         // No page picked: the default folder's page; with no folder open, the empty state. (The phone's home is its library.)
         if self.view == View::Default
             && !compact
+            // Not while the first listing is still out: folding to the folder
+            // page here would leave View::Default before the hand-back, and
+            // `loaded` only opens the start note from Default — first launch
+            // would land on the folder page whenever a frame beat the listing.
+            && !self.start_later
             && let Some(row) = self.default_folder()
         {
             self.folder_current = Some(row.clone());

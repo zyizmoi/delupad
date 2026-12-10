@@ -1909,3 +1909,41 @@ fn a_new_note_takes_title_then_body_keys_without_a_frame(cx: &mut TestAppContext
         );
     });
 }
+
+/// The Default→Folder fold must not fire while the first listing is still
+/// out (`start_later`): a frame drawn before the hand-back would leave
+/// View::Default, `loaded` would skip opening the start note, and first
+/// launch would land on the folder page (macOS VM self-test dump:
+/// view=Folder, current=None). Once the listing lands, the fold applies.
+#[gpui::test]
+fn the_folder_fold_waits_for_the_first_listing(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        w.start_later = true;
+        w.current = None;
+        w.editor = None;
+        w.view = View::Default;
+        // shell_home must not open a note itself in this test (it would mask
+        // the fold): hold the home the way a step to the library does.
+        w.shell_hold_home();
+        cx.notify();
+        let _ = window;
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Default,
+        "no fold while the first listing is still out"
+    );
+    ws.update(cx, |w, cx| {
+        w.start_later = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Folder,
+        "the fold applies once the listing has landed"
+    );
+}
