@@ -18,6 +18,12 @@
     "source": "guardrail: about 15 % over the 4 Dec 2026 build (26,177,032); a new heavy dependency or a feature leaking into wasm trips it, a small justified addition does not",
     "measured": 26177032
   },
+  "web.wasm_fast_raw": {
+    "max": 59000000,
+    "status": "measured",
+    "source": "guardrail for the FAST=1 wasm the main CI builds every run (app-web step: release profile, no wasm-opt, dev features): about 15 % over the 10 Dec 2026 build (51,485,690). The release wasm budget is web.wasm_raw above, gated on the wasm-opt build in nightly and release-web",
+    "measured": 51485690
+  },
   "web.folder_compressed": {
     "max": 16000000,
     "status": "stated",
@@ -28,7 +34,20 @@
     "max": 60000000,
     "status": "proposed",
     "source": "CONSTITUTION Article 1 Android APK < 60 MB",
-    "measured": null
+    "measured": null,
+    "measured_note": "personal debug APK (just apk-personal) measured 68,167,078 bytes on 10 Dec 2026: over this proposed budget, warning only in the pixel step; the release APK (23.5 MB measured, CONSTITUTION Article 1) is gated in cicd/release-native.yaml"
+  },
+  "android.idle_cpu_pct": {
+    "max": 0.5,
+    "status": "measured",
+    "source": "Pixel idle check in scripts/pixel-perf.sh (demo library, 30 s, android_main thread ticks from /proc/<pid>/task/<tid>/stat, the PERFORMANCE.md method): measured 0.033 % (1 tick in 30 s) on the Pixel 7, 10 Dec 2026; guardrail well under the 1.1 % of the pre-fix 16 ms heartbeat (PERFORMANCE.md, Android at rest)",
+    "measured": 0.033
+  },
+  "android.idle_ctxt_switches_per_s": {
+    "max": 5,
+    "status": "measured",
+    "source": "Pixel idle wake-ups in scripts/pixel-perf.sh: voluntary context switches/s of android_main over the same 30 s demo-library sample (PERFORMANCE.md method). Measured 0.07/s (2 in 30 s) on the Pixel 7, 10 Dec 2026; guardrail under the 14.6/s of the pre-mailbox-fix timers and far under the 52.5/s heartbeat",
+    "measured": 0.07
   },
   "macos.dmg": {
     "max": 30000000,
@@ -41,6 +60,12 @@
     "status": "proposed",
     "source": "set from the first measurement",
     "measured": null
+  },
+  "macos.binary": {
+    "max": 75000000,
+    "status": "measured",
+    "source": "guardrail: about 15 % over the 10 Dec 2026 release binary (65,806,832 bytes, cargo build --release -p delu-pad --bin delu-pad, unstripped apart from the profile); gated every main CI run (perf-sizes in cicd/ci.yaml). The .app folder budget macos.app above is still unset",
+    "measured": 65806832
   },
   "idle.cpu_pct.2k": {
     "max": 0.3,
@@ -71,6 +96,12 @@
     "status": "stated",
     "source": "BRIEF §7 memory < 300 MB (the 50k-note budget; 150 holds to 5k notes)",
     "measured": null
+  },
+  "idle.wakeups_per_s": {
+    "max": 5,
+    "status": "measured",
+    "source": "CONSTITUTION Article 2 timers and wake-ups while idle (target 0 recurring; one notify watcher costs about 2/s while calm). Measured 10 Dec 2026: max 2.42/s over the visible and hidden samples of the 2k and 15k idle scenes (tools/perf/idle_probe.py rusage wake-ups); guardrail at about twice that",
+    "measured": 2.42
   },
   "latency.typing_p95_ms": {
     "max": 8,

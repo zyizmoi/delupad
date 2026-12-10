@@ -135,12 +135,11 @@ pub(crate) enum Pending {
         top: String,
         names: Vec<String>,
     },
-    /// What the index keeps of a document's look: page width, reading mode, references list, outline, info row.
+    /// What the index keeps of a document's look: page width, reading mode, outline, info row.
     Props {
         id: String,
         width: Option<delu_doc::store::PageWidth>,
         reading: Option<bool>,
-        refs: Option<bool>,
         outline: Option<bool>,
         info: Option<delu_doc::store::InfoRow>,
     },
@@ -2387,7 +2386,6 @@ impl Session {
                     id,
                     width,
                     reading,
-                    refs,
                     outline,
                     info,
                 } => {
@@ -2402,13 +2400,10 @@ impl Session {
                     if let Some(o) = outline {
                         store.set_catalogue(&id, o)?;
                     }
-                    if reading.is_some() || refs.is_some() || info.is_some() {
+                    if reading.is_some() || info.is_some() {
                         store.update_meta(&id, |m| {
                             if let Some(r) = reading {
                                 m.reading = r;
-                            }
-                            if let Some(r) = refs {
-                                m.refs_hidden = !r;
                             }
                             if let Some(i) = info {
                                 m.info = i;

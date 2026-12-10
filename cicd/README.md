@@ -15,6 +15,7 @@ Four [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` is the CI, the 
 | `cicd/perf.yaml` | Not in the default CI. Release and devtools builds, then `tools/perf/perf_run.py`: idle CPU and footprint on scratch libraries of 2,000 and 15,000 notes, typing, scroll, open-a-note and search frames, delu-graph benches when the crate exists, the token report, and web typing recorded as manual. Writes `perf-results/<run>/report.json` and `diff.txt` and fails when a budget is over. On demand, and nightly at 03:00 when `dagu scheduler` runs. |
 | `cicd/budgets.json` | The numbers the gates read, each with its status (stated, measured, proposed). |
 | `scripts/size-gate.py`, `scripts/token-report.py` | The size gate (web, apk, macos) and the token report (cache hit rate, tokens and cost per run, median and p95, regression check). |
+| `scripts/pixel-perf.sh`, `scripts/pixel-lock.sh` | The optional Pixel CI step and its lock (see "The Pixel step" below). The lock is an atomic `mkdir` under `$TMPDIR` (no `flock` on stock macOS). |
 | `scripts/dagu.sh` | `dagu` with this repository's settings: `DAGU_HOME` is the main checkout's `cicd/.dagu` from any worktree, `DAGU_DAGS_DIR` is this checkout's `cicd/`, the shared compile cache is on. Use it for every DAG: `scripts/dagu.sh start cicd/perf.yaml`. |
 | `scripts/ci-local.sh` | Runs `ci.yaml` through `scripts/dagu.sh` and exits non-zero when a step fails. `--post-gate` skips the steps the pre-merge gate already ran on the same tree. |
 | `cicd/.dagu/` | Dagu's home for these DAGs: run history, logs, base config. Created on the first run, gitignored. |
@@ -84,6 +85,11 @@ Both modes run:
 | `no-perf-hud` | `cargo xtask guard no-perf-hud`: the Perf HUD is in every dev recipe and in no release or CI graph |
 | `no-dev-proxy-default` | `cargo metadata --format-version 1 --locked --filter-platform wasm32-unknown-unknown`, then fails if `dev-proxy` is in `delu-pad`'s default feature set: the release web build passes no features (`platforms/web/build.sh` adds them only under `FAST`). About a second, no compile. The built release wasm is scanned in nightly and release-web, on the wasm they already build |
 | `app-web` | `FAST=1 zsh platforms/web/build.sh target/web-ci`, then a `cp -c` clone at `target/ci-web/<short sha>/` with `qa-stamp.txt`: the build QA serves ([ports](../docs/development/ports.md), "QA") |
+| `perf-build` | the plain release binary for the idle probe, copied to `target/perf/delu-pad-release`; release-profile dependencies come from the shared sccache |
+| `perf-sizes` | `scripts/size-gate.py binary target/perf/delu-pad-release` and `wasm target/web-ci/delu_pad_bg.wasm`: the release binary (`macos.binary`) and the FAST wasm `app-web` built (`web.wasm_fast_raw`), each failing the run over its budget |
+| `perf-idle` | `tools/perf/perf_run.py idle`: idle CPU, footprint and wake-ups on scratch 2,000- and 15,000-note libraries (temporary `DELU_HOME`, stops only its own pid). Depends on every other compile-heavy step, so it never measures beside cargo from this DAG |
+| `perf-report` | `tools/perf/perf_run.py report --required idle.cpu_pct.2k,idle.cpu_pct.15k`: the idle metrics against `cicd/budgets.json`, printed as a table, exit 1 over budget. The Mac frame bench is nightly-only (see "What perf.yaml runs") |
+| `pixel-frames` | optional Pixel 7 step (`scripts/pixel-perf.sh`), in parallel (depends only on `xtask-build`): prints `pixel: skipped (<reason>)` and passes when the phone is absent, locked or busy; see "The Pixel step" below |
 | `trim` | `scripts/clean-agents.sh --apply --trim-only --trim-ci`: dead rustc objects, last |
 
 Full mode also runs these; post-gate mode records them as skipped:
@@ -129,6 +135,41 @@ Run it on an idle M-series Mac, on demand with `scripts/dagu.sh start cicd/perf.
 5. `tokens`: the token report over a mock eval run.
 6. `web-typing`: recorded as manual; the Orca browser gives no frame times without `orca eval`.
 7. `report`: judges every metric against `budgets.json`, writes `report.json` and `diff.txt` (against `perf-results/latest.json`, the previous run) and exits 1 when a budget is over or a metric is missing. `perf-results/` is gitignored.
+
+Main CI (`cicd/ci.yaml`, both modes since 10 Dec 2026) runs the idle probe and the size gates every run, serialized after all other cargo steps so nothing measures beside a build from this DAG: `perf-build` (the plain release binary, release-profile dependencies from the shared sccache), `perf-sizes`, `perf-idle` (the full 2k/15k scenes, about 4 minutes of sampling) and `perf-report` (idle metrics only, `--required`). The Mac frame/latency bench (`perf_run.py bench`: typing, scroll, open, search, graph canvas, shell) is **nightly-only in this DAG**: its p95s are wall-clock and inflated 2–3× beside sibling builds on this shared Mac — measured 10 Dec 2026, typing p95 5.42 ms standalone vs 15.8 ms in a post-gate run beside other agents' builds (budget 8 ms), with every frame metric inflated together while the rusage-based idle numbers stayed put. An every-run frame gate here would be flaky-red for other agents' load, so the bench runs in `perf.yaml` on an idle Mac (which also keeps the `shell` scene, whose `clickrow Areas` step no longer matches the sidebar, and the shell hover/idle-draws budgets). Release-profile cargo time measured 10 Dec 2026: plain release build 4m38s sccache-warm; the devtools variant this DAG no longer builds added 2m18s, and the bench subset measured 2m16s standalone.
+
+## The Pixel step (optional), and the Android probe by hand
+
+`pixel-frames` in `cicd/ci.yaml` runs in parallel with the Mac work (it depends only on `xtask-build`) and only when the shared Pixel 7 (serial `YOUR_PIXEL_SERIAL`) is attached as a device, unlocked, and free. Availability is checked read-only (`adb devices`, then `dumpsys window`/`dumpsys power` after the one allowed `KEYCODE_WAKEUP`); a locked phone is never unlocked. One holder at a time, via the lock in `scripts/pixel-lock.sh` (an atomic `mkdir` under `$TMPDIR` — stock macOS has no `flock` — with a pid file and a stale lock stolen after its pid dies and the lock ages past `DELU_PIXEL_LOCK_STALE_S`, default 300 s). If any check fails the step prints `pixel: skipped (<reason>)` and passes.
+
+When it runs, `scripts/pixel-perf.sh` builds the personal APK (`just apk-personal`, so the owner's phone is never downgraded to a keyless build; the APK stays in `target/android/` and is never copied or published), prints its size against the proposed 60 MB `android.apk` budget as a **warning only** (the personal debug APK is over it; the blocking gate is the release APK in `cicd/release-native.yaml`), runs `tools/perf/android_frames_probe.py` (cold/warm drawer open and note switch, judged against `android.navigation_*` in `budgets.json`), then a 30 s idle sample with the demo library (`android.idle_cpu_pct`, `android.idle_ctxt_switches_per_s`). The app is force-stopped at the end and the lock released. Over-budget numbers fail the step; a skip never does. Phone rules: `install -r` only, no uninstall/`-d`/`pm clear`, no settings changed outside Delu Pad (no rotation, no screen timeout), demo library only.
+
+Known issue: the probe's blink-draw target (10 ms while idle after a switch) is **warning-only in CI** — the step prints `pixel blink: WARN blink over target` with the measured worst draw and does not fail on it. Measured 16–21 ms on 10 Dec 2026 (pre-fix steady blink was 27.6 ms, `docs/plans/android-frames-rootcause.md`): the caret blink re-renders the Workspace root every 500 ms. TODO(followups): scope the blink invalidation to the caret (scoped caret damage instead of a whole-editor notify); until that app fix lands, manual probe runs still fail on blink (the probe is unchanged) and CI warns. Navigation frames (33.3 ms) and the idle budgets above stay hard gates.
+
+QA rounds: take the lock before touching the phone, so a CI run and a hand session never collide:
+
+```sh
+source scripts/pixel-lock.sh
+pixel_lock_acquire || { echo "pixel: skipped (lock held)"; exit 0; }
+trap pixel_lock_release EXIT
+scripts/pixel-lock.sh try    # exit 0 only when the lock is free (for a check without taking it)
+```
+
+By hand, the whole CI step is:
+
+```sh
+zsh scripts/pixel-perf.sh    # availability checks, just apk-personal, frames probe, idle check
+```
+
+or just the frames probe (installs `-r` itself unless `--skip-install`):
+
+```sh
+python3 tools/perf/android_frames_probe.py \
+    --apk target/android/delu-pad-personal-latest.apk \
+    --case all --runs 3 --out target/pixel-probe/manual
+```
+
+`--case` is `cold`, `warm`, `switch` or `all` (default `all`); traces land in `--out` and are not committed. Budgets: worst navigation frame 33.3 ms (`android.navigation_frame_ms`), no idle blink draw over 10 ms after a switch. Coordinates are the Pixel 7's and overridable via `DELU_PROBE_*_X/Y` environment variables (see the probe's docstring).
 
 ## API keys for development
 

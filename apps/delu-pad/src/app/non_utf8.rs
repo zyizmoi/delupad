@@ -110,16 +110,8 @@ impl Workspace {
         if !self.refused.iter().any(|f| f.path == path) {
             return;
         }
-        let layout = crate::sidebar_model::Layout::new(
-            self.sidebar_model.rows.len(),
-            if self.current.is_some() {
-                self.shell.linked.len()
-            } else {
-                0
-            },
-            false,
-            self.refused.len(),
-        );
+        let layout =
+            crate::sidebar_model::Layout::new(self.sidebar_model.rows.len(), self.refused.len());
         match crate::delu_mobile::metrics::current() {
             crate::delu_mobile::Layout::Compact => {
                 self.view = View::Default;
