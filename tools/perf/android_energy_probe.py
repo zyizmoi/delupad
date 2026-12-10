@@ -100,15 +100,14 @@ def shell(serial, *args, check=True, timeout=120):
 def pixel_input(serial, *args):
     """One `adb shell input` through pixel-lock.sh's pixel_input guard.
 
-    The guard re-reads the lease pidfile (holder must equal PIXEL_HOLDER_PID, exported by
-    the wrapper that took the lease) and requires app.delu.pad to be the resumed activity;
-    on any doubt it sends nothing and this raises."""
-    lock_sh = REPO / "scripts" / "pixel-lock.sh"
-    cmd = ["zsh", "-c", f'source "{lock_sh}"; pixel_input "$@"', "pixel-energy",
-           serial, PACKAGE, *args]
+    The lock script's pixel_input CLI (the frames probe uses the same path): it sends
+    nothing unless the pid file still names PIXEL_HOLDER_PID (exported by the wrapper
+    that took the lease) and PACKAGE is the resumed activity; on any doubt it refuses
+    and this raises."""
+    cmd = [str(REPO / "scripts" / "pixel-lock.sh"), "pixel_input", serial, PACKAGE, *args]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
-        raise RuntimeError(f"pixel_input {' '.join(args)} refused: {r.stderr.strip()}")
+        raise RuntimeError(f"pixel_input {' '.join(args)} refused: {r.stderr.strip() or r.stdout.strip()}")
 
 
 def check_lease(serial):
