@@ -194,6 +194,16 @@ impl Editor {
         })
     }
 
+    /// The text column's left and right edges in window coordinates (the layout's own
+    /// margins from the content origin): the touch selection bar clamps inside it.
+    pub(crate) fn text_column(&self) -> (f32, f32) {
+        let ox = f32::from(self.content_origin.get().x);
+        (
+            ox + self.layout.ml,
+            ox + self.layout.ml + self.layout.content,
+        )
+    }
+
     /// Whether the caret is in text the keyboard types into (the toolbar shows then).
     pub(crate) fn touch_caret_in_text(&self) -> bool {
         !self.read_only
