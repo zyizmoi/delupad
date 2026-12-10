@@ -91,6 +91,8 @@ pub(crate) struct Input {
     pub(crate) animate: bool,
     /// An overlay (the phone's library drawer) is open: the canvas keeps its camera, whatever its size does.
     pub(crate) hold: bool,
+    /// The first-open card stands over the canvas' top-left: a fit keeps clear of it (F03).
+    pub(crate) onboarding: bool,
 }
 
 /// Everything a frame depends on. Equal keys draw the same frame.
@@ -112,6 +114,8 @@ struct Key {
     settle: u32,
     /// The depth planes (G5): a frame while a camera moves is a different picture.
     planes: Depth,
+    /// The first-open card stands over the canvas: labels declutter around it (F03).
+    card: bool,
 }
 
 impl Key {
@@ -327,9 +331,23 @@ impl GraphCanvas {
             return;
         };
         let size = self.cells.size.get();
-        let to = scene.fit(size, 72.);
+        let to = self.fit_for(&scene, size);
         self.fitted = Some((to, size));
         self.ease_to(to, cx);
+    }
+
+    /// The fit for this canvas: around the first-open card while it stands (F03), the plain
+    /// 72 px-margin fit otherwise. Below a usable size the card still overlays — it is
+    /// dismissible, and squeezing the whole graph to a sliver would hide more than it saves.
+    fn fit_for(&self, scene: &Scene, size: [f32; 2]) -> Camera {
+        let card = self.input.as_ref().is_some_and(|i| i.onboarding);
+        if card && size[0] >= 660. && size[1] >= 480. {
+            // the card: left 20 + 320 wide, top at most ~52 with the notice, ~170 tall
+            let usable = [364., 232., size[0] - 16., size[1] - 16.];
+            scene.fit_in(size, usable)
+        } else {
+            scene.fit(size, 72.)
+        }
     }
 
     fn local(&self, p: Point<Pixels>) -> [f32; 2] {
@@ -579,7 +597,7 @@ impl GraphCanvas {
             // library in view, the current note highlighted. A big library reads as area discs
             // there, and the current note's area is the one that is open. Opening zoomed on the
             // note left the rest far off screen ("I don't see the graph").
-            let cam = scene.fit(size, 72.);
+            let cam = self.fit_for(&scene, size);
             self.cells.cam.set(Some(cam));
             self.fitted = Some((cam, size));
             cam
@@ -604,6 +622,7 @@ impl GraphCanvas {
             hover: (hover_node, level.to_bits()),
             settle: scene.settle_bits(),
             planes,
+            card: inp.onboarding,
         };
         let frame = match &self.last {
             Some((k, f)) if *k == key => f.clone(),
@@ -644,6 +663,8 @@ impl GraphCanvas {
                     hover: near.as_deref().map(|s| (s, level)),
                     draw: inp.draw.as_ref().map(|(id, t)| (id, *t)),
                     depth: planes,
+                    // the card: left 20 + 320 wide, top 16 (52 under the notice), ~170 tall
+                    card: inp.onboarding.then_some([0., 0., 352., 232.]),
                 };
                 let f = Rc::new(scene.frame(&p));
                 self.last = Some((key.clone(), f.clone()));

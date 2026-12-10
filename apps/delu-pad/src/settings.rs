@@ -2994,7 +2994,7 @@ impl Workspace {
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.settings_scroll)
-                .child(crate::design::scroll::bar_corners(
+                .child(crate::design::scroll::bar_corners_sticky(
                     "settings-content",
                     &self.settings_scroll,
                     0.,
