@@ -57,5 +57,26 @@ class BenchLine(unittest.TestCase):
         self.assertIsNone(perf_run.BENCH.search("devtools: idle 5000ms draws 0 renders {} reused {}"))
 
 
+class SettleMetric(unittest.TestCase):
+    def test_settle_seconds_is_the_max_of_the_visible_and_hidden_waits(self):
+        idle_j = {"scenes": {
+            "large": {"visible": {"cpu": 0.1, "footprint_mib": 80.0, "settle_seconds": 31.0,
+                                  "wakeups_per_s": 2.0},
+                      "hidden": {"cpu": 0.05, "settle_seconds": 5.0, "wakeups_per_s": 2.4}},
+            "stress": {"visible": {"cpu": 0.2, "footprint_mib": 300.0, "settle_seconds": 92.0,
+                                   "wakeups_per_s": 2.1},
+                       "hidden": {"cpu": 0.02, "settle_seconds": 120.0, "wakeups_per_s": 2.2}},
+        }}
+        m = perf_run.metrics(idle_j, None)
+        self.assertEqual(m["idle.settle_seconds.2k"], 31.0)
+        self.assertEqual(m["idle.settle_seconds.15k"], 120.0)
+
+    def test_a_run_without_settle_rows_has_no_settle_metric(self):
+        idle_j = {"scenes": {"large": {"visible": {"cpu": 0.1, "footprint_mib": 80.0}}}}
+        m = perf_run.metrics(idle_j, None)
+        self.assertNotIn("idle.settle_seconds.2k", m)
+        self.assertNotIn("idle.settle_seconds.15k", m)
+
+
 if __name__ == "__main__":
     unittest.main()
