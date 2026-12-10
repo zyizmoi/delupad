@@ -9,6 +9,7 @@ use gpui::*;
 
 use crate::app::{View, Workspace};
 use crate::delu_mobile::Layout;
+#[cfg(not(test))]
 use crate::settings::prefs;
 
 /// One stop in the deck. `First` and `Last` are the unanchored centred cards.
@@ -803,10 +804,7 @@ impl Workspace {
     /// Back steps); joyride's own tests start the tour explicitly.
     pub(crate) fn joyride_maybe_start(&mut self, cx: &mut Context<Self>) {
         #[cfg(test)]
-        {
-            let _ = cx;
-            return;
-        }
+        let _ = cx;
         #[cfg(not(test))]
         {
             if self.joyride.open || prefs().joyride_seen {
