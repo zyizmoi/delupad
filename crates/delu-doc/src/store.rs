@@ -88,9 +88,6 @@ pub struct Meta {
     /// The 文档信息 row under the title.
     #[serde(default, skip_serializing_if = "InfoRow::is_default")]
     pub info: InfoRow,
-    /// 隐藏引用列表 (the "…" menu's 显示引用列表 switch off).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub refs_hidden: bool,
     /// A folder emptied here (what was in it moved or deleted in Delu Pad): shown
     /// while empty, as one made here is, and as the Finder shows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -211,7 +208,6 @@ impl Default for Meta {
             starred: 0,
             reading: false,
             info: InfoRow::default(),
-            refs_hidden: false,
             kept: false,
             table_widths: vec![],
             markdown: false,
@@ -322,9 +318,6 @@ pub struct Settings {
     /// Dragged sidebar width; `None` is the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
-    /// 隐藏引用列表's 不再提示.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub refs_hide_no_ask: bool,
     /// Folder pages: list instead of grid, and the sort order ("visited" …); `home_*` on disk.
     #[serde(
         default,
@@ -931,8 +924,6 @@ struct Attached {
     #[serde(default, skip_serializing_if = "InfoRow::is_default")]
     info: InfoRow,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    refs_hidden: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     kept: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     table_widths: Vec<Vec<f32>>,
@@ -956,7 +947,6 @@ impl Attached {
             catalogue_closed: m.catalogue_closed,
             reading: m.reading,
             info: m.info,
-            refs_hidden: m.refs_hidden,
             kept: m.kept,
             table_widths: m.table_widths.clone(),
         }
@@ -979,7 +969,6 @@ impl Attached {
             catalogue_closed: self.catalogue_closed,
             reading: self.reading,
             info: self.info,
-            refs_hidden: self.refs_hidden,
             kept: self.kept,
             table_widths: self.table_widths.clone(),
             ..Default::default()
@@ -10061,6 +10050,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(m.kind, DocKind::Doc);
+    }
+
+    #[test]
+    fn an_old_refs_hidden_in_saved_meta_is_ignored() {
+        // Slice 12: the field is gone; a library saved by an older build still
+        // loads, and the next write no longer carries it.
+        let m: Meta =
+            serde_json::from_str(r#"{"refs_hidden":true,"reading":true,"created":0,"modified":0}"#)
+                .unwrap();
+        assert!(m.reading);
+        assert!(
+            !serde_json::to_string(&m).unwrap().contains("refs_hidden"),
+            "the retired field is not written again"
+        );
+        let a: Attached =
+            serde_json::from_str(r#"{"id":"x","created":0,"modified":0,"refs_hidden":true}"#)
+                .unwrap();
+        assert!(
+            !serde_json::to_string(&a).unwrap().contains("refs_hidden"),
+            "the retired field leaves the index too"
+        );
     }
 
     #[test]

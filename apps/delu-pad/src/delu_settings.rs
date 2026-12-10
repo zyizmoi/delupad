@@ -613,8 +613,13 @@ pub struct ReaderPrefs {
     pub kinds: [bool; 5],
     /// True while the user accepted the OpenCode Go terms warning.
     pub opencode_terms: bool,
-    /// The remote providers whose consent sheet this device has confirmed. One choice per provider,
-    /// stored with the other local preferences; removing a key forgets it.
+    /// The consent sheet's answer, asked once ever for this library (ux-simplify slice 13):
+    /// switching provider or note, or crossing the daily cap, never re-asks. Stored with the
+    /// other local preferences; removing a key or “Forget this choice” clears it.
+    pub consent_once: bool,
+    /// The per-provider answers from before consent was asked once ever. Read once at load,
+    /// migrated into `consent_once`, then dropped: never saved again.
+    #[serde(default, skip_serializing)]
     pub confirmed: Vec<Provider>,
     /// The most the reader may spend in a day, in cents. Automatic runs stop at it; Check me never does.
     pub daily_cap_cents: u32,
@@ -640,6 +645,7 @@ impl Default for ReaderPrefs {
             max_notes: 3,
             kinds: [true; 5],
             opencode_terms: false,
+            consent_once: false,
             confirmed: Vec::new(),
             daily_cap_cents: 100,
             dev: false,
@@ -703,27 +709,39 @@ impl ReaderPrefs {
             .clamp(1, MAX_NOTES);
     }
 
-    /// Whether this device has confirmed where this provider's text goes.
+    /// Whether this device has answered the consent sheet. Asked once ever: the answer
+    /// covers every remote provider, note and cap crossing; the sheet itself still names
+    /// the current provider, host and model.
     #[must_use]
-    pub fn is_confirmed(&self, p: Provider) -> bool {
-        self.confirmed.contains(&p)
+    pub fn is_confirmed(&self) -> bool {
+        self.consent_once
     }
 
-    /// Records the sheet's answer for `p`.
-    pub fn confirm(&mut self, p: Provider) {
-        if !self.is_confirmed(p) {
-            self.confirmed.push(p);
+    /// Records the sheet's answer.
+    pub fn confirm(&mut self) {
+        self.consent_once = true;
+    }
+
+    /// The key was removed, or the user asked to answer again: the sheet returns.
+    pub fn forget(&mut self) {
+        self.consent_once = false;
+    }
+
+    /// Load-time migration (ux-simplify slice 13): any per-provider answer in an old file
+    /// means the person already chose, so the once-ever answer starts set and the legacy
+    /// list is dropped. Returns true when the file changed, so the caller saves it back.
+    pub(crate) fn migrate_consent(&mut self) -> bool {
+        if self.confirmed.is_empty() {
+            return false;
         }
-    }
-
-    /// The key was removed, or the user asked to answer again: this provider's sheet returns.
-    pub fn forget(&mut self, p: Provider) {
-        self.confirmed.retain(|q| *q != p);
+        self.consent_once = true;
+        self.confirmed.clear();
+        true
     }
 }
 
-/// The hold: a remote provider is ready to send (it has a key or a sign-in) and this device has not
-/// confirmed where its text goes. Nothing leaves the device until it is.
+/// The hold: a remote provider is ready to send (it has a key or a sign-in) and the once-ever
+/// consent answer is still missing. Nothing leaves the device until it is given.
 #[must_use]
 pub(crate) fn consent_held(
     prefs: &ReaderPrefs,
@@ -731,7 +749,7 @@ pub(crate) fn consent_held(
 ) -> bool {
     let p = prefs.provider;
     p.is_remote()
-        && !prefs.is_confirmed(p)
+        && !prefs.is_confirmed()
         && choice.is_some_and(|c| c.key.is_some() || c.chatgpt || p.is_dev_proxy())
 }
 
@@ -744,7 +762,7 @@ pub(crate) fn settings_consent_held(
 ) -> bool {
     let p = prefs.provider;
     p.is_remote()
-        && !prefs.is_confirmed(p)
+        && !prefs.is_confirmed()
         && (has_key(secrets, p)
             || builtin::present(p)
             || (signed_in && p.caps().auth == Auth::SignIn)
@@ -2242,7 +2260,7 @@ impl Workspace {
                                 cx.listener(|w, _, window, cx| w.open_network_guide(window, cx)),
                             ),
                     )
-                    .children(prefs.is_confirmed(p).then(|| {
+                    .children((p.is_remote() && prefs.is_confirmed()).then(|| {
                         div()
                             .id("privacy-forget")
                             .text_size(px(12.5))
@@ -2250,7 +2268,7 @@ impl Workspace {
                             .cursor_pointer()
                             .child("Forget this choice")
                             .on_click(cx.listener(move |w, _, _, cx| {
-                                w.set_pref(|prefs| prefs.reader.forget(p), cx)
+                                w.set_pref(|prefs| prefs.reader.forget(), cx)
                             }))
                     })),
             );
@@ -2655,7 +2673,7 @@ impl Workspace {
                                 move |w, _, _, cx| {
                                     let secrets = cx.global::<ReaderUi>().secrets.clone();
                                     put_key(&secrets, p, "");
-                                    w.set_pref(|prefs| prefs.reader.forget(p), cx);
+                                    w.set_pref(|prefs| prefs.reader.forget(), cx);
                                     let ui = cx.global_mut::<ReaderUi>();
                                     ui.removing = false;
                                     ui.test = None;
@@ -3562,10 +3580,7 @@ mod tests {
         assert!(p.battery_on_ask);
         assert_eq!(p.max_notes, 3);
         assert_eq!(p.kinds, [true; 5]);
-        assert!(
-            p.confirmed.is_empty(),
-            "nothing is confirmed on a new device"
-        );
+        assert!(!p.consent_once, "nothing is confirmed on a new device");
     }
 
     #[test]
@@ -3599,28 +3614,67 @@ mod tests {
     }
 
     #[test]
-    fn the_hold_is_per_provider_and_a_key_makes_it_real() {
+    fn the_hold_is_once_ever_and_a_key_makes_it_real() {
         let mut p = ReaderPrefs {
             provider: Provider::Anthropic,
             ..ReaderPrefs::default()
         };
-        let choice = |key: bool| crate::delu_reader::provider::Choice {
-            provider: Provider::Anthropic,
+        let choice = |provider: Provider, key: bool| crate::delu_reader::provider::Choice {
+            provider,
             model: "claude-haiku-5-5".into(),
             key: key.then(|| SecretValue::new("sk-test")),
             chatgpt: false,
         };
-        assert!(!consent_held(&p, Some(&choice(false))), "a key is needed");
-        assert!(consent_held(&p, Some(&choice(true))));
-        p.confirm(Provider::Anthropic);
-        assert!(!consent_held(&p, Some(&choice(true))));
-        p.forget(Provider::Anthropic);
-        assert!(consent_held(&p, Some(&choice(true))));
+        assert!(
+            !consent_held(&p, Some(&choice(Provider::Anthropic, false))),
+            "a key is needed"
+        );
+        assert!(consent_held(&p, Some(&choice(Provider::Anthropic, true))));
+        p.confirm();
+        assert!(!consent_held(&p, Some(&choice(Provider::Anthropic, true))));
+        // Once ever: another remote provider, key and all, never re-asks.
+        p.provider = Provider::Google;
+        assert!(
+            !consent_held(&p, Some(&choice(Provider::Google, true))),
+            "switching provider after consent never re-asks"
+        );
+        p.forget();
+        assert!(
+            consent_held(&p, Some(&choice(Provider::Google, true))),
+            "forgetting brings the sheet back"
+        );
         p.provider = Provider::Mock;
         assert!(
-            !consent_held(&p, Some(&choice(true))),
+            !consent_held(&p, Some(&choice(Provider::Mock, true))),
             "the mock never asks"
         );
+    }
+
+    /// The migration truth table (ux-simplify §4): any stored per-provider answer becomes
+    /// the once-ever answer; empty or absent leaves it false; the legacy list never saves.
+    #[test]
+    fn a_stored_answer_migrates_to_once_ever() {
+        for (json, expected) in [
+            ("{}", false),
+            (r#"{"confirmed":[]}"#, false),
+            (r#"{"confirmed":["anthropic"]}"#, true),
+            (r#"{"confirmed":["anthropic","google"]}"#, true),
+        ] {
+            let mut p: ReaderPrefs = serde_json::from_str(json).unwrap();
+            assert_eq!(p.migrate_consent(), expected, "{json}");
+            assert_eq!(p.consent_once, expected, "{json}");
+            assert!(p.confirmed.is_empty(), "{json} has no legacy answers left");
+            let saved: serde_json::Value = serde_json::to_value(&p).unwrap();
+            assert!(saved.get("confirmed").is_none(), "{json}: dropped on save");
+            assert_eq!(saved["consent_once"], serde_json::json!(expected), "{json}");
+        }
+        // An answer already given in the new form survives an empty legacy list.
+        let mut p = ReaderPrefs {
+            consent_once: true,
+            ..ReaderPrefs::default()
+        };
+        assert!(!p.migrate_consent());
+        assert!(p.consent_once);
     }
 
     #[test]
