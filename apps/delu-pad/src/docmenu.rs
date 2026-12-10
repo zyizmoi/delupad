@@ -1,6 +1,6 @@
 //! The header "…" menu: how the document is seen (page width, then the 阅读模式 and 打字机模式
 //! switches, 专注模式, then 显示引用列表 and 窗口保持在最前), find & replace, move, pin, 新建子文档, 在新窗口中打开, duplicate,
-//! 下载为 PDF / Markdown, 复制为 Markdown, 打印, document info, 版本历史, delete, 快捷键.
+//! 下载为 PDF / Markdown, 复制为 Markdown, 打印, Note… (document info, properties, version history), delete, 快捷键.
 
 use crate::app::Workspace;
 use crate::design::{MenuItem, MenuSeparator, Popover, menu};
@@ -48,9 +48,7 @@ enum Item {
     CopyMd,
     Print,
     Connections,
-    Info,
-    Props,
-    History,
+    Note,
     Delete,
     Shortcuts,
     Rule,
@@ -83,16 +81,7 @@ fn items_with(child: bool, windows: bool, outline: bool) -> Vec<Item> {
         window,
         &[Copy, Download, CopyMd, Rule],
         print,
-        &[
-            Connections,
-            Info,
-            Props,
-            History,
-            Rule,
-            Delete,
-            Rule,
-            Shortcuts,
-        ],
+        &[Connections, Note, Rule, Delete, Rule, Shortcuts],
     ];
     list.concat()
 }
@@ -819,34 +808,16 @@ impl Workspace {
                         }))
                         .into_any_element()
                 }
-                Item::Info => menu_item(
-                    "dm-info",
+                Item::Note => menu_item(
+                    "dm-note",
                     "info",
-                    crate::settings::text("文档信息"),
+                    crate::settings::tr("文档信息", "Note…"),
                     false,
                     false,
                 )
+                .debug_selector(|| "dm-note".into())
                 .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, window, cx| w.open_doc_info(window, cx)))
-                .into_any_element(),
-                Item::Props => menu_item("dm-props", "list", "Properties", false, false)
-                    .on_hover(hover_sub(None))
-                    .on_click(cx.listener(|w, _, window, cx| w.open_doc_props(window, cx)))
-                    .into_any_element(),
-                Item::History => menu_item(
-                    "dm-history",
-                    "restore",
-                    crate::settings::tr("版本历史", "Version history"),
-                    false,
-                    false,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, window, cx| {
-                    w.close_doc_menu(cx);
-                    if let Some(id) = w.current.clone() {
-                        w.open_history(&id, window, cx)
-                    }
-                }))
+                .on_click(cx.listener(|w, _, window, cx| w.open_note_sheet(window, cx)))
                 .into_any_element(),
                 Item::Delete => menu_item(
                     "dm-delete",
