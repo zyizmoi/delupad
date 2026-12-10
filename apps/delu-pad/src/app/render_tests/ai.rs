@@ -1900,9 +1900,10 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
     assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
 }
 
-/// "Nothing to add" is a normal result and shows nothing: no per-note phrase map and no timer.
+/// A manual check that flags nothing says so once, in a toast, and leaves no phrase on the
+/// note: no per-note phrase map and no timer. (Automatic reads stay silent, BRIEF 5.4.)
 #[gpui::test]
-fn an_empty_check_keeps_no_status_phrase(cx: &mut TestAppContext) {
+fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
     ws.update(cx, |w, _| w.reader.window_active = true);
     draw(cx, &ws, (390., 844.));
@@ -1913,6 +1914,11 @@ fn an_empty_check_keeps_no_status_phrase(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     draw(cx, &ws, (390., 844.));
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.iter().any(|t| t == "Nothing to flag"),
+        "the manual check answers out loud: {titles:?}"
+    );
     assert!(
         !ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to add")),
         "a check that landed nothing left no phrase behind"

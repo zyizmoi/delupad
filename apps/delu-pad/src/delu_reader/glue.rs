@@ -1801,9 +1801,13 @@ impl Workspace {
         let live = self.entries.iter().any(|e| e.id == key);
         let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
         let mut trouble = None;
+        let mut empty_validated: Option<usize> = None;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
                 match b.finish(run, result) {
+                    Ok(delu_reader::RunOutcome::Empty { validated }) => {
+                        empty_validated = Some(validated);
+                    }
                     Ok(_) => {}
                     Err(e) => trouble = Some(e.friendly()),
                 }
@@ -1871,6 +1875,25 @@ impl Workspace {
         // a read that landed a note: Delu peeks at the margin, once
         if open && added {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
+        }
+        // A check the author asked for answers out loud when it lands nothing: the model
+        // flagged nothing, or everything it offered was already on the note. The toast is
+        // the whole of it (no phrase is left on the note); an automatic read stays silent,
+        // as BRIEF section 5.4 says. A check whose note is not on screen says nothing here:
+        // its cards, or lack of them, are on its own note when it opens.
+        if manual
+            && open
+            && live
+            && trouble.is_none()
+            && !added
+            && let Some(validated) = empty_validated
+        {
+            let msg = if validated == 0 {
+                "Nothing to flag"
+            } else {
+                "Nothing new to add"
+            };
+            self.show_toast_kind(crate::ui::ToastKind::Info, msg, cx);
         }
         self.reader.prune_parked();
         self.reader_evaluate(cx);

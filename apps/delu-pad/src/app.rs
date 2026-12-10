@@ -544,8 +544,9 @@ pub enum View {
     Settings,
     /// The idea graph and its lists (delu_graph/ui/).
     Graph,
-    /// Today, Inbox or Pinned: a page of notes (B2-25). Not a full-page surface: the sidebar stays.
-    List(crate::delu_shell::Quick),
+    /// Pinned: a page of notes. Not a full-page surface: the sidebar stays. Today and Inbox
+    /// are sidebar sections, not views (ux-simplify slice 9).
+    Pinned,
 }
 
 /// A confirmation dialog and the pages it is about.
@@ -841,9 +842,8 @@ pub struct Workspace {
     pub(crate) synced_note_generation: u64,
     pub list_scroll: ScrollHandle,
     pub search_scroll: ScrollHandle,
-    /// The Today, Inbox and Pinned pages' list (one handle for the three; the page starts at its
-    /// top again when another opens).
-    pub(crate) quick_scroll: UniformListScrollHandle,
+    /// The Pinned page's list scroll (the page starts at its top again when it opens).
+    pub(crate) pinned_scroll: UniformListScrollHandle,
     /// Lowercased titles and bodies and the last query's hits, see [`crate::search::SearchCache`].
     pub search_cache: std::cell::RefCell<crate::search::SearchCache>,
     /// The palette's rows for the last (query, entries generation, case option); see `palette_rows`.
@@ -1426,7 +1426,7 @@ impl Workspace {
             synced_note_generation: 0,
             list_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
-            quick_scroll: UniformListScrollHandle::new(),
+            pinned_scroll: UniformListScrollHandle::new(),
             search_cache: Default::default(),
             palette_memo: Default::default(),
             palette_tags: Default::default(),
@@ -2976,16 +2976,16 @@ impl Workspace {
         if view == View::Trash {
             self.trash = self.store.list_trash();
         }
-        // a page for a note list starts at its top; today's list is yesterday's no more
-        if matches!(view, View::List(_)) && view != self.view {
-            self.quick_scroll
+        // the pinned page starts at its top; its list is not yesterday's any more
+        if view == View::Pinned && view != self.view {
+            self.pinned_scroll
                 .scroll_to_item(0, gpui::ScrollStrategy::Top);
         }
         self.view = view;
-        // A list page has no editor to take the keys, so the workspace root takes them (B2-25):
+        // A list page has no editor to take the keys, so the workspace root takes them:
         // otherwise a key pressed on the page reaches no handler. Deferred: the frame that draws
         // the page is still on this window's stack.
-        if matches!(view, View::List(_)) {
+        if view == View::Pinned {
             let (window, focus) = (self.window, self.focus.clone());
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| window.focus(&focus, cx));
@@ -4795,7 +4795,7 @@ impl Workspace {
                 }
             }
             View::Graph => self.gx_view(window, cx),
-            View::List(kind) => self.render_quick_page(kind, cx),
+            View::Pinned => self.render_pinned_page(cx),
         };
         let move_dlg = self.render_move_dialog(cx);
         let sync_dlg = self.sync_merge_dialog(cx);
