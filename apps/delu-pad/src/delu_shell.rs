@@ -124,6 +124,11 @@ impl Shell {
     pub(crate) fn linked_notes(&self) -> &[(String, String)] {
         &self.linked
     }
+    /// Where the margin header's cadence button was drawn last: the popover anchors there
+    /// (`shell_menus`), whoever drew the button.
+    pub(crate) fn cadence_bounds(&self) -> std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> {
+        self.cadence_bounds.clone()
+    }
 
     /// A save wrote `links` (the note's `[[…]]` targets, `wiki_links`) for the note `id`, now
     /// modified at `modified`: kept until the library lists again, replacing what an earlier save
@@ -177,26 +182,18 @@ fn c(t: Token) -> Hsla {
 }
 
 /// What the top bar can show beside the title when the pane is narrow (DESIGN.md 10b, navigation spec
-/// 11.3 item 5): the title keeps its whole width first ([`title_need`]); the Connections chip, the
-/// cadence list, the mic, the status words and the crumb's folder are granted what room is left, in
-/// that order, so the folder leaves first and the mic, the mode list and the chip go before the
+/// 11.3 item 5): the title keeps its whole width first ([`title_need`]); the Links button, the
+/// mic, the status words and the crumb's folder are granted what room is left, in
+/// that order, so the folder leaves first and the mic and Links go before the
 /// title is cut. The right-hand controls
 /// never move. Widths are measured in the frames (a headless render of
 /// design/mockup-navigation.html, 4 Dec 2026), see the test below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BarPlan {
     pub folder: bool,
-    /// The Connections pill with its words and the tension tile.
-    pub chip: bool,
-    /// The pill as its glyph, the count and the tension tile (a narrow bar, like the phone's):
-    /// the count stays visible when the words cannot (idea-visualisation.md §6.13).
-    pub chip_count: bool,
-    /// The pill as its graph glyph alone: the step between the count and losing it, so the
-    /// title is never cut to keep the chip's words (owner, 5 Dec 2026).
-    pub chip_glyph: bool,
+    /// The Links button: the graph glyph and the word "Links", whole or not at all.
+    pub links: bool,
     pub words: bool,
-    /// The cadence list ("After each paragraph").
-    pub cadence: bool,
     /// The mic button, and whether it keeps its word ("Speak").
     pub mic: bool,
     pub mic_label: bool,
@@ -205,7 +202,6 @@ pub(crate) struct BarPlan {
 /// The widths of the optional right-hand controls, 0 where the bar has none to offer.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Extras {
-    pub cadence: f32,
     pub mic_icon: f32,
     pub mic_label: f32,
 }
@@ -294,52 +290,40 @@ pub(crate) fn folder_w(name: &str) -> f32 {
 pub(crate) fn words_w(chars: usize, touch: bool) -> f32 {
     26. + chars as f32 * if touch { 6.5 } else { 5.6 }
 }
-/// The Connections pill with its gap (frames: "6 connections" 125 + 10): the 8 and 9 px padding,
-/// the 16 px graph glyph and the text at 12.5 semibold; a tension adds the 16 px tile and its gaps.
+/// The Links button with its gap: the 8 and 9 px padding, the 16 px graph glyph, the gap and
+/// the word "Links" at 12.5 semibold. A test's estimate; the bar measures the word itself.
 #[cfg(test)]
-pub(crate) fn chip_w(chars: usize) -> f32 {
-    39. + chars as f32 * 7.4
+pub(crate) fn links_w() -> f32 {
+    39. + "Links".len() as f32 * 7.4
 }
 
 /// `room`: the pane minus everything that never leaves (left side, Check me, More, the counter,
 /// the gap) and the whole title. What is left goes by the design's order
-/// (design/navigation/desktop-medium.png): the chip first, then the cadence list, the mic (its
+/// (design/navigation/desktop-medium.png): Links first, then the mic (its
 /// icon, then its word), the status words and last the folder; they leave in the reverse order, so
-/// Speak, the mode list and the chip are gone before the title is ever cut.
-/// `chip_count`: the pill's glyph, count and tension tile, the phone's narrow shape.
+/// Speak and Links are gone before the title is ever cut.
 #[cfg(test)]
 pub(crate) fn bar_plan(
     room: f32,
     title_slack: f32,
     folder: f32,
     words_extra: f32,
-    chip: f32,
-    chip_count: f32,
+    links: f32,
     extras: Extras,
 ) -> BarPlan {
-    bar_plan_for(
-        room,
-        title_slack,
-        folder,
-        words_extra,
-        chip,
-        chip_count,
-        extras,
-        false,
-    )
+    bar_plan_for(room, title_slack, folder, words_extra, links, extras, false)
 }
 
-/// [`bar_plan`] with the wide desktop's order: there Speak and the cadence list outrank the
-/// Connections pill (design/voice/desktop-entry.png, 1440 with the library open, shows Speak and
-/// no pill). Elsewhere the pill comes first, as the owner asked for narrow bars.
+/// [`bar_plan`] with the wide desktop's order: there Speak outranks the
+/// Links button (design/voice/desktop-entry.png, 1440 with the library open, shows Speak and
+/// no Links button). Elsewhere Links comes first, as the owner asked for narrow bars.
 #[allow(clippy::too_many_arguments)]
 fn bar_plan_for(
     room: f32,
     title_slack: f32,
     folder: f32,
     words_extra: f32,
-    chip_full_w: f32,
-    chip_count_px: f32,
+    links_w: f32,
     extras: Extras,
     mic_first: bool,
 ) -> BarPlan {
@@ -350,58 +334,29 @@ fn bar_plan_for(
         }
         ok
     }
-    fn take_chip(room: &mut f32, full: f32, count: f32) -> (bool, bool, bool) {
-        if full <= 0. {
-            return (false, false, false);
-        }
-        if take(room, full) {
-            return (true, false, false);
-        }
-        if count > 0. && take(room, count) {
-            return (false, true, false);
-        }
-        (false, false, take(room, chip_w_icon()))
-    }
     // The folder is asked first: it shows whenever it fits, the title giving up its slack
     // (what it holds beyond [`TITLE_FLOOR`]) before the folder goes (QA 45 item 1).
     let keep_folder = folder > 0. && room + title_slack.max(0.) >= folder;
     let mut room = if keep_folder { room - folder } else { room };
-    let (chip, chip_count, chip_glyph);
-    let (cadence, mic, mic_label);
+    let links;
+    let (mic, mic_label);
     if mic_first {
-        cadence = extras.cadence > 0. && take(&mut room, extras.cadence);
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
-        (chip, chip_count, chip_glyph) = take_chip(&mut room, chip_full_w, chip_count_px);
+        links = links_w > 0. && take(&mut room, links_w);
     } else {
-        (chip, chip_count, chip_glyph) = take_chip(&mut room, chip_full_w, chip_count_px);
-        cadence = extras.cadence > 0. && take(&mut room, extras.cadence);
+        links = links_w > 0. && take(&mut room, links_w);
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
     }
     let words = take(&mut room, words_extra);
     BarPlan {
         folder: keep_folder,
-        chip,
-        chip_count,
-        chip_glyph,
+        links,
         words,
-        cadence,
         mic,
         mic_label,
     }
-}
-
-/// The pill as its glyph and count, without the words: the padding, the 16 px glyph, the gap, two
-/// digits and the gap before the tension tile. A test's estimate; the bar measures the number.
-#[cfg(test)]
-pub(crate) fn chip_count_w(digits: usize) -> f32 {
-    39. + 7.4 * digits as f32
-}
-
-/// The pill with its glyph alone: its 8 and 9 px padding and the 16 px graph glyph.
-pub(crate) fn chip_w_icon() -> f32 {
-    33.
 }
 
 /// Sidebar and top-bar rows share the mockup's 13 px UI size.
@@ -1674,7 +1629,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Picks when Delu reads from the top bar's menu: saved with the other Delu settings, so a reload
+    /// Picks when Delu reads from the margin header's menu: saved with the other Delu settings, so a reload
     /// keeps it, and the bridge follows through `reader_apply_prefs` (B2-10). A second press of a
     /// checked row closes the menu and changes nothing.
     pub(crate) fn select_cadence(
@@ -1896,7 +1851,7 @@ impl Workspace {
         was
     }
 
-    /// The cadence dropdown under the top bar's "After each paragraph".
+    /// The cadence dropdown under the margin header's "When it reads" button.
     pub(crate) fn shell_menus(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::design::{MenuItem, Popover};
         let mut out: Vec<AnyElement> = self.library_menu(window, cx).into_iter().collect();
@@ -2132,7 +2087,7 @@ impl Workspace {
         .label()
     }
 
-    /// The top bar of the mockup: crumb on the left; the reader's state, cadence, Check me and "more" on the right.
+    /// The top bar of the mockup: crumb on the left; the reader's state, Links, Check me and "more" on the right.
     /// `pane_w`: the width of the page pane (the status words go when it is narrow).
     /// `check_dy`: how far down the pear button sits on this frame (`Shell::check_hop`; 0 at rest).
     pub(crate) fn delu_top_bar(
@@ -2166,31 +2121,6 @@ impl Workspace {
             })
             .unwrap_or_default();
         let (ink, ink2, ink3) = (c(Token::Ink), c(Token::Ink2), c(Token::Ink3));
-        let ghost = |id: &'static str| {
-            div()
-                .id(id)
-                .h(px(if crate::delu_mobile::touch_targets() {
-                    44.
-                } else {
-                    28.
-                }))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .rounded(px(6.))
-                .flex_none()
-                .cursor_default()
-                .text_size(px(if crate::delu_mobile::touch_targets() {
-                    14.5
-                } else {
-                    12.5
-                }))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(ink2)
-                .whitespace_nowrap()
-                .hover(|s| s.bg(c(Token::Paper3)))
-        };
         // no note open (the last one was deleted): the reader's leftovers are not shown
         let reader =
             self.current.is_some() && self.reader.path.is_some() && self.reader.bridge.is_some();
@@ -2231,9 +2161,7 @@ impl Workspace {
         } else {
             status
         };
-        let mode = self.shell_mode_label();
         let record_more = self.more_btn_bounds.clone();
-        let record_mode = self.shell.cadence_bounds.clone();
         // From render time: an outside press has already shut the menu when the click arrives.
         let kbd = |color: Hsla| {
             crate::design::badge::key_hint_style(
@@ -2256,21 +2184,19 @@ impl Workspace {
         // it lands (`chrome::bar_move`).
         let (toggle_dx, group_dx) = crate::shell::chrome::bar_move(true);
         // what room the bar has beside the title: the left side as it is laid out below, the
-        // right-hand controls (More, Check me with its key cap, the cadence, the mic) and the gap
+        // right-hand controls (More, Check me with its key cap, the mic) and the gap
         let arrows_on = !self.focus_mode.on();
         // the measured left side: the shared cluster (toggle, pair) and the gap before the title
         let left = f32::from(crate::shell::chrome::lead())
             + crate::shell::chrome::leading_w(show_toggle, arrows_on)
             + f32::from(crate::shell::chrome::gap());
         // What the right side keeps in any case, and what goes as the room shortens, in the
-        // design's order (design/navigation/desktop-medium.png): the mic's word, then the cadence
-        // list, then the folder and the status words; the title keeps its minimum. Phones keep all.
+        // design's order (design/navigation/desktop-medium.png): the mic's word, then Links,
+        // then the folder and the status words; the title keeps its minimum. Phones keep all.
         let compact = env.layout == crate::delu_mobile::Layout::Compact;
-        // The pill shows on every bar but the phone's (its own dock carries it, B7); a narrow bar
-        // keeps its glyph alone before it goes (B2-42, QA 49 A8: it was gone at 1000).
-        let gx_chip = self.gx_chip(cx).filter(|_| !compact);
-        let chip_text =
-            gx_chip.map(|(n, t, p)| crate::plural::chip_parts(n, t, p).join(" \u{b7} "));
+        // Links shows on every bar but the phone's (its own top bar carries the same button);
+        // a narrow bar drops it whole rather than shrinking it to a glyph or a count.
+        let has_links = self.gx_chip(cx).filter(|_| !compact).is_some();
         let gap = if touch { 6. } else { 10. };
         // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
         // two-pane touch bar shows, 113 on the desktop (the frames' 112).
@@ -2281,7 +2207,6 @@ impl Workspace {
         } else {
             113.
         };
-        let cadence_w = (if touch { 203. } else { 171. }) + gap;
         let mic_full = if touch { 98. } else { 88. };
         let mic_icon = if compact {
             mic_full
@@ -2290,17 +2215,10 @@ impl Workspace {
         } else {
             28.
         };
-        // Check me, the counter and More never leave; phones keep the mic and the cadence too
+        // Check me, the counter and More never leave; phones keep the mic too
         let right_base = if touch { 10. + 44. } else { 14. + 28. }
             + if reader {
-                check_w
-                    + COUNTER_W
-                    + COUNTER_TEXT
-                    + if compact {
-                        mic_icon + cadence_w + 2. * gap
-                    } else {
-                        2. * gap
-                    }
+                check_w + COUNTER_W + COUNTER_TEXT + if compact { mic_icon + gap } else { 2. * gap }
             } else {
                 0.
             };
@@ -2310,8 +2228,8 @@ impl Workspace {
         let title_w =
             bar_text_w(window, &title, size, FontWeight(600.)).clamp(TITLE_MIN, TITLE_MAX);
         // The design's fold order (design/design-notes.md §11.3): below 1000 the folder leaves
-        // the crumb. It must then take no room either, or a hidden crumb costs the Connections
-        // pill its words (QA 56 P3-3: at 820 the pill kept only its count).
+        // the crumb. It must then take no room either, or a hidden crumb costs the Links
+        // button its place (QA 56 P3-3: at 820 the pill kept only its count).
         let folder_can_show = !medium && self.current.is_some() && !folder.is_empty();
         let crumb_w = if folder_can_show {
             // the folder, its 4 px padding, the 8 px gaps around the chevron and the chevron itself
@@ -2322,7 +2240,6 @@ impl Workspace {
         let room = pane_w - left - right_base - BAR_GAP - BAR_EDGE - title_w;
         let extras = if reader && !compact {
             Extras {
-                cadence: cadence_w,
                 mic_icon: mic_icon + gap,
                 mic_label: mic_full - mic_icon,
             }
@@ -2336,7 +2253,7 @@ impl Workspace {
         } else {
             0.
         };
-        // The status words beyond the folded counter, and the chip, measured at their own size.
+        // The status words beyond the folded counter, measured at their own size.
         let words_extra = if reader {
             let n = self.reader.live().count();
             let counter = if n == 1 {
@@ -2357,142 +2274,86 @@ impl Workspace {
             0.
         };
         // A held bar keeps its words where they never fold: they are a fixed cost like Check me,
-        // so the chip, the folder and the extra controls give way instead (QA 50 P2-1: at 1440
+        // so Links, the folder and the extra controls give way instead (QA 50 P2-1: at 1440
         // the Connections pill took the room and "held until you choose" went with it).
         let (room, words_extra) = if held {
             (room - words_extra, 0.)
         } else {
             (room, words_extra)
         };
-        // padding, the graph glyph, the contradiction tile when there are tensions, and the gaps
-        let chip_tensions = gx_chip.map_or(0, |(_, t, _)| t);
-        let chip_w = chip_text.as_deref().map_or(0., |t| {
-            bar_text_w(window, t, 12.5, FontWeight(600.))
-                + 39.
-                + if chip_tensions > 0 { 22. } else { 0. }
-        });
-        // the phone's shape: the glyph, the count, and the tension tile (idea-visualisation §6.13)
-        let chip_count = gx_chip.map_or(0., |(n, _, t)| {
-            bar_text_w(window, &n.to_string(), 12.5, FontWeight(600.))
-                + 33.
-                + 6.
-                + if t > 0 { 22. } else { 0. }
-        });
+        // The Links button measured: padding, the graph glyph, the gap and the word.
+        let links_w = if has_links {
+            bar_text_w(window, "Links", 12.5, FontWeight(600.)) + 39.
+        } else {
+            0.
+        };
         let mut plan = bar_plan_for(
             room,
             title_slack,
             crumb_w,
             words_extra,
-            chip_w,
-            chip_count,
+            links_w,
             extras,
             env.layout.docked() && !touch,
         );
         if compact {
-            (plan.cadence, plan.mic, plan.mic_label) = (true, true, true);
+            plan.mic = true;
+            plan.mic_label = true;
         }
-        let (show_cadence, mic_label) = (plan.cadence, plan.mic_label);
+        let mic_label = plan.mic_label;
         let (show_folder, show_status) = (plan.folder && folder_can_show, plan.words || held);
         // folded: the number of notes beside the mark, as the tablet frame draws it
         let counter = (!show_status)
             .then(|| self.reader.live().count())
             .filter(|n| *n > 0);
-        // The Connections pill (design/mockup.html `.cchip`): 26 high, pill, --paper-3, the graph
-        // glyph at its left and the contradiction tile before the tension count (B2-42). Open, it
-        // keeps an inset 1.5 px --rule-3 outline so nothing moves; pressed, it sits 1 px lower.
-        // Narrow bars keep the count, then the glyph alone, before the chip goes (owner,
-        // 5 Dec 2026; the count is the phone's shape, idea-visualisation §6.13).
-        let chip_el = gx_chip
-            .filter(|_| plan.chip || plan.chip_count || plan.chip_glyph)
-            .map(|(n, t, p)| {
-                let on = self.gx.note_connections;
-                // a new note says so too: the chip is how the Connections are reached (spec 5)
-                let parts = crate::plural::chip_parts(n, t, p);
-                let label = parts.join(" \u{b7} ");
-                let count_only = !plan.chip && plan.chip_count;
-                let glyph_only = !plan.chip && !plan.chip_count;
-                let hue = crate::delu_reader::kinds::style(delu_annot::Kind::Contradiction).hue();
-                let tile = || {
-                    (t > 0).then(|| {
+        // The Links button: 26 high, pill, --paper-3, the graph glyph and the word "Links" —
+        // no counts, no tension tile. Open, it keeps an inset 1.5 px --rule-3 outline so
+        // nothing moves; pressed, it sits 1 px lower. A narrow bar drops it whole.
+        let links_el = (has_links && plan.links).then(|| {
+            let on = self.gx.note_connections;
+            div()
+                .id("tb-conn")
+                .debug_selector(|| "tb-conn".into())
+                .no_drag()
+                .relative()
+                .h(px(if touch { bh } else { 26. }))
+                .pl(px(8.))
+                .pr(px(9.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded_full()
+                .bg(c(Token::Paper3))
+                .text_size(px(12.5))
+                .font_weight(FontWeight(600.))
+                .text_color(ink)
+                .flex_none()
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .hover(|s| s.bg(c(Token::Paper3)))
+                .active(|s| s.top(px(1.)))
+                .child(glyph("dl-graph", ink3))
+                .child(
+                    div()
+                        .debug_selector(|| "tb-conn-label".into())
+                        .child("Links"),
+                )
+                .when(on, |d| {
+                    d.child(
                         div()
-                            .flex_none()
-                            .size(px(16.))
-                            .rounded(px(4.))
-                            .bg(hue.tint)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("kind-contradiction", 12., hue.ink))
-                    })
-                };
-                let text = if plan.chip {
-                    Some(
-                        div()
-                            .debug_selector(|| "tb-conn-full".into())
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(parts[0].clone())
-                            .children(tile())
-                            .children(parts.get(1).cloned())
-                            .children(parts.get(2).cloned()),
+                            .debug_selector(|| "tb-conn-open".into())
+                            .absolute()
+                            .top(px(1.5))
+                            .left(px(1.5))
+                            .right(px(1.5))
+                            .bottom(px(1.5))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(c(Token::Rule3)),
                     )
-                } else if count_only {
-                    Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .debug_selector(|| "tb-conn-count".into())
-                                    .child(n.to_string()),
-                            )
-                            .children(tile()),
-                    )
-                } else {
-                    None
-                };
-                div()
-                    .id("tb-conn")
-                    .debug_selector(|| "tb-conn".into())
-                    .no_drag()
-                    .relative()
-                    .h(px(if touch { bh } else { 26. }))
-                    .pl(px(8.))
-                    .pr(px(9.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded_full()
-                    .bg(c(Token::Paper3))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight(600.))
-                    .text_color(ink)
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c(Token::Paper3)))
-                    .active(|s| s.top(px(1.)))
-                    .when(glyph_only || count_only, |d| d.tip(&label, None))
-                    .child(glyph("dl-graph", ink3))
-                    .children(text)
-                    .when(on, |d| {
-                        d.child(
-                            div()
-                                .debug_selector(|| "tb-conn-open".into())
-                                .absolute()
-                                .top(px(1.5))
-                                .left(px(1.5))
-                                .right(px(1.5))
-                                .bottom(px(1.5))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(c(Token::Rule3)),
-                        )
-                    })
-                    .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
-            });
+                })
+                .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+        });
         div()
             .id("top-bar")
             .debug_selector(|| "top-bar".into())
@@ -2619,25 +2480,9 @@ impl Workspace {
                                 .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
                         }),
                 )
-                // the design's order: status, connections, cadence, Check me, more
-                .children(chip_el)
-                .children(show_cadence.then(|| {
-                    ghost("reader-mode")
-                        .debug_selector(|| "reader-mode".into())
-                        .no_drag()
-                        .relative()
-                        .child(mode)
-                        .child(glyph("dl-chev-d", ink3))
-                        .child(
-                            canvas(move |b, _, _| record_mode.set(Some(b)), |_, _, _, _| {})
-                                .absolute()
-                                .inset_0(),
-                        )
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            w.shell.cadence_open = !w.shell.cadence_open;
-                            cx.notify();
-                        }))
-                }))
+                // the design's order: status, Links, Check me, more (the schedule lives in
+                // the margin column's header and in Settings now)
+                .children(links_el)
                 .children(
                     plan.mic
                         .then(|| self.voice_mic_button_in(touch, mic_label, cx)),
@@ -2712,7 +2557,7 @@ impl Workspace {
             })
     }
 
-    /// The status bar of the mockup: path and saved state on the left; reader, words and format on the right.
+    /// The status bar of the mockup: path and saved state on the left; words and format on the right.
     pub(crate) fn delu_status_bar(
         &mut self,
         safe_bottom: f32,
@@ -2770,20 +2615,6 @@ impl Workspace {
                 "read only"
             }
             _ => "saved",
-        };
-        let reader =
-            self.current.is_some() && self.reader.path.is_some() && self.reader.bridge.is_some();
-        let when = match self.reader.bridge.as_ref().map(|b| b.mode()) {
-            Some(delu_ai::Mode::Manual) => "Delu reads when you ask",
-            Some(delu_ai::Mode::Every5Min) => "Delu reads again every 5 minutes",
-            _ => "Delu reads again when you finish a paragraph",
-        };
-        let state = if self.reader.consent_held {
-            "no draft sent until you choose".to_string()
-        } else if self.reader.busy() {
-            "Delu is reading\u{2026}".to_string()
-        } else {
-            when.to_string()
         };
         // The path and the saved state sit on the pane's left edge, which moves the whole
         // sidebar's width as the room opens or closes (the right-hand words and the count stay on
@@ -2849,16 +2680,6 @@ impl Workspace {
                             }),
                     )),
             )
-            .when(reader, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(div().size(px(6.)).rounded_full().bg(c(Token::Ink4)))
-                        .child(state),
-                )
-            })
             .when(self.current.is_some(), |d| {
                 d.child(
                     div()
@@ -3091,14 +2912,16 @@ mod tests {
     }
 
     /// The plan against the widths measured in design/navigation (a headless render of
-    /// mockup-navigation.html, 4 Dec 2026): each frame's content at its pane width.
+    /// mockup-navigation.html, 4 Dec 2026): each frame's content at its pane width. The
+    /// cadence list has left the bar (it lives in the margin header now), so the frames'
+    /// 171 px cadence reserve is gone from the right side below.
     #[test]
     fn top_bar_plan_matches_the_frames() {
         use super::*;
-        // the frames have no mic button: More, Check me, the cadence, the counter, three gaps
-        let desk_right = 14. + 28. + 112. + 171. + COUNTER_W + 30.;
+        // the frames have no mic button: More, Check me, the counter, two gaps
+        let desk_right = 14. + 28. + 112. + COUNTER_W + 20.;
         let room = |pane: f32, left: f32, right: f32| pane - left - right - BAR_GAP - TITLE_MIN;
-        // desktop-expanded (pane 898, left 86): the status words and the folder, no chip
+        // desktop-expanded (pane 898, left 86): the status words and the folder, no Links
         let status = words_w("4 notes · 1 open point".chars().count(), false);
         assert!((status - 147.).abs() < 12., "{status}");
         let p = bar_plan(
@@ -3107,121 +2930,75 @@ mod tests {
             folder_w("Essays"),
             status - COUNTER_W,
             0.,
-            0.,
             Extras::default(),
         );
         assert_eq!(
             p,
             BarPlan {
                 folder: true,
-                chip: false,
-                chip_count: false,
-                chip_glyph: false,
+                links: false,
                 words: true,
-                cadence: false,
                 mic: false,
                 mic_label: false
             }
         );
-        // desktop-note (pane 1190, left 86, "Reading notes", the chip): everything
+        // desktop-note (pane 1190, left 86, "Reading notes", Links): everything
         let w = words_w("Delu · read to ¶3 · 1 note".chars().count(), false) - COUNTER_W;
         let p = bar_plan(
             room(1190., 86., desk_right),
             0.,
             folder_w("Reading notes"),
             w,
-            chip_w("6 connections".len()),
-            chip_count_w(2),
+            links_w(),
             Extras::default(),
         );
         assert_eq!(
             p,
             BarPlan {
                 folder: true,
-                chip: true,
-                chip_count: false,
-                chip_glyph: false,
+                links: true,
                 words: true,
-                cadence: false,
                 mic: false,
                 mic_label: false
             }
         );
-        // the folder is asked first (QA 45 item 1: it shows whenever it fits), then the chip, then
-        // the words fold to the counter
+        // the folder is asked first (QA 45 item 1: it shows whenever it fits), then Links,
+        // then the words fold to the counter. At 910 the frame folded the words to keep the
+        // cadence list; with the list gone from the bar, everything fits.
         let p = bar_plan(
             room(910., 86., desk_right),
             0.,
             folder_w("Reading notes"),
             w,
-            chip_w(13),
-            chip_count_w(2),
+            links_w(),
             Extras::default(),
         );
         assert_eq!(
             p,
             BarPlan {
                 folder: true,
-                // the pill's words do not fit; its count does, and the title keeps its whole width
-                chip: false,
-                chip_count: true,
-                chip_glyph: false,
-                words: false,
-                cadence: false,
+                links: true,
+                words: true,
                 mic: false,
                 mic_label: false
             }
         );
-        // a long status ("Delu · read to ¶10 · 5 notes · 1 open point") and the longest chip
+        // a long status ("Delu · read to ¶10 · 5 notes · 1 open point") beside Links
         let long = words_w(
             "Delu · read to ¶10 · 5 notes · 1 open point"
                 .chars()
                 .count(),
             false,
         ) - COUNTER_W;
-        let chip = chip_w("24 connections · 1 tension · 1 proposed".len());
-        assert!(
-            bar_plan(
-                long + chip + 1.,
-                0.,
-                0.,
-                long,
-                chip,
-                chip_count_w(2),
-                Extras::default()
-            )
-            .chip
-        );
-        assert!(
-            bar_plan(
-                chip + 1.,
-                0.,
-                0.,
-                long,
-                chip,
-                chip_count_w(2),
-                Extras::default()
-            )
-            .chip
-        );
-        assert!(
-            bar_plan(
-                long + chip + 1.,
-                0.,
-                0.,
-                long,
-                chip,
-                chip_count_w(2),
-                Extras::default()
-            )
-            .words
-        );
+        let links = links_w();
+        assert!(bar_plan(long + links + 1., 0., 0., long, links, Extras::default()).links);
+        assert!(bar_plan(links + 1., 0., 0., long, links, Extras::default()).links);
+        assert!(bar_plan(long + links + 1., 0., 0., long, links, Extras::default()).words);
         let p = bar_plan(
             room(780., 86., desk_right),
             0.,
             folder_w("Essays"),
             status - COUNTER_W,
-            0.,
             0.,
             Extras::default(),
         );
@@ -3229,31 +3006,28 @@ mod tests {
             p,
             BarPlan {
                 folder: true,
-                chip: false,
-                chip_count: false,
-                chip_glyph: false,
-                words: false,
-                cadence: false,
+                links: false,
+                words: true,
                 mic: false,
                 mic_label: false
             }
         );
-        // tablet-portrait-note (pane 820, left 160, right 425 with the counter): folded to the counter
-        let touch_right = 10. + 44. + 99. + 203. + 44. + COUNTER_W + 24.;
+        // tablet-portrait-note (pane 820, left 160, right with the counter; the cadence
+        // list's 203 is gone from this bar too, so the words now fit beside the counter)
+        let touch_right = 10. + 44. + 99. + 44. + COUNTER_W + 24.;
         let p = bar_plan(
             room(820., 160., touch_right),
             0.,
             0.,
             words_w("4 notes".len(), true) - COUNTER_W,
             0.,
-            0.,
             Extras::default(),
         );
-        assert!(!p.words);
-        // the measured widths of the folder and the chip
+        assert!(p.words);
+        // the measured widths of the folder and Links
         assert!((folder_w("Essays") - 76.).abs() < 6.);
         assert!((folder_w("Reading notes") - 119.).abs() < 6.);
-        assert!((chip_w("6 connections".len()) - 135.).abs() < 6.);
+        assert!((links_w() - 76.).abs() < 6.);
     }
 
     /// QA 45 item 1: the folder is kept while it fits, the title giving up room first.
@@ -3261,89 +3035,48 @@ mod tests {
     fn the_folder_is_kept_before_the_title_is_cut() {
         use super::*;
         // no room beyond the title, but the title could be cut by 100: the folder stays
-        assert!(bar_plan(0., 100., 90., 40., 60., chip_count_w(2), Extras::default()).folder);
-        assert!(!bar_plan(0., 80., 90., 40., 60., chip_count_w(2), Extras::default()).folder);
+        assert!(bar_plan(0., 100., 90., 40., 60., Extras::default()).folder);
+        assert!(!bar_plan(0., 80., 90., 40., 60., Extras::default()).folder);
         // and it does not wait for the status words
-        assert!(bar_plan(95., 0., 90., 40., 60., chip_count_w(2), Extras::default()).folder);
+        assert!(bar_plan(95., 0., 90., 40., 60., Extras::default()).folder);
     }
 
-    /// Owner, 5 Dec 2026: the pill loses its words first (the glyph and count stay), then the
-    /// count, then it goes; all before the title is cut below its minimum.
+    /// Links is whole or gone: one button, glyph and word together, with no count-only or
+    /// glyph-only fallback; all before the title is cut below its minimum.
     #[test]
-    fn the_chip_loses_its_words_before_it_goes() {
+    fn the_links_button_is_whole_or_gone() {
         use super::*;
-        let chip = chip_w("6 connections".len());
-        assert!(chip > chip_w_icon());
-        assert!(
-            bar_plan(
-                chip + 1.,
-                0.,
-                0.,
-                0.,
-                chip,
-                chip_count_w(2),
-                Extras::default()
-            )
-            .chip
-        );
-        // one pixel short of the words: the count, still saying how many
-        let p = bar_plan(
-            chip - 1.,
-            0.,
-            0.,
-            0.,
-            chip,
-            chip_count_w(2),
-            Extras::default(),
-        );
-        assert!(p.chip_count && !p.chip && !p.chip_glyph);
-        let p = bar_plan(
-            chip_count_w(2) - 1.,
-            0.,
-            0.,
-            0.,
-            chip,
-            chip_count_w(2),
-            Extras::default(),
-        );
-        assert!(p.chip_glyph && !p.chip && !p.chip_count);
-        let p = bar_plan(
-            chip_w_icon() - 1.,
-            0.,
-            0.,
-            0.,
-            chip,
-            chip_count_w(2),
-            Extras::default(),
-        );
-        assert!(!p.chip && !p.chip_count && !p.chip_glyph);
-        // no connections: no pill, and no room spent on its glyph
-        assert!(!bar_plan(100., 0., 0., 0., 0., 0., Extras::default()).chip_glyph);
+        let links = links_w();
+        assert!(bar_plan(links + 1., 0., 0., 0., links, Extras::default()).links);
+        // one pixel short of the whole button: it goes, rather than shrinking
+        assert!(!bar_plan(links - 1., 0., 0., 0., links, Extras::default()).links);
+        assert!(!bar_plan(1., 0., 0., 0., links, Extras::default()).links);
+        // no Links (no open note): no button, and no room spent on it
+        assert!(!bar_plan(100., 0., 0., 0., 0., Extras::default()).links);
     }
 
-    /// QA 55 D1: at 1440 with the library open the wide bar keeps Speak (with its word) and the
-    /// cadence list, and the Connections pill gives way first (design/voice/desktop-entry.png,
-    /// which shows Speak and no pill at that width).
+    /// QA 55 D1: at 1440 with the library open the wide bar keeps Speak (with its word)
+    /// and the Links button gives way first (design/voice/desktop-entry.png,
+    /// which shows Speak and no Links button at that width).
     #[test]
-    fn the_wide_bar_keeps_speak_before_the_pill() {
+    fn the_wide_bar_keeps_speak_before_links() {
         use super::*;
         let extras = Extras {
-            cadence: 181.,
             mic_icon: 38.,
             mic_label: 60.,
         };
-        let chip = chip_w("6 connections".len());
-        // room for the pill and the cadence, and no more
-        let room = chip + 181. + 10.;
-        let wide = bar_plan_for(room, 0., 0., 0., chip, chip_count_w(2), extras, true);
-        assert!(wide.cadence && wide.mic && wide.mic_label);
-        assert!(!wide.chip);
-        // the same room in the medium order spends it on the pill and loses Speak
-        let medium = bar_plan(room, 0., 0., 0., chip, chip_count_w(2), extras);
-        assert!(medium.chip && !medium.mic && !medium.mic_label);
+        let links = links_w();
+        // room for Speak with its word and Links, and one pixel less
+        let room = links + 38. + 60. - 1.;
+        let wide = bar_plan_for(room, 0., 0., 0., links, extras, true);
+        assert!(wide.mic && wide.mic_label);
+        assert!(!wide.links);
+        // the same room in the medium order spends it on Links and loses Speak's word
+        let medium = bar_plan(room, 0., 0., 0., links, extras);
+        assert!(medium.links && medium.mic && !medium.mic_label);
     }
 
-    /// QA 24 item 7: at medium widths the title is whole and Speak, the mode list and the chip go
+    /// QA 24 item 7: at medium widths the title is whole and Speak and Links go
     /// before it is cut (design/navigation/desktop-medium.png).
     #[test]
     fn the_title_is_kept_whole_before_the_optional_controls() {
@@ -3354,39 +3087,22 @@ mod tests {
         );
         assert!(title > TITLE_MIN && title <= TITLE_MAX, "{title}");
         let extras = Extras {
-            cadence: 181.,
             mic_icon: 38.,
             mic_label: 60.,
         };
-        let chip = chip_w(13);
+        let links = links_w();
         // plenty of room: everything
-        let p = bar_plan(900., 0., 80., 90., chip, chip_count_w(2), extras);
-        assert!(p.chip && p.cadence && p.mic && p.mic_label && p.words && p.folder);
-        // short of room: the folder, the words, the mic's word and then the mic go first, the chip last
-        let p = bar_plan(
-            chip + 181. + 38. + 10.,
-            0.,
-            0.,
-            90.,
-            chip,
-            chip_count_w(2),
-            extras,
-        );
-        assert!(p.chip && p.cadence && p.mic && !p.mic_label && !p.words);
-        let p = bar_plan(
-            chip + 181. + 10.,
-            0.,
-            0.,
-            90.,
-            chip,
-            chip_count_w(2),
-            extras,
-        );
-        assert!(p.chip && p.cadence && !p.mic);
-        let p = bar_plan(chip + 10., 0., 0., 90., chip, chip_count_w(2), extras);
-        assert!(p.chip && !p.cadence);
+        let p = bar_plan(900., 0., 80., 90., links, extras);
+        assert!(p.links && p.mic && p.mic_label && p.words && p.folder);
+        // short of room: the words, the mic's word and then the mic go first, Links last
+        let p = bar_plan(links + 38. + 10., 0., 0., 90., links, extras);
+        assert!(p.links && p.mic && !p.mic_label && !p.words);
+        let p = bar_plan(links + 10., 0., 0., 90., links, extras);
+        assert!(p.links && !p.mic);
+        let p = bar_plan(links - 1., 0., 0., 90., links, extras);
+        assert!(!p.links);
         // no room left after the whole title: only Check me, the counter and More remain
-        let p = bar_plan(0., 0., 80., 90., chip, chip_count_w(2), extras);
-        assert!(!p.chip && !p.cadence && !p.mic && !p.words && !p.folder);
+        let p = bar_plan(0., 0., 80., 90., links, extras);
+        assert!(!p.links && !p.mic && !p.words && !p.folder);
     }
 }

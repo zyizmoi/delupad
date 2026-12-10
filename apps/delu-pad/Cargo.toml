@@ -59,6 +59,12 @@ devtools = ["gpui/render-counts"]
 # `render-counts` counters, plus a fixed ring of per-frame costs (patch 0099), and the HUD's phases
 # as trace sections so a Perfetto capture names them (patch 0123).
 perf-hud = ["gpui/render-counts", "trace-slices"]
+# The phone dock's mic (src/delu_mobile/bottom_bar.rs, `DOCK_MIC`): the dev recipes that carry
+# the Perf HUD pass it, so voice capture stays testable on a phone in dev; the default (shipped)
+# graph and every release/CI build hide the dock mic. The top-bar mic is not gated by this.
+# TODO(owner): decide whether production ships the dock mic; flip this in the dev recipes (or
+# delete the bb-speak child) to settle it.
+dock-mic = []
 # Named sections for a frame's phases (vendor patch 0123): `gpui` opens them around the draw and
 # its phases, `gpui_renderer_wgpu` around acquire, scene, upload, encode, submit and present, and
 # `gpui_platform_android` installs ATrace as the sink, so Android's System Tracing records them as slices
