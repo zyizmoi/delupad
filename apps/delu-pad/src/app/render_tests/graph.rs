@@ -1096,3 +1096,349 @@ fn the_phone_connections_sheet_carries_the_tensions_tab(cx: &mut TestAppContext)
         "back to List in the sheet"
     );
 }
+
+// ---- Connections slice D: live similarity (trigger, consent, signal, Not related) ----
+
+/// Slice D: the live query runs on a pause, never per keystroke and never at idle.
+/// unchanged-hash evaluates and not-yet-due evaluates run nothing; the due evaluate
+/// runs exactly one; pref off and unfocused run nothing ever.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    // The test window reports inactive on attach; the run's focus gate reads this.
+    ws.update(cx, |w, _cx| w.reader.window_active = true);
+    let note = ws.read_with(cx, |w, _| w.reader.path.clone().expect("a note is open"));
+    let text = "Minimum lot sizes make housing cost more for everyone here.";
+    let armed = ws.update(cx, |w, cx| {
+        w.gx_live_arm_text(10_000, 1_500, &note, 0, text, cx)
+    });
+    assert!(armed, "pref on: the paragraph arms the pause timer");
+    for now in [10_000_u64, 11_000] {
+        ws.update(cx, |w, cx| w.gx_live_evaluate(now, cx));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.gx.live_queries_run),
+            0,
+            "not due at {now} ms"
+        );
+    }
+    ws.update(cx, |w, cx| w.gx_live_evaluate(11_500, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.live_queries_run),
+        1,
+        "due: exactly one query"
+    );
+    ws.update(cx, |w, cx| w.gx_live_evaluate(13_000, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.live_queries_run),
+        1,
+        "unchanged hash: still one"
+    );
+    // Never twice for the same context text (owner, CPU first): re-arming the
+    // words that just ran arms nothing, and no later evaluate queries them again.
+    let armed = ws.update(cx, |w, cx| {
+        w.gx_live_arm_text(14_000, 1_500, &note, 0, text, cx)
+    });
+    assert!(!armed, "same context text as the last run: no second query");
+    ws.update(cx, |w, cx| w.gx_live_evaluate(20_000, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.live_queries_run),
+        1,
+        "the last-queried hash gates every later arm"
+    );
+    // Typing resumes: the pending query is dropped and its wake cancelled, so the
+    // due evaluate runs nothing for the stale text.
+    let armed = ws.update(cx, |w, cx| {
+        w.gx_live_arm_text(
+            21_000,
+            1_500,
+            &note,
+            0,
+            "A fresh paragraph typed after the pause ended.",
+            cx,
+        )
+    });
+    assert!(armed, "new words arm a new pause");
+    ws.update_in(cx, |w, window, cx| w.reader_changed(window, cx));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.live_wake.is_none()),
+        "typing resumed: the wake is cancelled"
+    );
+    ws.update(cx, |w, cx| w.gx_live_evaluate(22_500, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.live_queries_run),
+        1,
+        "the dropped pending query never runs"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(Some(false));
+    let armed = ws.update(cx, |w, cx| {
+        w.gx_live_arm_text(
+            20_000,
+            1_500,
+            &note,
+            0,
+            "Another paragraph with at least five whole words.",
+            cx,
+        )
+    });
+    assert!(!armed, "pref off: the arm does nothing");
+    ws.update(cx, |w, cx| w.gx_live_evaluate(30_000, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.live_queries_run),
+        1,
+        "pref off: no query at any time"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    ws.update(cx, |w, cx| {
+        w.reader.window_active = false;
+        cx.notify();
+    });
+    let armed = ws.update(cx, |w, cx| {
+        w.gx_live_arm_text(
+            40_000,
+            1_500,
+            &note,
+            0,
+            "Yet another paragraph with plenty of words in it.",
+            cx,
+        )
+    });
+    assert!(armed);
+    ws.update(cx, |w, cx| w.gx_live_evaluate(41_500, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.live_queries_run),
+        1,
+        "unfocused: dropped"
+    );
+    ws.update(cx, |w, _cx| w.reader.window_active = true);
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Slice D: opt-in is off by default. The group shows its off state, the consent card
+/// appears only on the Turn on tap, and declining leaves the preference false.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn opt_in_default_is_off(cx: &mut TestAppContext) {
+    use crate::delu_sync::capability::set_for_test;
+    crate::delu_sync::prefs::set_meaning_for_test(Some(false));
+    set_for_test(None);
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-off").is_some(),
+        "the off state heads the list at 1440"
+    );
+    assert!(
+        cx.debug_bounds("gx-live-consent").is_none(),
+        "no consent card until Turn on"
+    );
+    assert!(
+        cx.debug_bounds("tb-conn-live-dot").is_none(),
+        "no signal dot while off"
+    );
+    let turn_on = cx
+        .debug_bounds("gx-live-turn-on")
+        .expect("the Turn on button");
+    cx.simulate_click(turn_on.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-consent").is_some(),
+        "consent appears on the tap"
+    );
+    assert!(
+        !crate::delu_sync::prefs::get().meaning_search,
+        "showing consent does not turn it on"
+    );
+    let not_now = cx
+        .debug_bounds("gx-live-not-now")
+        .expect("the Not now button");
+    cx.simulate_click(not_now.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-consent").is_none(),
+        "declined: card gone"
+    );
+    assert!(
+        !crate::delu_sync::prefs::get().meaning_search,
+        "declining leaves the preference false"
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-live-off").is_some(),
+        "the off state heads the sheet at 390"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+}
+
+/// Slice D: group states (indexing, hits, dot at both widths) and switch-off cleanup.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn live_group_states(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::{LiveHit, LiveQuery};
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    // Model ready. The harness build installs its (dim-0, embedder-less) index, so
+    // the group is ready with nothing close: the empty state. The indexing state
+    // itself is covered by the `live_state` unit test beside the panel code.
+    ws.update(cx, |w, _cx| {
+        w.sync.embed = crate::delu_sync::EmbedPhase::Ready;
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-empty").is_some(),
+        "on, ready, nothing close: the empty state at 1440"
+    );
+    let (note, other) = ws.read_with(cx, |w, _| {
+        let note = w.reader.path.clone().expect("a note is open");
+        let other = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel != note)
+            .map(|e| e.meta.rel.clone())
+            .expect("a second note");
+        (note, other)
+    });
+    let query = "Cities copy the same parking quota everywhere.";
+    ws.update(cx, |w, cx| {
+        w.gx.live_for = Some(LiveQuery {
+            note_rel: note.clone(),
+            block: 0,
+            hash: delu_graph::content_hash(query),
+            text: query.to_owned(),
+            due_ms: 0,
+            done: true,
+            finished: false,
+        });
+        w.gx.live_hits = vec![LiveHit {
+            key: delu_graph::NoteKey::new(&other).expect("a note key"),
+            block: 1,
+            bytes: 0..10,
+            score: 0.9,
+            quote: "Cities copy the same parking quota.".to_owned(),
+            hit_text: "Cities copy the same parking quota.".to_owned(),
+        }];
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-hit-0").is_some(),
+        "hit row at 1440"
+    );
+    assert!(
+        cx.debug_bounds("gx-live-quote-0").is_some(),
+        "passage quoted word for word"
+    );
+    assert!(
+        cx.debug_bounds("tb-conn-live-dot").is_some(),
+        "desktop Links dot"
+    );
+    assert!(
+        cx.debug_bounds("gx-live-subline").is_some(),
+        "header subline"
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("gx-live-hit-0").is_some(), "hit row at 390");
+    assert!(
+        cx.debug_bounds("phone-conn-live-dot").is_some(),
+        "phone Links dot"
+    );
+    let ran_before = ws.read_with(cx, |w, _| w.gx.live_queries_run);
+    let armed_wake = ws.update(cx, |w, cx| {
+        let now = crate::delu_reader::clock::now_ms();
+        assert!(
+            w.gx_live_arm_text(now, 1_500, &note, 0, query, cx),
+            "pref on: armed"
+        );
+        w.gx.live_wake.is_some()
+    });
+    assert!(armed_wake, "a wake is pending before switch-off");
+    ws.update(cx, |w, cx| w.sync_set_meaning_search(false, cx));
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.live_hits.is_empty(), "switch-off clears hits");
+        assert!(w.gx.live_for.is_none(), "switch-off clears the armed query");
+        assert!(w.gx.live_wake.is_none(), "switch-off cancels the wake");
+        assert_eq!(w.gx.live_queries_run, ran_before, "counter frozen");
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("tb-conn-live-dot").is_none(),
+        "no dot after switch-off"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Slice D: "Not related" on a live hit removes it in the panel at once (the sticky
+/// log entry and lapse rules are the core test beside `dismiss_passage`).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn live_not_related_removes_the_hit(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::{LiveHit, LiveQuery};
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1440., 900.));
+    let (note, other) = ws.read_with(cx, |w, _| {
+        let note = w.reader.path.clone().expect("a note is open");
+        let other = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel != note)
+            .map(|e| e.meta.rel.clone())
+            .expect("a second note");
+        (note, other)
+    });
+    let query = "Cities copy the same parking quota everywhere.";
+    let hit_text = "Cities copy the same parking quota.";
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        w.gx.live_for = Some(LiveQuery {
+            note_rel: note.clone(),
+            block: 0,
+            hash: delu_graph::content_hash(query),
+            text: query.to_owned(),
+            due_ms: 0,
+            done: true,
+            finished: false,
+        });
+        w.gx.live_hits = vec![LiveHit {
+            key: delu_graph::NoteKey::new(&other).expect("a note key"),
+            block: 1,
+            bytes: 0..10,
+            score: 0.9,
+            quote: hit_text.to_owned(),
+            hit_text: hit_text.to_owned(),
+        }];
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let no = cx.debug_bounds("gx-live-no-0").expect("Not related button");
+    cx.simulate_click(no.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.live_hits.is_empty(), "hit removed at once")
+    });
+    assert!(
+        cx.debug_bounds("tb-conn-live-dot").is_none(),
+        "dot goes with last hit"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}

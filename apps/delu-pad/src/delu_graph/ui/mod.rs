@@ -184,6 +184,38 @@ pub(crate) struct Memo {
     table: Option<(u64, u16, (usize, bool), Rc<Vec<lists::TableRow>>)>,
 }
 
+/// One armed live-similarity query (connections slice D): the caret paragraph it is
+/// for, by note, block ordinal and content hash, and when the writing pause is due.
+/// Session-only state; the paragraph text is the query, never written anywhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LiveQuery {
+    pub(crate) note_rel: String,
+    pub(crate) block: u32,
+    pub(crate) hash: u64,
+    pub(crate) text: String,
+    pub(crate) due_ms: u64,
+    /// This paragraph already had its one query (or its gate dropped it): the hash
+    /// gate for the idle counter. A changed hash re-arms through `gx_live_arm`.
+    pub(crate) done: bool,
+    /// Armed because the caret left this paragraph finished (delay 0), not by the
+    /// pause: typing in the next paragraph does not drop it, and the run does not
+    /// re-check the caret against it.
+    pub(crate) finished: bool,
+}
+
+/// One live hit, grounded: the other note's passage quoted word for word (`quote`),
+/// plus the block's full text (`hit_text`) the "Not related" basis is made from.
+/// Bounded by the query cap (5) and the armed paragraph that produced them.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LiveHit {
+    pub(crate) key: delu_graph::NoteKey,
+    pub(crate) block: u32,
+    pub(crate) bytes: std::ops::Range<usize>,
+    pub(crate) score: f32,
+    pub(crate) quote: String,
+    pub(crate) hit_text: String,
+}
+
 /// The Graph's view state, one per window.
 pub(crate) struct GraphUi {
     /// The engine's answers kept between draws.
@@ -269,6 +301,17 @@ pub(crate) struct GraphUi {
     /// The camera Back restored, as kept in the history, and what it came to: while the camera is
     /// still that, a layout that comes out differently draws the same picture.
     pub(crate) restored: Option<([f32; 3], Camera)>,
+    /// Live similarity (slice D): the hits for the armed paragraph, the armed query
+    /// itself, its one pending wake, how many queries ran, and the consent card.
+    /// All session-only; nothing here is written to a note.
+    pub(crate) live_hits: Vec<LiveHit>,
+    pub(crate) live_for: Option<LiveQuery>,
+    pub(crate) live_wake: Option<gpui::Task<()>>,
+    pub(crate) live_queries_run: usize,
+    pub(crate) live_consent: bool,
+    /// (note, paragraph hash) of the last query that actually ran: the same context
+    /// text is never queried twice (owner, CPU first). Cleared on switch-off.
+    pub(crate) live_queried: Option<(String, u64)>,
 }
 
 impl Default for GraphUi {
@@ -325,6 +368,12 @@ impl Default for GraphUi {
             sheet_scope: None,
             page: page::PageViews::default(),
             restored: None,
+            live_hits: Vec::new(),
+            live_for: None,
+            live_wake: None,
+            live_queries_run: 0,
+            live_consent: false,
+            live_queried: None,
         }
     }
 }
@@ -1156,5 +1205,119 @@ mod find_tests {
         assert_eq!(pick_title(n.into_iter(), "n sl").as_deref(), Some("a.md"));
         assert_eq!(pick_title(n.into_iter(), "zzz"), None);
         assert_eq!(pick_title(n.into_iter(), ""), None);
+    }
+}
+
+/// Slice D unit tests for the live group's state and dismissal filter. They live
+/// here, not in panel.rs: a `#[test]` in panel.rs takes the crate past its recursion
+/// limit while expanding (the panel's view chains are the deepest in the crate).
+#[cfg(test)]
+mod live_panel_tests {
+    use crate::delu_graph::ui::panel::{LiveState, live_hit_dismissed, live_state};
+    use crate::delu_sync::EmbedPhase;
+    use crate::delu_sync::capability::MeaningSearch;
+    use delu_graph::{EdgeType, NoteKey};
+
+    /// The group's state is a pure read of capability, preference, phase, index
+    /// readiness and hits — off by default, the browser build desktop-only.
+    #[test]
+    fn live_state_covers_every_group_state() {
+        let off = EmbedPhase::Off;
+        assert_eq!(
+            live_state(MeaningSearch::DesktopOnly, true, false, &off, true, 3),
+            LiveState::DesktopOnly
+        );
+        assert_eq!(
+            live_state(MeaningSearch::NeedsDownload, false, false, &off, false, 0),
+            LiveState::Off
+        );
+        assert_eq!(
+            live_state(MeaningSearch::NeedsDownload, false, true, &off, false, 0),
+            LiveState::Consent
+        );
+        assert_eq!(
+            live_state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &EmbedPhase::Downloading,
+                false,
+                0
+            ),
+            LiveState::Downloading
+        );
+        assert_eq!(
+            live_state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &EmbedPhase::Failed("offline".into()),
+                false,
+                0
+            ),
+            LiveState::Failed("offline".into())
+        );
+        assert_eq!(
+            live_state(
+                MeaningSearch::Ready,
+                true,
+                false,
+                &EmbedPhase::Ready,
+                false,
+                0
+            ),
+            LiveState::Indexing
+        );
+        assert_eq!(
+            live_state(
+                MeaningSearch::Ready,
+                true,
+                false,
+                &EmbedPhase::Ready,
+                true,
+                0
+            ),
+            LiveState::Empty
+        );
+        assert_eq!(
+            live_state(
+                MeaningSearch::Ready,
+                true,
+                false,
+                &EmbedPhase::Ready,
+                true,
+                2
+            ),
+            LiveState::Hits
+        );
+    }
+
+    /// The query-time filter matches by derived edge and basis in either order, and
+    /// by nothing weaker (a changed passage lapses it).
+    #[test]
+    fn live_hit_dismissed_matches_basis_in_either_order() {
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Lots.md").unwrap(),
+        );
+        let (query, hit) = ("the query words here", "the hit words there");
+        let stored = crate::delu_graph::build::basis(
+            delu_graph::content_hash(hit),
+            delu_graph::content_hash(query),
+        );
+        let snap = vec![(
+            delu_graph::EdgeId::derive(EdgeType::SimilarTo, a.as_str(), b.as_str(), ""),
+            stored,
+        )];
+        assert!(live_hit_dismissed(&a, &b, query, hit, &snap));
+        assert!(!live_hit_dismissed(
+            &a,
+            &b,
+            query,
+            "the hit words changed",
+            &snap
+        ));
+        let other = NoteKey::new("Other.md").unwrap();
+        assert!(!live_hit_dismissed(&a, &other, query, hit, &snap));
     }
 }
