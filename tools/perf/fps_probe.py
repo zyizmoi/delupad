@@ -36,6 +36,9 @@ def scenario_script():
     lines = [
         "resize 1440 800",
         "sleep 3000",
+        # a scripted window is never key/active, and GPUI throttles an inactive window's
+        # frames to 33 ms; make it key so the probe measures the focused app the owner runs
+        "activate",
         # open the realistic long note and settle
         "key cmd-k",
         "type Perf Scroll Note",
@@ -68,9 +71,20 @@ def scenario_script():
         "frames fling-bigwheel",
         # sidebar wheel scroll (the Wide layout's desktop sidebar at 1440)
         "framesreset",
-        "pace 8 150 wheel 120 400 30",
+        "move 120 400",
+        "sleep 200",
+        "pace 8 150 wheel 120 400 -30",
         "sleep 500",
         "frames sidebar-wheel",
+        # the sidebar toggle's 300 ms slide (the owner's fps 73.9 anecdote in PERFORMANCE.md)
+        "framesreset",
+        "key cmd-alt-b",
+        "sleep 1500",
+        "frames sidebar-toggle",
+        "framesreset",
+        "key cmd-alt-b",
+        "sleep 1500",
+        "frames sidebar-toggle-back",
         # typing at the end of the 1,000,000-character note
         "key cmd-k",
         "type Perf Million",
@@ -179,7 +193,15 @@ def scenario_script():
         "sleep 800",
         "frames resize-back",
     ]
-    return "\n".join(lines) + "\n"
+    # Re-activate before each scenario: anything (a screenshot capture, another app on this
+    # machine) can resign the window key mid-probe, and an inactive window's frames are
+    # throttled to 33 ms by GPUI, which would hide the real cadence.
+    expanded = []
+    for line in lines:
+        if line == "framesreset":
+            expanded.append("activate")
+        expanded.append(line)
+    return "\n".join(expanded) + "\n"
 
 
 def library(tmp):
@@ -188,7 +210,14 @@ def library(tmp):
     subprocess.run([sys.executable, gen, "--vault", "2000", lib], check=True)
     subprocess.run([sys.executable, gen, "--md", lib], check=True)
     with open(os.path.join(lib, "preferences.json"), "w") as fh:
-        fh.write('{"english":true,"theme":"craft","developer_mode":true}\n')
+        fh.write('{"english":true,"theme":"craft"}\n')
+    # Developer mode (the Perf HUD, hence frame recording) lives in the settings store,
+    # as in idle_probe's fixture; seen_version/start_folder keep first-run pages out.
+    settings = os.path.join(lib, ".delu", "library")
+    os.makedirs(settings, exist_ok=True)
+    with open(os.path.join(settings, "preferences.json"), "w") as fh:
+        json.dump({"seen_version": "0.2.0", "start_folder": False, "auto_update": False,
+                   "developer_mode": True}, fh)
     return lib
 
 
@@ -248,8 +277,11 @@ def main():
             sys.exit(f"fps probe run failed ({child.returncode}); tail:\n{log[-2500:]}")
         if not rows:
             sys.exit(f"no frames lines in the harness log; tail:\n{log[-2500:]}")
+        shots = sorted(f for f in os.listdir(work) if f.endswith(".png"))
+        for name in shots:
+            shutil.copy(os.path.join(work, name), os.path.join(out, name))
         with open(os.path.join(out, "fps.json"), "w") as fh:
-            json.dump({"rows": rows, "shots": sorted(os.listdir(os.path.join(work, "shots"))) if os.path.isdir(os.path.join(work, "shots")) else []}, fh, indent=2)
+            json.dump({"rows": rows, "shots": shots}, fh, indent=2)
         shutil.copy(os.path.join(work, "log"), os.path.join(out, "harness.log"))
         print(f"{'label':<22} {'refresh':>8} {'iv p50/p95/p99':>22} {'missed':>10} {'cost p95':>9} {'over':>5} {'present p95':>11} {'input p95':>10}")
         for r in rows:
