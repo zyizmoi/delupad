@@ -1156,6 +1156,7 @@ fn preview_glide_new(block: BlockId) -> PreviewGlide {
         paint: Rc::new(ReflowPaint {
             block,
             units: Rc::new(RefCell::new(Vec::new())),
+            glyphs: Rc::new(RefCell::new(Vec::new())),
         }),
         frame: None,
         cur: Vec::new(),
@@ -1451,6 +1452,7 @@ impl Reflow {
                     })
                     .collect(),
             )),
+            glyphs: Rc::new(RefCell::new(Vec::new())),
         });
         let n = units.len();
         let mut r = Reflow {
@@ -1735,6 +1737,7 @@ impl GapReflow {
                     })
                     .collect(),
             )),
+            glyphs: Rc::new(RefCell::new(Vec::new())),
         });
         let n = units.len();
         let mut g = GapReflow {
