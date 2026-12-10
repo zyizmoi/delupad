@@ -1424,14 +1424,14 @@ fn chips_bar(press: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> S
             .child(
                 div()
                     .font_family(theme::MONO_FONT)
-                    .text_size(px(14.))
+                    .text_size(px(12.5))
                     .text_color(ink(Token::Ink3))
                     .child(sym),
             )
             .child(
                 div()
-                    .text_size(px(14.5))
-                    .font_weight(FontWeight(650.))
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight(600.))
                     .text_color(ink(Token::Ink))
                     .child(label),
             )
