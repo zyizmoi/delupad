@@ -191,10 +191,21 @@ build_id() {
 # The Android versionCode and the macOS CFBundleVersion: strictly increasing with every commit, and
 # always above every code the old version-derived scheme shipped.
 build_number() {
-  if [ -n "${DELU_BUILD_NUMBER:-}" ]; then printf '%s\n' "$DELU_BUILD_NUMBER"; return 0; fi
-  local n; n=$(git rev-list --count HEAD 2>/dev/null || true)
-  [ -n "$n" ] || die "no git history to count: pass DELU_BUILD_NUMBER (the number must keep growing)"
-  printf '%s\n' $(( VERSION_CODE_BASE + n ))
+  local n
+  if [ -n "${DELU_BUILD_NUMBER:-}" ]; then
+    n=$DELU_BUILD_NUMBER
+  else
+    n=$(git rev-list --count HEAD 2>/dev/null || true)
+    [ -n "$n" ] || die "no git history to count: pass DELU_BUILD_NUMBER (the number must keep growing)"
+    n=$(( VERSION_CODE_BASE + n ))
+  fi
+  # Opt-in floor for local probe builds: the shared Pixel may carry a higher
+  # code from a checkout ahead of this one, and `install -r` refuses a
+  # downgrade (scripts/pixel-perf.sh sets this from the installed code).
+  if [ -n "${DELU_VERSION_CODE_MIN:-}" ] && [ "$DELU_VERSION_CODE_MIN" -gt "$n" ]; then
+    n=$DELU_VERSION_CODE_MIN
+  fi
+  printf '%s\n' "$n"
 }
 
 # The file name of a build output, from the stamp (docs/development/versioning.md). No directory.
