@@ -2424,6 +2424,20 @@ impl Workspace {
                         .debug_selector(|| "tb-conn-label".into())
                         .child("Links"),
                 )
+                .when(self.gx_live_dot(), |d| {
+                    // Slice D: the silent signal — a 6 px ink dot, no badge.
+                    d.child(
+                        div()
+                            .debug_selector(|| "tb-conn-live-dot".into())
+                            .absolute()
+                            .top(px(5.))
+                            .right(px(5.))
+                            .w(px(6.))
+                            .h(px(6.))
+                            .rounded_full()
+                            .bg(ink),
+                    )
+                })
                 .when(on, |d| {
                     d.child(
                         div()

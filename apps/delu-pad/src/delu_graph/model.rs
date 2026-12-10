@@ -1240,7 +1240,6 @@ impl GraphModel {
 
     /// "Not related" for a live passage hit: logs the passage-basis dismissal on the
     /// derived SimilarTo edge; nothing is written to any note.
-    #[expect(dead_code, reason = "the live panel wiring that calls this is slice D")]
     pub(crate) fn dismiss_passage(
         &mut self,
         a: &NoteKey,
@@ -1286,7 +1285,6 @@ impl GraphModel {
     /// the embedder `set_embedder` handed to the model. Empty with no embedder, no
     /// library, an invalid `exclude_rel`, or before the similarity index is built.
     /// The caller filters passage-dismissed hits and grounds the quotes.
-    #[expect(dead_code, reason = "the live panel wiring that calls this is slice D")]
     pub(crate) fn live_query(&self, text: &str, exclude_rel: &str) -> Vec<SimilarPassage> {
         let (Some(core), Some((embedder, _))) = (&self.core, &self.embedder) else {
             return Vec::new();
@@ -1299,9 +1297,26 @@ impl GraphModel {
 
     /// True once a build has installed a similarity index (the block table the live
     /// query reads); the live group shows its indexing state until then.
-    #[expect(dead_code, reason = "the live panel wiring that calls this is slice D")]
     pub(crate) fn similar_ready(&self) -> bool {
         self.core.as_ref().is_some_and(GraphCore::similar_ready)
+    }
+
+    /// The raw passage dismissals ((derived edge, basis) pairs) the live query filters
+    /// by. Empty with no library. Read once per debounced query.
+    pub(crate) fn passage_dismissals(&mut self) -> Vec<(delu_graph::EdgeId, String)> {
+        self.core
+            .as_mut()
+            .map_or_else(Vec::new, GraphCore::passage_dismissals)
+    }
+
+    /// The current text of a few notes, for grounding live hits. Empty with no library.
+    pub(crate) fn live_texts(
+        &self,
+        keys: &[&delu_graph::NoteKey],
+    ) -> std::collections::HashMap<delu_graph::NoteKey, String> {
+        self.core
+            .as_ref()
+            .map_or_else(std::collections::HashMap::new, |c| c.texts(keys))
     }
 
     /// Connections of a note, grouped by relation (backs up, expands on, pulls against, same question, ...).

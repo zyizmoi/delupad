@@ -839,6 +839,11 @@ impl Workspace {
     }
 
     pub(crate) fn sync_set_meaning_search(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on {
+            // Slice D: switch-off also silences the live query: wake cancelled,
+            // hits and the armed paragraph dropped, the counter frozen.
+            self.gx_live_clear();
+        }
         let _ = prefs::update(|p| p.meaning_search = on);
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;

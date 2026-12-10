@@ -103,13 +103,6 @@ impl Workspace {
     }
 
     /// The embedding model appeared or went away.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            dead_code,
-            reason = "native-only: the desktop sync pushes the embedder into the graph"
-        )
-    )]
     pub(crate) fn graph_push_embedder(&mut self, cx: &mut Context<Self>) {
         let embedder = self.graph_embedder();
         self.graph.update(cx, |g, cx| {
@@ -220,6 +213,19 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), ActionError> {
         self.graph.update(cx, |g, cx| g.dismiss(edge, cx))
+    }
+
+    /// "Not related" for a live passage hit: logs the passage-basis dismissal;
+    /// nothing is written to any note.
+    pub(crate) fn graph_dismiss_passage(
+        &mut self,
+        a: &delu_graph::NoteKey,
+        b: &delu_graph::NoteKey,
+        basis: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ActionError> {
+        self.graph
+            .update(cx, |g, cx| g.dismiss_passage(a, b, basis, cx))
     }
 
     /// Undo a confirmation (`undo`: proposed again) or remove the relation for good (`undo` false).
