@@ -505,6 +505,8 @@ Placement is the shared `place_bar` geometry against the chrome-cut editor view:
 <a href="design/joyride/desktop-checkme.png"><img src="design/joyride/desktop-checkme.png" width="420" alt="Joyride Check me stop, desktop, dark"></a>
 <a href="design/joyride/phone-selection.png"><img src="design/joyride/phone-selection.png" width="300" alt="Joyride selection stop, phone, keyboard up"></a>
 
+<a href="design/joyride/desktop-graph.png"><img src="design/joyride/desktop-graph.png" width="420" alt="Joyride Graph stop beside the sidebar Graph row, desktop, dark"></a>
+
 ### Other inherited components
 
 Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crate::design` and are documented in [COMPONENTS.md](docs/ui/COMPONENTS.md). They already draw in Delu colours. Add any new component to the gallery panel (`apps/delu-pad/src/gallery/`, `scripts/components.sh`).
