@@ -901,6 +901,10 @@ impl Workspace {
     /// caret leaving a paragraph, on window focus and blur, power changes, settings changes, a
     /// finished run and the wake-up itself; there is no polling timer.
     pub(crate) fn reader_evaluate(&mut self, cx: &mut Context<Self>) {
+        // Live similarity (slice D): arm the caret paragraph's debounced query here,
+        // at the one edit-driven clock. Off, unopened and unchanged paragraphs arm
+        // nothing; the run's own gates decide the rest. Local only, no model call.
+        self.gx_live_arm(cx);
         // The consent sheet's held request goes first; automatic work waits for it to start.
         if self.reader.defer_auto {
             return;
@@ -1009,8 +1013,16 @@ impl Workspace {
         let now_text = self.reader_caret_text(cx);
         let old = std::mem::replace(&mut self.reader.caret_text, now_text);
         if had.is_some() {
-            self.reader_leave_paragraph(old);
+            self.reader_leave_paragraph(old.clone());
             self.reader_evaluate(cx);
+            // The paragraph just left is finished: arm its live query with no pause
+            // (slice D), after the evaluate above armed the new paragraph's pause.
+            if let (Some(old_id), Some(path), Some(text)) = (had, self.reader.path.clone(), old) {
+                if let Some(ord) = self.gx_live_ordinal(old_id, cx) {
+                    let now = super::clock::now_ms();
+                    self.gx_live_arm_finished(now, &path, ord, &text, cx);
+                }
+            }
         }
     }
 
@@ -1102,6 +1114,9 @@ impl Workspace {
     /// mirror (which writes the whole note out and matches its blocks) follows after a pause in typing, or
     /// at once when something needs it (`reader_sync_due`). Never starts a run itself.
     pub(crate) fn reader_changed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        // Live similarity (owner, CPU first): typing resumed drops any pending
+        // pause-armed query and its wake; the settle after this edit re-arms.
+        self.gx_live_typing_resumed();
         if self.reader.path.is_none() || self.reader.bridge.is_none() {
             return;
         }

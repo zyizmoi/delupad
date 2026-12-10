@@ -35,6 +35,13 @@ impl Workspace {
         None
     }
 
+    /// The browser build has no model to turn on (slice E lifts this): the setter
+    /// exists so the panel's consent and retry buttons compile; it only silences
+    /// any live state, which the desktop-only group never shows.
+    pub(crate) fn sync_set_meaning_search(&mut self, _on: bool, _cx: &mut Context<Self>) {
+        self.gx_live_clear();
+    }
+
     /// The sync and search sections of Settings, in their web state.
     pub(crate) fn sync_groups(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         let row = |title: &'static str, text: &'static str| {

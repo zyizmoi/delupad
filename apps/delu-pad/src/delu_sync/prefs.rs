@@ -8,6 +8,18 @@ use serde::{Deserialize, Serialize};
 
 static PREFS: RwLock<Option<SyncPrefs>> = RwLock::new(None);
 
+#[cfg(test)]
+thread_local! {
+    /// Per-test-thread override of `meaning_search` (the slice D live tests flip it
+    /// without racing the process-global saved preference).
+    static TEST_MEANING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Overrides the saved meaning-search switch for one test thread. None restores.
+#[cfg(test)]
+pub(crate) fn set_meaning_for_test(value: Option<bool>) {
+    TEST_MEANING.with(|c| c.set(value));
+}
 /// The sync and earlier-note-search settings. Both are off until the person turns them on.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -57,6 +69,17 @@ fn path() -> std::path::PathBuf {
 
 /// The saved settings (read from disk the first time).
 pub(crate) fn get() -> SyncPrefs {
+    let saved = get_saved();
+    #[cfg(test)]
+    if let Some(m) = TEST_MEANING.with(|c| c.get()) {
+        let mut p = saved;
+        p.meaning_search = m;
+        return p;
+    }
+    saved
+}
+
+fn get_saved() -> SyncPrefs {
     if let Ok(p) = PREFS.read()
         && let Some(p) = p.as_ref()
     {
