@@ -115,11 +115,13 @@ pub fn add_tensions(
                 note: ka.clone(),
                 block: ba,
                 anchor: aa,
+                cut: false,
             },
             Evidence {
                 note: kb.clone(),
                 block: bb,
                 anchor: ab,
+                cut: false,
             },
         ];
         e.at = ann.created_at;
