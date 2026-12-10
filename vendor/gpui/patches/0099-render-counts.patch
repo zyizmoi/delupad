@@ -1,11 +1,12 @@
 GPUI render counters for the perf harness and the Perf HUD: per-view renders, cache reuses and window draws (as before), plus, behind the same render-counts feature, a fixed 240-frame ring of draw and layout/prepaint/paint durations, the input-to-paint latency of the frame that answered an input event, the present interval on each frame, and shaped-line and glyph-atlas hit/miss counts. Only the app's devtools and perf-hud features turn the feature on.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
+
 diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
-index 3616a17d748b157fd84fcbe3d37b75c5d939da30..a5d1177a24c51d95de67fa9ba287b34760f92515 100644
+index eafe78239fcc0b0649004f7390e6a72477271a67..b99b18049a21c596bee32614a2b876db3c9791f2 100644
 --- a/crates/gpui/Cargo.toml
 +++ b/crates/gpui/Cargo.toml
-@@ -35,6 +35,9 @@ inspector = ["gpui_macros/inspector"]
+@@ -34,6 +34,9 @@ inspector = ["gpui_macros/inspector"]
  # Tracks every entity handle so tests can assert nothing leaked. Also enabled
  # by setting `GPUI_LEAK_DETECTION` when building; see `build.rs`.
  leak-detection = []
@@ -16,7 +17,7 @@ index 3616a17d748b157fd84fcbe3d37b75c5d939da30..a5d1177a24c51d95de67fa9ba287b347
  wayland = []
  x11 = [
 diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
-index eba72dc2b2e51dcd30560579dc014ef122c9fb96..a67a603915b629ae2475545d59e716a1904a0772 100644
+index 6a7ce9932ba41d2d01c3b1e6af088402c9cc42bc..507f5f1cc2cd7a2de7768e634241b585b4441d40 100644
 --- a/crates/gpui/src/gpui.rs
 +++ b/crates/gpui/src/gpui.rs
 @@ -59,6 +59,8 @@ mod taffy;
@@ -29,10 +30,10 @@ index eba72dc2b2e51dcd30560579dc014ef122c9fb96..a67a603915b629ae2475545d59e716a1
  
  #[cfg(feature = "profiler")]
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index 23dcf704c5e9837b24c17184452f8635615e1f5f..4059a15496558b7c3e986cd44ce7c58d2c35d73a 100644
+index 90630f054d6934b971ca076212abcecbe3a19463..dd585063c22e0677f43ced109a558c512ce54367 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
-@@ -1976,9 +1976,17 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
+@@ -2030,9 +2030,17 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
          key: AtlasKey,
          build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
      ) -> Result<Option<AtlasTile>> {
@@ -53,7 +54,7 @@ index 23dcf704c5e9837b24c17184452f8635615e1f5f..4059a15496558b7c3e986cd44ce7c58d
                      return Ok(None);
 diff --git a/crates/gpui/src/render_counts.rs b/crates/gpui/src/render_counts.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..80073facc3ac88654ccc64412dc9b5c9054f8530
+index 0000000000000000000000000000000000000000..c661c24d1b0f03bcab0d104b4f8a079966ce725a
 --- /dev/null
 +++ b/crates/gpui/src/render_counts.rs
 @@ -0,0 +1,299 @@
@@ -71,7 +72,7 @@ index 0000000000000000000000000000000000000000..80073facc3ac88654ccc64412dc9b5c9
 +//! so the counters are thread-local and take no lock.
 +
 +use crate::EntityId;
-+use scheduler::Instant;
++use gpui_scheduler::Instant;
 +use std::{
 +    cell::{Cell, RefCell},
 +    collections::BTreeMap,
@@ -443,10 +444,10 @@ index 8173b28fdd4f641830333013764d2547be1651f1..e56a220bf121d52d6fe3eb98285fdeac
                      window.reuse_prepaint(element_state.prepaint_range.clone());
                      cx.entities
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index a2884dd7cc9a92746ee79379171b090e5fa7f46d..8c37bb365e91c36b3384599640be557e90bbdab5 100644
+index 978140f353147b61224bdcbc45e0df0adff4098f..5d2b3259fd0b8b8db943648584dd08456da59f33 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -4166,6 +4166,8 @@ impl Window {
+@@ -4234,6 +4234,8 @@ impl Window {
      /// the contents of the new [`Scene`], use [`Self::present`].
      #[profiling::function]
      pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
@@ -455,7 +456,7 @@ index a2884dd7cc9a92746ee79379171b090e5fa7f46d..8c37bb365e91c36b3384599640be557e
          // Drain every draw in profiler builds so a previous frame's
          // first-invalidation timestamp can't be attributed to this one.
          #[cfg(feature = "profiler")]
-@@ -4368,6 +4370,8 @@ impl Window {
+@@ -4440,6 +4442,8 @@ impl Window {
          let _foreground_turn = profiler::journal::foreground_turn();
          #[cfg(feature = "profiler")]
          let present_start = Instant::now();
@@ -464,7 +465,7 @@ index a2884dd7cc9a92746ee79379171b090e5fa7f46d..8c37bb365e91c36b3384599640be557e
          if self.present_in_transaction.take() {
              self.platform_window.draw_in_transaction(&self.rendered_frame.scene);
          } else {
-@@ -4435,6 +4439,8 @@ impl Window {
+@@ -4507,6 +4511,8 @@ impl Window {
      }
  
      fn draw_roots(&mut self, cx: &mut App) {
@@ -473,7 +474,7 @@ index a2884dd7cc9a92746ee79379171b090e5fa7f46d..8c37bb365e91c36b3384599640be557e
          self.invalidator.set_phase(DrawPhase::Prepaint);
          self.tooltip_bounds.take();
  
-@@ -4465,11 +4471,11 @@ impl Window {
+@@ -4537,11 +4543,11 @@ impl Window {
          // stretches to fill the viewport unless explicitly sized, window roots
          // fill the window when their size is `auto`.
          let scale_factor = self.scale_factor();
@@ -487,7 +488,7 @@ index a2884dd7cc9a92746ee79379171b090e5fa7f46d..8c37bb365e91c36b3384599640be557e
          let prepaint_start = Instant::now();
          self.layout_engine
              .as_mut()
-@@ -4508,7 +4514,7 @@ impl Window {
+@@ -4580,7 +4586,7 @@ impl Window {
          self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
  
          // Now actually paint the elements.
@@ -496,7 +497,7 @@ index a2884dd7cc9a92746ee79379171b090e5fa7f46d..8c37bb365e91c36b3384599640be557e
          let paint_start = Instant::now();
          self.invalidator.set_phase(DrawPhase::Paint);
          root_element.paint(self, cx);
-@@ -4536,6 +4542,15 @@ impl Window {
+@@ -4608,6 +4614,15 @@ impl Window {
                  prepaint: paint_start.duration_since(prepaint_start),
                  paint: Instant::now().duration_since(paint_start),
              });
@@ -512,7 +513,7 @@ index a2884dd7cc9a92746ee79379171b090e5fa7f46d..8c37bb365e91c36b3384599640be557e
  
          // a11y may have been activated/deactivated halfway through the frame
          let a11y_active_start_of_frame = self.a11y.is_active();
-@@ -6603,6 +6618,8 @@ impl Window {
+@@ -6664,6 +6679,8 @@ impl Window {
      /// Dispatch a mouse, keyboard, or touch event on the window.
      #[profiling::function]
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
@@ -521,7 +522,7 @@ index a2884dd7cc9a92746ee79379171b090e5fa7f46d..8c37bb365e91c36b3384599640be557e
          #[cfg(feature = "profiler")]
          self.window_profiler.begin_input(event.kind_name());
          let update_count_before = self.invalidator.update_count();
-@@ -6767,6 +6784,10 @@ impl Window {
+@@ -6828,6 +6845,10 @@ impl Window {
          if caused_invalidation {
              self.input_rate_tracker.borrow_mut().record_input();
          }
