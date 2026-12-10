@@ -1032,6 +1032,7 @@ impl Workspace {
         let mut host = div()
             .relative()
             .flex_none()
+            .mx_auto()
             .h(px(h))
             .w(px(w))
             .bg(c(Token::Paper))
@@ -1140,7 +1141,23 @@ impl Workspace {
                                 .child(seg_el)
                                 .child(div().w(px(6.)))
                                 .child(
+                                    icon_btn("cx-filters", "dl-filter")
+                                        .size(px(40.))
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "cx-filters".into())
+                                        })
+                                        .on_click(cx.listener(|w, _, _, cx| {
+                                            // the filter glyph opens the Graph's filters (UI audit
+                                            // F11): the local graph has no sheet of its own, so the
+                                            // full Graph opens with its filters already up
+                                            w.gx_open(Mode::Graph, cx);
+                                            w.gx.filters = true;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
                                     icon_btn("cx-open-graph", "dl-graph")
+                                        .size(px(40.))
                                         .when(cfg!(test), |d| {
                                             d.debug_selector(|| "cx-open-graph".into())
                                         })
@@ -1148,12 +1165,12 @@ impl Workspace {
                                             cx.listener(|w, _, _, cx| w.gx_open(Mode::Graph, cx)),
                                         ),
                                 )
-                                .child(icon_btn("cx-close", "dl-x").on_click(cx.listener(
-                                    |w, _, _, cx| {
+                                .child(icon_btn("cx-close", "dl-x").size(px(40.)).on_click(
+                                    cx.listener(|w, _, _, cx| {
                                         w.gx.note_connections = false;
                                         cx.notify();
-                                    },
-                                ))),
+                                    }),
+                                )),
                         ),
                 )
                 .children(compass_el)
