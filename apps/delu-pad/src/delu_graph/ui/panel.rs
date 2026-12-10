@@ -1131,6 +1131,11 @@ impl Workspace {
         };
         let show = |f: PanelFilter| filter == PanelFilter::All || filter == f;
         let mut out: Vec<AnyElement> = Vec::new();
+        // Slice B reserves the head slot for slice D's Similar while you write group;
+        // the stub renders nothing until the live trigger lands.
+        if show(PanelFilter::Live) {
+            out.extend(self.gx_live_group(cx));
+        }
         let pulls = hops(&[EdgeType::PullsAgainst]);
         if show(PanelFilter::Tensions) && !pulls.is_empty() {
             out.push(

@@ -1252,7 +1252,7 @@ fn tap_never_navigates(cx: &mut TestAppContext) {
 #[gpui::test]
 fn back_restores_panel_state(cx: &mut TestAppContext) {
     // Thirty notes link to Parking, so the panel's list is far taller than its pane
-    // and a scroll offset of -37 stands inside it (a short list clamps to 0).
+    // and scroll offsets of -1200/-1250 stand inside it (a short list clamps to 0).
     let mut files: Vec<(String, String)> = vec![(
         "Parking".to_owned(),
         "# Parking\n\nQuotas everywhere.\n".to_owned(),
@@ -1307,10 +1307,13 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-preview").is_some(),
         "the line previews in place (expanded: {expanded_now}, line at {line:?})"
     );
-    // the panel scrolled a little before Open: Back must bring that scroll back. Draw
-    // after scrolling so the Open button's bounds are the scrolled ones.
+    // The panel scrolls a little further before Open: Back must bring that scroll
+    // back, not the scroll the line was clicked at. The preview stands below the
+    // line (slice B put Linked here down in the Links group), so both scrolls keep
+    // it inside the pane. Draw after scrolling so the Open button's bounds are the
+    // scrolled ones.
     ws.update(cx, |w, cx| {
-        w.gx.scroll.set_offset(point(px(0.), px(-37.)));
+        w.gx.scroll.set_offset(point(px(0.), px(-1250.)));
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
@@ -1342,7 +1345,7 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
         );
         assert_eq!(
             f32::from(w.gx.scroll.offset().y),
-            -37.,
+            -1250.,
             "Back restored the panel scroll"
         );
         assert_eq!(note_place(w, cx), parking_place, "the caret came back too");
@@ -1705,9 +1708,16 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_tensions_and_a_similar(cx);
     seed_hashing_embedder(&ws, cx);
     draw_graph_until_ready(cx, &ws, (1440., 900.));
-    // the seeded embedder's rebuild may lag the first ready: wait for its index
+    // the seeded embedder's rebuild may lag the first ready: wait for its index,
+    // seen as a SimilarTo hop on the open note
     for _ in 0..2000 {
-        if ws.read_with(cx, |w, cx| w.graph.read(cx).similar_ready()) {
+        let indexed = ws.read_with(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            w.gx_connections(&me, cx)
+                .iter()
+                .any(|(t, hs)| *t == delu_graph::EdgeType::SimilarTo && !hs.is_empty())
+        });
+        if indexed {
             break;
         }
         draw(cx, &ws, (1440., 900.));
