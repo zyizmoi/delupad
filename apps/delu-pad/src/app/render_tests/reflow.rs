@@ -2597,6 +2597,253 @@ fn a_drag_marks_sit_on_the_streamed_glyphs(cx: &mut TestAppContext) {
     motion::set_test_level(None);
 }
 
+// ===== Per-glyph stream speculative drag tables (variant G, slice 3) =====
+
+fn reflow_glyphs_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<crate::editor::text::GlyphPaint> {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).text_drag_reflow_glyphs_debug(block))
+            .unwrap_or_default()
+    })
+}
+
+/// The speculative tables' word units in the stream assertions' shape:
+/// (range, offset, ink, row left, row arrived on, row height, laid y).
+fn reflow_words_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> StreamWords {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).text_drag_units_debug(block))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(range, by, opacity, base_y, to_y, lh)| {
+                (range, by, opacity, base_y, to_y, lh, base_y)
+            })
+            .collect()
+    })
+}
+
+fn rest_map_and_advances(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    size: (f32, f32),
+) -> (OriginMap, std::collections::HashMap<usize, f32>) {
+    let mut rest = OriginMap::new();
+    let mut advances = std::collections::HashMap::new();
+    for (index, bounds) in painted_glyphs_at(ws, cx, block, size) {
+        advances.insert(index, f32::from(bounds.size.width));
+        rest.insert(
+            index,
+            (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
+        );
+    }
+    (rest, advances)
+}
+
+/// Spec test 9: a target gap's words stream into the gap rows on the corridor
+/// path (L1 against the gap layout's from/to), and closing the gap streams
+/// them back to the plain layout (L8).
+#[gpui::test]
+fn a_target_gap_streams_open_and_closed(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, 1440.);
+    let (block, _) = text_block(&ws, cx);
+    // Land any glide the open registered, in real time, so the plain layout
+    // captured here is the wrap the closing gap must return to.
+    for _ in 0..500 {
+        frame(&ws, cx);
+        if !reflow_state(&ws, cx).0 {
+            break;
+        }
+    }
+    draw(cx, &ws, (1440., 900.));
+    let (rest, advances) = rest_map_and_advances(&ws, cx, block, (1440., 900.));
+    assert!(!rest.is_empty(), "the plain layout painted nothing");
+    let sb = STREAM_TEXT.find("Somebody").expect("somebody");
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let opened = ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, _| e.text_drag_gap_for_test(block, sb))
+    });
+    assert!(opened, "the gap never opened");
+    draw(cx, &ws, (1440., 900.));
+    let mut samples = Vec::new();
+    for ms in [0u64, 16, 48, 96, 160, 280] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let glyphs = reflow_glyphs_of(&ws, cx, block);
+        assert!(!glyphs.is_empty(), "gap at {ms} ms: no glyph table");
+        samples.push((
+            ms,
+            origin_map(&ws, cx, block, (1440., 900.)),
+            glyphs,
+            reflow_words_of(&ws, cx, block),
+        ));
+    }
+    // Pointer leaves: the closing gap streams back to the plain layout.
+    let closed = ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, _| e.text_drag_gap_close_for_test(block))
+    });
+    assert!(closed, "the gap never closed");
+    draw(cx, &ws, (1440., 900.));
+    let mut close_samples = Vec::new();
+    for ms in [296u64, 360, 480, 640] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        close_samples.push((
+            ms,
+            origin_map(&ws, cx, block, (1440., 900.)),
+            reflow_glyphs_of(&ws, cx, block),
+            reflow_words_of(&ws, cx, block),
+        ));
+    }
+    motion::freeze(Some(std::time::Duration::from_millis(280 + 470)));
+    frame(&ws, cx);
+    let (landed, _) = rest_map_and_advances(&ws, cx, block, (1440., 900.));
+    assert_eq!(
+        landed.len(),
+        rest.len(),
+        "the closed gap paints other glyphs"
+    );
+    // Paragraph-relative: the column's own glide may still be settling
+    // between the two captures, moving every glyph by the same offset.
+    let first = *rest.keys().min().expect("the plain layout");
+    let origin_rest = rest[&first];
+    let origin_landed = landed[&first];
+    for (index, p) in &landed {
+        let plain = rest
+            .get(index)
+            .unwrap_or_else(|| panic!("closed-gap glyph {index} was not in the plain layout"));
+        assert!(
+            ((p.0 - origin_landed.0) - (plain.0 - origin_rest.0)).abs() <= 0.5
+                && ((p.1 - origin_landed.1) - (plain.1 - origin_rest.1)).abs() <= 0.5,
+            "closed-gap glyph {index} at {p:?}, plain layout at {plain:?}"
+        );
+    }
+    assert!(
+        reflow_glyphs_of(&ws, cx, block).is_empty(),
+        "glyph entries survived the closing gap"
+    );
+    let mut spread = false;
+    let mut exempt_seen: std::collections::HashMap<(usize, usize), u32> = Default::default();
+    for (phase, phase_samples) in [("open", &samples), ("close", &close_samples)] {
+        for (ms, map, glyphs, words) in phase_samples {
+            if glyphs.is_empty() {
+                continue;
+            }
+            let lh = words.first().map_or(31., |w| w.5);
+            let para = para_points(glyphs, map);
+            spread |= assert_stream_sample(
+                &format!("gap {phase} at {ms} ms"),
+                glyphs,
+                words,
+                &para,
+                &rest,
+                lh,
+                &mut exempt_seen,
+            );
+            assert_no_full_ink_crossing(&format!("gap {phase} at {ms} ms"), glyphs, lh, &advances);
+        }
+    }
+    assert!(
+        spread,
+        "no gap word's glyphs departed from shaped distance: G never painted"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// Slice 3's source half: the same-block speculative reflow streams the
+/// closing words on the corridor path while the lifted run's glyphs stay
+/// hidden (opacity 0), and the snapped target is the dropped layout.
+#[gpui::test]
+fn a_source_reflow_streams_and_hides_the_run(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, 1440.);
+    let (block, _) = text_block(&ws, cx);
+    let sb = STREAM_TEXT.find("Somebody").expect("somebody");
+    let run = sb..sb + "Somebody".len();
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let started = ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, _| {
+            e.text_drag_reflow_for_test(block, run.clone(), STREAM_TEXT.len())
+        })
+    });
+    assert!(started, "the source reflow never started");
+    draw(cx, &ws, (1440., 900.));
+    let mut samples = Vec::new();
+    for ms in [0u64, 16, 48, 96, 160, 280] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let glyphs = reflow_glyphs_of(&ws, cx, block);
+        assert!(!glyphs.is_empty(), "reflow at {ms} ms: no glyph table");
+        let hidden = glyphs
+            .iter()
+            .filter(|g| run.start <= g.range.start && g.range.end <= run.end)
+            .count();
+        assert!(
+            hidden > 3,
+            "reflow at {ms} ms: run glyphs missing ({hidden})"
+        );
+        for g in glyphs
+            .iter()
+            .filter(|g| run.start <= g.range.start && g.range.end <= run.end)
+        {
+            assert_eq!(
+                g.opacity, 0.,
+                "reflow at {ms} ms: run glyph {:?} paints at opacity {}",
+                g.range, g.opacity
+            );
+        }
+        samples.push((
+            ms,
+            origin_map(&ws, cx, block, (1440., 900.)),
+            glyphs,
+            reflow_words_of(&ws, cx, block),
+        ));
+    }
+    // The 450 ms deadline snaps every spring to the target layout.
+    motion::freeze(Some(std::time::Duration::from_millis(470)));
+    frame(&ws, cx);
+    let (rest, advances) = rest_map_and_advances(&ws, cx, block, (1440., 900.));
+    let mut spread = false;
+    let mut exempt_seen: std::collections::HashMap<(usize, usize), u32> = Default::default();
+    for (ms, map, glyphs, words) in &samples {
+        let lh = words.first().map_or(31., |w| w.5);
+        let para = para_points(glyphs, map);
+        spread |= assert_stream_sample(
+            &format!("source reflow at {ms} ms"),
+            glyphs,
+            words,
+            &para,
+            &rest,
+            lh,
+            &mut exempt_seen,
+        );
+        assert_no_full_ink_crossing(&format!("source reflow at {ms} ms"), glyphs, lh, &advances);
+    }
+    assert!(
+        spread,
+        "no source word's glyphs departed from shaped distance: G never painted"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
 /// The stream registration and glide-frame cost (spec Section 5), measured not asserted. Run
 /// with `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release -p delu-pad --bin
 /// delu-pad stream_frame_cost -- --ignored --nocapture`; the profile override only lets GPUI's
