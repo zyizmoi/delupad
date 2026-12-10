@@ -2196,6 +2196,25 @@ impl Workspace {
         self.gx_live_arm_text(now, LIVE_PAUSE_MS, &note, ord, &text, cx);
     }
 
+    /// Every gate that must hold before a live query is armed, not just before it
+    /// runs: the note is on screen, meaning search is on and ready, the window is
+    /// focused and no power hold applies. Checking here too means an edit in the
+    /// background schedules no wake at all; opening the gates arms the next edit.
+    fn gx_live_gate(&self) -> bool {
+        use crate::delu_sync::capability::{MeaningSearch, meaning_search};
+        if !crate::delu_sync::prefs::get().meaning_search
+            || self.view != crate::app::View::Doc
+            || self.reader.path.is_none()
+            || meaning_search(self) != MeaningSearch::Ready
+        {
+            return false;
+        }
+        let sensed = self.reader_sense();
+        !(!sensed.focused
+            || sensed.low_power == Some(true)
+            || (crate::settings::prefs().reader.battery_on_ask && sensed.on_battery == Some(true)))
+    }
+
     /// Arm one paragraph's query for `now + delay_ms`: store it, replace the one
     /// pending wake with a timer for the pause, and report whether anything armed.
     /// A note switch discards the hits (the dot state is per-note). Pref off arms
@@ -2209,7 +2228,7 @@ impl Workspace {
         text: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !crate::delu_sync::prefs::get().meaning_search || note_rel.is_empty() {
+        if !self.gx_live_gate() || self.reader.path.as_deref() != Some(note_rel) {
             return false;
         }
         let hash = delu_graph::content_hash(text);
@@ -2297,6 +2316,8 @@ impl Workspace {
         if for_.done || now_ms < for_.due_ms {
             return;
         }
+        // The one-shot timer has fired: keep no task handle at rest.
+        self.gx.live_wake = None;
         self.gx_live_run(&for_, cx);
     }
 

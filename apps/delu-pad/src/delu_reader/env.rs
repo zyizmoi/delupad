@@ -47,9 +47,25 @@ pub(crate) fn page_active() -> bool {
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::JsCast;
 
+#[cfg(all(test, not(target_family = "wasm")))]
+thread_local! {
+    /// Power override for the live-counter tests, thread-local because tests run in parallel.
+    static TEST_POWER: Cell<Option<(Option<bool>, Option<bool>)>> = const { Cell::new(None) };
+}
+
+/// Set the power state read on this test thread; `None` restores the real one.
+#[cfg(all(test, not(target_family = "wasm")))]
+pub(crate) fn set_power_for_test(value: Option<(Option<bool>, Option<bool>)>) {
+    TEST_POWER.with(|c| c.set(value));
+}
+
 /// `(on_battery, low_power)`; `None` where this platform cannot say.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn power() -> (Option<bool>, Option<bool>) {
+    #[cfg(test)]
+    if let Some(v) = TEST_POWER.with(Cell::get) {
+        return v;
+    }
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     static CACHE: Mutex<Option<(Instant, (Option<bool>, Option<bool>))>> = Mutex::new(None);
