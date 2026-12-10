@@ -4087,6 +4087,7 @@ impl Editor {
                     if moved.is_some() {
                         self.pending_move = move_info;
                         self.changed_preserving_viewport(window, cx);
+                        self.moved_toast(cx);
                         // The edit replaces the rows the press put focus in.
                         // Restore it to the editor as Zed does after a drop
                         // (vendor/zed/crates/gpui/src/window.rs:3012, focus):

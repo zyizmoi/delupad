@@ -187,6 +187,62 @@ fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut 
     );
 }
 
+/// Android hardware keyboards send Ctrl, not Cmd (design-notes 11.9): with the app
+/// reporting Android, Ctrl+Z undoes and Ctrl+Shift+Z redoes in the editor — the state a
+/// touch drag leaves behind (editor view focused, IME down). Desktop keeps its Cmd
+/// bindings; blurred, Ctrl+Z is the folders' undo, exactly as Cmd+Z is.
+#[gpui::test]
+fn android_hardware_ctrl_z_undoes_and_redoes(cx: &mut TestAppContext) {
+    cx.set_platform_info(gpui::PlatformInfo {
+        os: gpui::OperatingSystem::Android,
+        target: gpui::PlatformTarget::Native,
+    });
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + gpui::point(gpui::px(2.), gpui::px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3))
+        + gpui::point(gpui::px(2.), gpui::px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let moved = body_text(&ws, cx, block);
+    assert!(moved.starts_with("one four"), "the run moved: {moved:?}");
+    // The drop left the editor focused: Ctrl+Z is the editor's Undo.
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "Ctrl+Z undoes the move on Android"
+    );
+    cx.simulate_keystrokes("ctrl-shift-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), moved, "Ctrl+Shift+Z redoes it");
+    // Blurred away entirely, the folders own undo as they do for Cmd+Z (the Workspace
+    // capture): the document is untouched. The touch-drag state is not this — the drop
+    // refocuses the editor view (with the IME down), which the first Ctrl+Z above covers.
+    cx.update(|window, cx| window.blur(cx));
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "blurred, Ctrl+Z is the folders' undo, not the document's"
+    );
+}
+
 /// A burst of keys schedules a save each time. Only the first changes what the shell shows
 /// ("saving…"), so only it notifies the Workspace: the top bar and status bar do not render per key.
 #[gpui::test]

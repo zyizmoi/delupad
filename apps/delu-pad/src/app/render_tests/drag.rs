@@ -974,6 +974,50 @@ fn text_drag_lifts_drops_and_undoes_as_one_step(cx: &mut TestAppContext) {
     assert_eq!(body_text(&ws, cx, block), "one two three four five");
 }
 
+/// A touch text-drag drop shows "Moved · Undo" (design-notes 11.6, the block-drop toast):
+/// after the drop the keyboard is down and the toolbar Undo with it, so the toast is the
+/// undo in reach. Its Undo restores the pre-drop text in the one step the move took.
+#[gpui::test]
+fn text_drag_drop_shows_moved_undo_toast_that_undoes_the_move(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let moved = body_text(&ws, cx, block);
+    assert!(
+        moved.starts_with("one four"),
+        "the run moved before the toast is read: {moved:?}"
+    );
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.iter().any(|t| t == "Moved"),
+        "the drop shows the Moved toast: {titles:?}"
+    );
+    let clicked = ws.update_in(cx, |_, window, cx| {
+        crate::design::toast::click_action(window, cx, "Undo")
+    });
+    assert!(clicked, "the Moved toast offers Undo");
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the toast's Undo restores the text in one step"
+    );
+}
+
 #[gpui::test]
 fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
