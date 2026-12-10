@@ -922,12 +922,16 @@ impl Editor {
     /// sink and notifies the blink overlay alone (frames-rootcause): the editor entity is never
     /// dirtied by a blink, so its cached frame replays untouched.
     pub fn restart_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_visible = self.caret_sink.borrow().visible;
         self.caret_sink.borrow_mut().visible = true;
         self.blink_gen += 1;
         // Screenshot comparisons need a steady caret.
         if std::env::var_os("FDL_NOBLINK").is_some() {
             self.blink = None;
             self.blink_running = false;
+            if !was_visible {
+                self.caret_blink.update(cx, |_, cx| cx.notify());
+            }
             return;
         }
         if self.blink_running {
@@ -935,6 +939,10 @@ impl Editor {
         }
         self.blink_running = true;
         self.blink_spawns += 1;
+        // An inactive window stops the blink (L4 in the 0145 review); a
+        // window inactive at spawn (test platforms never report active)
+        // keeps the old focus-only rule.
+        let active_at_spawn = window.is_window_active();
         let startup_gen = self.blink_gen;
         self.blink = Some(cx.spawn_in(window, async move |this, cx| {
             #[derive(PartialEq)]
@@ -949,7 +957,9 @@ impl Editor {
             loop {
                 cx.background_executor().timer(BLINK_HALF).await;
                 let step = this.update_in(cx, |e, window, cx| {
-                    if !e.focus.is_focused(window) {
+                    if !e.focus.is_focused(window)
+                        || (active_at_spawn && !window.is_window_active())
+                    {
                         return Step::Stop;
                     }
                     if e.blink_gen != seen_gen {

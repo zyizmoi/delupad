@@ -709,6 +709,10 @@ impl LineLayoutIndex {
         self.lines_index
     }
 
+    pub(crate) fn generation(&self) -> usize {
+        self.font_generation
+    }
+
     pub(crate) fn wrapped_lines_index(&self) -> usize {
         self.wrapped_lines_index
     }
