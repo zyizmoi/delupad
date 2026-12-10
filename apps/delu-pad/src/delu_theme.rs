@@ -324,6 +324,45 @@ mod tests {
     /// "Show all", the status bar, captions) clears WCAG AA 4.5:1 on every surface it sits
     /// on, in both looks. `--ink-4` (2.8:1 dark) is for disabled marks only.
     #[test]
+    fn secondary_text_clears_aa_on_every_surface() {
+        fn luminance(hex: u32) -> f64 {
+            let channel = |shift: u32| {
+                let c = f64::from((hex >> shift) & 255) / 255.;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        let ratio = |fg: u32, bg: u32| {
+            let (a, b) = (luminance(fg), luminance(bg));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        // (surface light, surface dark) for Paper, Paper2, Paper3, Raised.
+        let surfaces = [
+            (0xf9f6f1, 0x15120f),
+            (0xf1eee7, 0x0e0c08),
+            (0xe7e3da, 0x221f1a),
+            (0xfdfcf8, 0x1e1b17),
+        ];
+        for (bg_l, bg_d) in surfaces {
+            for (fg_l, fg_d, name) in [(0x443f39, 0xc0bdb8, "ink-2"), (0x66615a, 0x95928b, "ink-3")]
+            {
+                let l = ratio(fg_l, bg_l);
+                let d = ratio(fg_d, bg_d);
+                assert!(l >= 4.5, "{name} light {l:.2} on {bg_l:06x}");
+                assert!(d >= 4.5, "{name} dark {d:.2} on {bg_d:06x}");
+            }
+        }
+        assert!(
+            ratio(0xc0bdb8, 0x15120f) >= 7.0,
+            "ink-2 dark on paper keeps the 7:1 target"
+        );
+    }
+
+    #[test]
     fn all_lists_every_token_once() {
         let mut v = Token::ALL.to_vec();
         v.dedup();

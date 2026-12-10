@@ -3001,3 +3001,58 @@ fn stream_registration_cost(cx: &mut TestAppContext) {
     summarize("warm (20 alternating draws)", &warm, warm_paras);
     motion::freeze(None);
 }
+
+/// F01 (desktop audit): at 800, 1024 and 1100 wide the title and the body share one left
+/// edge, and no body glyph runs past the pane's right inset. The guest still that prompted
+/// this froze the reflow glide mid-flight; the settled layout is what must hold.
+#[gpui::test]
+fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
+    // A sibling test may leave the motion clock frozen mid-glide; this asserts the settled
+    // layout, so paint at layout positions. Each width opens fresh (a cold layout, as in
+    // production at that window size) rather than resizing in place.
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+    crate::design::motion::set_test_level(None);
+    let text = "# A street is a room without a ceiling\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings, and it has furniture, or it ought to. It has a door, which is a place to come in.\n\n- Somebody should learn how to be a room with a ceiling again\n- The rain kept off the people standing under the awnings\n";
+    for (w, h) in [(800., 600.), (1024., 768.), (1100., 750.)] {
+        let (ws, cx) = open_with_text(cx, text);
+        let (body, _) = text_block(&ws, cx);
+        let title = crate::editor::core::TITLE;
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        gpui::start_glyph_probe();
+        draw(cx, &ws, (w, h));
+        let taken = gpui::take_glyph_probe();
+        // last paint of a glyph wins (a resize frame may paint the column twice)
+        let mut by_index: std::collections::HashMap<(u64, usize), (f32, f32)> =
+            std::collections::HashMap::new();
+        for (tag, _, _, _, index, origin, advance, _) in &taken {
+            if *index != usize::MAX {
+                by_index.insert((*tag, *index), (f32::from(origin.x), f32::from(*advance)));
+            }
+        }
+        let min_x = |block: u64| {
+            by_index
+                .iter()
+                .filter(|((tag, _), _)| *tag == block)
+                .map(|(_, (x, _))| *x)
+                .min_by(f32::total_cmp)
+        };
+        let title_x = min_x(title.0).unwrap_or_else(|| panic!("{w}: the title painted no glyphs"));
+        let body_x = min_x(body.0).unwrap_or_else(|| panic!("{w}: the body painted no glyphs"));
+        assert!(
+            (title_x - body_x).abs() <= 1.5,
+            "{w}x{h}: title at {title_x} but body at {body_x}"
+        );
+        let body_right = by_index
+            .iter()
+            .filter(|((tag, _), _)| *tag == body.0)
+            .map(|(_, (x, adv))| x + adv)
+            .max_by(f32::total_cmp)
+            .expect("body");
+        assert!(
+            body_right <= w - 16.,
+            "{w}x{h}: body runs to {body_right}, past the pane"
+        );
+    }
+}
