@@ -19,6 +19,7 @@ Every UI feature has its own cropped screenshot (pear box shows the feature); in
 | Folders | `library.folders` | Notes grouped in folders, collapsible |
 | Linked here | `library.linked-here` | Notes that link to the open note |
 | Note page | `library.note-page` | A folder shown as its own page |
+| Note details | `note.sheet` | One sheet: a note's Details, Properties and History |
 | Block editor | `editor.blocks` | Writing made of blocks: headings, lists, to-dos, quotes |
 | Slash menu | `editor.slash` | Type `/` at a line start to insert a block |
 | Marks | `editor.marks` | Bold, italic, code, strike and link styling inside text |
@@ -85,6 +86,7 @@ Every UI feature has its own cropped screenshot (pear box shows the feature); in
 - **Library** (`library.root`; also called: vault folder) — The folder of `.md` notes the app has open. Notes stay plain files you own. Where: all (folder on desktop; browser storage on web). Status: shipped. Code: `crates/delu-core` (vault), `apps/delu-pad/src/entries.rs`.
 - **Folders** (`library.folders`) — Folders in the sidebar tree, with counts; click to collapse. Drag notes between folders. Where: all. Status: shipped. Media: [features/library-folders.webp](features/library-folders.webp). Code: `tree.rs`, `sidebar_drag.rs`, `folders.rs`.
 - **Folder pages** (`library.note-page`) — A folder can open as its own page with its notes listed. Where: desktop. Status: partial. Media: [features/library-folder-page.webp](features/library-folder-page.webp). Code: `folder_page.rs`, `folder_card.rs`.
+- **Note details** (`note.sheet`) — The ⋯ menu's Note… opens one sheet with three tabs: Details (words, character count, size, dates and where the file lives), Properties (the note's front matter, read-only) and History (past versions with what changed in each; picking one closes the sheet and opens it in the history drawer). Where: all. Status: shipped. Media: none — captured for ux-simplify slice 5 evidence. Code: `note_sheet.rs`, `docinfo.rs`, `history.rs`.
 - **Linked here** (`library.linked-here`; also called: backlinks) — At the foot of the sidebar (or the end of the note on phones): notes that link to this one. Where: all. Status: shipped. Media: [features/library-linked-here.webp](features/library-linked-here.webp). Code: `sidebar.rs`, `entries.rs`.
 - **Quick note** (`library.quick-note`) — A fast capture box for a thought, filed later. Where: desktop. Status: partial. Media: none — opens with ⌘⇧N on desktop; the web capture could not open it. Code: `quick_note.rs`.
 - **Welcome and demo library** (`library.demo`) — On first run (and `?lib=` on web) the app opens a show-off library so people can try it without their own files. Where: all. Status: shipped. Media: [features/library-demo.webp](features/library-demo.webp). Code: `welcome.rs`, `seed.rs`, `platforms/web/demo_library.py`.
