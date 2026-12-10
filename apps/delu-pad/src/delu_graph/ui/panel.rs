@@ -944,7 +944,10 @@ impl Workspace {
                             d.child(
                                 div().ml_auto().child(
                                     btn("gx-undo", "Undo")
-                                        .child(kbd_s("\u{2318}Z", c(Token::Ink3)))
+                                        .child(kbd_s(
+                                            crate::shortcuts::keys("\u{2318}Z"),
+                                            c(Token::Ink3),
+                                        ))
                                         .on_click(
                                             cx.listener(|w, _, window, cx| w.gx_undo(window, cx)),
                                         ),

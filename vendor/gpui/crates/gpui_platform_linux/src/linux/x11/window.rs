@@ -1778,6 +1778,15 @@ impl PlatformWindow for X11Window {
         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
     }
 
+    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+        let mut inner = self.0.state.borrow_mut();
+        let renderer = inner
+            .renderer
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("no renderer for offscreen capture"))?;
+        renderer.render_to_image(scene)
+    }
+
     fn draw(&self, scene: &Scene) {
         let mut inner = self.0.state.borrow_mut();
         let inner = &mut *inner;

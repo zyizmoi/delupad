@@ -1095,6 +1095,59 @@ fn key_hints_follow_the_platform(cx: &mut TestAppContext) {
     set_key_hints_for_test(None);
 }
 
+/// The sidebar Graph hint takes the platform notation from the one path
+/// (`shortcuts::hint`): rendered as Linux/Windows writes it, the painted glyphs
+/// are Ctrl+Shift+G's and no ⌘ glyph is shaped (VM finding: Linux showed ⇧⌘G).
+#[gpui::test]
+fn the_sidebar_graph_hint_writes_no_cmd_glyph_off_a_mac(cx: &mut TestAppContext) {
+    use crate::shortcuts::{KeyHints, set_key_hints_for_test};
+    set_key_hints_for_test(Some(KeyHints::Pc));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\none two three four five six\n");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("sidebar-shortcut-graph").is_some(),
+        "the Graph row draws its key hint"
+    );
+    let painted = graph_hint_probe(cx, &ws, (1440., 900.));
+    // What "Ctrl+Shift+G" should shape, from the same text system the app paints with.
+    let expected: Vec<(usize, gpui::FontId, gpui::GlyphId)> = cx.update(|window, _| {
+        let font = crate::design::badge::key_hint_font();
+        let string: gpui::SharedString = "Ctrl+Shift+G".into();
+        let run = gpui::TextRun {
+            len: string.len(),
+            font,
+            color: gpui::black(),
+            ..Default::default()
+        };
+        let lines = window
+            .text_system()
+            .shape_text(string, px(10.), &[run], None, None)
+            .expect("the Pc hint shapes");
+        lines[0]
+            .runs()
+            .iter()
+            .flat_map(|run| {
+                run.glyphs
+                    .clone()
+                    .into_iter()
+                    .map(move |g| (g.index, run.font_id, g.id))
+            })
+            .collect()
+    });
+    assert_eq!(
+        painted.len(),
+        expected.len(),
+        "the painted Pc hint is Ctrl+Shift+G, not the three Mac glyphs: {painted:?}"
+    );
+    for (entry, (index, font, glyph)) in painted.iter().zip(expected.iter()) {
+        assert_eq!(entry.4, *index, "byte index");
+        assert_eq!(entry.1, *font, "the glyph's face");
+        assert_eq!(entry.2, *glyph, "the glyph's id");
+        assert_ne!(entry.2, gpui::GlyphId(0), "no .notdef in the hint");
+    }
+    set_key_hints_for_test(None);
+}
+
 // ---- GPU UI ideas D1–D3 (docs/plans/gpu-ui-ideas.html)
 
 /// D1: the thinking pad takes one breath of its soft field — present at the start and the middle,

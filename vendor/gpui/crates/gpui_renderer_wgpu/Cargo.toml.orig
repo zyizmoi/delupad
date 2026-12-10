@@ -16,9 +16,9 @@ doctest = false
 
 [features]
 default = []
-bench-support = ["gpui/bench-support", "dep:image"]
+bench-support = ["gpui/bench-support"]
 font-kit = ["dep:font-kit"]
-test-support = ["gpui/test-support", "dep:image"]
+test-support = ["gpui/test-support"]
 # delu: named sections for the renderer's work inside a frame (vendor patch 0123): the acquire,
 # the scene walk and instance upload, encoding, submission and the present. Only the app's
 # `trace-slices` feature turns it on.
@@ -31,7 +31,7 @@ bytemuck.workspace = true
 cosmic-text = "0.19.0"
 etagere.workspace = true
 itertools.workspace = true
-image = { workspace = true, optional = true }
+image.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 profiling.workspace = true

@@ -1856,3 +1856,94 @@ fn code_mode_smart_punctuation_reaches_every_caret(cx: &mut TestAppContext) {
     assert_eq!(body_text(&ws, cx, a), "alpha");
     assert_eq!(body_text(&ws, cx, b), "beta");
 }
+
+/// The release self-test's `new-document-save` scenario, as a render test: ⌘N's
+/// document starts in its (empty) title by design, typed words go to the title,
+/// Enter moves into the body, and the body words land there. Dispatched exactly
+/// as the scenario dispatches; the test platform routes keys to the focused
+/// editor at once, where a real window needs its first frame drawn before
+/// action keys follow focus (the scenario draws one and waits for focus).
+#[gpui::test]
+fn a_new_note_takes_title_then_body_keys_without_a_frame(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update_in(cx, |w, window, cx| w.create_doc(false, None, window, cx));
+    // Dispatch exactly as `selftest::type_text`/`key` do.
+    cx.update(|window, cx| {
+        for ch in "Self-test needle".chars() {
+            let s = ch.to_string();
+            window.dispatch_keystroke(
+                gpui::Keystroke {
+                    modifiers: gpui::Modifiers::default(),
+                    key: if ch == ' ' { "space".into() } else { s.clone() },
+                    key_char: Some(s),
+                },
+                cx,
+            );
+        }
+        let enter = crate::shortcuts::parse_key("enter").expect("enter parses");
+        window.dispatch_keystroke(enter, cx);
+        for ch in "bodyneedle".chars() {
+            let s = ch.to_string();
+            window.dispatch_keystroke(
+                gpui::Keystroke {
+                    modifiers: gpui::Modifiers::default(),
+                    key: s.clone(),
+                    key_char: Some(s),
+                },
+                cx,
+            );
+        }
+    });
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the new note is open").read(cx);
+        assert_eq!(
+            e.core.doc.title.plain_text(),
+            "Self-test needle",
+            "the typed words are the title"
+        );
+        assert!(
+            e.core.doc.plain_text().contains("bodyneedle"),
+            "the words after Enter are the body, got {:?}",
+            e.core.doc.plain_text()
+        );
+    });
+}
+
+/// The Default→Folder fold must not fire while the first listing is still
+/// out (`start_later`): a frame drawn before the hand-back would leave
+/// View::Default, `loaded` would skip opening the start note, and first
+/// launch would land on the folder page (macOS VM self-test dump:
+/// view=Folder, current=None). Once the listing lands, the fold applies.
+#[gpui::test]
+fn the_folder_fold_waits_for_the_first_listing(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        w.start_later = true;
+        w.current = None;
+        w.editor = None;
+        w.view = View::Default;
+        // shell_home must not open a note itself in this test (it would mask
+        // the fold): hold the home the way a step to the library does.
+        w.shell_hold_home();
+        cx.notify();
+        let _ = window;
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Default,
+        "no fold while the first listing is still out"
+    );
+    ws.update(cx, |w, cx| {
+        w.start_later = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Folder,
+        "the fold applies once the listing has landed"
+    );
+}
