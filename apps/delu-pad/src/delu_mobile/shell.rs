@@ -552,13 +552,12 @@ impl Workspace {
         let ringed = self.tree_lit.as_deref() == Some(id);
         // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
         let hover = super::env(cx).input.hover();
+        let sel_name = format!("tr-{key}-{id}");
         div()
             .relative()
             .id(gpui::SharedString::from(format!("tr-{key}-{id}")))
-            // tests find a row by it
-            .when(cfg!(test), |d| {
-                let name = format!("tr-{key}-{id}");
-                d.debug_selector(move || name.clone())
+            .when(cfg!(any(test, feature = "debug-api")), |d| {
+                d.debug_selector(move || sel_name.clone())
             })
             .w_full()
             .flex_none()
@@ -946,7 +945,7 @@ impl Workspace {
     }
 
     /// Scrolls the phone library to the end of its rows (the refused group's `Show`).
-    pub(crate) fn phone_library_scroll_to_end(&mut self) {
+    pub(crate) fn phone_library_scroll_to_end(&mut self, cx: &mut Context<Self>) {
         let n = PhoneLayout {
             rows: self.sidebar_model.rows.len(),
             refused: self.refused.len(),
@@ -957,6 +956,11 @@ impl Workspace {
             .get_or_insert_with(|| ListState::new(n, ListAlignment::Top, px(600.)))
             .scroll_to_end();
         self.mobile.library_to_end = true;
+        // as in `mobile_drawer`: a cached region replays its last prepaint (which is
+        // where a deferred scroll-to-end is consumed) until it is notified (UI audit F01)
+        if let Some(v) = &self.shell_views.mobile_library {
+            v.update(cx, |_, cx| cx.notify());
+        }
     }
 
     /// The phone library's rows, in view order. Quick rows scroll with the notes, as before; the
@@ -1750,6 +1754,12 @@ impl Workspace {
             let room = f32::from(window.viewport_size().height) * 0.3;
             self.list_scroll
                 .set_offset(gpui::point(px(0.), px(-(y - room).max(0.))));
+            // The cached sidebar replays its last prepaint when its bounds are unchanged,
+            // and the cache key does not include this scroll offset: without a notify its
+            // hitboxes stay at the old scroll while the paint follows (UI audit F01).
+            if let Some(v) = &self.shell_views.touch_sidebar {
+                v.update(cx, |_, cx| cx.notify());
+            }
         }
         // The drawer is on `--paper-2`, so the turned-down edge fills in that colour behind its
         // 1 px rule; straight (no path at all) as the speed goes and at rest.
@@ -1936,8 +1946,13 @@ impl Workspace {
     }
 
     /// Opens the library drawer, or shuts it. Opening is a playful moment: Delu perks up.
-    pub(crate) fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
+    /// One transient layer at a time (UI audit F14): opening the drawer closes the margin
+    /// sheet first, so closing the drawer never dumps the writer back into a stale sheet.
+    pub(crate) fn toggle_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mobile.drawer = !self.mobile.drawer;
+        if self.mobile.drawer && self.reader.selected.is_some() {
+            self.reader_select(None, window, cx);
+        }
         self.mobile.notify_layer(cx);
         if self.mobile.drawer {
             crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
