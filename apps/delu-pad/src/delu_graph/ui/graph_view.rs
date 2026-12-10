@@ -1249,6 +1249,8 @@ impl Workspace {
 
     /// Moves the camera to `to` as the motion level says (motion-v2 §3.2): the canvas springs or
     /// eases it, and asks for the frames; without a canvas yet (a test) the camera is set directly.
+    /// Canvas-originated calls arrive through the deferred sink (`GraphCanvas::tell`), never from
+    /// inside the canvas's own update, so the `canvas.update` below cannot reenter it.
     fn gx_move_to(&mut self, to: Camera, cx: &mut Context<Self>) {
         self.gx.touched.set(true);
         match self.gx.canvas.clone() {
