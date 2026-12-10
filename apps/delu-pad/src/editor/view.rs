@@ -550,8 +550,8 @@ impl Editor {
         self.struct_gen
     }
 
-    /// Blink timer tasks spawned (tests: one per focus, not one per key).
-    #[cfg(test)]
+    /// Blink timer tasks spawned (devtools tests: one per focus, not one per key).
+    #[cfg(all(test, feature = "devtools"))]
     pub fn blink_spawns(&self) -> u64 {
         self.blink_spawns
     }
