@@ -856,6 +856,11 @@ pub struct GlyphPaint {
     /// for a re-wrap and a held preview; the drag's speculative layouts lay glyphs at their
     /// base place and glide them to `to_at`.
     pub laid_at: Point<Pixels>,
+    /// Its word's painted place at registration (the seed the word leg starts
+    /// from), paragraph coordinates: expansion reads the word leg's progress
+    /// fraction against it, so a glyph seeded from its own painted place
+    /// paints exactly there at the seed frame and lands exactly at `to_at`.
+    pub from_word: Point<Pixels>,
     pub by: Point<Pixels>,
     pub opacity: f32,
     /// Column right edges (px, paragraph coordinates) for the stream path: the old

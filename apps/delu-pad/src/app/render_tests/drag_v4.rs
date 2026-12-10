@@ -1573,17 +1573,32 @@ fn text_drag_v4_glide_words_travel_between_their_places(cx: &mut TestAppContext)
         end.into_iter().collect();
     assert!(starts.len() > 10, "the paragraph paints its glyphs");
     let mut moved = 0;
+    // Variant G travels the corridor between the rows (§3a): y stays between
+    // the start and end rows, x may run to either column edge — the column
+    // bounds are the extremes of the start/end layouts themselves.
+    let col_left = px(starts
+        .values()
+        .chain(ends.values())
+        .map(|b| f32::from(b.origin.x))
+        .fold(f32::MAX, f32::min))
+        - px(0.5);
+    let col_right = px(starts
+        .values()
+        .chain(ends.values())
+        .map(|b| f32::from(b.origin.x + b.size.width))
+        .fold(0f32, f32::max))
+        + px(0.5);
     for (index, a) in &starts {
         let Some(b) = ends.get(index) else {
             continue;
         };
         let m = mids.get(index).expect("the mid frame paints the glyph");
         assert!(
-            m.origin.x >= a.origin.x.min(b.origin.x) - px(0.5)
-                && m.origin.x <= a.origin.x.max(b.origin.x) + px(0.5)
+            m.origin.x >= col_left
+                && m.origin.x <= col_right
                 && m.origin.y >= a.origin.y.min(b.origin.y) - px(0.5)
                 && m.origin.y <= a.origin.y.max(b.origin.y) + px(0.5),
-            "glyph {index} is not between its start and end: {a:?} -> {m:?} -> {b:?}"
+            "glyph {index} leaves its corridor: {a:?} -> {m:?} -> {b:?}"
         );
         if (a.origin.x - b.origin.x).abs() > px(1.) || (a.origin.y - b.origin.y).abs() > px(1.) {
             moved += 1;

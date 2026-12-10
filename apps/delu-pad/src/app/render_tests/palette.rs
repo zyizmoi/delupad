@@ -138,7 +138,7 @@ fn find_in_note_runs_from_the_palette(cx: &mut TestAppContext) {
     });
 }
 
-/// UX slice 8 (B1): rows the ⋯ menu lost run from the palette — Pin this note pins
+/// UX slice 8 (B1): rows the ⋯ menu lost run from the palette — Pin or unpin this note pins
 /// the open note, Keyboard shortcuts opens the shortcuts page.
 #[gpui::test]
 fn pin_and_shortcuts_run_from_the_palette(cx: &mut TestAppContext) {
@@ -148,12 +148,12 @@ fn pin_and_shortcuts_run_from_the_palette(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| {
             w.open_search(window, cx);
-            w.search.update(cx, |f, cx| f.set_text("Pin this note", cx));
+            w.search.update(cx, |f, cx| f.set_text("Pin or unpin this note", cx));
             let ix = w
                 .palette_rows(cx)
                 .iter()
-                .position(|r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Pin this note"))
-                .expect("Pin this note is listed");
+                .position(|r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Pin or unpin this note"))
+                .expect("Pin or unpin this note is listed");
             w.run_palette_row(ix, window, cx);
         })
     });
@@ -165,7 +165,7 @@ fn pin_and_shortcuts_run_from_the_palette(cx: &mut TestAppContext) {
             .and_then(|id| w.entries.iter().find(|e| &e.id == id))
             .is_some_and(|e| e.meta.pinned)
     });
-    assert!(pinned, "Pin this note pinned the open note");
+    assert!(pinned, "Pin or unpin this note pinned the open note");
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| {
             w.open_search(window, cx);

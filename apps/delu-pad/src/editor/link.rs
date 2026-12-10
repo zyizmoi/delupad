@@ -470,7 +470,7 @@ impl Editor {
         let candidates = self.anchor_candidates(cx);
         let button = Button::primary("link-ok")
             .sized(ButtonSize::Sm)
-            .label(crate::settings::text("确认"))
+            .label(crate::settings::text("确定"))
             .ml(px(16.))
             .min_w(px(72.))
             .disabled(!ok)

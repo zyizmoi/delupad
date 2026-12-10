@@ -1450,7 +1450,10 @@ fn own_card(
                     .text_size(px(11.))
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
-                    .child("Enter saves \u{b7} Esc cancels"),
+                    .child(format!(
+                        "{} saves \u{b7} Esc cancels",
+                        crate::shortcuts::keys("\u{21b5}")
+                    )),
             );
     } else {
         col = col.child(words(c.body.clone()));
@@ -1597,7 +1600,7 @@ fn detached_section(
         // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     if open {
-        sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("The text these were on is gone. Select new words in the note to re-attach, or delete."));
+        sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Their text is gone. Select new words in the note to re-attach, or delete them."));
         for d in items {
             let (r, x) = (d.id.clone(), d.id.clone());
             let mut item = div()

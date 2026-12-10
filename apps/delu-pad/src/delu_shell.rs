@@ -1772,7 +1772,7 @@ impl Workspace {
                     .text_color(ink2)
                     .child(intro),
             );
-        // the columns' labels: Note, In, Edited (mockup-navigation `.nv-list .lh`)
+        // the columns' labels: Note, Folder, Edited (mockup-navigation `.nv-list .lh`)
         // a phone has no room for the folder column beside the title: Note and Edited only
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let cols = div()
@@ -1793,7 +1793,7 @@ impl Workspace {
                     .font_weight(FontWeight(650.))
                     .text_color(ink3)
                     .child(div().flex_1().child("Note"))
-                    .children((!compact).then(|| div().w(px(190.)).child("In")))
+                    .children((!compact).then(|| div().w(px(190.)).child("Folder")))
                     .child(div().w(px(110.)).child("Edited")),
             );
         let scroll = self.pinned_scroll.clone();
