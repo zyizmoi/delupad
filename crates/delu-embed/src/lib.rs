@@ -68,6 +68,16 @@ pub trait Embedder: Send + Sync {
     /// The vector for `text`. Empty if the embedder is not [`available`](Self::available).
     fn embed(&self, text: &str) -> Vec<f32>;
 
+    /// The vector for `text`, written into `out` (its capacity is kept, so a
+    /// caller with a reused buffer embeds without allocating). The default
+    /// collects [`embed`](Self::embed); embedders with scratch state override
+    /// it. `out` ends up exactly as `embed` would return it: same length,
+    /// same values, empty when not [`available`](Self::available).
+    fn embed_into(&self, text: &str, out: &mut Vec<f32>) {
+        out.clear();
+        out.extend(self.embed(text));
+    }
+
     /// True if this embedder can embed. Lazy embedders load their model here, so call it only
     /// once the user has turned the feature on.
     fn available(&self) -> bool {

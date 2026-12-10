@@ -1553,6 +1553,7 @@ dependencies = [
  "delu-embed",
  "delu-md",
  "delu-ports",
+ "dhat",
  "futures",
  "petgraph",
  "relate",
