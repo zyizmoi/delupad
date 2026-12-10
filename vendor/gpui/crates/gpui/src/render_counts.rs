@@ -121,6 +121,10 @@ pub struct FrameSample {
     /// The navigation that asked for this frame, set by the app's `set_trigger`; empty for an
     /// idle or unmarked frame.
     pub trigger: &'static str,
+    /// Shaped-line and glyph-atlas misses *in this frame* (the spike's own cost, not the
+    /// cumulative counters'). Monochrome atlas only, like [`CacheCounts::atlas_misses`].
+    pub line_misses: u32,
+    pub atlas_misses: u32,
 }
 
 /// The primitives of a presented frame's scene, one count per GPU instance array. A frame's
@@ -160,6 +164,25 @@ pub struct CacheCounts {
     /// A glyph the atlas had to rasterise.
     pub atlas_misses: u64,
 }
+// delu: misses since the last painted frame, taken at frame end so a spike line can
+// attribute shaping and rasterisation to the frame that paid for them.
+thread_local! {
+    static PENDING: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+fn note_line_miss() {
+    PENDING.with(|p| {
+        let (l, a) = p.get();
+        p.set((l.saturating_add(1), a));
+    });
+}
+
+fn note_atlas_miss() {
+    PENDING.with(|p| {
+        let (l, a) = p.get();
+        p.set((l, a.saturating_add(1)));
+    });
+}
 
 /// A gap longer than this between presents is an idle pause, not a frame interval.
 const PAUSE: Duration = Duration::from_millis(250);
@@ -172,6 +195,9 @@ struct FrameRecording {
     written: u64,
     /// An input event that caused a frame, waiting for it to paint.
     input_at: Option<Instant>,
+    /// The tap instant `input_caused_frame` last anchored: animation frames re-stamp it
+    /// while a settle runs, so its frames carry input→paint samples.
+    settle_anchor: Option<Instant>,
     /// The last present, for the interval to the next.
     last_present: Option<Instant>,
     /// Whether the newest frame has been presented (an animation-only present must not
@@ -189,6 +215,7 @@ impl Default for FrameRecording {
             next: 0,
             written: 0,
             input_at: None,
+            settle_anchor: None,
             last_present: None,
             awaiting_present: false,
             caches: CacheCounts::default(),
@@ -225,6 +252,7 @@ pub fn clear_frames() {
         f.next = 0;
         f.written = 0;
         f.input_at = None;
+        f.settle_anchor = None;
         f.last_present = None;
         f.awaiting_present = false;
         f.caches = CacheCounts::default();
@@ -232,10 +260,16 @@ pub fn clear_frames() {
     });
 }
 
-/// Marks the navigation the next painted frame belongs to. One store on a user action; idle
-/// frames cost nothing.
+/// Marks the navigation the next painted frame belongs to. The first mark after a painted
+/// frame wins: a render-time mark must not relabel a user action another handler already
+/// marked (the switch's `note:open` would become `drawer:close`). The mark is consumed by
+/// the next painted frame only, so settle frames after it are unmarked.
 pub fn set_trigger(trigger: &'static str) {
-    FRAMES.with_borrow_mut(|f| f.trigger = trigger);
+    FRAMES.with_borrow_mut(|f| {
+        if f.trigger.is_empty() {
+            f.trigger = trigger;
+        }
+    });
 }
 
 /// The start of a draw, when sampling is on.
@@ -254,6 +288,11 @@ pub(crate) fn frame_painted(
         return;
     }
     let now = Instant::now();
+    let take = PENDING.with(|p| {
+        let v = p.get();
+        p.set((0, 0));
+        v
+    });
     FRAMES.with_borrow_mut(|f| {
         let input = f
             .input_at
@@ -268,7 +307,9 @@ pub(crate) fn frame_painted(
             input_to_paint_ns: input.map_or(0, |at| nanos(now.saturating_duration_since(at))),
             present_interval_ns: 0,
             scene: SceneCounts::default(),
-            trigger: f.trigger,
+            trigger: std::mem::take(&mut f.trigger),
+            line_misses: take.0,
+            atlas_misses: take.1,
         };
         f.frames[f.next] = sample;
         f.next = (f.next + 1) % FRAME_SAMPLES;
@@ -313,7 +354,29 @@ pub(crate) fn input_caused_frame(start: Instant) {
     if !recording() {
         return;
     }
-    FRAMES.with_borrow_mut(|f| f.input_at = Some(start));
+    FRAMES.with_borrow_mut(|f| {
+        f.input_at = Some(start);
+        f.settle_anchor = Some(start);
+    });
+}
+/// Marks an animation frame as answering the settle a tap began, so a settle's
+/// input→paint figures rest on its frames, not one sample (spec §2.5: the drawer close p95
+/// was inconclusive). The frame's own latency is measured from the previous present, not
+/// from the tap: tap-anchored, every settle frame would report the settle's whole elapsed
+/// time and the p95 would read the animation's duration (240-360 ms), not frame latency.
+/// The first frame keeps the tap's real sample (`input_at` is still set then); later queued
+/// frames re-stamp from `last_present`, and the filter in `frame_painted` drops a stale
+/// stamp older than a second.
+#[cfg(feature = "render-counts")]
+pub(crate) fn animation_frame_input() {
+    if !recording() {
+        return;
+    }
+    FRAMES.with_borrow_mut(|f| {
+        if f.input_at.is_none() && f.settle_anchor.is_some() {
+            f.input_at = f.last_present.or(f.settle_anchor);
+        }
+    });
 }
 
 /// Copies the ring oldest first, up to `out.len()` samples, and returns how many samples were
@@ -340,6 +403,9 @@ pub(crate) fn line_lookup(hit: bool) {
     if !recording() {
         return;
     }
+    if !hit {
+        note_line_miss();
+    }
     FRAMES.with_borrow_mut(|f| {
         if hit {
             f.caches.line_hits += 1;
@@ -353,6 +419,9 @@ pub(crate) fn line_lookup(hit: bool) {
 pub(crate) fn atlas_lookup(glyph: bool, hit: bool) {
     if !glyph || !recording() {
         return;
+    }
+    if !hit {
+        note_atlas_miss();
     }
     FRAMES.with_borrow_mut(|f| {
         if hit {
