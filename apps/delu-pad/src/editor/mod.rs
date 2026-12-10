@@ -40,6 +40,8 @@ pub mod text;
 mod text_drag;
 pub(crate) use text_drag::MovedRun;
 #[cfg(test)]
+pub(crate) use text_drag::take_keyboard_dismissals;
+#[cfg(test)]
 pub(crate) use text_drag::take_row_lookups;
 mod text_reflow;
 pub(crate) mod touch;
