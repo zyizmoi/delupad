@@ -25,7 +25,7 @@ use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
     AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutInput, LayoutPlan,
-    NoteKey, Path as GraphPath, Point, Power, RelationGate, Tension, plan_layout,
+    NoteKey, Path as GraphPath, Point, Power, RelationGate, SimilarPassage, Tension, plan_layout,
 };
 use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task, WeakEntity};
 
@@ -59,6 +59,8 @@ const DEBOUNCE: Duration = Duration::from_secs(3);
 const DECISION_DEBOUNCE: Duration = Duration::from_millis(600);
 /// The vectors are written to the cache this long after the last build.
 const CACHE_FLUSH: Duration = Duration::from_secs(60);
+/// Passages a live query may return ("similar while you write" shows at most five).
+const LIVE_QUERY_K: usize = 5;
 /// Notes per idle slice on the web (about 5 ms), and the pause between slices.
 #[cfg(target_family = "wasm")]
 const WEB_SLICE: usize = 12;
@@ -1236,6 +1238,25 @@ impl GraphModel {
         Ok(())
     }
 
+    /// "Not related" for a live passage hit: logs the passage-basis dismissal on the
+    /// derived SimilarTo edge; nothing is written to any note.
+    #[expect(dead_code, reason = "the live panel wiring that calls this is slice D")]
+    pub(crate) fn dismiss_passage(
+        &mut self,
+        a: &NoteKey,
+        b: &NoteKey,
+        basis: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ActionError> {
+        let core = self
+            .core
+            .as_mut()
+            .ok_or_else(|| ActionError("No library is open.".into()))?;
+        core.dismiss_passage(a, b, basis, now_i64())?;
+        self.after_decision(None, cx);
+        Ok(())
+    }
+
     /// Undo from the toast or Cmd+Z (`undo`: proposed again) or "Remove relation" (`undo` false).
     pub(crate) fn take_back(
         &mut self,
@@ -1259,6 +1280,28 @@ impl GraphModel {
     /// The engine, for anything the typed helpers below do not cover.
     pub(crate) fn engine(&self) -> Option<&dyn GraphEngine> {
         self.core.as_ref().and_then(GraphCore::engine)
+    }
+
+    /// Passages similar to `text` in the other notes, best first, at most five, using
+    /// the embedder `set_embedder` handed to the model. Empty with no embedder, no
+    /// library, an invalid `exclude_rel`, or before the similarity index is built.
+    /// The caller filters passage-dismissed hits and grounds the quotes.
+    #[expect(dead_code, reason = "the live panel wiring that calls this is slice D")]
+    pub(crate) fn live_query(&self, text: &str, exclude_rel: &str) -> Vec<SimilarPassage> {
+        let (Some(core), Some((embedder, _))) = (&self.core, &self.embedder) else {
+            return Vec::new();
+        };
+        let Ok(exclude) = NoteKey::new(exclude_rel) else {
+            return Vec::new();
+        };
+        core.live_query(embedder.as_ref(), &exclude, text, LIVE_QUERY_K)
+    }
+
+    /// True once a build has installed a similarity index (the block table the live
+    /// query reads); the live group shows its indexing state until then.
+    #[expect(dead_code, reason = "the live panel wiring that calls this is slice D")]
+    pub(crate) fn similar_ready(&self) -> bool {
+        self.core.as_ref().is_some_and(GraphCore::similar_ready)
     }
 
     /// Connections of a note, grouped by relation (backs up, expands on, pulls against, same question, ...).

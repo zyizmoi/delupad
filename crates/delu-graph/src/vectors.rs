@@ -235,6 +235,35 @@ impl Int8Matrix {
         }
         best
     }
+
+    /// Like [`top_k_where`](Self::top_k_where) but scored against an external quantised
+    /// query row (built with [`quantise`]) instead of a stored row: the query row's scale
+    /// plays the owner's. A query row of the wrong length, a zero or non-finite scale, or
+    /// `k == 0` matches nothing. Rows without a vector (scale 0) never match.
+    pub(crate) fn top_k_query(
+        &self,
+        q_row: &[i8],
+        q_scale: f32,
+        k: usize,
+        keep: impl Fn(usize) -> bool,
+    ) -> Vec<(u32, f32)> {
+        let mut best: Vec<(u32, f32)> = Vec::with_capacity(k.min(self.len()).saturating_add(1));
+        if k == 0 || q_row.len() != self.dim || q_scale <= 0.0 || !q_scale.is_finite() {
+            return best;
+        }
+        for j in 0..self.len() {
+            if !self.has(j) || !keep(j) {
+                continue;
+            }
+            let c = dot_i8(q_row, self.row(j)) as f32 * q_scale * self.scale(j);
+            let at = best.partition_point(|(_, s)| *s >= c);
+            if at < k {
+                best.insert(at, (u32::try_from(j).unwrap_or(u32::MAX), c));
+                best.truncate(k);
+            }
+        }
+        best
+    }
 }
 
 #[cfg(test)]
@@ -253,5 +282,33 @@ mod tests {
         assert!(top[0].1 > 0.98 && top[1].1.abs() < 0.02);
         assert!(m.top_k(2, 3).is_empty(), "a zero row has no neighbours");
         assert!((m.cos(0, 1) - 0.994).abs() < 0.01);
+    }
+
+    #[test]
+    fn top_k_query_ranks_an_external_row_and_honours_keep() {
+        let mut m = Int8Matrix::new(2);
+        assert!(m.push(&[1.0, 0.0]));
+        assert!(m.push(&[0.9, 0.1]));
+        assert!(!m.push(&[0.0, 0.0]));
+        assert!(m.push(&[0.0, 1.0]));
+        let (q, scale) = quantise(&[1.0, 0.0]);
+        let top = m.top_k_query(&q, scale, 5, |_| true);
+        assert_eq!(top.iter().map(|(j, _)| *j).collect::<Vec<_>>(), [0, 1, 3]);
+        assert!(top[0].1 > 0.99 && top[1].1 > 0.98);
+        let kept = m.top_k_query(&q, scale, 5, |j| j != 0);
+        assert_eq!(kept.iter().map(|(j, _)| *j).collect::<Vec<_>>(), [1, 3]);
+        assert!(
+            m.top_k_query(&q, scale, 0, |_| true).is_empty(),
+            "k == 0 matches nothing"
+        );
+        assert!(
+            m.top_k_query(&q, 0.0, 5, |_| true).is_empty(),
+            "a zero-scale query matches nothing"
+        );
+        let (wide, wide_scale) = quantise(&[1.0, 0.0, 0.0]);
+        assert!(
+            m.top_k_query(&wide, wide_scale, 5, |_| true).is_empty(),
+            "a query row of the wrong length matches nothing"
+        );
     }
 }
