@@ -534,3 +534,30 @@ fn joyride_graph_card_sits_beside_the_graph_row(cx: &mut TestAppContext) {
     );
     assert!(!hits(card, row), "the card must not cover the Graph row");
 }
+
+/// The tour is one layer in the shared Back/Esc ladder: with the shortcuts
+/// drawer open over the same note, Esc closes the drawer first and the tour
+/// second, one layer per press.
+#[gpui::test]
+fn esc_closes_the_shortcuts_drawer_before_the_tour(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(current(cx, &ws), Some(Stop::First), "the tour is up");
+    ws.update(cx, |w, cx| {
+        w.shortcuts = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.shortcuts, "the first Esc closes the shortcuts drawer");
+        assert!(w.joyride.open, "the tour survives the first Esc");
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.joyride.open),
+        "the second Esc closes the tour"
+    );
+}

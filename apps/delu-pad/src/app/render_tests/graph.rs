@@ -224,34 +224,55 @@ fn the_graph_opened_before_any_note_fills_when_the_index_arrives(cx: &mut TestAp
     assert_eq!(drawn, 3, "the Graph has every note to draw");
 }
 
-/// Table, Tensions and the Graph are places in the history: Back steps through them in order (QA 26).
+/// Nav audit finding 4: Graph mode chips are positions on the one Graph entry, not
+/// places. A chip switch adds no history and keeps the sequence; Back leaves the Graph
+/// in one step from any mode, and Esc from a chip-switched mode leaves instead of
+/// oscillating between modes.
 #[gpui::test]
-fn back_steps_through_the_graph_views_in_order(cx: &mut TestAppContext) {
+fn graph_mode_switches_add_no_history(cx: &mut TestAppContext) {
+    use crate::nav_history::{Dir, Place};
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
     draw(cx, &ws, (1360., 900.));
+    let seq = ws.read_with(cx, |w, _| w.nav.seq());
     ws.update(cx, |w, cx| w.gx_set_mode(Mode::Table, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.nav.seq()),
+        seq,
+        "the Table chip added a history entry"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.nav.here().cloned()),
+        Some(Place::Table)
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.nav.peek(Dir::Back, |_| true).cloned()),
+        Some(Place::Note(note.clone())),
+        "Back stops at the Graph mode place"
+    );
+    // Esc from the Table chip leaves the Graph in one press.
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Doc,
+        "Esc stopped at the Graph mode instead of leaving"
+    );
+    // Back from a chip-switched mode leaves in one step too.
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
     ws.update(cx, |w, cx| w.gx_set_mode(Mode::Tensions, cx));
     draw(cx, &ws, (1360., 900.));
-    let back = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.update_in(cx, |w, window, cx| {
-            w.go(crate::nav_history::Dir::Back, window, cx)
-        });
-        draw(cx, ws, (1360., 900.));
-    };
-    back(&ws, cx);
-    ws.read_with(cx, |w, _| {
-        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Table));
-    });
-    back(&ws, cx);
-    ws.read_with(cx, |w, _| {
-        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Graph));
-    });
-    back(&ws, cx);
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::Doc, "the note it came from")
-    });
+    ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Doc,
+        "Back stopped at a mode place"
+    );
 }
 
 /// Back into the Graph again and again keeps the zoom to the digit: the layout is not run again for a
@@ -1967,6 +1988,161 @@ fn esc_ladder(cx: &mut TestAppContext) {
     });
 }
 
+/// Nav audit finding 6: one Esc press closes exactly one Connections layer on the
+/// desktop key path. The capture-action handler and the root key listener must not
+/// both spend the same press (preview and panel in one Esc).
+#[gpui::test]
+fn one_esc_closes_one_connections_layer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the preview is open"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.expanded.is_none(), "the first Esc closes the preview");
+        assert!(w.gx.note_connections, "the first Esc also closed the panel");
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.focus_editor(window, cx);
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the second Esc closes the panel"
+    );
+}
+
+/// The Esc spend is keyed to the press, not to a key-up arriving: after the
+/// first Esc (simulate_keystrokes sends no key-up) and a focus change off the
+/// editor, the next Esc still closes the next layer instead of being
+/// swallowed by the previous press's spend.
+#[gpui::test]
+fn esc_after_a_focus_change_without_keyup_closes_the_next_layer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the preview is open"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.expanded.is_none(), "the first Esc closes the preview");
+        assert!(w.gx.note_connections, "the panel survives the first Esc");
+    });
+    // The caret leaves the editor for the sidebar's blank space (the part
+    // handler takes the keys to the window); no key-up is sent.
+    cx.simulate_click(gpui::point(px(100.), px(800.)), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the second Esc closes the panel"
+    );
+}
+
+/// The press identity must not repeat when the dispatch path alternates:
+/// press 1 spends on the action path (key-bindings preference: the action
+/// handler stops, the keydown pass is skipped), press 2 arrives on the
+/// keydown path only (character-input preference: listeners run first).
+/// The interceptor bumps one counter before both passes, so press 2 is a
+/// new identity and closes the next layer instead of being swallowed.
+#[gpui::test]
+fn esc_on_the_keydown_path_after_an_action_path_press_closes_the_next_layer(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the preview is open"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.expanded.is_none(), "the first Esc closes the preview");
+        assert!(w.gx.note_connections, "the panel survives the first Esc");
+    });
+    // Press 2 as a character-input keystroke: bindings are skipped and the
+    // key listeners run first, with the editor (a text input) focused.
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("escape").expect("escape parses"),
+        is_held: false,
+        prefer_character_input: true,
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the keydown-path Esc closes the panel"
+    );
+}
+
+/// Nav audit finding 3: the Graph node card is a Back layer on the phone (a picked
+/// note's sheet; the hover peek is the same ladder on the desktop). Back closes the
+/// card and stays in the Graph; the next Back leaves.
+#[gpui::test]
+fn phone_back_closes_the_graph_card_first(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Place};
+    let (ws, cx, _parking, _newsletter) = parking_open_with_newsletter_linking(cx);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    let picked = ws.read_with(cx, |w, _| w.reader.path.clone().expect("the open note"));
+    ws.update(cx, |w, cx| {
+        w.gx.peek = Some(0);
+        w.gx_select(Some(picked), cx);
+    });
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(w.android_back_step(window, cx), BackStep::CloseLayer);
+        w.android_back(window, cx);
+        assert!(
+            !w.gx.picked && w.gx.selected.is_none() && w.gx.peek.is_none(),
+            "Back closed the card"
+        );
+        assert_eq!(w.view, View::Graph);
+        assert_eq!(w.nav.here(), Some(&Place::Graph));
+        assert_eq!(w.android_back_step(window, cx), BackStep::History);
+        w.android_back(window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Doc,
+        "the next Back leaves the Graph"
+    );
+}
+
 /// Slice A: Open from a preview lands on the quoted words — the selection covers the
 /// quote in its block.
 #[gpui::test]
@@ -2191,6 +2367,14 @@ fn show_in_graph_from_preview_highlights_edge(cx: &mut TestAppContext) {
             w.gx.focus_edge, None,
             "gx_select cleared the edge highlight"
         );
+    });
+    // The manual pick opened the card: the first close takes it, the next leaves.
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Graph, "the first close took the card");
+        assert!(!w.gx.picked, "the pick is cleared");
     });
     ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
     cx.run_until_parked();
