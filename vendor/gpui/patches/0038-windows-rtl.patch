@@ -1,0 +1,123 @@
+delu #507: right-to-left lines on Windows, and even-bidi Arabic words
+
+DirectWrite is now given a right-to-left reading direction for a line that
+opens with a right-to-left letter (with a finite width and no wrapping, so
+run origins stay in the line), which puts neutrals and embedded Latin words
+where macOS puts them. A run whose letters are Arabic or Hebrew is placed
+right to left even when its bidi level stays even, which used to leave
+Arabic words reading left to right (#507). Glyph order and run order within
+a line come from upstream now; only the line direction and the even-bidi
+case are ours.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_windows/src/direct_write.rs b/crates/gpui_platform_windows/src/direct_write.rs
+index 95d8c42d9f6b0267d56df0a145820cc2894a902b..290437a3b594bfc7bdab22cfc76e61fde8693d2e 100644
+--- a/crates/gpui_platform_windows/src/direct_write.rs
++++ b/crates/gpui_platform_windows/src/direct_write.rs
+@@ -550,7 +550,7 @@ impl DirectWriteState {
+ 
+             let mut utf8_offset = 0usize;
+             let mut utf16_offset = 0u32;
+-            let text_layout = {
++            let mut text_layout = {
+                 let first_run = &font_runs[0];
+                 let font_info = &self.fonts[first_run.font_id.0];
+                 let collection = &font_info.font_collection;
+@@ -629,6 +629,23 @@ impl DirectWriteState {
+                 break_ligatures = !break_ligatures;
+             }
+ 
++            // delu #507: a line that opens with a right-to-left letter reads
++            // right to left, so neutral characters and embedded left-to-right
++            // words take their places as on macOS (CoreText picks the
++            // paragraph direction from the text). A finite width keeps the
++            // run origins DirectWrite reports within the line.
++            let rtl_paragraph = text
++                .chars()
++                .find(|c| c.is_alphabetic())
++                .is_some_and(is_rtl_char);
++            if rtl_paragraph {
++                let mut metrics = DWRITE_TEXT_METRICS::default();
++                text_layout.GetMetrics(&mut metrics)?;
++                text_layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
++                text_layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
++                text_layout.SetMaxWidth(metrics.widthIncludingTrailingWhitespace)?;
++            }
++
+             self.index_converter.reset(text);
+             self.run_order_scratch.clear();
+             let mut renderer_context = RendererContext {
+@@ -1244,6 +1261,22 @@ impl TextRenderer {
+     }
+ }
+ 
++/// delu: characters of right-to-left scripts (Hebrew, Arabic, Syriac,
++/// Thaana, N'Ko and their presentation forms), as in `gpui::line_layout`.
++fn is_rtl_char(c: char) -> bool {
++    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
++}
++
++/// The run reads right to left: its first letter is from such a script.
++/// DirectWrite's bidi level is odd for these runs, except when it stays even
++/// and the run is then drawn left to right (#507).
++fn units_are_rtl(units: &[u16]) -> bool {
++    char::decode_utf16(units.iter().copied())
++        .filter_map(Result::ok)
++        .find(|c| c.is_alphabetic())
++        .is_some_and(is_rtl_char)
++}
++
+ struct RendererContext<'t, 'a, 'b> {
+     text_system: &'t mut DirectWriteState,
+     components: &'a DirectWriteComponents,
+@@ -1472,8 +1505,30 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+                 glyph_count,
+                 &mut context.text_system.glyph_utf16_starts_scratch,
+             );
+-            // At odd bidi levels the glyphs extend leftwards from the baseline origin.
+-            let is_rtl = glyphrun.bidiLevel % 2 == 1;
++            // delu #507: an even bidi level still leaves a run of Arabic or
++            // Hebrew letters drawn left to right; the letters mark the run.
++            let text_rtl = {
++                let units = unsafe {
++                    slice_from_nullable(
++                        desc.string.as_ptr(),
++                        desc.stringLength as usize,
++                        "DirectWrite returned a null run string",
++                    )?
++                };
++                units_are_rtl(units)
++            };
++            let odd_level = glyphrun.bidiLevel % 2 == 1;
++            let is_rtl = odd_level || text_rtl;
++            // At odd bidi levels the glyphs extend leftwards from the baseline
++            // origin. An even-level run of right-to-left letters advances
++            // rightwards from it, so place the run from its right edge instead.
++            let origin_x = if odd_level {
++                baselineoriginx
++            } else if text_rtl {
++                baselineoriginx + glyph_advances.iter().sum::<f32>()
++            } else {
++                baselineoriginx
++            };
+             let mut advance = 0.0;
+             let glyphs = glyph_ids.iter().enumerate().map(|(glyph_idx, glyph_id)| {
+                 let id = GlyphId(*glyph_id as u32);
+@@ -1482,7 +1537,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+                 let glyph_advance = glyph_advances[glyph_idx];
+                 let offset = glyph_offsets[glyph_idx];
+                 let x = if is_rtl {
+-                    baselineoriginx - advance - glyph_advance - offset.advanceOffset
++                    origin_x - advance - glyph_advance - offset.advanceOffset
+                 } else {
+                     baselineoriginx + advance + offset.advanceOffset
+                 };
+@@ -1511,7 +1566,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+                 glyphs.collect()
+             };
+             let (left, right) = if is_rtl {
+-                (baselineoriginx - advance, baselineoriginx)
++                (origin_x - advance, origin_x)
+             } else {
+                 (baselineoriginx, baselineoriginx + advance)
+             };

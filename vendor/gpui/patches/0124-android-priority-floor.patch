@@ -1,0 +1,101 @@
+Display priority as a floor under the frame threads (delu 0124)
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index 4fa8bfa42b08dc37df9ba46c391082fdf3df5b79..62c545755de27c6913190fe584a1014984f16e01 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -21,6 +21,7 @@ mod keyboard;
+ mod keystore;
+ mod pickers;
+ mod platform;
++mod sched;
+ mod text_system;
+ mod vsync;
+ mod window;
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index 24ab3e36ad13c22319acf5e201578f97644a9d03..ec8b08153f5ac5e3948af2be334a66f1cce1b9c3 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -303,6 +303,9 @@ impl Platform for AndroidPlatform {
+         // the loop can block indefinitely when nothing is happening.
+         self.main_mailbox.set_waker(app.create_waker());
+ 
++        // delu 0124: this thread draws and presents every frame; the scheduler should know it has
++        // one display period to do it in.
++        super::sched::raise_to_display_priority("android_main");
+         // delu 0123: ATrace becomes `gpui::trace_slice`'s sink, so the sections `gpui` and
+         // `gpui_wgpu` open around a frame's phases reach Perfetto. Nothing is recorded unless the
+         // device is tracing, which `frame_begin` asks once per frame.
+diff --git a/crates/gpui_platform_android/src/android/sched.rs b/crates/gpui_platform_android/src/android/sched.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c16ad59f042e2c01711babbbeb1cd1990b4366dd
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/sched.rs
+@@ -0,0 +1,52 @@
++//! delu 0124: a floor under the frame threads' priority.
++//!
++//! The phone trace of a 120 fps scroll says the scheduling priority of the threads that build a
++//! frame is **not** the problem on this device: `sched_switch` gives `android_main` a priority of
++//! 110 throughout (nice −10, six steps above the −4 the constant `android.os.Process
++//! THREAD_PRIORITY_DISPLAY` names), and the Java UI thread, the display clock and the whole app
++//! are there too — the ROM boosts the top app itself. Asking for −4 would therefore *lower* the
++//! frame thread by six steps, which is why this asks for nothing when the thread is already at
++//! display priority or better.
++//!
++//! What is left is a floor for a ROM that does not boost the app: the threads the frame depends on
++//! run at −4, the priority Android gives its own `RenderThread` for work with one display period.
++//! GPUI already makes the same statement on Windows (`SetThreadPriority(THREAD_PRIORITY_TIME_
++//! CRITICAL)`, `gpui_windows/src/dispatcher.rs`).
++//!
++//! Priority cannot move a thread to a bigger core — only the hint service, uclamp or affinity can,
++//! and the trace says the governor sees about 52 % utilisation and keeps us on the efficient
++//! cluster. Priority only decides who runs first when several threads are ready.
++
++use std::ffi::c_int;
++
++/// `android.os.Process.THREAD_PRIORITY_DISPLAY`: one display period's worth of work.
++const THREAD_PRIORITY_DISPLAY: c_int = -4;
++
++/// `PRIO_PROCESS`, and a `who` of zero is the calling thread (Linux keeps nice per thread).
++const PRIO_PROCESS: c_int = 0;
++
++unsafe extern "C" {
++    fn setpriority(which: c_int, who: u32, prio: c_int) -> c_int;
++    fn getpriority(which: c_int, who: u32) -> c_int;
++}
++
++/// Gives the calling thread at least display priority, once, at the start of the thread. A thread
++/// already at or below −4 (a ROM's top-app boost, as on this phone) is left alone and the value is
++/// logged, so a trace or a logcat says which of the two happened.
++pub(crate) fn raise_to_display_priority(label: &str) {
++    // SAFETY: both calls take integers only, and `who` zero means the calling thread.
++    // `getpriority` returns −1 both for a real nice value and on error; either way the answer is
++    // "do not raise", so errno does not need to be read.
++    let current = unsafe { getpriority(PRIO_PROCESS, 0) };
++    if current <= THREAD_PRIORITY_DISPLAY {
++        log::info!("sched: {label} already at priority {current}; left as it is");
++        return;
++    }
++    let status = unsafe { setpriority(PRIO_PROCESS, 0, THREAD_PRIORITY_DISPLAY) };
++    if status == 0 {
++        log::info!("sched: {label} raised from {current} to {THREAD_PRIORITY_DISPLAY}");
++    } else {
++        let error = std::io::Error::last_os_error();
++        log::info!("sched: {label} stays at {current}: {error}");
++    }
++}
+diff --git a/crates/gpui_platform_android/src/android/vsync.rs b/crates/gpui_platform_android/src/android/vsync.rs
+index c46160b07c6dfb2d2b71cf9001c0b3dad3a0cb6e..63b84ad840f1b846f6c78477d877965e541cbe8a 100644
+--- a/crates/gpui_platform_android/src/android/vsync.rs
++++ b/crates/gpui_platform_android/src/android/vsync.rs
+@@ -229,6 +229,9 @@ impl Drop for VsyncClock {
+ /// The helper thread: post one callback at a time while the app thread wants frames, and block
+ /// between them.
+ fn run(shared: Arc<Shared>, ready: mpsc::SyncSender<Option<i32>>) {
++    // delu 0124: no frame can start until this thread's callback has run, so it is on the frame's
++    // critical path as much as the thread that draws.
++    super::sched::raise_to_display_priority("gpui-vsync");
+     let looper = ThreadLooper::prepare();
+     let foreign = ForeignLooper::for_thread();
+     // SAFETY: the looper belongs to this thread for the whole of `run`, and Choreographer binds to

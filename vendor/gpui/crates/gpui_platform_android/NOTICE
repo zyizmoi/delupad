@@ -1,0 +1,6 @@
+gpui_android is derived from the crate of the same name in Zed pull request
+#61057 "Add Android platform support and integration for GPUI"
+(https://github.com/zed-industries/zed/pull/61057, author monzeromer-lab,
+head ea735461433242558ce5ca585451ec4c3c974b4d), licensed under the Apache License 2.0
+(see ../../LICENSE-APACHE). It is ported to this snapshot's Platform and
+PlatformWindow traits; see vendor/PATCHES.md (patch 0061) for what changed.

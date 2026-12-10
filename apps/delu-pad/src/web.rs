@@ -343,10 +343,10 @@ pub fn main() {
 fn run() {
     // Single-threaded: no cross-origin isolation needed on the site. CJK
     // text borrows the browser's fonts through canvas.
-    let platform = gpui_web::WebPlatform::new_with_system_font(
+    let platform = gpui_platform_web::WebPlatform::new_with_system_font(
         false,
-        gpui_web::WebBackendPreference::Auto,
-        gpui_web::CanvasFontFallback::EmojiAndCjk,
+        gpui_platform_web::WebBackendPreference::Auto,
+        gpui_platform_web::CanvasFontFallback::EmojiAndCjk,
         theme::SYSTEM_FONT,
     );
     let app = Application::with_platform(std::rc::Rc::new(platform)).with_assets(assets::Assets);

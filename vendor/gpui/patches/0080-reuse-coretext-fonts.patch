@@ -1,0 +1,164 @@
+gpui_apple: keep Core Text's CJK fallback faces
+
+Upstream now keeps the CTFonts that lay out text (cached per font and size),
+so this patch only keeps the other half: the face CoreText fell back to for a
+CJK character (Han, kana, CJK and full-width punctuation) the font has no
+glyph for, as CoreText made it, per font, size and character, and sets it on
+that character in later lines so CoreText does not fall back again. Taking
+CoreText's own face keeps weight and variation (a bold heading's fallback is
+bold). The cache is bounded and cleared when full, like the sized fonts.
+
+Laying out text not seen before (dragging the scrollbar of a long Chinese
+document) lost about a quarter of its time. Rendering is unchanged (same
+glyphs, positions and faces; docs/architecture/PERFORMANCE.md).
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_apple/src/text_system.rs b/crates/gpui_platform_apple/src/text_system.rs
+index 24660657e169436c493262b0309bd3383c611919..7b22a70cd55b99c5c659594807a1d089f2d40ec4 100644
+--- a/crates/gpui_platform_apple/src/text_system.rs
++++ b/crates/gpui_platform_apple/src/text_system.rs
+@@ -94,6 +94,11 @@ struct AppleTextSystemState {
+     /// browsers do.
+     oblique: FxHashSet<FontId>,
+     oblique_twins: FxHashMap<FontId, FontId>,
++    /// delu: the face CoreText fell back to for a CJK character a sized
++    /// font has no glyph for, as CoreText made it (weight and all), given to
++    /// later lines instead of letting it fall back again: every line made new
++    /// fallback CTFonts and set up their shaping tables again.
++    cjk_fallbacks: FxHashMap<(FontId, u32, char), CTFont>,
+ }
+ 
+ /// delu #12: WebKit's synthetic oblique, 14°.
+@@ -102,6 +107,17 @@ const OBLIQUE_SKEW: f32 = 0.2493;
+ /// Font sizes can animate, so the cache is cleared rather than left to grow.
+ const MAX_SIZED_FONTS: usize = 256;
+ 
++/// delu: distinct CJK characters per font and size, bounded like the sized
++/// fonts: a long document has thousands, so the cache is cleared when full.
++const MAX_CJK_FALLBACKS: usize = 1024;
++
++/// delu: characters whose fallback face is kept (`cjk_fallbacks`): Han,
++/// kana, CJK and full-width punctuation. They stand alone (no combining
++/// marks, variation selectors or emoji sequences, which are left to CoreText).
++fn is_cjk_char(ch: char) -> bool {
++    matches!(ch, '\u{2E80}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE10}'..='\u{FE1F}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}')
++}
++
+ impl AppleTextSystem {
+     /// Create a new AppleTextSystem.
+     pub fn new() -> Self {
+@@ -117,6 +133,7 @@ impl AppleTextSystem {
+             sized_fonts: FxHashMap::default(),
+             oblique: FxHashSet::default(),
+             oblique_twins: FxHashMap::default(),
++            cjk_fallbacks: FxHashMap::default(),
+         }))
+     }
+ }
+@@ -669,6 +686,9 @@ impl AppleTextSystemState {
+         // delu #12: UTF-16 ends of the runs that ask for italics, so a
+         // fallback face for such a run can lean too.
+         let mut italic_ranges: SmallVec<[(isize, isize); 4]> = SmallVec::new();
++        // delu: UTF-16 ranges of the runs, with their font, size and sized
++        // CTFont (`cjk_fallbacks`).
++        let mut sized_ranges: SmallVec<[(isize, isize, FontId, u32, CTFont); 4]> = SmallVec::new();
+         // Construct the attributed string, converting UTF8 ranges to UTF16 ranges.
+         let mut string = CFMutableAttributedString::new();
+         let mut max_ascent = 0.0f32;
+@@ -708,13 +728,56 @@ impl AppleTextSystemState {
+                 } else {
+                     font_size
+                 };
++                let sized = self.sized_font(run.font_id, font_size);
+                 unsafe {
+-                    string.set_attribute(
+-                        cf_range,
+-                        kCTFontAttributeName,
+-                        &self.sized_font(run.font_id, font_size),
+-                    );
++                    string.set_attribute(cf_range, kCTFontAttributeName, &sized);
++                }
++                let size_bits = f32::from(font_size).to_bits();
++                // delu: CJK characters the font has no glyph for get the
++                // face CoreText fell back to before (`cjk_fallbacks`).
++                if text_run.chars().any(is_cjk_char)
++                    && length == text_run.encode_utf16().count() as isize
++                {
++                    let mut at = utf16_start;
++                    let mut pending: Option<(isize, isize, CTFont)> = None;
++                    for ch in text_run.chars() {
++                        let n = ch.len_utf16() as isize;
++                        let face = if is_cjk_char(ch) {
++                            self.cjk_fallbacks
++                                .get(&(run.font_id, size_bits, ch))
++                                .cloned()
++                        } else {
++                            None
++                        };
++                        match (&mut pending, face) {
++                            (Some((_, end, f)), Some(face))
++                                if *end == at
++                                    && f.as_concrete_TypeRef() == face.as_concrete_TypeRef() =>
++                            {
++                                *end += n
++                            }
++                            (_, face) => {
++                                if let Some((a, b, f)) = pending.take() {
++                                    unsafe {
++                                        string.set_attribute(
++                                            CFRange::init(a, b - a),
++                                            kCTFontAttributeName,
++                                            &f,
++                                        )
++                                    };
++                                }
++                                pending = face.map(|f| (at, at + n, f));
++                            }
++                        }
++                        at += n;
++                    }
++                    if let Some((a, b, f)) = pending {
++                        unsafe {
++                            string.set_attribute(CFRange::init(a, b - a), kCTFontAttributeName, &f)
++                        };
++                    }
+                 }
++                sized_ranges.push((utf16_start, utf16_end, run.font_id, size_bits, sized));
+                 if length > 0 {
+                     break_ligature = !break_ligature;
+                 }
+@@ -780,7 +843,15 @@ impl AppleTextSystemState {
+                     .downcast::<CTFont>()
+                     .unwrap()
+             };
+-            let mut font_id = self.id_for_native_font(font);
++            // delu: CoreText fell back from the run's font: keep the face
++            // for its CJK characters.
++            let first16 = run.string_indices().first().copied().unwrap_or(-1);
++            let fell_back = sized_ranges
++                .iter()
++                .find(|r| (r.0..r.1).contains(&first16))
++                .filter(|r| r.4.as_concrete_TypeRef() != font.as_concrete_TypeRef())
++                .map(|r| (r.2, r.3));
++            let mut font_id = self.id_for_native_font(font.clone());
+             // delu #12: a fallback face chosen for italic text that has no
+             // italic face of its own.
+             let first = run.string_indices().first().copied().unwrap_or(-1);
+@@ -815,6 +886,17 @@ impl AppleTextSystemState {
+                     ix_converter = StringIndexConverter::new(text);
+                 }
+                 ix_converter.advance_to_utf16_ix(glyph_utf16_ix);
++                if let Some((from, size_bits)) = fell_back
++                    && let Some(ch) = text[ix_converter.utf8_ix..].chars().next()
++                    && is_cjk_char(ch)
++                {
++                    if self.cjk_fallbacks.len() >= MAX_CJK_FALLBACKS {
++                        self.cjk_fallbacks.clear();
++                    }
++                    self.cjk_fallbacks
++                        .entry((from, size_bits, ch))
++                        .or_insert_with(|| font.clone());
++                }
+                 glyphs.push(ShapedGlyph {
+                     id: GlyphId(glyph_id as u32),
+                     position: point(position.x as f32, position.y as f32).map(px),

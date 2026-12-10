@@ -1,0 +1,485 @@
+gpui_android: load the system's CJK faces when a line needs them
+
+fontdb has no Android scan, so the platform loads an allowlist of small system faces at startup. The CJK collections (NotoSansCJK, NotoSerifCJK and the per-locale NotoSansSC/TC/JP/KR plus DroidSansFallback on phones) were deliberately left out: 26 to 33 MB each, read at every launch. Chinese, Japanese and Korean text then had no face at all and drew tofu boxes, because Delu Pad bundles no CJK glyphs and the allowlist was the only source.
+
+The platform now registers the regular CJK faces the first time a line contains a CJK character (Han, kana, Hangul, CJK and full-width punctuation), before that line is shaped; a Latin-only library never reads them. This mirrors the Apple backend's lazy CoreText fallback (0080). The decision (family stem, regular weight, character set) is unit-tested; the emulator drawing is the end-to-end check.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index 250f10524d2d286b1f646a92bb93937e18417e3c..fc3089b083934882fa5ca3805b75cd0ddba49f13 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -7,6 +7,7 @@ mod bell;
+ mod clipboard;
+ mod dispatcher;
+ mod display;
++mod fonts;
+ pub mod ime;
+ mod input;
+ mod insets;
+@@ -16,6 +17,7 @@ mod keyboard;
+ mod keystore;
+ mod pickers;
+ mod platform;
++mod text_system;
+ mod window;
+ 
+ pub use app::{android_app, set_android_app};
+@@ -23,6 +25,7 @@ pub(crate) use dispatcher::*;
+ pub(crate) use display::*;
+ pub use ime::{keyboard_bottom_inset, request_ime_input_type};
+ pub(crate) use insets::ime_bottom_inset_logical;
++pub(crate) use text_system::AndroidTextSystem;
+ pub(crate) use keyboard::*;
+ pub use pickers::{pick_directory, pick_files, pick_images};
+ pub use jni_glue::{java_string_to_rust, with_activity};
+diff --git a/crates/gpui_platform_android/src/android/fonts.rs b/crates/gpui_platform_android/src/android/fonts.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a09682532dba9883fa84f0385a73b5d1968c5b85
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/fonts.rs
+@@ -0,0 +1,203 @@
++//! The system fonts the Android text system loads, and when.
++//!
++//! `fontdb` 0.23's `load_system_fonts()` has no Android branch, so the platform walks Android's
++//! font directories itself. Small faces load at startup: the default sans, which the fallback
++//! stack asks for, the colour emoji and the symbol fonts. The CJK collections are 26 to 33 MB
++//! each, so they load the first time a line contains a CJK character (`text_system.rs`), the way
++//! the Apple backend gets its CJK fallback faces from CoreText lazily (patch 0080): a Latin-only
++//! library never pays for them.
++//!
++//! Delu Pad still bundles its own Latin families (`delu_fonts.rs`); nothing is bundled for CJK
++//! while the system has a face for it.
++
++use std::borrow::Cow;
++use std::path::Path;
++
++use gpui::PlatformTextSystem;
++
++/// Directories Android puts system fonts in.
++const FONT_DIRS: &[&str] = &["/system/fonts", "/system/font", "/data/fonts", "/product/fonts"];
++
++/// The system fonts worth loading at startup: the default sans (what the fallback stack asks
++/// for), the colour emoji and the symbol fonts. Not the other 200.
++const SYSTEM_FONT_ALLOWLIST: &[&str] = &[
++    "Roboto-Regular.ttf",
++    "NotoColorEmoji.ttf",
++    "NotoSansSymbols-Regular-Subsetted.ttf",
++    "NotoSansSymbols-Regular-Subsetted2.ttf",
++    "DroidSansMono.ttf",
++];
++
++/// Family file stems whose regular faces cover Chinese, Japanese and Korean. Android ships the
++/// collections as `.ttc` (`NotoSansCJK-Regular.ttc`, `NotoSerifCJK-Regular.ttc`); phones with a
++/// per-locale build ship `NotoSansSC`, `NotoSansTC`, `NotoSansJP` or `NotoSansKR`.
++const CJK_FONT_STEMS: &[&str] = &[
++    "NotoSansCJK",
++    "NotoSansSC",
++    "NotoSansTC",
++    "NotoSansJP",
++    "NotoSansKR",
++    "NotoSerifCJK",
++    "NotoSerifSC",
++    "NotoSerifTC",
++    "NotoSerifJP",
++    "NotoSerifKR",
++    "DroidSansFallback",
++];
++
++/// Weights and styles besides regular: loading them all would multiply the collections' bytes for
++/// a fallback face that only needs one weight. A name with none of these is taken as regular, so
++/// a build that names no weight at all (`NotoSansCJK.ttc`) still counts.
++const NON_REGULAR: &[&str] = &[
++    "Bold",
++    "Black",
++    "Light",
++    "Medium",
++    "Thin",
++    "DemiLight",
++    "ExtraLight",
++    "SemiBold",
++    "Italic",
++];
++
++/// Whether a system font file is a CJK face worth loading as a fallback: a known family stem and
++/// a regular weight. Unit-tested; the emulator's `NotoSansCJK-Regular.ttc` and
++/// `NotoSerifCJK-Regular.ttc` both pass.
++pub(super) fn is_cjk_system_font(name: &str) -> bool {
++    CJK_FONT_STEMS.iter().any(|stem| name.starts_with(stem))
++        && !NON_REGULAR.iter().any(|weight| name.contains(weight))
++}
++
++/// Whether a character needs the CJK fallback: Han (radicals, unified ideographs, compatibility),
++/// kana, Hangul syllables and jamo, CJK and full-width punctuation. Delu's Apple patch (0080)
++/// uses the same set plus Hangul, which Korean text needs.
++pub(super) fn is_cjk_char(ch: char) -> bool {
++    matches!(ch,
++        '\u{1100}'..='\u{11FF}'
++        | '\u{2E80}'..='\u{9FFF}'
++        | '\u{AC00}'..='\u{D7AF}'
++        | '\u{F900}'..='\u{FAFF}'
++        | '\u{FE10}'..='\u{FE1F}'
++        | '\u{FE30}'..='\u{FE4F}'
++        | '\u{FF00}'..='\u{FFEF}')
++}
++
++/// Whether a line (or any text) contains a character the Latin faces cannot draw.
++pub(super) fn is_cjk_text(text: &str) -> bool {
++    text.chars().any(is_cjk_char)
++}
++
++/// Load the allowlisted startup faces into `text_system`.
++pub(super) fn load_system_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) {
++    let (bytes, count) = read_font_files(|name| SYSTEM_FONT_ALLOWLIST.contains(&name));
++    if bytes.is_empty() {
++        log::warn!(
++            "No fonts found in {}; text rendering will fail until fonts are added manually",
++            FONT_DIRS.join(", ")
++        );
++        return;
++    }
++    register(text_system, bytes, count, "Android system");
++}
++
++/// Load the system's regular CJK faces, the first time a line needs them. Returns how many files
++/// were read (0 when the system has no CJK face, in which case the app's bundled Latin faces show
++/// tofu as before; nothing is shipped for it).
++pub(super) fn load_cjk_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) -> usize {
++    let (bytes, count) = read_font_files(|name| is_cjk_system_font(&name));
++    if bytes.is_empty() {
++        log::info!("No Android CJK system font found; CJK text has no fallback face");
++        return 0;
++    }
++    register(text_system, bytes, count, "Android CJK");
++    count
++}
++
++/// Read the font files under [`FONT_DIRS`] whose file name `select` accepts.
++fn read_font_files(select: impl Fn(&str) -> bool) -> (Vec<Cow<'static, [u8]>>, usize) {
++    let mut bytes = Vec::new();
++    let mut count = 0;
++    for dir in FONT_DIRS {
++        let Ok(entries) = std::fs::read_dir(dir) else {
++            continue;
++        };
++        for entry in entries.flatten() {
++            let path = entry.path();
++            if !is_font_file(&path) {
++                continue;
++            }
++            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
++            if !select(name) {
++                continue;
++            }
++            match std::fs::read(&path) {
++                Ok(data) => {
++                    bytes.push(Cow::Owned(data));
++                    count += 1;
++                }
++                Err(error) => log::warn!("Failed to read system font {}: {error}", path.display()),
++            }
++        }
++    }
++    (bytes, count)
++}
++
++fn is_font_file(path: &Path) -> bool {
++    path.extension()
++        .and_then(|e| e.to_str())
++        .map(|e| e.to_ascii_lowercase())
++        .is_some_and(|ext| matches!(ext.as_str(), "ttf" | "ttc" | "otf" | "otc"))
++}
++
++fn register(
++    text_system: &gpui_renderer_wgpu::CosmicTextSystem,
++    bytes: Vec<Cow<'static, [u8]>>,
++    count: usize,
++    what: &str,
++) {
++    if let Err(error) = text_system.add_fonts(bytes) {
++        log::error!("Failed to register {what} fonts: {error:#}");
++    } else {
++        log::info!("Loaded {count} {what} fonts");
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{is_cjk_char, is_cjk_system_font, is_cjk_text};
++
++    #[test]
++    fn the_cjk_allowlist_takes_the_regular_collections_and_not_the_weights() {
++        for name in [
++            "NotoSansCJK-Regular.ttc",
++            "NotoSerifCJK-Regular.ttc",
++            "NotoSansSC-Regular.otf",
++            "NotoSansJP-Regular.otf",
++            "NotoSansKR-Regular.otf",
++            "NotoSansCJK.ttc",
++            "DroidSansFallbackFull.ttf",
++        ] {
++            assert!(is_cjk_system_font(name), "{name} should be a CJK fallback");
++        }
++        for name in [
++            "Roboto-Regular.ttf",
++            "NotoColorEmoji.ttf",
++            "NotoSansSymbols-Regular-Subsetted.ttf",
++            "NotoSansCJK-Bold.ttc",
++            "NotoSansCJK-Medium.ttc",
++            "NotoSerifCJK-Light.ttc",
++            "NotoSansCJK-Italic.ttc",
++        ] {
++            assert!(!is_cjk_system_font(name), "{name} should not be loaded");
++        }
++    }
++
++    #[test]
++    fn cjk_text_covers_han_kana_hangul_and_full_width_punctuation() {
++        assert!(!is_cjk_text("A plain English line, avec des accents: naïve."));
++        assert!(!is_cjk_char('é'));
++        for text in ["中文排版", "日本語の文章", "한국어 문장", "！？。，"] {
++            assert!(is_cjk_text(text), "{text} should load the CJK fallback");
++        }
++    }
++}
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index 3964255cff431bb1567202c8d3944f2895721e60..5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -105,15 +105,10 @@ impl AndroidPlatform {
+         let background_executor = BackgroundExecutor::new(dispatcher.clone());
+         let foreground_executor = ForegroundExecutor::new(dispatcher);
+ 
+-        // Roboto is bundled with every Android system image. We use
+-        // `new_without_system_fonts` because `fontdb` 0.23's
+-        // `load_system_fonts()` has no Android branch — its cfg gates skip
+-        // `target_os = "android"` entirely, leaving the database empty.
+-        // Below we load `/system/fonts/` manually.
+-        let text_system_concrete =
+-            gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Roboto");
+-        load_android_system_fonts(&text_system_concrete);
+-        let text_system: Arc<dyn PlatformTextSystem> = Arc::new(text_system_concrete);
++        // Cosmos-text starts empty because `fontdb` 0.23's `load_system_fonts()` has
++        // no Android branch; `fonts.rs` loads the small system faces now and the
++        // CJK collections on the first line that needs them.
++        let text_system: Arc<dyn PlatformTextSystem> = Arc::new(super::AndroidTextSystem::new());
+ 
+         let active_display = Rc::new(AndroidDisplay::new());
+ 
+@@ -869,70 +864,6 @@ impl PlatformWindow for AndroidWindowHandle {
+     }
+ }
+ 
+-/// The system fonts worth loading: the default sans (what the fallback stack asks for), the
+-/// color emoji and the symbol fonts. Not the other 200: the CJK collections alone are 58 MB read
+-/// at every start, and an app that needs a script bundles its own font (Delu Pad bundles its
+-/// families in `delu_fonts.rs`).
+-const SYSTEM_FONT_ALLOWLIST: &[&str] = &[
+-    "Roboto-Regular.ttf",
+-    "NotoColorEmoji.ttf",
+-    "NotoSansSymbols-Regular-Subsetted.ttf",
+-    "NotoSansSymbols-Regular-Subsetted2.ttf",
+-    "DroidSansMono.ttf",
+-];
+-
+-/// Feed the allowlisted TrueType files of Android's font directories into cosmic-text. Required
+-/// because `fontdb` 0.23's `load_system_fonts()` has no Android cfg branch: without this the
+-/// database is empty and even `Roboto` can't be resolved.
+-fn load_android_system_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) {
+-    use std::borrow::Cow;
+-    use gpui::PlatformTextSystem;
+-
+-    const FONT_DIRS: &[&str] = &["/system/fonts", "/system/font", "/data/fonts", "/product/fonts"];
+-
+-    let mut bytes = Vec::new();
+-    for dir in FONT_DIRS {
+-        let Ok(entries) = std::fs::read_dir(dir) else {
+-            continue;
+-        };
+-        for entry in entries.flatten() {
+-            let path = entry.path();
+-            let ext = path
+-                .extension()
+-                .and_then(|e| e.to_str())
+-                .map(|e| e.to_ascii_lowercase());
+-            if !matches!(ext.as_deref(), Some("ttf") | Some("ttc") | Some("otf") | Some("otc")) {
+-                continue;
+-            }
+-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+-            if !SYSTEM_FONT_ALLOWLIST.contains(&name) {
+-                continue;
+-            }
+-            match std::fs::read(&path) {
+-                Ok(data) => bytes.push(Cow::Owned(data)),
+-                Err(error) => log::warn!(
+-                    "Failed to read system font {}: {error}",
+-                    path.display()
+-                ),
+-            }
+-        }
+-    }
+-
+-    if bytes.is_empty() {
+-        log::warn!(
+-            "No fonts found in {}; text rendering will fail until fonts are added manually",
+-            FONT_DIRS.join(", ")
+-        );
+-        return;
+-    }
+-    let count = bytes.len();
+-    if let Err(error) = text_system.add_fonts(bytes) {
+-        log::error!("Failed to register Android system fonts: {error:#}");
+-    } else {
+-        log::info!("Loaded {count} Android system fonts");
+-    }
+-}
+-
+ /// `Context.getApplicationInfo().nativeLibraryDir` — used to resolve auxiliary
+ /// `.so` plugins.
+ fn native_library_dir(app: &AndroidApp) -> Result<String> {
+diff --git a/crates/gpui_platform_android/src/android/text_system.rs b/crates/gpui_platform_android/src/android/text_system.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..caf7b39eba55e50e30f54e9562f98a8d0bc1bb2e
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/text_system.rs
+@@ -0,0 +1,122 @@
++//! The Android text system: [`gpui_renderer_wgpu::CosmicTextSystem`] with the system's CJK fallback faces
++//! loaded on demand.
++//!
++//! The platform loads the small system faces at startup (`fonts.rs`). The CJK collections are 26
++//! to 33 MB each, so they are registered the first time a line contains a character the Latin
++//! faces cannot draw (Han, kana, Hangul, CJK punctuation), before that line is shaped. A
++//! Latin-only library never reads them; a note in Chinese, Japanese or Korean pays once. This is
++//! the Android counterpart of the Apple backend's lazy CoreText fallback (patch 0080) and keeps
++//! `SYSTEM_FONT_ALLOWLIST` from making every launch pay for a script nobody is reading.
++
++use std::borrow::Cow;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++use gpui::{
++    Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, GlyphOutlineCmd, Hsla,
++    LineLayout, MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams, Size,
++    TextRenderingMode,
++};
++
++use super::fonts;
++
++pub(crate) struct AndroidTextSystem {
++    inner: gpui_renderer_wgpu::CosmicTextSystem,
++    /// Set before the CJK faces are read, so concurrent line layouts do not read them twice.
++    cjk_checked: AtomicBool,
++}
++
++impl AndroidTextSystem {
++    /// Allocate the cosmic-text system with the startup faces; cheap enough for `AndroidPlatform::new`.
++    pub(crate) fn new() -> Self {
++        let inner = gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Roboto");
++        fonts::load_system_fonts(&inner);
++        Self {
++            inner,
++            cjk_checked: AtomicBool::new(false),
++        }
++    }
++
++    /// Load the system CJK faces once, when a line first needs them.
++    fn load_cjk_if_needed(&self, text: &str) {
++        if self.cjk_checked.load(Ordering::Relaxed) || !fonts::is_cjk_text(text) {
++            return;
++        }
++        if self.cjk_checked.swap(true, Ordering::Relaxed) {
++            return;
++        }
++        let loaded = fonts::load_cjk_fonts(&self.inner);
++        if loaded == 0 {
++            // Nothing to add: keep the check set, so a library without CJK faces does not scan
++            // the font directories on every line.
++            log::info!("CJK text has no Android system fallback face");
++        }
++    }
++}
++
++impl PlatformTextSystem for AndroidTextSystem {
++    fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> anyhow::Result<()> {
++        self.inner.add_fonts(fonts)
++    }
++
++    fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
++        self.inner.set_missing_glyph_sink(sink)
++    }
++
++    fn all_font_names(&self) -> Vec<String> {
++        self.inner.all_font_names()
++    }
++
++    fn font_id(&self, descriptor: &Font) -> anyhow::Result<FontId> {
++        self.inner.font_id(descriptor)
++    }
++
++    fn prewarm_fonts(&self, font_ids: &[FontId]) {
++        self.inner.prewarm_fonts(font_ids)
++    }
++
++    fn font_metrics(&self, font_id: FontId) -> FontMetrics {
++        self.inner.font_metrics(font_id)
++    }
++
++    fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> anyhow::Result<Bounds<f32>> {
++        self.inner.typographic_bounds(font_id, glyph_id)
++    }
++
++    fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> anyhow::Result<Size<f32>> {
++        self.inner.advance(font_id, glyph_id)
++    }
++
++    fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
++        self.inner.glyph_for_char(font_id, ch)
++    }
++
++    fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> anyhow::Result<Bounds<DevicePixels>> {
++        self.inner.glyph_raster_bounds(params)
++    }
++
++    fn glyph_outline(&self, font_id: FontId, glyph_id: GlyphId) -> Option<Vec<GlyphOutlineCmd>> {
++        self.inner.glyph_outline(font_id, glyph_id)
++    }
++
++    fn rasterize_glyph(
++        &self,
++        params: &RenderGlyphParams,
++        raster_bounds: Bounds<DevicePixels>,
++    ) -> anyhow::Result<(Size<DevicePixels>, Vec<u8>)> {
++        self.inner.rasterize_glyph(params, raster_bounds)
++    }
++
++    fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
++        self.load_cjk_if_needed(text);
++        self.inner.layout_line(text, font_size, runs)
++    }
++
++    fn recommended_rendering_mode(&self, font_id: FontId, font_size: Pixels) -> TextRenderingMode {
++        self.inner.recommended_rendering_mode(font_id, font_size)
++    }
++
++    fn glyph_dilation_for_color(&self, color: Hsla) -> u8 {
++        self.inner.glyph_dilation_for_color(color)
++    }
++}
+diff --git a/crates/gpui_platform_android/src/gpui_platform_android.rs b/crates/gpui_platform_android/src/gpui_platform_android.rs
+index c8c3a3206a6abc6864b80c13e80fe05c548165da..c65efb46ca074cab61f2db77fe61ff2fbabfc69f 100644
+--- a/crates/gpui_platform_android/src/gpui_platform_android.rs
++++ b/crates/gpui_platform_android/src/gpui_platform_android.rs
+@@ -29,9 +29,10 @@
+ //!   keycode table; soft-keyboard input flows through the IME's
+ //!   `TextInputState` straight into the focused [`PlatformInputHandler`].
+ //! - **Fonts.** `fontdb` 0.23 has no Android branch in
+-//!   `load_system_fonts()`, so [`AndroidPlatform`] manually walks
+-//!   `/system/fonts/`, `/data/fonts/` and `/product/fonts/` at startup and
+-//!   registers every TrueType/OpenType file with `cosmic-text`.
++//!   `load_system_fonts()`, so [`AndroidPlatform`] walks `/system/fonts/`,
++//!   `/data/fonts/` and `/product/fonts/` itself: a small allowlist at
++//!   startup, and the CJK collections on the first line that needs them
++//!   (`fonts.rs`, `text_system.rs`).
+ //! - **JNI.** Clipboard, system intents (`open_url`, `reveal_path`,
+ //!   credentials in `AndroidKeyStore`) all go through raw JNI calls, no
+ //!   Java/Kotlin shim required beyond a 10-line `GameActivity` subclass that
