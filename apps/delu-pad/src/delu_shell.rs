@@ -138,10 +138,6 @@ impl Shell {
         &self.listed
     }
 
-    /// Notes that link to the open one: (id, title).
-    pub(crate) fn linked_notes(&self) -> &[(String, String)] {
-        &self.linked
-    }
     /// Where the margin header's cadence button was drawn last: the popover anchors there
     /// (`shell_menus`), whoever drew the button.
     pub(crate) fn cadence_bounds(&self) -> std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> {
@@ -1152,7 +1148,7 @@ impl Workspace {
         self.set_pref(write, cx);
     }
 
-    /// The sidebar of the mockup: library, search, Today / Inbox / Pinned, Notes, Linked here, footer.
+    /// The sidebar of the mockup: library, search, Today / Inbox / Pinned, Notes, footer.
     pub(crate) fn render_delu_sidebar(
         &mut self,
         width: f32,
@@ -1162,11 +1158,6 @@ impl Workspace {
         self.sync_sidebar_state(cx);
         // the row the keys are on, while the keyboard moved last: its ring and its buttons
         self.tree_lit = self.tree_ring(window);
-        let current = if self.view == View::Doc {
-            self.current.clone()
-        } else {
-            None
-        };
         let tops = self.store.shown_tops();
         let active = self.store.active_top();
         let (lib_name, lib_path) = tops
@@ -1358,28 +1349,10 @@ impl Workspace {
             }));
         quick_rows = quick_rows.child(graph_row);
 
-        // Notes and Linked here: one virtual list. The tree's rows are flattened in the model
+        // Notes: one virtual list. The tree's rows are flattened in the model
         // (`sidebar_model.rs`), so a frame builds the rows in view and no more, whatever the library's size.
-        let show_all = if current.is_some()
-            && let Some((n, _, p)) = self.gx_chip(cx)
-            && n + p > 0
-        {
-            Some(n)
-        } else {
-            None
-        };
         let tree = self.sidebar_model.rows.clone();
-        let linked_n = if current.is_some() {
-            self.shell.linked.len()
-        } else {
-            0
-        };
-        let layout = crate::sidebar_model::Layout::new(
-            tree.len(),
-            linked_n,
-            show_all.is_some(),
-            self.refused.len(),
-        );
+        let layout = crate::sidebar_model::Layout::new(tree.len(), self.refused.len());
         let scroll = self.sidebar_model.scroll.clone();
         let list = uniform_list(
             "dl-tree",
@@ -1485,10 +1458,10 @@ impl Workspace {
                                 }
                             }
                             Item::RefusedLabel => {
-                                // the same 29 px slot and baseline as "Linked here"; a fact, not an error
+                                // the same 29 px slot and baseline as the other section labels; a fact, not an error
                                 return div()
                                     .relative()
-                                    .top(px(crate::sidebar_model::LINKED_SHIFT - 1.))
+                                    .top(px(crate::sidebar_model::LABEL_SHIFT - 1.))
                                     .w_full()
                                     .h(px(crate::sidebar_model::ROW_H))
                                     .pl(px(16.))
@@ -1529,62 +1502,11 @@ impl Workspace {
                                     cx,
                                 )
                             }
-                            Item::Label => {
-                                // text 18 px under the row above (the mockup's .sb-label), 6 above the first link
-                                return div()
-                                    .relative()
-                                    .top(px(crate::sidebar_model::LINKED_SHIFT - 1.))
-                                    .w_full()
-                                    .h(px(crate::sidebar_model::ROW_H))
-                                    .px(px(16.))
-                                    .pb(px(4.))
-                                    .flex()
-                                    .items_end()
-                                    .text_size(px(12.))
-                                    .line_height(px(16.))
-                                    .font_weight(FontWeight(600.))
-                                    .text_color(ink3)
-                                    .child("Linked here")
-                                    .into_any_element();
-                            }
                             Item::Pad => return div().into_any_element(),
-                            Item::Linked(k) => {
-                                let Some((id, title)) = w.shell.linked.get(k) else {
-                                    return div().into_any_element();
-                                };
-                                w.shell_row(
-                                    "link",
-                                    id,
-                                    title.clone().into(),
-                                    8.,
-                                    Some(glyph("link-chain", ink3).into_any_element()),
-                                    None,
-                                    false,
-                                    false,
-                                    None,
-                                    cx,
-                                )
-                            }
-                            Item::ShowAll => w
-                                .shell_row(
-                                    "graph",
-                                    "all-connections",
-                                    "Show all connections".into(),
-                                    8.,
-                                    Some(glyph("dl-graph", ink3).into_any_element()),
-                                    show_all,
-                                    w.gx.note_connections,
-                                    false,
-                                    None,
-                                    cx,
-                                )
-                                .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
-                                    w.gx_show_connections(cx)
-                                })),
                         };
                         // under a label the rows sit lower than their slot, as the label does
                         let shift = if layout.shifted_from().is_some_and(|s| i >= s) {
-                            crate::sidebar_model::LINKED_SHIFT
+                            crate::sidebar_model::LABEL_SHIFT
                         } else {
                             0.
                         };
