@@ -3093,8 +3093,8 @@ impl Workspace {
         div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(group("group-developer", Some(tr("开发", "Developer")), vec![
                 row(tr("开发者模式", "Developer mode"),
-                    desc(tr("显示性能浮层，以及这一页以后加入的开发工具。开发版才有这一项。",
-                        "Shows the performance overlay and the development tools this page gains later. Development builds only.")),
+                    desc(tr("性能浮层和开发工具。开发版才有这一项。",
+                        "Performance overlay and developer tools. Dev builds only.")),
                     switch("pref-developer-mode", p.developer_mode).on_click(cx.listener(|w, _, _, cx| {
                         w.set_pref(|p| p.developer_mode = !p.developer_mode, cx);
                         crate::perf_hud::developer_mode_changed(
@@ -3112,27 +3112,26 @@ impl Workspace {
     /// Editor page is gone; its group is General's second part).
     fn editing_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = prefs();
-        let vim_key = crate::shortcuts::hint("workspace::ToggleVim", "⌘ + Shift + J");
         vec![
             group("group-editing", Some(tr("编辑", "Editing")), vec![
                 // Typewriter scrolling's home since ux-simplify slice 7: the ⋯ menu row is
                 // gone; ⌘⇧T still turns it, and no View preset touches it.
-                row(tr("打字机模式滚动", "Typewriter scrolling"), desc(tr("正在写的一行停在窗口中间。所有文档都适用。", "Keeps the line you write in the middle. Everywhere, in all notes.")),
+                row(tr("打字机模式滚动", "Typewriter scrolling"), desc(tr("当前行停在窗口中间。", "Keeps the current line centred.")),
                     switch("pref-typewriter", p.typewriter).on_click(cx.listener(|w, _, _, cx| w.set_typewriter(!crate::settings::typewriter(), false, cx)))).into_any_element(),
-                row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("在正文开头按退格键时回到标题，第一段文字并入标题。关闭后光标留在正文。", "Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.")),
+                row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("第一段文字并入标题。关闭后光标留在正文。", "The first paragraph joins the title. Off: the caret stays in the body.")),
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
-                row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the note: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
+                row(tr("Vim 编辑模式", "Vim mode"), Some(tr("普通、插入和可视模式。", "Normal, Insert and Visual modes.").into()),
                     switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
-                row(tr("快捷键", "Shortcuts"), Some(tr("使用代码编辑器的按键：⌥↑/↓ 移动行、⇧⌥↑/↓ 复制行、⌘⇧K 删除行、⌘↵ 插入行、⌘L 选中整行、⌃J 合并行、⌘[ / ⌘] 缩进、⌘D 选择匹配、⌘⌥↑/↓ 加光标、⌃⇧→/← 扩大/缩小选择。关闭时沿用 Delu 的标准按键。", "Code editor keys: ⌥↑/↓ move lines, ⇧⌥↑/↓ duplicate, ⌘⇧K deletes, ⌘↵ inserts, ⌘L selects the line, ⌃J joins, ⌘[ / ⌘] indent, ⌘D selects matches, ⌘⌥↑/↓ adds cursors, ⌃⇧→/← expands the selection. Off keeps Delu's standard shortcuts.").into()),
+                row(tr("快捷键", "Shortcuts"), Some(tr("VS Code 和 Zed 的按键。关闭时沿用 Delu 的标准按键。", "VS Code and Zed keys. Off: Delu's standard keys.").into()),
                     self.select("code-keys", vec![tr("标准", "Standard"), tr("代码编辑器（VS Code、Zed）", "Code editor (VS Code, Zed)")], if p.code_keys { 1 } else { 0 },
                         |w, i, cx| w.set_pref(|p| p.code_keys = i == 1, cx), cx)).into_any_element(),
             ].into_iter().chain((p.vim && !cfg!(target_os = "linux")).then(|| {
-                row(tr("自动切换输入法", "Switch input method automatically"), desc(tr("离开插入模式时切到英文输入，回到插入模式时切回来。", "Switches to English input outside Insert mode and back when you insert.")),
+                row(tr("自动切换输入法", "Switch input method automatically"), None,
                     switch("pref-vim-ime", p.vim_ime).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim_ime = !p.vim_ime, cx)))).into_any_element()
             }))
             // Needs the Edit menu's Add Spaces command, which the browser build lacks.
             .chain((!cfg!(target_family = "wasm")).then(|| {
-                row(tr("中英文之间自动加空格", "Space between Chinese and English"), desc(tr("输入时在汉字和英文字母、数字之间自动加一个空格，代码、链接和公式里不加。已有的文字可用「编辑 › 整理本文空格」。", "While typing, adds a space between Chinese characters and Latin letters or digits, except in code, links and formulas. For existing text use Edit › Add Spaces Between Chinese and English.")),
+                row(tr("中英文之间自动加空格", "Space between Chinese and English"), desc(tr("代码、链接和公式里不加。已有文字可用「编辑 › 整理本文空格」。", "No space in code, links or formulas. Existing text: Edit › Add Spaces Between Chinese and English.")),
                     switch("pref-cjk-spacing", p.cjk_spacing).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.cjk_spacing = !p.cjk_spacing, cx)))).into_any_element()
             })).collect()).into_any_element()]
     }
@@ -3180,11 +3179,11 @@ impl Workspace {
         let g = crate::design::geo();
         div().w_full().flex().flex_col().gap(px(g.section_gap))
             .child(group("group-general", Some(tr("基本", "Basics")), vec![
-                row(tr("启动时打开", "On launch"), desc(tr("上次阅读的文档，或文档文件夹。", "The note read last, or the Documents folder.")),
+                row(tr("启动时打开", "On launch"), None,
                     segmented("pref-start", &[tr("上次文档", "Last note"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
                         |w, i, cx| w.set_pref(|p| p.start_folder = i == 1, cx), cx)).into_any_element(),
                 // The key as bound (Ctrl+N off macOS, or the user's own), in every language's text.
-                row(tr("快捷新建默认类型", "Quick new (⌘N)").replace("⌘N", new_key), Some(tr("⌘N 新建时创建的类型；「记住上次」沿用你上次从新建菜单选的类型。", "What ⌘N creates; “Last used” repeats the type you last picked from the New menu.").replace("⌘N", new_key).into()), {
+                row(tr("快捷新建默认类型", "Quick new (⌘N)").replace("⌘N", new_key), Some(tr("「记住上次」沿用你上次从新建菜单选的类型。", "Last used repeats your last pick from the New menu.").into()), {
                     let sel = match p.new_default.as_str() { "doc" => 1, "markdown" => 2, _ => 0 };
                     self.select("quick-new", vec![tr("记住上次", "Last used"), tr("文档", "Note"), "Markdown"], sel,
                         |w, i, cx| w.set_pref(|p| p.new_default = ["", "doc", "markdown"][i].into(), cx), cx)
@@ -3193,7 +3192,7 @@ impl Workspace {
             .child(group("group-links", Some(tr("链接与搜索", "Links and search")), links.into_iter().chain([
                 // 网页搜索 opens the selection in the browser; which site is the
                 // user's habit, so it is a preference rather than a constant.
-                row(tr("网页搜索", "Web search"), desc(tr("选中文字后「网页搜索」用哪个网站。", "Which site “Web search” opens the selected text in.")), {
+                row(tr("网页搜索", "Web search"), None, {
                     let sel = match p.search_engine.as_str() { "baidu" => 1, "bing" => 2, "duckduckgo" => 3, _ => 0 };
                     self.select("search-engine", vec!["Google", tr("百度", "Baidu"), "Bing", "DuckDuckGo"], sel,
                         |w, i, cx| w.set_pref(|p| p.search_engine = ["", "baidu", "bing", "duckduckgo"][i].into(), cx), cx)
@@ -3204,8 +3203,8 @@ impl Workspace {
                     row(
                         tr("下载网络图片", "Download web images"),
                         desc(tr(
-                            "关闭：不下载图片。笔记里的网络图片显示为占位，点击才加载那一张。打开：笔记显示的图片从笔记里的地址获取。",
-                            "Off: no image is downloaded. A note shows a placeholder; click it to load that one picture. On: pictures shown in a note are fetched from the address in the note.",
+                            "关闭：网络图片显示为占位，点击加载那一张。",
+                            "Off: a web image shows a placeholder. Click it to load that one image.",
                         )),
                         switch("pref-remote", p.remote_images).on_click(cx.listener(
                             |w, _, _, cx| w.set_pref(|p| p.remote_images = !p.remote_images, cx),
@@ -3214,10 +3213,7 @@ impl Workspace {
                     .into_any_element(),
                     row(
                         tr("每一条网络路径", "Every network path"),
-                        desc(tr(
-                            "每一条能连上网的路径，以及打开它的开关。",
-                            "Every path that can reach a network, and the switch that turns it on.",
-                        )),
+                        None,
                         button("privacy-guide", tr("阅读指南", "Read the guide")).on_click(
                             cx.listener(|w, _, window, cx| w.open_network_guide(window, cx)),
                         ),
@@ -3238,8 +3234,8 @@ impl Workspace {
                         row(
                             tr("浏览器存储", "Browser storage"),
                             desc(tr(
-                                "笔记保存在这个浏览器里，没有加密。清除网站数据会删掉它们。重要的工作请放在文件夹里。",
-                                "Notes are stored in this browser, not encrypted. Clearing site data erases them. Keep real work in a folder.",
+                                "保存在这个浏览器里，未加密。清除网站数据会删掉它们。",
+                                "Stored in this browser, unencrypted. Clearing site data deletes them.",
                             )),
                             div().into_any_element(),
                         )
@@ -3265,7 +3261,7 @@ impl Workspace {
     ) -> Div {
         let family = target.current();
         let description = if family.is_empty() || crate::fonts::installed(&family, cx) {
-            desc(about)
+            if about.is_empty() { None } else { desc(about) }
         } else if let Some(e) = crate::font_downloads::by_family(&family) {
             Some(if crate::font_downloads::pending(&e.id) {
                 tr("正在载入这个字体…", "Loading that font…").into()
@@ -3421,14 +3417,13 @@ impl Workspace {
                     segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
                         |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
                 }).into_any_element(),
-                row(tr("动画", "Motion"), Some(tr("关闭：界面不动，直接到终态。柔和：短暂的淡入淡出和一点点位移，没有弹簧。活泼：有弹簧、错落的入场，Delu 也会有反应。", "Off: nothing moves, surfaces are simply there. Gentle: short fades and a small nudge, no springs. Playful: springs, staggered entrances, and Delu reacts to what you do.").into()),
+                row(tr("动画", "Motion"), Some(tr("关闭：界面不动。柔和：短暂淡入淡出，没有弹簧。活泼：有弹簧，Delu 也会有反应。", "Off: nothing moves. Gentle: short fades, no springs. Playful: springs, and Delu reacts.").into()),
                     segmented("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
             ]))
             // 界面, then 文档: each font before its size, and the document theme last.
             .child(group("group-interface", Some(tr("界面", "Interface")), vec![
-                self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"),
-                    tr("侧栏、菜单和设置页用这个字体；文档用下面的「文档字体」。", "The sidebar, menus and settings use it; the note has its own below."), cx).into_any_element(),
+                self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"), "", cx).into_any_element(),
                 row(tr("界面字号", "Interface size"), None, {
                     let sel = match prefs().ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
                     segmented("ui-font", &[tr("小", "Small"), tr("标准", "System font"), tr("大", "Large")], sel,
@@ -3438,7 +3433,7 @@ impl Workspace {
             .child(group("group-document", Some(tr("文档", "Document")), vec![
                 self.font_row(FontTarget::Doc, tr("文档字体", "Document font"),
                     tr("正文和标题用这个字体，代码块仍用主题的等宽字体。", "Body text and headings use it; code keeps the theme's monospace face."), cx).into_any_element(),
-                row(tr("段落雾", "Paragraph fog"), desc(tr("正在写的段落保持全墨，其余文字退到纸色后面。", "The paragraph you are in stays at full ink; the rest recedes into the paper.")),
+                row(tr("其他段落变淡", "Dim other paragraphs"), None,
                     switch("pref-fog", crate::settings::paragraph_focus()).on_click(cx.listener(|w, _, _, cx| {
                         let on = !crate::settings::paragraph_focus();
                         w.set_paragraph_focus(on, false, cx);
@@ -3466,7 +3461,7 @@ impl Workspace {
                             .child(div().w(px(56.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(format!("{pt} pt")))
                             .child(button("doc-size-plus", "+").on_click(cx.listener(step(1.))))))
                 }).into_any_element(),
-                row(tr("文档大纲", "Outline"), desc(tr("在正文左侧显示标题目录。", "Shows the headings beside the text.")),
+                row(tr("文档大纲", "Outline"), None,
                     switch("pref-outline", !prefs().hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
             ].into_iter().chain(THEME_CSS.then(|| {
                 row(tr("主题 CSS", "Theme CSS"), Some(where_),
@@ -3621,11 +3616,26 @@ impl Workspace {
                 .and_then(|k| open.iter().position(|r| r.0 == k))
                 .unwrap_or(0);
             let keys: Vec<String> = open.iter().map(|r| r.0.clone()).collect();
-            folders.push(row(tr("快速笔记保存到", "Quick notes go to"), desc(tr("「新建笔记窗口」和全局快捷键记下的笔记放在这个文件夹里。", "Notes from New Note Window and the global shortcut are saved in this folder.")),
-                self.select("quick-note-folder", open.into_iter().map(|r| r.1).collect(), at, move |w, i, cx| { let k = keys[i].clone(); w.set_pref(|p| p.quick_note_folder = k, cx) }, cx)).into_any_element());
+            folders.push(
+                row(
+                    tr("快速笔记保存到", "Quick notes go to"),
+                    None,
+                    self.select(
+                        "quick-note-folder",
+                        open.into_iter().map(|r| r.1).collect(),
+                        at,
+                        move |w, i, cx| {
+                            let k = keys[i].clone();
+                            w.set_pref(|p| p.quick_note_folder = k, cx)
+                        },
+                        cx,
+                    ),
+                )
+                .into_any_element(),
+            );
         }
         // A new folder is made in the system's own open panel (its 新建文件夹 button), not here.
-        folders.push(row(tr("添加文件夹", "Add a folder"), Some(tr("原位使用电脑上的文件夹，直接编辑里面的文件，显示在侧栏里；要新的文件夹，在选择窗口里新建。", "Uses a folder on your computer where it is, editing its files directly, and shows it in the sidebar; for a new one, make it in the picker.").into()),
+        folders.push(row(tr("添加文件夹", "Add a folder"), Some(tr("原位使用电脑上的文件夹。要新建，在选择窗口里新建。", "Uses a folder on your computer where it is. New folder: make it in the picker.").into()),
             button("open-folder", tr("添加…", "Add…")).on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx)))).into_any_element());
         let field = |id: &'static str, f: &Entity<TextField>| {
             Field::new(id)
@@ -3635,11 +3645,11 @@ impl Workspace {
         };
         let drop_empty = prefs().quick_note_drop_empty;
         let quick = vec![
-            row(tr("子文件夹", "Subfolder"), desc(tr("放在快速笔记文件夹里的哪个文件夹，用 / 分隔，没有就新建。也可以用下面的日期代码。", "Where in the quick notes folder they go, separated by /; missing folders are made. The date codes below work here too.")),
+            row(tr("子文件夹", "Subfolder"), desc(tr("快速笔记文件夹里的文件夹。用 / 表示嵌套文件夹。", "Folder inside the quick notes folder. Use / for nested folders.")),
                 field("quick-note-path", &self.quick_path_field)).into_any_element(),
             row(tr("名称格式", "Name format"), desc(tr("新快速笔记的标题：YYYY 年、MM 月、DD 日、HH 时、mm 分、ss 秒，方括号里的文字原样保留。留空则不命名。", "The title a new quick note gets: YYYY year, MM month, DD day, HH hour, mm minute, ss second; text in [brackets] stays as written. Empty: untitled.")),
                 field("quick-note-name", &self.quick_name_field)).into_any_element(),
-            row(tr("关闭时删除空白笔记", "Remove empty notes on close"), desc(tr("什么都没写就关掉的快速笔记移到回收站。", "A quick note closed with nothing written in it goes to the Trash.")),
+            row(tr("关闭时删除空白笔记", "Remove empty notes on close"), None,
                 switch("pref-quick-drop-empty", drop_empty).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.quick_note_drop_empty = !p.quick_note_drop_empty, cx)))).into_any_element(),
         ];
         let mut groups: Vec<AnyElement> = vec![
@@ -3657,7 +3667,7 @@ impl Workspace {
                 row(tr("回收站", "Trash"), Some(crate::localized_format!("删除的文档保留 {} 天后自动清除。", "Deleted notes are kept for {} days.", self.store.trash_days()).into()),
                     button("open-trash", tr("打开", "Open")).on_click(cx.listener(|w, _, _, cx| w.show_view(View::Trash, cx)))).into_any_element(),
                 // #237: files no document (the Trash included) mentions.
-                row(tr("未使用资源", "Unused assets"), Some(tr("资源文件夹里没有任何文档（含回收站、版本历史和单独打开过的文件）引用的图片和文件。检查后确认才会移出。", "Images and files in the asset folder that no note mentions, including the Trash, version history and files opened on their own. Nothing is moved until you confirm.").into()),
+                row(tr("未使用资源", "Unused assets"), Some(tr("没有任何文档引用的图片（回收站和历史版本也算）。确认前不移出任何东西。", "Images no note mentions, Trash and history included. Nothing moves until you confirm.").into()),
                     button("sweep-assets", tr("检查", "Check")).on_click(cx.listener(|w, _, window, cx| {
                         let root = crate::store::Store::active_dir();
                         let (live, outside) = w.sweep_inputs(window, cx);

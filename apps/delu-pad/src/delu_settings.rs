@@ -3,8 +3,7 @@
 //! 216 px section list and the 44 px bar with the "Settings > page" crumb.
 //!
 //! Nothing here touches the network or a real secret store. Keys live in a [`MemorySecretStore`]
-//! for the session; "Test key" and "Test connection" call a mock and say so. The choices that are
-//! not secret (provider, model, cadence, caps, kinds) are saved with the other preferences.
+//! for the session; "Test key" calls a mock and says so. The choices that are
 
 use delu_annot::Kind;
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
@@ -585,11 +584,11 @@ impl Cadence {
 
 /// The kinds of note the reader may write, in the order of the list.
 pub const KINDS: [(Kind, &str); 5] = [
-    (Kind::Counterpoint, "Counterpoints"),
+    (Kind::Counterpoint, "Counterpoint"),
     (Kind::Steelman, "Strongest opposing view"),
-    (Kind::Fallacy, "Logical fallacies"),
-    (Kind::Assumption, "Unstated assumptions"),
-    (Kind::Contradiction, "Contradictions with earlier notes"),
+    (Kind::Fallacy, "Fallacy"),
+    (Kind::Assumption, "Unstated assumption"),
+    (Kind::Contradiction, "Contradicts an earlier note"),
 ];
 
 /// Most notes one read may leave.
@@ -615,7 +614,7 @@ pub struct ReaderPrefs {
     pub opencode_terms: bool,
     /// The consent sheet's answer, asked once ever for this library (ux-simplify slice 13):
     /// switching provider or note, or crossing the daily cap, never re-asks. Stored with the
-    /// other local preferences; removing a key or “Forget this choice” clears it.
+    /// other local preferences; removing a key or “Forget consent” clears it.
     pub consent_once: bool,
     /// The per-provider answers from before consent was asked once ever. Read once at load,
     /// migrated into `consent_once`, then dropped: never saved again.
@@ -2013,15 +2012,22 @@ impl Workspace {
         );
         let heading = div()
             .mb(px(if compact { 2. } else { 22. }))
-            .child(div().font_weight(FontWeight(750.)).text_size(px(if compact { 26. } else { 28. })).line_height(px(if compact { 28.6 } else { 30.8 })).text_color(ink(Token::Ink)).child("Delu"))
             .child(
-                div().mt(px(6.)).max_w(px(if compact { 420. } else { 760. })).text_size(px(14.5)).line_height(px(20.3)).text_color(ink(Token::Ink2)).child(
-                    if compact {
-                        "Delu reads your draft with a model you choose and writes only in the margin. Delu never writes in your text."
-                    } else {
-                        "Delu reads your draft with a model you choose and writes only in the margin. Delu never writes in your text. Bring your own key; switch provider whenever you like."
-                    },
-                ),
+                div()
+                    .font_weight(FontWeight(750.))
+                    .text_size(px(if compact { 26. } else { 28. }))
+                    .line_height(px(if compact { 28.6 } else { 30.8 }))
+                    .text_color(ink(Token::Ink))
+                    .child("Delu"),
+            )
+            .child(
+                div()
+                    .mt(px(6.))
+                    .max_w(px(if compact { 420. } else { 760. }))
+                    .text_size(px(14.5))
+                    .line_height(px(20.3))
+                    .text_color(ink(Token::Ink2))
+                    .child("Reads your draft, writes only in the margin, never in your text."),
             );
         // touch layouts list the key providers first, as the design does; the mock and dev ones follow
         let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
@@ -2087,7 +2093,9 @@ impl Workspace {
                 .child(gap(div()).child(label("Provider").mb(px(9.))).child(grid))
                 .child(gap(div()).child(key))
                 .child(gap(div()).child(model))
-                .child(div().mt(px(22.)).child(privacy_line))
+                .children(
+                    (!advanced).then_some(div().mt(px(22.)).child(privacy_line).into_any_element()),
+                )
                 .child(gap(div()).child(when))
                 .child(gap(div()).child(daily_line))
                 .child(gap(div()).child(advanced_row))
@@ -2163,7 +2171,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child("Nothing yet. Delu is held until you confirm where your draft goes.")
+                    .child("Delu is held. Confirm where your draft goes.")
                     .child(
                         div()
                             .id("privacy-review")
@@ -2181,17 +2189,17 @@ impl Workspace {
                     .into_any_element()
             } else {
                 div()
-                    .child("Nothing. Add a key to use a model.")
+                    .child("Nothing leaves this device. Add a key to use a model.")
                     .into_any_element()
             }
         } else if p == Provider::Mock {
             div()
-                .child("Nothing. The mock reader makes no network call.")
+                .child("No network call: sample notes are local.")
                 .into_any_element()
         } else {
             div()
                 .child(format!(
-                    "Nothing. This model runs on this machine ({}).",
+                    "This model runs on this machine ({}).",
                     p.address()
                 ))
                 .into_any_element()
@@ -2266,7 +2274,7 @@ impl Workspace {
                             .text_size(px(12.5))
                             .text_color(ink(Token::Ink3))
                             .cursor_pointer()
-                            .child("Forget this choice")
+                            .child("Forget consent")
                             .on_click(cx.listener(move |w, _, _, cx| {
                                 w.set_pref(|prefs| prefs.reader.forget(), cx)
                             }))
@@ -2299,7 +2307,7 @@ impl Workspace {
         let keyed = has_key(secrets, q) || builtin::present(q);
         let first = q.models().first().copied().unwrap_or("");
         let sub: String = match q {
-            Provider::Mock => "Canned notes, no network".into(),
+            Provider::Mock => "Sample notes \u{b7} no network".into(),
             Provider::LocalFake => "Fake server on 127.0.0.1:8819".into(),
             #[cfg(feature = "dev-proxy")]
             p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
@@ -2313,10 +2321,6 @@ impl Workspace {
                 }
             }
             Provider::ChatGpt => "Sign in with ChatGPT".into(),
-            Provider::OpenRouter | Provider::VercelGateway if !keyed => {
-                "One key, many models".into()
-            }
-            Provider::OpenCodeGo if !keyed => "Opt-in".into(),
             _ if keyed && !first.is_empty() => {
                 if on {
                     prefs.model().to_owned()
@@ -2328,17 +2332,14 @@ impl Workspace {
             _ => "No key yet".into(),
         };
         let state: AnyElement = match q {
-            Provider::Mock => div().child("Default").into_any_element(),
-            Provider::LocalFake => div().child("Dev").into_any_element(),
+            Provider::Mock => div().child("").into_any_element(),
+            Provider::LocalFake => div().child("Not running").into_any_element(),
             #[cfg(feature = "dev-proxy")]
-            p if p.is_dev_proxy() => div().child("Dev").into_any_element(),
-            Provider::Ollama => div().child("Not tested").into_any_element(),
-            Provider::LmStudio => div().child("Not running").into_any_element(),
+            p if p.is_dev_proxy() => div().child("Saved, not tested").into_any_element(),
+            Provider::Ollama | Provider::LmStudio => div().child("Not running").into_any_element(),
             Provider::ChatGpt if signed_in => div().child("Saved, not tested").into_any_element(),
-            Provider::ChatGpt => div().child("Sign in").into_any_element(),
-            _ if builtin::present(q) && !has_key(secrets, q) => {
-                div().child("Built in").into_any_element()
-            }
+            Provider::ChatGpt => div().child("No key yet").into_any_element(),
+            _ if builtin::present(q) => div().child("Saved, not tested").into_any_element(),
             _ if keyed => div().child("Saved, not tested").into_any_element(),
             _ => div().child("No key yet").into_any_element(),
         };
@@ -2512,16 +2513,16 @@ impl Workspace {
             ),
             Some(Test::NoKey) => (Some("No key yet. Paste one, then test it."), false),
             Some(Test::Found) => (
-                Some("Found 3 models (mock check: no network call was made)."),
+                Some("Found 3 models (sample check: no network call was made)."),
                 true,
             ),
             Some(Test::Down) => (
-                Some("Not running (mock check: no network call was made)."),
+                Some("Not running (sample check: no network call was made)."),
                 false,
             ),
             None if p.is_local() => (Some("Not running. Start it, then test again."), false),
             None if builtin::present(p) && !has_key(secrets, p) => {
-                (Some("Built into this personal build, not tested."), false)
+                (Some("Built in \u{b7} not tested."), false)
             }
             None if keyed => (Some("Saved, not tested."), false),
             None => (Some("No key yet. Paste one, then test it."), false),
@@ -2570,11 +2571,9 @@ impl Workspace {
                         .child(terms),
                 )
                 .child(div().flex().child(
-                    button("reader-opt-in", "I have read the terms, turn it on", 34.).on_click(
-                        cx.listener(|w, _, _, cx| {
-                            w.set_pref(|p| p.reader.opencode_terms = true, cx)
-                        }),
-                    ),
+                    button("reader-opt-in", "I have read the terms", 34.).on_click(cx.listener(
+                        |w, _, _, cx| w.set_pref(|p| p.reader.opencode_terms = true, cx),
+                    )),
                 ))
                 .into_any_element();
         }
@@ -2620,15 +2619,15 @@ impl Workspace {
                 .child(div().flex().items_center().gap(px(8.)).child(action))
                 .when_some(failed, |d, e| d.child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(e)))
                 .child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(if desktop {
-                    "Uses your ChatGPT plan, not an API key. Your browser opens to sign in; the tokens stay in this device's keychain."
+                    "Uses your ChatGPT plan. Tokens stay in this device's keychain."
                 } else {
-                    "Uses your ChatGPT plan, not an API key. Desktop and Android only; the web build cannot sign in."
+                    "Uses your ChatGPT plan. Desktop and Android only; the web build cannot sign in."
                 }))
                 .into_any_element();
         }
         if caps.auth == Auth::None {
             let note: String = if p == Provider::Mock {
-                "Delu uses canned rules and makes no network call. Pick a provider and add its key to use a real model.".into()
+                "Sample notes \u{b7} no network. Add a provider key to use a model.".into()
             } else if p.is_dev_proxy() {
                 proxy_note()
             } else {
@@ -2752,17 +2751,8 @@ impl Workspace {
                 },
             )));
         }
-        row = row.child(
-            button(
-                "reader-test",
-                if p.is_local() {
-                    "Test connection"
-                } else {
-                    "Test key"
-                },
-                34.,
-            )
-            .on_click(cx.listener(move |_, _, _, cx| {
+        row = row.child(button("reader-test", "Test key", 34.).on_click(cx.listener(
+            move |_, _, _, cx| {
                 let secrets = cx.global::<ReaderUi>().secrets.clone();
                 let result = if p == Provider::Ollama {
                     Test::Found
@@ -2776,8 +2766,8 @@ impl Workspace {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.test = Some(result);
                 cx.notify();
-            })),
-        );
+            },
+        )));
         if keyed && !p.is_local() && !from_builtin {
             row = row.child(button("reader-remove", "Remove", 34.).on_click(cx.listener(
                 |_, _, _, cx| {
@@ -2797,7 +2787,7 @@ impl Workspace {
     }
 
     fn model_field(&self, prefs: &ReaderPrefs, open: bool, cx: &mut Context<Self>) -> AnyElement {
-        use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover};
+        use crate::design::{MenuItem, Popover};
         let provider = prefs.provider;
         let list = provider.models();
         let current = prefs.model();
@@ -2808,6 +2798,8 @@ impl Workspace {
             .when(!list.is_empty(), |d| d.cursor_pointer())
             .child(div().flex_1().min_w_0().child(if current.is_empty() {
                 "No models yet".to_owned()
+            } else if provider == Provider::Mock {
+                format!("{} \u{b7} Default", Provider::model_label(current))
             } else {
                 Provider::model_label(current).to_owned()
             }))
@@ -2846,11 +2838,6 @@ impl Workspace {
                     item = item.description(n);
                 }
                 menu = menu.child(item);
-            }
-            if provider.is_go() {
-                menu = menu
-                    .child(MenuSeparator::new())
-                    .child(MenuLabel::new("Jev 1.14 decides when Delu speaks"));
             }
             let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
             deferred(
@@ -2899,7 +2886,7 @@ impl Workspace {
                 .text_size(px(12.))
                 .line_height(px(16.8))
                 .text_color(ink(Token::Ink3))
-                .child("Automatic reads are held. Nothing is sent until you confirm where your draft goes.")
+                .child("Delu is held. Confirm where your draft goes.")
                 .child(
                     div()
                         .id("cadence-review")
@@ -2917,9 +2904,9 @@ impl Workspace {
                 .line_height(px(16.8))
                 .text_color(ink(Token::Ink3))
                 .child(if p == Provider::Mock {
-                    "Canned notes. No network."
+                    "Sample notes \u{b7} no network"
                 } else {
-                    "Runs on this machine. Nothing leaves this device."
+                    "Runs on this machine \u{b7} nothing leaves"
                 })
                 .into_any_element()
         } else if !keyed {
@@ -2927,7 +2914,7 @@ impl Workspace {
                 .text_size(px(12.))
                 .line_height(px(16.8))
                 .text_color(ink(Token::Ink3))
-                .child("No key yet. Nothing is sent.")
+                .child("No key yet \u{b7} nothing sent")
                 .into_any_element()
         } else {
             let host = p.host();
@@ -2937,11 +2924,11 @@ impl Workspace {
                 .text_color(ink(Token::Ink3))
                 .child(match prefs.cadence {
                     Cadence::Paragraph => format!(
-                        "Reads when a paragraph settles. Sends the paragraph, and earlier passages when it looks for contradictions, to {host}."
+                        "Sends the paragraph, and earlier passages for contradictions, to {host}."
                     ),
-                    Cadence::FiveMinutes => format!(
-                        "Reads while you write, at most every 5 minutes. Sends the paragraphs since the last read to {host}."
-                    ),
+                    Cadence::FiveMinutes => {
+                        format!("Sends the paragraphs since the last read to {host}.")
+                    }
                     Cadence::OnAsk => "Sends only when you press Check me.".to_owned(),
                 })
                 .into_any_element()
@@ -3115,7 +3102,7 @@ impl Workspace {
             .flex_col()
             .gap(px(8.))
             .child(
-                opt(true).child("Never while I am mid-sentence").child(
+                opt(true).child("Never mid-sentence").child(
                     div()
                         .ml_auto()
                         .flex()
@@ -3235,7 +3222,7 @@ impl Workspace {
                                 div()
                                     .text_size(px(12.5))
                                     .text_color(ink(Token::Ink3))
-                                    .child("automatic reads stop here; Check me never does"),
+                                    .child("Automatic reads stop here. Check me never does"),
                             ),
                     )
                     .child(
@@ -3323,15 +3310,15 @@ impl Workspace {
             let contra = kind == Kind::Contradiction;
             let sub: Option<String> = contra.then(|| {
                 if !prefs.kinds[i] {
-                    "Off. No passages from earlier notes are sent.".to_owned()
+                    "Off \u{b7} no passages from earlier notes are sent".to_owned()
                 } else if p == Provider::Mock {
-                    "Canned notes. No network.".to_owned()
+                    "Sample notes \u{b7} no network".to_owned()
                 } else if !crate::delu_sync::capability::contradiction_copy().is_empty() {
                     crate::delu_sync::capability::contradiction_copy().to_owned()
                 } else if held {
-                    "Held until you choose where your draft goes.".to_owned()
+                    "Automatic reads are held. No draft leaves this device until you choose.".to_owned()
                 } else if !keyed {
-                    "No key yet. Nothing is sent.".to_owned()
+                    "No key yet \u{b7} nothing sent".to_owned()
                 } else {
                     format!(
                         "Up to 5 short passages (800 characters each) from earlier notes go to {} with the draft.",
@@ -3496,7 +3483,7 @@ impl Workspace {
                                     .text_size(px(12.))
                                     .line_height(px(16.))
                                     .text_color(crate::design::color::muted_foreground())
-                                    .child("Read-only. Settings \u{203a} About can add the guides to your library."),
+                                    .child("Read-only \u{b7} add the guides from Settings \u{203a} About."),
                             ),
                     ),
             )
