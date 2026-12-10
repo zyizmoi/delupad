@@ -94,10 +94,8 @@ pub(crate) fn plain_evidence(text: &str) -> String {
             Some(("![", tail, false))
         } else if let Some(tail) = rest.strip_prefix("[[") {
             Some(("[[", tail, true))
-        } else if let Some(tail) = rest.strip_prefix('[') {
-            Some(("[", tail, false))
         } else {
-            None
+            rest.strip_prefix('[').map(|tail| ("[", tail, false))
         };
         let Some((prefix, tail, wiki)) = link_at else {
             let c = rest.chars().next().expect("non-empty");
