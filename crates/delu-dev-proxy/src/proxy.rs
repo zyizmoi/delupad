@@ -184,6 +184,20 @@ pub struct Proxy {
     guard: Guard,
     agent: ureq::Agent,
     log: Box<dyn Fn(&str) + Send + Sync>,
+    /// Host mode only: accept peers in this first-three-octets prefix
+    /// (the bound address's /24, where the VM lives). `None` accepts any
+    /// peer, as on loopback.
+    peer_prefix: Option<[u8; 3]>,
+}
+
+/// Host-mode peer rule: with a prefix, only an IPv4 peer in that /24 may
+/// connect. Without one (loopback), every peer may.
+fn peer_ok(prefix: Option<[u8; 3]>, peer: Option<std::net::IpAddr>) -> bool {
+    match (prefix, peer) {
+        (None, _) => true,
+        (Some(p), Some(std::net::IpAddr::V4(ip))) => ip.octets()[..3] == p,
+        (Some(_), _) => false,
+    }
 }
 
 impl Proxy {
@@ -209,7 +223,17 @@ impl Proxy {
             guard,
             agent: ureq::Agent::new_with_config(config),
             log: Box::new(log),
+            peer_prefix: None,
         }
+    }
+
+    /// Host mode: accept connections only from peers in `prefix` (the
+    /// first three octets of the bound address). Pair with
+    /// [`crate::bind_host`] and a [`Guard`] from `Guard::with_host`.
+    #[must_use]
+    pub fn with_peer_prefix(mut self, prefix: [u8; 3]) -> Self {
+        self.peer_prefix = Some(prefix);
+        self
     }
 
     /// The route names, for the banner.
@@ -285,6 +309,10 @@ impl Proxy {
 
     /// Serves one connection: reads the request, answers it, closes. Never panics on bad input.
     pub fn handle(&self, mut stream: TcpStream) {
+        if !peer_ok(self.peer_prefix, stream.peer_addr().ok().map(|a| a.ip())) {
+            (self.log)("rejected a peer outside the allowed network");
+            return;
+        }
         let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(120)));
         let req = match wire::read_request(&mut stream) {

@@ -20,6 +20,10 @@
 pub struct Guard {
     port: u16,
     ports: Option<Vec<u16>>,
+    /// Host mode (`--host`): bound to this non-loopback local address for a
+    /// VM on the NAT network. Its requests carry no `Origin` (a native app);
+    /// any `Origin` is refused. `None` is the loopback default.
+    host: Option<std::net::Ipv4Addr>,
 }
 
 impl Guard {
@@ -30,10 +34,28 @@ impl Guard {
         Self {
             port,
             ports: allowed_ports,
+            host: None,
         }
     }
 
-    /// True when `host` (the `Host` header) is this proxy's own loopback address.
+    /// A guard for host mode: listening on `host` (an RFC 1918 local
+    /// address, e.g. the NAT gateway a Tart VM reaches). Requests must
+    /// carry no `Origin` at all; the listener and the peer check in
+    /// [`crate::Proxy`] do the rest of the restricting.
+    #[must_use]
+    pub fn with_host(port: u16, host: std::net::Ipv4Addr) -> Self {
+        Self {
+            port,
+            ports: None,
+            host: Some(host),
+        }
+    }
+
+    /// True when `host` (the `Host` header) is this proxy's own address:
+    /// a loopback name, or (host mode) the exact bound address. A guest
+    /// forwarder keeps the app's loopback `Host` while the connection
+    /// arrives on the NAT address; the peer check restricts who may
+    /// connect at all.
     #[must_use]
     pub fn host_ok(&self, host: Option<&str>) -> bool {
         host.and_then(split_authority)
@@ -41,8 +63,13 @@ impl Guard {
     }
 
     /// True when `origin` is a page on this machine (and on an allowed port, if ports were given).
+    /// Host mode refuses every `Origin`: its only client is a native app,
+    /// which sends none.
     #[must_use]
     pub fn origin_ok(&self, origin: &str) -> bool {
+        if self.host.is_some() {
+            return false;
+        }
         let (default_port, rest) = if let Some(r) = origin.strip_prefix("http://") {
             (80, r)
         } else if let Some(r) = origin.strip_prefix("https://") {
