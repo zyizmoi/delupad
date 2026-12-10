@@ -557,18 +557,27 @@ fn the_phone_library_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    let (rows, items, built) = ws.read_with(cx, |w, _| {
+    let (rows, items, built, head) = ws.read_with(cx, |w, _| {
+        let section = |kind: crate::delu_shell::Quick| -> usize {
+            let n = w.sidebar_model.quick[kind.index()].len();
+            if !kind.present(n) {
+                return 0;
+            }
+            let (shown, show_all) = w.quick_section_rows(kind, n);
+            1 + shown + usize::from(show_all)
+        };
         (
             w.sidebar_model.rows.len(),
             w.mobile.library_list.as_ref().map_or(0, |l| l.item_count()),
             w.mobile.library_built.get(),
+            section(crate::delu_shell::Quick::Today) + section(crate::delu_shell::Quick::Inbox) + 3,
         )
     });
     assert!(rows >= 200, "{rows} rows");
     assert_eq!(
         items,
-        rows + 5,
-        "the tree plus the four quick rows and the label"
+        rows + head,
+        "the tree plus the Today/Inbox sections, Pinned, Graph and the label"
     );
     assert!(
         built > 0 && built < 80,
@@ -1853,62 +1862,80 @@ fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
     });
 }
 
-/// B2-25: Today, Inbox and Pinned are pages: the sidebar row moves to a place with a header and a
-/// list of notes, nothing unfolds under the nav, and Back returns to the note.
+/// Ux-simplify slice 9: Pinned keeps its page and its route; Today/Inbox are sidebar
+/// sections now, so `#/today` and `#/inbox` land on the library, and an old session
+/// mirror's Today entry decodes to the library too.
 #[gpui::test]
-fn today_is_a_page_not_a_disclosure_row(cx: &mut TestAppContext) {
-    use crate::delu_shell::Quick;
-    let (ws, cx) = open_with_note(cx);
-    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    draw(cx, &ws, (1440., 900.));
-    let tree = ws.read_with(cx, |w, _| w.sidebar_model.rows.len());
-    let b = cx.debug_bounds("dl-quick-Today").expect("the Today row");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::List(Quick::Today));
-        assert_eq!(
-            w.sidebar_model.rows.len(),
-            tree,
-            "no note rows unfold under the nav"
-        );
-        assert!(!w.sidebar_model.quick[0].is_empty(), "Today has notes");
-    });
-    // the page draws its notes
-    assert!(
-        cx.debug_bounds("quick-row").is_some(),
-        "the page lists notes"
+fn the_pinned_route_stays_and_today_inbox_land_on_the_library(cx: &mut TestAppContext) {
+    use crate::nav_history::{NavHistory, Place, Route, hash_for, route_from_hash};
+    let _ = open(cx);
+    assert_eq!(hash_for(&Place::Pinned, "general"), "#/pinned");
+    assert_eq!(
+        route_from_hash("#/pinned", |_| true),
+        Route::Open(Place::Pinned)
     );
-    // Back returns to the note
-    cx.simulate_keystrokes("cmd-[");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::Doc);
-        assert_eq!(w.current, Some(note));
-    });
+    for gone in ["#/today", "#/inbox"] {
+        assert_eq!(
+            route_from_hash(gone, |_| true),
+            Route::Open(Place::Default),
+            "{gone}"
+        );
+    }
+    for old in ["td", "ti"] {
+        let text = format!(r#"{{"v":1,"next":2,"back":[],"at":[1,["{old}"],null],"fwd":[]}}"#);
+        let h = NavHistory::from_mirror(&text, 1).expect("the old mirror loads");
+        assert_eq!(h.here(), Some(&Place::Default), "{old}");
+    }
 }
 
-/// The three pages' routes: `#/today`, `#/inbox`, `#/pinned`, each a place with a name.
+/// Ux-simplify slice 9 (folder pages unchanged): the sidebar folder row's name opens the
+/// folder page; its chevron folds and unfolds without leaving the note.
 #[gpui::test]
-fn the_quick_pages_are_history_places(cx: &mut TestAppContext) {
-    use crate::delu_shell::Quick;
-    use crate::nav_history::{Place, Route, hash_for, route_from_hash};
-    let _ = open(cx);
-    for (q, place, hash) in [
-        (Quick::Today, Place::Today, "#/today"),
-        (Quick::Inbox, Place::Inbox, "#/inbox"),
-        (Quick::Pinned, Place::Pinned, "#/pinned"),
-    ] {
-        assert_eq!(hash_for(&place, "general"), hash);
+fn a_sidebar_folder_row_opens_its_page_and_its_chevron_folds(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        let note = w.current.clone().expect("the note is open");
+        let folder = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.note.is_none())
+            .map(|e| e.id.clone())
+            .expect("the folder");
+        (note, folder)
+    });
+    draw(cx, &ws, (1440., 900.));
+    // the chevron folds or unfolds: the note stays open either way
+    let was_open = ws.read_with(cx, |w, _| w.expanded.contains(&folder));
+    let fold = cx
+        .debug_bounds("folder-fold")
+        .expect("the chevron is drawn");
+    cx.simulate_click(fold.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc, "folding stays on the note");
+        assert_eq!(w.current.as_deref(), Some(note.as_str()));
         assert_eq!(
-            route_from_hash(hash, |_| true),
-            Route::Open(place.clone()),
-            "{hash}"
+            w.expanded.contains(&folder),
+            !was_open,
+            "the chevron toggled the fold"
         );
-        assert_eq!(q.slug(), hash.trim_start_matches("#/"));
-    }
+    });
+    // the name opens the folder page (and unfolds it, §14 Q1)
+    let row = cx.debug_bounds("folder-row").expect("the folder row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Folder);
+        assert_eq!(w.folder_current.as_deref(), Some(folder.as_str()));
+        assert!(w.expanded.contains(&folder), "opening unfolds it");
+    });
 }
 
 /// Trash at 390: its header ends inside the window, and its sidebar control opens the same drawer.
