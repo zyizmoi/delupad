@@ -78,7 +78,7 @@ apk-personal *args:
 # personal APK (SKIP_BUILD=1 reuses it), captures phone-trace.cfg with the ODPM rails, and prints
 # mJ/mW per rail for the scenario window. checkme needs DELU_PROBE_CHECKME_X/Y.
 pixel-energy scenario *args:
-    scripts/pixel-energy.sh "{{scenario}}" "$@"
+    scripts/pixel-energy.sh "$@"
 
 # Cold/warm startup timing of the release build (slice 1c, macOS): hyperfine around
 # tools/perf/startup_probe.py, which launches the app on a temporary DELU_HOME and times the
