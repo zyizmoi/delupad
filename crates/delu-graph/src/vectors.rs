@@ -32,15 +32,25 @@ pub(crate) fn unit(v: &mut [f32]) -> bool {
 
 /// Quantises a unit vector to int8 and its scale.
 pub(crate) fn quantise(v: &[f32]) -> (Vec<i8>, f32) {
+    let mut row = Vec::new();
+    let scale = quantise_into(v, &mut row);
+    (row, scale)
+}
+
+/// [`quantise`] into a reused buffer (capacity kept): the live query's
+/// quantised row is built this way so a repeat query allocates nothing.
+pub(crate) fn quantise_into(v: &[f32], out: &mut Vec<i8>) -> f32 {
     let peak = v.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+    out.clear();
     if peak <= 0.0 || !peak.is_finite() {
-        return (vec![0; v.len()], 0.0);
+        out.resize(v.len(), 0);
+        return 0.0;
     }
     let scale = peak / 127.0;
     #[allow(clippy::cast_possible_truncation)]
     // Reason: |x / scale| <= 127 by construction, so the cast cannot overflow.
-    let row = v.iter().map(|x| (x / scale).round() as i8).collect();
-    (row, scale)
+    out.extend(v.iter().map(|x| (x / scale).round() as i8));
+    scale
 }
 
 /// Quantises a vector to int16 and a scale that is a power of two. The note vectors are kept this way in the cache:
@@ -72,6 +82,13 @@ pub(crate) fn as_cached(v: &[f32]) -> Vec<f32> {
     row.iter().map(|x| f32::from(*x) * scale).collect()
 }
 
+/// Integer dot product over the common length. The plain iterator sum is
+/// deliberate: rustc 1.100.1 emits `sdot.4s`/`sdot.2s` (NEON widening
+/// products) for this loop on aarch64, and `i32x4.extmul_low_i16x8_s`
+/// SIMD128 when wasm32 is built with `+simd128` (without that target feature
+/// wasm stays scalar). Hand-blocked scalar partial sums were 5x slower on
+/// this code's bench. Integer addition is exact in any order, so the total
+/// is identical to a sequential sum however the compiler groups it.
 pub(crate) fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
     a.iter()
         .zip(b)
@@ -185,28 +202,64 @@ impl Int8Matrix {
         dot_i8(a, b) as f32 * self.scale(i) * self.scale(j)
     }
 
+    /// One scan behind every top-k: rows are walked as contiguous chunks
+    /// (no per-row slice bounds checks), scores below `min_score` are pruned
+    /// before the insert search, and once `out` holds `k` rows a candidate
+    /// must beat the current worst score to cost anything beyond one
+    /// comparison. `out` is cleared and refilled best first (ties to the
+    /// lower row), so its capacity survives across queries. A zero or
+    /// non-finite query scale, a wrong-length query row, `dim == 0` or
+    /// `k == 0` match nothing.
+    fn scan_top_k(
+        &self,
+        q_row: &[i8],
+        q_scale: f32,
+        k: usize,
+        min_score: f32,
+        keep: impl Fn(usize) -> bool,
+        out: &mut Vec<(u32, f32)>,
+    ) {
+        out.clear();
+        if k == 0
+            || self.dim == 0
+            || q_row.len() != self.dim
+            || q_scale <= 0.0
+            || !q_scale.is_finite()
+        {
+            return;
+        }
+        out.reserve(k.min(self.len()));
+        let mut floor = f32::NEG_INFINITY;
+        for (j, (row, scale)) in self
+            .rows
+            .chunks_exact(self.dim)
+            .zip(&self.scales)
+            .enumerate()
+        {
+            if scale.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || !keep(j) {
+                continue;
+            }
+            let c = dot_i8(q_row, row) as f32 * q_scale * *scale;
+            if c < min_score || (out.len() >= k && c <= floor) {
+                continue;
+            }
+            let at = out.partition_point(|(_, s)| *s >= c);
+            out.insert(at, (u32::try_from(j).unwrap_or(u32::MAX), c));
+            out.truncate(k);
+            if out.len() == k {
+                floor = out.last().map_or(f32::NEG_INFINITY, |(_, s)| *s);
+            }
+        }
+    }
+
     /// The `k` best rows for row `i`, best first, skipping `i` and rows without a vector.
     pub(crate) fn top_k(&self, i: usize, k: usize) -> Vec<(u32, f32)> {
-        let mut best: Vec<(u32, f32)> = Vec::with_capacity(k + 1);
+        let mut best = Vec::new();
         if k == 0 || !self.has(i) {
             return best;
         }
         let (row, si) = (self.row(i), self.scale(i));
-        let mut floor = f32::NEG_INFINITY;
-        for j in 0..self.len() {
-            if j == i || !self.has(j) {
-                continue;
-            }
-            let c = dot_i8(row, self.row(j)) as f32 * si * self.scale(j);
-            if best.len() < k || c > floor {
-                let at = best.partition_point(|(_, s)| *s >= c);
-                best.insert(at, (u32::try_from(j).unwrap_or(u32::MAX), c));
-                best.truncate(k);
-                if best.len() == k {
-                    floor = best.last().map_or(f32::NEG_INFINITY, |(_, s)| *s);
-                }
-            }
-        }
+        self.scan_top_k(row, si, k, f32::NEG_INFINITY, |j| j != i, &mut best);
         best
     }
 
@@ -217,29 +270,28 @@ impl Int8Matrix {
         k: usize,
         keep: impl Fn(usize) -> bool,
     ) -> Vec<(u32, f32)> {
-        let mut best: Vec<(u32, f32)> = Vec::with_capacity(k + 1);
+        let mut best = Vec::new();
         if k == 0 || !self.has(i) {
             return best;
         }
         let (row, si) = (self.row(i), self.scale(i));
-        for j in 0..self.len() {
-            if j == i || !self.has(j) || !keep(j) {
-                continue;
-            }
-            let c = dot_i8(row, self.row(j)) as f32 * si * self.scale(j);
-            let at = best.partition_point(|(_, s)| *s >= c);
-            if at < k {
-                best.insert(at, (u32::try_from(j).unwrap_or(u32::MAX), c));
-                best.truncate(k);
-            }
-        }
+        self.scan_top_k(
+            row,
+            si,
+            k,
+            f32::NEG_INFINITY,
+            |j| j != i && keep(j),
+            &mut best,
+        );
         best
     }
 
     /// Like [`top_k_where`](Self::top_k_where) but scored against an external quantised
     /// query row (built with [`quantise`]) instead of a stored row: the query row's scale
     /// plays the owner's. A query row of the wrong length, a zero or non-finite scale, or
-    /// `k == 0` matches nothing. Rows without a vector (scale 0) never match.
+    /// `k == 0` matches nothing. Rows without a vector (scale 0) never match. Test-only:
+    /// production queries go through [`top_k_query_owned_into`](Self::top_k_query_owned_into).
+    #[cfg(test)]
     pub(crate) fn top_k_query(
         &self,
         q_row: &[i8],
@@ -247,22 +299,54 @@ impl Int8Matrix {
         k: usize,
         keep: impl Fn(usize) -> bool,
     ) -> Vec<(u32, f32)> {
-        let mut best: Vec<(u32, f32)> = Vec::with_capacity(k.min(self.len()).saturating_add(1));
-        if k == 0 || q_row.len() != self.dim || q_scale <= 0.0 || !q_scale.is_finite() {
-            return best;
-        }
-        for j in 0..self.len() {
-            if !self.has(j) || !keep(j) {
-                continue;
-            }
-            let c = dot_i8(q_row, self.row(j)) as f32 * q_scale * self.scale(j);
-            let at = best.partition_point(|(_, s)| *s >= c);
-            if at < k {
-                best.insert(at, (u32::try_from(j).unwrap_or(u32::MAX), c));
-                best.truncate(k);
-            }
-        }
+        let mut best = Vec::new();
+        self.top_k_query_into(q_row, q_scale, k, keep, &mut best);
         best
+    }
+
+    /// [`top_k_query`](Self::top_k_query) into a reused buffer: `out` is
+    /// cleared and keeps its capacity across calls.
+    #[cfg(test)]
+    pub(crate) fn top_k_query_into(
+        &self,
+        q_row: &[i8],
+        q_scale: f32,
+        k: usize,
+        keep: impl Fn(usize) -> bool,
+        out: &mut Vec<(u32, f32)>,
+    ) {
+        self.scan_top_k(q_row, q_scale, k, f32::NEG_INFINITY, keep, out);
+    }
+
+    /// The external-query scan with the cosine floor applied inside it: the
+    /// live query's path, which also skips rows whose `owners` entry is
+    /// [`u32::MAX`] (orphaned by a replacement) or whose owner is `excluded`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the scan's scalars travel together from its one call site"
+    )]
+    pub(crate) fn top_k_query_owned_into(
+        &self,
+        q_row: &[i8],
+        q_scale: f32,
+        k: usize,
+        owners: &[u32],
+        excluded: Option<usize>,
+        min_score: f32,
+        out: &mut Vec<(u32, f32)>,
+    ) {
+        self.scan_top_k(
+            q_row,
+            q_scale,
+            k,
+            min_score,
+            |j| {
+                owners
+                    .get(j)
+                    .is_some_and(|o| *o != u32::MAX && excluded != Some(*o as usize))
+            },
+            out,
+        );
     }
 }
 
@@ -310,5 +394,51 @@ mod tests {
             m.top_k_query(&wide, wide_scale, 5, |_| true).is_empty(),
             "a query row of the wrong length matches nothing"
         );
+    }
+
+    #[test]
+    fn dot_i8_matches_the_sequential_sum_at_every_length() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as i8
+        };
+        for n in [
+            0_usize, 1, 2, 3, 4, 5, 31, 32, 33, 63, 64, 65, 256, 384, 511,
+        ] {
+            let a: Vec<i8> = (0..n).map(|_| next()).collect();
+            let b: Vec<i8> = (0..n).map(|_| next()).collect();
+            let naive: i32 = a
+                .iter()
+                .zip(&b)
+                .map(|(x, y)| i32::from(*x) * i32::from(*y))
+                .sum();
+            assert_eq!(dot_i8(&a, &b), naive, "length {n}");
+            assert_eq!(dot_i8(&b, &a), naive, "length {n} swapped");
+        }
+        assert_eq!(dot_i8(&[1, 2, 3], &[4, 5]), 4 + 10);
+    }
+
+    #[test]
+    fn top_k_query_ties_keep_the_lower_row_first_and_into_reuses() {
+        let mut m = Int8Matrix::new(2);
+        assert!(m.push(&[1.0, 0.0]));
+        assert!(m.push(&[1.0, 0.0]));
+        assert!(m.push(&[1.0, 0.0]));
+        let (q, scale) = quantise(&[1.0, 0.0]);
+        let mut out: Vec<(u32, f32)> = Vec::with_capacity(2);
+        let capacity = out.capacity();
+        m.top_k_query_into(&q, scale, 2, |_| true, &mut out);
+        assert_eq!(out.iter().map(|(j, _)| *j).collect::<Vec<_>>(), [0, 1]);
+        m.top_k_query_into(&q, scale, 2, |j| j != 0, &mut out);
+        assert_eq!(out.iter().map(|(j, _)| *j).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(out.capacity(), capacity, "the buffer is kept");
+        // The owned variant skips orphans, the excluded owner and the floor.
+        m.top_k_query_owned_into(&q, scale, 5, &[0, u32::MAX, 2], Some(0), 0.5, &mut out);
+        assert_eq!(out.iter().map(|(j, _)| *j).collect::<Vec<_>>(), [2]);
+        m.top_k_query_owned_into(&q, scale, 5, &[0, 1, 2], None, 1.1, &mut out);
+        assert!(out.is_empty(), "everything is floored out");
     }
 }
