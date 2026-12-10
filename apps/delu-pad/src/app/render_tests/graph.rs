@@ -1658,6 +1658,18 @@ fn tap_never_navigates(cx: &mut TestAppContext) {
     let row = cx
         .debug_bounds("gx-tension-row-0")
         .expect("the tension row in the sheet");
+    // The live group heads the sheet list and pushes the tension row below the
+    // sheet's fold; scroll it into view before tapping (slice D).
+    let sheet = cx.debug_bounds("gx-panel-sheet").expect("the sheet");
+    let dy = (row.center().y - sheet.origin.y) - px(300.);
+    ws.update(cx, |w, cx| {
+        w.gx.scroll.set_offset(point(px(0.), -dy));
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row in the sheet");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, cx| {
@@ -1841,6 +1853,18 @@ fn esc_ladder(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-panel-sheet").is_some(),
         "the sheet at 390"
     );
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row in the sheet");
+    // The live group heads the sheet list and pushes the tension row below the
+    // sheet's fold; scroll it into view before tapping (slice D).
+    let sheet = cx.debug_bounds("gx-panel-sheet").expect("the sheet");
+    let dy = (row.center().y - sheet.origin.y) - px(300.);
+    ws.update(cx, |w, cx| {
+        w.gx.scroll.set_offset(point(px(0.), -dy));
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
     let row = cx
         .debug_bounds("gx-tension-row-0")
         .expect("the tension row in the sheet");

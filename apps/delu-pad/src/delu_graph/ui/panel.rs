@@ -1172,7 +1172,7 @@ impl Workspace {
         let mut out: Vec<AnyElement> = Vec::new();
         // Slice D's Similar while you write group heads the list (spec §1.2 order), under All and the Live chip.
         if show(PanelFilter::Live) {
-            out.push(self.gx_live_group(&me, cx));
+            out.push(self.gx_live_group(me, cx));
         }
         let pulls = hops(&[EdgeType::PullsAgainst]);
         if show(PanelFilter::Tensions) && !pulls.is_empty() {
