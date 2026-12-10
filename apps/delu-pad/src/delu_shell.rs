@@ -1214,6 +1214,7 @@ impl Workspace {
         let search = div()
             .id("dl-search")
             .debug_selector(|| "dl-search".into())
+            .relative()
             .flex_none()
             .mx(px(12.))
             .mb(px(8.))
@@ -1248,6 +1249,9 @@ impl Workspace {
                     .text_color(ink3)
                     .child(crate::shortcuts::keys("\u{2318}K").to_string()),
             )
+            .child(crate::joyride::anchor_marker(
+                self.joyride.anchor_cell(crate::joyride::Anchor::Search),
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, window, cx| {
@@ -1348,6 +1352,9 @@ impl Workspace {
                     ))
                     .debug_selector(|| "sidebar-shortcut-graph".into())
             })))
+            .child(crate::joyride::anchor_marker(
+                self.joyride.anchor_cell(crate::joyride::Anchor::Graph),
+            ))
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
             }));
@@ -2456,6 +2463,9 @@ impl Workspace {
                             .border_color(c(Token::Rule3)),
                     )
                 })
+                .child(crate::joyride::anchor_marker(
+                    self.joyride.anchor_cell(crate::joyride::Anchor::Links),
+                ))
                 .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
         });
         div()
@@ -2625,7 +2635,10 @@ impl Workspace {
                                     )
                                 },
                             ),
-                        ),
+                        )
+                        .child(crate::joyride::anchor_marker(
+                            self.joyride.anchor_cell(crate::joyride::Anchor::CheckMe),
+                        )),
                 )
             })
             .when(self.current.is_some(), |d| {

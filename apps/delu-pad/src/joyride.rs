@@ -5,7 +5,6 @@
 //! per-device `joyride_seen` preference. State is per window, like the consent
 //! sheet's; the card is drawn by `joyride_layer` in slice 2 onward.
 
-use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use crate::app::{View, Workspace};
@@ -130,6 +129,36 @@ pub(crate) fn copy_for(stop: Stop, compact: bool) -> (String, Option<String>) {
     }
 }
 
+/// A control a stop can anchor to. One cell per control, written by whichever
+/// shell painted it last (top bar or dock), read by the card layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    CheckMe,
+    Links,
+    Search,
+    Graph,
+}
+
+/// The anchored controls' last painted bounds.
+#[derive(Default)]
+pub(crate) struct AnchorCells {
+    check_me: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    links: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    search: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    graph: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+}
+
+/// A paint marker recording its bounds into an anchor cell (the pattern the
+/// phone dock's Check me pill already uses for the keyboard toolbar).
+pub(crate) fn anchor_marker(
+    cell: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+) -> AnyElement {
+    canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
+        .absolute()
+        .inset_0()
+        .into_any_element()
+}
+
 /// One window's tour state. Empty (closed, no deck) draws nothing and costs
 /// nothing at rest.
 #[derive(Default)]
@@ -147,6 +176,10 @@ pub(crate) struct Tour {
     first_block: Option<delu_doc::model::BlockId>,
     /// The last drawn card (stop, step ix, step len, x, y, width), for the exit fade.
     last_card: Option<(Stop, usize, usize, f32, f32, f32)>,
+    /// Painted bounds of the anchored controls, recorded by canvas markers
+    /// in their own builders (the dock's Check me pattern): present in
+    /// release builds, unlike `debug_bounds`.
+    anchors: AnchorCells,
 }
 
 impl Tour {
@@ -158,6 +191,20 @@ impl Tour {
         self.sel_active = false;
         self.saved_sel = None;
         self.last_card = None;
+    }
+
+    /// The bounds cell a control's builder records into with
+    /// [`anchor_marker`].
+    pub(crate) fn anchor_cell(
+        &self,
+        anchor: Anchor,
+    ) -> std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> {
+        match anchor {
+            Anchor::CheckMe => self.anchors.check_me.clone(),
+            Anchor::Links => self.anchors.links.clone(),
+            Anchor::Search => self.anchors.search.clone(),
+            Anchor::Graph => self.anchors.graph.clone(),
+        }
     }
 
     /// The current stop, when the tour is open.
@@ -398,45 +445,39 @@ impl Workspace {
         })
     }
 
-    /// The anchor rectangle for a stop, from last frame's painted bounds.
-    /// Editor and phone-selection stops anchor to the top of the text
-    /// column (the `page-text` strip the layout probes draw): the first
-    /// block's own bounds are the editor's paint cache, used for the
-    /// desktop selection stop where the borrowed selection lives.
-    fn joyride_anchor(&self, stop: Stop, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    /// The anchor rectangle for a stop, from last frame's painted bounds:
+    /// canvas-recorded cells for chrome controls, the editor's paint cache
+    /// for the selected block, and the top of the text column for the
+    /// editor stop. Nothing here needs a debug build.
+    fn joyride_anchor(&self, stop: Stop, cx: &App) -> Option<Bounds<Pixels>> {
         let compact = crate::delu_mobile::metrics::current() == Layout::Compact;
-        let first_block = |window: &Window| {
-            let page = window.debug_bounds("page-text")?;
+        let first_block = |cx: &App| {
+            let e = self.editor.as_ref()?.read(cx);
+            let vp = e.page.viewport_bounds();
+            let (col_left, col_right) = e.text_column();
             Some(Bounds::new(
-                page.origin,
-                size(px(f32::from(page.size.width).min(260.)), px(40.)),
+                point(px(col_left), vp.top()),
+                size(px((col_right - col_left).min(260.)), px(40.)),
             ))
         };
         match stop {
             Stop::First | Stop::Last => None,
-            Stop::Editor => first_block(window),
-            Stop::CheckMe => {
-                if let Some(id) = &self.reader.selected {
-                    if let Some(b) = window.debug_bounds(&format!("mn-card-{id}")) {
-                        return Some(b);
-                    }
-                }
-                window.debug_bounds(if compact { "bb-check" } else { "reader-check" })
-            }
+            Stop::Editor => first_block(cx),
+            Stop::CheckMe => self.joyride.anchor_cell(Anchor::CheckMe).get(),
             Stop::Selection => {
                 if compact {
-                    return first_block(window);
+                    return first_block(cx);
                 }
                 let from_block = self.joyride.first_block.and_then(|id| {
                     self.editor
                         .as_ref()
                         .and_then(|ed| ed.read(cx).painted_block_bounds(id))
                 });
-                from_block.or_else(|| first_block(window))
+                from_block.or_else(|| first_block(cx))
             }
-            Stop::Links => window.debug_bounds(if compact { "phone-conn" } else { "tb-conn" }),
-            Stop::Search => window.debug_bounds(if compact { "bb-search" } else { "dl-search" }),
-            Stop::Graph => window.debug_bounds("dl-graph-row"),
+            Stop::Links => self.joyride.anchor_cell(Anchor::Links).get(),
+            Stop::Search => self.joyride.anchor_cell(Anchor::Search).get(),
+            Stop::Graph => self.joyride.anchor_cell(Anchor::Graph).get(),
         }
     }
 
@@ -586,7 +627,7 @@ impl Workspace {
                 };
                 let (title, line) = copy_for(stop, compact);
                 let h = card_height(&title, line.as_deref(), w, btn_h);
-                let spot = match (stop, self.joyride_anchor(stop, window, cx)) {
+                let spot = match (stop, self.joyride_anchor(stop, cx)) {
                     (Stop::First | Stop::Last, _) => Some((
                         view.left + ((view_w - w) / 2.).max(8.),
                         view.top
@@ -768,6 +809,7 @@ fn tour_button(
         act(w, window, cx);
     }));
     div()
+        .id(SharedString::from(format!("{id}-hit")))
         .debug_selector(move || id.to_owned())
         .h(px(h))
         .flex()
