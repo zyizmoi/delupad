@@ -172,7 +172,7 @@ pub(crate) const COMMANDS: [Cmd; 21] = [
         action: None,
     },
     Cmd {
-        title: "Tensions",
+        title: "Tensions — in Graph",
         sub: Some("passages that pull against each other"),
         icon: "dl-graph",
         keys: &[],
@@ -1563,9 +1563,9 @@ mod tests {
                 .map(|i| COMMANDS[i].title)
                 .collect()
         };
-        assert_eq!(found("graph"), ["Open graph"]);
+        assert_eq!(found("graph"), ["Open graph", "Tensions — in Graph"]);
         assert_eq!(found("connections"), ["Connections of this note"]);
-        assert_eq!(found("tension"), ["Tensions"]);
+        assert_eq!(found("tension"), ["Tensions — in Graph"]);
         assert_eq!(found("proposed"), ["Proposed relations"]);
     }
 
@@ -1674,7 +1674,7 @@ mod tests {
         // the rest stay reachable everywhere (QA 47's Graph and Trash commands)
         for t in [
             "Open graph",
-            "Tensions",
+            "Tensions — in Graph",
             "Trash",
             "Open settings",
             "New note",

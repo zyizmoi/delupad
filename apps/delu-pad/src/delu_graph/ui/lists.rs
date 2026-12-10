@@ -227,10 +227,31 @@ impl Workspace {
         if let Some(cmp) = self.gx.compare.clone() {
             return self.gx_compare_view(cmp, cx);
         }
-        self.gx.pairs.clear();
         let scope = self.gx_scope();
-        let list = self.gx_tensions_of(scope.as_deref(), cx);
         let phone = self.gx_touch_phone();
+        let col = self.gx_tensions_body(scope.as_deref(), phone, false, cx);
+        div()
+            .id("gx-tensions")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.gx.list_scroll)
+            .child(col)
+            .into_any_element()
+    }
+
+    /// The tensions of `scope` as one column: the Graph page scrolls it, the Connections
+    /// panel stacks it phone-style inside its own scroll (`in_panel`: no page padding, and
+    /// Open both goes to the Graph's compare page, which the panel has no room for).
+    pub(crate) fn gx_tensions_body(
+        &mut self,
+        scope: Option<&str>,
+        phone: bool,
+        in_panel: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.gx.pairs.clear();
+        let list = self.gx_tensions_of(scope, cx);
         let area_labels: std::collections::HashMap<u32, String> = self
             .gx
             .scene
@@ -242,8 +263,14 @@ impl Workspace {
         let mut col = div()
             .flex()
             .flex_col()
-            .px(px(if phone { 20. } else { 40. }))
-            .pt(px(26.))
+            .px(px(if in_panel {
+                0.
+            } else if phone {
+                20.
+            } else {
+                40.
+            }))
+            .pt(px(if in_panel { 12. } else { 26. }))
             .pb(px(30.))
             .gap(px(6.));
         // The count under the intro: the chip and the top bar read the same passage-backed list.
@@ -467,6 +494,10 @@ impl Workspace {
                                     .children((!phone).then(|| kbd_s("\u{21b5}", c(Token::Paper3))))
                                     .on_click(cx.listener(
                                         move |w, _, _, cx| {
+                                            if in_panel {
+                                                // the panel has no compare page: the Graph's does
+                                                w.gx_open(Mode::Tensions, cx);
+                                            }
                                             w.gx_compare(side_a.clone(), side_b.clone(), cx)
                                         },
                                     )),
@@ -510,14 +541,7 @@ impl Workspace {
                 idx += 1;
             }
         }
-        div()
-            .id("gx-tensions")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.gx.list_scroll)
-            .child(col)
-            .into_any_element()
+        col
     }
 
     /// The Proposed queue (spec 6.19).
