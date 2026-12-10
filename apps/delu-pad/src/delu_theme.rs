@@ -320,6 +320,9 @@ mod tests {
         assert!(light >= 4.5 && dark >= 4.5);
     }
 
+    /// F10 (desktop audit, DESIGN §12): secondary text (`--ink-2`, `--ink-3`: timestamps,
+    /// "Show all", the status bar, captions) clears WCAG AA 4.5:1 on every surface it sits
+    /// on, in both looks. `--ink-4` (2.8:1 dark) is for disabled marks only.
     #[test]
     fn all_lists_every_token_once() {
         let mut v = Token::ALL.to_vec();

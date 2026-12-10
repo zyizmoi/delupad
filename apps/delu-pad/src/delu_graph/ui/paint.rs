@@ -689,7 +689,7 @@ pub(crate) fn paint_frame_cached(
                 12.,
                 500.,
                 false,
-                tok(Token::Ink4),
+                tok(Token::Ink3),
                 false,
                 true,
             ),

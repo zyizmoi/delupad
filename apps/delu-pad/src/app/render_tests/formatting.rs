@@ -4,8 +4,8 @@
 
 use super::{
     QA71_TALENT, block_with_text, body_text, caret_point, draw, note_place, open_library,
-    open_with_note, open_with_text, painted_frame_until, quotes_of, select_text, select_words,
-    shape_of,
+    open_with_note, open_with_text, painted_frame_until, quotes_of, select_across, select_text,
+    select_words, shape_of, text_blocks,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
