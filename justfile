@@ -73,6 +73,19 @@ apk *args:
 apk-personal *args:
     scripts/android-build.sh --personal "$@"
 
+# Pixel energy per power rail (slice 1a, docs/development/profiling.md): 'just pixel-energy typing'
+# with idle | typing | scrolling | checkme. Holds the Pixel lease with a heartbeat, builds the
+# personal APK (SKIP_BUILD=1 reuses it), captures phone-trace.cfg with the ODPM rails, and prints
+# mJ/mW per rail for the scenario window. checkme needs DELU_PROBE_CHECKME_X/Y.
+pixel-energy scenario *args:
+    scripts/pixel-energy.sh "{{scenario}}" "$@"
+
+# Cold/warm startup timing of the release build (slice 1c, macOS): hyperfine around
+# tools/perf/startup_probe.py, which launches the app on a temporary DELU_HOME and times the
+# first window. Installs hyperfine repo-local under target/tools on first use. RUNS=15 tunes counts.
+perf-startup:
+    scripts/perf-startup.sh
+
 # Linux release build (tarball + AppImage) in a container (scripts/linux-build.sh): x86_64 by default,
 # 'just linux --arch aarch64' for arm64, '--profile test' for the fast no-LTO build (-test names),
 # '--distro-matrix' for the pinned cross-distro smoke matrix.
