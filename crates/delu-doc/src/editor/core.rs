@@ -41,6 +41,47 @@ impl Selection {
     }
 }
 
+/// The editor's selections: the primary one (where the IME composes, where
+/// the caret is drawn first) and the secondary carets in document order.
+/// A command that takes one caret clears the others; typing, Backspace,
+/// Delete and the occurrence commands act on all of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectionSet {
+    primary: Selection,
+    others: Vec<Selection>,
+}
+
+impl SelectionSet {
+    pub fn new(primary: Selection, others: impl IntoIterator<Item = Selection>) -> Self {
+        SelectionSet {
+            primary,
+            others: others.into_iter().collect(),
+        }
+    }
+
+    pub fn primary(&self) -> Selection {
+        self.primary
+    }
+
+    pub fn others(&self) -> &[Selection] {
+        &self.others
+    }
+
+    /// The primary first, then the secondary carets in document order.
+    pub fn iter(&self) -> impl Iterator<Item = Selection> + '_ {
+        std::iter::once(self.primary).chain(self.others.iter().copied())
+    }
+
+    /// The number of selections, the primary included.
+    pub fn len(&self) -> usize {
+        1 + self.others.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Seg {
     Child(usize),
@@ -349,8 +390,11 @@ pub enum DropPlace {
 
 pub fn word_at(s: &str, offset: usize) -> Range<usize> {
     for (i, w) in s.split_word_bound_indices() {
-        if offset >= i && offset < i + w.len() {
-            return i..i + w.len();
+        let end = i + w.len();
+        // The last pixel of a word is still on that word; a caret at its right
+        // edge must not select the following space (or nothing at all).
+        if (offset >= i && offset < end) || (offset == end && !w.trim().is_empty()) {
+            return i..end;
         }
     }
     offset..offset
@@ -362,6 +406,8 @@ pub fn word_at(s: &str, offset: usize) -> Range<usize> {
 struct Snapshot {
     doc: Document,
     sel: Selection,
+    /// The secondary carets at the step, restored with the primary.
+    extras: Vec<Selection>,
     /// Rough heap size of `doc`, for the undo budget.
     bytes: usize,
 }
@@ -387,9 +433,14 @@ fn doc_bytes(doc: &Document) -> usize {
 }
 
 impl Snapshot {
-    fn new(doc: Document, sel: Selection) -> Self {
+    fn new(doc: Document, sel: Selection, extras: Vec<Selection>) -> Self {
         let bytes = doc_bytes(&doc);
-        Snapshot { doc, sel, bytes }
+        Snapshot {
+            doc,
+            sel,
+            extras,
+            bytes,
+        }
     }
 }
 
@@ -474,6 +525,14 @@ fn covers(outer: &[Seg], inner: &[Seg]) -> bool {
 pub struct Core {
     pub doc: Document,
     pub sel: Selection,
+    /// Secondary carets and selections (code editor mode), in document order.
+    /// The primary stays in `sel`, so the IME, the caret and every existing
+    /// single-caret path keep working.
+    extras: Vec<Selection>,
+    /// The sets the occurrence commands replaced, for ⌘U (latest last).
+    selection_history: Vec<SelectionSet>,
+    /// The selection before each ⌃⇧→ step, for ⌃⇧← to walk back.
+    expansions: Vec<(Selection, Option<BlockSel>)>,
     /// Set while whole blocks are selected (Esc, handle click, ⌘A, ⇧↑ at a block edge).
     pub block_sel: Option<BlockSel>,
     /// Set while table cells are selected (a cell drag, a row / column bar
@@ -519,6 +578,201 @@ impl Clone for EditGroup {
     }
 }
 
+/// The pure result of a move: the affected blocks' text after the move,
+/// the byte ranges the run occupies there, the resulting selection, and
+/// the carried run's old-to-new byte shift.
+#[derive(Clone, Debug)]
+pub struct MovePreview {
+    /// Affected blocks after the move, in document order: the block id,
+    /// its resulting rich text and its kind. A block the move removes
+    /// (a container left empty) is absent.
+    pub blocks: Vec<(BlockId, RichText, Option<BlockKind>)>,
+    /// The moved run's byte ranges inside [`Self::blocks`].
+    pub carried: Vec<(BlockId, Range<usize>)>,
+    /// The affected blocks after the deletion only: the source-closed
+    /// paragraph the slot hit test reads (never the pre-lift layout).
+    pub stable: Vec<(BlockId, RichText)>,
+    /// The selection the committed move leaves.
+    pub selection: (Pos, Pos),
+    /// The carried run's old byte range and the shift that maps it to
+    /// [`Self::carried`]. Empty for a move across blocks (slice 4).
+    pub offset_map: Vec<(Range<usize>, isize)>,
+}
+
+/// The post-move document as one value. The held frame paints these blocks;
+/// the drop commits the same blocks and edits, so the two cannot disagree.
+#[derive(Clone, Debug)]
+pub struct MoveFrame {
+    /// All affected blocks after the move, in document order, with their real
+    /// ids, kinds and children.
+    pub blocks: Vec<Block>,
+    /// The affected blocks after the deletion only: the hit-test text for each
+    /// affected id, never the pre-lift layout.
+    pub stable: Vec<(BlockId, RichText)>,
+    /// How the page substitutes this frame without rebuilding the note:
+    /// replace a block, skip a removed block, or insert new blocks after an
+    /// anchor. A cross move edits two non-adjacent regions, so this is a list.
+    pub edits: Vec<FrameEdit>,
+    /// The carried run's ranges in [`Self::blocks`], for the tint.
+    pub carried: Vec<(BlockId, Range<usize>)>,
+    /// The selection the commit leaves.
+    pub selection: (Pos, Pos),
+    /// The one old-to-new map the preview and the sidecar write share.
+    pub map: MoveMap,
+}
+
+/// One substitution in a [`MoveFrame`].
+#[derive(Clone, Debug)]
+pub enum FrameEdit {
+    /// Replace the block with this id by the frame's block.
+    Replace { id: BlockId, block: Block },
+    /// A source block removed by the move (its children are lifted).
+    Skip { id: BlockId },
+    /// Insert blocks after this anchor, in order.
+    InsertAfter { after: BlockId, blocks: Vec<Block> },
+}
+
+/// The one rule that maps marks, anchors and find hits through a move.
+/// Filled by [`Core::plan_move_frame`] from the plan's own text traces.
+#[derive(Clone, Debug, Default)]
+pub struct MoveMap {
+    blocks: Vec<BlockTrace>,
+    rehome: Vec<MarkRehome>,
+}
+
+#[derive(Clone, Debug)]
+struct BlockTrace {
+    id: BlockId,
+    #[allow(dead_code, reason = "the map records the plan's own text traces")]
+    old: RichText,
+    #[allow(dead_code, reason = "the map records the plan's own text traces")]
+    stable: RichText,
+    new: RichText,
+    /// The lifted run's old bytes in this block, when this is the source.
+    run: Option<Range<usize>>,
+    /// The carried run's bytes in the new block, for a mark wholly on it.
+    carried_new: Option<Range<usize>>,
+    /// The source deletion's byte shift; the target insertion uses
+    /// `insert_at` and `insert_len` from the plan's own text.
+    seam: isize,
+    insert_at: usize,
+    insert_len: isize,
+    is_source: bool,
+    is_target: bool,
+}
+
+#[derive(Clone, Debug)]
+struct MarkRehome {
+    from_block: BlockId,
+    from: Range<usize>,
+    to_block: BlockId,
+    to: Range<usize>,
+}
+
+impl MoveMap {
+    fn at_char_boundaries(text: &str, start: usize, end: usize) -> Option<Range<usize>> {
+        let len = text.len();
+        let mut a = start.min(len);
+        while a > 0 && !text.is_char_boundary(a) {
+            a -= 1;
+        }
+        let mut b = end.min(len);
+        while b < len && !text.is_char_boundary(b) {
+            b += 1;
+        }
+        (a <= b && text.get(a..b).is_some()).then_some(a..b)
+    }
+
+    /// The one rule that maps a mark, find hit, link or annotation from the
+    /// document before the move onto the frame. Never detaches: a move only
+    /// relocates text, so one contiguous range always exists.
+    #[must_use]
+    pub fn mark_range(&self, id: BlockId, range: Range<usize>) -> Option<(BlockId, Range<usize>)> {
+        if range.start > range.end {
+            return None;
+        }
+        if let Some(re) = self
+            .rehome
+            .iter()
+            .find(|r| r.from_block == id && range.start >= r.from.start && range.end <= r.from.end)
+        {
+            let trace = self.blocks.iter().find(|t| t.id == re.to_block)?;
+            let a = re.to.start + (range.start - re.from.start);
+            let b = re.to.start + (range.end - re.from.start);
+            return Some((
+                re.to_block,
+                Self::at_char_boundaries(&trace.new.text, a, b)?,
+            ));
+        }
+        let trace = self.blocks.iter().find(|t| t.id == id)?;
+        if !trace.is_source && !trace.is_target {
+            return Some((
+                id,
+                Self::at_char_boundaries(&trace.new.text, range.start, range.end)?,
+            ));
+        }
+        if let (Some(run), Some(carried)) = (&trace.run, &trace.carried_new) {
+            let overlap = range
+                .end
+                .min(run.end)
+                .saturating_sub(range.start.max(run.start));
+            if overlap.saturating_mul(2) > range.end.saturating_sub(range.start) {
+                return Some((id, carried.clone()));
+            }
+        }
+        let edge = |off: usize, is_end: bool| -> usize {
+            if trace.is_source {
+                let run = trace.run.clone().unwrap_or(0..0);
+                let len = run.end.saturating_sub(run.start);
+                if off <= run.start {
+                    off
+                } else if off >= run.end {
+                    (off as isize - len as isize + trace.seam).max(0) as usize
+                } else {
+                    (run.start as isize + trace.seam).max(0) as usize
+                }
+            } else if off < trace.insert_at {
+                off
+            } else if off > trace.insert_at {
+                (off as isize + trace.insert_len).max(0) as usize
+            } else if is_end {
+                off
+            } else {
+                (off as isize + trace.insert_len).max(0) as usize
+            }
+        };
+        let (a, mut b) = (edge(range.start, false), edge(range.end, true));
+        let insertion_split =
+            (a as isize) < trace.insert_at as isize && (b as isize) > trace.insert_at as isize;
+        if trace.is_source {
+            let run = trace.run.clone().unwrap_or(0..0);
+            if (!run.is_empty() && range.start < run.start && range.end > run.end)
+                || insertion_split
+            {
+                // The run is inside the mark in the new text: one hull covers
+                // both surviving sides and the run at its new place.
+                b = (b as isize + trace.insert_len).max(0) as usize;
+            }
+        } else if range.start < trace.insert_at && range.end > trace.insert_at {
+            b = (b as isize + trace.insert_len).max(0) as usize;
+        }
+        Some((id, Self::at_char_boundaries(&trace.new.text, a, b)?))
+    }
+}
+
+/// A validated move, ready to commit: the ordered source, the mapped
+/// destination, the two seams and the carried blocks. Built by
+/// [`Self::plan_move_op`]; consumed by [`Self::commit_move_op`]. The
+/// preview and the edit both run that one commit.
+struct MoveOp {
+    s: Pos,
+    e: Pos,
+    mapped: Pos,
+    source_seam: Seam,
+    dest_seam: Seam,
+    blocks: Vec<Block>,
+}
+
 impl Core {
     pub fn new(doc: Document) -> Self {
         let first = units(&doc).get(1).map(|u| u.id).unwrap_or(TITLE);
@@ -534,6 +788,9 @@ impl Core {
         Core {
             doc,
             sel: Selection::caret(Pos::new(start, 0)),
+            extras: vec![],
+            selection_history: vec![],
+            expansions: vec![],
             block_sel: None,
             cell_sel: None,
             pending_marks: None,
@@ -668,7 +925,18 @@ impl Core {
 
     /// Selected byte range inside block `id`, if the selection touches it.
     pub fn range_in(&self, id: BlockId, units: &[Unit]) -> Option<Range<usize>> {
-        let (s, e) = self.ordered_in(units);
+        self.range_in_selection(self.sel, id, units)
+    }
+
+    /// [`Self::range_in`] for a selection other than the primary (secondary
+    /// carets are painted with it).
+    pub fn range_in_selection(
+        &self,
+        sel: Selection,
+        id: BlockId,
+        units: &[Unit],
+    ) -> Option<Range<usize>> {
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, units);
         if s.block == e.block {
             return (s.block == id).then_some(s.offset..e.offset);
         }
@@ -682,6 +950,534 @@ impl Core {
         let a = if i == si { s.offset } else { 0 };
         let b = if i == ei { e.offset } else { len };
         Some(a..b)
+    }
+
+    // ---- several selections (code editor mode)
+
+    /// The secondary selections, in document order; the primary is [`Self::sel`].
+    pub fn extras(&self) -> &[Selection] {
+        &self.extras
+    }
+
+    /// The primary plus the secondary selections.
+    pub fn selections(&self) -> SelectionSet {
+        SelectionSet::new(self.sel, self.extras.iter().copied())
+    }
+
+    pub fn set_selections(&mut self, set: SelectionSet) {
+        self.sel = set.primary;
+        self.extras = set.others;
+        self.expansions.clear();
+        self.block_sel = None;
+        self.cell_sel = None;
+        self.sort_extras();
+    }
+
+    /// Back to one caret: every single-caret command goes through here.
+    /// The occurrence history goes too: it describes a caret set that a
+    /// movement or an edit has made stale.
+    pub fn clear_extras(&mut self) {
+        self.extras.clear();
+        self.selection_history.clear();
+        self.expansions.clear();
+    }
+
+    /// Add a collapsed caret at `p` (Alt+click, ⌘⌥↑/↓). Refused in the title,
+    /// on an atomic block, inside an existing selection, or where the primary
+    /// already is.
+    pub fn add_caret(&mut self, p: Pos) -> bool {
+        self.expansions.clear();
+        if self.block_sel.is_some() || self.cell_sel.is_some() || p.block == TITLE {
+            return false;
+        }
+        let Some(len) = self.text_of(p.block).map(|t| t.len()) else {
+            return false;
+        };
+        let p = Pos::new(p.block, p.offset.min(len));
+        let new = Selection::caret(p);
+        if self.sel.is_collapsed() && new.anchor == self.sel.head {
+            return false;
+        }
+        if self.selections_overlap(self.sel, new)
+            || self.extras.iter().any(|s| self.selections_overlap(*s, new))
+        {
+            return false;
+        }
+        self.extras.push(new);
+        self.sort_extras();
+        true
+    }
+
+    /// Whether two selections share text (touching is not overlapping).
+    fn selections_overlap(&self, a: Selection, b: Selection) -> bool {
+        if a.anchor.block != a.head.block || b.anchor.block != b.head.block {
+            return false;
+        }
+        if a.anchor.block != b.anchor.block {
+            return false;
+        }
+        let (a0, a1) = if a.anchor.offset <= a.head.offset {
+            (a.anchor.offset, a.head.offset)
+        } else {
+            (a.head.offset, a.anchor.offset)
+        };
+        let (b0, b1) = if b.anchor.offset <= b.head.offset {
+            (b.anchor.offset, b.head.offset)
+        } else {
+            (b.head.offset, b.anchor.offset)
+        };
+        a0 <= b1 && b0 <= a1
+    }
+
+    /// Sort the secondary carets into document order.
+    fn sort_extras(&mut self) {
+        let us = self.units();
+        let mut keyed: Vec<(Selection, (usize, usize))> = self
+            .extras
+            .iter()
+            .map(|s| (*s, self.selection_order(*s, &us)))
+            .collect();
+        keyed.sort_by_key(|(_, key)| *key);
+        self.extras = keyed.into_iter().map(|(s, _)| s).collect();
+    }
+
+    fn selection_order(&self, sel: Selection, us: &[Unit]) -> (usize, usize) {
+        let (a, b) = if sel.anchor.offset <= sel.head.offset {
+            (sel.anchor, sel.head)
+        } else {
+            (sel.head, sel.anchor)
+        };
+        let ia = self.unit_index(us, a.block).unwrap_or(usize::MAX);
+        let ib = self.unit_index(us, b.block).unwrap_or(usize::MAX);
+        if ia < ib || (ia == ib && a.offset <= b.offset) {
+            (ia, a.offset)
+        } else {
+            (ib, b.offset)
+        }
+    }
+
+    /// ⌘⌥↑: add a caret on the line above the primary, at the same column.
+    pub fn add_caret_above(&mut self) -> bool {
+        self.add_caret_vertically(false)
+    }
+
+    /// ⌘⌥↓: add a caret on the line below the primary, at the same column.
+    pub fn add_caret_below(&mut self) -> bool {
+        self.add_caret_vertically(true)
+    }
+
+    fn add_caret_vertically(&mut self, down: bool) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let head = self.sel.head;
+        if head.block == TITLE || self.is_in_table(head.block) {
+            return false;
+        }
+        let Some(text) = self.text_of(head.block).map(|t| t.text.clone()) else {
+            return false;
+        };
+        let (line, line_start, _) = line_at(&text, head.offset);
+        let column = head.offset.saturating_sub(line_start);
+        let target = if down {
+            if line + 1 < line_count(&text) {
+                let (start, end) = nth_line(&text, line + 1);
+                Some(Pos::new(head.block, start + column.min(end - start)))
+            } else {
+                self.adjacent_text_block(head.block, true).and_then(|id| {
+                    let t = self.text_of(id)?.text.clone();
+                    let first_end = nth_line(&t, 0).1;
+                    Some(Pos::new(id, column.min(first_end)))
+                })
+            }
+        } else if line > 0 {
+            let (start, end) = nth_line(&text, line - 1);
+            Some(Pos::new(head.block, start + column.min(end - start)))
+        } else {
+            self.adjacent_text_block(head.block, false).and_then(|id| {
+                let t = self.text_of(id)?.text.clone();
+                let (start, end) = nth_line(&t, line_count(&t) - 1);
+                Some(Pos::new(id, start + column.min(end - start)))
+            })
+        };
+        target.is_some_and(|p| self.add_caret(p))
+    }
+
+    /// The immediately neighbouring text unit, for a caret moved a line up or
+    /// down across a block edge.
+    fn adjacent_text_block(&self, id: BlockId, down: bool) -> Option<BlockId> {
+        let us = self.units();
+        let i = self.unit_index(&us, id)?;
+        let next = if down {
+            us.get(i + 1)?
+        } else {
+            i.checked_sub(1).and_then(|k| us.get(k))?
+        };
+        (next.text && next.scope == us[i].scope && next.id != TITLE && !self.is_in_table(next.id))
+            .then_some(next.id)
+    }
+
+    // ---- occurrences (⌘D, ⌘⇧L, ⌘K ⌘D, ⌘U in code mode)
+
+    /// What an occurrence command repeats: the selection's text, or the word
+    /// under a collapsed caret (selecting it is the command's first step).
+    fn occurrence_query(&self) -> Option<(String, Selection, bool)> {
+        let sel = self.sel;
+        if !sel.is_collapsed() {
+            if sel.anchor.block != sel.head.block || sel.anchor.block == TITLE {
+                return None;
+            }
+            let t = self.text_of(sel.anchor.block)?;
+            let (a, b) = if sel.anchor.offset <= sel.head.offset {
+                (sel.anchor.offset, sel.head.offset)
+            } else {
+                (sel.head.offset, sel.anchor.offset)
+            };
+            let needle = t.text.get(a..b)?.to_string();
+            if needle.is_empty() {
+                return None;
+            }
+            return Some((
+                needle,
+                Selection {
+                    anchor: Pos::new(sel.anchor.block, a),
+                    head: Pos::new(sel.anchor.block, b),
+                },
+                false,
+            ));
+        }
+        if sel.head.block == TITLE {
+            return None;
+        }
+        let t = self.text_of(sel.head.block)?;
+        let r = word_at(&t.text, sel.head.offset);
+        if r.is_empty() {
+            return None;
+        }
+        let needle = t.text.get(r.clone())?.to_string();
+        Some((
+            needle,
+            Selection {
+                anchor: Pos::new(sel.head.block, r.start),
+                head: Pos::new(sel.head.block, r.end),
+            },
+            true,
+        ))
+    }
+
+    /// Every match of `needle` in the document's text blocks, in order.
+    /// `whole_word` keeps the matches that `word_at` reads as one word (the
+    /// word under a caret, not the same letters inside a longer word).
+    fn occurrence_matches(&self, needle: &str, whole_word: bool) -> Vec<Selection> {
+        let mut out = vec![];
+        for u in self.units() {
+            if !u.text || u.id == TITLE {
+                continue;
+            }
+            let Some(t) = self.text_of(u.id) else {
+                continue;
+            };
+            for (i, _) in t.text.match_indices(needle) {
+                let r = i..i + needle.len();
+                if whole_word && word_at(&t.text, i) != r {
+                    continue;
+                }
+                out.push(Selection {
+                    anchor: Pos::new(u.id, r.start),
+                    head: Pos::new(u.id, r.end),
+                });
+            }
+        }
+        out
+    }
+
+    /// Whether `sel` is exactly a word of its block (so matches are whole words).
+    fn is_word_selection(&self, sel: Selection, needle: &str) -> bool {
+        let Some(t) = self.text_of(sel.anchor.block) else {
+            return false;
+        };
+        let a = sel.anchor.offset.min(sel.head.offset);
+        word_at(&t.text, a) == (a..a + needle.len())
+    }
+
+    fn overlaps_chosen(&self, m: Selection) -> bool {
+        self.selections_overlap(self.sel, m)
+            || self.extras.iter().any(|s| self.selections_overlap(*s, m))
+    }
+
+    /// The first free occurrence after `after`, wrapping to the start.
+    fn next_occurrence(
+        &self,
+        needle: &str,
+        whole_word: bool,
+        after: Selection,
+        wrap: bool,
+    ) -> Option<Selection> {
+        let us = self.units();
+        let after_key = self.selection_order(after, &us);
+        let matches = self.occurrence_matches(needle, whole_word);
+        if let Some(m) = matches
+            .iter()
+            .copied()
+            .find(|m| self.selection_order(*m, &us) > after_key && !self.overlaps_chosen(*m))
+        {
+            return Some(m);
+        }
+        wrap.then(|| {
+            matches
+                .into_iter()
+                .find(|m| !self.overlaps_chosen(*m) && !self.selections_overlap(*m, after))
+        })
+        .flatten()
+    }
+
+    fn push_selection_history(&mut self) {
+        self.expansions.clear();
+        if self.selection_history.len() >= 64 {
+            self.selection_history.remove(0);
+        }
+        self.selection_history.push(self.selections());
+    }
+
+    /// ⌘D: select the word under the caret the first time, then add the next
+    /// occurrence of the selection.
+    pub fn select_next_occurrence(&mut self) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((needle, word, collapsed)) = self.occurrence_query() else {
+            return false;
+        };
+        if collapsed {
+            self.push_selection_history();
+            self.sel = word;
+            return true;
+        }
+        let whole_word = self.is_word_selection(word, &needle);
+        let Some(next) = self.next_occurrence(&needle, whole_word, self.sel, true) else {
+            return false;
+        };
+        self.push_selection_history();
+        self.extras.push(next);
+        self.sort_extras();
+        true
+    }
+
+    /// ⌘⇧L: select every occurrence of the selection (or of the caret's word).
+    pub fn select_all_occurrences(&mut self) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((needle, word, collapsed)) = self.occurrence_query() else {
+            return false;
+        };
+        let whole_word = self.is_word_selection(word, &needle);
+        let mut chosen = vec![word];
+        for m in self.occurrence_matches(&needle, whole_word) {
+            if chosen.iter().any(|s| self.selections_overlap(*s, m)) {
+                continue;
+            }
+            chosen.push(m);
+        }
+        if chosen.len() == 1 && !collapsed && word == self.sel {
+            return false;
+        }
+        self.push_selection_history();
+        self.sel = chosen[0];
+        self.extras = chosen[1..].to_vec();
+        self.sort_extras();
+        true
+    }
+
+    /// ⌘K ⌘D: skip the next occurrence, then add the one after it.
+    pub fn skip_occurrence(&mut self) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((needle, word, collapsed)) = self.occurrence_query() else {
+            return false;
+        };
+        let whole_word = self.is_word_selection(word, &needle);
+        let skip = if collapsed {
+            self.next_occurrence(&needle, whole_word, word, true)
+        } else {
+            self.next_occurrence(&needle, whole_word, self.sel, true)
+        };
+        let Some(skip) = skip else {
+            return false;
+        };
+        let Some(next) = self.next_occurrence(&needle, whole_word, skip, true) else {
+            return false;
+        };
+        self.push_selection_history();
+        if collapsed {
+            self.sel = word;
+        }
+        self.extras.push(next);
+        self.sort_extras();
+        true
+    }
+
+    /// ⌘U: undo the last occurrence selection (not a document edit).
+    pub fn undo_last_selection(&mut self) -> bool {
+        let Some(set) = self.selection_history.pop() else {
+            return false;
+        };
+        self.sel = set.primary;
+        self.extras = set.others;
+        self.sort_extras();
+        true
+    }
+
+    /// ⌃⇧→ in code mode: grow the selection one step, word → line →
+    /// paragraph (whole block text) → whole blocks → the enclosing block.
+    /// Selection only, no undo step; ⌃⇧← walks the same steps back.
+    pub fn expand_selection(&mut self) -> bool {
+        if self.cell_sel.is_some() {
+            return false;
+        }
+        self.extras.clear();
+        self.selection_history.clear();
+        let head_block = self.block_sel.map_or(self.sel.head.block, |bs| bs.head);
+        if self.is_in_table(head_block) {
+            return false;
+        }
+        let Some(next) = self.expanded_selection() else {
+            return false;
+        };
+        if next.0 == self.sel && next.1 == self.block_sel {
+            return false;
+        }
+        if self.expansions.len() >= 32 {
+            self.expansions.remove(0);
+        }
+        self.expansions.push((self.sel, self.block_sel));
+        self.sel = next.0;
+        self.block_sel = next.1;
+        self.cell_sel = None;
+        true
+    }
+
+    /// The next ⌃⇧→ step, if there is one.
+    fn expanded_selection(&self) -> Option<(Selection, Option<BlockSel>)> {
+        if self.block_sel.is_some() {
+            let ids = self.block_sel_ids();
+            let (&first, &last) = (ids.first()?, ids.last()?);
+            let (fp, lp) = (self.path(first)?, self.path(last)?);
+            if parent_path(&fp) != parent_path(&lp) {
+                return None;
+            }
+            let pp = parent_path(&fp)?;
+            let parent = block_at(&self.doc.blocks, pp)?;
+            return Some((
+                self.sel,
+                Some(BlockSel {
+                    anchor: parent.id,
+                    head: parent.id,
+                }),
+            ));
+        }
+        let sel = self.sel;
+        let id = sel.head.block;
+        if id == TITLE {
+            let len = self.doc.title.len();
+            let (s, e) = self.ordered();
+            if sel.is_collapsed() {
+                let r = word_at(&self.doc.title.text, sel.head.offset);
+                if r.is_empty() {
+                    return None;
+                }
+                return Some((
+                    Selection {
+                        anchor: Pos::new(TITLE, r.start),
+                        head: Pos::new(TITLE, r.end),
+                    },
+                    None,
+                ));
+            }
+            return (s.offset > 0 || e.offset < len).then_some((
+                Selection {
+                    anchor: Pos::new(TITLE, 0),
+                    head: Pos::new(TITLE, len),
+                },
+                None,
+            ));
+        }
+        let block = BlockSel {
+            anchor: id,
+            head: id,
+        };
+        let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            return Some((sel, Some(block)));
+        };
+        let (s, e) = self.ordered();
+        if sel.is_collapsed() {
+            let r = word_at(&text, sel.head.offset);
+            if r.is_empty() {
+                return Some((sel, Some(block)));
+            }
+            return Some((
+                Selection {
+                    anchor: Pos::new(id, r.start),
+                    head: Pos::new(id, r.end),
+                },
+                None,
+            ));
+        }
+        if s.block != e.block {
+            if s.block == TITLE {
+                return None;
+            }
+            return Some((
+                sel,
+                Some(BlockSel {
+                    anchor: s.block,
+                    head: e.block,
+                }),
+            ));
+        }
+        let (first, _, _) = line_at(&text, s.offset);
+        let (mut last, _, _) = line_at(&text, e.offset);
+        // A selection that stops at the start of a line does not include it.
+        if last > first && text.as_bytes().get(e.offset.saturating_sub(1)) == Some(&b'\n') {
+            last -= 1;
+        }
+        let (line_start, _) = nth_line(&text, first);
+        let (_, line_end) = nth_line(&text, last);
+        if s.offset > line_start || e.offset < line_end {
+            return Some((
+                Selection {
+                    anchor: Pos::new(id, line_start),
+                    head: Pos::new(id, line_end),
+                },
+                None,
+            ));
+        }
+        if line_start > 0 || line_end < text.len() {
+            return Some((
+                Selection {
+                    anchor: Pos::new(id, 0),
+                    head: Pos::new(id, text.len()),
+                },
+                None,
+            ));
+        }
+        Some((sel, Some(block)))
+    }
+
+    /// ⌃⇧← in code mode: walk the selection back through ⌃⇧→'s steps.
+    pub fn shrink_selection(&mut self) -> bool {
+        if !self.extras.is_empty() {
+            self.extras.clear();
+            return false;
+        }
+        let Some((sel, block)) = self.expansions.pop() else {
+            return false;
+        };
+        self.sel = sel;
+        self.block_sel = block;
+        self.cell_sel = None;
+        true
     }
 
     /// Atomic blocks fully covered by the selection (rendered as selected).
@@ -759,6 +1555,23 @@ impl Core {
     }
 
     pub fn copied(&self) -> Option<(String, Vec<Block>)> {
+        // Several selections copy together, one per line; each keeps its
+        // marks in its own paragraph block for an in-app paste.
+        if !self.extras.is_empty() && self.block_sel.is_none() && self.cell_sel.is_none() {
+            let mut text = String::new();
+            let mut blocks = vec![];
+            for sel in self.selections().iter() {
+                if sel.is_collapsed() {
+                    continue;
+                }
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&self.selection_text(sel));
+                blocks.extend(self.selection_blocks(sel));
+            }
+            return (!text.is_empty()).then_some((text, blocks));
+        }
         let cells = self.cell_sel.is_some();
         let blocks = if cells {
             self.selected_cells_content()
@@ -779,6 +1592,72 @@ impl Core {
         Some((text, blocks))
     }
 
+    /// The plain text of one selection (blocks joined with `\n`).
+    fn selection_text(&self, sel: Selection) -> String {
+        let us = self.units();
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, &us);
+        if s.block == e.block {
+            return self
+                .text_of(s.block)
+                .map(|t| t.text[s.offset..e.offset].to_string())
+                .unwrap_or_default();
+        }
+        let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
+        else {
+            return String::new();
+        };
+        let mut out = String::new();
+        let mut wrote = false;
+        for (i, u) in us[si..=ei].iter().enumerate() {
+            if !u.text {
+                continue;
+            }
+            let Some(t) = self.text_of(u.id) else {
+                continue;
+            };
+            let a = if i == 0 { s.offset } else { 0 };
+            let b = if si + i == ei { e.offset } else { t.len() };
+            if wrote {
+                out.push('\n');
+            }
+            out.push_str(&t.text[a.min(t.len())..b.min(t.len())]);
+            wrote = true;
+        }
+        out
+    }
+
+    /// One text block per block the selection touches, marks included.
+    fn selection_blocks(&self, sel: Selection) -> Vec<Block> {
+        let us = self.units();
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, &us);
+        if s.block == e.block {
+            return self
+                .text_of(s.block)
+                .map(|t| vec![Block::new(BlockKind::Text, t.slice(s.offset..e.offset))])
+                .unwrap_or_default();
+        }
+        let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
+        else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for (i, u) in us[si..=ei].iter().enumerate() {
+            if !u.text {
+                continue;
+            }
+            let Some(t) = self.text_of(u.id) else {
+                continue;
+            };
+            let a = if i == 0 { s.offset } else { 0 };
+            let b = if si + i == ei { e.offset } else { t.len() };
+            out.push(Block::new(
+                BlockKind::Text,
+                t.slice(a.min(t.len())..b.min(t.len())),
+            ));
+        }
+        out
+    }
+
     // ---- undo
 
     /// Record a snapshot before mutating. Consecutive typing in the same block
@@ -786,6 +1665,8 @@ impl Core {
     /// one within 700 ms (the window slides).
     pub fn checkpoint(&mut self, kind: EditKind) {
         self.generation += 1;
+        self.selection_history.clear();
+        self.expansions.clear();
         let now = Instant::now();
         let block = self.sel.head.block;
         let coalesce = matches!(
@@ -794,7 +1675,11 @@ impl Core {
                 && (kind == EditKind::Equation || now.duration_since(t) < Duration::from_millis(700))
         );
         if !coalesce && self.group.0 != Some(true) {
-            self.push_undo(Snapshot::new(self.doc.clone(), self.sel));
+            self.push_undo(Snapshot::new(
+                self.doc.clone(),
+                self.sel,
+                self.extras.clone(),
+            ));
         }
         if self.group.0.is_some() {
             self.group.0 = Some(true);
@@ -808,6 +1693,9 @@ impl Core {
     pub fn restore(&mut self, doc: Document) {
         self.generation += 1;
         self.doc = doc;
+        self.extras.clear();
+        self.selection_history.clear();
+        self.expansions.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
@@ -931,6 +1819,23 @@ impl Core {
         self.last_edit = None;
     }
 
+    /// Run `f` inside one typing step: its checkpoints join the step instead
+    /// of pushing another. When `f` changes nothing the typing coalescing
+    /// state is kept, so the next keystroke still joins the same undo step.
+    pub fn with_typing_group(&mut self, f: impl FnOnce(&mut Core) -> bool) -> bool {
+        let saved_last = self.last_edit;
+        let saved_group = self.group.0;
+        self.begin_group();
+        let changed = f(self);
+        if changed {
+            self.end_group();
+        } else {
+            self.group.0 = saved_group;
+            self.last_edit = saved_last;
+        }
+        changed
+    }
+
     /// Opens an edit group (see `EditGroup`): the edits until `end_group` undo as one step.
     /// Nothing when one is open already.
     pub fn begin_group(&mut self) {
@@ -1002,8 +1907,12 @@ impl Core {
         self.redo.push(std::sync::Arc::new(Snapshot::new(
             std::mem::replace(&mut self.doc, doc),
             self.sel,
+            self.extras.clone(),
         )));
         self.sel = s.sel;
+        self.extras = s.extras.clone();
+        self.selection_history.clear();
+        self.expansions.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
@@ -1024,9 +1933,16 @@ impl Core {
         self.generation += 1;
         let mut doc = s.doc.clone();
         keep_outside_history(&self.doc, &mut doc);
-        let back = Snapshot::new(std::mem::replace(&mut self.doc, doc), self.sel);
+        let back = Snapshot::new(
+            std::mem::replace(&mut self.doc, doc),
+            self.sel,
+            self.extras.clone(),
+        );
         self.push_undo(back);
         self.sel = s.sel;
+        self.extras = s.extras.clone();
+        self.selection_history.clear();
+        self.expansions.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
@@ -1275,6 +2191,34 @@ impl Core {
         }
     }
 
+    /// Delete a run that spans blocks without joining the end block's tail to
+    /// the start block. A drag moves characters, not the paragraph break
+    /// between two source blocks (QA 69 X5).
+    fn delete_selection_keep_break(&mut self, s: Pos, e: Pos) -> Pos {
+        let us = self.units();
+        let si = self.unit_index(&us, s.block).unwrap_or(0);
+        let ei = self.unit_index(&us, e.block).unwrap_or(0);
+        let middle: Vec<BlockId> = us[si + 1..ei].iter().map(|u| u.id).collect();
+        let start = if let Some(t) = self.text_mut(s.block) {
+            let at = s.offset.min(t.len());
+            t.replace(at..t.len(), &RichText::default());
+            at
+        } else {
+            s.offset
+        };
+        if let Some(t) = self.text_mut(e.block) {
+            let end = e.offset.min(t.len());
+            t.replace(0..end, &RichText::default());
+        }
+        for id in middle.iter().rev() {
+            self.remove_lift(*id);
+        }
+        self.normalize();
+        let start = Pos::new(s.block, start);
+        self.sel = Selection::caret(start);
+        start
+    }
+
     /// Remove an atomic block, putting the caret on a neighbor (or a fresh paragraph).
     fn delete_atomic(&mut self, id: BlockId) -> Pos {
         let us = self.units();
@@ -1312,6 +2256,13 @@ impl Core {
     // ---- public editing commands
 
     pub fn delete_selection(&mut self) {
+        if !self.extras.is_empty() {
+            if self.multi_edit_ready() {
+                self.delete_at_selections();
+                return;
+            }
+            self.extras.clear();
+        }
         if !self.sel.is_collapsed() {
             self.checkpoint(EditKind::Other);
             self.delete_selection_inner();
@@ -1373,23 +2324,10 @@ impl Core {
         Some((s, e, mapped))
     }
 
-    /// Move the text in `source` to `to`, as one undo step.
-    ///
-    /// The run may stay in one text block or span several. Inside one block it
-    /// is inserted inline and its character marks travel with it; across
-    /// blocks the selected blocks travel and are inserted at `to` with the
-    /// destination's block kind for the head and tail. The document is not
-    /// touched before this call. Smart punctuation and Markdown triggers are
-    /// not re-run: the run is already the writer's text.
-    ///
-    /// Refused, with no edit and no undo step: an empty source, a title, code,
-    /// a table, an atomic block at either end or in the run, whole-block or
-    /// cell selections, a destination inside the source (or exactly at its
-    /// edges, a no-op), and a destination in a title, code block, table or
-    /// atomic block.
-    ///
-    /// Returns the moved run's selection, or `None` when the move was refused.
-    pub fn move_range(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
+    /// Validate a move and extract what it carries, without touching the
+    /// document: the shape [`Self::commit_move_op`] and [`Self::apply_move`]
+    /// both execute.
+    fn plan_move_op(&self, source: (Pos, Pos), to: Pos) -> Option<MoveOp> {
         let (s, e, mapped) = self.plan_move(source, to)?;
         let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
         let dest_mid = self.mid_word_at(to.block, to.offset);
@@ -1407,30 +2345,71 @@ impl Core {
         } else {
             Seam::InsertOne
         };
-        // Extract from the selection (selected_blocks_content reads `sel`).
-        self.sel = Selection { anchor: s, head: e };
-        let blocks = self.selected_blocks_content();
+        let blocks = self.selected_blocks_content_of(Selection { anchor: s, head: e });
         if blocks.is_empty() {
             return None;
         }
-        self.checkpoint(EditKind::Other);
-        self.break_coalescing();
+        Some(MoveOp {
+            s,
+            e,
+            mapped,
+            source_seam,
+            dest_seam,
+            blocks,
+        })
+    }
+
+    /// Commit a planned move on this document. No checkpoint: the caller
+    /// takes the undo snapshot. The keyboard paths use the same edit as before;
+    /// the drag uses [`Self::commit_move_frame`] with its stored frame.
+    fn commit_move_op(&mut self, op: MoveOp) -> Option<(Pos, Pos)> {
+        let mapped = self.delete_move_op(&op)?;
+        self.paste_move_op(op, mapped)
+    }
+
+    /// The deletion half of a move: removes the run and normalizes the source
+    /// seam. Returns the destination, rebased through that seam. The scratch
+    /// preview reads the source-closed text between this and [`Self::paste_move_op`].
+    fn delete_move_op(&mut self, op: &MoveOp) -> Option<Pos> {
+        let (s, mapped) = (op.s, op.mapped);
+        self.sel = Selection {
+            anchor: s,
+            head: op.e,
+        };
         self.delete_selection_inner();
         let mut mapped = mapped;
-        // The source join is normalized from the characters actually left
-        // beside each other, not from how the selection cut a word.
-        let shift = self.join_seam(s.block, s.offset, source_seam);
-        if shift != 0 && mapped.block == s.block && mapped.offset >= s.offset {
-            mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
-        }
+        // A word edge after the source is an offset in the pre-delete text:
+        // the source join can add or remove one byte before it. Rebase only
+        // targets at or after the source; a target before it keeps its byte
+        // (QA 71 X1, QA 75 N34).
+        let source_shift = self.join_seam(s.block, s.offset, op.source_seam);
         if mapped.block == s.block
+            && mapped.offset >= s.offset
             && let Some(t) = self.text_of(s.block)
         {
-            mapped.offset = mapped.offset.min(t.text.len());
-            while mapped.offset > 0 && !t.text.is_char_boundary(mapped.offset) {
-                mapped.offset -= 1;
+            let text = t.text.as_str();
+            let len = text.len();
+            let mut off = (mapped.offset as isize + source_shift).clamp(0, len as isize) as usize;
+            while off > 0 && !text.is_char_boundary(off) {
+                off -= 1;
             }
+            while off < len && !text.is_char_boundary(off) {
+                off += 1;
+            }
+            mapped.offset = off;
         }
+        Some(mapped)
+    }
+
+    /// The paste half: inserts the carried blocks at the rebased destination
+    /// and normalizes its two seams. Returns the moved run's selection.
+    fn paste_move_op(&mut self, op: MoveOp, mapped: Pos) -> Option<(Pos, Pos)> {
+        let MoveOp {
+            s,
+            dest_seam,
+            blocks,
+            ..
+        } = op;
         if self.block(mapped.block).is_none() {
             // The destination block was removed with the run (a child of a
             // removed middle block); put it at the merged head instead.
@@ -1442,10 +2421,30 @@ impl Core {
         // The destination joins are decided by the characters actually
         // adjacent to the run after the paste.
         let shift = self.join_seam(start.block, start.offset, dest_seam);
-        if shift > 0 {
-            start.offset += 1;
+        if shift != 0 {
+            // A removed or added space moves the run's offsets too: rebasing
+            // only an added space cuts the following word (QA 73 X1).
+            let text = self
+                .text_of(start.block)
+                .map(|t| t.text.as_str())
+                .unwrap_or("");
+            let len = text.len();
+            let rebase = |off: usize| {
+                let mut off = (off as isize + shift).clamp(0, len as isize) as usize;
+                if shift > 0 {
+                    while off < len && !text.is_char_boundary(off) {
+                        off += 1;
+                    }
+                } else {
+                    while off > 0 && !text.is_char_boundary(off) {
+                        off -= 1;
+                    }
+                }
+                off
+            };
+            start.offset = rebase(start.offset);
             if end.block == start.block && end.offset >= start.offset {
-                end.offset += 1;
+                end.offset = rebase(end.offset);
             }
         }
         let trail = self.join_seam(end.block, end.offset, dest_seam);
@@ -1462,6 +2461,512 @@ impl Core {
         Some((self.sel.anchor, self.sel.head))
     }
 
+    /// Move the text in `source` to `to`, as one undo step.
+    ///
+    /// The run may stay in one text block or span several. Inside one block it
+    /// is inserted inline and its character marks travel with it; across
+    /// blocks the selected blocks travel and are inserted at `to` with the
+    /// destination's block kind for the head and tail. The document is not
+    /// touched before this call. Smart punctuation and Markdown triggers are
+    /// not re-run: the run is already the writer's text.
+    ///
+    /// Refused, with no edit and no undo step: an empty source, a title, code,
+    /// a table, an atomic block at either end or in the run, whole-block or
+    /// cell selections, a destination inside the source (or exactly at its
+    /// edges, a no-op), and a destination in a title, code block, table or
+    /// atomic block.
+    ///
+    /// Returns the moved run's selection, or `None` when the move was refused.
+    pub fn move_range(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
+        let op = self.plan_move_op(source, to)?;
+        self.sel = Selection {
+            anchor: op.s,
+            head: op.e,
+        };
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        self.commit_move_op(op)
+    }
+
+    /// The pure result of [`Self::move_range`], computed on copies of the
+    /// affected blocks and never on this document: the held frame and the
+    /// drop then execute one deletion, paste and join-space path.
+    pub fn apply_move(&self, source: (Pos, Pos), to: Pos) -> Option<MovePreview> {
+        let op = self.plan_move_op(source, to)?;
+        if op.s.block != op.e.block {
+            return self.apply_inline_move(source, to);
+        }
+        let source_id = op.s.block;
+        let run = op.s.offset..op.e.offset;
+        let mut ids = vec![source_id];
+        if to.block != source_id {
+            ids.push(to.block);
+        }
+        let us = self.units();
+        ids.sort_by_key(|id| self.unit_index(&us, *id).unwrap_or(usize::MAX));
+        // Copy each affected block once: an ancestor's clone already holds a
+        // nested child, and two copies with one id would duplicate it in the
+        // scratch document. The results are still read for every affected id.
+        let mut copy_ids: Vec<(BlockId, Path)> = ids
+            .iter()
+            .filter_map(|id| self.path(*id).map(|p| (*id, p)))
+            .collect();
+        copy_ids.sort_by_key(|(_, p)| p.len());
+        let mut kept: Vec<(BlockId, Path)> = Vec::with_capacity(copy_ids.len());
+        for (id, path) in copy_ids {
+            if kept.iter().any(|(_, outer)| path.starts_with(outer)) {
+                continue;
+            }
+            kept.push((id, path));
+        }
+        kept.sort_by_key(|(id, _)| self.unit_index(&us, *id).unwrap_or(usize::MAX));
+        let mut blocks = Vec::with_capacity(kept.len());
+        for (id, _) in &kept {
+            blocks.push(self.block(*id)?.clone());
+        }
+        // A scratch document of the affected blocks, in their document order,
+        // keeps the unit indexes and container order the commit reads. Only
+        // these copies are made, never the note.
+        let doc = Document {
+            title: RichText::default(),
+            blocks,
+            ..Default::default()
+        };
+        let mut scratch = Core::new(doc);
+        let mapped = scratch.delete_move_op(&op)?;
+        let mut stable = Vec::with_capacity(ids.len());
+        for id in &ids {
+            if let Some(b) = scratch.block(*id) {
+                stable.push((*id, b.text.clone()));
+            }
+        }
+        scratch.paste_move_op(op, mapped)?;
+        let units = scratch.units();
+        let mut out = Vec::with_capacity(ids.len());
+        let mut carried = Vec::new();
+        for id in ids {
+            let Some(b) = scratch.block(id) else {
+                continue;
+            };
+            out.push((id, b.text.clone(), Some(b.kind.clone())));
+            if let Some(r) = scratch.range_in_selection(scratch.sel, id, &units)
+                && !r.is_empty()
+            {
+                carried.push((id, r));
+            }
+        }
+        let offset_map = carried
+            .iter()
+            .find(|(id, _)| *id == source_id)
+            .map(|(_, r)| vec![(run.clone(), r.start as isize - run.start as isize)])
+            .unwrap_or_default();
+        Some(MovePreview {
+            blocks: out,
+            carried,
+            stable,
+            selection: (scratch.sel.anchor, scratch.sel.head),
+            offset_map,
+        })
+    }
+}
+
+impl Core {
+    /// The affected blocks between the source and the destination, in document
+    /// order, with one entry per id. The plan and the page read the same set.
+    fn move_affected_ids(&self, source: (Pos, Pos), to: Pos) -> Vec<BlockId> {
+        let us = self.units();
+        let (s, e) = self.ordered_points(source.0, source.1, &us);
+        let (Some(si), Some(ei), Some(ti)) = (
+            self.unit_index(&us, s.block),
+            self.unit_index(&us, e.block),
+            self.unit_index(&us, to.block),
+        ) else {
+            return Vec::new();
+        };
+        let lo = si.min(ei).min(ti);
+        let hi = si.max(ei).max(ti);
+        let mut ids = Vec::new();
+        for u in &us[lo..=hi] {
+            if !ids.contains(&u.id) {
+                ids.push(u.id);
+            }
+        }
+        ids
+    }
+
+    /// Plan the post-move document without touching this one. The same
+    /// deletion, paste and join path builds the preview and the drop's edit.
+    pub fn plan_move_frame(&self, source: (Pos, Pos), to: Pos) -> Option<MoveFrame> {
+        let preview = self.apply_move(source, to)?;
+        let units = self.units();
+        let (s, e) = self.ordered_points(source.0, source.1, &units);
+        let source_ids: Vec<BlockId> = if let (Some(si), Some(ei)) = (
+            self.unit_index(&units, s.block),
+            self.unit_index(&units, e.block),
+        ) {
+            units[si.min(ei)..=si.max(ei)]
+                .iter()
+                .map(|u| u.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let old_ids: Vec<BlockId> = self
+            .move_affected_ids(source, to)
+            .into_iter()
+            .filter(|id| source_ids.contains(id) || *id == to.block)
+            .collect();
+        let blocks: Vec<Block> = preview
+            .blocks
+            .iter()
+            .map(|(id, text, kind)| {
+                let mut block = self.block(*id).cloned().unwrap_or_else(|| {
+                    Block::new(kind.clone().unwrap_or(BlockKind::Text), text.clone())
+                });
+                block.id = *id;
+                block.text = text.clone();
+                if let Some(kind) = kind {
+                    block.kind = kind.clone();
+                }
+                block
+            })
+            .collect();
+        let mut edits = Vec::new();
+        let mut anchor = to.block;
+        for id in &old_ids {
+            if let Some(block) = blocks.iter().find(|b| b.id == *id) {
+                edits.push(FrameEdit::Replace {
+                    id: *id,
+                    block: block.clone(),
+                });
+                anchor = *id;
+            } else {
+                edits.push(FrameEdit::Skip { id: *id });
+            }
+        }
+        for block in &blocks {
+            if !old_ids.contains(&block.id) {
+                edits.push(FrameEdit::InsertAfter {
+                    after: anchor,
+                    blocks: vec![block.clone()],
+                });
+                anchor = block.id;
+            }
+        }
+        fn common_prefix(a: &str, b: &str, limit: usize) -> usize {
+            let mut at = 0;
+            while at < limit && at < a.len() && at < b.len() && a.as_bytes()[at] == b.as_bytes()[at]
+            {
+                at += 1;
+            }
+            at
+        }
+        let (s, e) = self.ordered_points(source.0, source.1, &self.units());
+        let source_id = s.block;
+        let source_run = (e.block == source_id).then_some(s.offset..e.offset);
+        let carried_elsewhere = preview
+            .carried
+            .iter()
+            .find(|(id, _)| *id != source_id)
+            .cloned();
+        let traces = old_ids
+            .iter()
+            .map(|id| {
+                let old = self.text_of(*id).cloned().unwrap_or_default();
+                let stable = preview
+                    .stable
+                    .iter()
+                    .find(|(i, _)| i == id)
+                    .map(|(_, t)| t.clone())
+                    .unwrap_or_default();
+                let new = blocks
+                    .iter()
+                    .find(|b| b.id == *id)
+                    .map(|b| b.text.clone())
+                    .unwrap_or_default();
+                let carried = preview
+                    .carried
+                    .iter()
+                    .find(|(i, _)| i == id)
+                    .map(|(_, r)| r.clone());
+                let insert_at = carried
+                    .as_ref()
+                    .map(|r| common_prefix(&stable.text, &new.text, r.start))
+                    .unwrap_or(0);
+                let insert_len = new.text.len() as isize - stable.text.len() as isize;
+                let seam = if *id == source_id {
+                    stable.text.len() as isize - old.text.len() as isize
+                        + source_run.as_ref().map_or(0, |r| r.end - r.start) as isize
+                } else {
+                    0
+                };
+                BlockTrace {
+                    id: *id,
+                    old,
+                    stable,
+                    new,
+                    run: if *id == source_id {
+                        source_run.clone()
+                    } else {
+                        None
+                    },
+                    carried_new: carried.clone(),
+                    seam,
+                    insert_at,
+                    insert_len,
+                    is_source: *id == source_id,
+                    is_target: carried.is_some() && *id != source_id,
+                }
+            })
+            .collect();
+        let rehome = source_run
+            .zip(carried_elsewhere)
+            .map(|(from, (to_block, to))| MarkRehome {
+                from_block: source_id,
+                from,
+                to_block,
+                to,
+            })
+            .into_iter()
+            .collect();
+        let stable = preview.stable;
+        let carried = preview.carried;
+        Some(MoveFrame {
+            blocks,
+            stable,
+            edits,
+            carried,
+            selection: preview.selection,
+            map: MoveMap {
+                blocks: traces,
+                rehome,
+            },
+        })
+    }
+
+    /// Commit exactly the stored frame. No second hit test and no recomputed
+    /// move: the value the writer saw while held is the value saved.
+    pub fn commit_move_frame(&mut self, frame: &MoveFrame) -> Option<(Pos, Pos)> {
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        for edit in &frame.edits {
+            match edit {
+                FrameEdit::Replace { id, block } => {
+                    if let Some(current) = self.block_mut(*id) {
+                        *current = block.clone();
+                    }
+                }
+                FrameEdit::Skip { id } => self.remove_lift(*id),
+                FrameEdit::InsertAfter { after, blocks } => {
+                    self.insert_all_after(*after, blocks.clone());
+                }
+            }
+        }
+        self.sel = Selection {
+            anchor: frame.selection.0,
+            head: frame.selection.1,
+        };
+        Some((self.sel.anchor, self.sel.head))
+    }
+}
+/// A validated multi-block move. The preview and the drop both execute it:
+/// the source keeps its paragraph break, the target splits at the slot, and
+/// the carried blocks are inserted as their own blocks.
+struct InlineMove {
+    s: Pos,
+    e: Pos,
+    mapped: Pos,
+    source_seam: Seam,
+    blocks: Vec<Block>,
+}
+
+impl Core {
+    fn plan_inline_move(&self, source: (Pos, Pos), to: Pos) -> Option<InlineMove> {
+        let us = self.units();
+        let (s, e) = self.ordered_points(source.0, source.1, &us);
+        if s == e || s.block == e.block || s.block == TITLE || e.block == TITLE {
+            return None;
+        }
+        let si = self.unit_index(&us, s.block)?;
+        let ei = self.unit_index(&us, e.block)?;
+        let ti = self.unit_index(&us, to.block)?;
+        if us[si].scope.is_some()
+            || us[si].scope != us[ei].scope
+            || us[si..=ei].iter().any(|u| !u.text || self.is_code(u.id))
+            || [s.block, e.block, to.block]
+                .iter()
+                .any(|id| self.is_code(*id) || self.is_in_table(*id) || *id == TITLE)
+        {
+            return None;
+        }
+        self.text_of(to.block)?;
+        let before = ti < si || (ti == si && to.offset < s.offset);
+        let after = ti > ei || (ti == ei && to.offset > e.offset);
+        if !before && !after {
+            return None;
+        }
+        let mapped = if ti == ei && to.offset > e.offset {
+            Pos::new(e.block, to.offset - e.offset)
+        } else {
+            to
+        };
+        let blocks = self.selected_blocks_content_of(Selection { anchor: s, head: e });
+        if blocks.len() < 2 || blocks.iter().any(|b| !b.children.is_empty()) {
+            return None;
+        }
+        let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
+        let source_space = self.char_at(s.block, s.offset) == Some(' ')
+            || self.char_before(e.block, e.offset) == Some(' ');
+        let source_seam = if source_space {
+            Seam::RestoreOne
+        } else if source_mid {
+            Seam::NoChange
+        } else {
+            Seam::InsertOne
+        };
+        Some(InlineMove {
+            s,
+            e,
+            mapped,
+            source_seam,
+            blocks,
+        })
+    }
+
+    fn inline_delete(&mut self, op: &mut InlineMove) -> Option<()> {
+        self.sel = Selection {
+            anchor: op.s,
+            head: op.e,
+        };
+        self.delete_selection_keep_break(op.s, op.e);
+        // A whole-block source leaves an empty paragraph where the run was;
+        // that band is not a paragraph the writer kept.
+        for id in [op.s.block, op.e.block] {
+            if id == op.mapped.block
+                || !self.text_of(id).is_some_and(|t| t.text.is_empty())
+                || !self.block(id).is_some_and(|b| b.children.is_empty())
+            {
+                continue;
+            }
+            self.remove_lift(id);
+        }
+        let _ = self.join_seam(op.s.block, op.s.offset, op.source_seam);
+        let shift = self.join_seam(op.e.block, 0, op.source_seam);
+        if shift < 0 && op.mapped.block == op.e.block {
+            op.mapped.offset = op.mapped.offset.saturating_sub((-shift) as usize);
+        }
+        Some(())
+    }
+
+    fn inline_paste(&mut self, op: &InlineMove) -> Option<(Pos, Pos)> {
+        let target = self.block(op.mapped.block)?;
+        let kind = target.kind.clone();
+        let t = target.text.clone();
+        let off = op.mapped.offset.min(t.len());
+        let head = {
+            let end = t.text[..off].trim_end().len();
+            t.slice(0..end)
+        };
+        let tail = {
+            let start = off + (t.text[off..].len() - t.text[off..].trim_start().len());
+            t.slice(start..t.len())
+        };
+        self.text_mut(op.mapped.block)?.replace(0..t.len(), &head);
+        let mut inserted: Vec<Block> = op
+            .blocks
+            .iter()
+            .filter(|b| !b.text.text.is_empty())
+            .map(|b| {
+                let mut block = Block::new(b.kind.clone(), b.text.clone());
+                block.bg = b.bg.clone();
+                block
+            })
+            .collect();
+        if !tail.text.is_empty() {
+            inserted.push(Block::new(kind, tail));
+        }
+        let first = inserted.first()?.id;
+        let last = if inserted.len() > op.blocks.len() || op.blocks.len() == 1 {
+            inserted[op.blocks.len().saturating_sub(1)].id
+        } else {
+            inserted.last()?.id
+        };
+        self.insert_all_after(op.mapped.block, inserted);
+        self.normalize();
+        let anchor = Pos::new(first, 0);
+        let head = Pos::new(last, self.len_of(last));
+        self.sel = Selection { anchor, head };
+        self.fix_selection();
+        Some((self.sel.anchor, self.sel.head))
+    }
+
+    fn commit_inline_move(&mut self, mut op: InlineMove) -> Option<(Pos, Pos)> {
+        self.inline_delete(&mut op)?;
+        self.inline_paste(&op)
+    }
+
+    /// The pure result of a multi-block move, on copies of the affected
+    /// blocks. The held preview and the drop execute the same two halves.
+    fn apply_inline_move(&self, source: (Pos, Pos), to: Pos) -> Option<MovePreview> {
+        let op = self.plan_inline_move(source, to)?;
+        let us = self.units();
+        let first = self.unit_index(&us, op.s.block)?;
+        let last = self.unit_index(&us, op.e.block)?;
+        let dest = self.unit_index(&us, op.mapped.block)?;
+        let lo = first.min(last).min(dest);
+        let hi = first.max(last).max(dest);
+        let ids: Vec<BlockId> = us[lo..=hi].iter().map(|u| u.id).collect();
+        let mut kept: Vec<BlockId> = Vec::new();
+        for id in ids {
+            if !kept.contains(&id) {
+                kept.push(id);
+            }
+        }
+        let blocks: Vec<Block> = kept
+            .iter()
+            .filter_map(|id| self.block(*id))
+            .cloned()
+            .collect();
+        let doc = Document {
+            title: RichText::default(),
+            blocks,
+            ..Default::default()
+        };
+        let mut scratch = Core::new(doc);
+        let mut op = op;
+        scratch.inline_delete(&mut op)?;
+        let mut stable = Vec::new();
+        for id in [op.s.block, op.e.block, op.mapped.block] {
+            if let Some(b) = scratch.block(id)
+                && !stable.iter().any(|(i, _)| *i == id)
+            {
+                stable.push((id, b.text.clone()));
+            }
+        }
+        scratch.inline_paste(&op)?;
+        let units = scratch.units();
+        let mut out = Vec::new();
+        let mut carried = Vec::new();
+        scratch.doc.for_each_block(|b| {
+            out.push((b.id, b.text.clone(), Some(b.kind.clone())));
+        });
+        for (id, _, _) in &out {
+            if let Some(r) = scratch.range_in_selection(scratch.sel, *id, &units)
+                && !r.is_empty()
+            {
+                carried.push((*id, r));
+            }
+        }
+        Some(MovePreview {
+            blocks: out,
+            carried,
+            stable,
+            selection: (scratch.sel.anchor, scratch.sel.head),
+            offset_map: Vec::new(),
+        })
+    }
+}
+impl Core {
     fn char_at(&self, id: BlockId, at: usize) -> Option<char> {
         let t = self.text_of(id)?;
         t.text.get(at..)?.chars().next()
@@ -1483,162 +2988,62 @@ impl Core {
         before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric)
     }
 
-    /// Normalize the seam at `at` in `id`: collapse a double space, remove a
-    /// block-edge space, or add the one space the adjacent characters need.
-    /// Returns the byte shift.
+    /// Normalize the seam at `at` in `id`: the neighbours get exactly one
+    /// space when words meet (none at a block edge, before closing
+    /// punctuation, after opening punctuation or between CJK), and no doubled
+    /// or edge spaces otherwise. Preview and drop both reach this through
+    /// [`Self::apply_move`] / [`Self::commit_move_op`], so a run that carried
+    /// a space cannot leave a second one behind.
     fn join_seam(&mut self, id: BlockId, at: usize, seam: Seam) -> isize {
         let Some(t) = self.text_of(id).map(|t| t.text.clone()) else {
             return 0;
         };
-        let at = at.min(t.len());
-        let before = t[..at].chars().next_back();
-        let after = t[at..].chars().next();
         if seam == Seam::NoChange {
             return 0;
         }
-        match (before, after) {
-            (Some(' '), Some(' ')) => {
-                self.text_mut(id)
-                    .unwrap()
-                    .replace(at..at + 1, &RichText::default());
-                -1
-            }
-            (None, Some(' ')) if at == 0 => {
-                self.text_mut(id)
-                    .unwrap()
-                    .replace(0..1, &RichText::default());
-                -1
-            }
-            (Some(' '), None) => {
-                self.text_mut(id)
-                    .unwrap()
-                    .replace(at - 1..at, &RichText::default());
-                -1
-            }
-            (Some(b), Some(a)) if seam == Seam::RestoreOne || seam_space(b, a) => {
-                let marks = self.text_of(id).map(|t| t.marks_at(at));
-                self.text_mut(id)
-                    .unwrap()
-                    .insert_plain(at, " ", marks.unwrap_or_default());
-                1
-            }
-            _ => 0,
+        let at = at.min(t.len());
+        let left = &t[..at];
+        let right = &t[at..];
+        let before_spaces = left.len() - left.trim_end_matches(' ').len();
+        let after_spaces = right.len() - right.trim_start_matches(' ').len();
+        let want = left[..left.len() - before_spaces]
+            .chars()
+            .next_back()
+            .zip(right[after_spaces..].chars().next())
+            .is_some_and(|(b, a)| seam_space(b, a));
+        let spaces = before_spaces + after_spaces;
+        if (want && spaces == 1) || (!want && spaces == 0) {
+            return 0;
+        }
+        let start = at - before_spaces;
+        let end = at + after_spaces;
+        let marks = self.text_of(id).map(|t| t.marks_at(at)).unwrap_or_default();
+        let t = self.text_mut(id).expect("the block was just read");
+        t.replace(start..end, &RichText::default());
+        if want {
+            t.insert_plain(start, " ", marks);
+        }
+        if want {
+            1 - spaces as isize
+        } else {
+            -(spaces as isize)
         }
     }
 
-    /// Move a selection that spans blocks into the target block inline: the
-    /// target splits at `to`, the first carried block's text takes the slot,
-    /// middle carried blocks follow as blocks, and the last carried block's
-    /// text merges with the target's tail. One undo step. Single-block runs
-    /// use [`Self::move_range`] unchanged.
+    /// Move a selection that spans blocks. The target splits at `to`; the carried
+    /// blocks are inserted there as their own blocks, so the writer's paragraph
+    /// breaks survive the move. Single-block runs use [`Self::move_range`].
+    /// The held preview executes the same two halves in [`Self::apply_inline_move`].
     pub fn move_range_inline(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
         let us = self.units();
         let (s, e) = self.ordered_points(source.0, source.1, &us);
-        if s == e || s.block == e.block {
+        if s.block == e.block {
             return self.move_range(source, to);
         }
-        if s.block == TITLE || e.block == TITLE {
-            return None;
-        }
-        let si = self.unit_index(&us, s.block)?;
-        let ei = self.unit_index(&us, e.block)?;
-        let ti = self.unit_index(&us, to.block)?;
-        if us[si].scope.is_some()
-            || us[si].scope != us[ei].scope
-            || us[si..=ei].iter().any(|u| !u.text || self.is_code(u.id))
-            || [s.block, e.block, to.block]
-                .iter()
-                .any(|id| self.is_code(*id) || self.is_in_table(*id) || *id == TITLE)
-        {
-            return None;
-        }
-        self.text_of(to.block)?;
-        let before = ti < si || (ti == si && to.offset < s.offset);
-        let after = ti > ei || (ti == ei && to.offset > e.offset);
-        if !before && !after {
-            return None;
-        }
-        // The destination end block's tail joins the start block after the
-        // delete; map the slot there first.
-        let mut mapped = if ti == ei && to.offset > e.offset {
-            Pos::new(s.block, s.offset + (to.offset - e.offset))
-        } else {
-            to
-        };
-        let old_sel = self.sel;
-        self.sel = Selection { anchor: s, head: e };
-        let carried = self.selected_blocks_content();
-        self.sel = old_sel;
-        if carried.len() < 2 || carried.iter().any(|b| !b.children.is_empty()) {
-            return None;
-        }
-
-        let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
-        let dest_mid = self.mid_word_at(mapped.block, mapped.offset);
-        let source_space = self.char_at(s.block, s.offset) == Some(' ')
-            || self.char_before(e.block, e.offset) == Some(' ');
-        let source_seam = if source_space {
-            Seam::RestoreOne
-        } else if source_mid {
-            Seam::NoChange
-        } else {
-            Seam::InsertOne
-        };
-        let dest_seam = if dest_mid {
-            Seam::NoChange
-        } else {
-            Seam::InsertOne
-        };
+        let op = self.plan_inline_move(source, to)?;
         self.checkpoint(EditKind::Other);
-        self.sel = Selection { anchor: s, head: e };
-        self.delete_selection_inner();
-        // The source join is normalized from the characters actually left
-        // beside each other, not from how the selection cut a word.
-        let shift = self.join_seam(s.block, s.offset, source_seam);
-        if mapped.block == s.block && mapped.offset >= s.offset {
-            mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
-        }
-
-        let target = self.block(mapped.block)?;
-        let kind = target.kind.clone();
-        let t = target.text.clone();
-        let off = mapped.offset.min(t.len());
-        let head = t.slice(0..off);
-        let tail = t.slice(off..t.len());
-        let first = carried.first()?.text.clone();
-        let last = carried.last()?.text.clone();
-        let middle: Vec<Block> = carried[1..carried.len() - 1].to_vec();
-
-        let mut new_target = head.clone();
-        append_word_text(&mut new_target, &first, dest_seam);
-        self.text_mut(mapped.block)
-            .unwrap()
-            .replace(0..t.len(), &new_target);
-        let start = Pos::new(mapped.block, head.len());
-
-        let mut after = middle;
-        let last_middle = after.last().map(|b| b.id);
-        let mut tail_block = None;
-        if !last.is_empty() || !tail.is_empty() {
-            let mut merged = last.clone();
-            append_word_text(&mut merged, &tail, dest_seam);
-            let b = Block::new(kind, merged);
-            tail_block = Some((b.id, last.len()));
-            after.push(b);
-        }
-        self.insert_all_after(mapped.block, after);
-        self.normalize();
-
-        let end = tail_block
-            .map(|(id, len)| Pos::new(id, len))
-            .or_else(|| last_middle.map(|id| Pos::new(id, self.len_of(id))))
-            .unwrap_or(start);
-        self.sel = Selection {
-            anchor: start,
-            head: end,
-        };
-        self.fix_selection();
-        Some((self.sel.anchor, self.sel.head))
+        self.break_coalescing();
+        self.commit_inline_move(op)
     }
 
     /// The keyboard alternative to a drag: move the selected text into the
@@ -1677,6 +3082,927 @@ impl Core {
         self.move_range((s, e), target).is_some()
     }
 
+    // ---- line commands (the code editor shortcut mode)
+
+    /// The lines a line command works on: one text block, the first and last
+    /// line indexes, and the block's line count. `None` when the selection
+    /// covers several blocks (whole-block commands take those), or when the
+    /// caret is on the title, in a table or on an atomic block.
+    fn line_span(&self) -> Option<(BlockId, usize, usize, usize)> {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return None;
+        }
+        let us = self.units();
+        let (s, e) = self.ordered_in(&us);
+        if s.block != e.block {
+            return None;
+        }
+        let id = s.block;
+        if id == TITLE || self.is_in_table(id) {
+            return None;
+        }
+        let text = &self.text_of(id)?.text;
+        if text.is_empty() {
+            return Some((id, 0, 0, 1));
+        }
+        let first = line_index(text, s.offset);
+        let mut last = line_index(text, e.offset);
+        // A selection that stops at the start of a line does not touch it.
+        if last > first && text.as_bytes().get(e.offset.saturating_sub(1)) == Some(&b'\n') {
+            last -= 1;
+        }
+        Some((id, first, last, line_count(text)))
+    }
+
+    /// ⌥↑ / ⌥↓ in code mode: move the selected lines (or the blocks the
+    /// selection covers) up or down, as one undo step. The moved text stays
+    /// selected. Whole blocks keep their ids and children; lines inside a
+    /// block travel as rich-text slices, and at the block's edge they become
+    /// lines of the neighbouring text block (raw-text behaviour).
+    pub fn move_lines(&mut self, down: bool) -> bool {
+        if self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((id, first, last, count)) = self.line_span() else {
+            return self.move_selected_blocks(down);
+        };
+        if first == 0 && last + 1 == count {
+            return self.move_selected_blocks(down);
+        }
+        let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            return false;
+        };
+        if down {
+            if last + 1 < count {
+                self.swap_lines_with(id, &text, first, last, true)
+            } else {
+                self.move_lines_across(id, &text, first, last, true)
+            }
+        } else if first > 0 {
+            self.swap_lines_with(id, &text, first, last, false)
+        } else {
+            self.move_lines_across(id, &text, first, last, false)
+        }
+    }
+
+    /// ⇧⌥↑ / ⇧⌥↓ in code mode: duplicate the selected lines below (or above),
+    /// as one undo step. A whole block duplicates with fresh ids and keeps its
+    /// children; the copy is selected.
+    pub fn duplicate_lines(&mut self, down: bool) -> bool {
+        if self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((id, first, last, count)) = self.line_span() else {
+            return self.duplicate_selected_blocks(down);
+        };
+        if first == 0 && last + 1 == count {
+            return self.duplicate_selected_blocks(down);
+        }
+        let Some(t) = self.text_of(id).cloned() else {
+            return false;
+        };
+        let text = t.text.clone();
+        let group = t.slice(nth_line(&text, first).0..nth_line(&text, last).1);
+        let glen = group.len();
+        let mut ins = RichText::default();
+        let at;
+        if down {
+            let (_, group_end) = nth_line(&text, last);
+            if group_end < text.len() {
+                at = group_end + 1;
+                let marks = t.marks_at(group_end);
+                ins.append(&group);
+                ins.push("\n", marks);
+            } else {
+                at = text.len();
+                let marks = t.marks_at(at.saturating_sub(1));
+                ins.push("\n", marks);
+                ins.append(&group);
+            }
+        } else {
+            at = nth_line(&text, first).0;
+            let marks = t.marks_at(at);
+            ins.append(&group);
+            ins.push("\n", marks);
+        }
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        let Some(dst) = self.text_mut(id) else {
+            return false;
+        };
+        dst.replace(at..at, &ins);
+        self.sel = Selection {
+            anchor: Pos::new(id, at),
+            head: Pos::new(id, at + glen),
+        };
+        true
+    }
+
+    /// ⌘⇧K in code mode: delete the selected lines (or the blocks the
+    /// selection covers), as one undo step.
+    pub fn delete_lines(&mut self) -> bool {
+        if self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((id, first, last, count)) = self.line_span() else {
+            return self.remove_selected_blocks();
+        };
+        if first == 0 && last + 1 == count {
+            return self.remove_selected_blocks();
+        }
+        let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            return false;
+        };
+        let (group_start, _) = nth_line(&text, first);
+        let (_, group_end) = nth_line(&text, last);
+        let (range, caret) = if group_end < text.len() {
+            (group_start..group_end + 1, group_start)
+        } else {
+            // The last line takes the newline before it.
+            let start = group_start.saturating_sub(1);
+            (start..group_end, start)
+        };
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        let Some(dst) = self.text_mut(id) else {
+            return false;
+        };
+        dst.replace(range, &RichText::default());
+        self.sel = Selection::caret(Pos::new(id, caret));
+        true
+    }
+
+    /// ⌘↵ / ⌘⇧↵ in code mode: insert an empty line below or above the caret's
+    /// line, as one undo step. Inside a block it is a soft break; at the
+    /// block's edge it is a block of the same kind, as Enter makes one.
+    pub fn insert_line(&mut self, above: bool) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let id = self.sel.head.block;
+        if id == TITLE || self.is_in_table(id) {
+            return false;
+        }
+        let Some(block) = self.block(id).cloned() else {
+            return false;
+        };
+        let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            return false;
+        };
+        let (line, line_start, line_end) = line_at(&text, self.sel.head.offset);
+        let indent: String = text[line_start..line_end]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        if !above {
+            if self.is_code(id) {
+                // A second line in the same code block, indented like this one.
+                let ins = format!("\n{indent}");
+                let marks = self
+                    .text_of(id)
+                    .map(|t| t.marks_at(line_end))
+                    .unwrap_or_default();
+                let Some(dst) = self.text_mut(id) else {
+                    return false;
+                };
+                dst.insert_plain(line_end, &ins, marks);
+                self.sel = Selection::caret(Pos::new(id, line_end + ins.len()));
+                return true;
+            }
+            if line_end < text.len() {
+                let at = line_end + 1;
+                let marks = self.text_of(id).map(|t| t.marks_at(at)).unwrap_or_default();
+                let Some(dst) = self.text_mut(id) else {
+                    return false;
+                };
+                dst.insert_plain(at, "\n", marks);
+                self.sel = Selection::caret(Pos::new(id, at));
+                return true;
+            }
+            let kind = match &block.kind {
+                BlockKind::Heading { .. } => BlockKind::Text,
+                k => k.clone(),
+            };
+            let mut nb = Block::new(kind, RichText::default());
+            nb.align = block.align;
+            let nid = nb.id;
+            self.insert_after(id, nb);
+            self.sel = Selection::caret(Pos::new(nid, 0));
+            return true;
+        }
+        if self.is_code(id) || line > 0 {
+            let at = line_start;
+            let marks = self.text_of(id).map(|t| t.marks_at(at)).unwrap_or_default();
+            let Some(dst) = self.text_mut(id) else {
+                return false;
+            };
+            dst.insert_plain(at, "\n", marks);
+            self.sel = Selection::caret(Pos::new(id, at));
+            return true;
+        }
+        let kind = match &block.kind {
+            BlockKind::Heading { .. } => BlockKind::Text,
+            k => k.clone(),
+        };
+        let mut nb = Block::new(kind, RichText::default());
+        nb.align = block.align;
+        let nid = nb.id;
+        self.insert_before(id, nb);
+        self.sel = Selection::caret(Pos::new(nid, 0));
+        true
+    }
+
+    /// ⌘L in code mode: select the caret's line; pressed again extend the
+    /// selection one line down, into the next text block at the block's end.
+    pub fn select_line(&mut self) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let us = self.units();
+        let (s, e) = self.ordered_in(&us);
+        if s.block != e.block {
+            return false;
+        }
+        let id = s.block;
+        if id == TITLE || self.is_in_table(id) {
+            return false;
+        }
+        let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            return false;
+        };
+        let (first, first_start, _) = line_at(&text, s.offset);
+        let (last, _, last_end) = line_at(&text, e.offset);
+        let (group_start, _) = nth_line(&text, first);
+        let (_, group_end) = nth_line(&text, last);
+        let linewise = self.sel.anchor == Pos::new(id, group_start)
+            && self.sel.head == Pos::new(id, group_end);
+        if linewise {
+            let next = if last + 1 < line_count(&text) {
+                Some(Pos::new(id, nth_line(&text, last + 1).1))
+            } else {
+                let Some(i) = self.unit_index(&us, id) else {
+                    return false;
+                };
+                us.get(i + 1)
+                    .filter(|u| {
+                        u.text && u.scope == us[i].scope && u.id != TITLE && !self.is_in_table(u.id)
+                    })
+                    .and_then(|u| {
+                        let t = self.text_of(u.id)?;
+                        let (_, _, end) = line_at(&t.text, 0);
+                        Some(Pos::new(u.id, end))
+                    })
+            };
+            let Some(next) = next else {
+                return false;
+            };
+            if next == self.sel.head {
+                return false;
+            }
+            self.sel.head = next;
+            return true;
+        }
+        if self.sel.anchor == Pos::new(id, first_start) && self.sel.head == Pos::new(id, last_end) {
+            return false;
+        }
+        self.sel = Selection {
+            anchor: Pos::new(id, first_start),
+            head: Pos::new(id, last_end),
+        };
+        true
+    }
+
+    /// ⌃J in code mode: join the selected lines (the caret's and the next one
+    /// when collapsed) into one line, as one undo step. The seam takes a space
+    /// only where [`seam_space`] says; the next line's indent is dropped. At a
+    /// block's last line the next text block joins in.
+    pub fn join_lines(&mut self) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((id, first, last, count)) = self.line_span() else {
+            let us = self.units();
+            let (s, _) = self.ordered_in(&us);
+            if s.block == TITLE || self.is_in_table(s.block) {
+                return false;
+            }
+            let Some(text) = self.text_of(s.block).map(|t| t.text.clone()) else {
+                return false;
+            };
+            let (line, _, _) = line_at(&text, s.offset);
+            return self.join_lines_at(s.block, line);
+        };
+        if id == TITLE || self.is_code(id) {
+            return false;
+        }
+        let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            return false;
+        };
+        let last = last.min(count - 1);
+        let joins_block = last + 1 == count && self.can_join_next_block(id);
+        if first == last && last + 1 >= count && !joins_block {
+            return false;
+        }
+        let caret = nth_line(&text, first).1;
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        // Last first: the joins below leave the earlier offsets valid.
+        for line in (first..=last).rev() {
+            if line + 1 < count {
+                self.join_line_within(id, line);
+            } else if joins_block {
+                self.join_line_with_block(id);
+            }
+        }
+        self.sel = Selection::caret(Pos::new(id, caret));
+        true
+    }
+
+    /// One Ctrl+J: join the line at `line` with the line or block after it.
+    fn join_lines_at(&mut self, id: BlockId, line: usize) -> bool {
+        if id == TITLE || self.is_code(id) {
+            return false;
+        }
+        let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            return false;
+        };
+        let caret = nth_line(&text, line).1;
+        let joins_block = line + 1 >= line_count(&text);
+        if joins_block && !self.can_join_next_block(id) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        if joins_block {
+            self.join_line_with_block(id);
+        } else {
+            self.join_line_within(id, line);
+        }
+        self.sel = Selection::caret(Pos::new(id, caret));
+        true
+    }
+
+    /// The next unit is a text block this block's last line may join into.
+    fn can_join_next_block(&self, id: BlockId) -> bool {
+        let us = self.units();
+        let Some(i) = self.unit_index(&us, id) else {
+            return false;
+        };
+        let Some(next) = us.get(i + 1) else {
+            return false;
+        };
+        next.text
+            && next.scope == us[i].scope
+            && us[i].scope.is_none()
+            && next.id != TITLE
+            && !self.is_code(id)
+            && !self.is_code(next.id)
+            && !self.is_in_table(next.id)
+    }
+
+    /// Join a line of `id` with the next line, dropping the newline and the
+    /// next line's indent; a space only where the characters need one.
+    fn join_line_within(&mut self, id: BlockId, line: usize) -> bool {
+        let Some(t) = self.text_of(id) else {
+            return false;
+        };
+        let text = t.text.clone();
+        let (_, line_end) = nth_line(&text, line);
+        if line_end >= text.len() {
+            return false;
+        }
+        let rest = &text[line_end + 1..];
+        let indent = rest
+            .bytes()
+            .take_while(|b| *b == b' ' || *b == b'\t')
+            .count();
+        let next = &rest[indent..];
+        let space = match (text[..line_end].chars().next_back(), next.chars().next()) {
+            (Some(before), Some(after)) => seam_space(before, after),
+            _ => false,
+        };
+        let marks = t.marks_at(line_end);
+        let mut ins = RichText::default();
+        if space {
+            ins.push(" ", marks);
+        }
+        let Some(dst) = self.text_mut(id) else {
+            return false;
+        };
+        dst.replace(line_end..line_end + 1 + indent, &ins);
+        true
+    }
+
+    /// Join the last line of `id` with the next text block's first line.
+    fn join_line_with_block(&mut self, id: BlockId) -> bool {
+        let Some(next) = self.next_text_block(id) else {
+            return false;
+        };
+        let Some(nt) = self.text_of(next).map(|t| t.text.clone()) else {
+            return false;
+        };
+        let first_end = nt.find('\n').unwrap_or(nt.len());
+        let indent = nt[..first_end]
+            .bytes()
+            .take_while(|b| *b == b' ' || *b == b'\t')
+            .count();
+        let Some(line) = self.text_of(next).map(|t| t.slice(indent..first_end)) else {
+            return false;
+        };
+        let Some(cur) = self.text_of(id).cloned() else {
+            return false;
+        };
+        let mut merged = cur;
+        append_word_text(&mut merged, &line, Seam::InsertOne);
+        let Some(dst) = self.text_mut(id) else {
+            return false;
+        };
+        *dst = merged;
+        if first_end < nt.len() {
+            let Some(dst) = self.text_mut(next) else {
+                return false;
+            };
+            dst.replace(0..first_end + 1, &RichText::default());
+        } else {
+            // Its only line: the block goes, its children follow this one.
+            let kids = self
+                .block_mut(next)
+                .map(|b| std::mem::take(&mut b.children))
+                .unwrap_or_default();
+            self.remove_subtree(next);
+            match self.block_mut(id) {
+                Some(b) if b.kind.nests() => b.children.extend(kids),
+                _ => self.insert_all_after(id, kids),
+            }
+            self.normalize();
+        }
+        true
+    }
+
+    /// The text block right after `id` that a join may reach, if any.
+    fn next_text_block(&self, id: BlockId) -> Option<BlockId> {
+        if !self.can_join_next_block(id) {
+            return None;
+        }
+        let us = self.units();
+        let i = self.unit_index(&us, id)?;
+        Some(us[i + 1].id)
+    }
+
+    /// ⌘] in code mode: two spaces on every selected line of a multi-line
+    /// block; one-line blocks keep the standard block indent (nesting).
+    pub fn indent_lines(&mut self) -> bool {
+        if self.cell_sel.is_some() || self.block_sel.is_some() {
+            return false;
+        }
+        if let Some((id, first, last, count)) = self.line_span()
+            && count > 1
+        {
+            let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+                return false;
+            };
+            let starts: Vec<usize> = (first..=last).map(|i| nth_line(&text, i).0).collect();
+            self.checkpoint(EditKind::Other);
+            self.break_coalescing();
+            for at in starts.iter().rev() {
+                let marks = self
+                    .text_of(id)
+                    .map(|t| t.marks_at(*at))
+                    .unwrap_or_default();
+                if let Some(t) = self.text_mut(id) {
+                    t.insert_plain(*at, "  ", marks);
+                }
+            }
+            let map = |off: usize| off + 2 * starts.iter().filter(|s| **s <= off).count();
+            self.sel = Selection {
+                anchor: Pos::new(id, map(self.sel.anchor.offset)),
+                head: Pos::new(id, map(self.sel.head.offset)),
+            };
+            return true;
+        }
+        self.indent();
+        true
+    }
+
+    /// ⌘[ in code mode: drop up to two leading spaces from every selected
+    /// line of a multi-line block; one-line blocks keep the standard outdent
+    /// (lifting the block).
+    pub fn outdent_lines(&mut self) -> bool {
+        if self.cell_sel.is_some() || self.block_sel.is_some() {
+            return false;
+        }
+        if let Some((id, first, last, count)) = self.line_span()
+            && count > 1
+        {
+            let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+                return false;
+            };
+            let mut edits: Vec<(usize, usize)> = vec![];
+            for i in first..=last {
+                let (start, _) = nth_line(&text, i);
+                let line = &text[start..];
+                let n = if line.starts_with('\t') {
+                    1
+                } else {
+                    line.bytes().take_while(|b| *b == b' ').count().min(2)
+                };
+                if n > 0 {
+                    edits.push((start, n));
+                }
+            }
+            if edits.is_empty() {
+                return false;
+            }
+            self.checkpoint(EditKind::Other);
+            self.break_coalescing();
+            for (start, n) in edits.iter().rev() {
+                if let Some(t) = self.text_mut(id) {
+                    t.replace(*start..*start + *n, &RichText::default());
+                }
+            }
+            let map = |off: usize| {
+                let mut out = off;
+                for (start, n) in &edits {
+                    if off >= start + n {
+                        out -= n;
+                    } else if off > *start {
+                        out = *start;
+                    }
+                }
+                out
+            };
+            self.sel = Selection {
+                anchor: Pos::new(id, map(self.sel.anchor.offset)),
+                head: Pos::new(id, map(self.sel.head.offset)),
+            };
+            return true;
+        }
+        self.outdent();
+        true
+    }
+
+    /// ⌘⇧U in code mode: swap the case of every character in the text
+    /// selection, keeping the selection over the transformed text.
+    pub fn toggle_case(&mut self) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let us = self.units();
+        let (s, e) = self.ordered_in(&us);
+        if s == e {
+            return false;
+        }
+        let mut ranges: Vec<(BlockId, Range<usize>)> = vec![];
+        if s.block == e.block {
+            ranges.push((s.block, s.offset..e.offset));
+        } else {
+            let (Some(si), Some(ei)) =
+                (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
+            else {
+                return false;
+            };
+            for u in &us[si..=ei] {
+                if let Some(r) = self.range_in(u.id, &us)
+                    && r.start < r.end
+                {
+                    ranges.push((u.id, r));
+                }
+            }
+        }
+        let mut edits: Vec<(BlockId, Range<usize>, String)> = vec![];
+        for (id, range) in ranges {
+            let Some(t) = self.text_of(id) else {
+                return false;
+            };
+            let old = &t.text[range.clone()];
+            let mut new = String::with_capacity(old.len());
+            for c in old.chars() {
+                if c.is_lowercase() {
+                    new.extend(c.to_uppercase());
+                } else {
+                    new.extend(c.to_lowercase());
+                }
+            }
+            if new != old {
+                edits.push((id, range, new));
+            }
+        }
+        if edits.is_empty() {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        // In a block's reverse order, though one range per block is the norm.
+        for (id, range, new) in edits.iter().rev() {
+            let marks = self
+                .text_of(*id)
+                .map(|t| t.marks_at(range.start))
+                .unwrap_or_default();
+            let mut ins = RichText::default();
+            ins.push(new, marks);
+            if let Some(t) = self.text_mut(*id) {
+                t.replace(range.clone(), &ins);
+            }
+        }
+        let map = |p: Pos| {
+            for (id, range, new) in &edits {
+                if *id != p.block {
+                    continue;
+                }
+                if p.offset >= range.end {
+                    return Pos::new(*id, p.offset - range.len() + new.len());
+                }
+                if p.offset > range.start {
+                    return Pos::new(*id, range.start + new.len());
+                }
+            }
+            p
+        };
+        self.sel = Selection {
+            anchor: map(self.sel.anchor),
+            head: map(self.sel.head),
+        };
+        true
+    }
+
+    /// Move the selection's top-most blocks one place up or down among their
+    /// siblings, one undo step.
+    fn move_selected_blocks(&mut self, down: bool) -> bool {
+        let ids = self.selected_blocks();
+        let (Some(&first), Some(&last)) = (ids.first(), ids.last()) else {
+            return false;
+        };
+        if ids.iter().any(|id| *id == TITLE || self.is_in_table(*id)) {
+            return false;
+        }
+        let (Some(fp), Some(lp)) = (self.path(first), self.path(last)) else {
+            return false;
+        };
+        if parent_path(&fp) != parent_path(&lp) {
+            return false;
+        }
+        let Some(siblings) = self.siblings(first) else {
+            return false;
+        };
+        let (Some(i), Some(j)) = (
+            siblings.iter().position(|id| *id == first),
+            siblings.iter().position(|id| *id == last),
+        ) else {
+            return false;
+        };
+        let target = if down {
+            siblings.get(j + 1).copied()
+        } else {
+            i.checked_sub(1).map(|k| siblings[k])
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        self.move_blocks(
+            &ids,
+            target,
+            if down {
+                DropPlace::After
+            } else {
+                DropPlace::Before
+            },
+        )
+    }
+
+    /// The sibling ids of `id` (a table cell's own blocks included).
+    fn siblings(&self, id: BlockId) -> Option<Vec<BlockId>> {
+        let p = self.path(id)?;
+        match parent_path(&p) {
+            None => Some(self.doc.blocks.iter().map(|b| b.id).collect()),
+            Some(pp) => {
+                let parent = block_at(&self.doc.blocks, pp)?;
+                match (&parent.kind, p.last()) {
+                    (BlockKind::Table(t), Some(Seg::Cell(r, c, _))) => {
+                        Some(t.rows[*r][*c].blocks.iter().map(|b| b.id).collect())
+                    }
+                    _ => Some(parent.children.iter().map(|b| b.id).collect()),
+                }
+            }
+        }
+    }
+
+    /// Swap selected lines with the line before or after them in the same
+    /// block; the selection follows the text.
+    fn swap_lines_with(
+        &mut self,
+        id: BlockId,
+        text: &str,
+        first: usize,
+        last: usize,
+        down: bool,
+    ) -> bool {
+        let (group_start, _) = nth_line(text, first);
+        let (_, group_end) = nth_line(text, last);
+        let (ns, ne) = nth_line(text, if down { last + 1 } else { first - 1 });
+        let Some(t) = self.text_of(id).cloned() else {
+            return false;
+        };
+        let group = t.slice(group_start..group_end);
+        let other = t.slice(ns..ne);
+        let mut out = RichText::default();
+        if down {
+            out.append(&t.slice(0..group_start));
+            out.append(&other);
+            out.push("\n", t.marks_at(group_end));
+            out.append(&group);
+            out.append(&t.slice(ne..t.len()));
+        } else {
+            out.append(&t.slice(0..ns));
+            out.append(&group);
+            out.push("\n", t.marks_at(ne));
+            out.append(&other);
+            out.append(&t.slice(group_end..t.len()));
+        }
+        let shift = (ne - ns + 1) as isize;
+        let out_len = out.len();
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        let Some(dst) = self.text_mut(id) else {
+            return false;
+        };
+        *dst = out;
+        let map = |off: usize| {
+            let off = if down {
+                off as isize + shift
+            } else {
+                off as isize - shift
+            };
+            off.clamp(0, out_len as isize) as usize
+        };
+        self.sel = Selection {
+            anchor: Pos::new(id, map(self.sel.anchor.offset)),
+            head: Pos::new(id, map(self.sel.head.offset)),
+        };
+        true
+    }
+
+    /// Move the selected edge lines of a multi-line block into the previous
+    /// or next text block, as raw text would, one undo step. Refused for code
+    /// and across a table or a different scope.
+    fn move_lines_across(
+        &mut self,
+        id: BlockId,
+        text: &str,
+        first: usize,
+        last: usize,
+        down: bool,
+    ) -> bool {
+        if self.is_code(id) {
+            return false;
+        }
+        let us = self.units();
+        let Some(i) = self.unit_index(&us, id) else {
+            return false;
+        };
+        let neighbour = if down {
+            us.get(i + 1).map(|u| u.id)
+        } else {
+            i.checked_sub(1).map(|k| us[k].id)
+        };
+        let Some(neighbour) = neighbour else {
+            return false;
+        };
+        let Some(other) = us.iter().find(|u| u.id == neighbour) else {
+            return false;
+        };
+        if !other.text
+            || other.scope != us[i].scope
+            || other.id == TITLE
+            || us[i].scope.is_some()
+            || self.is_code(neighbour)
+            || self.is_in_table(neighbour)
+        {
+            return false;
+        }
+        let (group_start, group_end, range) = if down {
+            let start = nth_line(text, first).0;
+            if start == 0 {
+                return false;
+            }
+            (start, text.len(), start - 1..text.len())
+        } else {
+            let end = nth_line(text, last).1;
+            if end >= text.len() {
+                return false;
+            }
+            (0, end, 0..end + 1)
+        };
+        let Some(t) = self.text_of(id) else {
+            return false;
+        };
+        let group = t.slice(group_start..group_end);
+        let Some(dest) = self.text_of(neighbour).cloned() else {
+            return false;
+        };
+        let mut merged = RichText::default();
+        let at;
+        if down {
+            at = 0;
+            merged.append(&group);
+            if !dest.is_empty() {
+                merged.push("\n", dest.marks_at(0));
+                merged.append(&dest);
+            }
+        } else {
+            let mut end = dest.len();
+            merged.append(&dest);
+            if !merged.is_empty() && !merged.text.ends_with('\n') {
+                let marks = merged.marks_at(end);
+                merged.push("\n", marks);
+                end += 1;
+            }
+            merged.append(&group);
+            at = end;
+        }
+        let glen = group.len();
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        let Some(dst) = self.text_mut(neighbour) else {
+            return false;
+        };
+        *dst = merged;
+        let Some(src) = self.text_mut(id) else {
+            return false;
+        };
+        src.replace(range.clone(), &RichText::default());
+        self.sel = Selection {
+            anchor: Pos::new(neighbour, at),
+            head: Pos::new(neighbour, at + glen),
+        };
+        true
+    }
+
+    /// Duplicate the selection's top-most blocks above or below themselves,
+    /// with fresh ids and their children, one undo step.
+    fn duplicate_selected_blocks(&mut self, down: bool) -> bool {
+        let ids = self.selected_blocks();
+        let (Some(&first), Some(&last)) = (ids.first(), ids.last()) else {
+            return false;
+        };
+        if ids.iter().any(|id| *id == TITLE || self.is_in_table(*id)) {
+            return false;
+        }
+        let (Some(fp), Some(lp)) = (self.path(first), self.path(last)) else {
+            return false;
+        };
+        if parent_path(&fp) != parent_path(&lp) {
+            return false;
+        }
+        let copies: Vec<Block> = ids
+            .iter()
+            .filter_map(|id| self.block(*id).map(Block::fresh_ids))
+            .collect();
+        if copies.len() != ids.len() {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        if down {
+            self.insert_all_after(last, copies);
+        } else {
+            for b in copies.into_iter().rev() {
+                self.insert_before(first, b);
+            }
+        }
+        self.normalize();
+        true
+    }
+
+    /// Remove the selection's top-most blocks, one undo step; the caret lands
+    /// on the first block that followed them.
+    fn remove_selected_blocks(&mut self) -> bool {
+        let ids = self.selected_blocks();
+        if ids.is_empty() {
+            return false;
+        }
+        if ids.iter().any(|id| *id == TITLE || self.is_in_table(*id)) {
+            return false;
+        }
+        let us = self.units();
+        let Some(i) = ids.first().and_then(|id| self.unit_index(&us, *id)) else {
+            return false;
+        };
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        for id in ids.iter().rev() {
+            self.remove_subtree(*id);
+        }
+        self.normalize();
+        let us = self.units();
+        let i = i.min(us.len().saturating_sub(1));
+        if let Some(u) = us.get(i).or_else(|| us.last()) {
+            self.sel = Selection::caret(Pos::new(u.id, 0));
+        }
+        true
+    }
+
     /// `ordered_points` with the units already at hand: earlier and later end
     /// in document order.
     fn ordered_points(&self, a: Pos, b: Pos, us: &[Unit]) -> (Pos, Pos) {
@@ -1692,6 +4018,13 @@ impl Core {
 
     /// Insert text at the selection. `\n` in a text block is a soft break.
     pub fn insert_text(&mut self, s: &str) {
+        if !self.extras.is_empty() {
+            if self.multi_edit_ready() {
+                self.insert_text_at_selections(s);
+                return;
+            }
+            self.extras.clear();
+        }
         // An IME committing the composition the document already holds is not an edit: typing
         // the same text over it would only open an undo step that undoes nothing (QA 59: the
         // first ⌘Z appeared to need a second tap).
@@ -1749,6 +4082,208 @@ impl Core {
             .iter()
             .all(|r| r.marks == marks)
             .then_some(h)
+    }
+
+    /// Whether every selection is inside one text block, so an edit per
+    /// caret is safe (a multi-block selection or the title means one caret).
+    fn multi_edit_ready(&self) -> bool {
+        !self.extras.is_empty()
+            && std::iter::once(self.sel)
+                .chain(self.extras.iter().copied())
+                .all(|s| {
+                    s.anchor.block == s.head.block
+                        && s.anchor.block != TITLE
+                        && self.text_of(s.anchor.block).is_some()
+                })
+    }
+
+    /// The selections, latest in the document first: edits in that order leave
+    /// the earlier offsets valid.
+    fn selections_in_reverse(&self) -> Vec<Selection> {
+        let us = self.units();
+        let mut list: Vec<Selection> = self.selections().iter().collect();
+        list.sort_by_key(|s| self.selection_order(*s, &us));
+        list.reverse();
+        list
+    }
+
+    /// Put the carets back after a multi-caret edit: the primary where its
+    /// selection landed, the others in document order, duplicates merged.
+    fn set_multi_carets(&mut self, primary: Selection, carets: &[(Selection, Pos)]) {
+        let new_primary = carets
+            .iter()
+            .find(|(s, _)| *s == primary)
+            .map(|(_, p)| *p)
+            .unwrap_or(self.sel.head);
+        self.sel = Selection::caret(new_primary);
+        self.extras = carets
+            .iter()
+            .filter(|(s, p)| *s != primary && *p != new_primary)
+            .map(|(_, p)| Selection::caret(*p))
+            .collect();
+        self.sort_extras();
+        self.extras.dedup();
+    }
+
+    /// The collapsed or ranged byte range of one selection, both ends in its
+    /// block (the caller checked [`Self::multi_edit_ready`]).
+    fn single_block_range(sel: Selection) -> (BlockId, usize, usize) {
+        let (lo, hi) = if sel.anchor.offset <= sel.head.offset {
+            (sel.anchor.offset, sel.head.offset)
+        } else {
+            (sel.head.offset, sel.anchor.offset)
+        };
+        (sel.anchor.block, lo, hi)
+    }
+
+    /// Type `s` at every selection, as one undo step.
+    fn insert_text_at_selections(&mut self, s: &str) {
+        let primary = self.sel;
+        let list = self.selections_in_reverse();
+        self.checkpoint(EditKind::Typing);
+        let marks = self.pending_marks.take();
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
+        for sel in list {
+            let (id, lo, hi) = Self::single_block_range(sel);
+            let mut m = marks
+                .clone()
+                .or_else(|| self.text_of(id).map(|t| t.marks_at(lo)))
+                .unwrap_or_default();
+            if self.is_code(id) {
+                m = Marks::default();
+            }
+            let mut ins = RichText::default();
+            if !s.is_empty() {
+                ins.push(s, m);
+            }
+            let Some(t) = self.text_mut(id) else {
+                continue;
+            };
+            t.replace(lo..hi, &ins);
+            let delta = s.len() as isize - (hi - lo) as isize;
+            for (_, p) in carets.iter_mut() {
+                if p.block == id && p.offset >= hi {
+                    p.offset = (p.offset as isize + delta).clamp(0, t.len() as isize) as usize;
+                }
+            }
+            carets.push((sel, Pos::new(id, lo + s.len())));
+        }
+        self.set_multi_carets(primary, &carets);
+    }
+
+    /// Delete the selected runs at every selection, as one undo step.
+    fn delete_at_selections(&mut self) {
+        let primary = self.sel;
+        let list = self.selections_in_reverse();
+        if list.iter().all(|s| s.is_collapsed()) {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
+        for sel in list {
+            let (id, lo, hi) = Self::single_block_range(sel);
+            if lo == hi {
+                carets.push((sel, Pos::new(id, lo)));
+                continue;
+            }
+            let Some(t) = self.text_mut(id) else {
+                continue;
+            };
+            t.replace(lo..hi, &RichText::default());
+            for (_, p) in carets.iter_mut() {
+                if p.block == id && p.offset >= hi {
+                    p.offset -= hi - lo;
+                }
+            }
+            carets.push((sel, Pos::new(id, lo)));
+        }
+        self.set_multi_carets(primary, &carets);
+    }
+
+    /// Backspace at every selection, as one undo step. At a block's start the
+    /// caret does nothing: joining blocks is a single-caret command.
+    fn backspace_at_selections(&mut self) {
+        let primary = self.sel;
+        let list = self.selections_in_reverse();
+        let mut any = false;
+        for sel in &list {
+            let (id, lo, hi) = Self::single_block_range(*sel);
+            any |= lo < hi || lo > 0 && self.text_of(id).is_some();
+        }
+        if !any {
+            return;
+        }
+        self.checkpoint(EditKind::Delete);
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
+        for sel in list {
+            let (id, lo, hi) = Self::single_block_range(sel);
+            let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+                continue;
+            };
+            let (start, end) = if lo < hi {
+                (lo, hi)
+            } else if lo > 0 {
+                (prev_grapheme(&text, lo), lo)
+            } else {
+                carets.push((sel, Pos::new(id, 0)));
+                continue;
+            };
+            let Some(t) = self.text_mut(id) else {
+                continue;
+            };
+            t.replace(start..end, &RichText::default());
+            for (_, p) in carets.iter_mut() {
+                if p.block == id && p.offset >= end {
+                    p.offset -= end - start;
+                }
+            }
+            carets.push((sel, Pos::new(id, start)));
+        }
+        self.set_multi_carets(primary, &carets);
+    }
+
+    /// Forward delete at every selection, as one undo step. At a block's end
+    /// the caret does nothing: joining blocks is a single-caret command.
+    fn delete_forward_at_selections(&mut self) {
+        let primary = self.sel;
+        let list = self.selections_in_reverse();
+        let mut any = false;
+        for sel in &list {
+            let (id, lo, hi) = Self::single_block_range(*sel);
+            if let Some(t) = self.text_of(id) {
+                any |= hi > lo || hi < t.len();
+            }
+        }
+        if !any {
+            return;
+        }
+        self.checkpoint(EditKind::Delete);
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
+        for sel in list {
+            let (id, lo, hi) = Self::single_block_range(sel);
+            let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+                continue;
+            };
+            let (start, end) = if hi > lo {
+                (lo, hi)
+            } else if hi < text.len() {
+                (hi, next_grapheme(&text, hi))
+            } else {
+                carets.push((sel, Pos::new(id, hi)));
+                continue;
+            };
+            let Some(t) = self.text_mut(id) else {
+                continue;
+            };
+            t.replace(start..end, &RichText::default());
+            for (_, p) in carets.iter_mut() {
+                if p.block == id && p.offset >= end {
+                    p.offset -= end - start;
+                }
+            }
+            carets.push((sel, Pos::new(id, start)));
+        }
+        self.set_multi_carets(primary, &carets);
     }
 
     /// Replace `range` in the caret block (IME / input handler path).
@@ -2209,6 +4744,13 @@ impl Core {
 
     /// Backspace.
     pub fn backspace(&mut self) {
+        if !self.extras.is_empty() {
+            if self.multi_edit_ready() {
+                self.backspace_at_selections();
+                return;
+            }
+            self.extras.clear();
+        }
         if !self.sel.is_collapsed() {
             self.checkpoint(EditKind::Delete);
             self.delete_selection_inner();
@@ -2403,6 +4945,13 @@ impl Core {
 
     /// Forward delete.
     pub fn delete_forward(&mut self) {
+        if !self.extras.is_empty() {
+            if self.multi_edit_ready() {
+                self.delete_forward_at_selections();
+                return;
+            }
+            self.extras.clear();
+        }
         if !self.sel.is_collapsed() {
             self.checkpoint(EditKind::Delete);
             self.delete_selection_inner();
@@ -2489,16 +5038,21 @@ impl Core {
 
     /// Blocks touched by the selection that are "top-most" (no ancestor also selected).
     pub fn selected_blocks(&self) -> Vec<BlockId> {
+        self.selected_blocks_in(self.sel, &self.units())
+    }
+
+    /// [`Self::selected_blocks`] for a selection other than the primary one
+    /// (the move preview reads the source it was handed, not the caret's).
+    fn selected_blocks_in(&self, sel: Selection, us: &[Unit]) -> Vec<BlockId> {
         if self.block_sel.is_some() {
             return self.block_sel_ids();
         }
         if self.cell_sel.is_some() {
             return self.cell_blocks();
         }
-        let us = self.units();
-        let (s, e) = self.ordered_in(&us);
-        let si = self.unit_index(&us, s.block).unwrap_or(0);
-        let ei = self.unit_index(&us, e.block).unwrap_or(0);
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, us);
+        let si = self.unit_index(us, s.block).unwrap_or(0);
+        let ei = self.unit_index(us, e.block).unwrap_or(0);
         let ids: Vec<BlockId> = us[si..=ei]
             .iter()
             .map(|u| u.id)
@@ -3482,6 +6036,8 @@ impl Core {
 
     /// Enter block-selection mode on a single block (Esc, handle click).
     pub fn select_block(&mut self, id: BlockId) {
+        self.extras.clear();
+        self.expansions.clear();
         if id == TITLE || self.block(id).is_none() {
             return;
         }
@@ -3505,6 +6061,8 @@ impl Core {
     }
 
     fn select_range(&mut self, anchor: BlockId, head: BlockId) {
+        self.extras.clear();
+        self.expansions.clear();
         self.block_sel = Some(BlockSel { anchor, head });
         self.cell_sel = None;
     }
@@ -3967,6 +6525,8 @@ impl Core {
 
     /// ⌘A: block text → enclosing cell / table / callout → whole document.
     pub fn select_all(&mut self) {
+        self.extras.clear();
+        self.expansions.clear();
         if self.block_sel.is_none() {
             let (s, e) = self.ordered();
             if s.block == e.block && self.text_of(s.block).is_some() {
@@ -4841,6 +7401,13 @@ impl Core {
 
     /// Selected content as blocks (for internal copy).
     pub fn selected_blocks_content(&self) -> Vec<Block> {
+        self.selected_blocks_content_of(self.sel)
+    }
+
+    /// [`Self::selected_blocks_content`] for a selection other than the
+    /// primary one: the move preview extracts the source selection it was
+    /// handed without touching the caret.
+    fn selected_blocks_content_of(&self, sel: Selection) -> Vec<Block> {
         let index = block_index(&self.doc);
         if self.block_sel.is_some() {
             return self
@@ -4851,7 +7418,7 @@ impl Core {
         }
         let us = self.units();
         let pos = unit_positions(&us);
-        let (s, e) = self.ordered_in(&us);
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, &us);
         let mut out = vec![];
         if s.block == e.block {
             if let Some(t) = self.text_of(s.block) {
@@ -4872,7 +7439,7 @@ impl Core {
                 (if i == si { s.offset } else { 0 })..(if i == ei { e.offset } else { len }),
             )
         };
-        for id in self.selected_blocks() {
+        for id in self.selected_blocks_in(sel, &us) {
             let Some(b) = index.get(&id) else { continue };
             let mut b = (*b).clone();
             if let Some(r) = range(id, b.text.len()) {
@@ -4916,6 +7483,39 @@ enum Seam {
     NoChange,
     InsertOne,
     RestoreOne,
+}
+
+/// The number of lines in `text` (`\n` soft breaks).
+fn line_count(text: &str) -> usize {
+    text.bytes().filter(|b| *b == b'\n').count() + 1
+}
+
+/// The index of the line containing `offset`.
+fn line_index(text: &str, offset: usize) -> usize {
+    text[..offset.min(text.len())]
+        .bytes()
+        .filter(|b| *b == b'\n')
+        .count()
+}
+
+/// The byte range of line `index` in `text`, without its `\n`.
+fn nth_line(text: &str, index: usize) -> (usize, usize) {
+    let mut start = 0;
+    for (i, line) in text.split('\n').enumerate() {
+        if i == index {
+            return (start, start + line.len());
+        }
+        start += line.len() + 1;
+    }
+    (text.len(), text.len())
+}
+
+/// The line index and byte range of the line containing `offset`.
+fn line_at(text: &str, offset: usize) -> (usize, usize, usize) {
+    let off = offset.min(text.len());
+    let start = text[..off].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[off..].find('\n').map_or(text.len(), |i| off + i);
+    (line_index(text, start), start, end)
 }
 
 /// Whether a seam between two non-space characters takes one space. This is
@@ -5237,6 +7837,16 @@ fn roman(mut n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_at_takes_the_word_to_the_left_at_its_end() {
+        let s = "alpha beta gamma delta";
+        assert_eq!(word_at(s, 7), 6..10, "inside a word");
+        assert_eq!(word_at(s, 10), 6..10, "the word's right edge");
+        assert_eq!(word_at(s, 11), 11..16, "the next word's left edge");
+        assert_eq!(word_at(s, 5), 0..5, "a word's right edge takes that word");
+        assert_eq!(word_at(s, s.len()), 17..22, "the last word's right edge");
+    }
 
     fn doc(xml: &str) -> Core {
         Core::new(crate::docxml::parse(xml).unwrap())
@@ -5662,6 +8272,7 @@ mod tests {
             c.push_undo(Snapshot {
                 doc: Document::default(),
                 sel: c.sel,
+                extras: vec![],
                 bytes: UNDO_BYTES / 4,
             });
         }
@@ -7143,6 +9754,298 @@ mod tests {
         );
     }
 
+    /// Slice 2: the preview and the drop are one deletion/paste/join path.
+    /// A same-block and a cross-block move must give the same text and single
+    /// spaces through `apply_move` as through `move_range`.
+    #[test]
+    fn apply_move_preview_matches_the_committed_move() {
+        let base = doc("<title>t</title><p>one two three four five</p><p>six seven eight</p>");
+        let (a, b) = (id(&base, 1), id(&base, 2));
+        // Same block: "two" (4..7) to the front.
+        let mut same = base.clone();
+        let source = (Pos::new(a, 4), Pos::new(a, 7));
+        let to = Pos::new(a, 0);
+        let preview = same.apply_move(source, to).expect("the same-block preview");
+        let preview_text = preview
+            .blocks
+            .iter()
+            .find(|(id, _, _)| *id == a)
+            .map(|(_, text, _)| text.plain_text())
+            .expect("the source block");
+        assert_eq!(preview_text, "two one three four five");
+        assert!(
+            !preview_text.contains("  "),
+            "single spaces: {preview_text}"
+        );
+        assert_eq!(preview.carried, vec![(a, 0..3)], "the tinted run");
+        assert_eq!(
+            preview.stable,
+            vec![(a, RichText::plain("one three four five"))],
+            "the slot hit test reads the source-closed paragraph"
+        );
+        assert_eq!(preview.offset_map, vec![(4..7, -4)], "old bytes to new");
+        assert!(
+            same.doc == base.doc,
+            "the preview does not touch the document"
+        );
+        assert_eq!(
+            same.move_range(source, to).expect("the same-block drop"),
+            (Pos::new(a, 0), Pos::new(a, 3))
+        );
+        assert_eq!(text(&same, a), preview_text, "the drop joins the same way");
+
+        // Another block: "two" into the second paragraph's head.
+        let mut across = base.clone();
+        let to = Pos::new(b, 0);
+        let preview = across
+            .apply_move(source, to)
+            .expect("the cross-block preview");
+        let at = |id: BlockId| {
+            preview
+                .blocks
+                .iter()
+                .find(|(x, _, _)| *x == id)
+                .map(|(_, text, _)| text.plain_text())
+                .expect("an affected block")
+        };
+        assert_eq!(at(a), "one three four five");
+        assert_eq!(at(b), "two six seven eight");
+        assert_eq!(preview.carried, vec![(b, 0..3)]);
+        assert!(
+            across.doc == base.doc,
+            "the preview does not touch the document"
+        );
+        across.move_range(source, to).expect("the cross-block drop");
+        assert_eq!(text(&across, a), at(a), "the source joins the same way");
+        assert_eq!(text(&across, b), at(b), "the target joins the same way");
+    }
+
+    /// Owner's seam rule: lifting a run must leave the source with exactly
+    /// one space between words, whether or not the selection included the
+    /// space after the run. The preview and the committed move agree, and
+    /// the moved run is selected at its new place.
+    #[test]
+    fn move_seam_keeps_one_space_with_a_trailing_space_in_the_run() {
+        let base = doc(
+            "<title>t</title><p>I have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.</p>",
+        );
+        let a = id(&base, 1);
+        let at = base.text_of(a).unwrap().text.find("street is a").unwrap();
+        let plain = base.text_of(a).unwrap().text.clone();
+        for end in [at + "street is a".len(), at + "street is a ".len()] {
+            for to in [
+                0,
+                plain.find("walls").expect("a later slot"),
+                plain.find("which").expect("another slot"),
+                plain.find("are").expect("the web slot"),
+            ] {
+                let mut c = base.clone();
+                let preview = c
+                    .apply_move((Pos::new(a, at), Pos::new(a, end)), Pos::new(a, to))
+                    .expect("the preview");
+                let held = preview
+                    .blocks
+                    .iter()
+                    .find(|(id, _, _)| *id == a)
+                    .map(|(_, t, _)| t.plain_text())
+                    .expect("the source block");
+                eprintln!("run {:?} to {to} held {:?}", &plain[at..end], held);
+                assert!(!held.contains("  "), "double space in {held:?}");
+                let (start, stop) = c
+                    .move_range((Pos::new(a, at), Pos::new(a, end)), Pos::new(a, to))
+                    .expect("the drop");
+                let now = text(&c, a);
+                let selected = now.get(start.offset..stop.offset).unwrap_or("??");
+                eprintln!("run {:?} to {to} sel {:?}", &plain[at..end], selected);
+                assert_eq!(now, held, "the drop is the held paragraph");
+            }
+        }
+    }
+
+    /// The owner's web case: a long phrase ending just before a period,
+    /// moved to a word edge in the same paragraph. Both seams keep one space
+    /// where words meet and none before the period.
+    #[test]
+    fn move_a_long_phrase_keeps_the_sentence_and_destination_seams() {
+        let base = doc(
+            "<title>t</title><p>I have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.</p>",
+        );
+        let a = id(&base, 1);
+        let plain = text(&base, a);
+        let run = "street is a room without a ceiling";
+        let at = plain.find(run).expect("the run");
+        let to = plain.find("buildings").expect("the slot");
+        let preview = base
+            .apply_move(
+                (Pos::new(a, at), Pos::new(a, at + run.len())),
+                Pos::new(a, to),
+            )
+            .expect("the preview");
+        let held = preview
+            .blocks
+            .iter()
+            .find(|(id, _, _)| *id == a)
+            .map(|(_, t, _)| t.plain_text())
+            .expect("the source block");
+        let carried = preview
+            .carried
+            .iter()
+            .find(|(b, _)| *b == a)
+            .map(|(_, r)| r.clone())
+            .expect("the carried run");
+        eprintln!(
+            "carried {:?} = {:?}; selection {:?}",
+            carried,
+            held.get(carried.clone()),
+            preview.selection
+        );
+        eprintln!("held {held:?}");
+        assert_eq!(
+            held,
+            "I have started to think that a. It has walls, which are the fronts of the street is a room without a ceiling buildings."
+        );
+    }
+
+    /// Word-edge offsets in `text`: 0, the end, and each side of a space.
+    fn word_edges(text: &str) -> Vec<usize> {
+        let mut out = vec![0, text.len()];
+        for (i, c) in text.char_indices() {
+            if c.is_whitespace() {
+                out.push(i);
+                out.push(i + c.len_utf8());
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out.retain(|o| {
+            *o == 0
+                || *o == text.len()
+                || text[..*o]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace)
+                || text[*o..].chars().next().is_some_and(char::is_whitespace)
+        });
+        out
+    }
+
+    /// The preview and the drop must agree on the result, including marks, the
+    /// kind and the selection, or both refuse and leave the document alone.
+    fn preview_matches_move(base: &Document, source: (Pos, Pos), to: Pos) {
+        let preview = Core::new(base.clone());
+        let mut moved = Core::new(base.clone());
+        let p = preview.apply_move(source, to);
+        let m = moved.move_range(source, to);
+        assert_eq!(
+            p.is_some(),
+            m.is_some(),
+            "refusal differs for {source:?} -> {to:?}"
+        );
+        assert!(
+            preview.doc == *base,
+            "apply_move changed the document for {source:?} -> {to:?}"
+        );
+        let Some(p) = p else {
+            assert!(
+                moved.doc == *base,
+                "move_range changed a refused document for {source:?} -> {to:?}"
+            );
+            return;
+        };
+        let m = m.expect("the move");
+        assert_eq!(p.selection, m, "selection differs for {source:?} -> {to:?}");
+        for (id, text, kind) in &p.blocks {
+            let b = moved.block(*id).expect("the moved block");
+            assert_eq!(
+                text, &b.text,
+                "text or marks differ for {id:?} at {source:?} -> {to:?}"
+            );
+            assert_eq!(
+                kind.as_ref(),
+                Some(&b.kind),
+                "kind differs for {id:?} at {source:?} -> {to:?}"
+            );
+        }
+    }
+
+    /// Every word-edge source against every word-edge slot, over the inline
+    /// shapes the writer can put in a paragraph.
+    #[test]
+    fn apply_move_equals_move_range_across_words_marks_and_edits() {
+        let samples = [
+            "<title>T</title><p>one two three four five six</p>",
+            "<title>T</title><p>a <b>bold</b> word and a <a href=\"https://x\">link</a>.</p>",
+            "<title>T</title><p>an <code>inline code</code> run, here</p>",
+            "<title>T</title><p>a [[Note|alias]] and a word</p>",
+            "<title>T</title><p>e <latex>x^2</latex> and more words</p>",
+            "<title>T</title><p>walk to the ferry. No, stop!</p>",
+            "<title>T</title><p>中文标题在这里 以及 英文 words</p>",
+            "<title>T</title><p>שלום עולם זה מבחן</p>",
+            "<title>T</title><p>🙂 emoji stays 🙂 near words</p>",
+            "<title>T</title><p><ul><li>one two three four</li></ul></p>",
+        ];
+        for xml in samples {
+            let base = doc(xml);
+            let units = base.units();
+            let (id, text) = units
+                .iter()
+                .filter(|u| u.text && u.id != TITLE)
+                .find_map(|u| base.text_of(u.id).map(|t| (u.id, t.text.clone())))
+                .expect("a text block");
+            let edges = word_edges(&text);
+            for i in 0..edges.len() {
+                for j in i + 1..edges.len() {
+                    let source = (Pos::new(id, edges[i]), Pos::new(id, edges[j]));
+                    for &to in &edges {
+                        if to < edges[i] || to > edges[j] {
+                            preview_matches_move(&base.doc, source, Pos::new(id, to));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A nested source inside its target: apply_move copies the ancestor once,
+    /// so the child is not duplicated in the scratch; the reverse (a target
+    /// inside the source) is refused on both paths.
+    #[test]
+    fn apply_move_matches_move_range_for_a_nested_source_and_target() {
+        let base = doc("<title>T</title><p>outer one two<p>inner three four</p></p>");
+        let units = base.units();
+        let texts: Vec<(BlockId, String)> = units
+            .iter()
+            .filter(|u| u.text && u.id != TITLE)
+            .filter_map(|u| base.text_of(u.id).map(|t| (u.id, t.text.clone())))
+            .collect();
+        let (outer, outer_text) = &texts[0];
+        let (inner, inner_text) = &texts[1];
+        let target_edges = word_edges(outer_text);
+        let source_edges = word_edges(inner_text);
+        for i in 0..source_edges.len() {
+            for j in i + 1..source_edges.len() {
+                let source = (
+                    Pos::new(*inner, source_edges[i]),
+                    Pos::new(*inner, source_edges[j]),
+                );
+                for &to in &target_edges {
+                    preview_matches_move(&base.doc, source, Pos::new(*outer, to));
+                }
+            }
+        }
+        // The other direction is the destination inside the source: refused.
+        for &to in &source_edges {
+            preview_matches_move(
+                &base.doc,
+                (
+                    Pos::new(*outer, target_edges[0]),
+                    Pos::new(*outer, target_edges[1]),
+                ),
+                Pos::new(*inner, to),
+            );
+        }
+    }
+
     #[test]
     fn can_move_range_is_the_same_rule_without_editing() {
         let c = doc("<title>t</title><p>alpha beta</p><p>gamma</p>");
@@ -7196,10 +10099,43 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one five six", "seven two three", "four eight nine"]
+            [
+                "one",
+                "five six",
+                "seven",
+                "two three",
+                "four",
+                "eight nine"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_keeps_the_source_paragraph_break() {
+        let mut c =
+            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let source = (Pos::new(a, 4), Pos::new(b, 4));
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            [
+                "one",
+                "five six",
+                "seven",
+                "two three",
+                "four",
+                "eight nine"
+            ],
+            "the source blocks stay separate after a multi-block move"
+        );
+        assert!(c.undo());
+        assert_eq!(
+            text_blocks(&c),
+            ["one two three", "four five six", "seven eight nine"]
+        );
     }
 
     #[test]
@@ -7220,6 +10156,20 @@ mod tests {
             "the paragraph blocks come back"
         );
     }
+    #[test]
+    fn move_range_inline_splits_the_target_instead_of_joining_blocks() {
+        let mut c =
+            doc("<title>T</title><p>one two</p><p>Nobody is born</p><p>thirty-four.I know</p>");
+        let (b, t) = (id(&c, 2), id(&c, 3));
+        let source = (Pos::new(b, 0), Pos::new(t, 0));
+        assert!(c.move_range_inline(source, Pos::new(t, 12)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one two", "thirty-four.", "Nobody is born", "I know"],
+            "the target is split and the carried block keeps its own paragraph"
+        );
+        assert!(c.undo());
+    }
 
     #[test]
     fn move_range_inline_two_blocks_at_the_end() {
@@ -7231,7 +10181,7 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 16)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one five six", "seven eight nine two three", "four"]
+            ["one", "five six", "seven eight nine", "two three", "four"]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7247,7 +10197,14 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one twur five six", "seven o three", "fo eight nine"]
+            [
+                "one tw",
+                "ur five six",
+                "seven",
+                "o three",
+                "fo",
+                "eight nine"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7264,7 +10221,15 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 11)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one seven", "eight nine two three", "four five", "six ten"]
+            [
+                "one",
+                "seven",
+                "eight nine",
+                "two three",
+                "four five",
+                "six",
+                "ten"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7281,7 +10246,15 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one seven", "eight two three", "four five", "six nine ten"]
+            [
+                "one",
+                "seven",
+                "eight",
+                "two three",
+                "four five",
+                "six",
+                "nine ten"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7298,7 +10271,14 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 14)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one seven", "eight nine ten two three", "four five", "six"]
+            [
+                "one",
+                "seven",
+                "eight nine ten",
+                "two three",
+                "four five",
+                "six"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7321,6 +10301,205 @@ mod tests {
                 .is_some()
         );
         assert_eq!(text(&c, a), "allo do");
+    }
+
+    #[test]
+    fn qa73_move_whole_word_with_both_spaces_keeps_the_destination_word() {
+        let mut c =
+            doc("<title>T</title><p>Edwards built a whole course.</p><p>and I have not worked</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        let run = text(&c, a)
+            .find(" built ")
+            .expect("the run has both spaces");
+        let at = text(&c, b).find("have").expect("the destination word");
+        assert!(
+            c.move_range((Pos::new(a, run), Pos::new(a, run + 7)), Pos::new(b, at))
+                .is_some()
+        );
+        assert_eq!(text(&c, b), "and I built have not worked");
+    }
+
+    /// QA 75 N34: dragging "built" from P2 of *Talent is a rumour* to the word
+    /// edge before "before-and-after" used to land one byte inside the word.
+    #[test]
+    fn qa75_move_later_in_one_paragraph_keeps_the_following_word_whole() {
+        let p2 = "Nobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. Edwards built a whole course on this and the before-and-after portraits in her book are the best argument I know.";
+        let mut c = doc(&format!("<title>T</title><p>{p2}</p>"));
+        let p = id(&c, 1);
+        let run = text(&c, p).find("built").expect("the run");
+        let to = text(&c, p)
+            .find("before-and-after")
+            .expect("QA's word-edge target");
+        assert!(
+            c.move_range((Pos::new(p, run), Pos::new(p, run + 5)), Pos::new(p, to))
+                .is_some()
+        );
+        assert_eq!(
+            text(&c, p),
+            p2.replace("Edwards built a", "Edwards a")
+                .replace("and the before-and-after", "and the built before-and-after")
+        );
+    }
+
+    /// QA 76 N37: the X5 move (P2 start through the "I" of P3, dropped in
+    /// P5) left P3 starting with a space when the source tail kept its block.
+    #[test]
+    fn qa76_multi_block_move_leaves_no_leading_space_in_the_source_tail() {
+        let p1 = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine. Somebody in the class could do horses. Everybody else concluded that drawing was a thing you either had or did not have, and went off to be good at something else.";
+        let p2 = "Nobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. Edwards built a whole course on this and the before-and-after portraits in her book are the best argument I know.";
+        let p3 = "I am my own small experiment. On 1 September I could not draw a mug. Twelve weeks on I can draw a mug, a hand on a bad day, and most of a bicycle. Nothing about my eyes changed. I just looked for longer. The record is in Learning to draw at thirty-four.";
+        let p4 = "Can anyone really learn to draw, or only the people who already see?";
+        let p5 = "I think anyone. But I notice I am arguing against my own note about Ines, and I have not worked out which of us is right.";
+        let mut c = doc(&format!(
+            "<title>T</title><p>{p1}</p><p>{p2}</p><p>{p3}</p><p>{p4}</p><p>{p5}</p>"
+        ));
+        let (a, b, t) = (id(&c, 2), id(&c, 3), id(&c, 5));
+        let before = text_blocks(&c);
+        let to = text(&c, t).find(" of us").expect("QA's target") + 1;
+        assert!(
+            c.move_range_inline((Pos::new(a, 0), Pos::new(b, 1)), Pos::new(t, to))
+                .is_some()
+        );
+        let tail = text(&c, b);
+        assert!(
+            tail.starts_with("am my own small experiment"),
+            "the source tail keeps no space the selection consumed: {tail:?}"
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    /// Random multi-block whole-word moves keep every source block free of
+    /// the edge spaces the cut consumed; undo restores the document exactly.
+    #[test]
+    fn move_range_multi_block_never_spaces_a_source_block_edge() {
+        let paras = [
+            "alpha beta gamma delta epsilon",
+            "zeta eta theta iota kappa",
+            "lambda mu nu xi omicron",
+            "pi rho sigma tau upsilon",
+            "phi chi psi omega",
+        ];
+        let spans: Vec<Vec<(usize, usize)>> = paras
+            .iter()
+            .map(|p| {
+                p.split(' ')
+                    .scan(0, |at, w| {
+                        let start = *at;
+                        *at += w.len() + 1;
+                        Some((start, start + w.len()))
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut rng = 0x6A09_E667_F3BC_C909_u64;
+        let mut next = || {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (rng >> 33) as usize
+        };
+        for case in 0..128 {
+            let si = next() % (paras.len() - 1);
+            let ei = si + 1 + next() % (paras.len() - si - 1);
+            if si == 0 && ei == paras.len() - 1 {
+                continue;
+            }
+            let sw = next() % spans[si].len();
+            let ew = next() % spans[ei].len();
+            let ti = if next() % 2 == 0 {
+                if ei == paras.len() - 1 {
+                    next() % si
+                } else {
+                    ei + 1 + next() % (paras.len() - ei - 1)
+                }
+            } else if si == 0 {
+                ei + 1 + next() % (paras.len() - ei - 1)
+            } else {
+                next() % si
+            };
+            let tw = next() % spans[ti].len();
+            let mut c = doc(&format!(
+                "<title>T</title>{}",
+                paras
+                    .iter()
+                    .map(|p| format!("<p>{p}</p>"))
+                    .collect::<String>()
+            ));
+            let before = text_blocks(&c);
+            let before_ids: Vec<_> = c.units().iter().map(|u| u.id).collect();
+            let source = (
+                Pos::new(id(&c, si + 1), spans[si][sw].0),
+                Pos::new(id(&c, ei + 1), spans[ei][ew].1),
+            );
+            let to = Pos::new(id(&c, ti + 1), spans[ti][tw].0);
+            assert!(
+                c.move_range_inline(source, to).is_some(),
+                "case {case}: a whole-word multi-block move was refused"
+            );
+            for (i, block) in text_blocks(&c).iter().enumerate() {
+                assert!(
+                    !block.starts_with(' ') && !block.ends_with(' '),
+                    "case {case}: block {i} gained an edge space: {block:?}"
+                );
+            }
+            assert!(c.undo(), "case {case}: undo failed");
+            assert_eq!(text_blocks(&c), before, "case {case}: undo changed text");
+            assert_eq!(
+                c.units().iter().map(|u| u.id).collect::<Vec<_>>(),
+                before_ids,
+                "case {case}: undo changed blocks"
+            );
+        }
+    }
+
+    /// Random same-block whole-word moves to word edges never split a word:
+    /// the word multiset survives whichever side of the source wins and
+    /// whichever way either join shifts the offsets.
+    #[test]
+    fn move_range_same_block_never_splits_a_whole_word() {
+        let words = [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        ];
+        let before = words.join(" ");
+        let mut sorted_before = words.to_vec();
+        sorted_before.sort_unstable();
+        let mut rng = 0x2545_F491_4F6C_DD1D_u64;
+        for case in 0..256 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let source = ((rng >> 33) as usize) % words.len();
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let target = ((rng >> 33) as usize) % words.len();
+            if source == target {
+                continue;
+            }
+            let starts: Vec<usize> = words
+                .iter()
+                .scan(0, |at, w| {
+                    let start = *at;
+                    *at += w.len() + 1;
+                    Some(start)
+                })
+                .collect();
+            let mut c = doc(&format!("<title>T</title><p>{before}</p>"));
+            let p = id(&c, 1);
+            assert!(
+                c.move_range(
+                    (
+                        Pos::new(p, starts[source]),
+                        Pos::new(p, starts[source] + words[source].len())
+                    ),
+                    Pos::new(p, starts[target])
+                )
+                .is_some()
+            );
+            let now = text(&c, p);
+            let mut after: Vec<&str> = now.split_whitespace().collect();
+            after.sort_unstable();
+            assert_eq!(
+                after, sorted_before,
+                "case {case}: moving {:?} to {:?} split a word: {now:?}",
+                words[source], words[target]
+            );
+        }
     }
 
     #[test]
@@ -7525,5 +10704,890 @@ mod tests {
         assert!(c.move_selection_paragraph(true));
         assert_eq!(text(&c, a), "two");
         assert_eq!(text(&c, b), "three four one");
+    }
+
+    // ---- line commands (code editor shortcut mode)
+
+    /// A core whose only body block holds `text`, with no undo history: tests
+    /// build the soft-break lines directly, so one undo is one command.
+    fn multiline(text: &str) -> (Core, BlockId) {
+        let mut c = doc("<title>t</title><p></p>");
+        let a = id(&c, 1);
+        if let Some(t) = c.text_mut(a) {
+            t.insert_plain(0, text, Marks::default());
+        }
+        (c, a)
+    }
+
+    #[test]
+    fn code_lines_move_swaps_a_line_and_keeps_it_selected() {
+        let (mut c, a) = multiline("one\ntwo\nthree");
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.move_lines(false));
+        assert_eq!(text(&c, a), "two\none\nthree");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 1)));
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "one\ntwo\nthree");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 5)));
+        assert!(c.move_lines(true));
+        assert_eq!(text(&c, a), "one\nthree\ntwo");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 11)));
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "one\ntwo\nthree");
+        // The line's marks travel with it.
+        let (mut c, a) = multiline("one\ntwo\nthree");
+        c.text_mut(a).unwrap().update_marks(4..7, |m| m.bold = true);
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.move_lines(false));
+        assert_eq!(text(&c, a), "two\none\nthree");
+        assert!(
+            c.text_of(a)
+                .unwrap()
+                .slice(0..3)
+                .runs
+                .iter()
+                .all(|r| r.marks.bold)
+        );
+    }
+
+    #[test]
+    fn code_lines_whole_block_takes_the_block_path() {
+        let mut c = doc("<title>t</title><p>one</p><p>two</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.move_lines(true));
+        assert!(xml(&c).starts_with("<title>t</title>\n<p>two</p>\n<p>one</p>"));
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 1)));
+        assert!(c.undo());
+        assert!(xml(&c).starts_with("<title>t</title>\n<p>one</p>\n<p>two</p>"));
+        assert!(!c.move_lines(false));
+        // A list item moves as the item, child included; numbering renumbers.
+        let mut c = doc("<title>t</title><ul><li>a<ul><li>a1</li></ul></li><li>b</li></ul>");
+        let (a, a1, b) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.move_lines(true));
+        let ids: Vec<BlockId> = c.units().into_iter().map(|u| u.id).collect();
+        assert_eq!(ids, vec![TITLE, b, a, a1]);
+        assert!(c.block(a).unwrap().children.iter().any(|x| x.id == a1));
+        assert!(c.undo());
+        let ids: Vec<BlockId> = c.units().into_iter().map(|u| u.id).collect();
+        assert_eq!(ids, vec![TITLE, a, a1, b]);
+        // At the document's end there is nowhere to go.
+        let mut c = doc("<title>t</title><p>one</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(!c.move_lines(true));
+    }
+
+    #[test]
+    fn code_lines_move_crosses_the_block_edge() {
+        // First line up into the previous paragraph's end.
+        let mut c = doc("<title>t</title><p>one</p><p></p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.text_mut(b)
+            .unwrap()
+            .insert_plain(0, "two\nthree", Marks::default());
+        c.sel = Selection::caret(Pos::new(b, 0));
+        assert!(c.move_lines(false));
+        assert_eq!(text(&c, a), "one\ntwo");
+        assert_eq!(text(&c, b), "three");
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 4),
+                head: Pos::new(a, 7),
+            }
+        );
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "one");
+        assert_eq!(text(&c, b), "two\nthree");
+        // Last line down into the next paragraph's start.
+        let mut c = doc("<title>t</title><p></p><p>next</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.text_mut(a)
+            .unwrap()
+            .insert_plain(0, "one\ntwo", Marks::default());
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.move_lines(true));
+        assert_eq!(text(&c, a), "one");
+        assert_eq!(text(&c, b), "two\nnext");
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(b, 0),
+                head: Pos::new(b, 3),
+            }
+        );
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "one\ntwo");
+        assert_eq!(text(&c, b), "next");
+    }
+
+    #[test]
+    fn code_lines_duplicate_copies_once() {
+        let (mut c, a) = multiline("one\ntwo\nthree");
+        c.sel = Selection {
+            anchor: Pos::new(a, 4),
+            head: Pos::new(a, 7),
+        };
+        assert!(c.duplicate_lines(true));
+        assert_eq!(text(&c, a), "one\ntwo\ntwo\nthree");
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 8),
+                head: Pos::new(a, 11),
+            }
+        );
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "one\ntwo\nthree");
+        assert!(c.duplicate_lines(false));
+        assert_eq!(text(&c, a), "one\ntwo\ntwo\nthree");
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 4),
+                head: Pos::new(a, 7),
+            }
+        );
+        // A one-line block duplicates as a new block with a fresh id.
+        let mut c = doc("<title>t</title><p>one</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.duplicate_lines(true));
+        let us = c.units();
+        assert_eq!(us.len(), 3);
+        assert_eq!(us[1].id, a);
+        assert_ne!(us[2].id, a);
+        assert_eq!(c.text_of(us[2].id).unwrap().text, "one");
+        assert!(c.undo());
+        assert_eq!(c.units().len(), 2);
+        // Duplicating above puts the fresh block first.
+        let mut c = doc("<title>t</title><p>one</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.duplicate_lines(false));
+        let us = c.units();
+        assert_ne!(us[1].id, a);
+        assert_eq!(us[2].id, a);
+    }
+
+    #[test]
+    fn code_lines_delete_handles_middle_last_and_whole() {
+        let (mut c, a) = multiline("one\ntwo\nthree");
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.delete_lines());
+        assert_eq!(text(&c, a), "one\nthree");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 4)));
+        assert!(c.undo());
+        // The last line takes the newline before it; the caret lands at the
+        // previous line's end.
+        c.sel = Selection::caret(Pos::new(a, 10));
+        assert!(c.delete_lines());
+        assert_eq!(text(&c, a), "one\ntwo");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 7)));
+        assert!(c.undo());
+        // A whole block goes, and the caret lands on the block after it.
+        let mut c = doc("<title>t</title><p>one</p><p>two</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.delete_lines());
+        assert_eq!(c.units().len(), 2);
+        assert_eq!(c.units()[1].id, b);
+        assert_eq!(c.sel, Selection::caret(Pos::new(b, 0)));
+        assert!(c.undo());
+        assert_eq!(c.units().len(), 3);
+        assert_eq!(c.units()[1].id, a);
+    }
+
+    #[test]
+    fn code_lines_insert_stays_inside_or_makes_a_block() {
+        let (mut c, a) = multiline("one\ntwo\nthree");
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.insert_line(false));
+        assert_eq!(text(&c, a), "one\ntwo\n\nthree");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 8)));
+        assert!(c.undo());
+        assert!(c.insert_line(true));
+        assert_eq!(text(&c, a), "one\n\ntwo\nthree");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 4)));
+        assert!(c.undo());
+        // Above the block's first line: a new block before, of the same kind.
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.insert_line(true));
+        let us = c.units();
+        assert_eq!(us.len(), 3);
+        assert_ne!(us[1].id, a);
+        assert!(c.text_of(us[1].id).unwrap().text.is_empty());
+        assert_eq!(c.sel, Selection::caret(Pos::new(us[1].id, 0)));
+        assert!(c.undo());
+        // Below the block's last line: a new block after it.
+        let (mut c, a) = multiline("one\ntwo");
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.insert_line(false));
+        let us = c.units();
+        assert_eq!(us.len(), 3);
+        assert_eq!(us[1].id, a);
+        assert!(c.text_of(us[2].id).unwrap().text.is_empty());
+        assert_eq!(c.sel, Selection::caret(Pos::new(us[2].id, 0)));
+        assert!(c.undo());
+        // A code block takes its new line inside itself, indented.
+        let mut c = doc("<title>t</title><pre><code>  let x = 1;</code></pre>");
+        let code = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(code, 4));
+        assert!(c.insert_line(false));
+        assert_eq!(text(&c, code), "  let x = 1;\n  ");
+        assert_eq!(c.sel, Selection::caret(Pos::new(code, 15)));
+        assert!(c.undo());
+        assert_eq!(text(&c, code), "  let x = 1;");
+    }
+
+    #[test]
+    fn code_lines_select_widens_one_line_at_a_time() {
+        let (mut c, a) = multiline("one\ntwo\nthree");
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.select_line());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 4),
+                head: Pos::new(a, 7),
+            }
+        );
+        assert!(c.select_line());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 4),
+                head: Pos::new(a, 13),
+            }
+        );
+        assert!(!c.select_line());
+        // At the block's last line it reaches the next block's first line.
+        let mut c = doc("<title>t</title><p></p><p>next</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.text_mut(a)
+            .unwrap()
+            .insert_plain(0, "one\ntwo", Marks::default());
+        c.sel = Selection {
+            anchor: Pos::new(a, 4),
+            head: Pos::new(a, 7),
+        };
+        assert!(c.select_line());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 4),
+                head: Pos::new(b, 4),
+            }
+        );
+    }
+
+    #[test]
+    fn code_lines_join_takes_a_space_or_none_between_cjk() {
+        let (mut c, a) = multiline("one\ntwo\nthree");
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.join_lines());
+        assert_eq!(text(&c, a), "one two\nthree");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 3)));
+        assert!(c.undo());
+        // A two-line selection joins both.
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(a, 7),
+        };
+        assert!(c.join_lines());
+        assert_eq!(text(&c, a), "one two three");
+        assert!(c.undo());
+        // CJK takes no space.
+        let (mut c, a) = multiline("汉字\n字母");
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.join_lines());
+        assert_eq!(text(&c, a), "汉字字母");
+        // The next block joins in at the block's last line.
+        let mut c = doc("<title>t</title><p>one</p><p>two</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(a, 3));
+        assert!(c.join_lines());
+        assert_eq!(text(&c, a), "one two");
+        assert_eq!(c.units().len(), 2);
+        assert!(c.undo());
+        assert_eq!(c.units().len(), 3);
+        assert_eq!(c.text_of(b).unwrap().text, "two");
+        // A code block's lines are not joined into prose.
+        let mut c = doc("<title>t</title><pre><code>a\nb</code></pre>");
+        let code = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(code, 0));
+        assert!(!c.join_lines());
+    }
+
+    #[test]
+    fn code_lines_indent_and_outdent_inside_a_block() {
+        let (mut c, a) = multiline("aa\nbb");
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(a, 5),
+        };
+        assert!(c.indent_lines());
+        assert_eq!(text(&c, a), "  aa\n  bb");
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 2),
+                head: Pos::new(a, 9),
+            }
+        );
+        assert!(c.outdent_lines());
+        assert_eq!(text(&c, a), "aa\nbb");
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "  aa\n  bb");
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "aa\nbb");
+        assert!(!c.outdent_lines());
+        // A one-line block keeps the standard nesting indent.
+        let mut c = doc("<title>t</title><p>a</p><p>b</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(b, 0));
+        assert!(c.indent_lines());
+        assert!(c.block(a).unwrap().children.iter().any(|x| x.id == b));
+        assert!(c.undo());
+        assert!(!c.block(a).unwrap().children.iter().any(|x| x.id == b));
+    }
+
+    #[test]
+    fn code_lines_toggle_case_once() {
+        let mut c = doc("<title>t</title><p>aBc</p>");
+        let a = id(&c, 1);
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(a, 2),
+        };
+        assert!(c.toggle_case());
+        assert_eq!(text(&c, a), "Abc");
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 2),
+            }
+        );
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "aBc");
+        // Across blocks, each block's part is transformed; one undo restores both.
+        let mut c = doc("<title>t</title><p>ab</p><p>cd</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(b, 2),
+        };
+        assert!(c.toggle_case());
+        assert_eq!(text(&c, a), "AB");
+        assert_eq!(text(&c, b), "CD");
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(b, 2),
+            }
+        );
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "ab");
+        assert_eq!(text(&c, b), "cd");
+        // A caret has nothing to transform.
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(!c.toggle_case());
+    }
+
+    #[test]
+    fn code_lines_refuse_title_tables_and_code_boundaries() {
+        let mut c = doc("<title>title</title><p>a</p>");
+        c.sel = Selection::caret(Pos::new(TITLE, 1));
+        assert!(!c.move_lines(true));
+        assert!(!c.duplicate_lines(true));
+        assert!(!c.delete_lines());
+        assert!(!c.insert_line(false));
+        assert!(!c.insert_line(true));
+        assert!(!c.join_lines());
+        assert!(!c.toggle_case());
+        // A table cell is not a line the commands edit.
+        let mut c = doc("<title>t</title><table><tr><td><p>ab</p></td></tr></table><p>cd</p>");
+        let cell = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(cell, 0));
+        assert!(!c.move_lines(true));
+        assert!(!c.delete_lines());
+        assert!(!c.insert_line(false));
+        // A code block's first line does not move out into prose.
+        let mut c = doc("<title>t</title><p>a</p><pre><code>b\nc</code></pre>");
+        let code = id(&c, 2);
+        c.sel = Selection::caret(Pos::new(code, 0));
+        assert!(!c.move_lines(false));
+        // Inside the code block a line can still be inserted.
+        assert!(c.insert_line(true));
+        assert_eq!(text(&c, code), "\nb\nc");
+        assert_eq!(c.sel, Selection::caret(Pos::new(code, 0)));
+    }
+
+    // ---- several selections (code editor mode)
+
+    #[test]
+    fn code_carets_select_next_occurrence_and_undo_it() {
+        let mut c = doc("<title>t</title><p>alpha beta alpha gamma alpha</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 2));
+        assert!(c.select_next_occurrence());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 5),
+            }
+        );
+        assert!(c.extras().is_empty());
+        assert!(c.select_next_occurrence());
+        assert_eq!(
+            c.extras(),
+            &[Selection {
+                anchor: Pos::new(a, 11),
+                head: Pos::new(a, 16),
+            }]
+        );
+        assert!(c.select_next_occurrence());
+        assert_eq!(c.extras().len(), 2);
+        // ⌘U walks the selection commands back, not the document.
+        assert!(c.undo_last_selection());
+        assert_eq!(c.extras().len(), 1);
+        assert!(c.undo_last_selection());
+        assert!(c.extras().is_empty());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 5),
+            }
+        );
+        assert!(c.undo_last_selection());
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 2)));
+        assert!(!c.undo_last_selection());
+    }
+
+    #[test]
+    fn code_carets_select_all_occurrences_across_blocks() {
+        let mut c = doc("<title>t</title><p>alpha beta alpha gamma alpha</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 2));
+        assert!(c.select_all_occurrences());
+        assert_eq!(c.sel.anchor, Pos::new(a, 0));
+        assert_eq!(c.sel.head, Pos::new(a, 5));
+        assert_eq!(c.extras().len(), 2);
+        assert_eq!(c.extras()[0].anchor, Pos::new(a, 11));
+        assert_eq!(c.extras()[1].anchor, Pos::new(a, 23));
+        // Two paragraphs, the same word twice: both are selected.
+        let mut c = doc("<title>t</title><p>word one</p><p>word two</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.select_all_occurrences());
+        assert_eq!(c.sel.anchor, Pos::new(a, 0));
+        assert_eq!(c.extras().len(), 1);
+        assert_eq!(c.extras()[0].anchor, Pos::new(b, 0));
+        assert_eq!(c.extras()[0].head, Pos::new(b, 4));
+    }
+
+    #[test]
+    fn code_carets_skip_one_occurrence() {
+        let mut c = doc("<title>t</title><p>alpha beta alpha gamma alpha</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 2));
+        assert!(c.skip_occurrence());
+        assert_eq!(c.sel.anchor, Pos::new(a, 0));
+        assert_eq!(c.sel.head, Pos::new(a, 5));
+        // The second occurrence is skipped; the third is added.
+        assert_eq!(c.extras().len(), 1);
+        assert_eq!(c.extras()[0].anchor, Pos::new(a, 23));
+        assert!(c.undo_last_selection());
+        assert_eq!(
+            c.sel,
+            Selection::caret(Pos::new(a, 2)),
+            "⌘U undoes the skip's selection too"
+        );
+        // Two occurrences: there is nothing after the skipped one.
+        let mut c = doc("<title>t</title><p>word one word</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(!c.skip_occurrence());
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 1)));
+    }
+
+    #[test]
+    fn code_carets_type_at_every_caret_in_one_undo() {
+        let mut c = doc("<title>t</title><p>one two</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.add_caret(Pos::new(a, 4)));
+        c.insert_text("X");
+        assert_eq!(text(&c, a), "Xone Xtwo");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 1)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 6))]);
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "one two");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 0)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 4))]);
+        // One step per command: there is no older state to undo to.
+        assert!(!c.undo());
+    }
+
+    #[test]
+    fn code_carets_backspace_and_forward_delete_at_every_caret() {
+        let mut c = doc("<title>t</title><p>ab cd</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.add_caret(Pos::new(a, 4)));
+        c.backspace();
+        assert_eq!(text(&c, a), "b d");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 0)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 2))]);
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "ab cd");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 1)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 4))]);
+        // Forward delete: the first character and the third one go, one step.
+        let mut c = doc("<title>t</title><p>ab cd</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.add_caret(Pos::new(a, 3)));
+        c.delete_forward();
+        assert_eq!(text(&c, a), "b d");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 0)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 2))]);
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "ab cd");
+    }
+
+    #[test]
+    fn code_carets_add_above_and_below_at_the_same_column() {
+        let (mut c, a) = multiline("aa\nbb\ncc");
+        c.sel = Selection::caret(Pos::new(a, 4));
+        assert!(c.add_caret_above());
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 1))]);
+        assert!(c.add_caret_below());
+        assert_eq!(c.extras().len(), 2);
+        assert_eq!(c.extras()[1], Selection::caret(Pos::new(a, 7)));
+        // Across a block edge the column is kept in the neighbouring block.
+        let mut c = doc("<title>t</title><p>ab</p><p>cd</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.add_caret_below());
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(b, 1))]);
+    }
+
+    #[test]
+    fn code_carets_refuse_the_title_overlaps_and_switch_modes() {
+        let mut c = doc("<title>title</title><p>one two</p>");
+        let a = id(&c, 1);
+        assert!(!c.add_caret(Pos::new(TITLE, 0)));
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(!c.add_caret(Pos::new(a, 0)), "the primary's own place");
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(a, 3),
+        };
+        assert!(!c.add_caret(Pos::new(a, 1)), "inside the selection");
+        assert!(c.add_caret(Pos::new(a, 4)));
+        assert_eq!(c.selections().len(), 2);
+        // A block selection is a single-caret mode.
+        c.select_block(a);
+        assert!(c.extras().is_empty());
+    }
+
+    // ---- growing selections (code editor mode, phase 3)
+
+    #[test]
+    fn code_grow_selection_word_line_block_and_back() {
+        let (mut c, a) = multiline("one two\nthree four");
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 4),
+                head: Pos::new(a, 7),
+            }
+        );
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 7),
+            }
+        );
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 18),
+            }
+        );
+        assert!(c.expand_selection());
+        assert_eq!(c.block_sel, Some(BlockSel { anchor: a, head: a }));
+        assert!(!c.expand_selection(), "a root block has no parent");
+        assert!(c.shrink_selection());
+        assert_eq!(c.block_sel, None);
+        assert_eq!(c.sel.head, Pos::new(a, 18));
+        assert!(c.shrink_selection());
+        assert_eq!(c.sel.head, Pos::new(a, 7));
+        assert!(c.shrink_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 4),
+                head: Pos::new(a, 7),
+            }
+        );
+        assert!(c.shrink_selection());
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 5)));
+        assert!(!c.shrink_selection());
+    }
+
+    #[test]
+    fn code_grow_selection_climbs_to_the_parent_block() {
+        // A quote is a container block; list items are flat siblings here.
+        let mut c = doc("<title>t</title><blockquote><p>one</p></blockquote>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 3),
+            }
+        );
+        // The word is the whole item's line and text: the next step is the block.
+        assert!(c.expand_selection());
+        let item = c.block_sel.expect("the item is block-selected");
+        assert_eq!(item.anchor, a);
+        assert!(c.expand_selection());
+        let parent = c.block_sel.expect("the list is block-selected");
+        assert_ne!(parent.anchor, a);
+        assert_eq!(parent.head, parent.anchor);
+        assert!(c.shrink_selection());
+        assert_eq!(c.block_sel, Some(item));
+    }
+
+    #[test]
+    fn code_grow_selection_crosses_to_block_selection_and_refuses_tables() {
+        let mut c = doc("<title>t</title><p>a</p><p>b</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(b, 1),
+        };
+        assert!(c.expand_selection());
+        assert_eq!(c.block_sel, Some(BlockSel { anchor: a, head: b }));
+        assert!(c.shrink_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(b, 1),
+            }
+        );
+        let mut c = doc("<title>t</title><table><tr><td><p>ab</p></td></tr></table>");
+        let cell = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(cell, 1));
+        assert!(!c.expand_selection());
+    }
+
+    #[test]
+    fn code_grow_selection_in_the_title_and_after_an_edit() {
+        let mut c = doc("<title>hello world</title><p>x</p>");
+        c.sel = Selection::caret(Pos::new(TITLE, 1));
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(TITLE, 0),
+                head: Pos::new(TITLE, 5),
+            }
+        );
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(TITLE, 0),
+                head: Pos::new(TITLE, 11),
+            }
+        );
+        assert!(!c.expand_selection());
+        assert!(c.shrink_selection());
+        assert_eq!(c.sel.head, Pos::new(TITLE, 5));
+        // An edit ends the growth history.
+        let (mut c, a) = multiline("one two");
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.expand_selection());
+        c.insert_text("X");
+        assert!(!c.shrink_selection());
+    }
+
+    #[test]
+    fn code_carets_copy_and_cut_every_selection() {
+        let mut c = doc("<title>t</title><p>alpha beta alpha</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 2));
+        assert!(c.select_all_occurrences());
+        let (copied, blocks) = c.copied().expect("both occurrences copy");
+        assert_eq!(copied, "alpha\nalpha");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].text.text, "alpha");
+        assert_eq!(blocks[1].text.text, "alpha");
+        // Cut is copy plus deleting every selection.
+        c.delete_selection();
+        assert_eq!(text(&c, a), " beta ");
+        assert_eq!(c.selections().len(), 2);
+    }
+
+    /// Slice 4 step 1: the held frame is the stored value the drop commits,
+    /// not a second computation. The affected blocks keep their real ids.
+    #[test]
+    fn move_frame_is_the_value_the_drop_commits() {
+        let base = doc("<title>t</title><p>alpha beta gamma</p><p>one two three</p>");
+        let (a, b) = (id(&base, 1), id(&base, 2));
+        let source = (Pos::new(a, 6), Pos::new(a, 10));
+        let to = Pos::new(b, 4);
+        let plan = base.clone();
+        let frame = plan
+            .plan_move_frame(source, to)
+            .expect("a planned cross-block move");
+        let texts: Vec<_> = frame
+            .blocks
+            .iter()
+            .map(|b| (b.id, b.text.plain_text()))
+            .collect();
+        assert_eq!(texts[0], (a, "alpha gamma".into()));
+        assert_eq!(texts[1], (b, "one beta two three".into()));
+        assert!(
+            frame.edits.iter().any(|e| matches!(
+                e,
+                crate::editor::core::FrameEdit::Replace { id, .. } if *id == b
+            )),
+            "the target is replaced by the frame's block"
+        );
+        let mut committed = base.clone();
+        let sel = committed
+            .commit_move_frame(&frame)
+            .expect("the stored frame commits");
+        assert_eq!(sel, frame.selection);
+        assert_eq!(text(&committed, a), "alpha gamma");
+        assert_eq!(text(&committed, b), "one beta two three");
+        assert_eq!(base.doc, plan.doc, "planning never edits the document");
+    }
+
+    /// Slice 4 step 1: a multi-block frame is a list of edits, not a `\n`
+    /// splice. The carried blocks keep their ids through plan and commit.
+    #[test]
+    fn move_frame_multi_block_keeps_paragraphs_and_ids() {
+        let base = doc("<title>t</title><p>alpha beta</p><p>gamma delta</p><p>one two</p>");
+        let (a, b, c) = (id(&base, 1), id(&base, 2), id(&base, 3));
+        let source = (Pos::new(a, 6), Pos::new(b, 5));
+        let to = Pos::new(c, 4);
+        let frame = base
+            .plan_move_frame(source, to)
+            .expect("a planned multi-block move");
+        let ids: Vec<_> = frame.blocks.iter().map(|b| b.id).collect();
+        assert!(ids.contains(&a), "the source head keeps its id");
+        assert!(ids.contains(&b), "the source tail keeps its id");
+        let mut committed = base.clone();
+        committed
+            .commit_move_frame(&frame)
+            .expect("the frame commits");
+        assert_eq!(text(&committed, a), "alpha");
+        assert_eq!(text(&committed, b), "delta");
+        assert_eq!(text(&committed, c), "one");
+        let after: Vec<_> = committed
+            .units()
+            .into_iter()
+            .filter(|u| u.text)
+            .map(|u| (u.id, text(&committed, u.id)))
+            .collect();
+        assert!(after.contains(&(a, "alpha".into())));
+        assert!(after.contains(&(b, "delta".into())));
+        assert!(
+            after.iter().any(|(_, t)| t == "beta") && after.iter().any(|(_, t)| t == "gamma"),
+            "the carried run keeps its paragraph break"
+        );
+        let texts: Vec<_> = committed
+            .doc
+            .blocks
+            .iter()
+            .map(|b| b.text.plain_text())
+            .collect();
+        assert_eq!(
+            texts,
+            ["alpha", "delta", "one", "beta", "gamma", "two"],
+            "every paragraph survives the move in order"
+        );
+    }
+
+    /// Slice 4 step 3: the run landed strictly inside the mark. The new quote
+    /// is one hull covering both surviving sides and the run, not a shrink.
+    #[test]
+    fn move_map_run_inside_a_mark_is_one_hull() {
+        let base = doc("<title>t</title><p>alpha beta gamma delta</p>");
+        let a = id(&base, 1);
+        let frame = base
+            .plan_move_frame((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(a, 16))
+            .expect("a planned same-block move");
+        let (_, range) = frame.map.mark_range(a, 0..16).expect("the mark maps");
+        let new = &frame.blocks[0].text.plain_text();
+        assert_eq!(&new[range], "alpha gamma beta");
+    }
+
+    /// Slice 4 step 3: the insertion at a mark's edges excludes the run; an
+    /// end at the slot stays before, a start at the slot follows it.
+    #[test]
+    fn move_map_edges_exclude_the_run() {
+        let base = doc("<title>t</title><p>alpha beta gamma</p><p>six seven eight</p>");
+        let (a, b) = (id(&base, 1), id(&base, 2));
+        let frame = base
+            .plan_move_frame((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(b, 4))
+            .expect("a planned cross-block move");
+        let new = frame.blocks[1].text.plain_text();
+        let (_, before) = frame.map.mark_range(b, 0..4).expect("the end edge");
+        let (_, after) = frame.map.mark_range(b, 4..9).expect("the start edge");
+        assert_eq!(&new[before], "six ");
+        assert_eq!(&new[after], "seven");
+    }
+
+    /// Slice 4 step 3: a mark wholly on the run is re-homed to the carried
+    /// words in the target block; it never stays on the source seam.
+    #[test]
+    fn move_map_rehomes_a_mark_on_the_run() {
+        let base = doc("<title>t</title><p>alpha beta gamma</p><p>six seven eight</p>");
+        let (a, b) = (id(&base, 1), id(&base, 2));
+        let frame = base
+            .plan_move_frame((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(b, 4))
+            .expect("a planned cross-block move");
+        let (block, range) = frame
+            .map
+            .mark_range(a, 6..10)
+            .expect("the mark follows the run");
+        assert_eq!(block, b);
+        let target = frame.blocks[1].text.plain_text();
+        assert_eq!(&target[range], "beta");
+    }
+
+    /// Slice 4 step 3: a mark the run leaves closes up around its surviving
+    /// bytes, and keeps them in one range.
+    #[test]
+    fn move_map_a_mark_the_run_leaves_closes_up() {
+        let base = doc("<title>t</title><p>alpha beta gamma delta</p>");
+        let a = id(&base, 1);
+        let frame = base
+            .plan_move_frame((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(a, 16))
+            .expect("a planned same-block move");
+        let (_, range) = frame.map.mark_range(a, 11..22).expect("the mark maps");
+        let new = frame.blocks[0].text.plain_text();
+        assert_eq!(&new[range], "gamma beta delta");
     }
 }

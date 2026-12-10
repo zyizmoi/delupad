@@ -12,6 +12,9 @@ use std::collections::HashMap;
 /// last saves, small next to a library; the oldest falls out first.
 const SAVED_WIKI_NOTES: usize = 64;
 
+/// Test-only tag for the Graph row's key hint's painted glyphs.
+pub(crate) const GRAPH_HINT_PROBE_TAG: u64 = 0x474b_4559_4849_4e54;
+
 /// Window state of the shell.
 #[derive(Default)]
 pub(crate) struct Shell {
@@ -1219,6 +1222,7 @@ impl Workspace {
         // search
         let search = div()
             .id("dl-search")
+            .debug_selector(|| "dl-search".into())
             .flex_none()
             .mx(px(12.))
             .mb(px(8.))
@@ -1253,9 +1257,19 @@ impl Workspace {
                     .text_color(ink3)
                     .child(crate::shortcuts::keys("\u{2318}K").to_string()),
             )
-            .on_click(cx.listener(|_, _, window, cx| {
-                window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, window, cx| {
+                    // A press that moves or loses its release still opens the palette; the editor
+                    // under the sidebar must never take the keys meant for search.
+                    cx.stop_propagation();
+                    window.dispatch_action(Box::new(crate::app::FocusSearch), cx);
+                }),
+            )
+            .on_click(crate::design::focus::keyboard_click(cx.listener(
+                |_, _, window, cx| window.dispatch_action(Box::new(crate::app::FocusSearch), cx),
+            )));
+        let search = crate::design::focus::control(search, 6., true, false, window, cx);
 
         // Today, Inbox, Pinned: destinations (navigation spec 5.1), each its own page, so the nav
         // never grows a list under itself (B2-25). The Inbox count stays.
@@ -1322,14 +1336,14 @@ impl Workspace {
                 None,
                 cx,
             )
-            .child(
-                div()
+            .child(div().children(crate::shortcuts::show_hints().then(|| {
+                crate::design::badge::key_hint_style(div())
                     .flex_none()
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(10.))
                     .text_color(ink3)
-                    .child(crate::shortcuts::keys("\u{2318}\u{21e7}G").to_string()),
-            )
+                    .glyph_probe_tag(crate::delu_shell::GRAPH_HINT_PROBE_TAG)
+                    .child("\u{21e7}\u{2318}G")
+                    .debug_selector(|| "sidebar-shortcut-graph".into())
+            })))
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
             }));
@@ -1546,7 +1560,7 @@ impl Workspace {
                                     8.,
                                     Some(glyph("dl-graph", ink3).into_any_element()),
                                     show_all,
-                                    w.gx.panel,
+                                    w.gx.note_connections,
                                     false,
                                     None,
                                     cx,
@@ -1868,7 +1882,7 @@ impl Workspace {
                     .text_size(px(11.))
                     .text_color(ink3)
                     .whitespace_nowrap()
-                    .child(crate::ui::format_visit(e.meta.modified)),
+                    .child(crate::ui::when(e.meta.modified)),
             )
             .into_any_element()
     }
@@ -2028,16 +2042,21 @@ impl Workspace {
                         })),
                 );
             }
+            // key hints only on a device that has a keyboard in play (B3): nowhere on a phone's
+            // touch screen, Ctrl+ rather than ⌘ where there is one
+            let hints = crate::shortcuts::show_hints();
             menu = menu
                 .child(MenuSeparator::new())
                 .child(
                     MenuItem::new("library-add")
                         .icon("folder-plus")
                         .label("Add folder\u{2026}")
-                        .shortcut(crate::shortcuts::hint(
-                            "workspace::OpenFolder",
-                            "\u{21e7}\u{2318}O",
-                        ))
+                        .when(hints, |d| {
+                            d.shortcut(crate::shortcuts::hint(
+                                "workspace::OpenFolder",
+                                "\u{21e7}\u{2318}O",
+                            ))
+                        })
                         .on_click(cx.listener(|w, _, window, cx| {
                             w.shell.lib_open = false;
                             w.open_folder_dialog(window, cx);
@@ -2048,7 +2067,12 @@ impl Workspace {
                         .debug_selector(|| "library-settings-row".into())
                         .icon("sliders")
                         .label("Settings")
-                        .shortcut("\u{2318},")
+                        .when(hints, |d| {
+                            d.shortcut(crate::shortcuts::hint(
+                                "workspace::OpenSettings",
+                                "\u{2318} + ,",
+                            ))
+                        })
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.shell.lib_open = false;
                             w.show_view(View::Settings, cx);
@@ -2178,7 +2202,7 @@ impl Workspace {
             == crate::delu_mobile::metrics::MarginShape::Column;
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
-        let reading = self.reader.status == crate::delu_reader::state::Status::Reading;
+        let reading = self.reader.busy();
         let status = self.reader.status_text();
         // the worried mark while the status says that something Delu tried went wrong
         let delu_mark = crate::delu_face::mark(self.reader.troubled());
@@ -2212,17 +2236,15 @@ impl Workspace {
         let record_mode = self.shell.cadence_bounds.clone();
         // From render time: an outside press has already shut the menu when the click arrives.
         let kbd = |color: Hsla| {
-            div()
-                .px(px(5.))
-                .py(px(3.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(color)
-                .font_family(crate::theme::MONO_FONT)
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(10.5))
-                .line_height(px(10.5))
-                .text_color(color)
+            crate::design::badge::key_hint_style(
+                div()
+                    .px(px(5.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(color)
+                    .text_color(color),
+            )
         };
         let show_toggle = crate::shell::chrome::bar_owns_toggle();
         // The bar's leading controls glide by the room's own edge (the pane's left edge moves the
@@ -2383,7 +2405,7 @@ impl Workspace {
         let chip_el = gx_chip
             .filter(|_| plan.chip || plan.chip_count || plan.chip_glyph)
             .map(|(n, t, p)| {
-                let on = self.gx.panel;
+                let on = self.gx.note_connections;
                 // a new note says so too: the chip is how the Connections are reached (spec 5)
                 let parts = crate::plural::chip_parts(n, t, p);
                 let label = parts.join(" \u{b7} ");
@@ -2758,7 +2780,7 @@ impl Workspace {
         };
         let state = if self.reader.consent_held {
             "no draft sent until you choose".to_string()
-        } else if self.reader.status == crate::delu_reader::state::Status::Reading {
+        } else if self.reader.busy() {
             "Delu is reading\u{2026}".to_string()
         } else {
             when.to_string()
@@ -2943,10 +2965,7 @@ impl crate::editor::view::Editor {
             format!(
                 "{}{}",
                 if phone { "" } else { "edited " },
-                crate::delu_reader::state::ago(
-                    (delu_doc::time::now() * 1000) as i64,
-                    (s * 1000) as i64
-                )
+                crate::ui::when(s)
             )
         });
         if p.chips.is_empty() && edited.is_none() {

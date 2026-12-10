@@ -517,13 +517,13 @@ impl Editor {
                 PendingPrefix::Space => (
                     tr("空格", "Space"),
                     vec![
-                        (tr("搜索文档", "Search documents"), "b"),
+                        (tr("搜索文档", "Search notes"), "b"),
                         (tr("展开 / 收起目录", "Show / hide outline"), "o"),
                         (tr("展开 / 收起侧栏", "Show / hide sidebar"), "e"),
                         (tr("查看快捷键", "Show shortcuts"), "?"),
                     ],
                 ),
-                PendingPrefix::G => ("g", vec![(tr("文档开头", "Document start"), "g")]),
+                PendingPrefix::G => ("g", vec![(tr("文档开头", "Note start"), "g")]),
                 PendingPrefix::Bracket { next } => (
                     if next { "]" } else { "[" },
                     vec![(
@@ -581,7 +581,7 @@ impl Editor {
                     (tr("文本对象", "Text object"), "i / a"),
                     (tr("到词首 / 词尾 / 上一词", "Word"), "w e b"),
                     (tr("到行首 / 行尾", "Line start / end"), "0 ^ $"),
-                    (tr("到文档开头 / 结尾", "Document start / end"), "gg G"),
+                    (tr("到文档开头 / 结尾", "Note start / end"), "gg G"),
                     (tr("Flash 跳转处", "Flash target"), "s"),
                 ],
             )

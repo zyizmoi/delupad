@@ -455,6 +455,10 @@ pub const NUMERAL_FONT: &str = if cfg!(any(target_vendor = "apple", target_os = 
 /// Monospace: paths, code, key caps.
 pub const MONO_FONT: &str = "Geist Mono";
 
+/// The bundled symbol face for the keys no mono face carries (⌘ ⌥ ⌃ ↩ ⎋ ⌫ ⌦ ⇥). Only ever
+/// reached through `design::badge::key_hint_font`, so its metrics stay the same on every platform.
+pub const SYMBOL_FONT: &str = "Delu Symbols";
+
 pub struct Theme;
 
 impl Theme {
@@ -734,14 +738,37 @@ pub fn ui_font_small() -> f32 {
 /// 外观 › 界面字体: the family the sidebar, menus and settings are drawn in.
 /// `None` is the platform's own sans. (The note has its own setting; a theme
 /// that names a family keeps it there.)
+#[cfg(not(test))]
 static UI_FAMILY: std::sync::RwLock<Option<&'static str>> = std::sync::RwLock::new(None);
+#[cfg(test)]
+thread_local! {
+    static TEST_UI_FAMILY: std::cell::RefCell<Option<&'static str>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 pub fn set_ui_family(family: &str) {
-    crate::fonts::store(&UI_FAMILY, family)
+    #[cfg(test)]
+    {
+        TEST_UI_FAMILY.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            *slot = crate::fonts::value(*slot, family);
+        });
+    }
+    #[cfg(not(test))]
+    {
+        crate::fonts::store(&UI_FAMILY, family);
+    }
 }
 
 pub fn ui_family() -> &'static str {
-    UI_FAMILY.read().unwrap().unwrap_or(SYSTEM_FONT)
+    #[cfg(test)]
+    {
+        TEST_UI_FAMILY.with(|f| *f.borrow()).unwrap_or(SYSTEM_FONT)
+    }
+    #[cfg(not(test))]
+    {
+        UI_FAMILY.read().unwrap().unwrap_or(SYSTEM_FONT)
+    }
 }
 
 /// Labels drawn as part of a document rather than around it — list numbers,

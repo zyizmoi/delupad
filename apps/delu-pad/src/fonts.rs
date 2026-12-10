@@ -143,6 +143,18 @@ pub fn cjk_punct_installed() -> bool {
 /// GPUI's last-resort fallback. The preference itself keeps the name, so
 /// reinstalling the font brings it back.
 pub fn store(slot: &RwLock<Option<&'static str>>, family: &str) {
+    let mut cur = slot.write().unwrap();
+    let next = value(*cur, family);
+    // Preferences are applied on every save: only a real change costs the leak.
+    if next == *cur {
+        return;
+    }
+    *cur = next;
+}
+
+/// The family a slot should hold for `family` (empty / uninstalled / math face: `None`). The
+/// current value is reused when the choice is unchanged, so applying preferences costs no leak.
+pub(crate) fn value(current: Option<&'static str>, family: &str) -> Option<&'static str> {
     let family = family.trim();
     // A math face is never a text family (before the list is read too: a saved value must not
     // reach GPUI, whose web fallback stack has no face of its own and panics on a missing one).
@@ -151,20 +163,13 @@ pub fn store(slot: &RwLock<Option<&'static str>>, family: &str) {
     } else {
         family
     };
-    let mut cur = slot.write().unwrap();
-    let same = match *cur {
-        Some(f) => f == family,
-        None => family.is_empty(),
-    };
-    // Preferences are applied on every save: only a real change costs the leak.
-    if same {
-        return;
+    if family.is_empty() {
+        return None;
     }
-    *cur = if family.is_empty() {
-        None
-    } else {
-        Some(&*Box::leak(family.to_string().into_boxed_str()))
-    };
+    if current.is_some_and(|f| f == family) {
+        return current;
+    }
+    Some(&*Box::leak(family.to_string().into_boxed_str()))
 }
 
 /// The chosen families that have their own full-width punctuation and

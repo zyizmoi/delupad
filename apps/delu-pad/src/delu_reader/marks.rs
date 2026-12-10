@@ -158,7 +158,7 @@ impl EditorMargin {
 pub(crate) fn paint_highlights(
     marks: &[Mark],
     text: &str,
-    rects_for: &dyn Fn(Range<usize>) -> Vec<Bounds<Pixels>>,
+    rects_for: &dyn Fn(Range<usize>) -> Vec<crate::editor::text::PaintedRect>,
     lh: Pixels,
     font: f32,
     window: &mut Window,
@@ -171,20 +171,33 @@ pub(crate) fn paint_highlights(
             continue;
         }
         let (fade, drawn) = arrival(now, m.at, level);
-        let mut rects = rects_for(m.range.clone());
+        let segs = rects_for(m.range.clone());
         let mut fill_color = base;
-        if fade < 1. || drawn < 1. {
+        let mut rects: Vec<(Bounds<Pixels>, f32)> = if fade < 1. || drawn < 1. {
             window.request_animation_frame();
             fill_color.a *= fade;
-            rects = drawn_part(&rects, drawn);
-        }
-        for r in rects {
+            let bounds: Vec<Bounds<Pixels>> = segs.iter().map(|s| s.bounds).collect();
+            let swept = drawn_part(&bounds, drawn);
+            let mut out = Vec::with_capacity(swept.len());
+            for r in swept {
+                // The sweep clips a rect in reading order; the ink is the segment's own.
+                let ink = segs
+                    .iter()
+                    .find(|s| s.bounds.left() <= r.left() && s.bounds.right() >= r.left())
+                    .map_or(1., |s| s.ink);
+                out.push((r, ink));
+            }
+            out
+        } else {
+            segs.iter().map(|s| (s.bounds, s.ink)).collect()
+        };
+        for (r, ink) in rects.drain(..) {
             let font_h = px(font * 1.18);
             let top = r.top() + (lh - font_h) / 2.;
             window.paint_quad(
                 fill(
                     Bounds::new(point(r.left(), top), size(r.size.width, font_h)),
-                    fill_color,
+                    fill_color.opacity(ink),
                 )
                 .corner_radii(px(3.)),
             );

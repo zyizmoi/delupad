@@ -13,6 +13,7 @@ use rustc_hash::{FxHashSet, FxHasher};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// Per-frame render context shared by all blocks.
@@ -98,7 +99,402 @@ fn outer_ring(color: Hsla) -> Div {
         .border_color(color)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The row shift each block was painted with this frame, keyed by block: a nested block
+    /// (a table cell, a quote's, a list item's or a callout's text) must read its page row's
+    /// shift, never a lookup of its own.
+    static SPEC_SHIFTS: RefCell<HashMap<BlockId, f32>> = RefCell::new(HashMap::new());
+}
+
+/// Tests: the row shifts the last paint gave each block.
+#[cfg(test)]
+#[allow(dead_code, reason = "retained for the drag test helpers")]
+pub(crate) fn take_spec_shifts() -> HashMap<BlockId, f32> {
+    SPEC_SHIFTS.with(|m| std::mem::take(&mut *m.borrow_mut()))
+}
+
 impl Editor {
+    /// A list item's mark (bullet dot, ordered number, task box). A page-root row reserves the
+    /// mark column with a plain spacer and the page element paints this mark at the row's
+    /// origin (phase 4).
+    pub(super) fn list_marker(
+        &self,
+        b: &Block,
+        siblings: &[Block],
+        idx: usize,
+        env: Env,
+        cx: &mut Context<Editor>,
+    ) -> AnyElement {
+        let id = b.id;
+        let spec = self.spec_for_block(b, env);
+        let rtl = b.align == crate::model::Align::Left
+            && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
+        let marker: AnyElement = match b.kind {
+            // Drawn rather than typeset so the dot size (5.5) and its centring
+            // on the line don't depend on how the font's bullet glyph renders.
+            // Bullets: text-coloured dots (hollow on the second level).
+            BlockKind::Bullet => {
+                let c = theme::style()
+                    .color("bullet.color")
+                    .unwrap_or_else(Theme::text);
+                let dot = div().size(px(5.)).flex_none();
+                let dot = match env.depth % 3 {
+                    0 => dot.rounded_full().bg(c),
+                    1 => dot.rounded_full().border_1().border_color(c),
+                    _ => dot.size(px(4.5)).rounded(px(1.)).bg(c),
+                };
+                div()
+                    .w(px(18.))
+                    .when(!rtl, |d| d.pl(px(5.)).mr(px(6.)))
+                    .when(rtl, |d| d.pr(px(5.)).ml(px(6.)).justify_end())
+                    .flex()
+                    .child(dot)
+                    .into_any_element()
+            }
+            BlockKind::Ordered { .. } => div()
+                .id(("ordered-number", id.0))
+                .rounded(px(3.))
+                .cursor_default()
+                .hover(|s| s.bg(Theme::fill_hover()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if !e.read_only {
+                            e.open_ordered_number(id, env.depth, ev.position, window, cx);
+                        }
+                    }),
+                )
+                .min_w(px(18.))
+                .px(px(1.))
+                .when(!rtl, |d| d.mr(px(6.)))
+                .when(rtl, |d| d.ml(px(6.)))
+                .whitespace_nowrap()
+                .font_family(theme::DOC_UI_FONT)
+                .text_size(px(spec.size))
+                .text_color(
+                    theme::style()
+                        .color("number.color")
+                        .unwrap_or_else(Theme::text),
+                )
+                .child(core::ordered_marker(
+                    core::ordered_number(siblings, idx),
+                    env.depth,
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if !e.read_only {
+                            e.open_ordered_number(id, env.depth, ev.position, window, cx);
+                        }
+                    }),
+                )
+                .into_any_element(),
+            _ => {
+                // The task box: a rounded square, hairline grey open,
+                // accent-filled with a white check when done.
+                let done = matches!(b.kind, BlockKind::Todo { done: true });
+                let st = theme::style();
+                let (box_size, fill) = (
+                    st.num("task.size"),
+                    st.color("task.checked").unwrap_or_else(Theme::primary),
+                );
+                let check = st.color("task.check").unwrap_or_else(gpui::white);
+                div()
+                    .id(("todo", id.0))
+                    .size(px(box_size))
+                    .when(!rtl, |d| d.mr(px(8.)))
+                    .when(rtl, |d| d.ml(px(8.)))
+                    .rounded(px(st.num("task.radius")))
+                    .border_1()
+                    .when(!done, |d| {
+                        d.border_color(crate::theme::lift(Theme::todo_box(), 3.))
+                            .bg(crate::theme::raised(Theme::bg_body()))
+                            .hover(|s| s.border_color(Theme::primary()))
+                    })
+                    .when(done, |d| d.border_color(fill).bg(fill))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_default()
+                    .when(done, |d| {
+                        d.child(icon("todo-check", (box_size * 13. / 17.).round(), check))
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |e, _, window, cx| {
+                            cx.stop_propagation();
+                            window.focus(&e.focus, cx);
+                            e.core.toggle_todo(id);
+                            e.changed_preserving_viewport(window, cx);
+                        }),
+                    )
+                    .into_any_element()
+            }
+        };
+        marker
+    }
+
+    /// Phase 4: the decorations the page element hosts itself, at a page row's origin.
+    /// Returns `(offset from the row's top-left, size, element)`: a page-root block's fold
+    /// button today; the row builder leaves it out for `env.root`.
+    pub(crate) fn page_decorations(
+        &mut self,
+        ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<super::page::Decoration> {
+        use super::page::Decoration;
+        let Some(Item::Block { path, .. }) = self.items.get(ix) else {
+            return vec![];
+        };
+        let [bi] = path.as_slice() else {
+            return vec![];
+        };
+        let Some(b) = self.core.doc.blocks.get(*bi) else {
+            return vec![];
+        };
+        let row_shift = self
+            .text_reflow_shift_at(ix, self.paint_gap_rows.get())
+            .map_or(px(0.), |((_, dy), _)| px(dy));
+        let env = Env {
+            depth: 0,
+            width: self.layout.content,
+            row_shift: f32::from(row_shift),
+            ..TOP
+        };
+        let mut out = vec![];
+        if let Some((left, top, w, h, el)) = self.fold_button_body(b, env, false, cx) {
+            out.push(Decoration::At {
+                offset: point(left, top),
+                size: size(w, h),
+                shift: row_shift,
+                el,
+            });
+        }
+        // A page-root list item's mark: the row keeps an invisible copy for the layout, the
+        // page paints the visible one at the row's origin, centred on the first line.
+        if matches!(
+            b.kind,
+            BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. }
+        ) && !crate::settings::feishu()
+        {
+            let marker = self.list_marker(b, &self.core.doc.blocks, *bi, env, cx);
+            let rtl = b.align == crate::model::Align::Left
+                && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
+            let trailing = match b.kind {
+                BlockKind::Todo { .. } => px(8.),
+                _ => px(6.),
+            };
+            out.push(Decoration::LineMark {
+                rtl,
+                line_height: px(self.spec_for_block(b, env).line_height),
+                trailing,
+                shift: row_shift,
+                el: marker,
+            });
+        }
+        // The block menu's plus and grip: hover-only, anchored to the row's top-left by its
+        // own `at()` wrapper, so the page hosts it unchanged at the row origin.
+        if self.handle_block() == Some(b.id) {
+            let first_line = match &b.kind {
+                BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. } => self.spec_for_block(b, env).line_height,
+                // Level with the toolbar row at the block top.
+                BlockKind::Code { .. } => 32.,
+                _ => 26.,
+            };
+            if let Some(el) = self.handle(b.id, first_line, cx) {
+                out.push(Decoration::At {
+                    offset: Point::default(),
+                    size: Size::default(),
+                    shift: row_shift,
+                    el,
+                });
+            }
+        }
+        out
+    }
+
+    /// `.fold-handler`: the element without placement, for the page element to host at a
+    /// block's row (phase 4). Returns (left, top, width, height, element).
+    pub(super) fn fold_button_body(
+        &self,
+        b: &Block,
+        env: Env,
+        ghost: bool,
+        cx: &mut Context<Editor>,
+    ) -> Option<(Pixels, Pixels, Pixels, Pixels, AnyElement)> {
+        if env.cell || env.in_callout || ghost || !self.core.can_fold(b.id) {
+            return None;
+        }
+        if !b.folded && self.handle_block() != Some(b.id) {
+            return None;
+        }
+        let top = (self.spec_for_block(b, env).line_height - 16.) / 2.;
+        // Grid columns drop the padding; a quote's own children sit left of its bar.
+        let (left, pad) = match self.core.parent_of(b.id).map(|p| &p.kind) {
+            Some(BlockKind::Column { .. }) => (-20., 0.),
+            Some(BlockKind::Quote) => (-34., 2.),
+            _ => (-20., 2.),
+        };
+        let k = match self.fold_anim {
+            Some((id, t0)) if id == b.id => (t0.elapsed().as_secs_f32() / 0.2).min(1.),
+            _ => 1.,
+        };
+        let eased = 1. - (1. - k).powi(3);
+        let turn = if b.folded { eased } else { 1. - eased };
+        let id = b.id;
+        let el = div()
+            // A new id per state, so the open tooltip restarts with the new label.
+            .id((if b.folded { "unfold" } else { "fold" }, id.0))
+            .group("fold-handler")
+            .w(px(16. + pad))
+            .h(px(16.))
+            .pl(px(pad))
+            .cursor_default()
+            .child(
+                icon("triangle-down", 16., Theme::icon())
+                    .group_hover("fold-handler", |s| s.text_color(Theme::text()))
+                    .with_transformation(Transformation::rotate(radians(
+                        -std::f32::consts::FRAC_PI_2 * turn,
+                    ))),
+            )
+            .tip_above(
+                if b.folded {
+                    crate::settings::text("展开")
+                } else {
+                    crate::settings::text("收起")
+                },
+                None,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |e, _, window, cx| {
+                    cx.stop_propagation();
+                    let selection = (e.core.sel, e.core.block_sel);
+                    e.core.toggle_fold(id);
+                    e.core.fix_selection();
+                    e.keep_read_only_fold();
+                    e.fold_anim = Some((id, web_time::Instant::now()));
+                    if selection == (e.core.sel, e.core.block_sel) {
+                        e.changed_preserving_viewport(window, cx);
+                    } else {
+                        // A caret hidden by the fold was moved to its heading.
+                        e.changed(window, cx);
+                    }
+                }),
+            )
+            .into_any_element();
+        Some((px(left), px(top), px(16. + pad), px(16.), el))
+    }
+
+    /// The parent's `Shift` element moves a block by the live spring value,
+    /// not its settled target. Unbend exactly that value in the layout cache.
+    pub(super) fn spec_for_block(&self, b: &Block, env: Env) -> TextSpec {
+        if crate::settings::feishu() {
+            let mut spec = self.spec_for_feishu(b, env);
+            spec.drag_shift = px(env.row_shift);
+            #[cfg(test)]
+            SPEC_SHIFTS.with(|m| m.borrow_mut().insert(b.id, f32::from(spec.drag_shift)));
+            return spec;
+        }
+
+        let st = theme::style();
+        let mut spec = TextSpec::body();
+        if env.cell {
+            spec.size = theme::doc_len(st.num("table.size"));
+            spec.line_height = theme::doc_len(st.num("table.line-height"));
+        }
+        if let BlockKind::Heading { level, .. } = b.kind {
+            let m = theme::heading_metrics(level);
+            spec.size = m.size;
+            spec.line_height = m.line_height;
+            spec.weight = theme::heading_weight(level);
+            if let Some(c) = theme::heading_color(level) {
+                spec.color = c;
+            }
+            let f = theme::heading_font(level);
+            if f != theme::body_font() {
+                spec.font = Some(f);
+            }
+        }
+        spec.dim_marks = env.quote;
+        if env.quote {
+            if let Some(c) = st.color("quote.color") {
+                spec.color = c;
+            }
+            spec.italic = st.flag("quote.italic");
+        }
+        if let Some(c) = env.color {
+            spec.color = c;
+        }
+        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
+        if let BlockKind::Todo { done } = b.kind {
+            spec.size = theme::doc_len(19.);
+            spec.line_height = theme::doc_len(29.45);
+            if done {
+                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
+                spec.strike_all = true;
+            }
+        }
+        footnote_def_style(b, &mut spec, Theme::text_caption());
+        spec.drag_shift = px(env.row_shift);
+        #[cfg(test)]
+        SPEC_SHIFTS.with(|m| m.borrow_mut().insert(b.id, f32::from(spec.drag_shift)));
+        spec
+    }
+    pub(super) fn spec_for_feishu(&self, b: &Block, env: Env) -> TextSpec {
+        // The feishu base only supplies defaults: whatever the theme sets wins, as on craft.
+        let st = theme::style();
+        let mut spec = TextSpec::body();
+        if env.cell {
+            spec.size = theme::doc_len(st.num("table.size"));
+            spec.line_height = theme::doc_len(st.num("table.line-height"));
+        }
+        if let BlockKind::Heading { level, .. } = b.kind {
+            let m = theme::heading_metrics(level);
+            spec.size = m.size;
+            spec.line_height = m.line_height;
+            spec.weight = theme::heading_weight(level);
+            spec.letter_spacing = spec.size * -0.02;
+            if let Some(c) = theme::heading_color(level) {
+                spec.color = c;
+            }
+            let f = theme::heading_font(level);
+            if f != theme::body_font() {
+                spec.font = Some(f);
+            }
+        }
+        // design/mockup.html `.callout .prose`: 18.5 px on 27.75
+        if env.in_callout && matches!(b.kind, BlockKind::Text) {
+            spec.size = theme::doc_len(18.5);
+            spec.line_height = theme::doc_len(27.75);
+        }
+        spec.dim_marks = env.quote;
+        if env.quote {
+            spec.italic = st.flag("quote.italic");
+        }
+        if let Some(c) = env.color {
+            spec.color = c;
+        }
+        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
+        if let BlockKind::Todo { done } = b.kind {
+            spec.size = theme::doc_len(19.);
+            spec.line_height = theme::doc_len(29.45);
+            if done {
+                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
+                spec.strike_all = true;
+            }
+        }
+        footnote_def_style(b, &mut spec, Theme::text_caption());
+        spec
+    }
     /// Fill and radius of selected blocks: `.block.hovered` while the handle
     /// menu is open, else `.selected-mask`.
     pub(super) fn block_tint(&self) -> (Hsla, f32) {
@@ -194,6 +590,11 @@ pub(super) struct Env {
     pub quote: bool,
     /// Width of the text column this subtree lays out in (0 in table cells).
     pub width: f32,
+    /// The page row's paint shift while a text drag holds a gap (see `TextSpec::drag_shift`).
+    /// Resolved once per page row and handed down: a table cell or a nested paragraph reads the
+    /// row's own shift, never a lookup of its own, which answers "below the gap" for every block
+    /// that is not a page row itself.
+    pub row_shift: f32,
 }
 
 const TEXT_PLACEHOLDER: &str = "输入“/”快速插入内容";
@@ -305,7 +706,12 @@ pub(crate) fn equation_numbers(doc: &crate::model::Document) -> HashMap<BlockId,
 }
 
 impl R<'_> {
-    pub(super) fn text_el(
+    /// Delegates to [`Editor::spec_for_block`]: the page's decoration layer needs the same
+    /// look without an `R`.
+    fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
+        self.ed.spec_for_block(b, env)
+    }
+    fn text_el_inner(
         &self,
         id: BlockId,
         text: &RichText,
@@ -316,10 +722,20 @@ impl R<'_> {
         let core = &self.ed.core;
         let bm = core.in_block_mode() || self.ghost;
         let sel = core.sel;
+        // The same-block held frame: this element paints the drop's own text
+        // under a synthetic cache key, while its stable companion keeps the
+        // block's key for the slot hit test.
+        let preview = if self.ghost {
+            None
+        } else {
+            self.ed.text_drag_preview(id)
+        };
+        let doc_text = text.text.as_str();
+        let text = preview.map_or(text, |p| &p.text);
         spec.link_underline = !bm && self.focused && sel.head.block == id;
         // Vim's Visual covers the character under the caret, and the caret stays shown in it.
         let visual = !bm && self.ed.vim_in_visual();
-        let covered = self.ed.text_drag_covers(id);
+        let covered = self.ed.text_drag_covers(id) || preview.is_some();
         let selection = if bm || covered {
             None
         } else if visual {
@@ -334,6 +750,25 @@ impl R<'_> {
             && core.cell_sel.is_none()
             && sel.head.block == id
             && (sel.is_collapsed() || visual);
+        let extra_selections: Vec<Range<usize>> = if bm || covered {
+            vec![]
+        } else {
+            core.extras()
+                .iter()
+                .filter_map(|s| core.range_in_selection(*s, id, &self.units))
+                .filter(|r| !r.is_empty())
+                .collect()
+        };
+        let extra_carets: Vec<usize> = if bm || covered {
+            vec![]
+        } else {
+            core.extras()
+                .iter()
+                .filter(|s| s.head.block == id)
+                .map(|s| s.head.offset)
+                .collect()
+        };
+        let has_extra_carets = !extra_carets.is_empty();
         RichTextElement {
             id,
             text: text.clone(),
@@ -343,7 +778,9 @@ impl R<'_> {
             placeholder_color: None,
             placeholder_dx: 0.,
             selection,
+            extra_selections,
             caret: caret_here.then_some(sel.head.offset),
+            extra_carets,
             caret_row_end: caret_here && self.ed.caret_row_end == Some((id, sel.head.offset)),
             marked: self
                 .ed
@@ -352,18 +789,33 @@ impl R<'_> {
                 .filter(|(b, _)| *b == id && !self.ghost)
                 .map(|(_, r)| r.clone()),
             cache: self.cache.clone(),
-            reflow: if self.ghost {
+            reflow: if self.ghost || preview.is_some() {
                 None
             } else {
                 self.ed.text_reflow_paint(id)
             },
-            hidden: if self.ghost {
+            reflow_anim: if self.ghost || preview.is_some() {
+                None
+            } else {
+                Some(self.ed.reflow.clone())
+            },
+            hidden: if self.ghost || preview.is_some() {
                 None
             } else {
                 self.ed.text_reflow_hidden(id)
             },
+            cache_id: preview.map(|_| super::text_drag::preview_cache_id(id)),
+            paint_glyphs: true,
+            place_equations: true,
+            tint: preview.map_or(Vec::new(), |p| p.tints.clone()),
+            preview_glide: if preview.is_some() {
+                self.ed.text_drag_preview_glide(id)
+            } else {
+                None
+            },
+            landing_glide: self.ed.text_landing_glide(id),
             // W2: the gliding caret (the overlay) is the only one drawn while it travels.
-            show_caret: caret_here
+            show_caret: (caret_here || has_extra_carets)
                 && self.focused
                 && self.ed.caret_visible
                 && !self.ed.read_only
@@ -373,16 +825,85 @@ impl R<'_> {
             highlight: None,
             found: if self.ghost {
                 vec![]
+            } else if let Some(p) = preview {
+                let map = |block, range| {
+                    if let Some(plan) = p.plan.as_ref() {
+                        plan.map
+                            .mark_range(block, range)
+                            .and_then(|(dest, range)| (dest == id).then_some(range))
+                    } else {
+                        p.map_range(range, doc_text, &p.text.text)
+                    }
+                };
+                let carried_from = p.mark_source.unwrap_or(id);
+                let carried = self
+                    .ed
+                    .find_hits(carried_from)
+                    .into_iter()
+                    .filter_map(|(range, current)| map(carried_from, range).map(|r| (r, current)));
+                let native = if carried_from == id {
+                    Vec::new()
+                } else {
+                    self.ed.find_hits(id)
+                };
+                carried
+                    .chain(native.into_iter().filter_map(|(range, current)| {
+                        map(id, range).map(|range| (range, current))
+                    }))
+                    .collect()
             } else {
                 self.ed.find_hits(id)
             },
             marks: if self.ghost {
                 vec![]
+            } else if let Some(p) = preview {
+                let map = |block, range| {
+                    if let Some(plan) = p.plan.as_ref() {
+                        plan.map
+                            .mark_range(block, range)
+                            .and_then(|(dest, range)| (dest == id).then_some(range))
+                    } else {
+                        p.map_range(range, doc_text, &p.text.text)
+                    }
+                };
+                let quote = |m: crate::delu_reader::marks::Mark, range: Range<usize>| {
+                    p.text
+                        .text
+                        .get(range.clone())
+                        .map(|text| crate::delu_reader::marks::Mark {
+                            range,
+                            quote: text.to_owned(),
+                            ..m
+                        })
+                };
+                let carried_from = p.mark_source.unwrap_or(id);
+                let carried = self
+                    .ed
+                    .margin
+                    .marks(carried_from.0)
+                    .into_iter()
+                    .filter_map(|m| {
+                        let range = map(carried_from, m.range.clone())?;
+                        quote(m, range)
+                    });
+                let native = if carried_from == id {
+                    Vec::new()
+                } else {
+                    self.ed.margin.marks(id.0)
+                };
+                carried
+                    .chain(native.into_iter().filter_map(|m| {
+                        let range = map(id, m.range.clone())?;
+                        quote(m, range)
+                    }))
+                    .collect()
             } else {
                 self.ed.margin.marks(id.0)
             },
             mark_active: self.ed.margin.active.clone(),
             mark_sink: Some(self.ed.margin.painted.clone()),
+            first_line_sink: Some(self.ed.margin.first_lines.clone()),
+            card_block_top: self.ed.block_bounds.borrow().get(&id).map(|b| b.top()),
             eq_counter: self.eqnos.get(&id).copied().unwrap_or(0),
             button_edit: if self.ghost {
                 None
@@ -391,12 +912,17 @@ impl R<'_> {
             },
             scroll: None,
             fit_content: false,
+            // The note page paints under its viewport mask; a block taller than the page
+            // walks only the rows that mask shows, and builds the page's overdraw too so a
+            // hit test or drag target just off the viewport stays exact.
+            window_rows: true,
+            overdraw: self.ed.page.overdraw(),
         }
     }
 
     /// The code column. Unwrapped code scrolls sideways in it, with the wide
     /// table's thin scrollbar in the padding `below` the last line (#161).
-    fn code_column(&self, id: BlockId, wrap: bool, el: RichTextElement, below: f32) -> AnyElement {
+    fn code_column(&self, id: BlockId, wrap: bool, el: AnyElement, below: f32) -> AnyElement {
         if wrap {
             return div()
                 .flex_1()
@@ -423,10 +949,7 @@ impl R<'_> {
                     .flex()
                     .overflow_x_scroll()
                     .track_scroll(&scroll)
-                    .child(RichTextElement {
-                        fit_content: true,
-                        ..el
-                    }),
+                    .child(el),
             )
             .child(
                 super::scrollbar::table_scrollbar(scroll, bar)
@@ -451,53 +974,6 @@ impl R<'_> {
     /// An empty body (a single empty paragraph) keeps its hint even while the caret is in the title.
     fn only_empty_block(&self, b: &Block) -> bool {
         matches!(self.ed.core.doc.blocks.as_slice(), [only] if only.id == b.id && b.text.is_empty() && b.children.is_empty())
-    }
-
-    fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
-        if crate::settings::feishu() {
-            return self.spec_for_feishu(b, env);
-        }
-
-        let st = theme::style();
-        let mut spec = TextSpec::body();
-        if env.cell {
-            spec.size = theme::doc_len(st.num("table.size"));
-            spec.line_height = theme::doc_len(st.num("table.line-height"));
-        }
-        if let BlockKind::Heading { level, .. } = b.kind {
-            let m = theme::heading_metrics(level);
-            spec.size = m.size;
-            spec.line_height = m.line_height;
-            spec.weight = theme::heading_weight(level);
-            if let Some(c) = theme::heading_color(level) {
-                spec.color = c;
-            }
-            let f = theme::heading_font(level);
-            if f != theme::body_font() {
-                spec.font = Some(f);
-            }
-        }
-        spec.dim_marks = env.quote;
-        if env.quote {
-            if let Some(c) = st.color("quote.color") {
-                spec.color = c;
-            }
-            spec.italic = st.flag("quote.italic");
-        }
-        if let Some(c) = env.color {
-            spec.color = c;
-        }
-        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
-        if let BlockKind::Todo { done } = b.kind {
-            spec.size = theme::doc_len(19.);
-            spec.line_height = theme::doc_len(29.45);
-            if done {
-                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
-                spec.strike_all = true;
-            }
-        }
-        footnote_def_style(b, &mut spec, Theme::text_caption());
-        spec
     }
 
     /// A column of sibling blocks with collapsed margins and heading folding.
@@ -689,7 +1165,7 @@ impl R<'_> {
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
-            BlockKind::Table(t) => self.table(b, t, env.root, env.width, cx),
+            BlockKind::Table(t) => self.table(b, t, env.root, env.width, env.row_shift, cx),
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
             BlockKind::Raw { tag, .. } => div()
@@ -723,22 +1199,25 @@ impl R<'_> {
             && self.ed.core.sel.head.block == b.id
             && !self.ed.core.in_block_mode();
         let selected = self.selected.contains(&b.id) || atomic_sel;
-        let handle =
-            (!env.cell && !env.in_callout && !self.ghost && self.ed.handle_block() == Some(b.id))
-                .then(|| {
-                    let first_line = match &b.kind {
-                        BlockKind::Text
-                        | BlockKind::Heading { .. }
-                        | BlockKind::Bullet
-                        | BlockKind::Ordered { .. }
-                        | BlockKind::Todo { .. } => self.spec_for(b, env).line_height,
-                        // Level with the toolbar row at the block top.
-                        BlockKind::Code { .. } => 32.,
-                        _ => 26.,
-                    };
-                    self.ed.handle(b.id, first_line, cx)
-                })
-                .flatten();
+        let handle = (!env.root
+            && !env.cell
+            && !env.in_callout
+            && !self.ghost
+            && self.ed.handle_block() == Some(b.id))
+        .then(|| {
+            let first_line = match &b.kind {
+                BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. } => self.spec_for(b, env).line_height,
+                // Level with the toolbar row at the block top.
+                BlockKind::Code { .. } => 32.,
+                _ => 26.,
+            };
+            self.ed.handle(b.id, first_line, cx)
+        })
+        .flatten();
         // `.background-mask`: behind the block, inset like the selection
         // mask; a flattened subtree's rows continue it below.
         let bg =
@@ -789,7 +1268,8 @@ impl R<'_> {
             .child(content)
             .child(record_bounds(b.id, self.bounds.clone()))
             .children(handle)
-            .children(self.fold_button(b, env, cx))
+            // A page-root block's fold button is hosted by the page element (phase 4).
+            .children((!env.root).then(|| self.fold_button(b, env, cx)).flatten())
             .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
             .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
             .when(atomic_caret && self.focused, |d| {
@@ -810,73 +1290,80 @@ impl R<'_> {
     /// `.fold-handler`: an 18×16 box (2px left padding) 20px left of the
     /// block, shown while the block is hovered and always once folded. The
     /// triangle turns −90° over .2s ease-out.
+    /// The row places the fold button absolutely; the page element hosts it instead (phase 4).
     fn fold_button(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> Option<AnyElement> {
-        if env.cell || env.in_callout || self.ghost || !self.ed.core.can_fold(b.id) {
-            return None;
-        }
-        if !b.folded && self.ed.handle_block() != Some(b.id) {
-            return None;
-        }
-        let top = (self.spec_for(b, env).line_height - 16.) / 2.;
-        // Grid columns drop the padding; a quote's own children sit left of its bar.
-        let (left, pad) = match self.ed.core.parent_of(b.id).map(|p| &p.kind) {
-            Some(BlockKind::Column { .. }) => (-20., 0.),
-            Some(BlockKind::Quote) => (-34., 2.),
-            _ => (-20., 2.),
-        };
-        let k = match self.ed.fold_anim {
-            Some((id, t0)) if id == b.id => (t0.elapsed().as_secs_f32() / 0.2).min(1.),
-            _ => 1.,
-        };
-        let eased = 1. - (1. - k).powi(3);
-        let turn = if b.folded { eased } else { 1. - eased };
-        let id = b.id;
+        let (left, top, _w, _h, body) = self.ed.fold_button_body(b, env, self.ghost, cx)?;
         Some(
             div()
-                // A new id per state, so the open tooltip restarts with the new label.
-                .id((if b.folded { "unfold" } else { "fold" }, id.0))
-                .group("fold-handler")
                 .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(16. + pad))
-                .h(px(16.))
-                .pl(px(pad))
-                .cursor_default()
-                .child(
-                    icon("triangle-down", 16., Theme::icon())
-                        .group_hover("fold-handler", |s| s.text_color(Theme::text()))
-                        .with_transformation(Transformation::rotate(radians(
-                            -std::f32::consts::FRAC_PI_2 * turn,
-                        ))),
-                )
-                .tip_above(
-                    if b.folded {
-                        crate::settings::text("展开")
-                    } else {
-                        crate::settings::text("收起")
-                    },
-                    None,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |e, _, window, cx| {
-                        cx.stop_propagation();
-                        let selection = (e.core.sel, e.core.block_sel);
-                        e.core.toggle_fold(id);
-                        e.core.fix_selection();
-                        e.keep_read_only_fold();
-                        e.fold_anim = Some((id, web_time::Instant::now()));
-                        if selection == (e.core.sel, e.core.block_sel) {
-                            e.changed_preserving_viewport(window, cx);
-                        } else {
-                            // A caret hidden by the fold was moved to its heading.
-                            e.changed(window, cx);
-                        }
-                    }),
-                )
+                .left(left)
+                .top(top)
+                .child(body)
                 .into_any_element(),
         )
+    }
+
+    /// The block's text element, finished with the held preview's stable
+    /// companion when this block is the drag source. Every text path goes
+    /// through here so a caller cannot paint a preview without its stable
+    /// layout (the list rows used to: their slots read the pre-lift text).
+    fn text_el(
+        &self,
+        id: BlockId,
+        text: &RichText,
+        spec: TextSpec,
+        align: Align,
+        placeholder: Option<SharedString>,
+        finish: impl FnOnce(&mut RichTextElement),
+    ) -> AnyElement {
+        let mut el = self.text_el_inner(id, text, spec.clone(), align, placeholder);
+        finish(&mut el);
+        self.preview_wrap(id, spec, align, el)
+    }
+
+    /// The normal text element plus (while a same-block drag is held) its
+    /// stable companion: the paragraph without the run, measured for the slot
+    /// hit test and painted nowhere. Both use the normal text path and cache.
+    fn preview_wrap(
+        &self,
+        id: BlockId,
+        spec: TextSpec,
+        align: Align,
+        el: RichTextElement,
+    ) -> AnyElement {
+        if self.ghost {
+            return el.into_any_element();
+        }
+        let Some(p) = self.ed.text_drag_preview(id) else {
+            return el.into_any_element();
+        };
+        let mut stable = self.text_el_inner(id, &p.stable, spec, align, None);
+        stable.text = p.stable.clone();
+        stable.cache_id = Some(id);
+        stable.paint_glyphs = false;
+        stable.place_equations = false;
+        stable.tint.clear();
+        stable.selection = None;
+        stable.extra_selections.clear();
+        stable.caret = None;
+        stable.extra_carets.clear();
+        stable.show_caret = false;
+        stable.reflow = None;
+        stable.reflow_anim = None;
+        stable.preview_glide = None;
+        stable.landing_glide = None;
+        stable.hidden = None;
+        stable.marked = None;
+        stable.found.clear();
+        stable.marks.clear();
+        stable.placeholder = None;
+        stable.fit_content = el.fit_content;
+        stable.scroll = el.scroll.clone();
+        div()
+            .relative()
+            .child(el)
+            .child(div().absolute().top_0().left_0().w_full().child(stable))
+            .into_any_element()
     }
 
     fn text_block(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> AnyElement {
@@ -901,13 +1388,15 @@ impl R<'_> {
             _ => None,
         };
         let (lh, size, weight) = (spec.line_height, spec.size, spec.weight);
-        let mut el = self.text_el(b.id, &b.text, spec, b.align, placeholder);
         // A doc whose only block is empty shows the "first-line placeholder"
         // instead: #8f959e (measured) and 2px in from the content edge.
-        if matches!(b.kind, BlockKind::Text) && self.only_empty_block(b) {
-            el.placeholder_color = Some(Theme::text_placeholder());
-            el.placeholder_dx = 2.;
-        }
+        let only_empty = matches!(b.kind, BlockKind::Text) && self.only_empty_block(b);
+        let el = self.text_el(b.id, &b.text, spec, b.align, placeholder, |el| {
+            if only_empty {
+                el.placeholder_color = Some(Theme::text_placeholder());
+                el.placeholder_dx = 2.;
+            }
+        });
         let BlockKind::Heading { .. } = b.kind else {
             return div()
                 .child(el)
@@ -936,7 +1425,7 @@ impl R<'_> {
                 )
                 .child(div().flex_1().min_w_0().child(el))
                 .into_any_element(),
-            None => el.into_any_element(),
+            None => el,
         };
         div()
             .child(line)
@@ -995,102 +1484,19 @@ impl R<'_> {
         // marker on the right, beside the text.
         let rtl = b.align == crate::model::Align::Left
             && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
-        let marker: AnyElement = match b.kind {
-            // Drawn rather than typeset so the dot size (5.5) and its centring
-            // on the line don't depend on how the font's bullet glyph renders.
-            // Bullets: text-coloured dots (hollow on the second level).
-            BlockKind::Bullet => {
-                let c = theme::style()
-                    .color("bullet.color")
-                    .unwrap_or_else(Theme::text);
-                let dot = div().size(px(5.)).flex_none();
-                let dot = match env.depth % 3 {
-                    0 => dot.rounded_full().bg(c),
-                    1 => dot.rounded_full().border_1().border_color(c),
-                    _ => dot.size(px(4.5)).rounded(px(1.)).bg(c),
-                };
-                div()
-                    .w(px(18.))
-                    .when(!rtl, |d| d.pl(px(5.)).mr(px(6.)))
-                    .when(rtl, |d| d.pr(px(5.)).ml(px(6.)).justify_end())
-                    .flex()
-                    .child(dot)
-                    .into_any_element()
-            }
-            BlockKind::Ordered { .. } => div()
-                .id(("ordered-number", id.0))
-                .rounded(px(3.))
-                .cursor_default()
-                .hover(|s| s.bg(Theme::fill_hover()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        if !e.read_only {
-                            e.open_ordered_number(id, env.depth, ev.position, window, cx);
-                        }
-                    }),
-                )
-                .min_w(px(18.))
-                .px(px(1.))
-                .when(!rtl, |d| d.mr(px(6.)))
-                .when(rtl, |d| d.ml(px(6.)))
-                .whitespace_nowrap()
-                .font_family(theme::DOC_UI_FONT)
-                .text_size(px(spec.size))
-                .text_color(
-                    theme::style()
-                        .color("number.color")
-                        .unwrap_or_else(Theme::text),
-                )
-                .child(core::ordered_marker(
-                    core::ordered_number(siblings, idx),
-                    env.depth,
-                ))
-                .into_any_element(),
-            _ => {
-                // The task box: a rounded square, hairline grey open,
-                // accent-filled with a white check when done.
-                let done = matches!(b.kind, BlockKind::Todo { done: true });
-                let st = theme::style();
-                let (box_size, fill) = (
-                    st.num("task.size"),
-                    st.color("task.checked").unwrap_or_else(Theme::primary),
-                );
-                let check = st.color("task.check").unwrap_or_else(gpui::white);
-                div()
-                    .id(("todo", id.0))
-                    .size(px(box_size))
-                    .when(!rtl, |d| d.mr(px(8.)))
-                    .when(rtl, |d| d.ml(px(8.)))
-                    .rounded(px(st.num("task.radius")))
-                    .border_1()
-                    .when(!done, |d| {
-                        d.border_color(crate::theme::lift(Theme::todo_box(), 3.))
-                            .bg(crate::theme::raised(Theme::bg_body()))
-                            .hover(|s| s.border_color(Theme::primary()))
-                    })
-                    .when(done, |d| d.border_color(fill).bg(fill))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_default()
-                    .when(done, |d| {
-                        d.child(icon("todo-check", (box_size * 13. / 17.).round(), check))
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |e, _, window, cx| {
-                            cx.stop_propagation();
-                            window.focus(&e.focus, cx);
-                            e.core.toggle_todo(id);
-                            e.changed_preserving_viewport(window, cx);
-                        }),
-                    )
-                    .into_any_element()
-            }
+        // A page-root list item reserves the mark column with a plain spacer of the width the
+        // page's decoration pass measured (no second mark, no number shaping in the row). With
+        // no measurement (a row built outside the page's prepaint) the mark stays in the row.
+        let marker = match self
+            .ed
+            .page
+            .mark_width()
+            .filter(|_| env.root && !crate::settings::feishu())
+        {
+            Some(w) => div().w(w).into_any_element(),
+            None => self.ed.list_marker(b, siblings, idx, env, cx),
         };
-        let el = self.text_el(b.id, &b.text, spec, b.align, None);
+        let el = self.text_el(b.id, &b.text, spec, b.align, None, |_| {});
         // To-do rows get a faint 4px-rounded fill while hovered or holding the caret.
         let todo = matches!(b.kind, BlockKind::Todo { .. });
         let core = &self.ed.core;
@@ -1164,6 +1570,7 @@ impl R<'_> {
             metrics: None,
             breaks: None,
             shift: Point::default(),
+            drag_shift: px(0.),
             caption_math: false,
         };
         // Line numbers follow the wrapped rows of the last layout.
@@ -1178,11 +1585,13 @@ impl R<'_> {
             v
         };
         let text = b.text.text.clone();
-        let mut el = self.text_el(id, &b.text, spec, Align::Left, None);
-        if lang != "Plain Text" {
-            let lang = lang.to_string();
-            el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
-        }
+        let highlight_lang = (lang != "Plain Text").then(|| lang.to_string());
+        let el = self.text_el(id, &b.text, spec, Align::Left, None, |el| {
+            if let Some(lang) = highlight_lang {
+                el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
+            }
+            el.fit_content = !wrap;
+        });
         // Header: fold triangle, caption at x 29, then the toolbar (22 tall,
         // right-aligned), revealed on hover / while editing.
         let editing = self.focused && self.ed.core.sel.head.block == id;
@@ -1642,6 +2051,7 @@ pub(super) const TOP: Env = Env {
     column: false,
     quote: false,
     width: 0.,
+    row_shift: 0.,
 };
 
 impl Editor {
@@ -1940,6 +2350,7 @@ impl Editor {
                                 spec,
                                 Align::Left,
                                 Some(crate::settings::text("请输入标题").into()),
+                                |_| {},
                             ))),
                     )
                     // focus on a touch layout drops the chips row (design/mockup-mobile.html `.is-focus .row--props`)
@@ -1990,6 +2401,9 @@ impl Editor {
                     return div().into_any_element();
                 };
                 let depth = outer.len();
+                // The animated re-wrap: every visible row carries its height change, so the rows
+                // after a paragraph that re-wrapped glide by it (reflow_anim).
+                self.reflow.borrow_mut().ensure(b.id, ix);
                 // 版本历史 显示改动: this block is new or was rewritten here.
                 if let Some(fill) = self.mark_fill(b.id) {
                     bgs.push((depth, fill))
@@ -1997,9 +2411,13 @@ impl Editor {
                 r.flat = flattens(b).then_some(b.id);
                 let ends = |d: usize| !matches!(self.items.get(ix + 1), Some(Item::Block { path: next, .. }) if next.starts_with(&path[..=d]));
                 let last = sel_depth.is_some_and(ends);
+                // One row, one shift: a page row reads the held drag's gap once and hands the
+                // same value to every block, table cell and background drawn inside it.
+                let reflow_shift = self.text_reflow_shift_at(ix, self.paint_gap_rows.get());
+                let row_shift = reflow_shift.map_or(0., |((_, dy), _)| dy);
                 let shift = self
                     .drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id))
-                    .or_else(|| self.text_reflow_shift(glide.unwrap_or(b.id)));
+                    .or(reflow_shift);
                 let row = div()
                     .relative()
                     .pt(px(gap))
@@ -2041,6 +2459,7 @@ impl Editor {
                             depth,
                             root: depth == 0,
                             width: self.layout.content - 25. * depth as f32,
+                            row_shift,
                             ..TOP
                         },
                         cx,
@@ -2048,7 +2467,13 @@ impl Editor {
                 if self.drag_fx_moving() {
                     window.request_animation_frame();
                 }
-                Shift::wrap(row, shift)
+                match shift {
+                    Some(shift) => Shift::wrap(row, Some(shift)),
+                    None if self.reflow.borrow().active() => {
+                        super::reflow_anim::BlockShift::wrap(row, self.reflow.clone(), b.id)
+                    }
+                    None => row.into_any_element(),
+                }
             }
             Item::Below => div()
                 .id("below")
@@ -2226,6 +2651,13 @@ impl Editor {
     /// [`motion::FOG_ALPHA`] for the rest, crossfading over
     /// [`motion::FOG_FADE`] from the rows lit before. Gentle switches at once.
     fn item_fog(&self, ix: usize) -> f32 {
+        // W3's veil lies over the body's blocks outside the caret's paragraph
+        // (design/motion.md, "W3 Paragraph fog"). The title and the rest of the
+        // header are not blocks, so they stay at full ink wherever the caret is,
+        // and never crossfade with it.
+        if !matches!(self.items.get(ix), Some(Item::Block { .. })) {
+            return 0.;
+        }
         let Some(now) = self.lit else { return 0. };
         let lit = |r: (usize, usize)| (r.0..=r.1).contains(&ix);
         match self.lit_fade {
@@ -2385,16 +2817,20 @@ impl Editor {
                 && d.abs() <= view.size.height
             {
                 true => {
-                    let dt = self
-                        .glide
-                        .map_or(1. / 60., |(t, _, _)| t.elapsed().as_secs_f32().min(0.05));
+                    // The glide's step runs on the pinnable motion clock: a test that freezes it
+                    // gets the same scroll at any load.
+                    let age = crate::design::motion::since(self.reveal_clock);
+                    let dt = self.glide.map_or(1. / 60., |(was, _, _)| {
+                        age.saturating_sub(was).as_secs_f32().min(0.05)
+                    });
                     let s = d * (1. - (-dt / 0.06).exp());
                     if s.abs() < px(1.) { d } else { s }
                 }
                 false => d,
             };
             self.page.scroll_by(step);
-            self.glide = (step != d).then(|| (web_time::Instant::now(), at, still));
+            let age = crate::design::motion::since(self.reveal_clock);
+            self.glide = (step != d).then_some((age, at, still));
             if self.glide.is_some() {
                 self.reveal = Some((req, 0));
             }
@@ -2422,6 +2858,7 @@ impl Editor {
     }
 
     fn render_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_text_drag_after_look_change(window, cx);
         self.sync_crop(window, cx);
         self.tick_image_ui(window, cx);
         // Overlays are positioned from last frame's layout, so build them
@@ -2475,9 +2912,39 @@ impl Editor {
             .and_then(|id| self.block_bounds.borrow().get(&id).copied())
             .is_some_and(|b| b.top() < viewport.top() || b.top() + px(26.) > viewport.bottom());
         self.code_rows = code_rows(&self.cache.borrow());
+        // The animated re-wrap: step the glides of a width change, and ask for the next frame
+        // while one moves (nothing runs once they land). Before `update_catalogue` reads the new
+        // width, so a further change retargets the current painted place. A text drag owns the
+        // paint: while a run is lifted the re-wrap neither steps nor asks for a frame (its
+        // stand-down cancels it in `update_catalogue`), so its frame loop cannot sit between the
+        // drag and its keys — Esc cancels at every width change (web QA 70 F2).
+        let reflow_live = self.text_drag.is_none();
+        if reflow_live && self.reflow.borrow_mut().frame() {
+            #[cfg(test)]
+            self.reflow.borrow().note_request();
+            window.request_animation_frame();
+        }
         // Sets the margins `sync_items` keys on.
         let _s = crate::devtools::span("editor: outline");
         self.update_catalogue(window);
+        // The held gap's page rows, once for the whole paint: every row reads its shift from
+        // here, so a table's cells cost nothing extra (`text_drag::gap_rows`).
+        self.paint_gap_rows.set(self.gap_rows());
+        // A moving glide needs a frame every time, and the cached view only re-renders when it
+        // is dirtied: the next-frame callback dirties it (and asks for the frame), and this
+        // render schedules the next one. `frame` clears the state the frame a glide lands, so
+        // the chain ends there and nothing is asked for at rest.
+        if reflow_live && self.reflow.borrow().active() {
+            #[cfg(test)]
+            self.reflow.borrow().note_request();
+            window.request_animation_frame();
+            let this = cx.entity();
+            window.on_next_frame(move |_, cx| {
+                // The editor's notify dirties its ancestor views, so the page re-renders with it;
+                // the margin is its own cached view and follows through `follow_key`.
+                this.update(cx, |_, cx| cx.notify());
+            });
+        }
         #[allow(
             dropping_copy_types,
             reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
@@ -2649,6 +3116,10 @@ impl Editor {
         let takes_text = !read_only && self.vim_accepts_text();
         let ime_off = focused && self.vim_wants_ime_off();
         let vim_keys = !read_only && !takes_text;
+        // 代码编辑器快捷键 (docs/plans/code-editor-keys.md): the standard keys keep
+        // matching through "Editor"; the code bindings in "EditorCode" win the
+        // strokes they share, being bound later at the same depth.
+        let code_mode = !read_only && crate::settings::code_keys();
         let vim_corner = (focused && !self.history_drawer && self.vim_enabled()).then(|| {
             div()
                 .absolute()
@@ -2905,6 +3376,8 @@ impl Editor {
                 "EditorRO"
             } else if vim_keys {
                 "EditorVim"
+            } else if code_mode {
+                "Editor EditorCode"
             } else {
                 "Editor"
             })
@@ -2964,8 +3437,12 @@ impl Editor {
                     .on_drag_move(cx.listener(Self::file_drag_move))
                     .on_drop(cx.listener(Self::drop_files))
                     .child(
-                        super::page::note_page(self.page.clone(), cx.processor(Self::render_item))
-                            .size_full(),
+                        super::page::note_page(
+                            self.page.clone(),
+                            cx.processor(Self::render_item),
+                            cx.processor(Self::page_decorations),
+                        )
+                        .size_full(),
                     )
                     .children(caret_glide)
                     .children(hint),
@@ -3125,54 +3602,7 @@ fn divider(height: f32, color: Hsla) -> AnyElement {
 /// How long 放大 / 缩小's percentage stays before it fades (s).
 const ZOOM_BADGE: f32 = 1.;
 
-impl R<'_> {
-    fn spec_for_feishu(&self, b: &Block, env: Env) -> TextSpec {
-        // The feishu base only supplies defaults: whatever the theme sets wins, as on craft.
-        let st = theme::style();
-        let mut spec = TextSpec::body();
-        if env.cell {
-            spec.size = theme::doc_len(st.num("table.size"));
-            spec.line_height = theme::doc_len(st.num("table.line-height"));
-        }
-        if let BlockKind::Heading { level, .. } = b.kind {
-            let m = theme::heading_metrics(level);
-            spec.size = m.size;
-            spec.line_height = m.line_height;
-            spec.weight = theme::heading_weight(level);
-            spec.letter_spacing = spec.size * -0.02;
-            if let Some(c) = theme::heading_color(level) {
-                spec.color = c;
-            }
-            let f = theme::heading_font(level);
-            if f != theme::body_font() {
-                spec.font = Some(f);
-            }
-        }
-        // design/mockup.html `.callout .prose`: 18.5 px on 27.75
-        if env.in_callout && matches!(b.kind, BlockKind::Text) {
-            spec.size = theme::doc_len(18.5);
-            spec.line_height = theme::doc_len(27.75);
-        }
-        spec.dim_marks = env.quote;
-        if env.quote {
-            spec.italic = st.flag("quote.italic");
-        }
-        if let Some(c) = env.color {
-            spec.color = c;
-        }
-        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
-        if let BlockKind::Todo { done } = b.kind {
-            spec.size = theme::doc_len(19.);
-            spec.line_height = theme::doc_len(29.45);
-            if done {
-                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
-                spec.strike_all = true;
-            }
-        }
-        footnote_def_style(b, &mut spec, Theme::text_caption());
-        spec
-    }
-}
+impl R<'_> {}
 
 /// A Markdown footnote's `[^id]: …` line: as footnotes are set, smaller (.875em) and in the caption colour.
 fn footnote_def_style(b: &Block, spec: &mut TextSpec, caption: Hsla) {
@@ -3349,7 +3779,7 @@ impl R<'_> {
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
-            BlockKind::Table(t) => self.table(b, t, env.root, env.width, cx),
+            BlockKind::Table(t) => self.table(b, t, env.root, env.width, env.row_shift, cx),
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
             BlockKind::Raw { tag, .. } => div()
@@ -3383,22 +3813,25 @@ impl R<'_> {
             && self.ed.core.sel.head.block == b.id
             && !self.ed.core.in_block_mode();
         let selected = self.selected.contains(&b.id) || atomic_sel;
-        let handle =
-            (!env.cell && !env.in_callout && !self.ghost && self.ed.handle_block() == Some(b.id))
-                .then(|| {
-                    let first_line = match &b.kind {
-                        BlockKind::Text
-                        | BlockKind::Heading { .. }
-                        | BlockKind::Bullet
-                        | BlockKind::Ordered { .. }
-                        | BlockKind::Todo { .. } => self.spec_for(b, env).line_height,
-                        // Centered on the first code line (3px below the block top).
-                        BlockKind::Code { .. } => 32.,
-                        _ => 26.,
-                    };
-                    self.ed.handle(b.id, first_line, cx)
-                })
-                .flatten();
+        let handle = (!env.root
+            && !env.cell
+            && !env.in_callout
+            && !self.ghost
+            && self.ed.handle_block() == Some(b.id))
+        .then(|| {
+            let first_line = match &b.kind {
+                BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. } => self.spec_for(b, env).line_height,
+                // Centered on the first code line (3px below the block top).
+                BlockKind::Code { .. } => 32.,
+                _ => 26.,
+            };
+            self.ed.handle(b.id, first_line, cx)
+        })
+        .flatten();
         // `.background-mask`: behind the block, inset like the selection
         // mask; a flattened subtree's rows continue it below.
         let bg =
@@ -3447,7 +3880,8 @@ impl R<'_> {
             .child(content)
             .child(record_bounds(b.id, self.bounds.clone()))
             .children(handle)
-            .children(self.fold_button(b, env, cx))
+            // A page-root block's fold button is hosted by the page element (phase 4).
+            .children((!env.root).then(|| self.fold_button(b, env, cx)).flatten())
             .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
             .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
             .when(atomic_caret && self.focused, |d| {
@@ -3485,13 +3919,15 @@ impl R<'_> {
             _ => None,
         };
         let (lh, size, weight) = (spec.line_height, spec.size, spec.weight);
-        let mut el = self.text_el(b.id, &b.text, spec, b.align, placeholder);
         // A doc whose only block is empty shows the "first-line placeholder"
         // instead: #8f959e (measured) and 2px in from the content edge.
-        if matches!(b.kind, BlockKind::Text) && self.only_empty_block(b) {
-            el.placeholder_color = Some(Theme::text_placeholder());
-            el.placeholder_dx = 2.;
-        }
+        let only_empty = matches!(b.kind, BlockKind::Text) && self.only_empty_block(b);
+        let el = self.text_el(b.id, &b.text, spec, b.align, placeholder, |el| {
+            if only_empty {
+                el.placeholder_color = Some(Theme::text_placeholder());
+                el.placeholder_dx = 2.;
+            }
+        });
         let BlockKind::Heading { .. } = b.kind else {
             return div()
                 .child(el)
@@ -3520,7 +3956,7 @@ impl R<'_> {
                 )
                 .child(div().flex_1().min_w_0().child(el))
                 .into_any_element(),
-            None => el.into_any_element(),
+            None => el,
         };
         div()
             .child(line)
@@ -3642,7 +4078,7 @@ impl R<'_> {
                     .into_any_element()
             }
         };
-        let el = self.text_el(b.id, &b.text, spec, b.align, None);
+        let el = self.text_el(b.id, &b.text, spec, b.align, None, |_| {});
         // To-do rows get a faint 4px-rounded fill while hovered or holding the caret.
         let todo = matches!(b.kind, BlockKind::Todo { .. });
         let core = &self.ed.core;
@@ -3708,6 +4144,7 @@ impl R<'_> {
             metrics: None,
             breaks: None,
             shift: Point::default(),
+            drag_shift: px(0.),
             caption_math: false,
         };
         // Line numbers follow the wrapped rows of the last layout.
@@ -3722,11 +4159,13 @@ impl R<'_> {
             v
         };
         let text = b.text.text.clone();
-        let mut el = self.text_el(id, &b.text, spec, Align::Left, None);
-        if lang != "Plain Text" {
-            let lang = lang.to_string();
-            el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
-        }
+        let highlight_lang = (lang != "Plain Text").then(|| lang.to_string());
+        let el = self.text_el(id, &b.text, spec, Align::Left, None, |el| {
+            if let Some(lang) = highlight_lang {
+                el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
+            }
+            el.fit_content = !wrap;
+        });
         // Header: fold triangle, caption at x 29, then the toolbar (22 tall,
         // right-aligned), revealed on hover / while editing.
         let editing = self.focused && self.ed.core.sel.head.block == id;

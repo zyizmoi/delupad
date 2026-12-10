@@ -50,7 +50,7 @@ rm -rf "$bundle"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$root/target/release/delu-pad" "$exe"
 iconutil -c icns "$iconset" -o "$contents/Resources/AppIcon.icns"
-cp "$root/LICENSE" "$root/THIRD_PARTY.md" "$contents/Resources/"
+cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$root/THIRD_PARTY.md" "$contents/Resources/"
 cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

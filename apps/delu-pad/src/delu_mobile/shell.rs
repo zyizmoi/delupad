@@ -23,26 +23,21 @@ fn c(t: Token) -> gpui::Hsla {
 
 /// "2 min ago", "yesterday" or "28 Nov" for a library row, from the file's modified time.
 pub(crate) fn when_at(m: u64) -> String {
-    let now = delu_doc::time::now();
-    if m == 0 {
-        return String::new();
+    crate::ui::when(m)
+}
+
+/// A phone library row's second line: the active note's reader notes, every other note's edited
+/// time (owner Q7). No sidecar read per row; the count is the open note's in-memory one.
+fn note_meta(r: &crate::sidebar_model::TreeRow, active: bool, now_notes: usize) -> String {
+    let when = when_at(r.modified);
+    if active && now_notes > 0 {
+        format!(
+            "{when} \u{b7} {}",
+            crate::plural::counted(now_notes, "margin note")
+        )
+    } else {
+        when
     }
-    let day = |s: u64| {
-        let (y, mo, d, ..) = delu_doc::time::civil(s);
-        (y, mo, d)
-    };
-    let age = now.saturating_sub(m);
-    if age < 3600 * 24 && day(m) == day(now) {
-        return crate::delu_reader::state::ago((now * 1000) as i64, (m * 1000) as i64);
-    }
-    if age < 3600 * 48 && now.saturating_sub(86_400) / 86_400 == m / 86_400 {
-        return "yesterday".into();
-    }
-    let (_, mo, d, ..) = delu_doc::time::civil(m);
-    const MON: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    format!("{d} {}", MON[(mo.clamp(1, 12) - 1) as usize])
 }
 
 /// Row metrics: the phone's library rows and the tablet sidebar's, both at touch density.
@@ -82,6 +77,10 @@ const TABLET: Rows = Rows {
 /// The "Notes" (and "Linked here") label's height at touch density: `touch_label`'s 16 px above,
 /// 16 px line and 6 px below. The drawer counts it to scroll the current note into view.
 const NOTE_LABEL_H: f32 = 16. + 16. + 6.;
+
+/// The recognizer's touch slop: under 8 px a finger is still a tap, so the drawer must not claim
+/// its pan (and must not turn a scrim tap into a swipe). GPUI uses the same distance.
+const TOUCH_SLOP: f32 = 8.;
 
 /// One row of the phone library's list. The quick rows and the "Notes" label scroll with the
 /// notes, in the same order they always had; a frame builds only the rows in view.
@@ -135,11 +134,16 @@ impl PhoneLayout {
 /// critically damped curve that turns at most once and never passes its end, so the drawer flows
 /// instead of bouncing. The edge's bow (T3, a page turned down) is read from the same state: the
 /// arc of the settle across the move, the finger's speed while it drags; nothing at rest.
+/// GPUI's fling steps after the finger lifts are not a second drag; the release's speed goes into
+/// the settle instead.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DrawerFlow {
     p: f32,
     run: Option<DrawerRun>,
     drag: Option<DrawerDrag>,
+    /// A fling is still sending scroll steps after the finger lifted; ignore them until the next
+    /// touch's `Started` step, or the drawer would be dragged again by a phantom finger.
+    flinging: bool,
     /// Tests: play at this level without touching the process-wide setting.
     #[cfg(test)]
     forced: Option<motion::Level>,
@@ -187,9 +191,10 @@ impl DrawerFlow {
     pub(crate) fn p(&self) -> f32 {
         self.p
     }
-    /// A finger owns the drawer (frames come from its events, not a settle).
-    pub(crate) fn dragging(&self) -> bool {
-        self.drag.is_some_and(|d| d.claimed)
+    /// A finger's pan is being tracked, claimed or still deciding its axis. The list's vertical
+    /// scroll is tracked too, so the release can forget it.
+    pub(crate) fn has_drag(&self) -> bool {
+        self.drag.is_some()
     }
 
     /// Lands at once: the layout no longer shows a drawer, or Off.
@@ -197,14 +202,18 @@ impl DrawerFlow {
         self.p = if open { 1. } else { 0. };
         self.run = None;
         self.drag = None;
+        self.flinging = false;
     }
 
     /// Starts (or retargets) the settle toward `open`. Off lands at once; a settle already going
     /// the same way is left alone.
     pub(crate) fn show(&mut self, open: bool, over: std::time::Duration) {
-        if self.drag.is_some() {
+        // Only a claimed drag owns the drawer. An unclaimed one is the list's vertical scroll:
+        // it must not hold the settle, or a drawer closed after a scroll would never leave.
+        if self.drag.is_some_and(|d| d.claimed) {
             return;
         }
+        self.drag = None;
         let to = if open { 1. } else { 0. };
         if self.run.is_some_and(|r| r.to == to) {
             return;
@@ -223,20 +232,31 @@ impl DrawerFlow {
         });
     }
 
+    /// A new press proves the previous gesture is over: drop a release that never arrived, so a
+    /// phantom claim cannot hold the drawer open after the next close.
+    pub(crate) fn let_go(&mut self) {
+        self.drag = None;
+        self.flinging = false;
+    }
+
     /// One frame: advances a settle or lets a still finger's edge settle flat. True when another
     /// frame is due.
     pub(crate) fn tick(&mut self) -> bool {
-        if let Some(d) = self.drag.as_mut() {
+        // A claimed drag owns the drawer until the finger lifts; an unclaimed one (the list's
+        // vertical scroll) owns nothing, even if its release never arrives.
+        if let Some(mut d) = self.drag.filter(|d| d.claimed) {
             let idle = web_time::Instant::now().saturating_duration_since(d.at);
             if idle >= std::time::Duration::from_millis(80) && d.v != 0. {
                 d.v *= 0.5;
                 if d.v.abs() < 0.02 {
                     d.v = 0.;
                 }
+                self.drag = Some(d);
                 return true;
             }
             return false;
         }
+        self.drag = None;
         let Some(run) = self.run else { return false };
         match motion::drawer_flow(run.from, run.to, run.v0, motion::since(run.at), run.over) {
             Some(p) => {
@@ -254,7 +274,7 @@ impl DrawerFlow {
     /// The leading edge's bow this frame, px into the page: T3's arc across a settle, the finger's
     /// speed while it drags. Zero at rest, so no path is built.
     pub(crate) fn bend(&self) -> f32 {
-        if let Some(d) = self.drag {
+        if let Some(d) = self.drag.filter(|d| d.claimed) {
             return motion::drag_bend(d.v);
         }
         let Some(run) = self.run else { return 0. };
@@ -268,7 +288,23 @@ impl DrawerFlow {
     /// A pan step over the drawer (a touch drag): `dx`/`dy` in px, `width` the drawer's. Claims
     /// the gesture only when it is mostly sideways, so the drawer's list still scrolls. True
     /// while the drawer owns the pan.
-    pub(crate) fn drag_by(&mut self, dx: f32, dy: f32, width: f32) -> bool {
+    pub(crate) fn drag_by(&mut self, dx: f32, dy: f32, width: f32, phase: TouchPhase) -> bool {
+        if phase == TouchPhase::Started {
+            // A new gesture's slop and speed are its own: never accumulate onto a drag whose
+            // release was lost.
+            self.flinging = false;
+            self.drag = Some(DrawerDrag {
+                spent_x: 0.,
+                spent_y: 0.,
+                claimed: false,
+                last_p: self.p,
+                v: 0.,
+                at: web_time::Instant::now(),
+            });
+        }
+        if self.flinging {
+            return false;
+        }
         let width = width.max(1.);
         let (claimed, p) = {
             let d = self.drag.get_or_insert(DrawerDrag {
@@ -282,7 +318,7 @@ impl DrawerFlow {
             d.spent_x += dx.abs();
             d.spent_y += dy.abs();
             if !d.claimed {
-                if d.spent_x < 8. || d.spent_x < d.spent_y * 1.2 {
+                if d.spent_x < TOUCH_SLOP || d.spent_x < d.spent_y * 1.2 {
                     return false;
                 }
                 d.claimed = true;
@@ -305,14 +341,14 @@ impl DrawerFlow {
     }
 
     /// The finger lifted: the drawer settles open or shut from where it is, carrying the finger's
-    /// speed (clamped so it cannot pass the end). Returns whether it stays open.
-    pub(crate) fn release(&mut self) -> bool {
-        let Some(d) = self.drag.take() else {
-            return self.p >= 0.5;
-        };
+    /// speed (clamped so it cannot pass the end). `Some(open)` for a claimed drag; `None` for a
+    /// pan that was the list's (or none at all): it is forgotten and settles nothing.
+    pub(crate) fn release(&mut self) -> Option<bool> {
+        let d = self.drag.take()?;
         if !d.claimed {
-            return self.p >= 0.5;
+            return None;
         }
+        self.flinging = true;
         // a flick decides even from the far side of the halfway point
         let open = if d.v.abs() > 1.2 {
             d.v > 0.
@@ -340,7 +376,7 @@ impl DrawerFlow {
                 over,
             });
         }
-        open
+        Some(open)
     }
 }
 
@@ -543,7 +579,11 @@ impl Workspace {
                 c(Token::Ink2)
             })
             .when(active, |d| {
-                d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
+                d.bg(c(Token::Paper3)).font_weight(FontWeight(650.)).child(
+                    div().absolute().inset_0().when(cfg!(test), |d| {
+                        d.debug_selector(|| "active-touch-row".into())
+                    }),
+                )
             })
             .when(hover && !active, |d| {
                 d.hover(|s| s.bg(Theme::sidebar_hover()))
@@ -602,6 +642,7 @@ impl Workspace {
                                 c(Token::Ink3)
                             })
                             .mt(px(1.))
+                            .when(cfg!(test), |d| d.debug_selector(|| "touch-sub".into()))
                             .when(cfg!(test) && is_refused, |d| {
                                 d.debug_selector(|| "refused-sentence".into())
                             })
@@ -649,9 +690,11 @@ impl Workspace {
                 // A file the library cannot read opens its explanation, not a document
                 if let Some(path) = &refused_path {
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     w.open_refused(path, cx);
                 } else if key == "graph" {
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     if open_id == "all-connections" {
                         w.gx_show_connections(cx);
                     } else {
@@ -661,6 +704,7 @@ impl Workspace {
                     // Today, Inbox and Pinned are pages, as on the desktop: the drawer closes under
                     // the page it opened, and the workspace root takes the keys (B2-25)
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     if let Some(kind) = crate::delu_shell::Quick::ALL
                         .into_iter()
                         .find(|q| q.title() == open_id)
@@ -673,9 +717,11 @@ impl Workspace {
                     // The name opens the folder page (navigation spec §14 Q1); the drawer closes
                     // over it, as opening a note does. Its chevron is the fold.
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     w.sidebar_click(&open_id, window, cx);
                 } else {
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     w.open(&open_id, window, cx);
                 }
             }))
@@ -684,8 +730,14 @@ impl Workspace {
 
     /// The rows the drawer and the pinned touch sidebar list: Today, Inbox, Pinned and Graph, then
     /// the sidebar model's rows under "Notes".
-    fn touch_list(&mut self, m: Rows, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
+    fn touch_list(
+        &mut self,
+        m: Rows,
+        phone: bool,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, AnyElement) {
         let ink3 = c(Token::Ink3);
+        let now_notes = if phone { self.reader.live().count() } else { 0 };
         let current = if self.view == View::Doc {
             self.current.clone()
         } else {
@@ -816,7 +868,7 @@ impl Workspace {
                     "doc",
                     &r.id,
                     r.title.to_string(),
-                    None,
+                    phone.then(|| note_meta(r, active, if active { now_notes } else { 0 })),
                     None,
                     None,
                     true,
@@ -1063,17 +1115,7 @@ impl Workspace {
                             )
                         } else {
                             let active = current.as_deref() == Some(r.id.as_str());
-                            let sub = {
-                                let when = when_at(r.modified);
-                                if active && now_notes > 0 {
-                                    format!(
-                                        "{when} \u{b7} {}",
-                                        crate::plural::counted(now_notes, "margin note")
-                                    )
-                                } else {
-                                    when
-                                }
-                            };
+                            let sub = note_meta(r, active, now_notes);
                             w.touch_row(
                                 "doc",
                                 &r.id,
@@ -1119,6 +1161,110 @@ impl Workspace {
         .into_any_element()
     }
 
+    /// The phone library's footer, shared by the home screen and the drawer over a note.
+    fn phone_library_footer(
+        &self,
+        lib_name: &str,
+        files: usize,
+        safe_bottom: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ink3 = c(Token::Ink3);
+        div()
+            .flex_none()
+            .debug_selector(|| "lib-footer".into())
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(10.))
+            .pt(px(8.))
+            .pb(px((safe_bottom - 2.).max(8.)))
+            .bg(c(Token::Paper2))
+            .border_t_1()
+            .border_color(c(Token::Rule))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .debug_selector(|| "lib-foot-text".into())
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(11.5))
+                    .text_color(ink3)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(40.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .debug_selector(|| "lib-foot-name".into())
+                            .child(if lib_name.is_empty() {
+                                "Delu Notes".to_string()
+                            } else {
+                                lib_name.to_owned()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .debug_selector(|| "lib-foot-count".into())
+                            .child(format!("\u{b7} {}", crate::plural::counted(files, "file"))),
+                    ),
+            )
+            .children((!self.refused.is_empty()).then(|| {
+                div()
+                    .flex_none()
+                    .text_color(c(Token::Ink2))
+                    .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
+            }))
+            .child(
+                div()
+                    .id("lib-folder")
+                    .debug_selector(|| "lib-folder".into())
+                    .size(px(48.))
+                    .flex_none()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Raised))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(icon("folder-plus", 20., c(Token::Ink)))
+                    .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx))),
+            )
+            .child(
+                div()
+                    .id("lib-new")
+                    .debug_selector(|| "lib-new".into())
+                    .h(px(48.))
+                    .flex_none()
+                    .px(px(10.))
+                    .rounded_full()
+                    .bg(c(Token::Ink))
+                    .text_color(c(Token::Paper))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(14.))
+                    .font_weight(FontWeight(600.))
+                    .cursor_pointer()
+                    .child(icon("pen-line", 16., c(Token::Paper)))
+                    .child("New note")
+                    .on_click(cx.listener(|w, _, window, cx| {
+                        w.mobile.drawer = false;
+                        w.mobile.notify_layer(cx);
+                        w.new_doc(window, cx)
+                    })),
+            )
+            .into_any_element()
+    }
     /// The phone's library screen (design/mobile/phone-library.png): the home screen of the app.
     pub(crate) fn mobile_library(
         &mut self,
@@ -1185,6 +1331,7 @@ impl Workspace {
             );
         let search = div()
             .id("lib-search")
+            .debug_selector(|| "lib-search".into())
             .flex_none()
             .mx(px(14.))
             .mt(px(2.))
@@ -1203,101 +1350,11 @@ impl Workspace {
             .cursor_text()
             .child(icon("dl-search", 18., ink3))
             .child("Search or jump to\u{2026}")
-            .on_click(cx.listener(|_, _, window, cx| {
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                cx.stop_propagation();
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
-        let footer = div()
-            .flex_none()
-            .debug_selector(|| "lib-footer".into())
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(14.))
-            .pt(px(8.))
-            .pb(px((safe.bottom - 2.).max(8.)))
-            .bg(c(Token::Paper2))
-            .border_t_1()
-            .border_color(c(Token::Rule))
-            .child(
-                // The words give way to the buttons, as the design's dock does; inside them the
-                // library's name gives way first, so the count is never cut mid-word (QA 60 F8:
-                // "Umbrella Notes · 155 fi…" lost the word "files" under New note at 390).
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .debug_selector(|| "lib-foot-text".into())
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(11.5))
-                    .text_color(ink3)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .debug_selector(|| "lib-foot-name".into())
-                            .child(if lib_name.is_empty() {
-                                "Delu Notes".to_string()
-                            } else {
-                                lib_name
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .debug_selector(|| "lib-foot-count".into())
-                            .child(format!("\u{b7} {}", crate::plural::counted(files, "file"))),
-                    ),
-            )
-            .children((!self.refused.is_empty()).then(|| {
-                div()
-                    .flex_none()
-                    .text_color(c(Token::Ink2))
-                    .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
-            }))
-            .child(
-                div()
-                    .id("lib-folder")
-                    .debug_selector(|| "lib-folder".into())
-                    .size(px(48.))
-                    .flex_none()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(c(Token::Rule2))
-                    .bg(c(Token::Raised))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(icon("folder-plus", 20., c(Token::Ink)))
-                    .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx))),
-            )
-            .child(
-                div()
-                    .id("lib-new")
-                    .debug_selector(|| "lib-new".into())
-                    .h(px(48.))
-                    .flex_none()
-                    .px(px(18.))
-                    .rounded_full()
-                    .bg(c(Token::Ink))
-                    .text_color(c(Token::Paper))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(15.))
-                    .font_weight(FontWeight(600.))
-                    .cursor_pointer()
-                    .child(icon("pen-line", 18., c(Token::Paper)))
-                    .child("New note")
-                    .on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx))),
-            );
+            });
+        let footer = self.phone_library_footer(&lib_name, files, safe.bottom, cx);
         let _ = window;
         div()
             .size_full()
@@ -1336,7 +1393,9 @@ impl Workspace {
         self.sync_sidebar_model(tops.len() <= 1);
         let files = self.sidebar_model.files;
         let env = super::env(cx);
-        let (quick, notes) = self.touch_list(TABLET, cx);
+        let compact = env.layout == super::Layout::Compact;
+        let m = if compact { PHONE } else { TABLET };
+        let (quick, notes) = self.touch_list(m, compact, cx);
         let linked: Vec<(String, String)> = if self.view == View::Doc {
             self.shell.linked_notes().to_vec()
         } else {
@@ -1355,7 +1414,7 @@ impl Workspace {
                 false,
                 false,
                 None,
-                TABLET,
+                m,
                 cx,
             ));
         }
@@ -1371,10 +1430,10 @@ impl Workspace {
                 Some(icon("dl-graph", 18., ink3).into_any_element()),
                 Some(n),
                 false,
-                self.gx.panel,
+                self.gx.note_connections,
                 false,
                 None,
-                TABLET,
+                m,
                 cx,
             ));
         }
@@ -1415,9 +1474,26 @@ impl Workspace {
                         .child(icon("dl-chev-d", 16., ink3)),
                     cx,
                 ),
-            );
+            )
+            .children(compact.then(|| {
+                div()
+                    .id("sb-settings")
+                    .debug_selector(|| "sb-settings".into())
+                    .size(px(48.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(icon("sliders", 20., c(Token::Ink2)))
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.mobile.drawer = false;
+                        w.mobile.notify_layer(cx);
+                        w.show_view(View::Settings, cx)
+                    }))
+            }));
         let search = div()
             .id("sb-search")
+            .debug_selector(|| "sb-search".into())
             .flex_none()
             .mx(px(12.))
             .mt(px(4.))
@@ -1437,87 +1513,99 @@ impl Workspace {
             .cursor_text()
             .child(icon("dl-search", 16., ink3))
             .child("Search or jump to\u{2026}")
-            .children(env.input.hardware_keyboard().then(|| {
-                div()
-                    .ml_auto()
-                    .px(px(5.))
-                    .py(px(3.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(c(Token::Rule2))
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(10.5))
-                    .line_height(px(10.5))
-                    .child("\u{2318}K")
+            .children(crate::shortcuts::show_hints().then(|| {
+                crate::design::badge::key_hint_style(
+                    div()
+                        .debug_selector(|| "sb-search-hint".into())
+                        .ml_auto()
+                        .px(px(5.))
+                        .py(px(3.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(c(Token::Rule2)),
+                )
+                .child(crate::shortcuts::keys("\u{2318} + K"))
             }))
-            .on_click(cx.listener(|w, _, window, cx| {
-                w.mobile.drawer = false;
-                window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
-        let foot = div()
-            .flex_none()
-            .debug_selector(|| "sb-footer".into())
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .pl(px(18.))
-            .pr(px(4.))
-            .pt(px(4.))
-            .pb(px((env.safe.bottom - 6.).max(4.)))
-            .border_t_1()
-            .border_color(c(Token::Rule))
-            .font_family(crate::theme::MONO_FONT)
-            .text_size(px(11.5))
-            .text_color(ink3)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .debug_selector(|| "sb-foot-text".into())
-                    .child(format!(
-                        "{lib_name} \u{b7} {}",
-                        crate::plural::counted(files, "file")
-                    )),
-            )
-            .children((!self.refused.is_empty()).then(|| {
-                div()
-                    .flex_none()
-                    .text_color(c(Token::Ink2))
-                    .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
-            }))
-            .child(
-                div()
-                    .id("sb-new")
-                    .debug_selector(|| "sb-new".into())
-                    .size(px(48.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(icon("pen-line", 20., c(Token::Ink2)))
-                    .on_click(cx.listener(|w, _, window, cx| {
-                        w.mobile.drawer = false;
-                        w.new_doc(window, cx)
-                    })),
-            )
-            .child(
-                div()
-                    .id("sb-settings")
-                    .debug_selector(|| "sb-settings".into())
-                    .size(px(48.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(icon("sliders", 20., c(Token::Ink2)))
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.mobile.drawer = false;
-                        w.show_view(View::Settings, cx)
-                    })),
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, window, cx| {
+                    cx.stop_propagation();
+                    w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
+                    window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
+                }),
             );
+        let foot = if compact {
+            self.phone_library_footer(&lib_name, files, env.safe.bottom, cx)
+        } else {
+            div()
+                .flex_none()
+                .debug_selector(|| "sb-footer".into())
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .pl(px(18.))
+                .pr(px(4.))
+                .pt(px(4.))
+                .pb(px((env.safe.bottom - 6.).max(4.)))
+                .border_t_1()
+                .border_color(c(Token::Rule))
+                .font_family(crate::theme::MONO_FONT)
+                .text_size(px(11.5))
+                .text_color(ink3)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .debug_selector(|| "sb-foot-text".into())
+                        .child(format!(
+                            "{lib_name} \u{b7} {}",
+                            crate::plural::counted(files, "file")
+                        )),
+                )
+                .children((!self.refused.is_empty()).then(|| {
+                    div()
+                        .flex_none()
+                        .text_color(c(Token::Ink2))
+                        .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
+                }))
+                .child(
+                    div()
+                        .id("sb-new")
+                        .debug_selector(|| "sb-new".into())
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(icon("pen-line", 20., c(Token::Ink2)))
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.mobile.drawer = false;
+                            w.mobile.notify_layer(cx);
+                            w.new_doc(window, cx)
+                        })),
+                )
+                .child(
+                    div()
+                        .id("sb-settings")
+                        .debug_selector(|| "sb-settings".into())
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(icon("sliders", 20., c(Token::Ink2)))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.mobile.drawer = false;
+                            w.mobile.notify_layer(cx);
+                            w.show_view(View::Settings, cx)
+                        })),
+                )
+                .into_any_element()
+        };
         let _ = window;
         div()
             .w(px(width))
@@ -1544,11 +1632,9 @@ impl Workspace {
                     .overflow_y_scroll()
                     .track_scroll(&self.list_scroll)
                     .child(quick)
-                    .child(Self::touch_label("Notes", TABLET))
+                    .child(Self::touch_label("Notes", m))
                     .child(notes)
-                    .children(
-                        (!linked.is_empty()).then(|| Self::touch_label("Linked here", TABLET)),
-                    )
+                    .children((!linked.is_empty()).then(|| Self::touch_label("Linked here", m)))
                     .child(linked_rows),
             )
             .child(foot)
@@ -1564,6 +1650,10 @@ impl Workspace {
     pub(crate) fn sync_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.mobile.drawer;
         let was = std::mem::replace(&mut self.mobile.drawer_shown, open);
+        #[cfg(feature = "perf-hud")]
+        if open != was {
+            gpui::render_counts::set_trigger(if open { "drawer:open" } else { "drawer:close" });
+        }
         self.mobile.opening = open && !was;
         if self.mobile.opening {
             // The drawer takes the keys as it arrives, in this frame: the note cannot be typed
@@ -1680,6 +1770,10 @@ impl Workspace {
                     .size_full(),
                 )
         });
+        // An event listener has no rendered view: `window.request_animation_frame()` would call
+        // `current_view()` with an empty stack and panic (Android's swipe-close crash). The
+        // workspace's own id is stable; notifying it asks for the same next frame without a paint.
+        let me = cx.entity().downgrade();
         let drawer = div()
             .id("drawer")
             .debug_selector(|| "mobile-drawer".into())
@@ -1691,33 +1785,91 @@ impl Workspace {
             // a press on it is the drawer's own: it never reaches the note beneath
             .occlude()
             .shadow(crate::design::shadow::popover())
+            // A fresh press proves the last touch is over, even if its release was lost.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, _, _| {
+                    w.mobile.drawer_flow.let_go();
+                }),
+            )
             .child(self.drawer_long_press(cx))
-            // a finger's pan: the drawer follows it, and a flick past halfway settles it shut
-            // (touch pans arrive as scroll events)
-            .on_scroll(cx.listener(move |w, ev: &gpui::ScrollEvent, window, cx| {
-                let d = match ev.delta {
-                    gpui::ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
-                    gpui::ScrollDelta::Lines(l) => (l.x * 16., l.y * 16.),
-                };
-                if matches!(
-                    ev.touch_phase,
-                    gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
-                ) {
-                    if w.mobile.drawer_flow.dragging() {
-                        let open = w.mobile.drawer_flow.release();
-                        if !open {
-                            w.mobile.drawer = false;
-                        }
-                        window.request_animation_frame();
-                        cx.notify();
-                    }
-                } else if w.mobile.drawer_flow.drag_by(d.0, d.1, width) {
-                    cx.stop_propagation();
-                    window.refresh();
-                }
-            }))
             .child(side)
-            .children(edge);
+            .children(edge)
+            .child(
+                canvas(
+                    |bounds, _, _| bounds,
+                    move |_, _, window, _cx| {
+                        // A raw listener is not filtered by the live hit test: the drawer slides
+                        // out from under a touch's start point, but every step of that gesture
+                        // must still reach it. Painted last, its bubble listener runs before the
+                        // list's, so a claimed horizontal pan never scrolls the list.
+                        let me = me.clone();
+                        window.on_mouse_event(move |ev: &gpui::ScrollEvent, phase, window, cx| {
+                            if !phase.bubble() || ev.source != gpui::ScrollSource::Touch {
+                                return;
+                            }
+                            // Touch pans carry their start point in every phase; the gate is
+                            // checked once at Started, then remembered in `drawer_pan`.
+                            let start = ev.position;
+                            let inside = start.x >= px(0.) && start.x <= px(width * p);
+                            let d = match ev.delta {
+                                gpui::ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+                                gpui::ScrollDelta::Lines(l) => (l.x * 16., l.y * 16.),
+                            };
+                            let (mut claimed, mut refresh, mut notice) = (false, false, false);
+                            let _ = me.clone().update(cx, |w, cx| {
+                                let tracked = &mut w.mobile.drawer_pan;
+                                match ev.touch_phase {
+                                    gpui::TouchPhase::Started => {
+                                        *tracked = None;
+                                        if !inside {
+                                            return;
+                                        }
+                                        *tracked = Some(start);
+                                    }
+                                    gpui::TouchPhase::Moved if *tracked == Some(start) => {}
+                                    gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled => {
+                                        if tracked.take().is_none() {
+                                            return;
+                                        }
+                                        // A finger that lifted (or a cancelled gesture) can never
+                                        // hold the drawer: an unclaimed pan is forgotten too.
+                                        let released = if w.mobile.drawer_flow.has_drag() {
+                                            w.mobile.drawer_flow.release()
+                                        } else {
+                                            None
+                                        };
+                                        if released == Some(false) {
+                                            w.mobile.drawer = false;
+                                            w.mobile.notify_layer(cx);
+                                        }
+                                        notice = released.is_some();
+                                        return;
+                                    }
+                                    _ => return,
+                                }
+                                if w.mobile
+                                    .drawer_flow
+                                    .drag_by(d.0, d.1, width, ev.touch_phase)
+                                {
+                                    claimed = true;
+                                    refresh = true;
+                                }
+                            });
+                            if claimed {
+                                cx.stop_propagation();
+                            }
+                            if refresh {
+                                window.refresh();
+                            }
+                            if notice {
+                                App::notify(cx, me.entity_id());
+                            }
+                        });
+                    },
+                )
+                .size(px(0.)),
+            );
         Some(
             div()
                 .absolute()
@@ -1731,8 +1883,15 @@ impl Workspace {
                         .inset_0()
                         .occlude()
                         .bg(c(Token::Ink).opacity(0.28 * p))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|w, _, _, _| {
+                                w.mobile.drawer_flow.let_go();
+                            }),
+                        )
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.mobile.drawer = false;
+                            w.mobile.notify_layer(cx);
                             cx.notify()
                         })),
                 )
@@ -1779,6 +1938,7 @@ impl Workspace {
     /// Opens the library drawer, or shuts it. Opening is a playful moment: Delu perks up.
     pub(crate) fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
         self.mobile.drawer = !self.mobile.drawer;
+        self.mobile.notify_layer(cx);
         if self.mobile.drawer {
             crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
         }
@@ -1799,6 +1959,7 @@ impl Workspace {
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
             .unwrap_or_default();
         let count = self.reader.live().count();
+        // The count is the phone's status: "nothing to add" is a normal result and shows nothing.
         let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
         let record_more = self.more_btn_bounds.clone();
         div()
@@ -1841,31 +2002,37 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
-                    .children(self.gx_chip(cx).map(|(n, t, _)| {
-                        div()
-                            .id("phone-conn")
-                            .no_drag()
-                            .h(px(36.))
-                            .px(px(12.))
-                            .mr(px(6.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded_full()
-                            .bg(if self.gx.panel {
-                                c(Token::Rule2)
-                            } else {
-                                c(Token::Paper3)
-                            })
-                            .font_weight(FontWeight(650.))
-                            .text_size(px(14.))
-                            .text_color(ink)
-                            .cursor_pointer()
-                            .child(icon("dl-graph", 18., ink))
-                            .child(n.to_string())
-                            .children((t > 0).then(|| crate::delu_graph::ui::atoms::kg_plum(22.)))
-                            .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
-                    }))
+                    .children(self.gx_chip(cx).filter(|(n, t, p)| n + t + p > 0).map(
+                        |(n, t, _)| {
+                            div()
+                                .id("phone-conn")
+                                .when(cfg!(test), |d| d.debug_selector(|| "phone-conn".into()))
+                                .no_drag()
+                                .h(px(36.))
+                                .flex_none()
+                                .px(px(12.))
+                                .mr(px(6.))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .rounded_full()
+                                .bg(if self.gx.note_connections {
+                                    c(Token::Rule2)
+                                } else {
+                                    c(Token::Paper3)
+                                })
+                                .font_weight(FontWeight(650.))
+                                .text_size(px(14.))
+                                .text_color(ink)
+                                .cursor_pointer()
+                                .child(icon("dl-graph", 18., ink))
+                                .child(n.to_string())
+                                .children(
+                                    (t > 0).then(|| crate::delu_graph::ui::atoms::kg_plum(22.)),
+                                )
+                                .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+                        },
+                    ))
                     .children(
                         (self.current.is_some()
                             && self.reader.path.is_some()
@@ -1873,8 +2040,10 @@ impl Workspace {
                         .then(|| {
                             div()
                                 .id("phone-count")
+                                .when(cfg!(test), |d| d.debug_selector(|| "phone-count".into()))
                                 .no_drag()
                                 .h(px(36.))
+                                .flex_none()
                                 .px(px(12.))
                                 .flex()
                                 .items_center()
@@ -1890,7 +2059,13 @@ impl Workspace {
                                     18.,
                                     ink,
                                 ))
-                                .child(count.to_string())
+                                .child(
+                                    div()
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "phone-count-label".into())
+                                        })
+                                        .child(count.to_string()),
+                                )
                                 .on_click(
                                     cx.listener(|w, _, window, cx| {
                                         w.reader_toggle_notes(window, cx)
@@ -1954,8 +2129,11 @@ impl Workspace {
             k
         };
         let count = self.reader.live().count();
-        let reading = (self.reader.status == crate::delu_reader::state::Status::Reading)
+        let reading = self
+            .reader
+            .reading()
             .then_some(self.reader.read_to.unwrap_or(1));
+        let check_pressed = self.mobile.check_press.get() == Some(super::CheckSpot::Dock);
         let (w1, w2, w3, w4, w5) = (ws.clone(), ws.clone(), ws.clone(), ws.clone(), ws);
         let actions = BottomBarActions {
             search: Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -1981,10 +2159,11 @@ impl Workspace {
             count,
             &kinds,
             reading,
-            self.reader.consent_held,
             safe,
             super::env(cx).size.0,
             self.shell.check_hop(window),
+            check_pressed,
+            self.mobile.check_dock.clone(),
             actions,
         )
     }

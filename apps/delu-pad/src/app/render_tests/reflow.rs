@@ -1,0 +1,1239 @@
+//! Animated re-wrap, resize, cached margins and ink fades.
+//!
+//! Tests moved verbatim from `app::render_tests`; library data is temporary.
+
+use super::{
+    REFLOW_NOTE, assert_rewrap_fades, body_text, caret_point, column_and_fade, draw, forced_frame,
+    frame, open_reflow_note, open_with_text, painted_glyphs_at, reflow_state, select_text,
+    settle_open, text_block, text_drag_active,
+};
+use crate::app::Workspace;
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
+
+/// (units gliding, the largest painted offset, the largest row shift).
+fn reflow_paint(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (usize, f32, f32) {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_paint_debug())
+            .unwrap_or((0, 0., 0.))
+    })
+}
+
+/// The owner's sidebar landing: the slide runs as before, and when the room lands the text's new
+/// wrap is registered and every word glides from its old place to the new one over several
+/// frames, never in one; the state is gone the frame it lands.
+#[gpui::test]
+fn the_sidebar_landing_reflows_the_words(cx: &mut TestAppContext) {
+    for width in [1440., 1000.] {
+        sidebar_landing_at(cx, width);
+    }
+}
+
+fn sidebar_landing_at(cx: &mut TestAppContext, width: f32) {
+    let (ws, cx) = open_reflow_note(cx, width);
+    eprintln!(
+        "landing start {width}: switch {}",
+        crate::design::motion::reflow_animates()
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let mut landed = false;
+    for ms in (0..=336).step_by(8) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        if !crate::delu_mobile::metrics::sidebar_moving() {
+            landed = true;
+            break;
+        }
+    }
+    assert!(landed, "{width}: the sidebar did not land");
+    let (_, blocks, change, _) = reflow_state(&ws, cx);
+    let (units, by, _) = reflow_paint(&ws, cx);
+    assert!(
+        change.is_some() && blocks > 0 && units > 0 && by > 1.,
+        "{width}: the landing registered no word glide: change {change:?}, rows {blocks}, units {units}, offset {by:.1} px"
+    );
+    // The frame the width changed paints its start; the frames after it step the legs.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    let mut last = by;
+    let mut moved_frames = 0;
+    for ms in (0..=256).step_by(8) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let (active, _, _, _) = reflow_state(&ws, cx);
+        let (_, now, _) = reflow_paint(&ws, cx);
+        if now > 0.5 {
+            moved_frames += 1;
+        }
+        assert!(
+            now <= last + 0.5,
+            "{width}: the glide went back at {ms} ms: {last:.1} px -> {now:.1} px"
+        );
+        last = now;
+        if !active {
+            break;
+        }
+    }
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0,
+        "{width}: the glide never landed: {blocks} rows kept"
+    );
+    assert!(
+        moved_frames >= 3,
+        "{width}: the glide took {moved_frames} frames"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// A window width step: the column's place and width change at once; the words keep their painted
+/// place on that frame and glide to the new layout, ending exactly at it (at 1440 and 1000).
+#[gpui::test]
+fn a_window_width_step_glides_the_rewrap(cx: &mut TestAppContext) {
+    for (from, to) in [(1440., 1000.), (1000., 1440.)] {
+        window_width_step(cx, from, to);
+    }
+}
+
+fn window_width_step(cx: &mut TestAppContext, from: f32, to: f32) {
+    let (ws, cx) = open_reflow_note(cx, from);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (to, 900.));
+    let (_, blocks, change, _) = reflow_state(&ws, cx);
+    let (units, by, _) = reflow_paint(&ws, cx);
+    assert!(
+        change.is_some() && blocks > 0 && units > 0 && by > 1.,
+        "{from}->{to}: the step registered no word glide: change {change:?}, rows {blocks}, units {units}, offset {by:.1} px"
+    );
+    let mut last = by;
+    let mut moved_frames = 0;
+    for ms in (0..=256).step_by(8) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let (_, now, _) = reflow_paint(&ws, cx);
+        if now > 0.5 {
+            moved_frames += 1;
+        }
+        assert!(
+            now <= last + 0.5,
+            "{from}->{to}: the glide went back at {ms} ms: {last:.1} px -> {now:.1} px"
+        );
+        last = now;
+    }
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0,
+        "{from}->{to}: the glide never landed"
+    );
+    assert!(
+        moved_frames >= 3,
+        "{from}->{to}: the glide took {moved_frames} frames"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// A drag of the window's edge in steps: each new width retargets the glide to keep the painted
+/// place, and once the drag stops the words settle within the spring's time and ask for nothing.
+#[gpui::test]
+fn a_continuous_resize_chases_the_new_wrap(cx: &mut TestAppContext) {
+    let (ws, cx) = open_reflow_note(cx, 1440.);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    for (step, width) in [1380., 1300., 1200., 1100., 1000.].into_iter().enumerate() {
+        draw(cx, &ws, (width, 900.));
+        let (units, by, _) = reflow_paint(&ws, cx);
+        // The first step re-wraps the text (508 -> 448); the later ones only move the column's
+        // place (the pane is 540 from 1300 on, the text 408), which the column leg carries.
+        assert!(
+            by > 1. && (step > 0 || units > 0),
+            "the step to {width} lost the painted place: {units} units, {by:.1} px"
+        );
+    }
+    let mut last = reflow_paint(&ws, cx).1;
+    let mut moved_frames = 0;
+    for ms in (0..=256).step_by(8) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let (_, now, _) = reflow_paint(&ws, cx);
+        if now > 0.5 {
+            moved_frames += 1;
+        }
+        assert!(
+            now <= last + 0.5,
+            "the glide went back at {ms} ms: {last:.1} px -> {now:.1} px"
+        );
+        last = now;
+    }
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "the drag's glide never landed");
+    assert!(moved_frames >= 3, "the glide took {moved_frames} frames");
+    crate::design::motion::freeze(None);
+}
+
+/// Motion off (and reduced motion): the new wrap is laid out and painted at once, with no glide
+/// and no frame asked for.
+#[gpui::test]
+fn a_reflow_snaps_with_motion_off(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_reflow_note(cx, 1440.);
+    draw(cx, &ws, (1000., 900.));
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    let (units, by, _) = reflow_paint(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none() && units == 0 && by == 0.,
+        "Off animated the re-wrap: {change:?}, {units} units, {by:.1} px"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+}
+
+fn open_reflow_note_with_text<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+    width: f32,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, text);
+    crate::design::motion::set_reflow_for_test(true);
+    ws.update(cx, |w, _cx| {
+        w.sidebar_width = 800.;
+        w.sidebar_open = true;
+        w.sidebar_user = true;
+    });
+    draw(cx, &ws, (width, 900.));
+    draw(cx, &ws, (width, 900.));
+    settle_open(&ws, cx);
+    (ws, cx)
+}
+
+/// The re-wrap's own frame cost, measured (not asserted here: this is a debug build; the budget
+/// is the release frame). Run with
+/// `cargo test -p delu-pad --bin delu-pad frame_cost_of_a_reflow -- --ignored --nocapture`.
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn frame_cost_of_a_reflow(cx: &mut TestAppContext) {
+    let long = REFLOW_NOTE.repeat(12);
+    for (name, text) in [("this note", REFLOW_NOTE), ("a long note", long.as_str())] {
+        for width in [1440., 1000.] {
+            reflow_frame_cost(cx, name, text, width);
+        }
+    }
+}
+
+fn reflow_frame_cost(cx: &mut TestAppContext, name: &str, text: &str, width: f32) {
+    let (ws, cx) = open_reflow_note_with_text(cx, text, width);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    let mut draws = Vec::new();
+    // The layout frame that re-wraps, then the glides after it.
+    let t = std::time::Instant::now();
+    draw(cx, &ws, (if width == 1440. { 1000. } else { 1440. }, 900.));
+    let layout_ms = t.elapsed().as_secs_f64() * 1000.;
+    for step in 0..32u64 {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(step * 8)));
+        let t = std::time::Instant::now();
+        frame(&ws, cx);
+        draws.push(t.elapsed().as_secs_f64() * 1000.);
+    }
+    draws.sort_by(|a, b| a.total_cmp(b));
+    let p95 = draws[(draws.len() * 95 / 100).min(draws.len() - 1)];
+    println!(
+        "{name} at {width}: re-wrap layout frame(s) {layout_ms:.2} ms; glide frames median {:.2} ms, p95 {p95:.2} ms, max {:.2} ms",
+        draws[draws.len() / 2],
+        draws[draws.len() - 1]
+    );
+    crate::design::motion::freeze(None);
+}
+
+// ===== QA 70: the re-wrap's cached margin, Esc, Off and its frame cost =====
+
+/// The margin cards are a cached view of their own (`AnyView::cached`): the re-wrap must notify it
+/// on every frame it moves the card column, or the cards freeze at the glide's first paint, over
+/// the text after a load and past the window's right edge at 1280 (web QA 70 F1 and F4).
+#[gpui::test]
+fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext) {
+    let text = include_str!(
+        "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+    );
+    let (ws, cx) = open_with_text(cx, text);
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+    }
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let cards: Vec<String> = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .map(|c| format!("mn-card-{}", c.id))
+            .collect()
+    });
+    assert!(
+        cards.len() >= 2,
+        "a margin note to follow the text: {cards:?}"
+    );
+    // older than the arrival drift (D3): this walk is the re-wrap, not an entrance
+    ws.update(cx, |w, _| {
+        for c in &mut w.reader.cards {
+            c.at -= 10_000;
+        }
+    });
+    crate::design::motion::set_reflow_for_test(true);
+    // One frame at the window's current size, drawing both the editor and the page that holds the
+    // margin; the painted bounds are the frame's.
+    let one = |cx: &mut VisualTestContext| -> (gpui::Bounds<gpui::Pixels>, Vec<gpui::Bounds<gpui::Pixels>>) {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                if let Some(ed) = w.editor.clone() {
+                    ed.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, _| {
+            let text = window
+                .debug_bounds("page-text")
+                .expect("the text column is drawn");
+            let cards = cards
+                .iter()
+                .map(|id| window.debug_bounds(id).unwrap_or_else(|| panic!("{id} is drawn")))
+                .collect();
+            (text, cards)
+        })
+    };
+    let (rest_text, rest_cards) = one(cx);
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .reflow_cards_x())
+            .abs()
+            < px(0.5),
+        "the cards are at rest before a change"
+    );
+    for (i, card) in rest_cards.iter().enumerate() {
+        assert!(
+            (card.left() - (rest_text.right() + px(52.))).abs() < px(1.),
+            "card {i} sits in the margin at rest: {card:?} against the text {rest_text:?}"
+        );
+    }
+    // The step: 1440 -> 1280 with the sidebar open. On the change frame the cards are clamped
+    // to the window; the frames after it walk the column to the text's new right edge.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    let (change_text, change_cards) = one(cx);
+    assert!(
+        (change_text.right() - rest_text.right()).abs() > px(10.),
+        "the step changed the column: {rest_text:?} -> {change_text:?}"
+    );
+    // The window shrank under the old card column: on the glide's first frame it is clamped to
+    // the pane's right edge rather than running past the window (web QA 72 N4).
+    for (i, card) in change_cards.iter().enumerate() {
+        assert!(
+            card.right() <= px(1280.) + px(0.5),
+            "card {i} runs past the window on the glide's first frame: {card:?}"
+        );
+    }
+    let mut last: Vec<f32> = change_cards.iter().map(|b| f32::from(b.left())).collect();
+    let state = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.as_ref().expect("the note").read(cx);
+            (ed.follow_key(), f32::from(ed.reflow_cards_x()))
+        })
+    };
+    let (mut last_key, mut last_cards_x) = state(cx);
+    let mut moving_frames = 0;
+    for ms in (16..=320).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        let (text, cards) = one(cx);
+        let (key, cards_x) = state(cx);
+        let mut moved = false;
+        for (i, card) in cards.iter().enumerate() {
+            let now = f32::from(card.left());
+            assert!(
+                now <= last[i] + 0.5,
+                "card {i} went back at {ms} ms: {:.1} -> {now:.1}",
+                last[i]
+            );
+            assert!(
+                now >= f32::from(text.right()) - 0.5,
+                "card {i} is over the text at {ms} ms: {card:?} against {text:?}"
+            );
+            assert!(
+                card.right() <= px(1280.) + px(0.5),
+                "card {i} runs past the window at {ms} ms: {card:?}"
+            );
+            moved |= last[i] - now > 0.5;
+            last[i] = now;
+        }
+        if moved {
+            moving_frames += 1;
+            assert_ne!(
+                key, last_key,
+                "the cards moved at {ms} ms but the cached margin's key did not change"
+            );
+        }
+        assert!(
+            cards_x == last_cards_x || key != last_key,
+            "the card column moved at {ms} ms without a notify"
+        );
+        last_key = key;
+        last_cards_x = cards_x;
+    }
+    assert!(
+        moving_frames >= 3,
+        "the cards jumped instead of following the text: {moving_frames} moving frames"
+    );
+    let (end_text, end_cards) = one(cx);
+    for (i, card) in end_cards.iter().enumerate() {
+        assert!(
+            (card.left() - (end_text.right() + px(52.))).abs() < px(1.),
+            "card {i} did not land on the text's new right edge: {card:?} against {end_text:?}"
+        );
+        assert!(
+            card.right() <= px(1280.) + px(0.5),
+            "card {i} runs past the window at 1280: {card:?}"
+        );
+    }
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none(),
+        "the re-wrap never landed: {blocks} rows, {change:?}"
+    );
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .reflow_cards_x())
+            .abs()
+            < px(0.5),
+        "the cards' offset is still nonzero after the landing"
+    );
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// QA 70 F2: Esc still cancels a carried run while the re-wrap is in play. The width change a
+/// drag can meet mid-carry makes the re-wrap stand down; Esc must still reach the drag and no
+/// edit may land.
+#[gpui::test]
+fn text_drag_escape_cancels_with_the_rewrap_after_a_width_change(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    crate::design::motion::set_reflow_for_test(true);
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx), "the run is carried");
+    // A width change while the pointer is down: the re-wrap stands down and the layout re-wraps.
+    draw(cx, &ws, (1000., 800.));
+    assert!(text_drag_active(&ws, cx), "the run stays carried");
+    cx.simulate_keystrokes("escape");
+    let before = body_text(&ws, cx, block);
+    let mut ended = false;
+    for _ in 0..120 {
+        draw(cx, &ws, (1000., 800.));
+        if !text_drag_active(&ws, cx) {
+            ended = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    assert!(ended, "Escape did not cancel the carried run");
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "Escape left the paragraph as it was"
+    );
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "Escape made no edit"
+    );
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// Motion Off must snap a re-wrap that is already in flight: the level can change while a glide
+/// is pending (the page reads `?motion=off` after its first frames, or Settings is switched), and
+/// Off may never leave a painted offset or a pile-up (QA 70 F3).
+#[gpui::test]
+fn motion_off_drops_a_rewrap_already_in_flight(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_reflow_note(cx, 1440.);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1000., 900.));
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    assert!(
+        active && blocks > 0 && change.is_some(),
+        "the step registered no glide: {blocks} rows, {change:?}"
+    );
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    frame(&ws, cx);
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    let (units, by, shift) = reflow_paint(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none() && units == 0 && by == 0. && shift == 0.,
+        "Off kept a glide alive: {blocks} rows, {change:?}, {units} units, {by:.1} px, shift {shift:.1}"
+    );
+    // The next frame is the still layout, not a resumed glide.
+    frame(&ws, cx);
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "the glide came back after Off");
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// The re-wrap's first frame paints every word at its old place, not at the paragraph's origin:
+/// at frozen age zero the paint table is the old wrap (QA 70 F3's pile-ups). The new wrap is
+/// painted in the following frames and lands exactly on the still layout.
+#[gpui::test]
+fn the_first_frame_of_a_rewrap_paints_the_old_wrap(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (1200., 900.));
+    let (block, _) = text_block(&ws, cx);
+    let old = painted_glyphs_at(&ws, cx, block, (1200., 900.));
+    let old: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        old.into_iter().collect();
+    assert!(old.len() > 20, "the paragraph's glyphs are painted");
+    crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    gpui::start_glyph_probe();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                ed.update(cx, |_, cx| cx.notify());
+            }
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let mut checked = 0;
+    for (tag, _, _, _, index, origin, _, _) in gpui::take_glyph_probe() {
+        if tag != block.0 || index == usize::MAX {
+            continue;
+        }
+        let Some(was) = old.get(&index) else {
+            continue;
+        };
+        assert!(
+            (f32::from(origin.x) - f32::from(was.origin.x)).abs() < 1.5
+                && (f32::from(origin.y) - f32::from(was.origin.y)).abs() < 1.5,
+            "glyph {index} jumped on the first frame: {was:?} -> {origin:?}"
+        );
+        checked += 1;
+    }
+    assert!(
+        checked > 20,
+        "the first frame painted the paragraph: {checked}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// With motion Off no re-wrap table exists at all: a width change paints the new wrap on its
+/// first frame, at the same positions the still layout gives (QA 70 F3: Off must snap).
+#[gpui::test]
+fn motion_off_snaps_the_words_to_their_new_places(cx: &mut TestAppContext) {
+    // The still layout at 1000: the reference the snap must match (the re-wrap is off here, the
+    // default); then back to 1200 with Motion Off and the production switch on, and the step.
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let (block, _) = text_block(&ws, cx);
+    let settled = painted_glyphs_at(&ws, cx, block, (1000., 900.));
+    let settled: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        settled.into_iter().collect();
+    draw(cx, &ws, (1200., 900.));
+    crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    gpui::start_glyph_probe();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                ed.update(cx, |_, cx| cx.notify());
+            }
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let mut checked = 0;
+    for (tag, _, _, _, index, origin, _, _) in gpui::take_glyph_probe() {
+        if tag != block.0 || index == usize::MAX {
+            continue;
+        }
+        let Some(want) = settled.get(&index) else {
+            continue;
+        };
+        assert!(
+            (f32::from(origin.x) - f32::from(want.origin.x)).abs() < 1.5
+                && (f32::from(origin.y) - f32::from(want.origin.y)).abs() < 1.5,
+            "Off painted glyph {index} away from its new place: {want:?} -> {origin:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 20, "Off painted the paragraph at once: {checked}");
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none(),
+        "Off registered a glide: {blocks} rows, {change:?}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+// ===== QA 72: the first frame of a viewport change, Off's follow-up frame, and a held drag =====
+
+/// The first frame of a viewport change paints the page where the last frame had it: the new
+/// layout is in place, but every word keeps its painted place and the glide starts from there.
+/// The note's opening fade must not restart with the resize: its start lives with the window,
+/// not the cached editor's element state (web QA 72 N1's dimmed, shifted first frame).
+#[gpui::test]
+fn a_viewport_change_paints_its_first_frame_where_the_last_one_was(cx: &mut TestAppContext) {
+    let text = include_str!(
+        "../../../../../platforms/web/delu-demo/Essays/A street is a room without a ceiling.md"
+    );
+    let (ws, cx) = open_with_text(cx, text);
+    crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    // The opening fade runs on the real clock; let it finish before freezing.
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    draw(cx, &ws, (1440., 900.));
+    let (block, _) = text_block(&ws, cx);
+    let old = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let old: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        old.into_iter().collect();
+    assert!(old.len() > 20, "the paragraph's glyphs are painted");
+    let old_box = cx.update(|window, _| window.debug_bounds("page-text").expect("page text"));
+    let arrive_start = ws
+        .read_with(cx, |w, _| w.note_arrive.as_ref().map(|(_, at)| *at))
+        .expect("the note's opening fade has a start");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    // Every word still paints where the last frame painted it, over the new layout.
+    gpui::start_glyph_probe();
+    frame(&ws, cx);
+    let new_box = cx.update(|window, _| window.debug_bounds("page-text").expect("page text"));
+    assert!(
+        (new_box.origin.x - (old_box.origin.x - px(32.))).abs() < px(0.5),
+        "the change frame did not take the new column: {old_box:?} -> {new_box:?}"
+    );
+    let mut checked = 0;
+    for (tag, _, _, _, index, origin, _, _) in gpui::take_glyph_probe() {
+        if tag != block.0 || index == usize::MAX {
+            continue;
+        }
+        let Some(was) = old.get(&index) else { continue };
+        assert!(
+            (f32::from(origin.x) - f32::from(was.origin.x)).abs() < 1.5
+                && (f32::from(origin.y) - f32::from(was.origin.y)).abs() < 1.5,
+            "glyph {index} jumped on the change frame: {was:?} -> {origin:?}"
+        );
+        checked += 1;
+    }
+    assert!(
+        checked > 20,
+        "the change frame painted the paragraph: {checked}"
+    );
+    // The opening fade kept the start it had: it is settled, not a 0.35 first frame.
+    let start_now = ws
+        .read_with(cx, |w, _| w.note_arrive.as_ref().map(|(_, at)| *at))
+        .expect("the note's opening fade has a start");
+    assert_eq!(
+        start_now, arrive_start,
+        "the resize restarted the opening fade"
+    );
+    let opacity = crate::design::motion::note_arrive_frame(start_now).opacity;
+    assert!(
+        (opacity - 1.).abs() < 0.01,
+        "the first frame after the resize dimmed the note: {opacity}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// On the frame a viewport change invalidates the editor's cached view it renders before the
+/// measured wrapper reports, so the page's own viewport (the window, not the window less the
+/// sidebar) must not be the fallback: the workspace records the pane width for that frame, and
+/// the column lays out for it instead of 100 px to the right (web QA 72 N1).
+#[gpui::test]
+fn a_frame_without_a_measured_width_lays_out_for_the_pane(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (1440., 900.));
+    crate::delu_mobile::metrics::set_pane_w(640.);
+    let width = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .debug_pane_width()
+    });
+    assert_eq!(width, 640., "the page viewport stood in for the pane");
+}
+
+/// A viewport change at a level with no glide still asks for the frame after it, so a frame
+/// that laid out from the pre-resize width cannot keep the old narrow page (web QA 72 N5's
+/// stale Off load).
+#[gpui::test]
+fn a_viewport_change_lays_out_even_with_no_motion(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    draw(cx, &ws, (1000., 900.));
+    let narrow = cx.update(|window, _| window.debug_bounds("page-text").expect("page text"));
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    frame(&ws, cx);
+    // The resize frame asks for the one after it, at every level; the browser's loop delivers
+    // it, and this test does the same. Off must not stay on the narrow layout (web QA 72 N5).
+    let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert!(ran >= 1, "the resize frame asked for no follow-up");
+    cx.update(|window, cx| {
+        ws.update(cx, |_, cx| cx.notify());
+        window.draw(cx).clear(cx);
+    });
+    let wide = cx.update(|window, _| window.debug_bounds("page-text").expect("page text"));
+    assert!(
+        (wide.origin.x - (narrow.origin.x + px(32.))).abs() < px(0.5),
+        "the follow-up frame did not lay out at 1440: {narrow:?} -> {wide:?}"
+    );
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none(),
+        "Off animated the resize: {blocks} rows, {change:?}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// A held text drag owns the paint: a width change while the pointer is down re-wraps the words
+/// but asks for no glide frame and applies no word offset, before and after the resize
+/// (web QA 72 N3, QA 70 F2's stand-down).
+#[gpui::test]
+fn a_held_text_drag_never_starts_a_rewrap_glide(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    crate::design::motion::set_reflow_for_test(true);
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx), "the run is carried");
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = &w.editor {
+            ed.update(cx, |e, _| e.reflow_requests_take());
+        }
+    });
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    cx.simulate_resize(size(px(1000.), px(800.)));
+    for ms in [0u64, 8, 16, 32, 64, 120] {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        assert!(text_drag_active(&ws, cx), "the run stopped at {ms} ms");
+        let (active, blocks, change, column) = reflow_state(&ws, cx);
+        let (units, by, shift) = reflow_paint(&ws, cx);
+        assert!(
+            !active
+                && blocks == 0
+                && change.is_none()
+                && units == 0
+                && by == 0.
+                && shift == 0.
+                && column == 0.,
+            "the re-wrap moved under the drag at {ms} ms: active {active}, {blocks} rows, {change:?}, {units} units, {by:.1} px, shift {shift:.1}, column {column:?}"
+        );
+    }
+    let requests = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_requests_take())
+            .unwrap_or(0)
+    });
+    assert_eq!(
+        requests, 0,
+        "the re-wrap asked for {requests} glide frames while held"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+// ===== QA 74: the first change after a load, Off's forced frame, the cold frame, a held drag =====
+//
+// The web's ResizeObserver asks for one frame with cached views re-rendered
+// (`force_render`, vendor/zed/crates/gpui_web/src/window.rs), and a tab the compositor is not
+// driving sends no other: QA 74 measured 0 frames in 6 s without a driver. These walk that one
+// forced frame, without delivering the next-frame callbacks a test's loop would.
+
+/// The first change after a load lands on the new layout and the note keeps its fade: the page
+/// lays out for the pane on the frame the resize draws, and the words reach their new places on
+/// the frames a frame loop delivers (web QA 74 N1). Nothing restarts the opening fade.
+#[gpui::test]
+fn a_first_change_after_a_load_lands_the_new_column_and_keeps_the_note_opaque(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    // The note opened before the clock was pinned: its fade is done by the change.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    forced_frame(cx, &ws, (1440., 900.));
+    let (wide, _) = column_and_fade(&ws, cx);
+    forced_frame(cx, &ws, (1000., 900.));
+    let (landed, opacity) = column_and_fade(&ws, cx);
+    assert_ne!(
+        wide.origin.x, landed.origin.x,
+        "the walk needs a column that moves"
+    );
+    assert_eq!(
+        landed.origin.x,
+        px(314.),
+        "the change frame kept the wide pane: {landed:?}"
+    );
+    assert!(
+        landed.origin.x + landed.size.width <= px(1000.),
+        "the change frame lays the column out inside the window: {landed:?}"
+    );
+    assert!(
+        (opacity - 1.).abs() < 0.01,
+        "the first frame after the load restarted the note's fade: {opacity}"
+    );
+    // The frames a browser's loop delivers walk the words to the new places and land them.
+    let mut landed_frames = 0;
+    for ms in (0..=200).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        draw(cx, &ws, (1000., 900.));
+        let (active, blocks, change, column) = reflow_state(&ws, cx);
+        let _ = active;
+        let _ = blocks;
+        if change.is_none() && column == 0. {
+            landed_frames += 1;
+            break;
+        }
+    }
+    assert!(
+        landed_frames > 0,
+        "the re-wrap never landed after the change"
+    );
+    let (_, landed_opacity) = column_and_fade(&ws, cx);
+    assert!(
+        (landed_opacity - 1.).abs() < 0.01,
+        "the note dimmed under the landed change: {landed_opacity}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// A settled re-wrap asks for nothing: a change that only moves the text column (1440 to 1280
+/// both hold the 620 column, no sidebar) runs on the real clock, lands, and ten idle frames after
+/// it ask for no frame and leave no table behind. A glide leg with nothing to carry (the width
+/// leg, untouched by a column-only move) must not keep `frame` saying moving: the editor would ask
+/// for a frame every frame at rest (web QA 74's follow-up: 10 draws a second on an idle page
+/// after a resize).
+#[gpui::test]
+fn a_settled_rewrap_asks_for_no_frames(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    crate::design::motion::set_reflow_for_test(true);
+    // No sidebar: 1440 and 1280 then share the 620 column and only its place moves.
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    frame(&ws, cx);
+    let (_, _, change, _) = reflow_state(&ws, cx);
+    assert!(
+        change.is_none(),
+        "the walk needs a column move without a width change: {change:?}"
+    );
+    // The glide's frames, on the real clock (the legs age in real time in the app too).
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    frame(&ws, cx);
+    let (active, blocks, change, column) = reflow_state(&ws, cx);
+    let legs = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_legs_debug())
+            .unwrap_or((0, 0, 0, 0))
+    });
+    assert!(
+        !active && blocks == 0 && change.is_none() && column == 0.,
+        "the settled change never cleared: active {active}, {blocks} rows, change {change:?}, column {column:?}, legs (units, waiting, calls, moving) {legs:?}"
+    );
+    // Ten idle frames, nothing else changing. The glide's own requests are taken first: the walk
+    // above is what they were for.
+    ws.read_with(cx, |w, cx| {
+        if let Some(editor) = &w.editor {
+            editor.read(cx).reflow_requests_take();
+        }
+    });
+    let mut requests = 0;
+    for tick in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        requests += ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_requests_take())
+                .unwrap_or(0)
+        });
+        let (active, blocks, _, column) = reflow_state(&ws, cx);
+        assert!(
+            !active && blocks == 0 && column == 0.,
+            "idle tick {tick} (callbacks {ran}): the settled re-wrap is still moving: active {active}, {blocks} rows, column {column:?}"
+        );
+    }
+    assert_eq!(requests, 0, "a settled re-wrap asked for {requests} frames");
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// At Off a viewport change lands on its own forced frame: cached views are re-rendered, the page
+/// takes the new pane, and no follow-up frame is asked for (web QA 74 N5). The widths share a
+/// margin shape, so the margin has nothing to re-render and the frame asked for is the page's.
+#[gpui::test]
+fn a_viewport_change_at_off_lands_on_its_forced_frame_with_no_follow_up(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    // No sidebar: the walk is about the page's own frame. An open sidebar beside a narrow window
+    // makes the app widen the window (a docked page's minimum), a frame request of its own.
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let wide = cx
+        .update(|window, _| window.debug_bounds("page-text"))
+        .expect("the text column is drawn");
+
+    forced_frame(cx, &ws, (1280., 900.));
+    let landed = cx
+        .update(|window, _| window.debug_bounds("page-text"))
+        .expect("the text column is drawn");
+    assert_ne!(
+        landed.origin.x, wide.origin.x,
+        "the page kept the wide pane"
+    );
+    assert!(
+        landed.origin.x + landed.size.width <= px(1280.),
+        "the forced frame did not lay out for the new window: {landed:?}"
+    );
+    // The page asked for no frame after it. Other chrome (the loading cover's fade, a slide) runs
+    // on the real clock and may ask for its own frames at any time, so the count is the re-wrap's:
+    // the viewport-change request this removed went through the window, and the web probe's
+    // `followup_requested` is what watches that one (web QA 74 N5).
+    let (active, blocks, change, column) = reflow_state(&ws, cx);
+    let requests = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_requests_take())
+            .unwrap_or(0)
+    });
+    assert!(
+        !active && blocks == 0 && change.is_none() && column == 0. && requests == 0,
+        "the resize frame started a re-wrap: active {active}, {blocks} rows, change {change:?}, column {column:?}, {requests} frame requests"
+    );
+    // A second frame paints the same layout: the forced frame was the landed frame.
+    draw(cx, &ws, (1280., 900.));
+    let settled = cx
+        .update(|window, _| window.debug_bounds("page-text"))
+        .expect("the text column is drawn");
+    assert_eq!(
+        settled.origin.x, landed.origin.x,
+        "the layout moved after the forced frame"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// The cold frame: a page opened, then its first resize at Off. It lays out and shapes only what
+/// is on screen, inside one frame's budget (web QA 74 N6).
+#[gpui::test]
+fn a_cold_open_and_first_resize_at_off_stays_inside_one_frame(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE.repeat(6).as_str());
+    let _load = forced_frame(cx, &ws, (1440., 900.));
+    let cold = forced_frame(cx, &ws, (1000., 900.));
+    println!("cold forced frame at Off: {cold:.2} ms");
+    // A debug build on a machine running the rest of the suite in parallel: the line is the
+    // release web budget (8.3 ms) plus room for that load, and it still catches the 68 to 167 ms
+    // these frames cost before (web QA 74 N6).
+    assert!(
+        cold < 40.0,
+        "the cold forced frame took {cold:.2} ms, far over a 120 Hz frame"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// A block taller than the page paints the rows under the viewport mask only, and the layout
+/// keeps the whole map: the caret, IME, find, Vim and `apply_reveal` still answer an offset
+/// outside the window, which is the invariant the window may not take away. Phase 2 of
+/// `docs/plans/note-page-element.md`.
+#[gpui::test]
+fn a_tall_paragraph_paints_the_viewports_rows_and_keeps_the_whole_map(cx: &mut TestAppContext) {
+    let line = "the page lays its rows out twice a frame when nothing measures them. ";
+    let (ws, cx) = open_with_text(cx, &format!("# Tall\n\n{}\n", line.repeat(400)));
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    // Into the middle of the block: its top is above the viewport, its end below it.
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.page.scroll_by(px(1200.));
+                cx.notify();
+            });
+        }
+    });
+    draw(cx, &ws, (1200., 800.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the paragraph was laid out");
+        let view = e.page.viewport_bounds();
+        let rows = &l.rows;
+        assert!(
+            l.total_rows > 80,
+            "the paragraph is tall: {} rows",
+            l.total_rows
+        );
+        let win = l.window.expect("the page windows a tall block");
+        assert!(
+            win.count > 0 && win.count < l.total_rows,
+            "{win:?} of {}",
+            l.total_rows
+        );
+        // Phase 2b: the built map is the window's rows plus the page's overdraw; the painted
+        // range is the mask's rows inside them.
+        assert!(l.rows.len() >= win.count, "the built rows cover the window");
+        assert!(
+            l.rows.len() < l.total_rows,
+            "the map is a slice, not the block"
+        );
+        assert_eq!(l.window_range(), win.first..win.first + win.count);
+        assert!(win.first > 0, "the top of the block is above the window");
+        // The painted range is the mask's rows; the built range may start above it (the
+        // page's overdraw) and end below it.
+        let paint_start = win.first - l.first_row;
+        let paint_end = paint_start + win.count;
+        assert!(
+            l.bounds.top() + rows[paint_start].y + rows[paint_start].h > view.top(),
+            "the first painted row shows"
+        );
+        assert!(
+            l.bounds.top() + rows[paint_end - 1].y < view.bottom(),
+            "the last painted row shows"
+        );
+        // Off the window the row is virtual; a plain paragraph's rows are exact: offset 0 is
+        // the block's first row, above the viewport, not clamped into the window
+        // (`apply_reveal` scrolls from this y).
+        let at = l.position_for(0);
+        assert!(
+            (at.y - l.bounds.top()).abs() < px(0.05),
+            "off-window position moved: {at:?} vs {:?}",
+            l.bounds.top()
+        );
+        assert!(at.y < view.top(), "offset 0 was clamped into the window");
+        // The row lookup and the built rows agree: every window row's start maps to it.
+        for r in rows.iter() {
+            for offset in [r.range.start, r.range.end.saturating_sub(1)] {
+                let at = l.position_for(offset);
+                assert!(
+                    (at.y - (l.bounds.top() + r.y + r.base_dy)).abs() < px(0.05),
+                    "offset {offset} drew at {at:?}, row {} at {:?}",
+                    r.hard,
+                    l.bounds.top() + r.y
+                );
+            }
+        }
+        // A selection over the whole block paints the visible rows only.
+        let rects = l.rects_for(0..len);
+        assert!(!rects.is_empty());
+        assert!(
+            rects
+                .iter()
+                .all(|r| r.bottom() > view.top() - px(1.) && r.top() < view.bottom() + px(1.)),
+            "a selection rect outside the window was painted"
+        );
+    });
+}
+
+/// A phone note at rest asks for no frames of its own. The emulator measured 57 fps with a note
+/// open and nothing changing (CONSTITUTION Article 2: no work at rest), so the walk this pins is
+/// the phone's own: open a note at 390 x 844 under a finger, raise the keyboard over it as a tap
+/// into the text does, focus the note and put the caret in its body, then leave it — the keyboard
+/// goes and the caret's blink stops with the focus, as it does when the finger leaves the note.
+/// The open's fades and any glide then land on the real clock (the app's legs age in real time
+/// too), and ten more ticks of the frame clock with nothing else changing must run no next-frame
+/// callback the page asked for and no re-wrap request.
+///
+/// The caret's blink is deliberately not in the walk: it is a 10 s animation of its own, and the
+/// emulator's app drew twice a second while it ran and then nothing (measured 8 Dec 2026).
+#[gpui::test]
+fn a_settled_phone_note_asks_for_no_frames(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(0.);
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (390., 844.));
+    // The keyboard comes up over the open note, as it does when the note is tapped into on a
+    // phone: the page lays out again at the shorter height.
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, (390., 844.));
+    // The note is focused with the caret in its body and the keyboard up: the state the emulator
+    // showed drawing at rest.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    // Left alone: the keyboard goes, the window loses the focus (so the blink's next half breaks
+    // off), and the open's fade and any glide land.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, cx| {
+        window.blur(cx);
+        window.refresh();
+    });
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    draw(cx, &ws, (390., 844.));
+    // Frames still owed by the settle itself, bounded: the walk below starts from rest.
+    for _ in 0..8 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    ws.read_with(cx, |w, cx| {
+        if let Some(editor) = &w.editor {
+            editor.read(cx).reflow_requests_take();
+        }
+    });
+    let mut reflow = 0;
+    for tick in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let state = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_debug())
+                .unwrap_or((false, 0, None, gpui::px(0.), std::time::Duration::ZERO))
+        });
+        reflow += ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_requests_take())
+                .unwrap_or(0)
+        });
+        assert_eq!(
+            ran, 0,
+            "idle tick {tick}: the page asked for a frame (re-wrap {state:?})"
+        );
+    }
+    assert_eq!(reflow, 0, "the settled re-wrap asked for {reflow} frames");
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The fade law itself: full on either row, gone between them, never rising away from a row.
+#[test]
+fn an_ink_fade_is_full_on_its_rows_and_gone_between_them() {
+    use crate::design::motion::ink_fade;
+    let row = 31.;
+    assert_eq!(ink_fade(0., 0., 31., row), 1., "full on the old row");
+    assert_eq!(ink_fade(31., 0., 31., row), 1., "full on the new row");
+    assert_eq!(ink_fade(0., 0., 0., row), 1., "a word that keeps its row");
+    let mid = ink_fade(15.5, 0., 31., row);
+    assert!(mid <= 0.05, "halfway between two rows: {mid}");
+    assert!(
+        [8., 12., 15.5, 18., 23.]
+            .into_iter()
+            .map(|y| ink_fade(y, 0., 31., row))
+            .collect::<Vec<_>>()
+            .windows(2)
+            .all(|w| w[0] >= w[1]),
+        "the ink only falls as a word leaves a row"
+    );
+    let quarter = ink_fade(7.75, 0., 31., row);
+    assert!((0.04..=0.06).contains(&quarter), "a quarter row: {quarter}");
+}
+
+#[gpui::test]
+fn a_rewrap_fades_line_changing_words_by_position(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let (ws, cx) = open_reflow_note(cx, 1440.);
+    motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1000., 900.));
+    for ms in [0u64, 16, 32, 48, 80, 120, 152] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        assert_rewrap_fades(&ws, cx, ms);
+    }
+    // The glides land on time on the table: nothing left, no ink under one.
+    motion::freeze(Some(std::time::Duration::from_millis(168)));
+    frame(&ws, cx);
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "the fade table outlived its 160 ms");
+    // Off draws the new wrap at once: no table, so no ink under 1.
+    motion::set_test_level(Some(motion::Level::Off));
+    draw(cx, &ws, (1440., 900.));
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "Off kept a fade table");
+    motion::set_test_level(None);
+    motion::freeze(None);
+}

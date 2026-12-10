@@ -3,17 +3,21 @@
 #
 #   scripts/test-queue.sh        (or: just test-queue)
 #
-# Two properties from the 5 Dec 2026 incident:
+# Three queue properties:
 #   1. A call from inside a queued task must not create a second task, even when the runner rebuilt the
 #      environment and DELU_QUEUED is gone (Dagu does that to DAG steps). Queueing there would wait on
 #      the slot the outer task holds.
-#   2. A separate command (another worktree, another cwd) must wait behind the task that holds the
-#      group's only slot, not run beside it.
+#   2. A separate command (another worktree, another cwd) must wait when its group is full, not run
+#      beside the tasks that fill it (the 5 Dec 2026 incident).
+#   3. A group that does not exist yet is created with one slot, the 8 Dec 2026 decision
+#      (docs/development/build-queue.md).
+# And the group choice: --print-group picks `gate` for the coordinator's gate and main CI worktrees
+# (and anything under them) and `rust` for every other checkout, with DELU_QUEUE_GROUP overriding both.
 #
-# It uses a throwaway group, so no repo's or project's tasks are touched. It skips (exit 0) when pueued
+# It uses throwaway groups, so no repo's or project's tasks are touched. It skips (exit 0) when pueued
 # is unreachable, when pueue/python3 is missing, or when it itself runs inside a pueue task: there every
 # queue call runs directly by design (the ancestor check), so the check would measure nothing. That is
-# also why it is not a CI step.
+# also why it is not a CI step. The --print-group checks need no daemon and run before that skip.
 
 set -u
 
@@ -24,6 +28,59 @@ skip() {
   echo "test-queue: skipped: $*"
   exit 0
 }
+
+fail=0
+
+check() {
+  if [ "$2" -eq 0 ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1" >&2
+    fail=1
+  fi
+}
+
+# The group and cap choice, checked before the pueue probes: --print-group is a dry run (no daemon
+# call, no task), so it holds on a machine without pueued. Throwaway checkouts stand in for the
+# coordinator's gate and main CI worktrees, a plain repo for every worker. The first output line is
+# the group; the lines after it are the environment the task would get (the worker cap).
+qg_tmp=$(mktemp -d "${TMPDIR:-/tmp}/delu-queue-group.XXXXXX") || {
+  echo "test-queue: cannot create a temp dir" >&2
+  exit 1
+}
+mkdir -p "$qg_tmp/plain" "$qg_tmp/internal-worktrees/gate" "$qg_tmp/internal-worktrees/main-ci" \
+  "$qg_tmp/internal-worktrees/gatekeeper" "$qg_tmp/nogit/internal-worktrees/gate/sub"
+for qg_repo in plain internal-worktrees/gate internal-worktrees/main-ci internal-worktrees/gatekeeper; do
+  git -C "$qg_tmp/$qg_repo" init -q
+done
+qg_rust=$(printf 'rust\nCARGO_BUILD_JOBS=6\nRUST_TEST_THREADS=6')
+
+# expect_print <what> <checkout> <expected output> [NAME=value…]: runs the dry run in a checkout path
+# with a clean queue environment, then with the given assignments.
+expect_print() {
+  qg_what=$1
+  qg_expected=$2
+  qg_dir=$3
+  shift 3
+  qg_printed=$(cd "$qg_tmp/$qg_dir" && env -u DELU_QUEUE_GROUP -u DELU_QUEUED -u DELU_NO_QUEUE \
+    -u CARGO_BUILD_JOBS -u RUST_TEST_THREADS "$@" "$root/scripts/queue.sh" --print-group 2>&1) \
+    || qg_printed=failed
+  if [ "$qg_printed" = "$qg_expected" ]; then qg_rc=0; else qg_rc=1; fi
+  check "--print-group $qg_what prints '$(printf '%s' "$qg_expected" | tr '\n' ' ')' (got '$(printf '%s' "$qg_printed" | tr '\n' ' ')')" "$qg_rc"
+}
+expect_print "in a worker checkout" "$qg_rust" plain
+expect_print "in the gate worktree" gate internal-worktrees/gate
+expect_print "in the main CI worktree" gate internal-worktrees/main-ci
+expect_print "under the gate worktree" gate nogit/internal-worktrees/gate/sub
+expect_print "in a lookalike checkout" "$qg_rust" internal-worktrees/gatekeeper
+expect_print "with DELU_QUEUE_GROUP=heavy" heavy internal-worktrees/gate DELU_QUEUE_GROUP=heavy
+expect_print "with CARGO_BUILD_JOBS already set" "$(printf 'rust\nRUST_TEST_THREADS=6')" plain \
+  CARGO_BUILD_JOBS=2
+rm -rf "$qg_tmp"
+if [ "$fail" -ne 0 ]; then
+  echo "test-queue: FAILED" >&2
+  exit 1
+fi
 
 command -v pueue > /dev/null 2>&1 || skip "pueue is not installed"
 command -v python3 > /dev/null 2>&1 || skip "python3 is not available"
@@ -44,20 +101,11 @@ while [ "$walk_depth" -lt 24 ]; do
 done
 
 group=queue-test-$$
+auto_group=queue-test-auto-$$
 export DELU_QUEUE_GROUP=$group
 out=$(mktemp "${TMPDIR:-/tmp}/delu-queue-test.XXXXXX") || {
   echo "test-queue: cannot create a temp file" >&2
   exit 1
-}
-fail=0
-
-check() {
-  if [ "$2" -eq 0 ]; then
-    echo "ok: $1"
-  else
-    echo "FAIL: $1" >&2
-    fail=1
-  fi
 }
 
 group_tasks() {
@@ -68,7 +116,7 @@ import sys
 group = sys.argv[1]
 tasks = json.load(sys.stdin)["tasks"].values()
 print(len([t for t in tasks if t.get("group") == group]))
-' "$group"
+' "$1"
 }
 
 group_task_ids() {
@@ -78,7 +126,7 @@ import sys
 
 group = sys.argv[1]
 print(" ".join(k for k, t in json.load(sys.stdin)["tasks"].items() if t.get("group") == group))
-' "$group"
+' "$1"
 }
 
 # Prints "command TAB start TAB end TAB result" for the one finished task whose command contains the
@@ -97,35 +145,39 @@ for task in json.load(sys.stdin)["tasks"].values():
         continue
     done = status["Done"]
     print("%s\t%s\t%s\t%s" % (task["command"], done.get("start", ""), done.get("end", ""), done.get("result")))
-' "$group" "$1"
+' "$1" "$2"
 }
 
 cleanup() {
-  pueue kill --group "$group" > /dev/null 2>&1 || true
-  i=0
-  while [ "$i" -lt 3 ]; do
-    ids=$(group_task_ids 2> /dev/null || true)
-    [ -z "$ids" ] && break
-    for id in $ids; do pueue remove "$id" > /dev/null 2>&1 || true; done
-    sleep 0.3
-    i=$((i + 1))
+  for g in "$group" "$auto_group"; do
+    pueue kill --group "$g" > /dev/null 2>&1 || true
+    i=0
+    while [ "$i" -lt 3 ]; do
+      ids=$(group_task_ids "$g" 2> /dev/null || true)
+      [ -z "$ids" ] && break
+      for id in $ids; do pueue remove "$id" > /dev/null 2>&1 || true; done
+      sleep 0.3
+      i=$((i + 1))
+    done
+    ids=$(group_task_ids "$g" 2> /dev/null || true)
+    if [ -z "$ids" ]; then
+      pueue group remove "$g" > /dev/null 2>&1 || true
+    else
+      echo "test-queue: leaving group $g: it still has tasks ($ids)" >&2
+    fi
   done
-  ids=$(group_task_ids 2> /dev/null || true)
-  if [ -z "$ids" ]; then
-    pueue group remove "$group" > /dev/null 2>&1 || true
-  else
-    echo "test-queue: leaving group $group: it still has tasks ($ids)" >&2
-  fi
   rm -f "$out"
 }
 trap cleanup 0 1 2 15
 
+# The timing test pins its own group to one slot: the point is that a command queues behind a full group,
+# not the production slot count (checked separately below).
 if ! pueue group add "$group" --parallel 1 > /dev/null 2>&1; then
   echo "test-queue: cannot create the test group $group" >&2
   exit 1
 fi
 
-before=$(group_tasks)
+before=$(group_tasks "$group")
 if [ -z "$before" ]; then
   echo "test-queue: cannot read the group's tasks" >&2
   exit 1
@@ -133,7 +185,7 @@ fi
 
 # The outer task stands in for a queued CI run: its Dagu-style child has no DELU_QUEUED and must run
 # directly inside it. The second command stands in for another worktree and must wait behind the outer
-# task, which holds the only slot for two seconds.
+# task, which fills the group's one slot for two seconds.
 scripts/queue.sh sh -c 'env -u DELU_QUEUED scripts/queue.sh true; echo outer-ran; sleep 2' > "$out" 2>&1 &
 outer=$!
 sleep 1
@@ -142,7 +194,7 @@ separate_rc=0
 wait "$outer"
 outer_rc=$?
 
-after=$(group_tasks)
+after=$(group_tasks "$group")
 if [ "$after" -eq "$((before + 2))" ]; then added=0; else added=1; fi
 check "nested call added no task, separate call added one (tasks $before -> $after)" "$added"
 
@@ -153,8 +205,8 @@ check "the nested call ran inside the outer task" "$?"
 grep -q 'separate-ran' "$out"
 check "the separate command ran" "$?"
 
-outer_row=$(group_task_row 'outer-ran')
-separate_row=$(group_task_row 'separate-ran')
+outer_row=$(group_task_row "$group" 'outer-ran')
+separate_row=$(group_task_row "$group" 'separate-ran')
 if [ -n "$outer_row" ] && [ -n "$separate_row" ]; then rows=0; else rows=1; fi
 check "both tasks are in the group" "$rows"
 
@@ -180,6 +232,24 @@ sys.exit(0 if second[1] >= first[2] else 1)
 '
 overlap_rc=$?
 check "the separate command did not start before the outer task ended" "$overlap_rc"
+
+# A group that does not exist yet is created the way a new machine gets it. The first call goes through
+# queue.sh's own creation path, and the finished task's group must have the single slot of the owner's
+# 8 Dec 2026 decision (docs/development/build-queue.md).
+auto_rc=0
+DELU_QUEUE_GROUP=$auto_group "$root/scripts/queue.sh" true > /dev/null 2>&1 || auto_rc=1
+check "queue.sh runs a task in a group it creates" "$auto_rc"
+auto_parallel=$(pueue status --json 2> /dev/null | python3 -c '
+import json
+import sys
+group = json.load(sys.stdin).get("groups", {}).get(sys.argv[1])
+value = group.get("parallel_tasks") if isinstance(group, dict) else group
+print(value if isinstance(value, int) else "")
+' "$auto_group" 2> /dev/null || true)
+if [ "$auto_parallel" = 1 ]; then auto_slots=0; else auto_slots=1; fi
+check "a missing group is created with one slot (got '$auto_parallel')" "$auto_slots"
+for id in $(group_task_ids "$auto_group"); do pueue remove "$id" > /dev/null 2>&1 || true; done
+pueue group remove "$auto_group" > /dev/null 2>&1 || true
 
 if [ "$fail" -ne 0 ]; then
   echo "test-queue: FAILED" >&2

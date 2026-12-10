@@ -20,6 +20,11 @@ This file is the motion system: principles, tokens, what each surface does, and 
 
 **Three levels, and Off costs nothing.** Playful (the default) plays everything. Gentle plays short ease-outs and a small nudge, with no overshoot. Off is the static end state: every surface is simply there, nothing fades or travels, and no frame is asked for. The OS reduced-motion setting means Off, over any choice in Settings. At every level, things that follow a finger still follow it.
 
+**Text drag.** The held frame is the dropped document with one small tint on
+the carried run; the floating copy follows the pointer while travelling and
+folds into the slot after a short rest. At Off the copy snaps and no frame is
+asked for once the pointer stops.
+
 **On by default.** Every GPU UI idea in [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html) ships on in every build — local dev, test and release alike. The default level is Playful, where W2's glide, W5's hint, A3's pulse, D1's breath, D2's lean, D3's drift, G5's depth planes and T3's bent edge play; W3's paragraph fog, the document outline and typewriter mode default on as well. A person's own switch wins over the default (a stored off stays off), and the effects still obey Settings › Motion Off and the OS's reduced-motion setting. A new idea lands on by default too, with a switch that only turns it off.
 
 ## 2. Tokens
@@ -99,7 +104,7 @@ The last column is what Gentle plays; Off draws every surface at its end state a
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Sidebar hide and show (⌘\\) | The sidebar's room opens or closes in one layout at the end; until then the page keeps the width it had, so nothing re-wraps: its paper runs under the panel for the whole move, so the room the panel frees is paper on every frame (never the window's grey), and its content glides by a prepaint offset (half the room's delta when it is centred, the whole delta when it is anchored to the pane's left edge). The bar's leading cluster (the pair, the breadcrumb, the title) glides by the bar's own delta, from its place with the sidebar to its place without it, so it lands with no step and never enters the macOS traffic lights; the toggle stands at their inset, handed over between the sidebar's header and the bar at the same pixel. Nothing passes its place: the room never overshoots (owner, 6 Dec 2026). Reopening mid-move turns it around from where it is. Playful glides it over 300 ms and bends the sidebar's 1 px edge into the page (T3's page turned down, up to 14 px, straight by 70 %); Gentle eases it (200 ms in, 140 ms out) with a straight edge; Off is instant | `SIDEBAR_MOVE` 300 ms / `SIDEBAR_IN` 200, `SIDEBAR_OUT` 140, `BEND` 14 px | The room lands at once, no glide or bend |
+| Sidebar hide and show (⌘\\) | The sidebar's room opens or closes in one layout at the end; until then the page keeps the width it had, so nothing re-wraps during the slide; when the room lands, the new wrap is laid out once and every word glides to its new place (see "Text re-wraps", below): its paper runs under the panel for the whole move, so the room the panel frees is paper on every frame (never the window's grey), and its content glides by a prepaint offset (half the room's delta when it is centred, the whole delta when it is anchored to the pane's left edge). The bar's leading cluster (the pair, the breadcrumb, the title) glides by the bar's own delta, from its place with the sidebar to its place without it, so it lands with no step and never enters the macOS traffic lights; the toggle stands at their inset, handed over between the sidebar's header and the bar at the same pixel. Nothing passes its place: the room never overshoots (owner, 6 Dec 2026). Reopening mid-move turns it around from where it is. Playful glides it over 300 ms and bends the sidebar's 1 px edge into the page (T3's page turned down, up to 14 px, straight by 70 %); Gentle eases it (200 ms in, 140 ms out) with a straight edge; Off is instant | `SIDEBAR_MOVE` 300 ms / `SIDEBAR_IN` 200, `SIDEBAR_OUT` 140, `BEND` 14 px | The room lands at once, no glide or bend |
 | Drawer (medium) | Scrim and drawer move as one flow: the drawer follows a finger 1:1, and a tap settles it in from the left edge by its own width on a critically damped curve (360 ms in, 240 out; 200/140 at Gentle), so it never bounces past its place (owner, 6 Dec 2026). Its leading edge bows into the page while it moves (T3, up to 14 px) and is straight at rest; a drag's speed carries into the settle. Closing by tap, Esc or a swipe: the same flow out | `SHEET` 360 in / `MEDIUM` 240 out, `BEND` 14 px | Off: instant, straight edge. A finger still moves it |
 | Folder open and close | Children fade in 4 px down, staggered; the chevron swaps. Closing is instant | `--dur-short`, `--shift-s`, `--stagger` | Instant |
 | Row hover | Background colour | `--dur-micro` | Same |
@@ -158,6 +163,57 @@ These are the owner-picked ideas from [docs/plans/gpu-ui-ideas.html](../docs/pla
 | A3 The save pulse | A 2 px pear (`--hl`) line along the status hairline, one `--dur-short` breath per write that reaches disk, at most one per 2 s | One breath | Text only | Text only |
 
 **Off** here is the OS's reduced-motion setting, which maps to Off for these effects as for everything else. W3 also has a switch (Appearance › Paragraph fog, or ⌘⇧F); W5 is always on as text, with only its hint governed by the level. Cost: W2 four quads for 90 ms; W3 one quad per visible block outside the paragraph, static after the 240 ms fade; W5 one text run and one quad for 700 ms after a 400 ms wake-up; A3 one quad for 160 ms. No layout pass, no shaping, and no frame at rest.
+
+### Re-wraps (a width change)
+
+Whenever the text column's width or place changes — the sidebar's room landing, a window or panel
+resize, focus mode, the margin appearing, a breakpoint — the layout changes at once and the paint
+follows it: every word is drawn where it was, then glides to its new place, so a re-wrap never
+snaps. Rows after a paragraph whose height changed are painted moved by that change, and the
+margin cards read the same offsets, so they follow their paragraph. A further width change
+mid-glide (a drag of the window's edge) retargets from the painted place, never from the layout.
+Paint only: one layout, no second pass, no shaping (`editor/reflow_anim.rs`; the offsets are
+`text_reflow`'s, the table is the text drag's `ReflowPaint`).
+
+- Only visible paragraphs, and only the words that moved; a paragraph over 480 units snaps with
+  the rest (about a screen of prose), and at most 240 rows glide at once.
+- The glide is a critically damped spring: 160 ms at Playful, 110 ms at Gentle, no overshoot
+  either way; the last frame is the rest layout exactly. Off (and reduced motion) lays the wrap
+  out and paints it at once, and drops a glide already in flight when the level changes.
+- The change's first frame paints the old wrap, never a pile at the paragraph's origin; the
+  margin cards follow the same offsets frame by frame, so they land with the text.
+- **A word that changes line fades by position, not by progress.** Its ink is full on its old row
+  and on its new one, and at most 0.05 once it is more than a quarter row from both; a word that
+  keeps its row is full for the whole glide (`motion::ink_fade`, one function for a re-wrap and a
+  text drag). Its backgrounds (a note-link chip, inline code, a highlight, a find hit, a run
+  background), its underline, its strikethrough and the selection painted over it read the same
+  place and the same ink as its glyphs, so nothing is left behind on the old wrap. The caret and
+  the selection stay visible for as long as they are drawn. A retarget keeps the rows the word is
+  leaving and arriving on, so the ink carries on from the painted value instead of flashing.
+- Nothing runs at rest: the editor asks for a frame only while a glide moves.
+- Cost: the first width change after a load is a full shaped-layout and row-cache miss plus the
+  platform's forced resize frame (`gpui_web`'s ResizeObserver asks for `force_render` so the
+  canvas is never presented stretched). The re-wrap capture is not its driver: at Off, with no
+  capture, the same frame measured as heavy or heavier (35.8 ms against 19.9 ms in one pair),
+  and the frames after it were 2–5 ms with the caches warm. A viewport change asks for one
+  follow-up frame, at every level, so a frame that laid out from the pre-resize width is
+  followed by the right one.
+
+### Text drag (a carried run)
+
+The held frame is the drop's document substituted into the page, with one small
+tint on the carried run. A dimmed copy of the run follows the pointer while it
+travels with no valid slot; after the pointer rests on a slot for half a pixel
+of stillness the copy folds into the tinted run over `--dur-short`, and a move
+cancels the fold and resumes travel from the last painted place. The page paints
+the held blocks through the normal item path with their real ids, so held and
+dropped glyphs, marks and margin cards agree by construction. One plan per slot
+change shapes the affected blocks; a pointer move inside a slot only translates
+the copy. Off snaps the copy and asks for no frame at rest. On a slot change the
+words glide from their painted places on the same critically damped spring as a
+re-wrap (160 ms Playful, 110 ms Gentle); a word that changes row takes the
+shared line-change fade (`motion::ink_fade`). A refused slot keeps the last
+valid shape. No shaping per frame, no work at rest, one bounded frame per drag.
 
 ### Highlights and underlines
 

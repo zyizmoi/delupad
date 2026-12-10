@@ -250,7 +250,19 @@ impl Editor {
     /// the sidebar landed (`design::measure`).
     pub(super) fn pane_size(&self) -> Size<Pixels> {
         let v = self.page.viewport_bounds().size;
-        let w = crate::design::measure::reported_width().map_or(v.width, px);
+        // The measured pane when the wrapper has reported it this frame; on the frame a viewport
+        // change invalidates the cached view, the editor renders before the wrapper's prepaint,
+        // and the page's own viewport is still the window, not the window less the sidebar. The
+        // workspace records the frame's pane width before any of this, so use that instead: the
+        // full-window fallback laid the column out 100 px right, clipped, for one frame (web QA
+        // 72 N1).
+        let w = crate::design::measure::reported_width()
+            .map(px)
+            .or_else(|| {
+                let pane = crate::delu_mobile::metrics::pane_w();
+                (pane > 0.).then_some(px(pane))
+            })
+            .unwrap_or(v.width);
         if v.width > px(0.) {
             let size = size(w, v.height);
             PANE.with(|p| p.set(size));
@@ -340,6 +352,40 @@ impl Editor {
         self.margin
             .column
             .set((self.layout.ml, self.layout.content));
+        // The text column's width for the animated re-wrap: a change here (the sidebar's room
+        // landing, a window or panel resize, focus mode, the margin appearing) glides the visible
+        // words from their old places to the new ones (reflow_anim).
+        // A text drag owns the paint: the re-wrap stands down for its duration (a width change
+        // during a drag snaps rather than pulls glyphs out from under the pointer).
+        if self.text_drag.is_some() {
+            self.reflow.borrow_mut().cancel();
+        }
+        let animate = self.text_drag.is_none();
+        let width_changed = self
+            .reflow
+            .borrow_mut()
+            .set_width(self.layout.content, animate);
+        // The column's painted place, for a glide when it moves without the sidebar's own slide
+        // (a window or panel resize, the landing's re-centring). The slide owns its frames, but a
+        // frame that changed the text column's width re-centres it: that glide starts here even if
+        // the sidebar's own slide is still running (the landing is that frame).
+        if let Some(left) = crate::design::measure::reported_left() {
+            let settled = !crate::delu_mobile::metrics::sidebar_moving() || width_changed;
+            self.reflow
+                .borrow_mut()
+                .set_column(left + self.layout.ml, settled, animate);
+        }
+        // A held drag's speculative layout is only valid at the width it was built at. Drop it
+        // here, inside the resize frame, rather than painting old deltas over the new wrap
+        // (web QA 77 NF1). The re-wrap itself stays cancelled for the drag's duration.
+        if self
+            .text_drag
+            .as_ref()
+            .is_some_and(|d| (self.layout.content - d.layout_width).abs() > 0.5)
+        {
+            self.drop_stale_text_drag_tables(self.layout.content);
+            window.request_animation_frame();
+        }
     }
 
     /// The outline's width with every row whole (semibold, as the current row

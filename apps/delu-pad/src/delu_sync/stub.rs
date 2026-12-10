@@ -10,6 +10,7 @@ use crate::delu_theme::{Token, color};
 
 impl Workspace {
     pub(crate) fn sync_start(_cx: &mut Context<Self>) {}
+    pub(crate) fn sync_catch_up_on_focus(&mut self, _now_ms: u64, _cx: &mut Context<Self>) {}
     pub(crate) fn sync_on_quit(&mut self) {}
     pub(crate) fn sync_top_bar(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
         None
@@ -37,21 +38,21 @@ impl Workspace {
     /// The sync and search sections of Settings, in their web state.
     pub(crate) fn sync_groups(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         let row = |title: &'static str, text: &'static str| {
-            div().w_full().child(
-                crate::design::Item::new(title)
-                    .description(Some(gpui::SharedString::from(text)))
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(color(Token::Ink3))
-                            .child("Desktop app only"),
-                    ),
+            crate::settings::row_named(
+                title,
+                Some(text.into()),
+                div()
+                    .text_size(px(12.5))
+                    .text_color(color(Token::Ink3))
+                    .child("Desktop app only"),
+                "sync-row-title",
             )
+            .into_any_element()
         };
         vec![
             crate::settings::group("group-sync", Some("Sync"), vec![row(
                 "Sync with a remote",
-                "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab. A vault in the browser is synced by the folder you opened it from.",
+                "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab. A library in the browser is synced by the folder you opened it from.",
             )
             .into_any_element()])
             .into_any_element(),
@@ -84,7 +85,7 @@ impl Workspace {
                                     .when(!t, |d| d.ml(px(8.)))
                                     .text_size(px(if t { 12.5 } else { 12. }))
                                     .text_color(color(Token::Ink3))
-                                    .child("finds contradictions in your vault"),
+                                    .child("finds contradictions in your library"),
                             ),
                     )
                     .child(

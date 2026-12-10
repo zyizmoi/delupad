@@ -5,7 +5,7 @@
 use super::core::{self, Core, Pos, Selection, TITLE};
 use super::keymap as k;
 use super::menus::{self, SlashKind};
-use super::text::{SharedLayoutCache, hit_test};
+use super::text::{SharedLayoutCache, hit_test, word_ending_row_at};
 use crate::docxml;
 use crate::input::{TextField, TextFieldEvent, clamp_range, from16, live_marked, to16};
 use crate::model::*;
@@ -216,6 +216,9 @@ pub(crate) struct FollowKey {
     /// The margin's base (the text column's left edge and width): the margin is a cached view, and
     /// a layout change that moves the column must re-render it (`margin.column`).
     column: (u32, u32),
+    /// The re-wrap's card-column offset (`reflow_anim`): the margin is cached, so every frame the
+    /// cards move must bust it, or they freeze at the glide's first paint (web QA 70 F1/F4).
+    cards: u32,
 }
 
 pub struct Editor {
@@ -261,6 +264,16 @@ pub struct Editor {
     pub dragging: bool,
     /// A run lifted by a pointer press inside the selection (`text_drag`).
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
+    /// A drop's old/new paragraph, handed to the reader once the mirror sees the edit.
+    pub(super) pending_move: Option<super::text_drag::MovedRun>,
+    /// The glide home after a held drag ended (paint only).
+    pub(super) text_landing: Option<super::text_drag::TextLanding>,
+    /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
+    pub(super) reflow: Rc<RefCell<super::reflow_anim::ReflowAnim>>,
+    /// Page rows of the held text drag's gap blocks, resolved once per frame: the row shift is
+    /// read from these instead of scanning the page for every block and table cell drawn in a
+    /// row (`text_drag::gap_rows`).
+    pub(super) paint_gap_rows: std::cell::Cell<[usize; 4]>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -270,7 +283,11 @@ pub struct Editor {
     /// Text drag: the pointer's last position and when the page last scrolled
     /// under it (`text_autoscroll`).
     pub(super) drag_at: Option<Point<Pixels>>,
-    pub(super) drag_scrolled: Option<web_time::Instant>,
+    /// The drag's motion age at the last autoscroll step (its pinnable clock), for the step's
+    /// delta.
+    pub(super) drag_scrolled: Option<std::time::Duration>,
+    /// The pinnable clock's reference for a block drag's autoscroll.
+    pub(super) drag_clock: web_time::Instant,
     /// The window was active when the page first scrolled under the drag.
     pub(super) drag_active: Option<bool>,
     /// A press in the gap between blocks, for `gap_release`.
@@ -315,7 +332,10 @@ pub struct Editor {
     /// 打字机模式's glide toward the middle (丰富 motion): when the last step
     /// ran, where the page stood before it and for how many frames it hasn't
     /// moved (`apply_reveal`).
-    pub(super) glide: Option<(web_time::Instant, Pixels, u8)>,
+    pub(super) glide: Option<(std::time::Duration, Pixels, u8)>,
+    /// The pinnable motion clock's start for the reveal glide: its step is measured on that
+    /// clock, so a frozen clock makes it the same at any machine load (`apply_reveal`).
+    pub(super) reveal_clock: web_time::Instant,
     /// The space below the last block this frame (`below_height`).
     pub(super) below_h: f32,
     /// 放大 / 缩小's percentage and when it was shown (`zoom_badge_el`).
@@ -649,11 +669,16 @@ impl Editor {
             marked: None,
             dragging: false,
             text_drag: None,
+            pending_move: None,
+            text_landing: None,
+            reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
+            paint_gap_rows: std::cell::Cell::new([usize::MAX; 4]),
             touch_lift: false,
             marquee: None,
             long_press: false,
             drag_at: None,
             drag_scrolled: None,
+            drag_clock: crate::design::motion::now(),
             drag_active: None,
             gap_press: None,
             hover: None,
@@ -677,6 +702,7 @@ impl Editor {
             autoscroll: false,
             slash_seen: false,
             glide: None,
+            reveal_clock: crate::design::motion::now(),
             below_h: 200.,
             zoom_badge: None,
             zoom_acc: 0.,
@@ -803,6 +829,7 @@ impl Editor {
                 let (ml, content) = self.margin.column.get();
                 (ml.to_bits(), content.to_bits())
             },
+            cards: f32::from(self.reflow.borrow().cards_x()).to_bits(),
         }
     }
 
@@ -949,7 +976,10 @@ impl Editor {
     ) {
         let reveal = intent == ScrollIntent::RevealCaret;
         // `$x$` typed delimiters first turns into an equation once the caret leaves it.
-        self.core.equation_on_leave();
+        // It is a text rewrite at the primary, so it waits until one caret is left.
+        if self.core.extras().is_empty() {
+            self.core.equation_on_leave();
+        }
         if reveal {
             self.core.reveal_caret();
         }
@@ -1060,6 +1090,8 @@ impl Editor {
     }
 
     pub(super) fn set_caret(&mut self, p: Pos, extend: bool) {
+        self.end_text_landing();
+        self.core.clear_extras();
         self.core.cell_sel = None;
         self.caret_row_end = None;
         if extend {
@@ -3276,6 +3308,232 @@ impl Editor {
         }
     }
 
+    // ---- line commands (the code editor shortcut mode)
+
+    fn on_move_lines_up(
+        &mut self,
+        _: &k::MoveLinesUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.move_lines(false) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_move_lines_down(
+        &mut self,
+        _: &k::MoveLinesDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.move_lines(true) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_duplicate_lines_up(
+        &mut self,
+        _: &k::DuplicateLinesUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.duplicate_lines(false) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_duplicate_lines_down(
+        &mut self,
+        _: &k::DuplicateLinesDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.duplicate_lines(true) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_delete_line(&mut self, _: &k::DeleteLine, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.delete_lines() {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_insert_line_below(
+        &mut self,
+        _: &k::InsertLineBelow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.insert_line(false) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_insert_line_above(
+        &mut self,
+        _: &k::InsertLineAbove,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.insert_line(true) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_select_line(&mut self, _: &k::SelectLine, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only && self.core.select_line() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_join_lines(&mut self, _: &k::JoinLines, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.join_lines() {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_indent_lines(&mut self, _: &k::IndentLines, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only && self.core.indent_lines() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_outdent_lines(
+        &mut self,
+        _: &k::OutdentLines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.outdent_lines() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_toggle_case(&mut self, _: &k::ToggleCase, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.toggle_case() {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    // ---- several selections (the code editor's ⌘D family)
+
+    fn on_select_next_occurrence(
+        &mut self,
+        _: &k::SelectNextOccurrence,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.select_next_occurrence() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_select_all_occurrences(
+        &mut self,
+        _: &k::SelectAllOccurrences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.select_all_occurrences() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_skip_occurrence(
+        &mut self,
+        _: &k::SkipOccurrence,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.skip_occurrence() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_undo_selection(
+        &mut self,
+        _: &k::UndoSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.undo_last_selection() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_add_caret_above(
+        &mut self,
+        _: &k::AddCaretAbove,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.add_caret_above() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_add_caret_below(
+        &mut self,
+        _: &k::AddCaretBelow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.add_caret_below() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_expand_selection(
+        &mut self,
+        _: &k::ExpandSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.expand_selection() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_shrink_selection(
+        &mut self,
+        _: &k::ShrinkSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.shrink_selection() {
+            self.changed(window, cx);
+        }
+    }
+
     /// Attach every editor action to the root element.
     pub fn register_actions(&self, d: Div, cx: &mut Context<Self>) -> Div {
         d.on_action(guard(cx, Self::on_move_left))
@@ -3367,6 +3625,26 @@ impl Editor {
             .on_action(guard(cx, Self::on_move_block_down))
             .on_action(guard(cx, Self::on_move_selection_up))
             .on_action(guard(cx, Self::on_move_selection_down))
+            .on_action(guard(cx, Self::on_move_lines_up))
+            .on_action(guard(cx, Self::on_move_lines_down))
+            .on_action(guard(cx, Self::on_duplicate_lines_up))
+            .on_action(guard(cx, Self::on_duplicate_lines_down))
+            .on_action(guard(cx, Self::on_delete_line))
+            .on_action(guard(cx, Self::on_insert_line_below))
+            .on_action(guard(cx, Self::on_insert_line_above))
+            .on_action(guard(cx, Self::on_select_line))
+            .on_action(guard(cx, Self::on_join_lines))
+            .on_action(guard(cx, Self::on_indent_lines))
+            .on_action(guard(cx, Self::on_outdent_lines))
+            .on_action(guard(cx, Self::on_toggle_case))
+            .on_action(guard(cx, Self::on_select_next_occurrence))
+            .on_action(guard(cx, Self::on_select_all_occurrences))
+            .on_action(guard(cx, Self::on_skip_occurrence))
+            .on_action(guard(cx, Self::on_undo_selection))
+            .on_action(guard(cx, Self::on_add_caret_above))
+            .on_action(guard(cx, Self::on_add_caret_below))
+            .on_action(guard(cx, Self::on_expand_selection))
+            .on_action(guard(cx, Self::on_shrink_selection))
     }
 
     // ---- mouse
@@ -3448,6 +3726,30 @@ impl Editor {
         ))
     }
 
+    /// The text position under `p` during a drag, read from painted bounds.
+    /// A speculative gap shifts later blocks in paint only; their cached
+    /// origins are stable, so no second shift belongs in the hit test.
+    /// Test-only: where the caret is drawn at a wrapped row's end.
+    #[cfg(test)]
+    pub(crate) fn caret_row_end_debug(&self) -> Option<(BlockId, usize)> {
+        self.caret_row_end
+    }
+
+    pub(super) fn pos_at_drag(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
+        let ids: Vec<BlockId> = self
+            .core
+            .units()
+            .into_iter()
+            .filter(|u| u.text)
+            .map(|u| u.id)
+            .collect();
+        let (pos, at_row_end) = hit_test(&self.cache, p, &ids)?;
+        Some((
+            Pos::new(pos.block, pos.offset.min(self.core.len_of(pos.block))),
+            at_row_end,
+        ))
+    }
+
     pub fn on_mouse_down(
         &mut self,
         ev: &MouseDownEvent,
@@ -3455,6 +3757,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        // A new press lands the previous drop: its glide home ends and the
+        // next frame paints the settled layout.
+        self.end_text_landing();
         // A second press is the release for a drag whose pointerup was lost.
         if self.text_drag.is_some() {
             return self.drop_text_drag(Some(ev.position), window, cx);
@@ -3496,6 +3801,19 @@ impl Editor {
         let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
             return;
         };
+        // 代码编辑器快捷键: Alt+click adds a caret at the click, leaving the
+        // primary where it was.
+        if ev.modifiers.alt
+            && !ev.modifiers.shift
+            && !self.read_only
+            && crate::settings::code_keys()
+            && self.core.add_caret(pos)
+        {
+            self.goal_x = None;
+            self.dragging = false;
+            self.restart_blink(window, cx);
+            return cx.notify();
+        }
         // W2: a click that moves the caret by more than a line glides there.
         self.fx.arm_jump();
         // A press on a cell's left edge selects that one cell (Feishu).
@@ -3543,7 +3861,12 @@ impl Editor {
             self.set_caret(pos, true);
             self.cell_drag_to(ev.position, cx);
         } else if ev.click_count == 2 && !text.is_empty() {
-            let r = core::word_at(&text, pos.offset);
+            let offset = pos.offset.min(text.len());
+            let r = if at_row_end {
+                word_ending_row_at(&text, offset)
+            } else {
+                core::word_at(&text, offset)
+            };
             self.set_caret(Pos::new(pos.block, r.start), false);
             self.core.sel.head = Pos::new(pos.block, r.end);
         } else if ev.click_count >= 3 {
@@ -3677,7 +4000,7 @@ impl Editor {
                 if self.core.selection_holds(pos) && self.can_arm_text_drag(pos) {
                     window.focus(&self.focus, cx);
                     self.arm_text_drag(pos, ev.position, window, cx);
-                    self.lift_text_drag(ev.position, cx);
+                    self.lift_text_drag(ev.position, window, cx);
                     self.touch_lift = true;
                     self.long_press = false;
                     window.prevent_default();
@@ -3712,7 +4035,7 @@ impl Editor {
             TouchPhase::Moved if self.touch_lift => {
                 self.text_drag_move(ev.position, true, window, cx)
             }
-            TouchPhase::Moved if self.long_press => self.drag_to(ev.position, cx),
+            TouchPhase::Moved if self.long_press => self.touch_extend_to(ev.position, cx),
             TouchPhase::Ended if self.touch_lift => {
                 self.touch_lift = false;
                 self.drop_text_drag(Some(ev.position), window, cx);
@@ -3846,11 +4169,11 @@ impl Editor {
         }
         // Last frame's layout already shows the rows scrolled in: extend to them.
         self.drag_to(at, cx);
-        let now = web_time::Instant::now();
+        let age = crate::design::motion::since(self.drag_clock);
         let dt = self
             .drag_scrolled
-            .map_or(0., |t| (now - t).as_secs_f32().min(0.05));
-        self.drag_scrolled = Some(now);
+            .map_or(0., |was| age.saturating_sub(was).as_secs_f32().min(0.05));
+        self.drag_scrolled = Some(age);
         self.page.scroll_by(px(dir * 600. * dt));
         window.request_animation_frame();
     }
@@ -4102,6 +4425,60 @@ impl Editor {
         cx.notify();
     }
 
+    /// The margin cards' x offset this frame: the text column's place and width glide
+    /// (`reflow_anim`), so the cards follow the prose they anchor.
+    pub(crate) fn reflow_cards_x(&self) -> Pixels {
+        self.reflow.borrow_mut().cards_x()
+    }
+
+    /// Test-only: the pane width this frame's layout is built for.
+    #[cfg(test)]
+    pub(crate) fn debug_pane_width(&self) -> f32 {
+        f32::from(self.pane_size().width)
+    }
+
+    /// Test-only: glide frames the re-wrap asked for since the last call.
+    #[cfg(test)]
+    pub(crate) fn reflow_requests_take(&self) -> u32 {
+        self.reflow.borrow().take_requests()
+    }
+
+    /// Test-only: the animated re-wrap's live state.
+    #[cfg(test)]
+    pub(crate) fn reflow_debug(
+        &self,
+    ) -> (bool, usize, Option<(f32, f32)>, Pixels, std::time::Duration) {
+        self.reflow.borrow().debug()
+    }
+
+    /// Tests: (units, legs waiting for a start, frame() calls, calls that said moving).
+    #[cfg(test)]
+    pub(crate) fn reflow_legs_debug(&self) -> (u32, u32, u32, u32) {
+        self.reflow.borrow().debug_legs()
+    }
+
+    /// The re-wrap state for the browser's `__delu.rewrap()` probe (`debug-api` builds only).
+    #[cfg(feature = "debug-api")]
+    pub(crate) fn reflow_probe(&self) -> super::reflow_anim::Probe {
+        self.reflow.borrow().probe()
+    }
+
+    /// Test-only: a moving block's words, their painted offset and ink, and the rows the ink
+    /// fades between (`reflow_anim::debug_units`).
+    #[cfg(test)]
+    pub(crate) fn reflow_units_debug(
+        &self,
+        id: BlockId,
+    ) -> Vec<(Range<usize>, Point<Pixels>, f32, f32, f32, f32, f32)> {
+        self.reflow.borrow().debug_units(id)
+    }
+
+    /// Test-only: (units gliding, the largest painted offset, the largest row shift).
+    #[cfg(test)]
+    pub(crate) fn reflow_paint_debug(&self) -> (usize, f32, f32) {
+        self.reflow.borrow().debug_paint()
+    }
+
     /// Scrolls the document to `y` logical px from the top (the page's `?scroll=`); true once it stands there.
     pub(crate) fn set_scroll_px(&self, y: f32) -> bool {
         let max = f32::from(self.page.max_offset_for_scrollbar().y);
@@ -4121,6 +4498,63 @@ impl Editor {
 
     // ---- typing
 
+    /// Smart punctuation, CJK spacing and inline Markdown at every caret of
+    /// a multi-caret typing, when each caret sits in its own text block (the
+    /// edits then cannot shift one another). Block-level Markdown triggers
+    /// (`# `, `- `, `> `) stay with the primary: they replace the block.
+    fn multi_type_shortcuts(&mut self, s: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let selections: Vec<Selection> = self.core.selections().iter().collect();
+        let mut blocks: Vec<BlockId> = selections.iter().map(|sel| sel.head.block).collect();
+        blocks.sort_unstable();
+        blocks.dedup();
+        let distinct = blocks.len() == selections.len();
+        if !distinct || selections.iter().any(|sel| sel.head.block == TITLE) {
+            return self.changed(window, cx);
+        }
+        let cjk = crate::settings::prefs().cjk_spacing;
+        let typed = s.to_string();
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(selections.len());
+        let mut kinds = vec![];
+        self.core.with_typing_group(|core| {
+            let mut changed = false;
+            for sel in &selections {
+                core.sel = Selection::caret(sel.head);
+                if cjk {
+                    changed |= core.space_typed(typed.len());
+                }
+                changed |= core.markdown_inline_shortcut();
+                if let Some(kind) = core.typographic_shortcut() {
+                    kinds.push(kind);
+                    changed = true;
+                }
+                carets.push((*sel, core.sel.head));
+            }
+            // The primary's block trigger, now that its own caret is current.
+            core.sel = Selection::caret(carets[0].1);
+            if typed == " " {
+                changed |=
+                    core.markdown_block_shortcut() || core.markdown_divider() || core.autolink();
+            } else if typed == "-" {
+                changed |= core.markdown_divider();
+            }
+            carets[0].1 = core.sel.head;
+            changed
+        });
+        let primary = carets[0].1;
+        let others: Vec<Selection> = carets[1..]
+            .iter()
+            .map(|(_, p)| *p)
+            .filter(|p| *p != primary)
+            .map(Selection::caret)
+            .collect();
+        self.core
+            .set_selections(core::SelectionSet::new(Selection::caret(primary), others));
+        for kind in kinds {
+            self.note_typographic(kind, window, cx);
+        }
+        self.changed(window, cx);
+    }
+
     fn type_text(&mut self, s: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.core.cell_sel = None;
         // A key cancels any hint still waiting for its pause, and expires one on screen.
@@ -4135,6 +4569,12 @@ impl Editor {
         }
         self.core.insert_text(&s);
         self.vim.note_inserted_text(&s);
+        // Typing at several carets: the inline shortcuts run at every caret
+        // when they sit in different blocks, so their edits cannot move the
+        // others; the block-level Markdown triggers stay with the primary.
+        if !self.core.extras().is_empty() {
+            return self.multi_type_shortcuts(&s, window, cx);
+        }
         if crate::settings::prefs().cjk_spacing {
             self.core.space_typed(s.len());
         }
@@ -4177,6 +4617,28 @@ impl Editor {
         self.core
             .text_of(self.core.sel.head.block)
             .map(|t| t.text.clone())
+    }
+
+    /// An empty edit whose UTF-16 range lies past the focused block is not a range this editor
+    /// ever reported: an InputConnection reset can bring one with the keyboard up, and clamping
+    /// it would delete the whole block (F2). A live composition owns its range, so it is exempt.
+    fn stale_empty_ime_range(&self, text: &str, range: Option<&Range<usize>>) -> bool {
+        let Some(r) = range else { return false };
+        let units = text.encode_utf16().count();
+        if r.start <= units && r.end <= units {
+            return false;
+        }
+        if self.marked.as_ref().is_some_and(|(b, m)| {
+            *b == self.core.sel.head.block && live_marked(text, Some(m.clone())).is_some()
+        }) {
+            return false;
+        }
+        log::debug!(
+            "editor: refused IME empty range {:?} past {} UTF-16 units",
+            r,
+            units
+        );
+        true
     }
 
     /// Selection reported to the platform: within the head block only.
@@ -4324,6 +4786,24 @@ impl EntityInputHandler for Editor {
         if self.core.in_block_mode() || self.menu_holds_keys() {
             return;
         }
+        // The soft keyboard sends Return as a text commit (`commitText("\n")`), not a key event:
+        // Gboard's Return reached this diff as `inserted="\n"`, and `type_text` drops a bare
+        // newline, so nothing happened on the phone. A block note has no newline character to
+        // insert outside a code block, so the commit runs the same `enter` command the desktop
+        // keymap binds (`on_enter` is that command) — the title moves into the body, a list
+        // item splits, a code block keeps its indent. One path for every platform's IME.
+        if text == "\n" || text == "\r" || text == "\r\n" {
+            self.on_enter(&k::Enter, window, cx);
+            return;
+        }
+        // A connection reset with the keyboard up can send the whole note's range at a caret
+        // in one block. Refuse it before it becomes a selection and a delete.
+        if text.is_empty()
+            && let Some(t) = self.head_text()
+            && self.stale_empty_ime_range(&t, range.as_ref())
+        {
+            return;
+        }
         let head = self.core.sel.head.block;
         if let Some((b, r)) = self.marked.take()
             && let Some(r) = self
@@ -4359,6 +4839,8 @@ impl EntityInputHandler for Editor {
         cx: &mut Context<Self>,
     ) {
         self.pointer_hidden = true;
+        // An IME composition belongs to the primary caret only.
+        self.core.clear_extras();
         if self.core.in_block_mode() {
             return;
         }
@@ -4379,6 +4861,9 @@ impl EntityInputHandler for Editor {
             .text_of(head)
             .map(|t| t.text.clone())
             .unwrap_or_default();
+        if text.is_empty() && self.stale_empty_ime_range(&t, range.as_ref()) {
+            return;
+        }
         let marked = self
             .marked
             .as_ref()
@@ -4453,6 +4938,26 @@ impl EntityInputHandler for Editor {
     }
 }
 
+/// The commands that act on every caret; every other action is a
+/// single-caret command and ends the secondary ones (docs/plans §4).
+fn keeps_carets(name: &str) -> bool {
+    matches!(
+        name.rsplit("::").next().unwrap_or(name),
+        "Backspace"
+            | "Delete"
+            | "SelectNextOccurrence"
+            | "SelectAllOccurrences"
+            | "SkipOccurrence"
+            | "UndoSelection"
+            | "AddCaretAbove"
+            | "AddCaretBelow"
+            | "ExpandSelection"
+            | "ShrinkSelection"
+            | "Copy"
+            | "Cut"
+    )
+}
+
 /// An editor action handler that stands aside while 倒计时设置 holds the
 /// keyboard (the dialog sits inside the editor's key context).
 fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 'static>(
@@ -4461,6 +4966,9 @@ fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
     cx.listener(move |e, a: &A, w, cx| {
         if e.cd.dialog.is_none() {
+            if !keeps_carets(a.name()) {
+                e.core.clear_extras();
+            }
             f(e, a, w, cx)
         } else {
             cx.propagate()

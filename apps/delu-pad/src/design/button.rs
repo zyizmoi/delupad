@@ -351,20 +351,21 @@ impl RenderOnce for Button {
             .when_some(icon_r, |d, n| d.child(icon(&n, sz.icon(square), fg)))
             .when_some(kbd, |d, k| {
                 d.child(
-                    div()
-                        .flex_none()
-                        .h(px(18.))
-                        .min_w(px(18.))
-                        .px(px(4.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(fg.opacity(0.4))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(g.text_xs - 1.))
-                        .text_color(fg.opacity(0.8))
-                        .child(k),
+                    crate::design::badge::key_hint_style(
+                        div()
+                            .flex_none()
+                            .h(px(18.))
+                            .min_w(px(18.))
+                            .px(px(4.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(fg.opacity(0.4))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(fg.opacity(0.8)),
+                    )
+                    .child(k),
                 )
             })
             // `disabled:pointer-events-none`: a sheet over it takes the pointer, so its click, its

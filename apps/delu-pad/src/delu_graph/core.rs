@@ -590,6 +590,7 @@ impl GraphCore {
             .tensions(&TensionQuery {
                 note,
                 include_dismissed: false,
+                include_proposed: false,
                 limit: 200,
             })
             .unwrap_or_default()
@@ -683,6 +684,31 @@ impl GraphCore {
         keys.iter()
             .filter_map(|k| read_note(&self.root, k.as_str()).map(|t| ((*k).clone(), t)))
             .collect()
+    }
+
+    /// The passages that explain an edge, without keeping them at rest. Similar edges compute
+    /// their best pair from the two note texts; every other edge returns its stored quotes.
+    pub(crate) fn why(&self, id: &delu_graph::EdgeId) -> Vec<delu_graph::QuoteView> {
+        let Some(engine) = &self.engine else {
+            return Vec::new();
+        };
+        let Some(v) = engine.edge(id) else {
+            return Vec::new();
+        };
+        if !v.quotes.is_empty() || v.ty != delu_graph::EdgeType::SimilarTo {
+            return v.quotes;
+        }
+        let keys: Vec<_> = [v.from.note(), v.to.note()]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        if keys.len() != 2 {
+            return Vec::new();
+        }
+        let refs: Vec<_> = keys.iter().collect();
+        let texts = self.texts(&refs);
+        engine.evidence(id, &texts)
     }
 
     // ---- actions: the person's, and the reader's proposals

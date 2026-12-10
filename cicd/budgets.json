@@ -102,6 +102,18 @@
     "source": "CONSTITUTION Article 4",
     "measured": 4.14
   },
+  "android.navigation_frame_ms": {
+    "max": 33.3,
+    "status": "stated",
+    "source": "Owner, 10 Dec 2026 (internal-notes/spec-android-pixel.md F6): worst gpui.frame of one navigation tap at 90 Hz, three runs, cold and warm recorded separately; the HUD's reset clears its window first. QA's 58.6 and 80.8 ms failed it.",
+    "measured": null
+  },
+  "android.navigation_input_to_paint_p95_ms": {
+    "max": 50,
+    "status": "stated",
+    "source": "Owner, 10 Dec 2026 (same spec): p95 input→paint of one navigation tap, three runs, cold and warm recorded separately, from the cleared Perf HUD / phone trace.",
+    "measured": null
+  },
   "shell.idle_draws": {
     "max": 0,
     "status": "proposed",
@@ -237,7 +249,16 @@
       "responsive-android-*.png",
       "graph-entry/*.png",
       "text-drag-v5/*.png",
-      "text-drag-v6/*.png"
+      "text-drag-v6/*.png",
+      "text-drag-v8/*.png",
+      "text-drag-v9/*.png",
+      "text-drag-v10/*.png",
+      "text-drag-v11/*.png",
+      "text-drag-v12/*.png",
+      "rewrap-v1/*.webp",
+      "rewrap-v2/*.webp",
+      "rewrap-v3/*.webp",
+      "rewrap-v4/*.webp"
     ]
   }
 }

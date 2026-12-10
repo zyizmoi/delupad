@@ -412,6 +412,9 @@ impl Workspace {
                 .editor
                 .as_ref()
                 .is_some_and(|e| e.read(cx).holds_focus(window, cx));
+        if doc_keys {
+            self.graph_undo_pending = true;
+        }
         if !files_take_undo(
             self.rename.is_some() || self.search_open || self.move_dlg.is_some(),
             doc_keys,
@@ -574,7 +577,7 @@ impl Workspace {
                     crate::ui::ToastKind::Error,
                     crate::settings::tr(
                         "请先关闭正在编辑这些文档的其他窗口",
-                        "Close other windows editing these documents first",
+                        "Close other windows editing these notes first",
                     ),
                     cx,
                 );
@@ -826,7 +829,12 @@ fn creates_a_note(label: &str) -> bool {
     // before ⌘Z (the tr table's other language still names it).
     matches!(
         label,
-        "新建 Markdown" | "New Markdown" | "新建文档" | "New document"
+        "新建 Markdown"
+            | "New Markdown"
+            | "新建文档"
+            | "New document"
+            | "New note"
+            | "New child note"
     )
 }
 
@@ -872,6 +880,15 @@ mod tests {
             "New Markdown"
         )));
         assert!(!creates_a_note(crate::settings::tr("恢复", "Restore")));
+    }
+    /// F20: a freshly created note's new labels must stay protected from ⌘Z; the old spellings
+    /// still name records already in a user's history.
+    #[core::prelude::v1::test]
+    fn new_note_labels_are_creation_steps() {
+        for label in ["New note", "New child note", "New Markdown", "New document"] {
+            assert!(creates_a_note(label), "{label} is a creation step");
+        }
+        assert!(!creates_a_note("Open note"));
     }
 
     /// The report (2026-11-27): 创建副本 on a folder's page, the copy opened and edited,

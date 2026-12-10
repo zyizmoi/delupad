@@ -115,6 +115,10 @@ version *args:
 ci:
     scripts/ci-local.sh
 
+# Main CI after the pre-merge gate: the same DAG, skipping the steps the gate already ran (scripts/ci-local.sh --post-gate).
+ci-post-gate:
+    scripts/ci-local.sh --post-gate
+
 # Dagu's web UI for the cicd DAGs on http://127.0.0.1:8099 (cicd/README.md).
 ci-ui:
     scripts/dagu.sh server --host 127.0.0.1 --port "$(scripts/port-check.sh 8099 dagu)" --dags cicd
@@ -123,7 +127,7 @@ ci-ui:
 test *args:
     cargo test "$@"
 
-# The build queue's regression check: nested calls stay direct, two commands serialise (scripts/test-queue.sh).
+# The build queue's regression check: nested calls stay direct, a full group serialises, a missing group gets one slot, and --print-group picks gate or rust from the checkout path (scripts/test-queue.sh).
 test-queue:
     scripts/test-queue.sh
 

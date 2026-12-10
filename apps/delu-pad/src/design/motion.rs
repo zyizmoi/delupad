@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 use std::cell::Cell;
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
@@ -221,6 +222,12 @@ mod dev_clock {
     use std::{cell::Cell, time::Duration};
     use web_time::Instant;
     thread_local! {
+    #[cfg(test)]
+    /// A test-held stand-in for wall time in the leg's first-paint guard.
+    /// Freezing above pins an animation's age; this only decides whether a
+    /// leg has had its same-frame first paint, so tests can step it without
+    /// relying on how long a draw took on a loaded machine.
+    static FRAME_NOW: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };
         /// The age everything that began after the first freeze is pinned at, and when that was.
         static FROZEN: Cell<Option<(Duration, Instant)>> = const { Cell::new(None) };
     }
@@ -229,6 +236,26 @@ mod dev_clock {
     }
     pub(super) fn set(age: Option<Duration>) {
         FROZEN.set(age.map(|a| (a, FROZEN.get().map_or_else(Instant::now, |(_, at)| at))));
+    }
+    #[cfg(test)]
+    pub(super) fn hold_frame() {
+        FRAME_NOW.set(Some((Instant::now(), Duration::ZERO)));
+    }
+    #[cfg(test)]
+    pub(super) fn advance_frame(by: Duration) {
+        if let Some((at, age)) = FRAME_NOW.get() {
+            FRAME_NOW.set(Some((at, age + by)));
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn release_frame() {
+        FRAME_NOW.set(None);
+    }
+    #[cfg(test)]
+    pub(super) fn frame_now() -> Instant {
+        FRAME_NOW
+            .get()
+            .map_or_else(Instant::now, |(at, age)| at + age)
     }
 }
 
@@ -257,6 +284,37 @@ pub fn now() -> Instant {
 pub fn freeze(at: Option<Duration>) {
     dev_clock::set(at);
 }
+/// Test-only: pin the clock a leg's first-paint guard reads, then step it by
+/// hand. The animation clock itself is separate (`freeze`).
+#[cfg(test)]
+pub fn hold_frame_clock() {
+    dev_clock::hold_frame();
+}
+
+/// Advance the held first-paint clock. A no-op when it is not held.
+#[cfg(test)]
+pub fn advance_frame_clock(by: Duration) {
+    dev_clock::advance_frame(by);
+}
+
+/// Return the first-paint guard to wall time.
+#[cfg(test)]
+pub fn release_frame_clock() {
+    dev_clock::release_frame();
+}
+
+/// The clock a leg stamps its first paint with: wall time in the app, the
+/// held test clock when a test has pinned it.
+pub(crate) fn frame_now() -> Instant {
+    #[cfg(test)]
+    {
+        dev_clock::frame_now()
+    }
+    #[cfg(not(test))]
+    {
+        web_time::Instant::now()
+    }
+}
 
 /// Dev builds: the clock is frozen, so animations keep asking for frames (the page can change the
 /// frozen time at any moment and must repaint). False in release builds.
@@ -269,6 +327,18 @@ pub fn frozen() -> bool {
     {
         false
     }
+}
+
+/// The ink a word gets while it changes line: full on its old or its new row, and at most 0.05
+/// once it is more than a quarter row from either, so a word crossing the paragraph never shows
+/// readable text over another line (glyph cascade v2 §3.3). A word that keeps its row is always
+/// full: `y` equals both anchors. The same function fades a re-wrap and a text drag, and its
+/// backgrounds and underlines read the value their glyphs painted with.
+pub fn ink_fade(y: f32, y_old: f32, y_new: f32, row: f32) -> f32 {
+    let row = row.max(1.);
+    let off = (y - y_old).abs().min((y - y_new).abs());
+    let gone = (4. * off / row).min(1.);
+    0.05 + 0.95 * (1. - gone)
 }
 
 /// How much motion plays (design/motion.md, "Levels").
@@ -307,17 +377,41 @@ impl Level {
 }
 
 /// Settings › Motion (design/motion.md, "Levels"); Playful is the default.
+#[cfg(not(test))]
 static PREF: AtomicU8 = AtomicU8::new(PLAYFUL_CODE);
 /// The system asks for reduced motion (`prefers-reduced-motion` on the web).
+#[cfg(not(test))]
 static OS_REDUCED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    // A test's own Motion setting and system preference, beside `TEST_LEVEL`:
+    // a test running next to it cannot change its frame timing.
+    static TEST_PREF: Cell<u8> = const { Cell::new(PLAYFUL_CODE) };
+    static TEST_OS_REDUCED: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Records what the system asks for; read where the platform can say (`web.rs`, `main.rs`).
 pub fn set_os_reduced(on: bool) {
-    OS_REDUCED.store(on, Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        TEST_OS_REDUCED.with(|c| c.set(on));
+    }
+    #[cfg(not(test))]
+    {
+        OS_REDUCED.store(on, Ordering::Relaxed);
+    }
 }
 /// Records the Motion setting (`settings::apply`).
 pub fn set_level(level: Level) {
-    PREF.store(level.code(), Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        TEST_PREF.with(|c| c.set(level.code()));
+    }
+    #[cfg(not(test))]
+    {
+        PREF.store(level.code(), Ordering::Relaxed);
+    }
 }
 /// The Motion setting's level: "off" is Off, "low" is Gentle, and empty (the default) or the
 /// older "high" is Playful. Pure, so the default is a test.
@@ -345,16 +439,52 @@ pub fn set_test_level(level: Option<Level>) {
     TEST_LEVEL.with(|c| c.set(level));
 }
 
+// Test-only: whether the animated re-wrap runs on this thread. Off by default: the many tests
+// that read painted glyph positions assume a still layout between their frames; the re-wrap's
+// own frame walks turn it on.
+#[cfg(test)]
+thread_local! {
+    static TEST_REFLOW: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Test-only: turn the animated re-wrap on or off for this thread.
+#[cfg(test)]
+pub fn set_reflow_for_test(on: bool) {
+    TEST_REFLOW.with(|c| c.set(on));
+}
+
+/// Whether a width change glides its words. Always true in the app; in tests only when the test
+/// asks (see [`set_reflow_for_test`]).
+pub fn reflow_animates() -> bool {
+    #[cfg(test)]
+    {
+        TEST_REFLOW.with(Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
 /// The level now: Off when the system asks for reduced motion (the hard override), else the setting.
 pub fn level() -> Level {
     #[cfg(test)]
-    if let Some(level) = TEST_LEVEL.with(Cell::get) {
-        return level;
+    {
+        match TEST_LEVEL.with(Cell::get) {
+            Some(level) => level,
+            None => level_of(
+                TEST_OS_REDUCED.with(Cell::get),
+                Level::from_code(TEST_PREF.with(Cell::get)),
+            ),
+        }
     }
-    level_of(
-        OS_REDUCED.load(Ordering::Relaxed),
-        Level::from_code(PREF.load(Ordering::Relaxed)),
-    )
+    #[cfg(not(test))]
+    {
+        level_of(
+            OS_REDUCED.load(Ordering::Relaxed),
+            Level::from_code(PREF.load(Ordering::Relaxed)),
+        )
+    }
 }
 /// What the system asks for, where the platform can say; false elsewhere.
 pub fn os_reduced() -> bool {
@@ -771,10 +901,38 @@ pub struct Arrive {
     moved: Travel,
     /// Set by [`Arrive::leave`]: the surface is on its way out, this far along (0 to 1).
     leaving: Option<f32>,
+    /// An explicit start that outlives the element's state (see [`note_arrive`]).
+    started: Option<Instant>,
     /// Tests: play at this level without touching the process-wide setting.
     #[cfg(test)]
     forced: Option<Level>,
 }
+
+/// A note opening: it fades up from a third seen over [`SHORT`], from an explicit start the
+/// caller keeps (the workspace, not the element state, which a cached editor's replay sweeps).
+pub fn note_arrive(id: impl Into<ElementId>, start: Instant, child: impl IntoElement) -> Arrive {
+    arrive(id, child).over(SHORT).seen(NOTE_SEEN).started(start)
+}
+
+/// How opaque a note is `start` after it opened: 1 once the one-shot fade is over, and at every
+/// level Off. Read with the same spec [`note_arrive`] paints.
+#[cfg(any(test, feature = "debug-api"))]
+pub fn note_arrive_frame(start: Instant) -> Frame {
+    frame(
+        Spec {
+            dur: SHORT,
+            delay: Duration::ZERO,
+            travel: Travel::None,
+            curve: Curve::Out,
+            seen: NOTE_SEEN,
+        },
+        since(start),
+        level(),
+    )
+}
+
+/// Where a note's opening fade begins (design: "a third seen").
+const NOTE_SEEN: f32 = 0.35;
 
 /// `child` arriving with a fade over [`MEDIUM`]; add travel with [`Arrive::from`].
 pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
@@ -795,6 +953,7 @@ pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
         },
         moved: Travel::None,
         leaving: None,
+        started: None,
         #[cfg(test)]
         forced: None,
     }
@@ -821,6 +980,12 @@ impl Arrive {
             Some(p) => self.leave(p),
             None => self,
         }
+    }
+    /// Start from this instant instead of element state: a surface whose view can replay from a
+    /// cache must keep its start with the caller, or a later re-render starts it again.
+    pub fn started(mut self, start: Instant) -> Self {
+        self.started = Some(start);
+        self
     }
     /// The surface is leaving, `progress` of the way (0 to 1, from [`presence`]): it fades out on
     /// `ease_in` and, at the Full level, travels back to where it came from. Hit areas stay where they are.
@@ -1411,6 +1576,8 @@ impl Element for Arrive {
         let level = self.level_here();
         if let Some(p) = self.leaving {
             self.now = leave_frame(spec, p, level);
+        } else if let Some(start) = self.started {
+            self.now = frame(spec, since(start), level);
         } else if let Some(gid) = global_id {
             self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
                 let start = start.unwrap_or_else(Instant::now);

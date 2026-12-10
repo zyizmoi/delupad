@@ -1,0 +1,1009 @@
+//! Sidebar slide, page measure, crumbs, connections sheet/pill and Today pages.
+//!
+//! Tests moved verbatim from `app::render_tests`; library data is temporary.
+
+use super::settings::draw_until_view;
+use super::{
+    crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready, open_files,
+    open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text, phone_touch,
+    select_text, sidebar_frames_keep_their_edge,
+};
+use crate::app::View;
+use crate::delu_graph::ui::Mode;
+use gpui::{TestAppContext, VisualTestContext, point, px};
+
+/// The sheet's Graph control leaves the note; a transient sheet does not come back when the note
+/// does. Tensions inherits no note layer either.
+#[gpui::test]
+fn opening_the_graph_from_the_connections_sheet_clears_the_note_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_show_connections(cx));
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("cx-open-graph")
+        .expect("the Connections sheet's Graph control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw_until_view(
+        cx,
+        &ws,
+        (390., 844.),
+        View::Graph,
+        "the sheet opens the Graph",
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            !w.gx.note_connections,
+            "the note's sheet is cleared on leaving the note"
+        );
+        assert!(!w.nav_layer_open(), "the Graph has no note layer");
+    });
+    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Tensions, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.nav_layer_open()),
+        "Tensions has no note layer"
+    );
+}
+
+/// B2-12, B2-62: the 620 measure holds with the Connections panel open, and the panel falls back
+/// to the sheet where a column would shrink it. The page spreads its air both sides with the
+/// sidebar closed (B2-62).
+#[gpui::test]
+fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
+    use crate::delu_mobile::metrics::{MarginShape, current_shape};
+    let (ws, cx) = open_with_note(cx);
+    // 1440, sidebar closed: the composition is centred, not pinned 98 px from the left
+    ws.update(cx, |w, _| w.sidebar_open = false);
+    draw(cx, &ws, (1440., 900.));
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    assert!((f32::from(text.origin.x) - 214.).abs() <= 1., "{text:?}");
+    assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
+    // the sidebar open: the mockup's 98 px inset returns
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1440., 900.));
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    // the page starts after the sidebar, then the mockup's 98 px inset
+    let inset = f32::from(text.origin.x) - crate::theme::SIDEBAR_WIDTH;
+    assert!((inset - 98.).abs() <= 1., "{text:?}");
+    assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
+    // the panel opens beside it: the measure does not move, the margin becomes the gutter
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let panel_text = cx.debug_bounds("page-text").expect("the text column");
+    assert!(
+        (f32::from(panel_text.size.width) - 620.).abs() <= 1.,
+        "{panel_text:?}"
+    );
+    assert_eq!(current_shape(), MarginShape::Gutter);
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_none(),
+        "a column at 1440"
+    );
+    // 1000 with the sidebar pinned: the panel is the sheet, and the measure is what it was without it
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1000., 900.));
+    let before = cx.debug_bounds("page-text").expect("the text column");
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1000., 900.));
+    let after = cx.debug_bounds("page-text").expect("the text column");
+    assert_eq!(
+        f32::from(before.size.width),
+        f32::from(after.size.width),
+        "the panel takes nothing from the measure"
+    );
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_some(),
+        "the sheet at 1000"
+    );
+}
+
+/// Motion v2 step 3: the note's room changes once, when the sidebar's move lands. Until then the
+/// page keeps the layout it had (the text column is never re-wrapped per frame) and only its paint
+/// offset glides; the measure is the same in both rooms. The dev clock steps the move.
+#[gpui::test]
+fn the_sidebar_glides_the_page_without_relaying_it_out(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    let closed = cx.debug_bounds("page-text").expect("the text column");
+    assert!(
+        (f32::from(closed.size.width) - 620.).abs() <= 1.,
+        "{closed:?}"
+    );
+    // the user's toggle, frozen on its first frame
+    eprintln!(
+        "switch before toggle: {}",
+        crate::design::motion::reflow_animates()
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        cx.debug_bounds("page-text"),
+        Some(closed),
+        "the room has not changed on the first frame"
+    );
+    // mid-move (75 ms of the 300 ms spring): the measure is unchanged and the page has glided
+    // toward the room by exactly the paint offset, so the layout was not run again
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(75)));
+    draw(cx, &ws, (1440., 900.));
+    let mid = cx.debug_bounds("page-text").expect("the text column");
+    assert_eq!(mid.size, closed.size, "the measure never changes");
+    let mid_slide = crate::delu_mobile::metrics::slide();
+    assert!(
+        mid_slide > 60. && mid_slide < 200.,
+        "the page glides right: {mid_slide}"
+    );
+    assert!(
+        (mid.origin.x - (closed.origin.x + px(mid_slide))).abs() <= px(1.),
+        "the movement is the paint offset, not a relayout: {closed:?} -> {mid:?} at {mid_slide}"
+    );
+    assert_eq!(mid.origin.y, closed.origin.y);
+    // it lands: one relayout, the offset is gone, and the measure is unchanged
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
+    let open = cx.debug_bounds("page-text").expect("the text column");
+    assert!((f32::from(open.size.width) - 620.).abs() <= 1., "{open:?}");
+    assert!(
+        open.origin.x > closed.origin.x + px(100.),
+        "the room moved the page right, not its wrap: {closed:?} -> {open:?}"
+    );
+    // and it is where the glide had already put it, within the one settle's own correction
+    assert!(
+        (open.origin.x - (closed.origin.x + px(124.))).abs() <= px(12.),
+        "the settle is the glide's end: {closed:?} -> {open:?}"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// A second ⌘\\ during the move turns the room around from where it is; the page never jumps to
+/// either end, and the room ends where the second toggle asked.
+#[gpui::test]
+fn a_second_sidebar_toggle_turns_the_room_around(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    let closed = cx.debug_bounds("page-text").expect("the text column");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(120)));
+    draw(cx, &ws, (1440., 900.));
+    let mid = crate::delu_mobile::metrics::slide();
+    assert!(mid > 0., "on its way in: {mid}");
+    // ⌘\\ again, mid-flight
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let turned = crate::delu_mobile::metrics::slide();
+    assert!(
+        turned > 0. && turned <= mid + 0.5,
+        "it turns, it does not restart: {mid} -> {turned}"
+    );
+    assert_eq!(
+        cx.debug_bounds("page-text").map(|b| b.size),
+        Some(closed.size),
+        "the measure is the same through the turn"
+    );
+    // it comes back to the closed room and stops
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
+    assert!(!ws.read_with(cx, |w, _| w.sidebar_open));
+    assert_eq!(cx.debug_bounds("page-text"), Some(closed));
+    crate::design::motion::freeze(None);
+}
+
+/// The owner's flicker: mid-open or mid-close the margin cards were drawn over the body text, and
+/// on the landing frame the page sat a half-room off until a later notify. Frame by frame at
+/// 1440×900: every card stays right of the text column, the text's left edge only moves one way,
+/// and the landing frame is already the rest layout; the bar's title and the status bar's path
+/// glide with the room and land with it, in both directions.
+#[gpui::test]
+fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
+    #[derive(Clone, Debug)]
+    struct Snapshot {
+        text: gpui::Bounds<gpui::Pixels>,
+        title: gpui::Bounds<gpui::Pixels>,
+        /// The folder word, when the fold plan shows it.
+        crumb: Option<gpui::Bounds<gpui::Pixels>>,
+        /// The reader status group (the words the crumb must never print over).
+        status: gpui::Bounds<gpui::Pixels>,
+        path: gpui::Bounds<gpui::Pixels>,
+        cards: Vec<gpui::Bounds<gpui::Pixels>>,
+    }
+    let text = include_str!(
+        "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+    );
+    let (ws, cx) = open_with_text(cx, text);
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+    }
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let cards: Vec<String> = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .map(|c| format!("mn-card-{}", c.id))
+            .collect()
+    });
+    assert!(
+        cards.len() >= 2,
+        "a margin note to follow the text: {cards:?}"
+    );
+    // older than the arrival drift (D3): the move must not be confused with an entrance
+    ws.update(cx, |w, _| {
+        for c in &mut w.reader.cards {
+            c.at -= 10_000;
+        }
+    });
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = true;
+    });
+    draw(cx, &ws, (1440., 900.));
+    let closed_rest = {
+        let (t, title, crumb, status, path) = cx.update(|window, _| {
+            (
+                window.debug_bounds("page-text").expect("the text column"),
+                window.debug_bounds("top-bar-title").expect("the title"),
+                window.debug_bounds("top-bar-crumb"),
+                window
+                    .debug_bounds("reader-status")
+                    .expect("the reader status"),
+                window.debug_bounds("status-path").expect("the status path"),
+            )
+        });
+        Snapshot {
+            text: t,
+            title,
+            crumb,
+            status,
+            path,
+            cards: Vec::new(),
+        }
+    };
+    let one = |cx: &mut VisualTestContext| -> Snapshot {
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, _| {
+            let get = |name: &str| {
+                window
+                    .debug_bounds(name)
+                    .unwrap_or_else(|| panic!("{name} is drawn"))
+            };
+            Snapshot {
+                text: get("page-text"),
+                title: get("top-bar-title"),
+                crumb: window.debug_bounds("top-bar-crumb"),
+                status: get("reader-status"),
+                path: get("status-path"),
+                cards: cards.iter().map(|id| get(id)).collect(),
+            }
+        })
+    };
+    let in_step = |s: &Snapshot, what: &str| {
+        // Web QA 63: the moving leading cluster must never print over the reader status.
+        assert!(
+            s.title.right() <= s.status.left(),
+            "{what}: the title is over the status: title {:?}, status {:?}",
+            s.title,
+            s.status
+        );
+        if let Some(crumb) = s.crumb {
+            assert!(
+                crumb.right() <= s.status.left(),
+                "{what}: the folder is over the status: {crumb:?}, status {:?}",
+                s.status
+            );
+        }
+        for (i, card) in s.cards.iter().enumerate() {
+            assert!(
+                card.left() >= s.text.right() - px(0.5),
+                "{what}: card {i} is over the text: card {card:?}, text {:?}",
+                s.text
+            );
+        }
+        assert_eq!(s.cards.len(), cards.len(), "{what}: every card is drawn");
+        // the cards and the text are one sheet: their distance never changes through the move
+        let first = s.cards[0].left() - s.text.left();
+        for (i, card) in s.cards.iter().enumerate() {
+            assert!(
+                (card.left() - s.text.left() - first).abs() <= px(1.),
+                "{what}: card {i} left the text ({:?} vs {first:?})",
+                card.left() - s.text.left()
+            );
+        }
+    };
+    // Opening: one frame at each step of the 300 ms move, then the landing.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let mut frames = vec![one(cx)];
+    assert_eq!(
+        frames[0].text, closed_rest.text,
+        "the first frame has not moved the page"
+    );
+    assert_eq!(
+        frames[0].title.left(),
+        closed_rest.title.left(),
+        "nor the title"
+    );
+    assert_eq!(
+        frames[0].path.left(),
+        closed_rest.path.left(),
+        "nor the status bar"
+    );
+    in_step(&frames[0], "open 0");
+    for ms in (16..=320).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        let now = one(cx);
+        in_step(&now, &format!("open {ms}"));
+        assert!(
+            now.text.left() >= frames.last().expect("a frame").text.left() - px(0.01),
+            "the text column went back at {ms} ms: {:?}",
+            now.text
+        );
+        assert!(
+            now.title.left() >= frames.last().expect("a frame").title.left() - px(0.01),
+            "the title went back at {ms} ms: {:?}",
+            now.title
+        );
+        assert!(
+            now.path.left() >= frames.last().expect("a frame").path.left() - px(0.01),
+            "the status path went back at {ms} ms: {:?}",
+            now.path
+        );
+        frames.push(now);
+    }
+    crate::design::motion::freeze(None);
+    draw(cx, &ws, (1440., 900.));
+    let open_rest = one(cx);
+    let landed = frames.last().expect("the last frame");
+    for (name, at, rest) in [
+        ("the text column", landed.text, open_rest.text),
+        ("the title", landed.title, open_rest.title),
+        ("the status path", landed.path, open_rest.path),
+    ] {
+        assert!(
+            (at.left() - rest.left()).abs() <= px(1.),
+            "{name} landed a jump away: {at:?} vs {rest:?}"
+        );
+    }
+    assert!(
+        open_rest.text.left() > closed_rest.text.left() + px(100.),
+        "the room moved the page right: {:?} -> {:?}",
+        closed_rest.text,
+        open_rest.text
+    );
+    // Closing: the same, backwards.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let mut frames = vec![one(cx)];
+    assert_eq!(
+        frames[0].text.left(),
+        open_rest.text.left(),
+        "the first frame has not moved"
+    );
+    for ms in (16..=320).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        let now = one(cx);
+        in_step(&now, &format!("close {ms}"));
+        assert!(
+            now.text.left() <= frames.last().expect("a frame").text.left() + px(0.01),
+            "the text column went back at {ms} ms: {:?}",
+            now.text
+        );
+        assert!(
+            now.title.left() <= frames.last().expect("a frame").title.left() + px(0.01),
+            "the title went back at {ms} ms: {:?}",
+            now.title
+        );
+        assert!(
+            now.path.left() <= frames.last().expect("a frame").path.left() + px(0.01),
+            "the status path went back at {ms} ms: {:?}",
+            now.path
+        );
+        frames.push(now);
+    }
+    crate::design::motion::freeze(None);
+    draw(cx, &ws, (1440., 900.));
+    let closed_again = one(cx);
+    let landed = frames.last().expect("the last frame");
+    for (name, at, rest) in [
+        ("the text column", landed.text, closed_again.text),
+        ("the title", landed.title, closed_again.title),
+        ("the status path", landed.path, closed_again.path),
+    ] {
+        assert!(
+            (at.left() - rest.left()).abs() <= px(1.),
+            "{name} landed a jump away: {at:?} vs {rest:?}"
+        );
+    }
+    assert!(
+        (closed_again.text.left() - closed_rest.text.left()).abs() <= px(0.5),
+        "closed is closed: {:?} vs {:?}",
+        closed_again.text,
+        closed_rest.text
+    );
+}
+
+/// Web QA 63 at both desktop widths QA used (1440 and 1000): the breadcrumb and the reader status
+/// keep their own pixels on every frame of the sidebar's opening and closing.
+#[gpui::test]
+fn the_crumb_never_prints_over_the_status_on_any_frame(cx: &mut TestAppContext) {
+    for width in [1440., 1000.] {
+        crumb_frames_keep_clear_of_the_status(cx, width);
+    }
+}
+
+/// The bar's leading controls glide by the pane's own edge (the whole room, not the half a
+/// centred page glides): the toggle never moves — it is one box at the design's inset, handed
+/// between the bar and the sidebar's header — and the pair, the crumb and the title land exactly
+/// where they already are, so nothing jumps on the landing frame.
+#[gpui::test]
+fn the_bar_glides_with_the_pane_and_hands_the_toggle_over_in_place(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    let one = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        let toggle = cx.update(|window, _| window.debug_bounds("sidebar-toggle"));
+        let title = cx.update(|window, _| window.debug_bounds("top-bar-title"));
+        (toggle.expect("the toggle"), title.expect("the title"))
+    };
+    let (closed_toggle, closed_title) = one(cx);
+    // Opening: the toggle stays at its one box; the title glides right, and the landing is no step.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let (a_toggle, a_title) = one(cx);
+    assert_eq!(
+        a_title, closed_title,
+        "the bar has not moved on the first frame"
+    );
+    assert_eq!(a_toggle, closed_toggle, "nor has the toggle");
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(75)));
+    let (mid_toggle, mid_title) = one(cx);
+    assert_eq!(
+        mid_title.size, closed_title.size,
+        "the title does not re-wrap"
+    );
+    assert!(
+        mid_title.left() > closed_title.left() + px(20.),
+        "the title glides with the room: {closed_title:?} -> {mid_title:?}"
+    );
+    assert_eq!(mid_toggle, closed_toggle, "the toggle stands still");
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(299)));
+    let (_, almost) = one(cx);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(320)));
+    let (open_toggle, open_title) = one(cx);
+    assert!(
+        (almost.left() - open_title.left()).abs() <= px(1.),
+        "the title lands where it already was: {almost:?} -> {open_title:?}"
+    );
+    assert!(
+        (open_toggle.left() - closed_toggle.left()).abs() <= px(1.),
+        "the toggle is handed over at the same pixel: {closed_toggle:?} -> {open_toggle:?}"
+    );
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
+    // Closing: the same, the other way.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let (_, c_first) = one(cx);
+    assert_eq!(
+        c_first.left(),
+        open_title.left(),
+        "the bar has not moved on the first frame"
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(299)));
+    let (c_toggle, almost) = one(cx);
+    assert!(
+        (c_toggle.left() - closed_toggle.left()).abs() <= px(1.),
+        "the toggle stands still through the close: {closed_toggle:?} -> {c_toggle:?}"
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(320)));
+    let (back_toggle, back_title) = one(cx);
+    assert!(
+        (almost.left() - back_title.left()).abs() <= px(1.),
+        "the title lands where it already was: {almost:?} -> {back_title:?}"
+    );
+    assert!(
+        (back_toggle.left() - closed_toggle.left()).abs() <= px(1.),
+        "the toggle keeps its box: {closed_toggle:?} -> {back_toggle:?}"
+    );
+    assert!(
+        (back_title.left() - closed_title.left()).abs() <= px(1.),
+        "closed is where it started: {closed_title:?} -> {back_title:?}"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// The owner's native close (6 Dec 2026): the sidebar's grey room stayed at full width while its
+/// contents slid off and were clipped, the page's title and table printed on that grey, and the
+/// page's bar (the pair and the title) slid into the traffic lights. Frame by frame at 1440 and
+/// 1000, on the Today page and on a note, opening and closing in 16 ms steps:
+/// - the panel's painted right edge is the drawer's edge: it moves with the move's progress, and
+///   the panel's background is that box (not a surface left behind);
+/// - the page's paper starts at or left of that edge and ends at the window's right (the freed
+///   room is paper, never the window's grey);
+/// - no item of the bar or the page paints left of the panel's edge, and every one of them stays
+///   at or right of the traffic lights' inset, at rest collapsed too;
+/// - the toggle sits at the lights' inset on every frame;
+/// - the bar's title lands where it already painted: no step on the landing frame.
+#[gpui::test]
+fn the_sidebar_panel_and_the_page_move_as_one_surface(cx: &mut TestAppContext) {
+    for width in [1440., 1000.] {
+        for quick in [true, false] {
+            sidebar_frames_keep_their_edge(cx, width, quick);
+        }
+    }
+}
+
+/// QA 52 F4: Esc closes the phone's Connections sheet, the top layer, before it clears the note's
+/// block selection underneath.
+#[gpui::test]
+fn escape_closes_the_phone_connections_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        w.reader.selected = Some("qa-52-block".into());
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_some(),
+        "the sheet at 390"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_none(),
+        "Esc closed the sheet"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.selected.is_some(),
+            "the selection underneath is the next layer, not this one"
+        )
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.selected.is_none(), "then the selection clears")
+    });
+}
+
+/// QA 54 F: Esc closes the Connections panel at 1440 too, where it takes the margin's place,
+/// as the top layer before the note's block selection (the spec's "close (Esc)").
+#[gpui::test]
+fn escape_closes_the_connections_panel_at_1440(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        w.reader.selected = Some("qa-54-block".into());
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_none(),
+        "the margin's place, not the sheet"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the panel is open"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.gx.note_connections, "Esc closed the panel");
+        assert!(
+            w.reader.selected.is_some(),
+            "the note's selection underneath is the next layer"
+        );
+    });
+}
+
+/// QA 54 G: Esc on the gutter's block menu closes it and deselects the block (the tan
+/// selection stayed behind after the B2 fix).
+#[gpui::test]
+fn escape_on_the_block_menu_closes_it_and_deselects(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let block = ed.read_with(cx, |e, _| {
+            let mut found = None;
+            e.core.doc.for_each_block(|b| {
+                if found.is_none() && b.kind.has_text() && !b.text.text.is_empty() {
+                    found = Some(b.id);
+                }
+            });
+            found.expect("a text block")
+        });
+        ed.update(cx, |e, cx| e.open_block_menu(block, false, window, cx));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.menu.is_some(), "the block menu is open");
+        assert!(e.core.in_block_mode(), "and its block is selected");
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.menu.is_none(), "Esc closed the menu");
+        assert!(!e.core.in_block_mode(), "and deselected the block");
+    });
+}
+
+/// Undo is a deliberate command: the Connections pill must show the restored note's graph as soon
+/// as its save lands, not the discarded edit's count until the three-second debounce expires.
+#[gpui::test]
+fn undo_restores_the_connections_pill(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::Mode;
+    let files: Vec<_> = [
+        ("A", "# A\n\nA note about A.\n"),
+        ("B", "# B\n\nA note about B.\n"),
+        ("C", "# C\n\nSee [[A]] and [[B]].\n"),
+        ("D", "# D\n\nA note about D.\n"),
+    ]
+    .iter()
+    .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
+    .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
+    draw(cx, &ws, (1440., 900.));
+    let before = ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0);
+
+    // Type a new link into A, let the save and the debounce land, and see one more connection.
+    let (block, len) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let mut found = None;
+        e.core.doc.for_each_block(|b| {
+            if found.is_none() && b.text.text.contains("See ") {
+                found = Some((b.id, b.text.text.len()));
+            }
+        });
+        found.expect("the body block")
+    });
+    select_text(&ws, cx, block, len, len);
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes(" [[D]]");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(900));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let edited = ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0);
+    assert!(
+        edited > before,
+        "the new link arrived: {before} -> {edited}"
+    );
+
+    // Undo, save, and read the pill before a fresh debounce could have run.
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(900));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0),
+        before,
+        "undo restored the count on the save, not three seconds later"
+    );
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(900));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0),
+        edited,
+        "redo brings the count back on its save"
+    );
+}
+
+/// B2-42: the Connections pill is 26 high and shows its open state as an inset outline.
+#[gpui::test]
+fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
+    // a note in Essays: the crumb is a folder's name, not a temporary library's long path
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    ws.update(cx, |w, cx| {
+        // connections to draw a chip for
+        w.gx.note_connections = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let chip = cx
+        .debug_bounds("tb-conn")
+        .expect("the reader's Connections chip");
+    assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
+    assert!(cx.debug_bounds("tb-conn-open").is_none(), "closed");
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let chip = cx.debug_bounds("tb-conn").expect("the chip while open");
+    assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
+    assert!(
+        cx.debug_bounds("tb-conn-open").is_some(),
+        "the inset outline marks it open"
+    );
+}
+
+/// QA 55 D2 / QA 56 P3-3: at 820 the folder leaves the crumb by design, so it must take no room;
+/// the Connections pill then shows its words when they fit and its count when they do not — never
+/// a bare glyph (idea-visualisation §6.13).
+#[gpui::test]
+fn a_narrow_bar_does_not_drop_to_a_bare_connection_glyph(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Parking");
+    draw(cx, &ws, (820., 1180.));
+    let chip = cx
+        .debug_bounds("tb-conn")
+        .expect("the Connections pill is drawn");
+    // the count is ~46 wide and the bare glyph ~33; either the words or the count is showing
+    assert!(
+        cx.debug_bounds("tb-conn-count").is_some() || f32::from(chip.size.width) > 40.,
+        "the pill shows its count or its words, not the bare glyph"
+    );
+}
+
+/// B2-10: the cadence picked in the top bar's menu is saved, and the bridge follows the saved
+/// setting; a reload reads it back.
+#[gpui::test]
+fn the_cadence_menu_saves_its_choice(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.shell.cadence_open = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.select_cadence(Cadence::OnAsk, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.shell.cadence_open, "the menu closes");
+        assert_eq!(
+            crate::settings::prefs().reader.cadence,
+            Cadence::OnAsk,
+            "the choice is saved"
+        );
+        if let Some(b) = &w.reader.bridge {
+            assert_eq!(b.mode(), delu_ai::Mode::Manual, "the live bridge follows");
+        }
+        assert_eq!(
+            w.shell_mode_label(),
+            Cadence::OnAsk.label(),
+            "the button reads it"
+        );
+    });
+    // a reload: the same saved settings
+    crate::settings::load();
+    assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
+    // back to the demo's cadence
+    ws.update(cx, |w, cx| w.select_cadence(Cadence::Paragraph, cx));
+}
+
+/// QA 60 F3, the cached-region half: a cached view replays its prepaint and paint, hitboxes included,
+/// with the element offset of the frame it recorded, and a slide's offset is not in its cache key (the
+/// phone bars' bug, 9e402e09). A sidebar on its way in renders inline, so at 1100 x 800 with a finger
+/// its rows answer where they paint through the slide, a tap mid-slide acts on the row under it, and
+/// once the slide lands the row answers at its rest place.
+#[gpui::test]
+fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files: Vec<(String, String)> = (0..12)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = false;
+    });
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1100., 800.));
+    draw(cx, &ws, (1100., 800.));
+    assert_eq!(
+        crate::delu_mobile::metrics::current(),
+        crate::delu_mobile::Layout::Docked,
+        "the touch sidebar's width"
+    );
+    assert!(
+        cx.debug_bounds("sb-settings").is_none(),
+        "the sidebar starts hidden"
+    );
+    // the row the tap will take: a note that is not the open one
+    let (id, before) = ws.read_with(cx, |w, _| {
+        (
+            w.entries
+                .iter()
+                .find(|e| Some(&e.id) != w.current.as_ref())
+                .map(|e| e.id.clone())
+                .expect("another note"),
+            w.current.clone(),
+        )
+    });
+    let sel: &'static str = Box::leak(format!("tr-doc-{id}").into_boxed_str());
+    // open it: the first frame of the move, then a frozen moment a fifth of the way in
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1100., 800.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
+    draw(cx, &ws, (1100., 800.));
+    let slide = crate::delu_mobile::metrics::slide();
+    assert!(slide > 1., "the sidebar is on its way in: {slide}");
+    assert!(
+        ws.read_with(cx, |w, _| w.sidebar_progress.moving()),
+        "the move is in flight"
+    );
+    let mid = cx
+        .debug_bounds(sel)
+        .expect("the row is drawn through the slide");
+    assert!(
+        mid.origin.x < px(0.),
+        "the row is still partly off the left edge: {mid:?}"
+    );
+    // what is drawn is what answers: the row's visible part hits it
+    let on_it = point(px(16.), mid.center().y);
+    assert!(mid.contains(&on_it), "{mid:?} holds {on_it:?}");
+    let hits = cx.update(|window, _| window.debug_hit(on_it));
+    assert!(
+        hits.iter().any(|h| h == sel),
+        "{sel} answers where it paints mid-slide: {mid:?} hits {hits:?}"
+    );
+    // a point the row will cover once landed (its right part) is not the row yet
+    let later = point(px(230.), mid.center().y);
+    assert!(!mid.contains(&later), "{mid:?} does not hold {later:?} yet");
+    let hits = cx.update(|window, _| window.debug_hit(later));
+    assert!(
+        !hits.iter().any(|h| h == sel),
+        "{sel} answers at a place it does not paint mid-slide: hits {hits:?}"
+    );
+    // and the tap acts on the row under it, not on whatever used to be there
+    cx.simulate_click(on_it, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1100., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(id.clone()),
+        "the tap opened {sel}, not the page under its old place"
+    );
+    assert_ne!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        before,
+        "a different note than before the tap"
+    );
+    // the landing: the row at rest answers at its rest place, including the point above
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    draw(cx, &ws, (1100., 800.));
+    draw(cx, &ws, (1100., 800.));
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0., "the move landed");
+    assert!(!ws.read_with(cx, |w, _| w.sidebar_progress.moving()));
+    let landed = cx.debug_bounds(sel).expect("the row at rest");
+    assert!(
+        landed.origin.x >= px(0.) && landed.origin.x > mid.origin.x + px(40.),
+        "the row came in with the slide: {mid:?} -> {landed:?}"
+    );
+    for at in [landed.center(), later] {
+        let hits = cx.update(|window, _| window.debug_hit(at));
+        assert!(
+            hits.iter().any(|h| h == sel),
+            "{sel} answers at its rest place: {landed:?} hits {hits:?}"
+        );
+    }
+    crate::design::motion::freeze(None);
+}
+
+/// The sidebar's pencil, touched for real with the drawer open: the new note opens with the
+/// drawer closed, the library gains exactly one note, and the empty note stays (the only
+/// deliberate empty-note drop is a quick-note window's, `drop_blank_quick_note`).
+#[gpui::test]
+fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie\n");
+    draw(cx, &ws, (390., 844.));
+    let (before, old) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    let pencil = cx.debug_bounds("lib-new").expect("the drawer's New note");
+    phone_touch(cx, 81, gpui::TouchPhase::Started, pencil.center());
+    phone_touch(cx, 81, gpui::TouchPhase::Ended, pencil.center());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    draw(cx, &ws, (390., 844.));
+    let (after, opened, drawer) = ws.update(cx, |w, _| {
+        (w.store.list().len(), w.current.clone(), w.mobile.drawer)
+    });
+    assert!(!drawer, "the pencil closes the drawer");
+    assert_ne!(opened, old, "a new note is open");
+    assert_eq!(after, before + 1, "exactly one note was added");
+    let title = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|ed| ed.read(cx).core.doc.title.text.clone())
+    });
+    assert_eq!(title.as_deref(), Some("Untitled"), "the new note's title");
+    // The empty note is not dropped: a redraw and a close keep the count.
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_click(point(px(350.), px(400.)), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        after,
+        "the new note persists"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The Connections chip is the sheet's entry: with nothing to show, the phone bar has no chip.
+#[gpui::test]
+fn the_connections_chip_is_absent_with_no_connections(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("phone-conn").is_none(),
+        "an unconnected note has no Connections chip"
+    );
+}

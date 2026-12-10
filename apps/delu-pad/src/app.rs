@@ -121,16 +121,16 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
         Menu {
             name: tr("文件", "File").into(),
             items: vec![
-                MenuItem::action(tr("新建文档", "New Document"), NewDoc),
+                MenuItem::action(tr("新建文档", "New note"), NewDoc),
                 MenuItem::action(
-                    tr("新建笔记窗口", "New Note Window"),
+                    tr("新建笔记窗口", "New note window"),
                     crate::quick_note::QuickNew,
                 ),
                 MenuItem::action(tr("打开 Markdown 文件…", "Open Markdown File…"), OpenFile),
                 MenuItem::action(tr("添加文件夹…", "Add Folder…"), OpenFolder),
                 // 打开 uses things where they are; 导入 copies them in: two groups.
                 MenuItem::separator(),
-                MenuItem::action(tr("导入为文档…", "Import as Document…"), ImportDoc),
+                MenuItem::action(tr("导入为文档…", "Import notes…"), ImportDoc),
                 MenuItem::action(tr("导入文件夹…", "Import Folder…"), ImportFolder),
                 MenuItem::action(
                     tr("从其他应用导入…", "Import from Another App…"),
@@ -327,6 +327,13 @@ pub fn bind_keys(cx: &mut App) {
             None,
         ),
         KeyBinding::new("cmd-k", FocusSearch, None),
+        // Code mode's skip chord: after ⌘K, so the keymap keeps the second
+        // stroke pending instead of firing 搜索文档 (keymap ::pending).
+        KeyBinding::new(
+            "cmd-k cmd-d",
+            crate::editor::keymap::SkipOccurrence,
+            Some("EditorCode"),
+        ),
         KeyBinding::new("cmd-shift-g", ShowGraph, None),
         KeyBinding::new("cmd-shift-c", ToggleConnections, Some("Workspace")),
         KeyBinding::new("cmd-f", FindInDoc, None),
@@ -377,7 +384,7 @@ pub fn bind_keys(cx: &mut App) {
             // Key dispatch already borrows this window; close after it returns.
             cx.defer(move |cx| {
                 if let Err(e) = handle.update(cx, |ws, window, cx| ws.close_window(window, cx)) {
-                    eprintln!("无法关闭笔记窗口：{e}");
+                    eprintln!("Could not close the note window: {e}");
                 }
             });
         }
@@ -626,6 +633,9 @@ pub struct Workspace {
     /// folder's theme files into play, so the watcher re-points.
     #[cfg(not(target_family = "wasm"))]
     watch_seen_note: Option<String>,
+    /// The open note's (modified, len) at its last focus check: coming forward re-reads the note
+    /// only when the stamp moved, so catching up after a silent OS event stream costs one stat.
+    external_stamp: Option<(String, web_time::SystemTime, u64)>,
     /// 版本历史: snapshots kept per document (1–30), cached for the settings page.
     pub history_limit: u32,
     /// 外观's theme dropdown while open: the theme its preview shows.
@@ -698,6 +708,18 @@ pub struct Workspace {
     /// The place Settings' exit row named when it opened. The step back moves the history first,
     /// so the row would otherwise be renamed on the first frame of its exit; the ghost keeps it.
     pub(crate) settings_exit_to: Option<String>,
+    /// The window viewport at the last render. A change asks for the frame after it: the editor's
+    /// cached view can lay out from the width its prepaint reported before the resize, and a
+    /// level with no animation would otherwise keep the old narrow page (web QA 72 N5).
+    last_viewport: Option<Size<Pixels>>,
+    /// The margin shape the last frame laid out for: a change must dirty the margin (its cached
+    /// view's own shape is not in the editor's `follow_key`).
+    margin_shape: crate::delu_mobile::metrics::MarginShape,
+    /// The open note's opening fade start, by note id: held here from the moment the note opens,
+    /// not in `Arrive`'s element state (which a cached editor's replay sweeps) and not on the
+    /// first frame that happens to draw the editor (a tab whose first frame lands after a freeze
+    /// restarted the fade, web QA 74 N1).
+    note_arrive: Option<(String, Instant)>,
     /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
     pub(crate) chrome_epoch: u32,
     /// The traffic lights have been put on the header row's middle after the window showed.
@@ -872,6 +894,9 @@ pub struct Workspace {
     /// The open document has changes not yet on disk (cleared only by a
     /// successful save or by 放弃修改).
     pub(crate) unsaved: bool,
+    /// Undo or Redo in the document: its next save refreshes the graph without waiting for the
+    /// debounce, so the pill never sits on the discarded edit's count.
+    pub(crate) graph_undo_pending: bool,
     /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
     pub(crate) edits: u64,
     /// A3 "The save pulse": when the pear breath along the status hairline
@@ -1028,7 +1053,6 @@ impl Workspace {
                 #[cfg(target_os = "android")]
                 {
                     w.android_back_install(window, cx);
-                    window.set_back_enabled(false);
                 }
             });
         }
@@ -1160,7 +1184,10 @@ impl Workspace {
                             .map(|(k, _)| k)
                             .collect();
                         this.relist(keys, cx);
-                        this.refresh_external(Some(window.window_handle().window_id()), cx);
+                        this.refresh_external_on_focus(
+                            Some(window.window_handle().window_id()),
+                            cx,
+                        );
                     }
                     // An attachment another program wrote meanwhile: its card says so.
                     if let Some(ed) = this.editor.clone() {
@@ -1217,9 +1244,7 @@ impl Workspace {
                     && let Some(ed) = &this.editor
                     && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc)
                 {
-                    crate::logging::write(&format!(
-                        "Could not preserve unsaved document: {error:#}"
-                    ));
+                    crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
                 }
                 // What was written last stays a version, as when the page is left (#488).
                 if !this.unsaved
@@ -1285,6 +1310,7 @@ impl Workspace {
             library_wake: None,
             #[cfg(not(target_family = "wasm"))]
             watch_seen_note: None,
+            external_stamp: None,
             history_limit,
             theme_menu: None,
             theme_anchor: Default::default(),
@@ -1313,6 +1339,9 @@ impl Workspace {
             sidebar_seen_toggles: 0,
             settings_fade: crate::design::motion::Fade::new(false),
             settings_exit_to: None,
+            last_viewport: None,
+            margin_shape: crate::delu_mobile::metrics::MarginShape::Column,
+            note_arrive: None,
             font_menu_closing: false,
             theme_menu_last: Default::default(),
             pref_menu_last: Default::default(),
@@ -1417,6 +1446,7 @@ impl Workspace {
             view_state_task: None,
             dirty_since: None,
             unsaved: false,
+            graph_undo_pending: false,
             edits: 0,
             save_pulse: None,
             last_save_pulse: None,
@@ -2045,7 +2075,7 @@ impl Workspace {
                         ToastKind::Error,
                         crate::settings::tr(
                             "这篇文档仍在从 iCloud 下载",
-                            "This document is still downloading from iCloud",
+                            "This note is still downloading from iCloud",
                         ),
                         cx,
                     ),
@@ -2135,8 +2165,8 @@ impl Workspace {
     /// could not be saved first, see [`Self::save_before`]).
     pub fn try_open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let _s = crate::devtools::span("try-open");
-        #[cfg(target_os = "android")]
-        window.set_back_enabled(true);
+        #[cfg(feature = "perf-hud")]
+        gpui::render_counts::set_trigger("note:open");
         // Another page asked for while a big one is read (the one on screen included): that one
         // is not opened when it is ready.
         if self.opening.as_deref().is_some_and(|o| o != id) {
@@ -2253,7 +2283,7 @@ impl Workspace {
                 self.show_toast_with(
                     crate::design::Toast::new(
                         ToastKind::Error,
-                        crate::settings::tr("打开文档失败", "Opening the document failed"),
+                        crate::settings::tr("打开文档失败", "Opening the note failed"),
                     )
                     .description(crate::settings::diagnostic(&e.to_string())),
                     cx,
@@ -2300,6 +2330,50 @@ impl Workspace {
                         .clone()
                         .is_some_and(|ed| ed.update(cx, |e, cx| e.reject_read_only_edit(cx)));
                     if !rejected {
+                        if let Some(moved) = this
+                            .editor
+                            .clone()
+                            .and_then(|ed| ed.update(cx, |e, _| e.take_pending_move()))
+                        {
+                            let mut moved = moved;
+                            moved.old_md = this
+                                .reader_note(cx)
+                                .map(|(_, md)| md.replace(&moved.new, &moved.old))
+                                .unwrap_or_default();
+                            if let (Some(path), Some(b)) =
+                                (this.reader.path.clone(), this.reader.bridge.as_ref())
+                            {
+                                for a in b.annotations(&path) {
+                                    let Some(at) = moved.old.find(&a.anchor.exact) else {
+                                        continue;
+                                    };
+                                    let end = at + a.anchor.exact.len();
+                                    if at < moved.run.end && end > moved.run.start {
+                                        moved.marks.push((
+                                            a.id.to_string(),
+                                            a.anchor.exact.clone(),
+                                            moved.old[..at].to_owned(),
+                                            moved.old[end..].to_owned(),
+                                        ));
+                                        if let Some(frame) = moved.frame.as_ref()
+                                            && let Some((new_block, range)) =
+                                                frame.map.mark_range(moved.block, at..end)
+                                            && let Some(text) =
+                                                frame.blocks.iter().find(|b| b.id == new_block)
+                                            && let Some(quote) = text.text.text.get(range.clone())
+                                        {
+                                            moved.remapped.push((
+                                                a.id.to_string(),
+                                                quote.to_owned(),
+                                                text.text.text[..range.start].to_owned(),
+                                                text.text.text[range.end..].to_owned(),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            this.reader.pending_move = Some(moved);
+                        }
                         this.reader_changed(window, cx);
                         this.sync_document(window, cx);
                         this.schedule_save(window, cx);
@@ -2380,6 +2454,10 @@ impl Workspace {
         }
         self.editor = Some(editor);
         self.current = Some(id.to_string());
+        // The note's opening fade starts when it opens, not on the first frame that happens to
+        // draw the editor: a tab whose first editor frame lands after a resize (or a pinned
+        // clock) must not fade the note in again (web QA 74 N1).
+        self.note_arrive = Some((id.to_string(), crate::design::motion::now()));
         self.reader_open(window, cx);
         self.graph_open(cx);
         // Pasted images belong to this document's top-level folder, and it has its own look.
@@ -2659,7 +2737,7 @@ impl Workspace {
                 done.errors.extend(result.err().map(|e| {
                     crate::localized_format!(
                         "删除失败：{}",
-                        "Could not delete document: {}",
+                        "Could not delete note: {}",
                         crate::settings::diagnostic(&e.to_string())
                     )
                 }));
@@ -2846,6 +2924,12 @@ impl Workspace {
 
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
+        #[cfg(feature = "perf-hud")]
+        gpui::render_counts::set_trigger(if view == View::Settings {
+            "settings:open"
+        } else {
+            "view:switch"
+        });
         self.cancel_shortcut_recording(cx);
         #[cfg(target_family = "wasm")]
         if view != self.view {
@@ -2866,9 +2950,12 @@ impl Workspace {
                 );
             }
         }
-        // 阅读位置: leaving the document with ⌘H or 回收站 also counts.
+        // A transient sheet dies with the surface that drew it; coming back to the note shows
+        // the note, not a sheet the user never reopened (owner decision Q8). Leaving the document
+        // with ⌘H or Trash also counts as remembering the reading position.
         if view != View::Doc {
-            self.remember_scroll(cx)
+            self.gx.note_connections = false;
+            self.remember_scroll(cx);
         }
         if view == View::Trash {
             self.trash = self.store.list_trash();
@@ -3250,6 +3337,41 @@ impl Workspace {
             .collect()
     }
 
+    /// A window coming forward after the app was away: another program may have changed the open
+    /// note while the OS event stream was silent (a saturated macOS `fseventsd` can stall a
+    /// stream, and a missed batch never arrives). One stat of the note decides; its file is read
+    /// only when the (modified, len) stamp moved. Focus is the only trigger: no work at rest.
+    fn refresh_external_on_focus(
+        &mut self,
+        on_stack: Option<gpui::WindowId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // The library first: a silent stream and a calm library look the same here, and a focus
+        // is the only cheap moment to tell them apart (no timer runs at rest).
+        self.sync_catch_up_on_focus(crate::time::now_ms(), cx);
+        let Some(id) = self.current.clone() else {
+            return true;
+        };
+        let stamp = self
+            .store
+            .file_path(&id)
+            .and_then(|p| delu_doc::vfs::metadata(&p).ok())
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        if let Some((seen, seen_modified, seen_len)) = &self.external_stamp
+            && seen == &id
+            && stamp
+                .as_ref()
+                .is_some_and(|(modified, len)| modified == seen_modified && len == seen_len)
+        {
+            return true;
+        }
+        let settled = self.refresh_external(on_stack, cx);
+        if settled {
+            self.external_stamp = stamp.map(|(modified, len)| (id, modified, len));
+        }
+        settled
+    }
+
     /// `on_stack`: the window being updated, if any (it can't be read now; it is this one).
     /// False when the file wasn't settled (unreadable or half written, a 画板
     /// mid-gesture): the next folder event looks again even if the file stays as it is.
@@ -3420,6 +3542,9 @@ impl Workspace {
         let id = &id;
         self.shell.note_saved_wiki(id, meta.modified, wiki);
         self.graph_saved(cx);
+        if std::mem::take(&mut self.graph_undo_pending) {
+            self.graph.update(cx, |g, cx| g.ensure_fresh(cx));
+        }
         // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
         if name_due {
             self.queue_tree_write(
@@ -3866,10 +3991,30 @@ mod render_tests;
 #[path = "app/non_utf8.rs"]
 mod non_utf8;
 
+#[cfg(feature = "debug-api")]
+#[path = "app/frame_probe.rs"]
+mod frame_probe;
+
+/// The re-wrap probe's ring as JSON, for `__delu.rewrap()` (`debug-api` builds only).
+#[cfg(feature = "debug-api")]
+pub(crate) fn rewrap_frames() -> String {
+    frame_probe::json()
+}
+
+/// Empties the re-wrap probe's ring (`__delu.rewrap(true)`).
+#[cfg(feature = "debug-api")]
+pub(crate) fn rewrap_frames_clear() {
+    frame_probe::clear();
+}
+
 impl Render for Workspace {
     /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _root = crate::devtools::root_timer();
+        // where the dock's Check me painted is this frame's business: a hidden dock must not keep
+        // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
+        // when the dock draws)
+        self.mobile.check_dock.set(None);
         crate::hot::call(|| self.render_root(window, cx).into_any_element())
     }
 }
@@ -3904,7 +4049,94 @@ impl Workspace {
         }
     }
 
+    /// One row of the re-wrap probe (`__delu.rewrap()`, `debug-api` builds only): what triggered
+    /// this frame, the widths it laid out for, the last painted text column, the re-wrap's change
+    /// and legs, the note's fade, the level, and the follow-up's request.
+    #[cfg(feature = "debug-api")]
+    fn probe_frame(
+        &self,
+        window: &Window,
+        cx: &App,
+        viewport_changed: bool,
+        shape_changed: bool,
+        pane_w: f32,
+        window_w: f32,
+    ) {
+        use crate::design::motion;
+        let text = window.debug_bounds("page-text");
+        let reflow = self
+            .editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_probe())
+            .unwrap_or_default();
+        let (note_arrival, note_age_ms, fade) = match &self.note_arrive {
+            Some((_, at)) => (
+                true,
+                motion::since(*at).as_secs_f32() * 1000.,
+                motion::note_arrive_frame(*at).opacity,
+            ),
+            None => (false, -1., 1.),
+        };
+        frame_probe::push(frame_probe::Row {
+            trigger: if viewport_changed {
+                "viewport_change"
+            } else if shape_changed {
+                "shape_change"
+            } else {
+                "other_frame"
+            },
+            viewport_changed,
+            shape_changed,
+            window_w,
+            pane_w,
+            reported_w: crate::design::measure::reported_width(),
+            column_x: text.map(|b| f32::from(b.origin.x)),
+            column_w: text.map(|b| f32::from(b.size.width)),
+            change: reflow.change,
+            reflow_width: reflow.width,
+            column_offset: reflow.column_x,
+            cards_x: reflow.cards_x,
+            blocks: reflow.blocks,
+            units: reflow.units,
+            at_none: reflow.at_none,
+            frames_called: reflow.frames_called,
+            frames_moving: reflow.frames_moving,
+            active: reflow.active,
+            column_at: reflow.column_at,
+            width_at: reflow.width_at,
+            over_ms: reflow.over_ms,
+            note_arrival,
+            note_age_ms,
+            fade,
+            level: match motion::level() {
+                motion::Level::Off => "Off",
+                motion::Level::Gentle => "Gentle",
+                _ => "Playful",
+            },
+            ..frame_probe::Row::default()
+        });
+    }
+
+    /// The open note's opening fade start: one per note, created when the note opens (or here,
+    /// for a note that was open before this state existed). Never restarted by a frame.
+    fn note_arrive_at(&mut self) -> Instant {
+        let note = self.current.clone().unwrap_or_default();
+        match &self.note_arrive {
+            Some((seen, at)) if *seen == note => *at,
+            _ => {
+                let at = crate::design::motion::now();
+                self.note_arrive = Some((note, at));
+                at
+            }
+        }
+    }
+
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A reported width belongs to the frame that reported it: the measured wrapper sets it in
+        // its prepaint, and the next frame must not lay out from it before that wrapper runs
+        // again. A browser's cached view renders for the pane this frame, not the one before the
+        // resize (web QA 74 N1).
+        crate::design::measure::begin_frame();
         crate::startup::first_render();
         crate::devtools::frame_begin();
         // delu_mobile: size class, input mode, safe areas and keyboard height for this frame
@@ -3927,8 +4159,6 @@ impl Workspace {
         // layers on a phone-sized page get a browser entry; Android's back stays the app's
         #[cfg(target_family = "wasm")]
         self.web_sync_layer();
-        #[cfg(target_os = "android")]
-        self.android_sync_back(window, cx);
         self.shell_home(window, cx);
         // An overlay above the page takes the editor's floating block UI with it. GPUI paints
         // deferred draws after the whole tree, so a deferred handle would sit over the drawer or
@@ -4357,14 +4587,55 @@ impl Workspace {
         // the page pane: the window less the sidebar's room. During a toggle this is the room the
         // move started from, so the note is not laid out again per frame; it lands with the move.
         let pane_w = crate::delu_mobile::pane_width(layout, vw, sb_shown, self.sidebar_w(window));
+        crate::delu_mobile::metrics::set_pane_w(pane_w);
         // The margin's shape is one value for the frame, from the measured pane: the Connections
         // panel takes the margin's place beside the note, so the 620 measure never shrinks for
         // chrome (B2-12). Computed before the bars and the editor, which both lay out for it.
-        crate::delu_mobile::metrics::set_shape(crate::delu_mobile::metrics::margin_shape(
+        let shape_now = crate::delu_mobile::metrics::margin_shape(
             pane_w,
             // the panel draws only over the note it reads; without one it takes no room
-            self.view == View::Doc && self.gx.panel && self.reader.path.is_some(),
-        ));
+            self.view == View::Doc && self.gx.note_connections && self.reader.path.is_some(),
+        );
+        // A viewport change can be one frame behind in the editor (its cached view may lay out
+        // from the width its prepaint reported before the resize): ask for the frame after it,
+        // at every level, Off included, so a level with no glide still lays out (web QA 72 N5).
+        let viewport_changed = self.last_viewport.replace(vs).is_some_and(|was| was != vs);
+        #[cfg(not(feature = "debug-api"))]
+        let _ = viewport_changed;
+        let shape_changed = shape_now != self.margin_shape;
+        self.margin_shape = shape_now;
+        crate::delu_mobile::metrics::set_shape(shape_now);
+        if shape_changed && let Some(margin) = &self.reader.margin {
+            // The margin is its own cached view and its shape (cards beside the text, the glyph
+            // gutter, the panel) is not in the editor's `follow_key`: a shape change must dirty
+            // it itself, or the cards stay on screen in gutter mode (or the reverse). A notify
+            // during the draw is dropped, so send it after the frame.
+            let margin = margin.clone();
+            cx.spawn(async move |_, cx| {
+                margin.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        #[cfg(feature = "debug-api")]
+        self.probe_frame(window, cx, viewport_changed, shape_changed, pane_w, vw);
+        // The margin's shape is its own cached view's key: a change dirties it after the frame.
+        // A viewport change does not: the editor lays out for the pane this frame (the measured
+        // wrapper reports it before its cached view renders), so it needs no frame after this one
+        // (web QA 74 N5). Asking for one kept Off's wide layout waiting on a throttled tab.
+        if shape_changed {
+            window.request_animation_frame();
+            #[cfg(feature = "debug-api")]
+            {
+                frame_probe::note_requested();
+                // The probe reads whether the frame the request asked for actually ran.
+                window.on_next_frame(|_, _| {
+                    #[cfg(feature = "debug-api")]
+                    frame_probe::followup_ran();
+                });
+            }
+        }
+        // the note's opening fade start, before the editor's element borrows it (one per note)
+        let arrive_at = self.editor.is_some().then(|| self.note_arrive_at());
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
@@ -4436,14 +4707,22 @@ impl Workspace {
                                     .children(self.editor.clone().map(|e| {
                                         // cached: the caret's blink and the keys notify the editor alone
                                         let id = e.entity_id();
+                                        // The opening fade's start lives with the window, not
+                                        // the element: the cached editor replays for long stretches
+                                        // and an element state is swept, which restarted the fade
+                                        // on the next resize (web QA 72 N1).
+                                        let at =
+                                            arrive_at.unwrap_or_else(crate::design::motion::now);
                                         let e = AnyView::from(e)
                                             .cached(StyleRefinement::default().size_full());
                                         // the page lays its columns out from this frame's width, not
                                         // the page's last viewport (design::measure)
                                         crate::design::measure::measured(
-                                            crate::design::motion::arrive(("note-arrive", id), e)
-                                                .over(crate::design::motion::SHORT)
-                                                .seen(0.35),
+                                            crate::design::motion::note_arrive(
+                                                ("note-arrive", id),
+                                                at,
+                                                e,
+                                            ),
                                         )
                                     }))
                                     .children(
@@ -4799,7 +5078,8 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    if w.reader.selected.is_some()
+                    if w.view == View::Doc
+                        && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_select(None, window, cx);
@@ -4940,7 +5220,8 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    if w.reader.selected.is_some()
+                    if w.view == View::Doc
+                        && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_select(None, window, cx);
@@ -5368,7 +5649,7 @@ mod menu_tests {
         );
         assert_eq!(
             at(tr("导入文件夹…", "Import Folder…")),
-            at(tr("导入为文档…", "Import as Document…")) + 1
+            at(tr("导入为文档…", "Import notes…")) + 1
         );
     }
 

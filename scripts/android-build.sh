@@ -158,7 +158,8 @@ fi
 if (( personal )); then
   feature_list+=(personal)
   # The repo's CPU budget (docs/development/build-budget.md) for a heavy build on the owner's Mac.
-  export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
+  # Unconditional: scripts/cargo-cache.sh fills an unset CARGO_BUILD_JOBS with the single-build default.
+  export CARGO_BUILD_JOBS=3
 fi
 # `--trace` for a build that can record a phone trace; the personal build has it through perf-hud.
 if (( trace )); then
@@ -219,6 +220,9 @@ cargo ndk -t $abi -o "$host/jniLibs" build --profile $profile -p delu-pad --lib 
 mkdir -p "$host/assets"
 cp apps/delu-pad/demo/demo.qmdb "$host/assets/demo.qmdb"
 rm -f "$host/assets/delu.qmdb"
+# The project licence and the upstream MIT notice travel inside the APK, as in every other package.
+mkdir -p "$host/assets/legal"
+cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$root/THIRD_PARTY.md" "$host/assets/legal/"
 
 cd platforms/android
 [ -x ./gradlew ] || { echo "platforms/android/gradlew is missing (gradle wrapper --gradle-version 8.11.1)" >&2; exit 1; }

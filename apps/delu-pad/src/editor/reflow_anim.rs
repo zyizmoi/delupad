@@ -1,0 +1,948 @@
+//! Animated re-wrap: when the text column's width changes — the sidebar's room lands, a window
+//! or panel is resized, focus mode, the margin appears, a breakpoint — the new wrap is laid out
+//! once and every word is painted where it was, then glides to its new place. Rows after a
+//! paragraph whose height changed are painted moved by that change, and the margin cards read
+//! the same shift, so they follow their paragraph.
+//!
+//! Paint only. The layout is GPUI's new one; [`text_reflow`] gives each unit's old and new place
+//! from the already-shaped unwrapped line (no shaping here), and the text element paints its rows
+//! with the per-unit offset table the text drag already uses ([`ReflowPaint`]). The glide is a
+//! closed-form critically damped spring of [`glide`]'s length: it ends on time, never overshoots,
+//! and a width that changes again carries the painted place and the velocity into the next leg.
+//!
+//! Nothing runs at rest: a paragraph is registered only on a frame whose width changed, the
+//! editor asks for frames only while a leg moves, and the tables are dropped the frame the glide
+//! lands. Paragraphs over [`MAX_UNITS`] and all but [`MAX_BLOCKS`] visible paragraphs snap.
+
+use gpui::{
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    LayoutId, Pixels, Point, Window, point, px,
+};
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+use web_time::Instant;
+
+use super::text::{ReflowPaint, UnitShift};
+use super::text_reflow;
+use crate::design::motion;
+use crate::model::BlockId;
+
+/// Units (a word with its spaces) in one paragraph that may glide; past it the paragraph snaps.
+/// Prose runs about nine units a line, so this is a column of text a screen tall.
+pub(crate) const MAX_UNITS: usize = 480;
+/// Paragraphs that may glide at once: the visible rows of a few screens, never the whole note.
+const MAX_BLOCKS: usize = 240;
+
+/// The glide's length at each level. Off has none; Gentle is shorter and still has no overshoot.
+pub(crate) fn glide() -> Duration {
+    if !motion::reflow_animates() {
+        return Duration::ZERO;
+    }
+    match motion::level() {
+        motion::Level::Off => Duration::ZERO,
+        motion::Level::Gentle => Duration::from_millis(110),
+        _ => Duration::from_millis(160),
+    }
+}
+
+/// A critically damped response from `from` at `velocity`, `t` into a move that lasts `over`:
+/// `x(t) = (from + (velocity + rate·from)·t)·e^(-rate·t)`, `rate = 6.6 / over`. It starts at
+/// `velocity`, never overshoots its end (0), and is within a pixel of it when `t = over`.
+pub(crate) fn spring(from: f32, velocity: f32, over: Duration, t: Duration) -> (f32, f32) {
+    let over_s = over.as_secs_f32().max(1e-4);
+    let rate = 6.6 / over_s;
+    let t = t.as_secs_f32().clamp(0., over_s);
+    let decay = (-rate * t).exp();
+    let b = velocity + rate * from;
+    ((from + b * t) * decay, (b - rate * (from + b * t)) * decay)
+}
+
+/// The velocity a new leg may start with: one that carries the painted place onward, never one
+/// that moves it away from the new end first. A retarget takes the previous leg's velocity; when
+/// that velocity points back across the start it is dropped to rest, so the glide is monotonic
+/// from its first frame and a 1–2 px back-step at the seam is gone. Position stays continuous.
+pub(crate) fn toward(from: gpui::Point<Pixels>, vel: gpui::Point<Pixels>) -> gpui::Point<Pixels> {
+    let axis = |f: Pixels, v: Pixels| {
+        let (f, v) = (f32::from(f), f32::from(v));
+        px(if f > 0. {
+            v.min(0.)
+        } else if f < 0. {
+            v.max(0.)
+        } else {
+            0.
+        })
+    };
+    point(axis(from.x, vel.x), axis(from.y, vel.y))
+}
+
+/// The fade anchors for a word whose target row changed mid-glide: keep the
+/// anchor that was painting it (the nearer of its two rows) as the row it
+/// leaves, and make its new target row the row it arrives on. The ink at the
+/// current painted row is then the value it already had, and rest is full ink.
+pub(crate) fn ink_anchors(painted_y: f32, y_old: f32, y_new: f32, target_y: f32) -> (f32, f32) {
+    let d_old = (painted_y - y_old).abs();
+    let d_new = (painted_y - y_new).abs();
+    (if d_old <= d_new { y_old } else { y_new }, target_y)
+}
+
+/// One leg of a glide: where it started, with what velocity, and when it began. `at` is set by
+/// the first frame after registration, so the registering frame paints the start exactly.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Leg {
+    /// Where this leg started, relative to its target place.
+    pub(crate) from: Point<Pixels>,
+    /// The velocity it carried into this leg.
+    pub(crate) vel: Point<Pixels>,
+    /// Set by the first frame after registration, so that frame paints the start exactly.
+    pub(crate) at: Option<Instant>,
+}
+
+impl Leg {
+    /// The dev clock's age, but never a jump inside the frames that drew the leg's first paint:
+    /// a view can be rendered twice in one frame (the landing's render and a next-frame notify),
+    /// and the frozen test clock would read the landing's age on the second one, ending the glide
+    /// before it was ever painted. Two real milliseconds cover a same-frame render.
+    fn age(at: Instant) -> Duration {
+        if motion::frame_now().saturating_duration_since(at) < Duration::from_millis(2) {
+            Duration::ZERO
+        } else {
+            motion::since(at)
+        }
+    }
+
+    pub(crate) fn value(&self, over: Duration) -> Point<Pixels> {
+        let Some(at) = self.at else {
+            return self.from;
+        };
+        let t = Leg::age(at);
+        if t >= over {
+            return Point::default();
+        }
+        point(
+            px(spring(f32::from(self.from.x), f32::from(self.vel.x), over, t).0),
+            px(spring(f32::from(self.from.y), f32::from(self.vel.y), over, t).0),
+        )
+    }
+
+    pub(crate) fn velocity(&self, over: Duration) -> Point<Pixels> {
+        let Some(at) = self.at else {
+            return self.vel;
+        };
+        let t = Leg::age(at);
+        if t >= over {
+            return Point::default();
+        }
+        point(
+            px(spring(f32::from(self.from.x), f32::from(self.vel.x), over, t).1),
+            px(spring(f32::from(self.from.y), f32::from(self.vel.y), over, t).1),
+        )
+    }
+
+    pub(crate) fn landed(&self, over: Duration) -> bool {
+        self.at.is_some_and(|at| Leg::age(at) >= over)
+    }
+
+    /// This leg has an offset to carry. A leg that never moved (a width leg when a resize only
+    /// moves the column) has nothing to glide and must not keep `frame` saying moving: it would
+    /// never be started, `landed` would answer false on every frame, and the editor would ask
+    /// for a frame every frame at rest (web QA 74's 10 draws a second on an idle page).
+    pub(crate) fn carries(&self) -> bool {
+        self.from.x != px(0.) || self.from.y != px(0.)
+    }
+}
+
+/// One unit's glide: where the last layout put it, and the leg that moves it.
+#[derive(Clone, Copy, Debug)]
+struct Unit {
+    /// The place in the paragraph the layout of the last width gave it.
+    laid: Point<Pixels>,
+    leg: Leg,
+    /// The rows the word is leaving and arriving on (paragraph coordinates): the ink fade reads
+    /// the painted y against both, and a retarget keeps them so the ink never jumps.
+    y_old: f32,
+    y_new: f32,
+}
+
+/// One paragraph (or one row) that moves while the wrap changes.
+struct Block {
+    /// The table the text element paints its rows with; kept current by [`ReflowAnim::frame`].
+    paint: Rc<ReflowPaint>,
+    units: Vec<Unit>,
+    /// The block's wrap width at the last registration.
+    width: f32,
+    /// Rows at the animation's reference width (the width before the first change).
+    ref_rows: u16,
+    /// Rows at the last registration.
+    rows: u16,
+    line_height: f32,
+    /// The visible row this frame (document order).
+    item: Option<usize>,
+    /// This row was drawn this frame.
+    seen: bool,
+    /// The height change of the rows before this one, relative to the reference, at the last
+    /// change.
+    push: f32,
+    /// The row's own vertical offset (the paragraphs before it changed height).
+    shift: Leg,
+}
+
+impl Block {
+    fn empty(id: BlockId) -> Self {
+        Self {
+            paint: Rc::new(ReflowPaint {
+                block: id,
+                units: Rc::new(RefCell::new(Vec::new())),
+            }),
+            units: Vec::new(),
+            width: 0.,
+            ref_rows: 0,
+            rows: 0,
+            line_height: 0.,
+            item: None,
+            seen: false,
+            push: 0.,
+            shift: Leg::default(),
+        }
+    }
+
+    /// This row's height change from the reference width, for the rows after it.
+    fn contribution(&self) -> f32 {
+        (f32::from(self.rows) - f32::from(self.ref_rows)) * self.line_height
+    }
+}
+
+/// The re-wrap state one drawn frame exposes to the browser's `__delu.rewrap()` probe.
+#[cfg(feature = "debug-api")]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Probe {
+    pub units: u32,
+    pub at_none: u32,
+    pub frames_called: u32,
+    pub frames_moving: u32,
+    pub active: bool,
+    pub blocks: u32,
+    pub change: Option<(f32, f32)>,
+    pub width: f32,
+    pub column_x: f32,
+    pub cards_x: f32,
+    pub column_at: bool,
+    pub width_at: bool,
+    pub over_ms: f32,
+}
+
+/// What a text element offers the animation on a frame whose width changed.
+pub(super) struct Paragraph<'a> {
+    pub id: BlockId,
+    pub text: &'a str,
+    pub line: &'a gpui::LineLayout,
+    pub line_height: Pixels,
+    pub wrap_width: Option<Pixels>,
+    pub placeholder: bool,
+}
+
+/// The re-wrap animation of one editor: the text column's width, the width changes the visible
+/// rows should glide, and the legs of every row and unit that is moving.
+#[derive(Default)]
+pub struct ReflowAnim {
+    /// The text column's width at the last layout.
+    width: f32,
+    /// The width change the rows should register this frame: (before, after).
+    change: Option<(f32, f32)>,
+    /// The shifts' starts need computing for this width (after the rows registered).
+    dirty: bool,
+    /// The glide's length for the change in flight.
+    over: Duration,
+    /// The painted left edge of the text column at the last frame (window coordinates).
+    last_column: Option<f32>,
+    /// The column's x glide when the column's place changes (a resize, the landing's centring).
+    column: Leg,
+    /// The column's width glide, so the card column follows the text's right edge while the text
+    /// re-wraps under it.
+    width_leg: Leg,
+    blocks: FxHashMap<BlockId, Block>,
+    /// Glide frames this animation asked for (tests: a held drag must ask for none).
+    #[cfg(test)]
+    requests: std::cell::Cell<u32>,
+    /// Probe counters: frame() calls, and how many of them said "moving".
+    #[cfg(any(test, feature = "debug-api"))]
+    frames_called: u32,
+    #[cfg(any(test, feature = "debug-api"))]
+    frames_moving: u32,
+}
+
+impl ReflowAnim {
+    /// Test-only: (units gliding, the largest painted offset, the largest row shift).
+    #[cfg(test)]
+    pub(crate) fn debug_paint(&self) -> (usize, f32, f32) {
+        let mut units = 0;
+        let mut by = 0.0f32;
+        let mut shift = 0.0f32;
+        for b in self.blocks.values() {
+            units += b.units.len();
+            for u in &b.units {
+                let p = u.leg.value(self.over);
+                by = by.max(f32::from(p.x).abs().max(f32::from(p.y).abs()));
+            }
+            shift = shift.max(f32::from(b.shift.value(self.over).y).abs());
+        }
+        // the column and width legs paint rows/cards too
+        by = by.max(f32::from(self.column.value(self.over).x).abs());
+        (units, by, shift)
+    }
+
+    /// Tests: one frame was asked for while a re-wrap moved.
+    #[cfg(test)]
+    pub(crate) fn note_request(&self) {
+        self.requests.set(self.requests.get() + 1);
+    }
+
+    /// Tests: take how many glide frames were asked for since the last call.
+    #[cfg(test)]
+    pub(crate) fn take_requests(&self) -> u32 {
+        self.requests.replace(0)
+    }
+
+    /// The re-wrap state for the browser's `__delu.rewrap()` probe (`debug-api` builds only).
+    #[cfg(feature = "debug-api")]
+    pub fn probe(&self) -> Probe {
+        let units = self.blocks.values().map(|b| b.units.len() as u32).sum();
+        let mut at_none = 0;
+        if self.column.at.is_none() && self.column.from != Point::default() {
+            at_none += 1;
+        }
+        if self.width_leg.at.is_none() && self.width_leg.from != Point::default() {
+            at_none += 1;
+        }
+        for b in self.blocks.values() {
+            if b.shift.at.is_none() {
+                at_none += 1;
+            }
+            at_none += b.units.iter().filter(|u| u.leg.at.is_none()).count() as u32;
+        }
+        Probe {
+            units,
+            at_none,
+            frames_called: self.frames_called,
+            frames_moving: self.frames_moving,
+            active: self.active(),
+            blocks: self.blocks.len() as u32,
+            change: self.change,
+            width: self.width,
+            column_x: f32::from(self.column_x()),
+            cards_x: f32::from(self.cards_x()),
+            column_at: self.column.at.is_some(),
+            width_at: self.width_leg.at.is_some(),
+            over_ms: self.over.as_secs_f32() * 1000.,
+        }
+    }
+
+    /// Test-only: (active, rows gliding, the width change, the column's x offset, the leg length).
+    #[cfg(test)]
+    pub(crate) fn debug(&self) -> (bool, usize, Option<(f32, f32)>, Pixels, Duration) {
+        (
+            self.active(),
+            self.blocks.len(),
+            self.change,
+            self.column.value(self.over).x + self.width_leg.value(self.over).x,
+            self.over,
+        )
+    }
+
+    /// The editor's frame, before its render: starts new legs, steps the moving ones, drops the
+    /// tables the frame a glide lands, and says whether another frame is needed.
+    pub fn frame(&mut self) -> bool {
+        #[cfg(any(test, feature = "debug-api"))]
+        {
+            self.frames_called = self.frames_called.wrapping_add(1);
+        }
+        let out = self.frame_inner();
+        #[cfg(any(test, feature = "debug-api"))]
+        if out {
+            self.frames_moving = self.frames_moving.wrapping_add(1);
+        }
+        out
+    }
+
+    /// Tests: one entry per moving word: (range, painted offset, ink, the row it leaves, the row
+    /// it arrives on, the row height).
+    #[cfg(test)]
+    pub(crate) fn debug_units(
+        &self,
+        id: BlockId,
+    ) -> Vec<(
+        std::ops::Range<usize>,
+        Point<Pixels>,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+    )> {
+        let Some(b) = self.blocks.get(&id) else {
+            return vec![];
+        };
+        let over = self.over;
+        b.units
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| {
+                let s = b.paint.units.borrow().get(i).cloned()?;
+                Some((
+                    s.range.clone(),
+                    u.leg.value(over),
+                    s.opacity,
+                    u.y_old,
+                    u.y_new,
+                    b.line_height,
+                    f32::from(u.laid.y),
+                ))
+            })
+            .collect()
+    }
+
+    /// Tests: (units, legs waiting for a start, frame() calls, calls that said moving).
+    #[cfg(test)]
+    pub(crate) fn debug_legs(&self) -> (u32, u32, u32, u32) {
+        let units = self.blocks.values().map(|b| b.units.len() as u32).sum();
+        let mut at_none = 0;
+        if self.column.at.is_none() && self.column.carries() {
+            at_none += 1;
+        }
+        if self.width_leg.at.is_none() && self.width_leg.carries() {
+            at_none += 1;
+        }
+        for b in self.blocks.values() {
+            if b.shift.at.is_none() {
+                at_none += 1;
+            }
+            at_none += b.units.iter().filter(|u| u.leg.at.is_none()).count() as u32;
+        }
+        (units, at_none, self.frames_called, self.frames_moving)
+    }
+
+    fn frame_inner(&mut self) -> bool {
+        // Off (and the test switch): a change can be in flight when the level switches (the page
+        // reads `?motion=off` after its first frames, or Settings is switched); Off paints the
+        // new wrap at once and leaves no table behind (web QA 70 F3).
+        if glide().is_zero() {
+            self.clear();
+            return false;
+        }
+        // Rows not drawn last frame are gone; the visible set is rebuilt by `ensure`.
+        self.blocks.retain(|_, b| b.seen);
+        for b in self.blocks.values_mut() {
+            b.seen = false;
+            b.item = None;
+        }
+        self.finish_change();
+        let over = self.over;
+        let column_pending = (self.column.at.is_none() && f32::from(self.column.from.x) != 0.)
+            || (self.width_leg.at.is_none() && f32::from(self.width_leg.from.x) != 0.);
+        if self.blocks.is_empty() && self.column.at.is_none() && !column_pending {
+            // A width change with nothing to glide (no visible paragraph re-wrapped, the column
+            // did not move): its frame is the rest layout, and the loop ends here.
+            self.clear();
+            return false;
+        }
+        if over.is_zero() {
+            self.clear();
+            return false;
+        }
+        let now = motion::frame_now();
+        let mut moving = false;
+        let (column_carries, width_carries) = (self.column.carries(), self.width_leg.carries());
+        if self.column.at.is_none() && column_carries {
+            self.column.at = Some(now);
+            moving = true;
+        } else if column_carries && !self.column.landed(over) {
+            moving = true;
+        }
+        if self.width_leg.at.is_none() && width_carries {
+            self.width_leg.at = Some(now);
+            moving = true;
+        } else if width_carries && !self.width_leg.landed(over) {
+            moving = true;
+        }
+        for b in self.blocks.values_mut() {
+            if b.shift.at.is_none() {
+                b.shift.at = Some(now);
+                moving = true;
+            } else if !b.shift.landed(over) {
+                moving = true;
+            }
+            let mut table = b.paint.units.borrow_mut();
+            for (i, u) in b.units.iter_mut().enumerate() {
+                if u.leg.at.is_none() {
+                    u.leg.at = Some(now);
+                    moving = true;
+                } else if !u.leg.landed(over) {
+                    moving = true;
+                }
+                if let Some(s) = table.get_mut(i) {
+                    let by = u.leg.value(over);
+                    s.by = by;
+                    let y = f32::from(u.laid.y) + f32::from(by.y);
+                    s.opacity = motion::ink_fade(y, u.y_old, u.y_new, b.line_height);
+                }
+            }
+        }
+        if !moving {
+            self.clear();
+            return false;
+        }
+        moving
+    }
+
+    /// The text column's width this layout: a change sets the change the rows register for it
+    /// and says whether it animated (the caller starts the column glide on that frame too, even
+    /// while the sidebar's own slide is still moving the page). `live` is false while a text drag
+    /// owns the paint.
+    pub fn set_width(&mut self, content: f32, live: bool) -> bool {
+        let last = self.width;
+        self.width = content;
+        if last <= 0. || (content - last).abs() < 0.5 {
+            return false;
+        }
+        let smooth = live;
+        if !smooth {
+            self.clear();
+            self.width = content;
+            return false;
+        }
+        let over = glide();
+        if over.is_zero() {
+            self.clear();
+            self.change = None;
+            return false;
+        }
+        let current = f32::from(self.width_leg.value(self.over).x);
+        let velocity = f32::from(self.width_leg.velocity(self.over).x);
+        self.over = over;
+        self.change = Some((last, content));
+        self.dirty = true;
+        let from = point(px(current + last - content), px(0.));
+        self.width_leg = Leg {
+            from,
+            vel: toward(from, point(px(velocity), px(0.))),
+            at: None,
+        };
+        true
+    }
+
+    /// The painted left edge of the text column this frame, in window coordinates. While the
+    /// sidebar's own slide moves the page the column's place is the slide's business; only a
+    /// settled frame may start a column glide (a resize, a panel drag, the landing's re-centring),
+    /// and that glide carries the column from where it was painted to its new place.
+    pub fn set_column(&mut self, x: f32, settled: bool, live: bool) {
+        let last = self.last_column.replace(x);
+        let (Some(last), true) = (last, settled && live) else {
+            return;
+        };
+        if (x - last).abs() < 0.5 {
+            return;
+        }
+        let over = glide();
+        if over.is_zero() {
+            self.clear();
+            return;
+        }
+        self.over = over;
+        let current = f32::from(self.column.value(over).x);
+        let velocity = f32::from(self.column.velocity(over).x);
+        let from = point(px(current + last - x), px(0.));
+        self.column = Leg {
+            from,
+            vel: toward(from, point(px(velocity), px(0.))),
+            at: None,
+        };
+    }
+
+    /// The column's painted x offset this frame (0 once its glide lands).
+    pub fn column_x(&self) -> Pixels {
+        self.column.value(self.over).x
+    }
+
+    /// The card column's x offset: the column's place and its width, so the cards follow the
+    /// text column's right edge while the prose re-wraps under them.
+    pub fn cards_x(&self) -> Pixels {
+        self.column.value(self.over).x + self.width_leg.value(self.over).x
+    }
+
+    /// Whether any row, unit or the column is moving (or waits to be wrapped): the editor wraps
+    /// the visible rows and draws their painted place while this is true.
+    pub fn active(&self) -> bool {
+        !self.blocks.is_empty()
+            || self.change.is_some()
+            || self.column.at.is_some()
+            || self.width_leg.at.is_some()
+            || (self.column.at.is_none() && f32::from(self.column.from.x) != 0.)
+            || (self.width_leg.at.is_none() && f32::from(self.width_leg.from.x) != 0.)
+    }
+
+    /// A text element's paragraph for this frame's width change, if it can glide: a plain single
+    /// hard line of wrapped text, at most [`MAX_UNITS`] units, whose wrap or places moved.
+    pub(super) fn paragraph(&mut self, p: Paragraph<'_>) -> Option<Rc<ReflowPaint>> {
+        let (before, after) = self.change?;
+        // Off (and the test switch): no table at all, so the element paints the new wrap at once.
+        if glide().is_zero() {
+            return None;
+        }
+        if p.placeholder || p.text.contains('\n') || p.text.contains('\u{fffc}') {
+            return None;
+        }
+        let width = p.wrap_width?;
+        let lh = p.line_height;
+        let new_w = f32::from(width);
+        // The measured layout can run more than once for a block, and the element's tree is laid
+        // out a frame after the width is read: a block already registered at this width has its
+        // glide and its start; a second call must not retarget it to a standing start.
+        if let Some(b) = self.blocks.get(&p.id)
+            && (b.width - new_w).abs() < 0.5
+        {
+            return None;
+        }
+        let old_w = new_w + (before - after);
+        if old_w < 32. || new_w < 32. {
+            return None;
+        }
+        let mut units = text_reflow::units(p.text, p.line, 0..0);
+        if units.is_empty() || units.len() > MAX_UNITS {
+            return None;
+        }
+        let new_rows = text_reflow::place(&mut units, px(new_w), lh) as u16;
+        // A row already on screen carries the place its paint has reached. A fresh row carries
+        // the wrap it had before the change — placed at the old width from the same shaped line —
+        // so the change's first frame paints every word where it was, never at the paragraph's
+        // origin (web QA 70 F3's pile-up: that first frame is what a throttled tab shows).
+        let mut old = None;
+        let mut old_rows = 0;
+        let (have_prev, unchanged) = match self.blocks.get(&p.id) {
+            Some(b) if b.units.len() == units.len() => (
+                true,
+                b.rows == new_rows
+                    && units
+                        .iter()
+                        .zip(&b.units)
+                        .all(|(new, prev)| new.at == prev.laid),
+            ),
+            _ => {
+                let mut placed = units.clone();
+                old_rows = text_reflow::place(&mut placed, px(old_w), lh) as u16;
+                let same =
+                    old_rows == new_rows && units.iter().zip(&placed).all(|(n, o)| n.at == o.at);
+                old = Some(placed);
+                (false, same)
+            }
+        };
+        if unchanged {
+            if let Some(b) = self.blocks.get_mut(&p.id) {
+                b.width = new_w;
+                b.rows = new_rows;
+                b.line_height = f32::from(lh);
+            }
+            return None;
+        }
+        let over = self.over;
+        let entry = self
+            .blocks
+            .entry(p.id)
+            .or_insert_with(|| Block::empty(p.id));
+        let first = entry.units.is_empty();
+        entry.width = new_w;
+        entry.line_height = f32::from(lh);
+        entry.rows = new_rows;
+        if first {
+            entry.ref_rows = old_rows;
+        }
+        let mut table = entry.paint.units.borrow_mut();
+        table.clear();
+        // Reuse the row's unit storage: the old legs are read in place and overwritten, so a
+        // resize in flight allocates nothing per frame (web QA 70 F7's long frame).
+        let mut prev = std::mem::take(&mut entry.units);
+        prev.resize(
+            units.len(),
+            Unit {
+                laid: Point::default(),
+                leg: Leg::default(),
+                y_old: 0.,
+                y_new: 0.,
+            },
+        );
+        for (i, u) in units.iter().enumerate() {
+            let laid = u.at;
+            let (from, vel) = if have_prev {
+                let was = &prev[i];
+                let from = was.laid + was.leg.value(over) - laid;
+                (from, toward(from, was.leg.velocity(over)))
+            } else {
+                (
+                    old.as_ref().map_or(Point::default(), |o| o[i].at) - laid,
+                    Point::default(),
+                )
+            };
+            // A paragraph whose element lays out late (the page reuses a cached row for a
+            // frame) joins the glide already in flight at the change's own start, not at its
+            // own registration frame: otherwise its words start from the old place while the
+            // paragraphs before it are partway across, a visible seam (and the frame walk's
+            // largest offset can rise). A retarget keeps `None`: it carries the painted place
+            // and velocity from here.
+            let at = if have_prev { None } else { self.width_leg.at };
+            let leg = Leg { from, vel, at };
+            // The fade's anchors are the row the word leaves and the row it arrives on.
+            // A retarget keeps the anchor that is painting it and makes its new row the
+            // arrival, so the ink carries on and rests at full ink on the target row.
+            let (y_old, y_new) = if have_prev {
+                let was = &prev[i];
+                let painted_y = f32::from(was.laid.y) + f32::from(was.leg.value(over).y);
+                ink_anchors(painted_y, was.y_old, was.y_new, f32::from(laid.y))
+            } else {
+                (
+                    f32::from(old.as_ref().map_or(laid, |o| o[i].at).y),
+                    f32::from(laid.y),
+                )
+            };
+            let by = leg.value(over);
+            prev[i] = Unit {
+                laid,
+                leg,
+                y_old,
+                y_new,
+            };
+            table.push(UnitShift {
+                range: u.range.clone(),
+                by,
+                opacity: motion::ink_fade(
+                    f32::from(laid.y) + f32::from(by.y),
+                    y_old,
+                    y_new,
+                    f32::from(lh),
+                ),
+            });
+        }
+        entry.units = prev;
+        Some(entry.paint.clone())
+    }
+
+    /// The visible row of a block this frame (the list draws rows in document order): needed to
+    /// sum the height changes of the rows before it.
+    pub fn ensure(&mut self, id: BlockId, item: usize) {
+        if !self.active() || self.blocks.len() >= MAX_BLOCKS && !self.blocks.contains_key(&id) {
+            return;
+        }
+        let entry = self.blocks.entry(id).or_insert_with(|| Block::empty(id));
+        entry.item = Some(item);
+        entry.seen = true;
+    }
+
+    /// The painted vertical offset of a block's row this frame (0 once its glide lands).
+    pub fn shift_for(&mut self, id: BlockId) -> f32 {
+        self.finish_change();
+        let Some(b) = self.blocks.get(&id) else {
+            return 0.;
+        };
+        let over = self.over;
+        if over.is_zero() {
+            return 0.;
+        }
+        f32::from(b.shift.value(over).y)
+    }
+
+    /// The row's painted offset this frame: the column's x glide and the row's own height glide.
+    pub fn row_offset(&mut self, id: BlockId) -> (Pixels, Pixels) {
+        let dx = self.column_x();
+        (dx, px(self.shift_for(id)))
+    }
+
+    /// The paint table of a moving block, for its text element.
+    pub(super) fn paint(&self, id: BlockId) -> Option<Rc<ReflowPaint>> {
+        self.blocks
+            .get(&id)
+            .filter(|b| !b.units.is_empty())
+            .map(|b| b.paint.clone())
+    }
+
+    /// Every row's shift for the width just registered: the rows before a changed paragraph push
+    /// this one by their height change, and the painted place is kept across a further change (a
+    /// resize in flight chases the new layout).
+    fn finish_change(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        let over = self.over;
+        let mut order: Vec<(usize, BlockId, f32)> = self
+            .blocks
+            .iter()
+            .filter_map(|(id, b)| b.item.map(|ix| (ix, *id, b.contribution())))
+            .collect();
+        order.sort_unstable_by_key(|(ix, _, _)| *ix);
+        let mut push = 0.;
+        let mut starts: Vec<(BlockId, f32, f32, f32)> = Vec::with_capacity(order.len());
+        for (_, id, contribution) in order {
+            let Some(b) = self.blocks.get(&id) else {
+                continue;
+            };
+            let current = f32::from(b.shift.value(over).y);
+            let velocity = f32::from(b.shift.velocity(over).y);
+            starts.push((id, b.push + current - push, velocity, push));
+            push += contribution;
+        }
+        for (id, from, velocity, push) in starts {
+            if let Some(b) = self.blocks.get_mut(&id) {
+                let from = point(px(0.), px(from));
+                b.shift = Leg {
+                    from,
+                    vel: toward(from, point(px(0.), px(velocity))),
+                    at: None,
+                };
+                b.push = push;
+            }
+        }
+    }
+
+    /// Stops the glide at once (a text drag took the paint, or the view restarted): the next
+    /// frame paints the plain layout.
+    pub fn cancel(&mut self) {
+        self.clear();
+    }
+
+    fn clear(&mut self) {
+        self.blocks.clear();
+        self.change = None;
+        self.dirty = false;
+        self.over = Duration::ZERO;
+        self.column = Leg::default();
+        self.width_leg = Leg::default();
+    }
+}
+
+/// Paints a row moved by the animated shift (a paragraph above it changed height), without laying
+/// anything out again. The value is read in prepaint, after every visible row has registered its
+/// height for the frame.
+pub(super) struct BlockShift {
+    child: AnyElement,
+    anim: Rc<RefCell<ReflowAnim>>,
+    id: BlockId,
+}
+
+impl BlockShift {
+    pub(super) fn wrap(
+        child: impl IntoElement,
+        anim: Rc<RefCell<ReflowAnim>>,
+        id: BlockId,
+    ) -> AnyElement {
+        BlockShift {
+            child: child.into_any_element(),
+            anim,
+            id,
+        }
+        .into_any_element()
+    }
+}
+
+impl Element for BlockShift {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (dx, dy) = self.anim.borrow_mut().row_offset(self.id);
+        if dx.abs() < px(0.01) && dy.abs() < px(0.01) {
+            self.child.prepaint(window, cx);
+        } else {
+            window.with_element_offset(point(dx, dy), |window| self.child.prepaint(window, cx));
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glide_over() -> Duration {
+        Duration::from_millis(160)
+    }
+
+    #[test]
+    fn the_spring_starts_at_its_pace_and_lands_once() {
+        let over = glide_over();
+        let (at_zero, velocity) = spring(10., 0., over, Duration::ZERO);
+        assert_eq!(at_zero, 10.);
+        assert_eq!(velocity, 0.);
+        let (half, v_half) = spring(10., 0., over, over / 2);
+        assert!(half > 0. && half < 10., "{half}");
+        assert!(v_half < 0., "moving towards the end: {v_half}");
+        let (end, _) = spring(10., 0., over, over);
+        assert!(end.abs() < 0.15, "{end}");
+        assert_eq!(spring(10., 0., over, over * 2).0, end);
+    }
+
+    #[test]
+    fn a_leg_that_never_glided_carries_nothing() {
+        assert!(
+            !Leg::default().carries(),
+            "an untouched leg has nothing to glide"
+        );
+        let moved = Leg {
+            from: point(px(12.), px(0.)),
+            ..Leg::default()
+        };
+        assert!(moved.carries(), "a leg with an offset glides");
+        assert!(
+            !moved.landed(glide_over()),
+            "and it has not landed before it starts"
+        );
+    }
+
+    #[test]
+    fn a_spring_never_overshoots_with_a_carried_velocity() {
+        let over = glide_over();
+        for v in [-400., -100., 0., 100., 400.] {
+            for i in 0..=32 {
+                let t = over * i / 32;
+                let (x, _) = spring(20., v, over, t);
+                assert!((0. - 16. ..=20. + 16.).contains(&x), "v {v} t {t:?}: {x}");
+            }
+        }
+    }
+}

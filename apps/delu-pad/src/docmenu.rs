@@ -233,7 +233,7 @@ impl Workspace {
                 crate::ui::ToastKind::Error,
                 crate::settings::tr(
                     "请先关闭正在编辑这篇文档的其他窗口，再转换",
-                    "Close the other windows editing this document first, then convert it",
+                    "Close the other windows editing this note first, then convert it",
                 ),
                 cx,
             );
@@ -308,10 +308,7 @@ impl Workspace {
                 if markdown {
                     crate::settings::tr("已转换为 Markdown", "Converted to Markdown")
                 } else {
-                    crate::settings::tr(
-                        "已转换为 Delu Pad 文档",
-                        "Converted to a Delu Pad document",
-                    )
+                    crate::settings::tr("已转换为 Delu Pad 文档", "Converted to a Delu Pad note")
                 },
                 cx,
             );
@@ -332,7 +329,7 @@ impl Workspace {
     fn convert_failed(&mut self, e: &anyhow::Error, cx: &mut Context<Self>) {
         let msg = crate::localized_format!(
             "转换失败：{}",
-            "Could not convert document: {}",
+            "Could not convert note: {}",
             crate::settings::diagnostic(&e.to_string())
         );
         self.show_toast_kind(crate::ui::ToastKind::Error, &msg, cx);
@@ -422,7 +419,7 @@ impl Workspace {
                         Ok(new) => made.push(new),
                         Err(e) => errors.push(crate::localized_format!(
                             "创建副本失败：{}",
-                            "Could not duplicate document: {}",
+                            "Could not duplicate note: {}",
                             crate::settings::diagnostic(&e.to_string())
                         )),
                     }
@@ -541,6 +538,9 @@ impl Workspace {
                 &[self.more_btn_bounds.get(), sub_bounds.get()],
                 on_ws(cx, |w, cx| w.close_doc_menu(cx)),
             );
+        // Key hints follow the platform (B3): none on a phone's touch screen, Ctrl+ where a
+        // hardware keyboard is in play.
+        let hints = crate::shortcuts::show_hints();
         for item in &list {
             let (pin_id, mv_id, del_id, dup_id, print_id, child_id, window_id) = (
                 pin_id.clone(),
@@ -572,7 +572,9 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
+                })
                 .switch(reading)
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(move |w, _, window, cx| w.set_mode(!reading, window, cx)))
@@ -584,10 +586,12 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint(
-                    "workspace::ToggleTypewriter",
-                    "⌘ + Shift + T",
-                ))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint(
+                        "workspace::ToggleTypewriter",
+                        "⌘ + Shift + T",
+                    ))
+                })
                 .switch(typewriter)
                 .tip_right(
                     crate::settings::tr(
@@ -635,7 +639,7 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::focus::hint())
+                .when(hints, |d| d.shortcut(crate::focus::hint()))
                 .switch(focus)
                 .tip_right(
                     crate::settings::tr(
@@ -654,7 +658,9 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
+                })
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, window, cx| w.find_in_doc(false, window, cx)))
                 .into_any_element(),
@@ -691,7 +697,7 @@ impl Workspace {
                 Item::Child => menu_item(
                     "dm-child",
                     "plus",
-                    crate::settings::tr("新建子文档", "New child page"),
+                    crate::settings::tr("新建子文档", "New child note"),
                     false,
                     false,
                 )
@@ -755,10 +761,12 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint(
-                    "editor::CopyMarkdown",
-                    "⌘ + Shift + C",
-                ))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint(
+                        "editor::CopyMarkdown",
+                        "⌘ + Shift + C",
+                    ))
+                })
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, _, cx| {
                     w.close_doc_menu(cx);
@@ -783,7 +791,7 @@ impl Workspace {
                         .on_hover(hover_sub(None))
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.close_doc_menu(cx);
-                            w.gx.panel = true;
+                            w.gx.note_connections = true;
                             cx.notify();
                         }))
                         .into_any_element()
@@ -834,10 +842,12 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint(
-                    "workspace::ToggleShortcuts",
-                    "⌘ + /",
-                ))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint(
+                        "workspace::ToggleShortcuts",
+                        "⌘ + /",
+                    ))
+                })
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, _, cx| {
                     w.close_doc_menu(cx);
@@ -1122,7 +1132,7 @@ mod tests {
             crate::settings::tr("打字机模式", "Typewriter mode"),
             crate::settings::tr("窗口保持在最前", "Keep window on top"),
             crate::settings::tr("专注模式", "Focus mode"),
-            crate::settings::tr("新建子文档", "New child page"),
+            crate::settings::tr("新建子文档", "New child note"),
         ] {
             let words: Vec<&str> = label.split_whitespace().collect();
             for w in words.iter().skip(1) {

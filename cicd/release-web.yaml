@@ -35,9 +35,11 @@ steps:
     timeout_sec: 5400
     run: 'zsh scripts/web-build.sh "$PWD/dist/delu-web"'
 
-  # The packaged files, not just the build tree: no dev-key reader and no dev-proxy entry in what ships.
+  # The packaged files, not just the build tree: no dev-key reader, no baked personal key, no dev-proxy entry and no
+  # debug API in what ships. This is the deploy-tree half of the dev-proxy check (the per-merge CI only resolves the
+  # default feature set, and nightly scans its own release wasm), on the build above: no second wasm build.
   - name: dev-keys-scan
-    description: the packaged wasm and scripts carry no dev-key or dev-proxy strings (cargo xtask guard no-dev-keys --no-build)
+    description: the packaged wasm and scripts carry no dev-key, personal-build, dev-proxy or debug-API strings (cargo xtask guard no-dev-keys --no-build --debug-api)
     depends: build
     run: |
       cargo build -p xtask --locked

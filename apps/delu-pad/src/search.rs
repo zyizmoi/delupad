@@ -379,6 +379,15 @@ impl Workspace {
             s.set_text("", cx)
         });
         window.focus(&search.focus_handle(cx), cx);
+        // Opening the palette is an editing gesture: a keyboard the phone drawer took down as it
+        // opened (or the system Back hid) leaves the field focused without an IME, and repainting
+        // alone must not reopen it (B4; `gpui::EntityInputHandler`). Android and iOS need the ask
+        // inside the gesture; the desktop backends make it a no-op.
+        window.request_virtual_keyboard();
+        #[cfg(test)]
+        {
+            self.mobile.keyboard_requests = self.mobile.keyboard_requests.wrapping_add(1);
+        }
         // the field is not in the tree until the palette's first frame, and until then a typed key
         // would reach the note; the root listener forwards printable keys meanwhile (B3-17)
         self.search_focus_pending.set(true);

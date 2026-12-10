@@ -1324,9 +1324,9 @@ pub(crate) fn release_visits(parent: Option<&str>) {
 
 fn cell_text(e: &Entry, c: Col) -> String {
     match c {
-        Col::Modified => crate::ui::format_visit(e.meta.modified),
-        Col::Created => crate::ui::format_visit(e.meta.created),
-        Col::Visited => crate::ui::format_visit(visited(e)),
+        Col::Modified => crate::ui::when(e.meta.modified),
+        Col::Created => crate::ui::when(e.meta.created),
+        Col::Visited => crate::ui::when(visited(e)),
     }
 }
 
@@ -1765,7 +1765,7 @@ impl Workspace {
         self.store
             .set_place_by_hand(self.folder_page.sort == PageSort::Manual);
         if let Err(e) = self.store.save_settings(&s) {
-            eprintln!("无法保存文件夹视图：{e}");
+            eprintln!("Could not save the folder view: {e}");
         }
     }
 

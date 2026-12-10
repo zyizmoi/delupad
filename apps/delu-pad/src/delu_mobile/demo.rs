@@ -92,11 +92,13 @@ fn toolbar_stills() -> AnyElement {
         .child(toolbar(
             ToolbarMode::Full,
             &[super::toolbar::ToolKey::Redo],
+            super::toolbar::CheckKey::default(),
             noop(),
         ))
         .child(toolbar(
             ToolbarMode::Reduced,
             &[super::toolbar::ToolKey::Redo],
+            super::toolbar::CheckKey::default(),
             noop(),
         ))
         .into_any_element()
@@ -164,20 +166,22 @@ fn bottom_bar_stills() -> AnyElement {
                 Kind::Contradiction,
             ],
             None,
-            false,
             34.,
             390.,
             0.,
+            false,
+            Rc::default(),
             n(),
         ))
         .child(phone_bottom_bar(
             4,
             &[Kind::Counterpoint, Kind::Assumption],
             Some(6),
-            false,
             34.,
             390.,
             0.,
+            false,
+            Rc::default(),
             n(),
         ))
         .into_any_element()

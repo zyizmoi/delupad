@@ -6,7 +6,52 @@
 //!
 //! `cargo test -p delu-pad --bin delu-pad app::render_tests`
 
-use super::{View, Workspace};
+mod ai;
+
+mod check_nav;
+
+mod drag;
+
+mod drag_layout;
+
+mod drag_qa;
+
+mod drag_v4;
+
+mod editor;
+
+mod formatting;
+
+mod graph;
+
+mod navigation;
+
+mod palette;
+
+#[cfg(feature = "perf-hud")]
+mod perf_hud;
+
+#[cfg(feature = "perf-hud")]
+mod perf_hud_frame;
+
+mod phone;
+
+mod phone_selection;
+
+mod reflow;
+
+#[cfg(feature = "devtools")]
+mod region_counts;
+
+mod settings;
+
+mod settings_close;
+
+mod sidebar;
+
+mod surfaces;
+
+use super::{OpenSettings, SaveStatus, View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
 use crate::shared_store::SharedStore;
@@ -35,26 +80,30 @@ fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) 
     // The window draws its own root (deferred draws such as the palette need the real frame).
     ws.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
+    // A frame can ask for the next one (a viewport change's layout, a slide, a glide, the
+    // margin's measure, a deferred relayout), and a task a frame queued can land while the next
+    // frame draws. The browser's loop delivers all of them; a test's does not unless asked, so
+    // deliver everything the page asked for before this helper returns. A test that measures, or
+    // presses the pointer, after a single frame then reads geometry that a later frame moves,
+    // which is how five text-drag render tests failed only under load: how fast the machine took
+    // the frames decided which of them had landed (a deferred relayout or a reveal's scroll).
+    for _ in 0..16 {
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        if ran == 0 {
+            break;
+        }
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
 }
 
-/// Draw until the workspace shows `view`, bounded. A surface's close is a Back deferred to after
-/// the event (navigation spec 9.2 and 9.3), so one frame is not a guarantee on a loaded machine
-/// (QA 56 follow-up: the Graph close was still one step behind under CI load).
-fn draw_until_view(
-    cx: &mut VisualTestContext,
-    ws: &Entity<Workspace>,
-    at: (f32, f32),
-    view: View,
-    what: &str,
-) {
-    for _ in 0..32 {
-        if ws.read_with(cx, |w, _| w.view == view) {
-            return;
-        }
-        draw(cx, ws, at);
-    }
-    let got = ws.read_with(cx, |w, _| w.view);
-    assert_eq!(got, view, "{what}");
+/// One frame as the app's loop draws it: only the views that were told they changed. No resize,
+/// so a cached child that was never notified keeps last frame's paint (the phone's handles).
+fn plain_frame(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
 }
 
 /// QA 49: a fixed number of draws is not a wait. The Graph builds and lays out on the background
@@ -97,75 +146,6 @@ fn assert_inside(cx: &mut VisualTestContext, parent: &'static str, child: &'stat
             && c.bottom() <= p.bottom() + px(0.5),
         "{child} paints outside {parent}: {c:?} in {p:?}"
     );
-}
-
-/// Bounds within a pixel: a paint offset can land between device pixels, and a layout's own
-/// rounding moves an origin by a fraction; a real shift (a column's width) is tens of pixels.
-fn assert_near(a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>, what: &str) {
-    assert!(
-        (a.origin.x - b.origin.x).abs() <= px(1.)
-            && (a.origin.y - b.origin.y).abs() <= px(1.)
-            && (a.size.width - b.size.width).abs() <= px(1.)
-            && (a.size.height - b.size.height).abs() <= px(1.),
-        "{what}: {a:?} vs {b:?}"
-    );
-}
-
-#[gpui::test]
-fn main_views_draw(cx: &mut TestAppContext) {
-    let (ws, cx) = open(cx);
-    for s in SIZES {
-        draw(cx, &ws, s);
-        for v in [
-            View::Default,
-            View::Folder,
-            View::Trash,
-            View::List(crate::delu_shell::Quick::Today),
-            View::List(crate::delu_shell::Quick::Inbox),
-            View::List(crate::delu_shell::Quick::Pinned),
-        ] {
-            ws.update(cx, |w, cx| w.show_view(v, cx));
-            draw(cx, &ws, s);
-        }
-    }
-}
-
-/// 回收站 opened from a page goes back to it (not into 设置) when closed.
-#[gpui::test]
-fn trash_closes_back_to_where_it_was_opened(cx: &mut TestAppContext) {
-    let (ws, cx) = open(cx);
-    ws.update_in(cx, |w, window, cx| {
-        w.show_view(View::Default, cx);
-        w.show_view(View::Trash, cx);
-        assert_eq!(w.view, View::Trash);
-        // close is Back: a step deferred to after the event
-        w.close_surface(window, cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Default);
-}
-
-#[gpui::test]
-fn settings_pages_draw(cx: &mut TestAppContext) {
-    let (ws, cx) = open(cx);
-    let pages = [
-        Page::General,
-        Page::Editor,
-        Page::Appearance,
-        Page::Reader,
-        Page::Graph,
-        Page::Shortcuts,
-        #[cfg(feature = "perf-hud")]
-        Page::Developer,
-        Page::Library,
-        Page::About,
-    ];
-    for s in SIZES {
-        for p in pages {
-            ws.update(cx, |w, cx| w.open_settings(p, cx));
-            draw(cx, &ws, s);
-        }
-    }
 }
 
 /// A note of twelve paragraphs, enough for the page to scroll.
@@ -224,51 +204,6 @@ fn set_note_place(ws: &Entity<Workspace>, cx: &mut VisualTestContext, words: &st
     ws.update(cx, |_, cx| cx.notify());
 }
 
-/// Opens Settings by one of the five ways the owner listed, from the open note: the sidebar's
-/// button, ⌘,, the palette's "Open settings", the "Add key" toast's action, and the library
-/// switcher's Settings.
-fn open_settings_by(entry: usize, ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
-    use crate::delu_palette::{COMMANDS, Row};
-    match entry {
-        0 => {
-            let b = cx
-                .debug_bounds("sidebar-settings")
-                .expect("the sidebar's Settings button");
-            cx.simulate_click(b.center(), gpui::Modifiers::none());
-        }
-        1 => cx.simulate_keystrokes("cmd-,"),
-        2 => cx.update(|window, cx| {
-            ws.update(cx, |w, cx| {
-                w.open_search(window, cx);
-                w.search.update(cx, |f, cx| f.set_text("Open settings", cx));
-                let ix = w
-                    .palette_rows(cx)
-                    .iter()
-                    .position(
-                        |r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Open settings"),
-                    )
-                    .expect("the command is listed");
-                w.run_palette_row(ix, window, cx);
-            })
-        }),
-        3 => {
-            cx.update(|window, cx| ws.update(cx, |w, cx| w.open_reader_settings(true, window, cx)))
-        }
-        _ => {
-            let b = ws
-                .read_with(cx, |w, _| w.library_trigger_bounds())
-                .expect("the library switcher");
-            cx.simulate_click(b.center(), gpui::Modifiers::none());
-            cx.run_until_parked();
-            let row = cx
-                .debug_bounds("library-settings-row")
-                .expect("the switcher's Settings row");
-            cx.simulate_click(row.center(), gpui::Modifiers::none());
-        }
-    }
-    cx.run_until_parked();
-}
-
 /// The open note's editor has the focus handle (the caret is drawn, and on Android the IME is
 /// reconciled from this).
 fn editor_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
@@ -279,560 +214,6 @@ fn editor_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
                 .is_some_and(|ed| ed.read(cx).focus.is_focused(window))
         })
     })
-}
-
-/// QA 47 item 2: the palette's "Open settings" from the Graph. The entries above call the
-/// palette's row directly from a note; the real route is the field's Enter on the Graph page,
-/// where the old dispatched action reached no handler and the page stayed on the Graph.
-#[gpui::test]
-fn open_settings_from_the_graph_by_the_palettes_enter(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| {
-        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
-    });
-    draw(cx, &ws, (1440., 900.));
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            w.open_search(window, cx);
-            w.search.update(cx, |f, cx| f.set_text("Open settings", cx));
-        });
-    });
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    // the field's own Enter: the keymap's Submit, then the palette's run
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.view),
-        View::Settings,
-        "the Graph's palette Enter opens Settings"
-    );
-}
-
-/// Every way into Settings has the same close, and it returns to the same note with the caret,
-/// the selection and the scroll where they were.
-#[gpui::test]
-fn settings_close_returns_to_the_same_note_from_every_entry(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    set_note_place(&ws, cx, "nobody checks the numbers", 4);
-    draw(cx, &ws, (1440., 900.));
-    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let want = ws.read_with(cx, note_place);
-    assert!(want.0.anchor != want.0.head, "the test sets a selection");
-    for entry in 0..5 {
-        open_settings_by(entry, &ws, cx);
-        draw(cx, &ws, (1440., 900.));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.view),
-            View::Settings,
-            "entry {entry} opens Settings"
-        );
-        let b = cx
-            .debug_bounds("settings-close")
-            .unwrap_or_else(|| panic!("entry {entry}: the close is drawn"));
-        assert!(f32::from(b.size.width) >= 28., "entry {entry}");
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (1440., 900.));
-        draw(cx, &ws, (1440., 900.));
-        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc, "entry {entry}");
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.current.clone()),
-            Some(id.clone()),
-            "entry {entry}"
-        );
-        let got = ws.read_with(cx, note_place);
-        assert_eq!(got.0, want.0, "the selection, entry {entry}");
-        assert_eq!(got.1, want.1, "the scroll, entry {entry}");
-        assert!(
-            editor_focused(&ws, cx),
-            "entry {entry}: the caret has the focus again"
-        );
-    }
-}
-
-/// The sidebar toggle is in one place on every screen and width, open or closed, and it works
-/// from both states. Screens: the note, the Graph, Table, a folder page, Trash, Settings, Home
-/// and a Today page. (The palette is a modal layer over the screen, not a screen: its own close
-/// is its top-left control, and the page's toggle is under it and unchanged when it closes.)
-#[gpui::test]
-fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    let (note, folder) = ws.read_with(cx, |w, _| {
-        let note = w.current.clone().expect("the note is open");
-        let folder = w
-            .ancestors(&note)
-            .into_iter()
-            .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
-            .map(|e| e.id.clone())
-            .expect("the folder above the note");
-        (note, folder)
-    });
-    let screens = [
-        "note", "graph", "table", "folder", "trash", "settings", "home", "today",
-    ];
-    // The toggle's box is read at rest, and a shell move runs on the real animation clock
-    // (`design::motion::since`); a state change is drawn synchronously before the next read, so
-    // waiting on wall time to settle it is a race with the clock, not a wait. Pin every move that
-    // starts from here at its end (500 ms is past `SHEET`, the longest shell move): the drawer is
-    // fully out on the frame that starts it, and the closed page bar's toggle is the same pixel.
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    for (w, h) in [(1440., 900.), (1000., 900.), (390., 844.)] {
-        // the layout is read from the window's size on the next draw
-        draw(cx, &ws, (w, h));
-        let layout = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout);
-        let docked = layout.docked();
-        let mut at = None;
-        for open in [false, true] {
-            for screen in screens {
-                if screen == "home" && layout.phone() {
-                    // the phone's Home is the library screen itself: there is no drawer to toggle
-                    continue;
-                }
-                ws.update_in(cx, |w, window, cx| {
-                    if docked {
-                        w.sidebar_open = open;
-                        w.sidebar_auto_hidden = false;
-                        w.mobile.drawer = false;
-                    } else {
-                        w.sidebar_open = false;
-                        w.sidebar_auto_hidden = false;
-                        w.mobile.drawer = open;
-                    }
-                    match screen {
-                        "note" => w.open(&note, window, cx),
-                        "graph" => w.gx_open(Mode::Graph, cx),
-                        "table" => w.gx_open(Mode::Table, cx),
-                        "folder" => w.open(&folder, window, cx),
-                        "trash" => w.show_view(View::Trash, cx),
-                        "settings" => {
-                            w.open_settings(Page::General, cx);
-                            if layout.phone() {
-                                // the phone's Settings screen with a library sidebar is its list
-                                crate::delu_settings::set_phone_list(true, cx);
-                            }
-                        }
-                        "home" => w.show_view(View::Default, cx),
-                        _ => w.show_view(View::List(crate::delu_shell::Quick::Today), cx),
-                    }
-                    cx.notify();
-                });
-                // the screen change's own frame has run; two more leave a cached region one
-                // frame to catch up where a screen swaps one in
-                draw(cx, &ws, (w, h));
-                draw(cx, &ws, (w, h));
-                let side = format!("{screen} at {w}, sidebar {open}");
-                let b = cx
-                    .debug_bounds("sidebar-toggle")
-                    .unwrap_or_else(|| panic!("the toggle on {side}"));
-                assert!(
-                    b.origin.x >= px(0.) && b.right() <= px(w),
-                    "the toggle inside the window on {side}: {b:?}"
-                );
-                match at {
-                    None => at = Some(b.origin),
-                    Some(origin) => {
-                        let dx = (b.origin.x - origin.x).abs();
-                        let dy = (b.origin.y - origin.y).abs();
-                        // the x slot is one place, with a pixel of spring/border rounding on the
-                        // phone's drawer; y may differ by the bar's rounding, and a phone's cached
-                        // Graph bar can report one 6 px row lower
-                        assert!(
-                            dx < px(2.) && dy < px(8.),
-                            "the toggle must not move between screens or states: {side}: {b:?} vs {origin:?}"
-                        );
-                    }
-                }
-                // closed, it opens; open, it closes; the same box works both ways
-                let before = ws.read_with(cx, |w, _| {
-                    if docked {
-                        w.sidebar_open
-                    } else {
-                        w.mobile.drawer
-                    }
-                });
-                cx.simulate_click(b.center(), gpui::Modifiers::none());
-                draw(cx, &ws, (w, h));
-                draw(cx, &ws, (w, h));
-                let after = ws.read_with(cx, |w, _| {
-                    if docked {
-                        w.sidebar_open
-                    } else {
-                        w.mobile.drawer
-                    }
-                });
-                // the same box works in both directions: closed opens, open closes. The arriving
-                // sidebar is one frame from its final box, so the next click's hit is not asserted;
-                // the closed iteration above is the reopen.
-                assert_ne!(before, after, "the toggle did nothing on {side}");
-            }
-        }
-    }
-    crate::design::motion::freeze(None);
-}
-
-/// The note's crumb and title stay inside the top bar at the QA widths; the title is an
-/// ellipsis, never a run past the bar (owner's overflow sweep).
-#[gpui::test]
-fn the_note_title_fits_its_bar(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    for (w, h) in [(1440., 900.), (1100., 900.), (1000., 900.), (820., 1100.)] {
-        draw(cx, &ws, (w, h));
-        assert_inside(cx, "top-bar", "top-bar-title");
-        if cx.debug_bounds("top-bar-crumb").is_some() {
-            assert_inside(cx, "top-bar", "top-bar-crumb");
-        }
-    }
-}
-
-/// QA 57: at 390 the Graph's status line and the phone's footers ran off their bars (the line was
-/// cut at the window edge, the library's footer under "New note"). A phone's strips and footers
-/// keep their one line inside the box, the text ending in an ellipsis (`text_ellipsis`, as the
-/// verified top-bar title does), never under the controls at their right.
-#[gpui::test]
-fn phone_strips_and_footers_truncate_inside_their_bars(cx: &mut TestAppContext) {
-    let files = [
-        (
-            "A street is a room without a ceiling and a long title for the strip".to_owned(),
-            "# A street\n\nOne two three.\n".to_owned(),
-        ),
-        ("Two".to_owned(), "# Two\n\nTwo.\n".to_owned()),
-        ("Three".to_owned(), "# Three\n\nThree.\n".to_owned()),
-    ];
-    let (ws, cx) = open_files(cx, &files);
-    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    draw(cx, &ws, (390., 844.));
-    // the phone's Home is the library screen and its footer
-    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    let bar = cx.debug_bounds("lib-footer").expect("the library footer");
-    assert_inside(cx, "lib-footer", "lib-foot-text");
-    let text = cx
-        .debug_bounds("lib-foot-text")
-        .expect("the footer's words");
-    let folder = cx.debug_bounds("lib-folder").expect("the folder button");
-    let new = cx.debug_bounds("lib-new").expect("New note");
-    assert!(
-        text.right() <= folder.left() + px(0.5),
-        "the footer's words run under the folder button: {text:?} vs {folder:?}"
-    );
-    assert!(
-        text.right() <= new.left() + px(4.),
-        "the footer's words run under New note: {text:?} vs {new:?}"
-    );
-    assert!(
-        text.size.width > px(40.) && text.right() <= bar.right(),
-        "a real run inside the bar: {text:?} in {bar:?}"
-    );
-    // the drawer's footer, over the note
-    ws.update_in(cx, |w, window, cx| {
-        w.open(&note, window, cx);
-        w.mobile.drawer = true;
-    });
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    assert_inside(cx, "sb-footer", "sb-foot-text");
-    let text = cx.debug_bounds("sb-foot-text").expect("the drawer's words");
-    let settings = cx
-        .debug_bounds("sb-settings")
-        .expect("the drawer's settings");
-    assert!(
-        text.right() <= settings.left() + px(0.5),
-        "the drawer's words run under its controls: {text:?} vs {settings:?}"
-    );
-    // the Graph's strip, with the open note's long title in its focus line
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw_graph_until_ready(cx, &ws, (390., 844.));
-    assert_inside(cx, "gx-strip", "gx-strip-text");
-    let strip = cx.debug_bounds("gx-strip").expect("the strip");
-    let text = cx.debug_bounds("gx-strip-text").expect("the strip's words");
-    assert!(
-        text.right() <= strip.right(),
-        "the strip's words run past it: {text:?} in {strip:?}"
-    );
-    assert!(
-        text.size.width < strip.size.width,
-        "the line is bounded by the strip, never the whole unbroken run: {text:?} in {strip:?}"
-    );
-}
-
-/// QA 58 item 2: on Android the Graph's footer ran under the gesture bar. A phone's or tablet's
-/// bottom bar adds the system's bottom inset below its line, as the note's status bar does
-/// (design-notes 11.10): with a 24 px home indicator the strip is 52 px tall and its words end
-/// above the 820 mark, and with no inset it is the same 28 px bar the desktop draws.
-#[gpui::test]
-fn the_graph_footer_clears_the_phone_gesture_bar(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    crate::delu_mobile::set_safe(crate::delu_mobile::Insets {
-        top: 24.,
-        right: 0.,
-        bottom: 24.,
-        left: 0.,
-    });
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw_graph_until_ready(cx, &ws, (390., 844.));
-    let strip = cx.debug_bounds("gx-strip").expect("the strip is drawn");
-    let text = cx
-        .debug_bounds("gx-strip-text")
-        .expect("the strip's words are drawn");
-    assert!(
-        f32::from(strip.size.height) >= 52. - 0.5,
-        "the strip takes the inset below its 28 px line: {strip:?}"
-    );
-    assert!(
-        (f32::from(strip.bottom()) - 844.).abs() <= 0.5,
-        "the strip's bar runs to the window's bottom edge: {strip:?}"
-    );
-    assert!(
-        f32::from(text.bottom()) <= 844. - 24. + 0.5,
-        "the footer's words sit above the gesture bar: {text:?}"
-    );
-    // No inset (a desktop, or a device without a gesture bar): the design's 28 px strip.
-    crate::delu_mobile::clear_safe();
-    draw(cx, &ws, (390., 844.));
-    let strip = cx.debug_bounds("gx-strip").expect("the strip is drawn");
-    assert!(
-        (f32::from(strip.size.height) - 28.).abs() <= 0.5,
-        "without an inset the strip is 28 px: {strip:?}"
-    );
-}
-
-/// QA 57 item 4: a tap reaches the bar controls where they paint, after the sidebar's move has
-/// settled, at 1440, 1100 and 390, with the sidebar open and closed. The page-bar glide moves the
-/// leading cluster by a paint offset; a hit box left at the layout position would make Check me,
-/// the menu and the toggle dead (the two clicks QA lost at 1440).
-#[gpui::test]
-fn bar_controls_answer_where_they_paint_after_a_move(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    let controls = [
-        "sidebar-toggle",
-        "reader-check",
-        "reader-mode",
-        "doc-more",
-        "bb-search",
-        "bb-notes",
-        "bb-check",
-    ];
-    for (w, h) in [(1440., 900.), (1100., 900.), (390., 844.)] {
-        for open in [false, true] {
-            // 390 is a phone: its "open sidebar" is the drawer over the note, tested below
-            if w <= 390. && open {
-                continue;
-            }
-            // the state a user's toggle settles into: one draw to move the room, one to rest
-            ws.update_in(cx, |w, _window, cx| {
-                let docked = crate::delu_mobile::env(cx).layout.docked();
-                w.sidebar_open = open && docked;
-                w.sidebar_auto_hidden = false;
-                w.sidebar_user = false;
-                w.mobile.drawer = open && !docked;
-                cx.notify();
-            });
-            draw(cx, &ws, (w, h));
-            draw(cx, &ws, (w, h));
-            let side = format!("{w}x{h}, sidebar {open}");
-            let mut seen = 0;
-            for sel in controls {
-                let Some(b) = cx.debug_bounds(sel) else {
-                    continue; // this width's bar hides it (the phone has no cadence control)
-                };
-                seen += 1;
-                assert!(
-                    b.origin.x >= px(0.) && b.right() <= px(w) + px(0.5),
-                    "{sel} paints outside the window on {side}: {b:?}"
-                );
-                let hits = cx.update(|window, _| window.debug_hit(b.center()));
-                assert!(
-                    hits.iter().any(|hit| hit == sel),
-                    "{sel} does not answer at its painted centre on {side}: {b:?} hits {hits:?}"
-                );
-            }
-            assert!(seen >= 2, "the bar's controls are drawn on {side}");
-        }
-    }
-    // the phone's drawer: its own controls answer where they paint
-    draw(cx, &ws, (390., 844.));
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (390., 844.));
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    draw(cx, &ws, (390., 844.));
-    let settings = cx
-        .debug_bounds("sb-settings")
-        .expect("the drawer's settings");
-    let hits = cx.update(|window, _| window.debug_hit(settings.center()));
-    assert!(
-        hits.iter().any(|h| h == "sb-settings"),
-        "the drawer's control answers where it paints: {settings:?} {hits:?}"
-    );
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    // a real move, then the click QA lost: close the sidebar, settle it, press Check me
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| {
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        w.sidebar_user = false;
-        w.toggle_sidebar_key(window, cx);
-    });
-    draw(cx, &ws, (1440., 900.));
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
-    draw(cx, &ws, (1440., 900.));
-    assert_eq!(crate::delu_mobile::metrics::slide(), 0., "the move landed");
-    let check = cx
-        .debug_bounds("reader-check")
-        .expect("Check me on the settled bar");
-    let hits = cx.update(|window, _| window.debug_hit(check.center()));
-    assert!(
-        hits.iter().any(|h| h == "reader-check"),
-        "the settled bar hits Check me: {check:?} {hits:?}"
-    );
-    cx.simulate_click(check.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        assert!(
-            w.shell.check_at.get().is_some(),
-            "the click ran Check me, as ⌘↵ does"
-        )
-    });
-    crate::design::motion::freeze(None);
-    // the Appearance switch QA could not hit: its box is a hit target, and a click flips the pref
-    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
-    draw(cx, &ws, (1440., 900.));
-    if let Some(fog) = cx.debug_bounds("pref-fog") {
-        let hits = cx.update(|window, _| window.debug_hit(fog.center()));
-        assert!(
-            hits.iter().any(|h| h == "pref-fog"),
-            "the switch answers where it paints: {fog:?} {hits:?}"
-        );
-        let before = crate::settings::paragraph_focus();
-        cx.simulate_click(fog.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (1440., 900.));
-        assert_ne!(
-            crate::settings::paragraph_focus(),
-            before,
-            "a click on the switch flips paragraph fog"
-        );
-        ws.update(cx, |w, cx| w.set_paragraph_focus(before, false, cx));
-    }
-}
-
-/// Settings' own column is a bar of controls too: every row answers where it paints, at 1440 (QA 57
-/// lost taps on this screen).
-#[gpui::test]
-fn settings_nav_rows_answer_where_they_paint(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
-    draw(cx, &ws, (1440., 900.));
-    for (sel, page) in [
-        ("settings-nav-Appearance", Page::Appearance),
-        ("settings-nav-Graph", Page::Graph),
-        ("settings-nav-About", Page::About),
-    ] {
-        let b = cx
-            .debug_bounds(sel)
-            .unwrap_or_else(|| panic!("the {sel} row"));
-        let hits = cx.update(|window, _| window.debug_hit(b.center()));
-        assert!(
-            hits.iter().any(|hit| hit == sel),
-            "{sel} does not answer at its painted centre: {b:?} hits {hits:?}"
-        );
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (1440., 900.));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.settings_page),
-            page,
-            "the click opened {page:?} from {sel}"
-        );
-    }
-}
-
-/// QA 57 item 5: the zoom buttons move the camera and the readout follows, once the button's move
-/// lands (the badge is drawn from the camera the canvas reports, not from the layout).
-#[gpui::test]
-fn the_graph_zoom_buttons_move_the_camera_and_the_readout(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..8)
-        .map(|i| {
-            (
-                format!("Note {i}"),
-                format!(
-                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
-                    (i + 1) % 8,
-                    (i + 3) % 8
-                ),
-            )
-        })
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw_graph_until_ready(cx, &ws, (1440., 900.));
-    draw(cx, &ws, (1440., 900.));
-    draw(cx, &ws, (1440., 900.));
-    // a picked note: a press on a zoom button is the button's, not the canvas's (it used to clear
-    // the pick and refit, which hid the zoom it had just made)
-    let path = ws.read_with(cx, |w, _| {
-        w.gx.scene
-            .as_ref()
-            .and_then(|s| s.nodes.first().map(|n| n.key.as_str().to_owned()))
-            .expect("a node")
-    });
-    ws.update(cx, |w, cx| {
-        w.gx.selected = Some(path.clone());
-        w.gx.picked = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    draw(cx, &ws, (1440., 900.));
-    // Off: the camera lands at once, as a reduced-motion system would
-    crate::delu_graph::ui::canvas::force_camera_off(true);
-    let zoom = ws.read_with(cx, |w, _| w.gx.cam.get().expect("fitted").zoom);
-    let plus = cx.debug_bounds("z-in").expect("the zoom-in button");
-    cx.simulate_click(plus.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(
-            w.gx.selected.as_deref(),
-            Some(path.as_str()),
-            "the zoom button's press never reaches the canvas"
-        )
-    });
-    let zoomed = ws.read_with(cx, |w, _| w.gx.cam.get().expect("zoomed").zoom);
-    assert!(
-        (zoomed / zoom - 1.3).abs() < 0.01,
-        "one press of + zooms by 1.3: {zoom} -> {zoomed}"
-    );
-    let badge = cx
-        .debug_bounds("gx-zoom-pct")
-        .expect("the zoom readout is drawn");
-    assert!(
-        badge.size.width > px(10.) && badge.right() < px(1440.),
-        "the readout stands in the canvas: {badge:?}"
-    );
-    let minus = cx.debug_bounds("z-out").expect("the zoom-out button");
-    cx.simulate_click(minus.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    let back = ws.read_with(cx, |w, _| w.gx.cam.get().expect("zoomed out").zoom);
-    assert!(
-        (back / zoomed - 1. / 1.3).abs() < 0.01,
-        "one press of − undoes it: {zoomed} -> {back}"
-    );
-    crate::delu_graph::ui::canvas::force_camera_off(false);
 }
 
 /// Where a finger lands on the phone's Graph: the centre of its painted canvas (a pan), or the
@@ -864,715 +245,17 @@ fn phone_graph_point(
     })
 }
 
-/// The owner's phone bug (APK 0.1.0+cf9daf7): one finger dragged across the Graph did nothing. Android sends the
-/// drag as raw touches, GPUI's recognizer turns them into scroll steps (`ScrollSource::Touch`), and the canvas used
-/// every scroll step as a zoom, so a horizontal drag was a zoom by 1. This is the phone route end to end: 390 wide,
-/// touch chrome, a diagonal finger pans the camera on both axes at once (idea-visualisation §7.2; the canvas opts
-/// out of the recognizer's axis lock) and the zoom stays put.
-#[gpui::test]
-fn a_one_finger_drag_pans_the_phone_graph(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..8)
-        .map(|i| {
-            (
-                format!("Note {i}"),
-                format!(
-                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
-                    (i + 1) % 8,
-                    (i + 3) % 8
-                ),
-            )
-        })
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw_graph_until_ready(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    let (at, origin, width) = phone_graph_point(cx, &ws, false);
-    assert!(
-        at.x > origin.x && at.x < origin.x + px(width),
-        "the drag starts inside the canvas: {at:?}"
-    );
-    crate::delu_graph::ui::canvas::force_camera_off(true);
-    let before = ws.read_with(cx, |w, _| w.gx.cam.get().expect("fitted"));
-    let touch = |phase, x: f32, y: f32| gpui::TouchEvent {
-        id: gpui::TouchId(1),
-        phase,
-        position: gpui::point(px(x), px(y)),
-        predicted_position: None,
-        force: None,
-    };
-    let (x, y) = (f32::from(at.x), f32::from(at.y));
-    cx.simulate_event(touch(gpui::TouchPhase::Started, x, y));
-    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 60., y + 40.));
-    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 120., y + 80.));
-    draw(cx, &ws, (390., 844.));
-    let after = ws.read_with(cx, |w, _| w.gx.cam.get().expect("panned"));
-    assert!(
-        (after.x - (before.x - 120. / before.zoom)).abs() < 0.01
-            && (after.y - (before.y - 80. / before.zoom)).abs() < 0.01,
-        "120 x 80 px of finger pan the camera: {before:?} -> {after:?}"
-    );
-    assert_eq!(after.zoom, before.zoom, "a one-finger drag is not a zoom");
-    cx.simulate_event(touch(gpui::TouchPhase::Ended, x + 120., y + 80.));
-    draw(cx, &ws, (390., 844.));
-    crate::delu_graph::ui::canvas::force_camera_off(false);
-}
-
-/// A tap on a note in the phone's Graph still selects it and raises the peek sheet: the touch recognizer
-/// synthesizes the press and the release, and the canvas's click route is the same as a mouse's
-/// (idea-visualisation §7.2, "Tap | node | Select, raise the peek sheet").
-#[gpui::test]
-fn a_touch_tap_on_a_phone_graph_note_selects_it(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..8)
-        .map(|i| {
-            (
-                format!("Note {i}"),
-                format!(
-                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
-                    (i + 1) % 8,
-                    (i + 3) % 8
-                ),
-            )
-        })
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw_graph_until_ready(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    let (at, _, _) = phone_graph_point(cx, &ws, true);
-    let key = ws.read_with(cx, |w, _| {
-        let f = w.gx.frame.borrow();
-        let ix = f
-            .as_ref()
-            .and_then(|f| f.nodes.iter().find(|n| !n.style.is_fold()))
-            .map(|n| n.ix)
-            .expect("a painted note");
-        w.gx.scene
-            .as_ref()
-            .map(|s| s.nodes[ix as usize].key.as_str().to_owned())
-            .expect("the scene")
-    });
-    for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
-        cx.simulate_event(gpui::TouchEvent {
-            id: gpui::TouchId(2),
-            phase,
-            position: at,
-            predicted_position: None,
-            force: None,
-        });
-    }
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(
-            w.gx.selected.as_deref(),
-            Some(key.as_str()),
-            "the tap selected the note"
-        );
-        assert!(w.gx.picked, "the tap raised the note's sheet");
-    });
-}
-
-/// QA 57: the Graph's first-open card wraps its title inside the card, and the filter chips stay in
-/// their row at every width the QA frames use (owner's screenshot, native, 6 Dec 2026).
-#[gpui::test]
-fn graph_text_stays_inside_its_boxes(cx: &mut TestAppContext) {
-    let names: Vec<String> = (0..12).map(|i| format!("Note {i}")).collect();
-    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let (ws, cx) = open_library(cx, &refs);
-    ws.update(cx, |w, cx| {
-        w.set_pref(|p| p.graph.onboarded = false, cx);
-        w.gx_open(Mode::Graph, cx);
-    });
-    for (w, h) in [
-        (1440., 900.),
-        (1100., 900.),
-        (1000., 900.),
-        (820., 1100.),
-        (390., 844.),
-    ] {
-        draw_graph_until_ready(cx, &ws, (w, h));
-        let card = cx.debug_bounds("gx-onboarding");
-        let title = cx.debug_bounds("gx-onboarding-title");
-        if card.is_some() && title.is_some() {
-            assert_inside(cx, "gx-onboarding", "gx-onboarding-title");
+/// A render test's touch device: the phone shell, and whether a hardware keyboard has been seen
+/// (a physical key pressed since the on-screen keyboard last opened, design-notes 11.9).
+fn touch_device(cx: &mut TestAppContext, hardware_keyboard: bool) {
+    cx.update(|cx| {
+        crate::delu_mobile::set_touch_for_test(cx, true);
+        if hardware_keyboard {
+            let mut env = *cx.global::<crate::delu_mobile::Env>();
+            env.input.physical_key();
+            cx.set_global(env);
         }
-        let phone = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout.phone());
-        if phone {
-            // the phone puts the same chips in its filter sheet
-            assert!(cx.debug_bounds("gx-chips-row").is_none());
-        } else {
-            let row = cx
-                .debug_bounds("gx-chips-row")
-                .unwrap_or_else(|| panic!("the chips row at {w}"));
-            assert!(
-                row.origin.x >= px(0.) && row.right() <= px(w) + px(0.5),
-                "the chips row runs past the window at {w}: {row:?}"
-            );
-        }
-    }
-}
-
-/// The Perf HUD starts bottom-left, drags anywhere, stays inside on a resize and can be reset.
-#[cfg(feature = "perf-hud")]
-#[gpui::test]
-fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
-    let _hud = crate::perf_hud::test_lock();
-    use gpui::{MouseButton, point};
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |_, cx| {
-        let mut p = crate::settings::prefs();
-        p.developer_mode = true;
-        p.perf_hud_pos = None;
-        crate::settings::set_prefs_for_test(p);
-        crate::perf_hud::developer_mode_changed(true, cx);
-        cx.notify();
     });
-    draw(cx, &ws, (1200., 800.));
-    let b = cx.debug_bounds("perf-hud").expect("the HUD is drawn");
-    assert!(
-        b.origin.x < px(40.) && b.origin.y > px(400.),
-        "the default corner is bottom-left: {b:?}"
-    );
-    assert_eq!(
-        b.size,
-        size(px(344.), px(128.)),
-        "its natural size, not the size it painted: {b:?}"
-    );
-    // drag it by its body to the middle
-    cx.simulate_mouse_down(b.center(), MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_mouse_move(
-        point(px(600.), px(400.)),
-        Some(MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    // a second move follows too: the panel is under the pointer now, and the layer's hit test
-    // must still reach it (the panel does not occlude during a drag)
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_mouse_move(
-        point(px(700.), px(360.)),
-        Some(MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    cx.simulate_mouse_up(
-        point(px(600.), px(400.)),
-        MouseButton::Left,
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    let moved = cx.debug_bounds("perf-hud").expect("the HUD after the drag");
-    assert!(
-        moved.origin.x > px(100.) && moved.origin.y < px(500.),
-        "the HUD followed the pointer: {moved:?}"
-    );
-    assert_eq!(
-        moved.origin,
-        point(px(700. - 172.), px(360. - 64.)),
-        "the second move followed the pointer: {moved:?}"
-    );
-    // released: a hover move no longer drags it
-    cx.simulate_mouse_move(point(px(100.), px(100.)), None, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert_eq!(
-        cx.debug_bounds("perf-hud").expect("the HUD after release"),
-        moved,
-        "the release ended the drag"
-    );
-    // a smaller window re-clamps it
-    draw(cx, &ws, (600., 420.));
-    draw(cx, &ws, (600., 420.));
-    let small = cx
-        .debug_bounds("perf-hud")
-        .expect("the HUD in the smaller window");
-    assert!(
-        small.right() <= px(600.) + px(0.5) && small.bottom() <= px(420.) + px(0.5),
-        "the HUD stays inside the smaller window: {small:?}"
-    );
-    assert_eq!(
-        small.size,
-        size(px(344.), px(128.)),
-        "a resize re-clamps the place, never the size: {small:?}"
-    );
-    ws.update(cx, |_, cx| {
-        crate::perf_hud::developer_mode_changed(false, cx);
-    });
-}
-
-#[gpui::test]
-fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    for (w, h, sidebar) in [
-        (1440., 900., true),
-        (1100., 900., true),
-        (1000., 900., false),
-        (820., 1100., true),
-        (390., 844., true),
-    ] {
-        ws.update(cx, |v, cx| {
-            v.sidebar_open = sidebar;
-            v.sidebar_auto_hidden = false;
-            v.open_settings(Page::General, cx);
-        });
-        draw(cx, &ws, (w, h));
-        let at = format!("{w} wide, sidebar {sidebar}");
-        let b = cx
-            .debug_bounds("settings-close")
-            .unwrap_or_else(|| panic!("the close at {at}"));
-        assert!(f32::from(b.size.width) >= 28., "a button at {at}");
-        assert!(
-            b.origin.x >= px(0.) && b.right() <= px(w),
-            "in the window at {at}: {b:?}"
-        );
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (w, h));
-        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Doc, "back at {at}");
-    }
-}
-
-/// Esc in Settings is one layer at a time: a phone page goes to the page list, then Settings
-/// leaves.
-#[gpui::test]
-fn settings_esc_goes_from_a_phone_page_to_the_list_then_out(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| {
-        w.open_settings(Page::Editor, cx);
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        !cx.update(|_, cx| crate::delu_settings::phone_list_open(cx)),
-        "a page, not the list"
-    );
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (390., 844.));
-    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
-    assert!(
-        cx.update(|_, cx| crate::delu_settings::phone_list_open(cx)),
-        "the first Esc goes to the list"
-    );
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (390., 844.));
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.view),
-        View::Doc,
-        "the second Esc leaves Settings"
-    );
-}
-
-/// The tablet portrait's section list closes first; a second Esc leaves Settings.
-#[gpui::test]
-fn settings_esc_closes_the_tablet_section_list_first(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        w.open_settings(Page::General, cx);
-    });
-    draw(cx, &ws, (820., 1100.));
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the tablet's section button");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (820., 1100.));
-    assert!(
-        cx.update(|_, cx| crate::delu_settings::pages_popup_open(cx)),
-        "the list is open"
-    );
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (820., 1100.));
-    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
-    assert!(
-        !cx.update(|_, cx| crate::delu_settings::pages_popup_open(cx)),
-        "the first Esc closes the list"
-    );
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (820., 1100.));
-    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
-}
-
-/// Settings opened from the Trash or the Graph closes back there, not to a note; the next close
-/// (the Trash's or the Graph's own) goes to the note. The tooltip names that place.
-#[gpui::test]
-fn settings_closed_after_trash_or_graph_returns_there(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1440., 900.));
-    for (what, open) in [("Trash", 0), ("Graph", 1)] {
-        ws.update(cx, |w, cx| {
-            if open == 0 {
-                w.show_view(View::Trash, cx)
-            } else {
-                w.gx_open(Mode::Graph, cx)
-            }
-        });
-        draw(cx, &ws, (1440., 900.));
-        cx.update(|window, cx| {
-            window.dispatch_action(Box::new(super::OpenSettings), cx);
-        });
-        draw(cx, &ws, (1440., 900.));
-        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings, "{what}");
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.back_name()),
-            what,
-            "the tooltip names where the close goes"
-        );
-        let b = cx
-            .debug_bounds("settings-close")
-            .expect("the close is drawn");
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw_until_view(
-            cx,
-            &ws,
-            (1440., 900.),
-            if open == 0 { View::Trash } else { View::Graph },
-            &format!("back on the {what}"),
-        );
-        // its own close goes back to the note
-        let probe = if open == 0 {
-            "trash-close"
-        } else {
-            "graph-close"
-        };
-        let b = cx.debug_bounds(probe).expect("the surface's close");
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw_until_view(
-            cx,
-            &ws,
-            (1440., 900.),
-            View::Doc,
-            &format!("and on to the note from {what}"),
-        );
-        assert!(
-            editor_focused(&ws, cx),
-            "the caret has the focus after {what}"
-        );
-    }
-}
-
-/// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
-/// past the right edge by the controls that keep their place.
-#[gpui::test]
-fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[(
-            "Project/Alpha".to_owned(),
-            long_note().replace("# Parking", "# Alpha"),
-        )],
-    );
-    let (note, folder) = ws.read_with(cx, |w, _| {
-        (
-            w.entries
-                .iter()
-                .find(|e| e.meta.folder.is_none())
-                .map(|e| e.id.clone())
-                .expect("the note"),
-            w.entries
-                .iter()
-                .find(|e| e.meta.folder.is_some())
-                .map(|e| e.id.clone())
-                .expect("the folder"),
-        )
-    });
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
-    draw(cx, &ws, (390., 844.));
-    for (what, probe) in [
-        ("trash", "trash-close"),
-        ("graph", "graph-close"),
-        ("folder", "folder-close"),
-    ] {
-        ws.update_in(cx, |w, window, cx| match what {
-            "trash" => w.show_view(View::Trash, cx),
-            "graph" => w.gx_open(Mode::Graph, cx),
-            _ => w.open(&folder, window, cx),
-        });
-        draw(cx, &ws, (390., 844.));
-        let b = cx
-            .debug_bounds(probe)
-            .unwrap_or_else(|| panic!("the close on {what}"));
-        assert!(
-            b.origin.x >= px(0.) && b.right() <= px(390.),
-            "the close on {what} on screen: {b:?}"
-        );
-        // and it works from the phone
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (390., 844.));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.view),
-            View::Doc,
-            "back from {what}"
-        );
-    }
-}
-
-/// An overlay above the page takes the editor's hover handle and floating layers with it: the
-/// deferred handle used to paint over the drawer and Settings (owner's screenshot). With either
-/// open there is no handle to paint or to press.
-#[gpui::test]
-fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    // a hovered body block, as a pointer resting on it leaves
-    ws.update(cx, |w, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        ed.update(cx, |e, cx| {
-            let mut found = None;
-            e.core.doc.for_each_block(|b| {
-                if found.is_none() && b.kind.has_text() && !b.text.text.is_empty() {
-                    found = Some(b.id);
-                }
-            });
-            e.hover = Some(found.expect("a text block"));
-            e.hover_clipped = false;
-            e.typing = false;
-            cx.notify();
-        });
-    });
-    draw(cx, &ws, (390., 844.));
-    let handle = cx
-        .debug_bounds("block-handle")
-        .expect("the handle is drawn on a hover");
-    // the library drawer opens over the note
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the phone's sidebar control");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        ws.read_with(cx, |w, _| w.mobile.drawer),
-        "the drawer is open"
-    );
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert!(e.covered, "the editor knows the drawer covers it");
-        assert!(e.hover.is_none(), "a hover from before it opened goes");
-    });
-    assert!(
-        cx.debug_bounds("block-handle").is_none(),
-        "no handle paints over the drawer"
-    );
-    cx.simulate_click(handle.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert!(
-            e.menu.is_none(),
-            "no block menu opened from under the drawer"
-        );
-        assert!(e.slash.is_none());
-    });
-    // and Settings covers the editor the same way
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = false;
-        w.open_settings(Page::General, cx);
-    });
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        ws.read_with(cx, |w, cx| w
-            .editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .covered),
-        "Settings covers the editor"
-    );
-    assert!(
-        cx.debug_bounds("block-handle").is_none(),
-        "no handle over Settings"
-    );
-}
-
-/// Owner, 6 Dec 2026: tapping the side panel icon while typing closes the keyboard. The drawer
-/// takes the keys as it opens (the editor blurs, the platform hides the IME), keeps the caret
-/// and selection in the note, and leaves the keyboard down when it closes: only a tap in the
-/// text asks for it again.
-#[gpui::test]
-fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContext) {
-    use delu_doc::editor::core::{Pos, Selection};
-    // the owner's phone, with the IME up: the drawer still takes the whole height
-    crate::delu_mobile::set_keyboard(320.);
-    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
-    draw(cx, &ws, (390., 844.));
-    // a caret with a selection in the body, as a tap and a drag leaves it
-    let sel = ws.update_in(cx, |w, window, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        let focus = ed.read(cx).focus.clone();
-        window.focus(&focus, cx);
-        let mut sel = None;
-        ed.update(cx, |e, cx| {
-            let block = e.core.units().last().expect("the body").id;
-            let at = Selection {
-                anchor: Pos::new(block, 0),
-                head: Pos::new(block, 6),
-            };
-            e.core.sel = at;
-            sel = Some(at);
-            cx.notify();
-        });
-        sel.expect("the body")
-    });
-    draw(cx, &ws, (390., 844.));
-    assert!(editor_focused(&ws, cx), "the note is being typed in");
-    let hides = ws.read_with(cx, |w, _| w.mobile.keyboard_hides);
-    // the tap on the side panel icon
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the phone's sidebar control");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, cx| {
-        assert!(w.mobile.drawer, "the drawer opens");
-        assert_eq!(
-            w.mobile.keyboard_hides,
-            hides + 1,
-            "the IME-hide request fires"
-        );
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert_eq!(e.core.sel, sel, "the caret and selection stay in the note");
-    });
-    assert!(
-        !editor_focused(&ws, cx),
-        "the note lost the keys with the keyboard"
-    );
-    // the drawer uses the window's whole height, and the IME inset collapsing mid-slide
-    // (the keyboard sliding away) moves nothing
-    let out = cx
-        .debug_bounds("mobile-drawer")
-        .expect("the drawer is drawn");
-    assert_eq!(
-        f32::from(out.size.height),
-        844.,
-        "the drawer lays out at the full height"
-    );
-    assert_eq!(f32::from(out.origin.y), 0., "from the window's top edge");
-    crate::delu_mobile::set_keyboard(0.);
-    cx.update(|window, _| window.refresh());
-    draw(cx, &ws, (390., 844.));
-    let after = cx
-        .debug_bounds("mobile-drawer")
-        .expect("the drawer is still drawn");
-    assert_eq!(
-        (after.origin.y, after.size.height),
-        (out.origin.y, out.size.height),
-        "no jump as the keyboard goes"
-    );
-    // closing does not bring the keyboard back
-    cx.simulate_click(gpui::point(px(350.), px(400.)), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        !ws.read_with(cx, |w, _| w.mobile.drawer),
-        "the scrim closes it"
-    );
-    assert!(
-        !editor_focused(&ws, cx),
-        "the keyboard stays down: nothing took the keys"
-    );
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert_eq!(e.core.sel, sel, "the caret and selection are still there");
-    });
-    // a tap in the text gives the editor the keys back (and on Android the IME with them)
-    let text = cx.debug_bounds("page-text").expect("the text column");
-    cx.simulate_click(text.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    assert!(editor_focused(&ws, cx), "a tap on the text resumes typing");
-    crate::delu_mobile::set_keyboard(0.);
-}
-
-#[gpui::test]
-fn trash_graph_and_folder_pages_close_back_to_the_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[(
-            "Project/Alpha".to_owned(),
-            long_note().replace("# Parking", "# Alpha"),
-        )],
-    );
-    draw(cx, &ws, (1440., 900.));
-    let (note, folder) = ws.read_with(cx, |w, _| {
-        let note = w
-            .entries
-            .iter()
-            .find(|e| e.meta.folder.is_none())
-            .map(|e| e.id.clone())
-            .expect("the note");
-        let folder = w
-            .entries
-            .iter()
-            .find(|e| e.meta.folder.is_some())
-            .map(|e| e.id.clone())
-            .expect("the folder");
-        (note, folder)
-    });
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
-    draw(cx, &ws, (1440., 900.));
-    set_note_place(&ws, cx, "nobody checks the numbers", 3);
-    draw(cx, &ws, (1440., 900.));
-    let want = ws.read_with(cx, note_place);
-    let cases: [(&str, &str); 3] = [
-        ("trash", "trash-close"),
-        ("graph", "graph-close"),
-        ("folder", "folder-close"),
-    ];
-    for (what, probe) in cases {
-        ws.update_in(cx, |w, window, cx| match what {
-            "trash" => w.show_view(View::Trash, cx),
-            "graph" => w.gx_open(Mode::Graph, cx),
-            _ => w.open(&folder, window, cx),
-        });
-        draw(cx, &ws, (1440., 900.));
-        let b = cx
-            .debug_bounds(probe)
-            .unwrap_or_else(|| panic!("the close on {what}"));
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (1440., 900.));
-        draw(cx, &ws, (1440., 900.));
-        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc, "{what}");
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.current.clone()),
-            Some(note.clone()),
-            "{what}"
-        );
-        let got = ws.read_with(cx, note_place);
-        assert_eq!(got.0, want.0, "the selection, {what}");
-        assert_eq!(got.1, want.1, "the scroll, {what}");
-        assert!(
-            editor_focused(&ws, cx),
-            "the caret has the focus after {what}"
-        );
-    }
-}
-
-#[gpui::test]
-fn graph_views_draw(cx: &mut TestAppContext) {
-    let (ws, cx) = open(cx);
-    for s in SIZES {
-        for m in [Mode::Graph, Mode::Tensions, Mode::Proposed, Mode::Table] {
-            ws.update(cx, |w, cx| w.gx_open(m, cx));
-            draw(cx, &ws, s);
-        }
-    }
-}
-
-#[gpui::test]
-fn palette_draws(cx: &mut TestAppContext) {
-    let (ws, cx) = open(cx);
-    for s in SIZES {
-        ws.update(cx, |w, cx| {
-            w.search_open = true;
-            cx.notify();
-        });
-        draw(cx, &ws, s);
-        ws.update(cx, |w, cx| {
-            w.search_open = false;
-            cx.notify();
-        });
-    }
 }
 
 /// A window with one real note open (a temporary library, never a user's), the caret in it.
@@ -1629,7 +312,7 @@ fn open_files_with<'a>(
     std::fs::create_dir_all(&dir).expect("temp library");
     for (name, text) in files {
         // a name that starts with a dot is a library file as it is (`.delu/folder-order`)
-        let path = if name.starts_with('.') {
+        let path = if name.starts_with('.') || name.ends_with(".xml") {
             dir.join(name)
         } else {
             dir.join(format!("{name}.md"))
@@ -1669,463 +352,8 @@ fn open_files_with<'a>(
     (ws, cx)
 }
 
-/// Filing a voice note into the open note reloads it from inside a click or a key handler, with this
-/// window on GPUI's stack: it must not read that window again ("already on the stack", then RefCell
-/// panics, and the app froze).
-#[gpui::test]
-fn refreshing_the_open_note_inside_an_update_does_not_re_enter(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    cx.update(|_window, cx| {
-        ws.update(cx, |w, cx| {
-            w.unsaved = false;
-            assert!(w.current.is_some());
-            assert!(w.refresh_external(None, cx));
-        })
-    });
-}
-
 const WORDS: &str =
     "Cities keep copying the same parking quota from each other and nobody checks the numbers.";
-
-/// Esc, 1 to 3 and Enter reach the voice card while the caret is in the note.
-#[gpui::test]
-fn voice_card_keys_beat_the_editor(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.voice.surface, crate::voice::Surface::Card)
-    });
-    // put the caret back in the note, as a click there does
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            if let Some(ed) = w.editor.clone() {
-                window.focus(&ed.read(cx).focus.clone(), cx);
-            }
-        })
-    });
-    cx.update(|window, cx| {
-        ws.read_with(cx, |w, cx| {
-            let ed = w.editor.as_ref().expect("the note is open");
-            assert!(
-                ed.read(cx).focus.is_focused(window),
-                "the caret is in the note"
-            );
-        })
-    });
-    cx.simulate_keystrokes("2");
-    ws.read_with(cx, |w, cx| {
-        assert!(w.voice.surface == crate::voice::Surface::Card);
-        // the digit picked a row; it was not typed into the note
-        let text = w
-            .editor
-            .as_ref()
-            .expect("editor")
-            .read(cx)
-            .core
-            .doc
-            .plain_text();
-        assert!(!text.contains('2'), "{text}");
-    });
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.voice.surface, crate::voice::Surface::Closed)
-    });
-}
-
-/// ⌘K then typing at once: every letter lands in the palette's field, not in the note behind it
-/// (audit 17: "parkng" arrived as "rkng").
-#[gpui::test]
-fn the_palette_takes_the_keys_from_the_first_frame(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    let before = ws.read_with(cx, note_markdown);
-    // the keyboard: ⌘K, then six letters with no frame between them
-    cx.simulate_keystrokes("cmd-k");
-    cx.simulate_keystrokes("p a r k n g");
-    ws.read_with(cx, |w, cx| {
-        assert!(w.search_open, "the palette is open");
-        assert_eq!(w.search.read(cx).text, "parkng", "no keystroke is dropped");
-    });
-    // the sidebar row's search too (it dispatches the same action, from the row's own handler)
-    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
-    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
-    cx.simulate_keystrokes("p a r k n g");
-    ws.read_with(cx, |w, cx| {
-        assert_eq!(w.search.read(cx).text, "parkng", "from the row")
-    });
-    // nothing of it reached the note
-    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
-    cx.run_until_parked();
-    let after = ws.read_with(cx, note_markdown);
-    assert_eq!(before, after, "the note is untouched");
-}
-
-/// QA 52 F1: the palette is a modal layer, so Tab and ⇧Tab stay among its own controls (before,
-/// they walked into the top bar and the sidebar), and Esc closes it from wherever they are.
-#[gpui::test]
-fn the_palette_traps_tab_and_esc_closes_it(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    cx.simulate_keystrokes("cmd-k");
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| assert!(w.search_open, "the palette is open"));
-    for step in 0..6 {
-        cx.simulate_keystrokes("tab");
-        let inside = cx.update(|window, cx| {
-            ws.read_with(cx, |w, _| {
-                w.palette_scope.handle.contains_focused(window, cx)
-            })
-        });
-        assert!(inside, "Tab step {step} left the palette");
-    }
-    cx.simulate_keystrokes("shift-tab");
-    let back_inside = cx.update(|window, cx| {
-        ws.read_with(cx, |w, _| {
-            w.palette_scope.handle.contains_focused(window, cx)
-        })
-    });
-    assert!(back_inside, "⇧Tab stayed in the palette too");
-    // Esc, with the focus on a control the field's own Cancel never sees
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| assert!(!w.search_open, "Esc closes the palette"));
-}
-
-/// ⌘K opens the palette whatever has (or lacks) the focus: a stale focus (the toast's Undo button, gone
-/// once clicked) or none at all (a fresh load) leaves the window root as the dispatch path, and the
-/// workspace's own listeners are not on it.
-#[gpui::test]
-fn palette_key_works_with_no_focus_or_a_stale_one(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    // 1. nothing focused
-    cx.update(|window, cx| window.blur(cx));
-    cx.simulate_keystrokes("cmd-k");
-    ws.read_with(cx, |w, _| assert!(w.search_open, "no focus"));
-    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
-    // 2. a focus handle nothing draws
-    let stale = cx.update(|window, cx| {
-        let h = cx.focus_handle();
-        window.focus(&h, cx);
-        h
-    });
-    cx.simulate_keystrokes("cmd-k");
-    ws.read_with(cx, |w, _| assert!(w.search_open, "stale focus"));
-    drop(stale);
-}
-
-/// Esc stops a running Check me while the caret is in the note, before the editor spends it.
-#[gpui::test]
-fn escape_stops_a_running_check_me_with_the_caret_in_the_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    let (tx, mut rx) = futures::channel::oneshot::channel::<()>();
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            w.reader.cancel = Some(tx);
-            if let Some(ed) = w.editor.clone() {
-                window.focus(&ed.read(cx).focus.clone(), cx);
-            }
-        })
-    });
-    cx.simulate_keystrokes("escape");
-    assert!(
-        matches!(rx.try_recv(), Ok(Some(()))),
-        "the run was told to stop"
-    );
-    ws.read_with(cx, |w, _| assert!(w.reader.cancel.is_none()));
-}
-
-/// ⌘↵ is Check me with a note open, and nothing on the Graph's pages (the Tensions list once seemed to confirm).
-#[gpui::test]
-fn cmd_enter_is_check_me_only_on_a_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    cx.simulate_keystrokes("cmd-enter");
-    ws.read_with(cx, |w, _| {
-        assert!(w.shell.check_at.get().is_none(), "no Check me on the Graph")
-    });
-    ws.update_in(cx, |w, window, cx| {
-        w.view = View::Doc;
-        window.focus(&w.focus.clone(), cx);
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    cx.simulate_keystrokes("cmd-enter");
-    ws.read_with(cx, |w, _| {
-        assert!(w.shell.check_at.get().is_some(), "Check me on a note")
-    });
-}
-
-/// The Move dialog lists the folders as the sidebar does: the library's folder order, and not the folders it hides.
-#[gpui::test]
-fn the_move_dialog_follows_the_sidebars_folder_order(cx: &mut TestAppContext) {
-    let f = |n: &str, t: &str| (n.to_owned(), t.to_owned());
-    let files = [
-        f("Archive/Old", "# Old\n\nOld.\n"),
-        f("Essays/Parking", "# Parking\n\nCars.\n"),
-        f("Journal/Today", "# Today\n\nHi.\n"),
-        f(".delu/folder-order", "Journal\nEssays\n- Archive\n"),
-    ];
-    let (ws, cx) = open_files(cx, &files);
-    // the saved preference may have the sidebar closed
-    ws.update(cx, |w, _| w.sidebar_open = true);
-    draw(cx, &ws, (1360., 900.));
-    draw(cx, &ws, (1360., 900.));
-    let (sidebar, moving): (Vec<String>, Vec<String>) = ws.read_with(cx, |w, _| {
-        let sidebar = w
-            .sidebar_model
-            .rows
-            .iter()
-            .filter(|r| r.folder)
-            .map(|r| r.title.to_string())
-            .collect();
-        let tree = crate::tree::Tree::new(&w.entries);
-        // the dialog opens the library's own folder; its sub-folders are the sidebar's
-        let open: std::collections::HashSet<String> = w
-            .entries
-            .iter()
-            .filter(|e| e.meta.folder.is_some())
-            .map(|e| e.id.clone())
-            .collect();
-        let moving = w
-            .move_rows(&tree, &open)
-            .into_iter()
-            .filter(|(e, d)| *d == 1 && e.meta.folder.is_some() && e.note.is_none())
-            .map(|(e, _)| e.title.to_string())
-            .collect();
-        (sidebar, moving)
-    });
-    let dbg = ws.read_with(cx, |w, _| {
-        (
-            w.sidebar_model.rows.len(),
-            w.shell.order().map(|o| o.to_vec()),
-            w.entries
-                .iter()
-                .map(|e| e.meta.rel.clone())
-                .collect::<Vec<_>>(),
-        )
-    });
-    assert_eq!(sidebar, ["Journal", "Essays"], "the sidebar {dbg:?}");
-    assert_eq!(moving, sidebar, "the Move dialog");
-}
-
-/// The sidebar's open folders are kept by path: a reload opens them again.
-#[gpui::test]
-fn the_open_folders_come_back_after_a_reload(cx: &mut TestAppContext) {
-    let f = |n: &str| (n.to_owned(), "# N\n\nText.\n".to_owned());
-    let files = [f("Essays/Parking"), f("Journal/Today"), f("Top")];
-    let (ws, cx) = open_files(cx, &files);
-    ws.update(cx, |w, _| w.sidebar_open = true);
-    draw(cx, &ws, (1360., 900.));
-    let essays = |w: &Workspace| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.rel == "Essays" && e.meta.folder.is_some())
-            .map(|e| e.id.clone())
-            .expect("the Essays folder")
-    };
-    ws.update(cx, |w, cx| {
-        w.expanded.clear();
-        let id = essays(w);
-        w.expanded.insert(id);
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    let saved = crate::settings::prefs()
-        .open_folders
-        .iter()
-        .any(|(_, v)| v.iter().any(|r| r == "Essays") && !v.iter().any(|r| r == "Journal"));
-    assert!(
-        saved,
-        "written by path: {:?}",
-        crate::settings::prefs().open_folders
-    );
-    // the reload: nothing open, nothing remembered by the window
-    ws.update(cx, |w, cx| {
-        w.expanded.clear();
-        w.shell.open_seen = None;
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert!(w.expanded.contains(&essays(w)), "Essays is open again");
-        assert!(
-            !w.entries
-                .iter()
-                .any(|e| e.meta.rel == "Journal" && w.expanded.contains(&e.id)),
-            "Journal stays shut"
-        );
-    });
-}
-
-/// Back from a note opened off the Graph returns to it as it was left: the note in focus, the camera.
-#[gpui::test]
-fn graph_comes_back_with_its_focus_and_camera(cx: &mut TestAppContext) {
-    use crate::delu_graph::ui::scene::Camera;
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    let (id, rel) = ws.read_with(cx, |w, _| {
-        let e = w.entries.iter().next().expect("a note");
-        (e.id.clone(), e.meta.rel.clone())
-    });
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| {
-        w.gx.selected = Some(rel.clone());
-        w.gx.touched.set(true);
-        w.gx.cam.set(Some(Camera {
-            x: 10.,
-            y: 20.,
-            zoom: 0.65,
-        }));
-        cx.notify();
-    });
-    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
-    draw(cx, &ws, (1360., 900.));
-    ws.update_in(cx, |w, window, cx| {
-        w.go(crate::nav_history::Dir::Back, window, cx)
-    });
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::Graph);
-        assert_eq!(w.gx.selected.as_deref(), Some(rel.as_str()), "the focus");
-        let c = w.gx.cam.get().expect("a camera");
-        assert!((c.zoom - 0.65).abs() < 1e-3, "zoom {}", c.zoom);
-    });
-}
-
-/// Enter in the Graph opens the note in focus, not the sidebar's cursor row.
-#[gpui::test]
-fn enter_in_the_graph_opens_the_focused_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_two_notes(cx);
-    draw(cx, &ws, (1360., 900.));
-    let (first, second) = ws.read_with(cx, |w, _| {
-        let mut it = w.entries.iter().map(|e| (e.id.clone(), e.meta.rel.clone()));
-        (it.next().expect("one"), it.next().expect("two"))
-    });
-    ws.update_in(cx, |w, window, cx| w.open(&first.0, window, cx));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            w.gx.selected = Some(second.1.clone());
-            window.focus(&w.focus.clone(), cx);
-        })
-    });
-    cx.simulate_keystrokes("enter");
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.current.as_deref(), Some(second.0.as_str()))
-    });
-}
-
-/// Esc shuts the open cadence menu before the editor sees it.
-#[gpui::test]
-fn escape_closes_the_cadence_menu_with_the_caret_in_the_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            w.shell.cadence_open = true;
-            if let Some(ed) = w.editor.clone() {
-                window.focus(&ed.read(cx).focus.clone(), cx);
-            }
-        })
-    });
-    cx.simulate_keystrokes("escape");
-    ws.read_with(cx, |w, _| assert!(!w.shell.cadence_open));
-}
-
-/// "Put it here" on the open note, from inside a handler (the path that froze the app).
-#[gpui::test]
-fn putting_a_voice_note_into_the_open_note_does_not_freeze(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            let ix = w
-                .voice
-                .session
-                .suggestion()
-                .and_then(|s| {
-                    s.options
-                        .iter()
-                        .position(|o| matches!(o.target, delu_voice::Target::Note(_)))
-                })
-                .expect("the note is offered");
-            w.voice_choose(Some(ix), cx);
-            w.voice_put_here(window, cx);
-            assert_eq!(w.voice.surface, crate::voice::Surface::Closed);
-        })
-    });
-    draw(cx, &ws, (1360., 900.));
-}
-
-/// Files into the open note, undoes, and the file holds the original bytes again; the open editor
-/// shows them too and a later save does not put the filing back.
-#[gpui::test]
-fn undoing_a_filing_into_the_open_note_restores_the_bytes(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
-    let (path, before) = ws.read_with(cx, |w, _| {
-        let id = w.current.clone().expect("open");
-        let p = w.store.file_path(&id).expect("path");
-        let b = std::fs::read(&p).expect("read");
-        (p, b)
-    });
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            let ix = w
-                .voice
-                .session
-                .suggestion()
-                .and_then(|s| {
-                    s.options
-                        .iter()
-                        .position(|o| matches!(o.target, delu_voice::Target::Note(_)))
-                })
-                .expect("the note is offered");
-            w.voice_choose(Some(ix), cx);
-            w.voice_put_here(window, cx);
-        })
-    });
-    cx.run_until_parked();
-    let filed = std::fs::read(&path).expect("read");
-    assert_ne!(filed, before, "the words were filed");
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.voice_undo(window, cx)));
-    cx.run_until_parked();
-    assert_eq!(
-        std::fs::read(&path).expect("read"),
-        before,
-        "bytes restored"
-    );
-    // the editor follows, and saving it keeps the file as it is
-    ws.update(cx, |w, cx| {
-        let text = w
-            .editor
-            .as_ref()
-            .expect("editor")
-            .read(cx)
-            .core
-            .doc
-            .plain_text();
-        assert!(!text.contains("quota from each other"), "{text}");
-        w.flush(cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(
-        std::fs::read(&path).expect("read"),
-        before,
-        "still restored"
-    );
-}
 
 /// A library with one note in a subfolder, open (voice filing tests).
 fn open_in_subfolder(
@@ -2186,857 +414,6 @@ fn open_in_subfolder_titled<'a>(
     (ws, cx, dir)
 }
 
-/// Filing to Inbox from a note in a subfolder writes the library's Inbox.md (spec 7.6), not a
-/// note beside the open one.
-#[gpui::test]
-fn inbox_is_the_librarys_even_from_a_subfolder(cx: &mut TestAppContext) {
-    let (ws, cx, dir) = open_in_subfolder(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
-    ws.update(cx, |w, cx| w.voice_file_inbox(cx));
-    cx.run_until_parked();
-    let inbox = std::fs::read_to_string(dir.join("Inbox.md")).expect("Inbox.md at the root");
-    assert!(inbox.contains("parking quota"), "{inbox}");
-    assert!(
-        !dir.join("Essays/Inbox.md").exists(),
-        "not in the open note's folder"
-    );
-    // a second filing appends to the same file
-    ws.update(cx, |w, cx| {
-        w.voice_test_card("Second thought about kerbs.", cx)
-    });
-    ws.update(cx, |w, cx| w.voice_file_inbox(cx));
-    cx.run_until_parked();
-    let inbox = std::fs::read_to_string(dir.join("Inbox.md")).expect("read");
-    assert!(
-        inbox.contains("parking quota") && inbox.contains("kerbs"),
-        "{inbox}"
-    );
-    assert_eq!(
-        std::fs::read_dir(dir.join("Essays")).expect("dir").count(),
-        1
-    );
-}
-
-/// Edit the filed paragraph, then Undo: the file keeps the edit and the toast says why
-/// ("You edited that paragraph, so I left it."); the filed toast itself lasts the spec's 8 s.
-#[gpui::test]
-fn undo_after_editing_the_filed_paragraph_leaves_it_and_says_so(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
-    let path = ws.read_with(cx, |w, _| {
-        let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("path")
-    });
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            let ix = w
-                .voice
-                .session
-                .suggestion()
-                .and_then(|s| {
-                    s.options
-                        .iter()
-                        .position(|o| matches!(o.target, delu_voice::Target::Note(_)))
-                })
-                .expect("the note is offered");
-            w.voice_choose(Some(ix), cx);
-            w.voice_put_here(window, cx);
-        })
-    });
-    cx.run_until_parked();
-    let edited = std::fs::read_to_string(&path).expect("read").replace(
-        "parking quota from each other",
-        "parking quota from each other, really",
-    );
-    std::fs::write(&path, &edited).expect("edit");
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.voice_undo(window, cx)));
-    cx.run_until_parked();
-    assert_eq!(
-        std::fs::read_to_string(&path).expect("read"),
-        edited,
-        "the edit stays"
-    );
-    // the Undo toast outlives the 8 s the spec asks for; a plain one does not
-    let with =
-        crate::design::Toast::new(crate::ui::ToastKind::Success, "x").action("Undo", |_, _| {});
-    assert_eq!(with.life(), 8.);
-    let shown = cx.update(|_, cx| crate::design::toast::titles(cx));
-    assert!(
-        shown
-            .iter()
-            .any(|t| t == "You edited that paragraph, so I left it."),
-        "{shown:?}"
-    );
-}
-
-/// Back and Forward: the arrows draw at phone, tablet and desktop sizes with and without a
-/// history, the history list draws under each, and a full-page view's Back is never greyed.
-#[gpui::test]
-fn navigation_draws(cx: &mut TestAppContext) {
-    use crate::nav_history::{Dir, Place};
-    let (ws, cx) = open(cx);
-    for s in SIZES {
-        // a fresh window: nowhere to go from the default page
-        ws.update(cx, |w, cx| w.show_view(View::Default, cx));
-        draw(cx, &ws, s);
-        for v in [View::Graph, View::Trash, View::Settings, View::Default] {
-            ws.update(cx, |w, cx| w.show_view(v, cx));
-            draw(cx, &ws, s);
-        }
-        // Default, Graph, Trash, Settings, Default: Back leads to Settings
-        ws.update(cx, |w, cx| {
-            assert_eq!(w.nav_dest(Dir::Back), Some(Place::Settings));
-            assert_eq!(w.back_name(), "Settings");
-            w.nav_menu = Some(Dir::Back);
-            cx.notify();
-        });
-        draw(cx, &ws, s);
-        ws.update(cx, |w, cx| {
-            w.nav_menu = Some(Dir::Forward);
-            cx.notify();
-        });
-        draw(cx, &ws, s);
-        ws.update(cx, |w, cx| {
-            w.nav_menu = None;
-            cx.notify();
-        });
-    }
-}
-
-/// In Settings, the Graph and Trash Back is never greyed: with nothing before it goes to "Notes".
-#[gpui::test]
-fn back_is_never_greyed_on_a_full_page(cx: &mut TestAppContext) {
-    use crate::nav_history::{Dir, Place};
-    let (ws, cx) = open(cx);
-    ws.update(cx, |w, cx| {
-        w.show_view(View::Settings, cx);
-        // Default (first visit) is behind Settings, so drop it: a window that opened on Settings
-        w.nav = Default::default();
-        w.nav_here(cx);
-        assert_eq!(w.nav_dest(Dir::Back), Some(Place::Default));
-        assert_eq!(w.back_name(), "Notes");
-    });
-}
-
-/// QA 54 B: Back is never greyed. On a fresh note (no place before it) it goes to the default
-/// page, the library the button names ("Back to Notes"), instead of doing nothing.
-#[gpui::test]
-fn back_on_a_fresh_note_goes_to_the_library(cx: &mut TestAppContext) {
-    use crate::nav_history::{Dir, Place};
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| {
-        // a window that opened on the note: one place, nothing behind it
-        w.nav = Default::default();
-        w.nav_here(cx);
-        assert_eq!(w.nav_dest(Dir::Back), Some(Place::Default));
-        assert_eq!(w.back_name(), "Notes");
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("nav-back").is_some(),
-        "Back is drawn (never greyed) on a fresh note"
-    );
-}
-
-/// The sidebar builds the rows in view, whatever the library's size, and its model is rebuilt
-/// when the library or the unfolded folders change, not by a frame (perf-shell-plan.md, batch 3).
-#[gpui::test]
-fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..400)
-        .map(|i| {
-            (
-                format!("Area/Note {i:03}"),
-                format!("# Note {i:03}\n\nA note.\n"),
-            )
-        })
-        .chain((0..60).map(|i| {
-            (
-                format!("Folder {i:02}/Inside"),
-                "# Inside\n\nx\n".to_owned(),
-            )
-        }))
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    // `open_files` opens the entry with the smallest id, and ids hash the (random) library path, so
-    // which note that is changes per run: open one in "Area" from a clean tree instead
-    ws.update_in(cx, |w, window, cx| {
-        w.expanded.clear();
-        let id = w
-            .entries
-            .iter()
-            .find(|e| e.title == "Note 000")
-            .map(|e| e.id.clone())
-            .expect("an Area note");
-        w.open(&id, window, cx);
-    });
-    cx.run_until_parked();
-    // the saved preference may have the sidebar closed
-    ws.update(cx, |w, _| w.sidebar_open = true);
-    draw(cx, &ws, (1360., 900.));
-    draw(cx, &ws, (1360., 900.));
-    let (rows, built, rebuilds) = ws.read_with(cx, |w, _| {
-        (
-            w.sidebar_model.rows.len(),
-            w.sidebar_model.built.get(),
-            w.sidebar_model.rebuilds,
-        )
-    });
-    // the open note unfolds its folder: 60 folders, "Area" and its 400 notes
-    assert_eq!(rows, 461, "tree rows");
-    // a 900 px window shows at most 900 / 29 rows; the list builds those and a couple more
-    assert!(
-        built > 0 && built <= 900 / 29 + 2,
-        "{built} rows built of {rows}"
-    );
-    // frames at rest and a Workspace notify rebuild nothing
-    for _ in 0..3 {
-        draw(cx, &ws, (1360., 900.));
-    }
-    assert_eq!(ws.read_with(cx, |w, _| w.sidebar_model.rebuilds), rebuilds);
-    // folding "Area" rebuilds the rows once
-    ws.update(cx, |w, cx| {
-        let id = w
-            .entries
-            .iter()
-            .find(|e| e.title == "Area" && e.meta.folder.is_some())
-            .map(|e| e.id.clone())
-            .expect("the Area folder");
-        w.expanded.remove(&id);
-        cx.notify();
-    });
-    cx.run_until_parked();
-    draw(cx, &ws, (1360., 900.));
-    let (rows2, built2, rebuilds2) = ws.read_with(cx, |w, _| {
-        (
-            w.sidebar_model.rows.len(),
-            w.sidebar_model.built.get(),
-            w.sidebar_model.rebuilds,
-        )
-    });
-    assert_eq!(rows2, rows - 400);
-    assert_eq!(rebuilds2, rebuilds + 1);
-    assert!(
-        built2 > 0 && built2 <= 900 / 29 + 2,
-        "{built2} rows built of {rows2}"
-    );
-}
-
-/// A window over one top-level folder lists that library's notes and folders: the library's own
-/// row goes and its contents take its place. (Dropping the depth-1 rows too emptied the whole
-/// Notes list of a one-library window.)
-#[gpui::test]
-fn a_single_library_lists_its_notes(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_two_notes(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        let names: Vec<&str> = w
-            .sidebar_model
-            .rows
-            .iter()
-            .map(|r| r.title.as_ref())
-            .collect();
-        assert!(
-            names.contains(&"Newsletter") && names.contains(&"Parking"),
-            "{names:?}"
-        );
-        assert!(
-            w.sidebar_model
-                .rows
-                .iter()
-                .all(|r| !r.id.starts_with("top:")),
-            "the library's own row is not drawn: {names:?}"
-        );
-    });
-}
-
-/// The phone's library draws its notes from a virtual list: a frame builds the rows in view and
-/// its overdraw, not the library (the sidebar's model supplies the rows, as for the desktop
-/// `uniform_list`; `zed:crates/project_panel/src/project_panel.rs:7784`).
-#[gpui::test]
-fn the_phone_library_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..200)
-        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    // The layout has to be the phone's before the view changes: at a wider one the next frame
-    // opens the note again (see the refused-file test).
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.view = View::Default;
-        w.mobile.drawer = false;
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    let (rows, items, built) = ws.read_with(cx, |w, _| {
-        (
-            w.sidebar_model.rows.len(),
-            w.mobile.library_list.as_ref().map_or(0, |l| l.item_count()),
-            w.mobile.library_built.get(),
-        )
-    });
-    assert!(rows >= 200, "{rows} rows");
-    assert_eq!(
-        items,
-        rows + 5,
-        "the tree plus the four quick rows and the label"
-    );
-    assert!(
-        built > 0 && built < 80,
-        "{built} rows built of {items}: the list built the library"
-    );
-    println!("phone library: {items} items, {built} rows built in a frame");
-}
-
-/// A block's visual rows are built once and reused: a frame with nothing changed (a scroll, a
-/// blink) does not walk every line of every visible block again; a width change does.
-#[gpui::test]
-fn an_unchanged_frame_reuses_the_blocks_rows(cx: &mut TestAppContext) {
-    let text: String = (0..24)
-        .map(|i| {
-            format!(
-                "Paragraph {i} with enough words to wrap at least once when the page is narrower than the window.\n\n"
-            )
-        })
-        .collect();
-    let (ws, cx) = open_with_text(cx, &text);
-    draw(cx, &ws, (1280., 800.));
-    draw(cx, &ws, (1280., 800.));
-    let ed = ws
-        .read_with(cx, |w, _| w.editor.clone())
-        .expect("a note is open");
-    let counters = |cx: &mut VisualTestContext| {
-        ed.read_with(cx, |e, _| {
-            let c = e.cache.borrow();
-            (c.rows_built(), c.rows_reused())
-        })
-    };
-    let (built, _) = counters(cx);
-    assert!(built > 0, "the first frames built rows");
-    // A frame with nothing changed reuses the rows the block already has; in isolation it is
-    // every frame (14 rows, and 21 with the editor invalidated by hand). Another test running in
-    // parallel can still make one of these frames re-render the page — a theme, font or zoom
-    // change is a global — and that frame legitimately shapes its blocks again, so the reuse is
-    // looked for over a short run of unchanged frames: none of eight is a regression, one
-    // invalidation in between is a race this test does not own.
-    let mut last = counters(cx);
-    let mut again = last.0;
-    let mut reused = 0;
-    let mut frames = 0;
-    for _ in 0..8 {
-        draw(cx, &ws, (1280., 800.));
-        frames += 1;
-        let now = counters(cx);
-        again = now.0;
-        if now.1 > last.1 {
-            reused = now.1 - last.1;
-            break;
-        }
-        last = now;
-    }
-    assert!(
-        reused > 0,
-        "{frames} unchanged frames reused no block's rows: {built} built, {again} after"
-    );
-    draw(cx, &ws, (1000., 800.));
-    let narrower = counters(cx).0;
-    assert!(
-        narrower > again,
-        "a narrower page wraps again, so its rows are built again"
-    );
-    println!(
-        "rows built: first frame {built}, unchanged frame {again} ({reused} blocks reused after {frames} frame(s)), narrower page {narrower}"
-    );
-}
-
-/// The Delu sidebar's Rename opens an inline field in the row: typing and Enter rename the note,
-/// Esc leaves the name as it was (QA 25, 29: the row menu's Rename did nothing).
-#[gpui::test]
-fn the_sidebar_rename_edits_the_row_in_place(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_two_notes(cx);
-    ws.update(cx, |w, _| w.sidebar_open = true);
-    draw(cx, &ws, (1360., 900.));
-    let id = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.title == "Newsletter")
-            .map(|e| e.id.clone())
-            .expect("the note")
-    });
-    let title = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str| {
-        ws.read_with(cx, |w, _| {
-            w.entries
-                .iter()
-                .find(|e| e.id == id)
-                .map(|e| e.title.clone())
-        })
-    };
-    // Esc: the field closes and the name stays
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        ws.read_with(cx, |w, _| w.rename.is_some()),
-        "the field opens"
-    );
-    let focused = cx.update(|window, cx| {
-        ws.read(cx)
-            .rename
-            .as_ref()
-            .is_some_and(|r| r.field.read(cx).is_focused(window))
-    });
-    assert!(focused, "the rename field takes the keys");
-    cx.simulate_input("Scratch");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert!(ws.read_with(cx, |w, _| w.rename.is_none()), "Esc closes it");
-    assert_eq!(title(&ws, cx, &id).as_deref(), Some("Newsletter"));
-    // Enter: the note takes the new name
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
-    draw(cx, &ws, (1360., 900.));
-    cx.simulate_input("Gamma");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        ws.read_with(cx, |w, _| w.rename.is_none()),
-        "Enter closes it"
-    );
-    assert_eq!(title(&ws, cx, &id).as_deref(), Some("Gamma"));
-}
-
-/// The ⋯ menu's Properties shows the note's front matter, read-only, and Esc closes it (QA 29).
-#[gpui::test]
-fn the_properties_sheet_lists_the_front_matter(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(
-        cx,
-        "---\ntitle: Parking\nstatus: draft\ntags: [cities]\n---\n\n# Parking\n\nBody.\n",
-    );
-    draw(cx, &ws, (1360., 900.));
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_doc_props(window, cx)));
-    draw(cx, &ws, (1360., 900.));
-    let rows = ws
-        .read_with(cx, |w, _| w.doc_props.clone())
-        .expect("the sheet is open");
-    assert!(
-        rows.contains(&("status".to_owned(), "draft".to_owned())),
-        "{rows:?}"
-    );
-    assert!(
-        rows.contains(&("tags".to_owned(), "cities".to_owned())),
-        "{rows:?}"
-    );
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert!(
-        ws.read_with(cx, |w, _| w.doc_props.is_none()),
-        "Esc closes it"
-    );
-}
-
-/// "#" in the palette lists the library's tags with counts, not one note (QA 29).
-#[gpui::test]
-fn a_hash_in_the_palette_lists_the_tags(cx: &mut TestAppContext) {
-    use crate::delu_palette::Row;
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            (
-                "One".to_owned(),
-                "---\ntags: [cities, housing]\n---\n# One\n\nx\n".to_owned(),
-            ),
-            (
-                "Two".to_owned(),
-                "# Two\n\nAbout #cities and more.\n".to_owned(),
-            ),
-            ("Three".to_owned(), "# Three\n\nNo tags.\n".to_owned()),
-        ],
-    );
-    let (tags, rows) = cx.update(|_, cx| {
-        ws.update(cx, |w, cx| {
-            w.search.update(cx, |f, cx| f.set_text("#", cx));
-            (w.palette_tags(), w.palette_rows(cx))
-        })
-    });
-    assert_eq!(
-        tags.counts,
-        [("cities".to_owned(), 2), ("housing".to_owned(), 1)]
-    );
-    assert!(
-        rows.iter().all(|r| matches!(r, Row::Tag(_))),
-        "{} rows",
-        rows.len()
-    );
-    assert_eq!(rows.len(), 2);
-    // "#hou" narrows the tags and lists the notes under them
-    let rows = cx.update(|_, cx| {
-        ws.update(cx, |w, cx| {
-            w.search.update(cx, |f, cx| f.set_text("#hou", cx));
-            w.palette_rows(cx)
-        })
-    });
-    assert!(matches!(rows[0], Row::Tag(1)));
-    assert!(rows.iter().skip(1).all(|r| matches!(r, Row::Note(_))) && rows.len() == 2);
-}
-
-/// A library row shows "+" (folders) and "…" on hover, and each opens its menu (QA 42).
-#[gpui::test]
-fn a_sidebar_folder_row_has_a_plus_and_a_more_button(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    for _ in 0..3 {
-        draw(cx, &ws, (1360., 900.));
-    }
-    let essays = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
-            .map(|e| e.id.clone())
-            .expect("the Essays folder")
-    });
-    let at = |cx: &mut VisualTestContext, slot: String| {
-        ws.read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
-            .unwrap_or_else(|| panic!("{slot} was not drawn"))
-            .center()
-    };
-    let click = |cx: &mut VisualTestContext, p| {
-        let m = gpui::Modifiers::none();
-        cx.simulate_mouse_move(p, None, m);
-        cx.simulate_mouse_down(p, gpui::MouseButton::Left, m);
-        cx.simulate_mouse_up(p, gpui::MouseButton::Left, m);
-        cx.run_until_parked();
-    };
-    let p = at(cx, format!("add-doc-{essays}"));
-    click(cx, p);
-    assert!(
-        ws.read_with(cx, |w, _| w.create_menu.is_some()),
-        "the + opens the New menu"
-    );
-    draw(cx, &ws, (1360., 900.));
-    let p = at(cx, format!("doc-{essays}"));
-    click(cx, p);
-    assert!(
-        ws.read_with(cx, |w, _| w
-            .row_menu
-            .as_ref()
-            .is_some_and(|m| m.id == essays)),
-        "the … opens the row's menu"
-    );
-}
-
-/// A deleted note leaves no chip or status words in the empty pane (QA 42).
-#[gpui::test]
-fn an_empty_pane_keeps_no_chip_of_the_deleted_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    cx.run_until_parked();
-    assert!(ws.read_with(cx, |w, cx| w.reader.path.is_some()
-        && w.gx_chip(cx).is_some()));
-    for slot in ["status-saved", "status-words", "status-format"] {
-        assert!(cx.debug_bounds(slot).is_some(), "{slot} with a note open");
-    }
-    ws.update(cx, |w, cx| {
-        w.current = None;
-        w.editor = None;
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    assert!(ws.read_with(cx, |w, cx| w.gx_chip(cx).is_none()), "no chip");
-    // QA 45 item 5: no dangling "saved", "0 words" or "Markdown" with no note open
-    for slot in ["status-saved", "status-words", "status-format"] {
-        assert!(cx.debug_bounds(slot).is_none(), "{slot} after the delete");
-    }
-}
-
-/// The palette's "New note" makes a note from any page, the Trash included (QA 42).
-#[gpui::test]
-fn the_palettes_new_note_works_on_the_trash_page(cx: &mut TestAppContext) {
-    use crate::delu_palette::Row;
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    open_page(&ws, cx, "trash", true);
-    draw(cx, &ws, (1360., 900.));
-    let before = ws.read_with(cx, |w, _| w.entries.len());
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            w.open_search(window, cx);
-            w.search.update(cx, |f, cx| f.set_text("New note", cx));
-            let ix = w
-                .palette_rows(cx)
-                .iter()
-                .position(|r| matches!(r, Row::Command(c) if crate::delu_palette::COMMANDS[*c].title == "New note"))
-                .expect("the command is listed");
-            w.run_palette_row(ix, window, cx);
-        })
-    });
-    cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.entries.len(), before + 1, "a note was made");
-        assert!(w.current.is_some(), "and it is open");
-    });
-}
-
-/// QA 47 item 2: "Open settings" from the Graph page, through the palette as it is used (⌘K, the
-/// query typed, ↩), stayed on the Graph. The action is dispatched once the palette has closed and
-/// the workspace root has the keys; the direct row call in the test above never typed the query.
-#[gpui::test]
-fn open_settings_from_the_graph_through_the_palettes_enter(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
-    draw(cx, &ws, (1360., 900.));
-    cx.simulate_input("Open settings");
-    draw(cx, &ws, (1360., 900.));
-    cx.simulate_keystrokes("enter");
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(
-            w.view,
-            View::Settings,
-            "the palette's Enter opened Settings"
-        );
-        assert!(!w.search_open, "and closed the palette");
-    });
-}
-
-/// Every palette command runs from the Trash, the Graph and Settings: closing the palette gives the
-/// focus to the workspace root (not the hidden editor), so dispatched actions find their handlers.
-#[gpui::test]
-fn every_palette_command_runs_from_trash_graph_and_settings(cx: &mut TestAppContext) {
-    use crate::delu_palette::{COMMANDS, Row};
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    for page in ["trash", "graph", "settings"] {
-        for (c, cmd) in COMMANDS.iter().enumerate() {
-            open_page(&ws, cx, page, true);
-            draw(cx, &ws, (1360., 900.));
-            let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
-            let listed = cx.update(|window, cx| {
-                ws.update(cx, |w, cx| {
-                    w.open_search(window, cx);
-                    w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
-                    let rows = w.palette_rows(cx);
-                    let at = rows
-                        .iter()
-                        .position(|r| matches!(r, Row::Command(i) if *i == c));
-                    if cmd.ctx() == crate::delu_palette::CmdCtx::Note {
-                        assert!(at.is_none(), "{} is a note command, from {page}", cmd.title);
-                        w.close_search(window, cx);
-                        return false;
-                    }
-                    w.run_palette_row(at.expect("the command is listed"), window, cx);
-                    true
-                })
-            });
-            if !listed {
-                continue;
-            }
-            cx.run_until_parked();
-            let at = format!("{} from {page}", cmd.title);
-            ws.read_with(cx, |w, _| match cmd.title {
-                "Toggle sidebar" => assert_ne!(w.sidebar_open, sidebar, "{at}"),
-                "Open settings" | "Settings" => assert_eq!(w.view, View::Settings, "{at}"),
-                _ => {}
-            });
-            // the palette is closed and the focus is not left in the hidden editor
-            ws.read_with(cx, |w, _| assert!(!w.search_open, "{at}"));
-        }
-    }
-}
-
-/// QA 55: the palette has "Go back" and "Go forward", each named by the place it goes to, and
-/// running it is a history step (DESIGN.md 10b).
-#[gpui::test]
-fn the_palette_goes_back_and_forward_by_name(cx: &mut TestAppContext) {
-    use crate::delu_palette::{Act, COMMANDS, Row};
-    let (ws, cx) = open_with_two_notes(cx);
-    draw(cx, &ws, (1440., 900.));
-    // the library opens its first note by name ("Newsletter" sorts before "Parking"); open the
-    // other, so Back has somewhere to go
-    let parking = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.title == "Parking")
-            .map(|e| e.id.clone())
-            .expect("the other note")
-    });
-    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, cx| {
-        assert_eq!(w.palette_dest(Act::Back).as_deref(), Some("Newsletter"));
-        assert_eq!(w.palette_dest(Act::Forward), None);
-        assert!(w.palette_dest(Act::Graph).is_none());
-        let _ = cx;
-    });
-    // typing the command's name lists it, with the place under it
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            w.open_search(window, cx);
-            w.search.update(cx, |f, cx| f.set_text("go back", cx));
-            let rows = w.palette_rows(cx);
-            let ix = rows
-                .iter()
-                .position(|r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Go back"))
-                .expect("Go back is a command row");
-            w.run_palette_row(ix, window, cx);
-        });
-    });
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, cx| {
-        let open = w
-            .current
-            .as_deref()
-            .and_then(|id| w.entries.iter().find(|e| e.id == id))
-            .map(|e| e.title.as_str());
-        assert_eq!(
-            open,
-            Some("Newsletter"),
-            "Go back returned to the first note"
-        );
-        let _ = cx;
-    });
-    // and Forward now names the note it left
-    ws.read_with(cx, |w, cx| {
-        assert_eq!(w.palette_dest(Act::Forward).as_deref(), Some("Parking"));
-        let _ = cx;
-    });
-}
-
-/// The note's ⋯ menu, opened with the caret in the note, takes the keys: ↑ ↓ move its highlight, as
-/// the sidebar's right-click menu does (QA 29).
-#[gpui::test]
-fn the_doc_menu_takes_the_arrow_keys_from_the_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| {
-        w.doc_menu = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    cx.run_until_parked();
-    assert!(
-        cx.update(|window, _| crate::design::menu_has_focus(window)),
-        "the menu has the focus"
-    );
-}
-
-/// Esc on the ⋯ menu gives the caret back to the note: a typed key inserts (QA 32).
-#[gpui::test]
-fn escape_on_the_doc_menu_returns_the_caret_to_the_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| {
-        w.doc_menu = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    cx.run_until_parked();
-    assert!(cx.update(|window, _| crate::design::menu_has_focus(window)));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    draw(cx, &ws, (1360., 900.));
-    cx.run_until_parked();
-    assert!(!ws.read_with(cx, |w, _| w.doc_menu), "Esc shuts the menu");
-    let in_note = cx.update(|window, cx| {
-        ws.read(cx)
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).focus.is_focused(window))
-    });
-    assert!(in_note, "the caret is back in the note");
-}
-
-/// With the Graph open, a key typed into the sidebar's rename field is the field's, not a Graph
-/// shortcut (T, P, A, D, 1 to 8): "Talent" stays "Talent" (QA 32).
-#[gpui::test]
-fn the_graph_shortcuts_leave_a_rename_field_alone(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_two_notes(cx);
-    ws.update(cx, |w, _| w.sidebar_open = true);
-    draw(cx, &ws, (1360., 900.));
-    let id = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.title == "Newsletter")
-            .map(|e| e.id.clone())
-            .expect("the note")
-    });
-    ws.update(cx, |w, cx| {
-        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
-    });
-    draw(cx, &ws, (1360., 900.));
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
-    draw(cx, &ws, (1360., 900.));
-    let mask = ws.read_with(cx, |w, _| w.gx.mask);
-    cx.simulate_keystrokes("t a l e n t 1");
-    cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.gx.mask, mask, "T and 1 did not toggle the Graph's chips");
-    });
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    let t = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.title.clone())
-    });
-    assert_eq!(t.as_deref(), Some("talent1"));
-}
-
-/// "/" in the Graph puts the caret in "Find a note", and its keys are its own; Esc empties it and
-/// gives the keys back (QA 31).
-#[gpui::test]
-fn the_graph_find_field_takes_the_caret_and_its_keys(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_two_notes(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| {
-        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
-    });
-    draw(cx, &ws, (1360., 900.));
-    let mask = ws.read_with(cx, |w, _| w.gx.mask);
-    cx.simulate_keystrokes("/");
-    draw(cx, &ws, (1360., 900.));
-    let on = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            ws.read(cx)
-                .gx
-                .find_field
-                .as_ref()
-                .is_some_and(|f| f.read(cx).is_focused(window))
-        })
-    };
-    assert!(on(&ws, cx), "/ puts the caret in the field");
-    cx.simulate_keystrokes("t");
-    let text = ws.read_with(cx, |w, cx| {
-        w.gx.find_field.as_ref().map(|f| f.read(cx).text.clone())
-    });
-    assert_eq!(text.as_deref(), Some("t"));
-    assert_eq!(ws.read_with(cx, |w, _| w.gx.mask), mask, "T is text here");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    draw(cx, &ws, (1360., 900.));
-    let text = ws.read_with(cx, |w, cx| {
-        w.gx.find_field.as_ref().map(|f| f.read(cx).text.clone())
-    });
-    assert_eq!(text.as_deref(), Some(""), "Esc empties it");
-    assert!(!on(&ws, cx), "Esc gives the keys back");
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.view),
-        View::Graph,
-        "and stays on the Graph"
-    );
-}
-
 /// A second press on a menu's trigger closes the menu, and the click that follows does not open it
 /// again: the outside-press dismissal leaves the trigger's own press alone (`Popover::dismiss`).
 fn second_press_closes(
@@ -3088,377 +465,6 @@ fn second_press_closes_by(
     );
 }
 
-#[gpui::test]
-fn a_second_press_on_the_doc_menu_trigger_closes_it_on_desktop(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    second_press_closes(
-        &ws,
-        cx,
-        (1360., 900.),
-        |w| w.more_btn_bounds.get(),
-        |w| w.doc_menu,
-    );
-}
-
-#[gpui::test]
-fn a_second_press_on_the_doc_menu_trigger_closes_it_on_a_phone(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    second_press_closes(
-        &ws,
-        cx,
-        (390., 800.),
-        |w| w.more_btn_bounds.get(),
-        |w| w.doc_menu,
-    );
-}
-
-#[gpui::test]
-fn a_second_press_on_the_appearance_triggers_closes_them(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
-    second_press_closes(
-        &ws,
-        cx,
-        (1360., 900.),
-        |w| w.theme_anchor.get(),
-        |w| w.theme_menu.is_some(),
-    );
-    second_press_closes(
-        &ws,
-        cx,
-        (1360., 900.),
-        |w| w.font_anchors.borrow().get("ui").copied(),
-        |w| w.font_menu_open(),
-    );
-    second_press_closes(
-        &ws,
-        cx,
-        (1360., 900.),
-        |w| w.font_anchors.borrow().get("doc").copied(),
-        |w| w.font_menu_open(),
-    );
-}
-
-/// QA 58 item 3: Settings › Appearance at 390 (the phone). The Interface font list is a 460 px
-/// column on a desktop and ran off the right edge of the phone's window, clipping its samples;
-/// it is now the window less its margins, and the Document font list with it. The theme list and
-/// a General page picker stay inside the window too.
-#[gpui::test]
-fn phone_settings_menus_stay_inside_the_window(cx: &mut TestAppContext) {
-    use crate::settings::FontTarget;
-    let (ws, cx) = open_with_note(cx);
-    let phone = (390., 844.);
-    let inside = |cx: &mut VisualTestContext, selector: &'static str| {
-        let b = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is drawn"));
-        assert!(
-            b.left() >= px(0.) && b.right() <= px(phone.0) + px(0.5),
-            "{selector} runs off the phone's window: {b:?}"
-        );
-        assert!(
-            b.top() >= px(0.) && b.bottom() <= px(phone.1) + px(0.5),
-            "{selector} runs off the phone's window: {b:?}"
-        );
-        b
-    };
-    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
-    draw(cx, &ws, phone);
-    for target in [FontTarget::Ui, FontTarget::Doc] {
-        cx.update(|window, cx| ws.update(cx, |w, cx| w.toggle_font_menu(target, window, cx)));
-        draw(cx, &ws, phone);
-        let menu = inside(cx, "font-menu");
-        assert!(
-            f32::from(menu.size.width) <= phone.0 - 16. + 0.5,
-            "{target:?}'s list keeps the window's margins: {menu:?}"
-        );
-        assert_inside(cx, "font-menu", "font-menu-search");
-        cx.update(|window, cx| ws.update(cx, |w, cx| w.toggle_font_menu(target, window, cx)));
-        draw(cx, &ws, phone);
-    }
-    // the Document theme list (220 wide) from its field, scrolled into view
-    ws.update(cx, |w, cx| {
-        w.settings_scroll.set_offset(point(px(0.), px(400.)));
-        cx.notify();
-    });
-    draw(cx, &ws, phone);
-    ws.update(cx, |w, cx| {
-        w.theme_menu = Some(crate::settings::prefs().theme_id());
-        cx.notify();
-    });
-    draw(cx, &ws, phone);
-    inside(cx, "theme-menu");
-    ws.update(cx, |w, cx| {
-        w.theme_menu = None;
-        w.settings_scroll.set_offset(point(px(0.), px(0.)));
-        cx.notify();
-    });
-    // General's "Open links" picker (224 wide)
-    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
-    draw(cx, &ws, phone);
-    let at = ws
-        .read_with(cx, |w, _| {
-            *w.pref_anchors
-                .borrow()
-                .get("browser")
-                .expect("the Open links picker is drawn")
-        })
-        .center();
-    cx.simulate_click(at, gpui::Modifiers::none());
-    draw(cx, &ws, phone);
-    inside(cx, "pref-menu");
-}
-
-/// QA 58 item 3, the sweep: every Settings page at 390 keeps its column inside the window, and
-/// the Document theme preview's callout wraps inside the page instead of running off the edge
-/// with its words clipped (two text runs on one flex row measured at full width).
-#[gpui::test]
-fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    let phone = (390., 844.);
-    for page in [
-        Page::General,
-        Page::Editor,
-        Page::Appearance,
-        Page::Shortcuts,
-        Page::Library,
-        Page::About,
-        Page::Graph,
-        Page::Voice,
-    ] {
-        ws.update(cx, |w, cx| w.open_settings(page, cx));
-        draw(cx, &ws, phone);
-        let column = cx
-            .debug_bounds("settings-column")
-            .unwrap_or_else(|| panic!("{page:?} draws its column"));
-        assert!(
-            column.left() >= px(0.) && column.right() <= px(phone.0) + px(0.5),
-            "{page:?}'s column runs off the phone's window: {column:?}"
-        );
-    }
-    // the sample page at the bottom of Appearance: its callout is inside the page's text column
-    ws.update(cx, |w, cx| {
-        w.open_settings(Page::Appearance, cx);
-        w.settings_scroll.set_offset(point(px(0.), px(2000.)));
-        cx.notify();
-    });
-    draw(cx, &ws, phone);
-    draw(cx, &ws, phone);
-    let page = cx
-        .debug_bounds("settings-preview-page")
-        .expect("the theme preview is drawn");
-    let callout = cx
-        .debug_bounds("settings-callout")
-        .expect("the callout is drawn");
-    let text = cx
-        .debug_bounds("settings-callout-text")
-        .expect("the callout's words are drawn");
-    assert!(
-        callout.right() <= page.right() + px(0.5),
-        "the callout runs past its page: {callout:?} in {page:?}"
-    );
-    assert!(
-        text.right() <= callout.right() + px(0.5),
-        "the callout's words run past it: {text:?} in {callout:?}"
-    );
-    assert!(
-        f32::from(callout.right()) <= phone.0 + 0.5,
-        "the callout runs off the phone's window: {callout:?}"
-    );
-}
-
-/// Settings › Delu: the model field opens its list, a second press closes it.
-#[gpui::test]
-fn a_second_press_on_the_model_field_closes_its_list(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| {
-        w.set_pref(
-            |p| p.reader.provider = crate::delu_settings::Provider::Anthropic,
-            cx,
-        );
-        w.open_settings(Page::Reader, cx)
-    });
-    second_press_closes_by(
-        &ws,
-        cx,
-        (1360., 900.),
-        |_, cx| crate::delu_settings::model_trigger(cx).0,
-        |_, cx| crate::delu_settings::model_trigger(cx).1,
-    );
-}
-
-/// The folder page's header buttons: "+", the view switch and "…".
-#[gpui::test]
-fn a_second_press_on_the_folder_header_triggers_closes_them(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            ("Project/Alpha".to_owned(), "# Alpha\n\nx\n".to_owned()),
-            ("Project/Beta".to_owned(), "# Beta\n\nx\n".to_owned()),
-        ],
-    );
-    let folder = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.folder.is_some())
-            .map(|e| e.id.clone())
-            .expect("the folder")
-    });
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&folder, window, cx)));
-    let size = (1360., 900.);
-    second_press_closes(
-        &ws,
-        cx,
-        size,
-        |w| w.folder_page.anchor("create-folder"),
-        |w| w.create_menu.is_some(),
-    );
-    second_press_closes(
-        &ws,
-        cx,
-        size,
-        |w| w.folder_page.anchor("page-view"),
-        |w| w.folder_page.view_menu,
-    );
-    second_press_closes(
-        &ws,
-        cx,
-        size,
-        |w| w.trigger_bounds(crate::folder_page::header::TB_MORE),
-        |w| w.row_menu.is_some(),
-    );
-}
-
-#[gpui::test]
-fn a_second_press_on_the_trash_days_trigger_closes_it(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
-    second_press_closes(
-        &ws,
-        cx,
-        (1360., 900.),
-        |w| w.folder_page.anchor("trash-days"),
-        |w| w.trash_days_menu,
-    );
-}
-
-/// Check me with a provider that has no key opens Settings at the key field (QA 29).
-#[gpui::test]
-fn the_key_prompt_opens_settings_on_the_delu_page(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_reader_settings(true, window, cx)));
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::Settings);
-        assert_eq!(w.settings_page, Page::Reader);
-    });
-}
-
-/// The harness's `row`, `hoverrow` and `clickrow` find the Delu sidebar's rows by their title.
-#[cfg(feature = "devtools")]
-#[gpui::test]
-fn the_sidebar_rows_carry_row_probes(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            ("Project/Alpha".to_owned(), "# Alpha\n\nx\n".to_owned()),
-            ("Project/Beta".to_owned(), "# Beta\n\nx\n".to_owned()),
-        ],
-    );
-    ws.update(cx, |w, _| w.sidebar_open = true);
-    draw(cx, &ws, (1360., 900.));
-    // what `row` does: forget the rows, draw one refreshed frame, look
-    let shown = cx.update(|window, cx| {
-        crate::devtools::rows_begin(window);
-        window.refresh();
-        window.draw(cx).clear(cx);
-        crate::devtools::shown_rows(window)
-    });
-    for title in [
-        "Today", "Inbox", "Pinned", "Graph", "Project", "Alpha", "Beta",
-    ] {
-        assert!(shown.iter().any(|t| t == title), "{title}: {shown:?}");
-    }
-}
-
-/// The cached regions fill their slots: the status bar and the top bar span the content (to the
-/// window's right edge, from the sidebar's), at every window size, with the sidebar shown or
-/// hidden; focus mode shows neither (QA entry 20, items 1 to 3).
-#[gpui::test]
-fn regions_fill_their_slots(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    for (w, h) in [(1440., 900.), (1000., 800.), (768., 1000.), (1152., 800.)] {
-        for sidebar in [true, false] {
-            ws.update(cx, |v, cx| {
-                v.sidebar_open = sidebar;
-                v.sidebar_auto_hidden = false;
-                cx.notify();
-            });
-            for _ in 0..3 {
-                draw(cx, &ws, (w, h));
-            }
-            let top = cx.debug_bounds("region-top-bar").expect("top bar drawn");
-            let status = cx
-                .debug_bounds("region-status-bar")
-                .expect("status bar drawn");
-            let at = format!("{w}x{h}, sidebar {sidebar}");
-            for (name, b) in [("top bar", top), ("status bar", status)] {
-                assert_eq!(f32::from(b.right()), w, "{name} right edge, {at}");
-                assert!(
-                    f32::from(b.left()) >= 0. && f32::from(b.size.width) > 0.,
-                    "{name}, {at}"
-                );
-            }
-            let title = cx.debug_bounds("top-bar-title").expect("title drawn");
-            assert!(
-                f32::from(title.size.width) >= 50.,
-                "the title is not cut, {at}: {title:?}"
-            );
-            assert_eq!(top.left(), status.left(), "same left edge, {at}");
-            let bar_h = crate::shell::chrome::bar_h();
-            assert_eq!(f32::from(top.size.height), bar_h, "top bar height, {at}");
-            assert_eq!(
-                f32::from(status.bottom()),
-                h,
-                "status bar at the bottom, {at}"
-            );
-            let beside = ws.read_with(cx, |v, _| v.sidebar_open);
-            if beside && w >= 1000. {
-                assert!(
-                    f32::from(top.left()) > 0.,
-                    "the bars start after the sidebar, {at}"
-                );
-            }
-        }
-    }
-    // focus mode hides the status bar (the focus strip replaces the top bar)
-    ws.update(cx, |v, cx| v.enter_focus(cx));
-    for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
-    }
-    assert!(
-        ws.read_with(cx, |v, _| v.focus_mode.on()),
-        "focus mode is on"
-    );
-    assert!(
-        cx.debug_bounds("region-status-bar").is_none(),
-        "no status bar in focus mode"
-    );
-    assert!(
-        cx.debug_bounds("region-top-bar").is_none(),
-        "no top bar in focus mode"
-    );
-}
-
-/// What a press at `(x, y)` asks of the window: true when the strip starts a window move.
-fn drags_at(cx: &mut VisualTestContext, x: f32, y: f32) -> bool {
-    crate::ui::TITLE_BAR_ACTS.with(|a| a.borrow_mut().clear());
-    let at = gpui::point(px(x), px(y));
-    cx.simulate_mouse_move(at, None, Default::default());
-    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
-    crate::ui::TITLE_BAR_ACTS.with(|a| !a.borrow().is_empty())
-}
-
 fn open_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str, sidebar: bool) {
     ws.update(cx, |v, cx| {
         v.sidebar_open = sidebar;
@@ -3473,1049 +479,6 @@ fn open_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str, sid
         }
         cx.notify();
     });
-}
-
-/// The top strip of the window works like a native title bar on every page and at every layout:
-/// a press on its empty space starts a window move (a double press zooms it). QA entry 33.
-#[gpui::test]
-fn the_top_strip_drags_the_window(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    for (w, h) in [(1214., 800.), (1440., 900.), (820., 1100.), (390., 844.)] {
-        for sidebar in [true, false] {
-            for page in [
-                "note", "folder", "trash", "settings", "graph", "table", "tens",
-            ] {
-                open_page(&ws, cx, page, sidebar);
-                // the resize, the page's first frame, and a settle frame: under load the bar's hit
-                // areas can still be the previous size's after two (QA 49: 10 of 49 at 390 settings)
-                draw(cx, &ws, (w, h));
-                draw(cx, &ws, (w, h));
-                draw(cx, &ws, (w, h));
-                let at = format!("{w}x{h} {page} sidebar={sidebar}");
-                let mut hits = 0;
-                let mut n: usize = 0;
-                let mut x = 2.;
-                while x < w {
-                    n += 1;
-                    hits += usize::from(drags_at(cx, x, 10.5));
-                    x += 8.;
-                }
-                // A phone's Settings bar is mostly controls: the exit row named after the place
-                // it goes back to, the title and the close. Its empty strip is narrow by design,
-                // so the share there is smaller (QA 49: 9 to 10 of 49 points at 390, under load).
-                let need = if w <= 390. && page == "settings" {
-                    6
-                } else {
-                    n.div_ceil(4)
-                };
-                assert!(
-                    hits >= need,
-                    "{at}: the strip drags at {hits} of {n} points"
-                );
-                // the strip over the library (the traffic lights' side) drags too
-                if w >= 1000. && sidebar && !matches!(page, "settings") {
-                    assert!(drags_at(cx, 150., 10.5), "{at}: sidebar strip");
-                }
-            }
-        }
-    }
-}
-
-/// Buttons on the strip keep their presses: no move, no zoom.
-#[gpui::test]
-fn buttons_on_the_top_strip_do_not_drag(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    for (w, h) in [(1214., 800.), (1440., 900.), (820., 1100.)] {
-        for page in ["graph", "table", "tens"] {
-            open_page(&ws, cx, page, true);
-            draw(cx, &ws, (w, h));
-            draw(cx, &ws, (w, h));
-            let at = format!("{w}x{h} {page}");
-            let mut seen = 0;
-            for sel in ["gx-pill-tb-tens", "gx-pill-table", "gx-pill-tb-props"] {
-                let Some(b) = cx.debug_bounds(sel) else {
-                    continue;
-                };
-                seen += 1;
-                let (cx_, cy) = (f32::from(b.center().x), f32::from(b.center().y));
-                assert!(!drags_at(cx, cx_, cy), "{at}: {sel} starts a window move");
-                // the air just left of the button is the strip's
-                assert!(
-                    drags_at(cx, f32::from(b.left()) - 3., cy),
-                    "{at}: beside {sel} the strip drags"
-                );
-            }
-            assert!(seen > 0, "{at}: no Graph button drawn");
-        }
-    }
-}
-
-/// The Graph's chip row sits under its top bar, never behind it, and no chip is cut at its top
-/// or bottom (the bar's slot and the bar agree at every layout).
-#[gpui::test]
-fn the_graph_chip_row_clears_the_top_bar(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    let mut rows = 0;
-    for (w, h) in [
-        (1214., 800.),
-        (1440., 900.),
-        (1000., 800.),
-        (820., 1100.),
-        (1324., 800.),
-    ] {
-        for page in ["graph", "table"] {
-            open_page(&ws, cx, page, true);
-            draw(cx, &ws, (w, h));
-            draw(cx, &ws, (w, h));
-            let at = format!("{w}x{h} {page}");
-            let top = cx.debug_bounds("gx-top").expect("graph top bar drawn");
-            let Some(row) = cx.debug_bounds("gx-chips-row") else {
-                continue;
-            };
-            rows += 1;
-            assert!(
-                row.top() >= top.bottom(),
-                "{at}: the bar {top:?} covers the chip row {row:?}"
-            );
-            let chip = cx
-                .debug_bounds("gx-chip-only")
-                .expect("only-tensions chip drawn");
-            assert!(
-                chip.top() >= row.top() && chip.bottom() <= row.bottom(),
-                "{at}: the chip {chip:?} leaves its row {row:?}"
-            );
-        }
-    }
-    assert!(rows > 0, "the chip row was never drawn");
-}
-
-/// A drawer opened on a tablet closes on Esc and on a change of layout.
-#[gpui::test]
-fn drawer_and_sheet_close(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (768., 1000.));
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    assert!(
-        ws.read_with(cx, |w, _| w.mobile.drawer),
-        "the key opens the drawer at 768"
-    );
-    draw(cx, &ws, (768., 1000.));
-    ws.update_in(cx, |w, window, cx| window.focus(&w.focus, cx));
-    cx.simulate_keystrokes("escape");
-    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer), "Esc closes it");
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        !ws.read_with(cx, |w, _| w.mobile.drawer),
-        "a layout change closes it"
-    );
-    // Esc with the caret in the note: the drawer takes it, the paragraph behind is not selected
-    draw(cx, &ws, (768., 1000.));
-    ws.update_in(cx, |w, window, cx| {
-        if let Some(ed) = w.editor.clone() {
-            let f = ed.read(cx).focus.clone();
-            window.focus(&f, cx);
-        }
-        w.mobile.drawer = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (768., 1000.));
-    cx.simulate_keystrokes("escape");
-    assert!(
-        !ws.read_with(cx, |w, _| w.mobile.drawer),
-        "Esc in the note closes the drawer"
-    );
-    let selected = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).core.in_block_mode())
-    });
-    assert!(!selected, "the paragraph behind was not block-selected");
-    // the drawer shuts when the window crosses the dock threshold (999 to 1000)
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (999., 1000.));
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1000., 1000.));
-    assert!(
-        !ws.read_with(cx, |w, _| w.mobile.drawer),
-        "crossing 1000 closes it"
-    );
-}
-
-/// QA 24 item 7: the top bar keeps the whole title at medium widths, sidebar shown or not.
-#[gpui::test]
-fn the_title_stays_whole_at_medium_widths(cx: &mut TestAppContext) {
-    let name = "A street is a room without a ceiling";
-    let (ws, cx) = open_files(
-        cx,
-        &[(
-            name.to_owned(),
-            format!("# {name}\n\nCities copy the parking quota.\n"),
-        )],
-    );
-    for (w, sidebar) in [(1000., true), (900., false), (1000., false), (768., false)] {
-        ws.update(cx, |v, cx| {
-            v.sidebar_open = sidebar;
-            v.sidebar_auto_hidden = false;
-            cx.notify();
-        });
-        for _ in 0..3 {
-            draw(cx, &ws, (w, 800.));
-        }
-        let title = cx.debug_bounds("top-bar-title").expect("title drawn");
-        let need = 6. * name.chars().count() as f32;
-        assert!(
-            f32::from(title.size.width) >= need,
-            "the title is cut at {w}, sidebar {sidebar}: {} < {need}",
-            f32::from(title.size.width)
-        );
-    }
-}
-
-/// What the regions render on a caret blink and on a Workspace notify (perf-shell-plan.md, batch 2).
-/// The counters exist in builds with the `devtools` feature only: `cargo test -p delu-pad --bin
-/// delu-pad --features devtools regions_follow`.
-#[cfg(feature = "devtools")]
-mod region_counts {
-    use super::*;
-
-    fn count(map: &std::collections::BTreeMap<&'static str, u64>, name: &str) -> u64 {
-        map.iter()
-            .filter(|(k, _)| k.rsplit("::").next() == Some(name))
-            .map(|(_, v)| *v)
-            .sum()
-    }
-
-    #[gpui::test]
-    fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
-        let (ws, cx) = open_with_note(cx);
-        // the sidebar is shown whatever the machine's saved preference says
-        ws.update(cx, |w, _| w.sidebar_open = true);
-        draw(cx, &ws, (1360., 900.));
-        // the note's arrival fade is over, and so is the first-draw settling
-        // (it runs on the real clock: `motion::since`)
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        draw(cx, &ws, (1360., 900.));
-        draw(cx, &ws, (1360., 900.));
-        let ed = ws
-            .read_with(cx, |w, _| w.editor.clone())
-            .expect("a note is open");
-
-        // a caret blink notifies the editor: it renders, the regions replay
-        let before = gpui::render_counts::snapshot();
-        ed.update(cx, |e, cx| {
-            e.caret_visible = !e.caret_visible;
-            cx.notify();
-        });
-        cx.run_until_parked();
-        let d = gpui::render_counts::snapshot().since(&before);
-        assert!(count(&d.renders, "Editor") >= 1, "{d:?}");
-        for region in ["Sidebar", "TopBar", "StatusBar"] {
-            assert_eq!(count(&d.renders, region), 0, "{region} on a blink: {d:?}");
-        }
-
-        // the Workspace's own notify (a hover, a click) renders them again
-        let before = gpui::render_counts::snapshot();
-        ws.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        let d = gpui::render_counts::snapshot().since(&before);
-        for region in ["Sidebar", "TopBar", "StatusBar"] {
-            assert_eq!(
-                count(&d.renders, region),
-                1,
-                "{region} on a Workspace notify: {d:?}"
-            );
-        }
-        assert_eq!(count(&d.renders, "Editor"), 0, "{d:?}");
-    }
-
-    /// A hover in the sidebar notifies the sidebar: the folder page behind it, the biggest region
-    /// of the window, is replayed (batch 5; it was laid out and painted on every hover frame).
-    #[gpui::test]
-    fn a_sidebar_hover_leaves_the_folder_page_as_drawn(cx: &mut TestAppContext) {
-        let (ws, cx) = open_files(
-            cx,
-            &(0..12)
-                .map(|i| (format!("Area/Note {i}"), format!("# Note {i}\n\nx\n")))
-                .collect::<Vec<_>>(),
-        );
-        ws.update(cx, |w, _| w.sidebar_open = true);
-        ws.update_in(cx, |w, window, cx| {
-            let id = w
-                .entries
-                .iter()
-                .find(|e| e.title == "Area" && e.meta.folder.is_some())
-                .map(|e| e.id.clone())
-                .expect("the Area folder");
-            w.open_folder(&id, window, cx);
-        });
-        for _ in 0..2 {
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            draw(cx, &ws, (1360., 900.));
-        }
-        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Folder);
-        let sidebar = ws
-            .read_with(cx, |w, _| w.shell_views.sidebar.clone())
-            .expect("the sidebar view");
-        let before = gpui::render_counts::snapshot();
-        sidebar.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        let d = gpui::render_counts::snapshot().since(&before);
-        assert_eq!(count(&d.renders, "Sidebar"), 1, "{d:?}");
-        for other in ["FolderView", "TopBar", "StatusBar", "Editor", "Palette"] {
-            assert_eq!(count(&d.renders, other), 0, "{other}: {d:?}");
-        }
-        assert!(count(&d.reused, "FolderView") >= 1, "{d:?}");
-        // the Workspace's own notify (a click, a menu) renders it: it follows what it shows
-        let before = gpui::render_counts::snapshot();
-        ws.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        let d = gpui::render_counts::snapshot().since(&before);
-        assert_eq!(count(&d.renders, "FolderView"), 1, "{d:?}");
-    }
-
-    /// The phone library is a cached region: a scroll (the list notifies the view that built it)
-    /// renders the library and its rows, not the Workspace's other regions.
-    #[gpui::test]
-    fn a_phone_library_scroll_renders_the_library_only(cx: &mut TestAppContext) {
-        let files: Vec<(String, String)> = (0..40)
-            .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
-            .collect();
-        let (ws, cx) = open_files(cx, &files);
-        draw(cx, &ws, (390., 844.));
-        ws.update(cx, |w, cx| {
-            w.view = View::Default;
-            w.mobile.drawer = false;
-            w.sidebar_open = false;
-            w.sidebar_auto_hidden = false;
-            cx.notify();
-        });
-        draw(cx, &ws, (390., 844.));
-        draw(cx, &ws, (390., 844.));
-        let view = ws
-            .read_with(cx, |w, _| w.shell_views.mobile_library.clone())
-            .expect("the phone library view");
-        let before = gpui::render_counts::snapshot();
-        view.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        let d = gpui::render_counts::snapshot().since(&before);
-        assert_eq!(count(&d.renders, "MobileLibrary"), 1, "{d:?}");
-        // The root renders as the notifying view's ancestor; the other regions replay.
-        assert!(count(&d.renders, "Workspace") <= 1, "{d:?}");
-        for other in ["Sidebar", "TopBar", "StatusBar", "Editor"] {
-            assert_eq!(count(&d.renders, other), 0, "{other}: {d:?}");
-        }
-    }
-
-    /// `window.refresh()` disables every cached region for the next draw (GPUI sets
-    /// `refreshing`, and a cached view's check requires it to be false), so it is not a way to
-    /// scroll without rendering the shell: the regions render and the Workspace root renders
-    /// anyway. A scroll notifies the editor instead.
-    #[gpui::test]
-    fn a_window_refresh_rerenders_every_cached_region(cx: &mut TestAppContext) {
-        let (ws, cx) = open_with_note(cx);
-        ws.update(cx, |w, _| w.sidebar_open = true);
-        draw(cx, &ws, (1360., 900.));
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        draw(cx, &ws, (1360., 900.));
-        let before = gpui::render_counts::snapshot();
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        let d = gpui::render_counts::snapshot().since(&before);
-        for region in ["Sidebar", "TopBar", "StatusBar"] {
-            assert_eq!(count(&d.renders, region), 1, "{region}: {d:?}");
-            assert_eq!(count(&d.reused, region), 0, "{region}: {d:?}");
-        }
-        assert!(count(&d.renders, "Workspace") >= 1, "{d:?}");
-    }
-
-    /// A key in the palette's field renders the palette and nothing else (batch 5): the selection
-    /// step and a hover are the same.
-    #[gpui::test]
-    fn a_palette_keystroke_renders_the_palette_only(cx: &mut TestAppContext) {
-        let (ws, cx) = open_with_note(cx);
-        ws.update(cx, |w, _| w.sidebar_open = true);
-        draw(cx, &ws, (1360., 900.));
-        ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
-        for _ in 0..2 {
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            draw(cx, &ws, (1360., 900.));
-        }
-        let search = ws.read_with(cx, |w, _| w.search.clone());
-        let steps: [&dyn Fn(&mut gpui::VisualTestContext); 3] = [
-            &|cx| search.update(cx, |s, cx| s.set_text("no", cx)),
-            &|cx| ws.update(cx, |w, cx| w.move_search_sel(1, cx)),
-            &|cx| {
-                ws.update(cx, |w, cx| {
-                    w.search_sel = Some(0);
-                    w.notify_palette(cx)
-                })
-            },
-        ];
-        for (i, step) in steps.iter().enumerate() {
-            let before = gpui::render_counts::snapshot();
-            step(cx);
-            cx.run_until_parked();
-            let d = gpui::render_counts::snapshot().since(&before);
-            assert_eq!(count(&d.renders, "Palette"), 1, "step {i}: {d:?}");
-            for other in ["Sidebar", "TopBar", "StatusBar", "Editor"] {
-                assert_eq!(count(&d.renders, other), 0, "{other}, step {i}: {d:?}");
-            }
-        }
-    }
-
-    /// A wheel step over the note renders the editor and nothing else: the page is one element
-    /// inside the editor, not a list of views (`docs/plans/note-page-element.md`, phase 1).
-    #[gpui::test]
-    fn a_page_scroll_renders_the_editor_only(cx: &mut TestAppContext) {
-        let text: String = (0..40)
-            .map(|i| {
-                format!(
-                    "Paragraph {i}: cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n"
-                )
-            })
-            .collect();
-        let (ws, cx) = open_with_text(cx, &text);
-        ws.update(cx, |w, _| w.sidebar_open = true);
-        draw(cx, &ws, (1360., 900.));
-        draw(cx, &ws, (1360., 900.));
-        let before = gpui::render_counts::snapshot();
-        cx.simulate_event(gpui::ScrollEvent {
-            position: point(px(600.), px(500.)),
-            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
-            modifiers: gpui::Modifiers::none(),
-            touch_phase: gpui::TouchPhase::Moved,
-            source: gpui::ScrollSource::Pointer,
-        });
-        cx.run_until_parked();
-        let d = gpui::render_counts::snapshot().since(&before);
-        assert!(count(&d.renders, "Editor") >= 1, "{d:?}");
-        for region in ["Sidebar", "TopBar", "StatusBar"] {
-            assert_eq!(count(&d.renders, region), 0, "{region}: {d:?}");
-        }
-        // The page stood where the wheel put it, near the top of the note.
-        let top = ws.read_with(cx, |w, cx| {
-            w.editor.as_ref().expect("the note").read(cx).scroll_top()
-        });
-        assert!(top.is_some_and(|(ix, y)| ix > 0 || y > 0.), "{top:?}");
-    }
-}
-
-/// The palette's placeholder is the design's phrase, not the legacy field label (B3-48).
-#[gpui::test]
-fn the_palette_placeholder_is_the_designs_phrase(cx: &mut TestAppContext) {
-    let (ws, cx) = open(cx);
-    ws.read_with(cx, |w, cx| {
-        assert_eq!(
-            w.search.read(cx).placeholder().as_ref(),
-            "Search or jump to\u{2026}"
-        )
-    });
-}
-
-/// The note's own commands are offered on a note and nowhere else (B3-49): the Graph, Tensions,
-/// Trash and Settings keep the commands that work there.
-#[gpui::test]
-fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
-    use crate::delu_palette::Row;
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    let titles = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| -> Vec<&'static str> {
-        ws.update(cx, |w, cx| {
-            w.search.update(cx, |f, cx| f.set_text("", cx));
-            w.palette_rows(cx)
-                .iter()
-                .filter_map(|r| match r {
-                    Row::Command(c) => Some(crate::delu_palette::COMMANDS[*c].title),
-                    _ => None,
-                })
-                .collect()
-        })
-    };
-    let note = titles(&ws, cx);
-    for t in ["Check me", "Turn block into to-do", "Add link"] {
-        assert!(note.contains(&t), "{t} on a note");
-    }
-    for (page, view) in [
-        ("graph", View::Graph),
-        ("trash", View::Trash),
-        ("settings", View::Settings),
-    ] {
-        ws.update(cx, |w, cx| w.show_view(view, cx));
-        draw(cx, &ws, (1360., 900.));
-        let away = titles(&ws, cx);
-        for t in ["Check me", "Turn block into to-do", "Add link"] {
-            assert!(!away.contains(&t), "{t} from {page}");
-        }
-        assert!(
-            away.contains(&"Open graph"),
-            "the Graph command from {page}"
-        );
-    }
-}
-
-/// A folder in the palette is a folder row with its count, never a note with a doc icon; running
-/// it opens the folder's page (B3-50).
-#[gpui::test]
-fn a_folder_in_the_palette_is_a_folder_row(cx: &mut TestAppContext) {
-    use crate::delu_palette::Row;
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            (
-                "Essays/Parking".to_owned(),
-                "# Parking\n\nCities copy the same quota.\n".to_owned(),
-            ),
-            ("Journal/Day".to_owned(), "# Day\n".to_owned()),
-        ],
-    );
-    draw(cx, &ws, (1360., 900.));
-    let essays = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
-            .map(|e| e.id.clone())
-            .expect("the folder")
-    });
-    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| {
-        w.search.update(cx, |f, cx| f.set_text("Essays", cx));
-        let rows = w.palette_rows(cx).to_vec();
-        let folder = rows
-            .iter()
-            .position(|r| matches!(r, Row::Folder(_)))
-            .expect("a folder row");
-        let i = match rows[folder] {
-            Row::Folder(i) => i,
-            _ => unreachable!(),
-        };
-        assert_eq!(w.entries[i].id, essays);
-        // never a note as well
-        assert!(
-            !rows
-                .iter()
-                .any(|r| matches!(r, Row::Note(n) if w.entries[*n].meta.folder.is_some()))
-        );
-    });
-    // "Parking" is the note only
-    let rows = ws.update(cx, |w, cx| {
-        w.search.update(cx, |f, cx| f.set_text("Parking", cx));
-        w.palette_rows(cx).to_vec()
-    });
-    assert!(rows.iter().any(|r| matches!(r, Row::Note(_))));
-    assert!(!rows.iter().any(|r| matches!(r, Row::Folder(_))));
-    // Enter on the folder row opens its page
-    ws.update_in(cx, |w, window, cx| {
-        w.search.update(cx, |f, cx| f.set_text("Essays", cx));
-        let rows = w.palette_rows(cx);
-        let ix = rows
-            .iter()
-            .position(|r| matches!(r, Row::Folder(_)))
-            .expect("the folder row");
-        w.run_palette_row(ix, window, cx);
-    });
-    cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::Folder);
-        assert_eq!(w.folder_current.as_deref(), Some(essays.as_str()));
-        assert!(!w.search_open);
-    });
-}
-
-/// B2-23: a `Folder/*` line still hides the notes it does not name, but the folder now ends with
-/// "Show all n"; the click reveals them, and a reload hides them again. The count still says 3.
-#[gpui::test]
-fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            ("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned()),
-            ("Essays/B".to_owned(), "# B\n\nTwo.\n".to_owned()),
-            ("Essays/C".to_owned(), "# C\n\nThree.\n".to_owned()),
-            (
-                ".delu/folder-order".to_owned(),
-                "Essays\nEssays/*\nEssays/A.md\n".to_owned(),
-            ),
-        ],
-    );
-    let essays = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
-            .map(|e| e.id.clone())
-            .expect("the folder")
-    });
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.expanded.insert(essays.clone());
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3), "the count");
-        let rows = &w.sidebar_model.rows;
-        let more = rows
-            .iter()
-            .find(|r| r.hidden.is_some())
-            .expect("a Show all row");
-        assert_eq!(more.title.as_ref(), "Show all 2");
-        let a = rows
-            .iter()
-            .position(|r| r.title == "A")
-            .expect("A is listed");
-        let at = rows
-            .iter()
-            .position(|r| r.hidden.is_some())
-            .expect("the row");
-        assert!(at > a, "the row sits at the folder's foot");
-        assert!(!rows.iter().any(|r| r.title == "B" || r.title == "C"));
-    });
-    let b = cx.debug_bounds("dl-show-all").expect("the Show all row");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        let rows = &w.sidebar_model.rows;
-        assert!(rows.iter().all(|r| r.hidden.is_none()), "the row is gone");
-        let names: Vec<&str> = rows.iter().map(|r| r.title.as_ref()).collect();
-        assert!(names.contains(&"B") && names.contains(&"C"), "{names:?}");
-        // A keeps its first place among the children
-        let kids: Vec<&str> = rows
-            .iter()
-            .filter(|r| r.depth == 1)
-            .map(|r| r.title.as_ref())
-            .collect();
-        assert_eq!(kids.first(), Some(&"A"), "{kids:?}");
-    });
-    // a reload: the window's reveal is gone (nothing is saved), the hiding returns, the count holds
-    ws.update(cx, |w, cx| {
-        w.show_all_folders.clear();
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        assert!(
-            w.sidebar_model.rows.iter().any(|r| r.hidden == Some(2)),
-            "hidden again"
-        );
-        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3));
-    });
-}
-
-/// B2-12, B2-62: the 620 measure holds with the Connections panel open, and the panel falls back
-/// to the sheet where a column would shrink it. The page spreads its air both sides with the
-/// sidebar closed (B2-62).
-#[gpui::test]
-fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
-    use crate::delu_mobile::metrics::{MarginShape, current_shape};
-    let (ws, cx) = open_with_note(cx);
-    // 1440, sidebar closed: the composition is centred, not pinned 98 px from the left
-    ws.update(cx, |w, _| w.sidebar_open = false);
-    draw(cx, &ws, (1440., 900.));
-    let text = cx.debug_bounds("page-text").expect("the text column");
-    assert!((f32::from(text.origin.x) - 214.).abs() <= 1., "{text:?}");
-    assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
-    // the sidebar open: the mockup's 98 px inset returns
-    ws.update(cx, |w, _| w.sidebar_open = true);
-    draw(cx, &ws, (1440., 900.));
-    let text = cx.debug_bounds("page-text").expect("the text column");
-    // the page starts after the sidebar, then the mockup's 98 px inset
-    let inset = f32::from(text.origin.x) - crate::theme::SIDEBAR_WIDTH;
-    assert!((inset - 98.).abs() <= 1., "{text:?}");
-    assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
-    // the panel opens beside it: the measure does not move, the margin becomes the gutter
-    ws.update(cx, |w, cx| {
-        w.gx.panel = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    let panel_text = cx.debug_bounds("page-text").expect("the text column");
-    assert!(
-        (f32::from(panel_text.size.width) - 620.).abs() <= 1.,
-        "{panel_text:?}"
-    );
-    assert_eq!(current_shape(), MarginShape::Gutter);
-    assert!(
-        cx.debug_bounds("gx-panel-sheet").is_none(),
-        "a column at 1440"
-    );
-    // 1000 with the sidebar pinned: the panel is the sheet, and the measure is what it was without it
-    ws.update(cx, |w, cx| {
-        w.gx.panel = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (1000., 900.));
-    let before = cx.debug_bounds("page-text").expect("the text column");
-    ws.update(cx, |w, cx| {
-        w.gx.panel = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1000., 900.));
-    let after = cx.debug_bounds("page-text").expect("the text column");
-    assert_eq!(
-        f32::from(before.size.width),
-        f32::from(after.size.width),
-        "the panel takes nothing from the measure"
-    );
-    assert!(
-        cx.debug_bounds("gx-panel-sheet").is_some(),
-        "the sheet at 1000"
-    );
-}
-
-/// Motion v2 step 3: the note's room changes once, when the sidebar's move lands. Until then the
-/// page keeps the layout it had (the text column is never re-wrapped per frame) and only its paint
-/// offset glides; the measure is the same in both rooms. The dev clock steps the move.
-#[gpui::test]
-fn the_sidebar_glides_the_page_without_relaying_it_out(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, _| {
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        w.sidebar_user = false;
-    });
-    draw(cx, &ws, (1440., 900.));
-    let closed = cx.debug_bounds("page-text").expect("the text column");
-    assert!(
-        (f32::from(closed.size.width) - 620.).abs() <= 1.,
-        "{closed:?}"
-    );
-    // the user's toggle, frozen on its first frame
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    draw(cx, &ws, (1440., 900.));
-    assert_eq!(
-        cx.debug_bounds("page-text"),
-        Some(closed),
-        "the room has not changed on the first frame"
-    );
-    // mid-move (75 ms of the 300 ms spring): the measure is unchanged and the page has glided
-    // toward the room by exactly the paint offset, so the layout was not run again
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(75)));
-    draw(cx, &ws, (1440., 900.));
-    let mid = cx.debug_bounds("page-text").expect("the text column");
-    assert_eq!(mid.size, closed.size, "the measure never changes");
-    let mid_slide = crate::delu_mobile::metrics::slide();
-    assert!(
-        mid_slide > 60. && mid_slide < 200.,
-        "the page glides right: {mid_slide}"
-    );
-    assert!(
-        (mid.origin.x - (closed.origin.x + px(mid_slide))).abs() <= px(1.),
-        "the movement is the paint offset, not a relayout: {closed:?} -> {mid:?} at {mid_slide}"
-    );
-    assert_eq!(mid.origin.y, closed.origin.y);
-    // it lands: one relayout, the offset is gone, and the measure is unchanged
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
-    draw(cx, &ws, (1440., 900.));
-    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
-    let open = cx.debug_bounds("page-text").expect("the text column");
-    assert!((f32::from(open.size.width) - 620.).abs() <= 1., "{open:?}");
-    assert!(
-        open.origin.x > closed.origin.x + px(100.),
-        "the room moved the page right, not its wrap: {closed:?} -> {open:?}"
-    );
-    // and it is where the glide had already put it, within the one settle's own correction
-    assert!(
-        (open.origin.x - (closed.origin.x + px(124.))).abs() <= px(12.),
-        "the settle is the glide's end: {closed:?} -> {open:?}"
-    );
-    crate::design::motion::freeze(None);
-}
-
-/// A second ⌘\\ during the move turns the room around from where it is; the page never jumps to
-/// either end, and the room ends where the second toggle asked.
-#[gpui::test]
-fn a_second_sidebar_toggle_turns_the_room_around(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, _| {
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        w.sidebar_user = false;
-    });
-    draw(cx, &ws, (1440., 900.));
-    let closed = cx.debug_bounds("page-text").expect("the text column");
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    draw(cx, &ws, (1440., 900.));
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(120)));
-    draw(cx, &ws, (1440., 900.));
-    let mid = crate::delu_mobile::metrics::slide();
-    assert!(mid > 0., "on its way in: {mid}");
-    // ⌘\\ again, mid-flight
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    draw(cx, &ws, (1440., 900.));
-    let turned = crate::delu_mobile::metrics::slide();
-    assert!(
-        turned > 0. && turned <= mid + 0.5,
-        "it turns, it does not restart: {mid} -> {turned}"
-    );
-    assert_eq!(
-        cx.debug_bounds("page-text").map(|b| b.size),
-        Some(closed.size),
-        "the measure is the same through the turn"
-    );
-    // it comes back to the closed room and stops
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    draw(cx, &ws, (1440., 900.));
-    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
-    assert!(!ws.read_with(cx, |w, _| w.sidebar_open));
-    assert_eq!(cx.debug_bounds("page-text"), Some(closed));
-    crate::design::motion::freeze(None);
-}
-
-/// The owner's flicker: mid-open or mid-close the margin cards were drawn over the body text, and
-/// on the landing frame the page sat a half-room off until a later notify. Frame by frame at
-/// 1440×900: every card stays right of the text column, the text's left edge only moves one way,
-/// and the landing frame is already the rest layout; the bar's title and the status bar's path
-/// glide with the room and land with it, in both directions.
-#[gpui::test]
-fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
-    #[derive(Clone, Debug)]
-    struct Snapshot {
-        text: gpui::Bounds<gpui::Pixels>,
-        title: gpui::Bounds<gpui::Pixels>,
-        /// The folder word, when the fold plan shows it.
-        crumb: Option<gpui::Bounds<gpui::Pixels>>,
-        /// The reader status group (the words the crumb must never print over).
-        status: gpui::Bounds<gpui::Pixels>,
-        path: gpui::Bounds<gpui::Pixels>,
-        cards: Vec<gpui::Bounds<gpui::Pixels>>,
-    }
-    let text = include_str!(
-        "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
-    );
-    let (ws, cx) = open_with_text(cx, text);
-    let mut prefs = crate::settings::prefs();
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
-    crate::settings::set_prefs_for_test(prefs);
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    for _ in 0..60 {
-        cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(2));
-    }
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    let cards: Vec<String> = ws.read_with(cx, |w, _| {
-        w.reader
-            .cards
-            .iter()
-            .map(|c| format!("mn-card-{}", c.id))
-            .collect()
-    });
-    assert!(
-        cards.len() >= 2,
-        "a margin note to follow the text: {cards:?}"
-    );
-    // older than the arrival drift (D3): the move must not be confused with an entrance
-    ws.update(cx, |w, _| {
-        for c in &mut w.reader.cards {
-            c.at -= 10_000;
-        }
-    });
-    ws.update(cx, |w, _| {
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        w.sidebar_user = true;
-    });
-    draw(cx, &ws, (1440., 900.));
-    let closed_rest = {
-        let (t, title, crumb, status, path) = cx.update(|window, _| {
-            (
-                window.debug_bounds("page-text").expect("the text column"),
-                window.debug_bounds("top-bar-title").expect("the title"),
-                window.debug_bounds("top-bar-crumb"),
-                window
-                    .debug_bounds("reader-status")
-                    .expect("the reader status"),
-                window.debug_bounds("status-path").expect("the status path"),
-            )
-        });
-        Snapshot {
-            text: t,
-            title,
-            crumb,
-            status,
-            path,
-            cards: Vec::new(),
-        }
-    };
-    let one = |cx: &mut VisualTestContext| -> Snapshot {
-        cx.update(|window, cx| {
-            ws.update(cx, |_, cx| cx.notify());
-            window.draw(cx).clear(cx);
-        });
-        cx.update(|window, _| {
-            let get = |name: &str| {
-                window
-                    .debug_bounds(name)
-                    .unwrap_or_else(|| panic!("{name} is drawn"))
-            };
-            Snapshot {
-                text: get("page-text"),
-                title: get("top-bar-title"),
-                crumb: window.debug_bounds("top-bar-crumb"),
-                status: get("reader-status"),
-                path: get("status-path"),
-                cards: cards.iter().map(|id| get(id)).collect(),
-            }
-        })
-    };
-    let in_step = |s: &Snapshot, what: &str| {
-        // Web QA 63: the moving leading cluster must never print over the reader status.
-        assert!(
-            s.title.right() <= s.status.left(),
-            "{what}: the title is over the status: title {:?}, status {:?}",
-            s.title,
-            s.status
-        );
-        if let Some(crumb) = s.crumb {
-            assert!(
-                crumb.right() <= s.status.left(),
-                "{what}: the folder is over the status: {crumb:?}, status {:?}",
-                s.status
-            );
-        }
-        for (i, card) in s.cards.iter().enumerate() {
-            assert!(
-                card.left() >= s.text.right() - px(0.5),
-                "{what}: card {i} is over the text: card {card:?}, text {:?}",
-                s.text
-            );
-        }
-        assert_eq!(s.cards.len(), cards.len(), "{what}: every card is drawn");
-        // the cards and the text are one sheet: their distance never changes through the move
-        let first = s.cards[0].left() - s.text.left();
-        for (i, card) in s.cards.iter().enumerate() {
-            assert!(
-                (card.left() - s.text.left() - first).abs() <= px(1.),
-                "{what}: card {i} left the text ({:?} vs {first:?})",
-                card.left() - s.text.left()
-            );
-        }
-    };
-    // Opening: one frame at each step of the 300 ms move, then the landing.
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    let mut frames = vec![one(cx)];
-    assert_eq!(
-        frames[0].text, closed_rest.text,
-        "the first frame has not moved the page"
-    );
-    assert_eq!(
-        frames[0].title.left(),
-        closed_rest.title.left(),
-        "nor the title"
-    );
-    assert_eq!(
-        frames[0].path.left(),
-        closed_rest.path.left(),
-        "nor the status bar"
-    );
-    in_step(&frames[0], "open 0");
-    for ms in (16..=320).step_by(16) {
-        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
-        let now = one(cx);
-        in_step(&now, &format!("open {ms}"));
-        assert!(
-            now.text.left() >= frames.last().expect("a frame").text.left() - px(0.01),
-            "the text column went back at {ms} ms: {:?}",
-            now.text
-        );
-        assert!(
-            now.title.left() >= frames.last().expect("a frame").title.left() - px(0.01),
-            "the title went back at {ms} ms: {:?}",
-            now.title
-        );
-        assert!(
-            now.path.left() >= frames.last().expect("a frame").path.left() - px(0.01),
-            "the status path went back at {ms} ms: {:?}",
-            now.path
-        );
-        frames.push(now);
-    }
-    crate::design::motion::freeze(None);
-    draw(cx, &ws, (1440., 900.));
-    let open_rest = one(cx);
-    let landed = frames.last().expect("the last frame");
-    for (name, at, rest) in [
-        ("the text column", landed.text, open_rest.text),
-        ("the title", landed.title, open_rest.title),
-        ("the status path", landed.path, open_rest.path),
-    ] {
-        assert!(
-            (at.left() - rest.left()).abs() <= px(1.),
-            "{name} landed a jump away: {at:?} vs {rest:?}"
-        );
-    }
-    assert!(
-        open_rest.text.left() > closed_rest.text.left() + px(100.),
-        "the room moved the page right: {:?} -> {:?}",
-        closed_rest.text,
-        open_rest.text
-    );
-    // Closing: the same, backwards.
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    let mut frames = vec![one(cx)];
-    assert_eq!(
-        frames[0].text.left(),
-        open_rest.text.left(),
-        "the first frame has not moved"
-    );
-    for ms in (16..=320).step_by(16) {
-        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
-        let now = one(cx);
-        in_step(&now, &format!("close {ms}"));
-        assert!(
-            now.text.left() <= frames.last().expect("a frame").text.left() + px(0.01),
-            "the text column went back at {ms} ms: {:?}",
-            now.text
-        );
-        assert!(
-            now.title.left() <= frames.last().expect("a frame").title.left() + px(0.01),
-            "the title went back at {ms} ms: {:?}",
-            now.title
-        );
-        assert!(
-            now.path.left() <= frames.last().expect("a frame").path.left() + px(0.01),
-            "the status path went back at {ms} ms: {:?}",
-            now.path
-        );
-        frames.push(now);
-    }
-    crate::design::motion::freeze(None);
-    draw(cx, &ws, (1440., 900.));
-    let closed_again = one(cx);
-    let landed = frames.last().expect("the last frame");
-    for (name, at, rest) in [
-        ("the text column", landed.text, closed_again.text),
-        ("the title", landed.title, closed_again.title),
-        ("the status path", landed.path, closed_again.path),
-    ] {
-        assert!(
-            (at.left() - rest.left()).abs() <= px(1.),
-            "{name} landed a jump away: {at:?} vs {rest:?}"
-        );
-    }
-    assert!(
-        (closed_again.text.left() - closed_rest.text.left()).abs() <= px(0.5),
-        "closed is closed: {:?} vs {:?}",
-        closed_again.text,
-        closed_rest.text
-    );
 }
 
 /// Web QA 63: during the desktop sidebar's opening the breadcrumb moved right of its place and
@@ -4630,103 +593,6 @@ fn crumb_frames_keep_clear_of_the_status(cx: &mut TestAppContext, width: f32) {
     check(&one(cx), "closed again");
 }
 
-/// Web QA 63 at both desktop widths QA used (1440 and 1000): the breadcrumb and the reader status
-/// keep their own pixels on every frame of the sidebar's opening and closing.
-#[gpui::test]
-fn the_crumb_never_prints_over_the_status_on_any_frame(cx: &mut TestAppContext) {
-    for width in [1440., 1000.] {
-        crumb_frames_keep_clear_of_the_status(cx, width);
-    }
-}
-
-/// The bar's leading controls glide by the pane's own edge (the whole room, not the half a
-/// centred page glides): the toggle never moves — it is one box at the design's inset, handed
-/// between the bar and the sidebar's header — and the pair, the crumb and the title land exactly
-/// where they already are, so nothing jumps on the landing frame.
-#[gpui::test]
-fn the_bar_glides_with_the_pane_and_hands_the_toggle_over_in_place(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, _| {
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        w.sidebar_user = false;
-    });
-    draw(cx, &ws, (1440., 900.));
-    let one = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            ws.update(cx, |_, cx| cx.notify());
-            window.draw(cx).clear(cx);
-        });
-        let toggle = cx.update(|window, _| window.debug_bounds("sidebar-toggle"));
-        let title = cx.update(|window, _| window.debug_bounds("top-bar-title"));
-        (toggle.expect("the toggle"), title.expect("the title"))
-    };
-    let (closed_toggle, closed_title) = one(cx);
-    // Opening: the toggle stays at its one box; the title glides right, and the landing is no step.
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    let (a_toggle, a_title) = one(cx);
-    assert_eq!(
-        a_title, closed_title,
-        "the bar has not moved on the first frame"
-    );
-    assert_eq!(a_toggle, closed_toggle, "nor has the toggle");
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(75)));
-    let (mid_toggle, mid_title) = one(cx);
-    assert_eq!(
-        mid_title.size, closed_title.size,
-        "the title does not re-wrap"
-    );
-    assert!(
-        mid_title.left() > closed_title.left() + px(20.),
-        "the title glides with the room: {closed_title:?} -> {mid_title:?}"
-    );
-    assert_eq!(mid_toggle, closed_toggle, "the toggle stands still");
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(299)));
-    let (_, almost) = one(cx);
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(320)));
-    let (open_toggle, open_title) = one(cx);
-    assert!(
-        (almost.left() - open_title.left()).abs() <= px(1.),
-        "the title lands where it already was: {almost:?} -> {open_title:?}"
-    );
-    assert!(
-        (open_toggle.left() - closed_toggle.left()).abs() <= px(1.),
-        "the toggle is handed over at the same pixel: {closed_toggle:?} -> {open_toggle:?}"
-    );
-    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
-    // Closing: the same, the other way.
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    let (_, c_first) = one(cx);
-    assert_eq!(
-        c_first.left(),
-        open_title.left(),
-        "the bar has not moved on the first frame"
-    );
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(299)));
-    let (c_toggle, almost) = one(cx);
-    assert!(
-        (c_toggle.left() - closed_toggle.left()).abs() <= px(1.),
-        "the toggle stands still through the close: {closed_toggle:?} -> {c_toggle:?}"
-    );
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(320)));
-    let (back_toggle, back_title) = one(cx);
-    assert!(
-        (almost.left() - back_title.left()).abs() <= px(1.),
-        "the title lands where it already was: {almost:?} -> {back_title:?}"
-    );
-    assert!(
-        (back_toggle.left() - closed_toggle.left()).abs() <= px(1.),
-        "the toggle keeps its box: {closed_toggle:?} -> {back_toggle:?}"
-    );
-    assert!(
-        (back_title.left() - closed_title.left()).abs() <= px(1.),
-        "closed is where it started: {closed_title:?} -> {back_title:?}"
-    );
-    crate::design::motion::freeze(None);
-}
-
 /// One frame of the sidebar's move, from what the window painted: the panel (its background is
 /// the panel's own box), the page's paper, the bar's leading items and the page's content.
 #[derive(Clone, Debug)]
@@ -4743,27 +609,6 @@ struct SideMoveFrame {
     sb_w: f32,
     beside: bool,
     moving: bool,
-}
-
-/// The owner's native close (6 Dec 2026): the sidebar's grey room stayed at full width while its
-/// contents slid off and were clipped, the page's title and table printed on that grey, and the
-/// page's bar (the pair and the title) slid into the traffic lights. Frame by frame at 1440 and
-/// 1000, on the Today page and on a note, opening and closing in 16 ms steps:
-/// - the panel's painted right edge is the drawer's edge: it moves with the move's progress, and
-///   the panel's background is that box (not a surface left behind);
-/// - the page's paper starts at or left of that edge and ends at the window's right (the freed
-///   room is paper, never the window's grey);
-/// - no item of the bar or the page paints left of the panel's edge, and every one of them stays
-///   at or right of the traffic lights' inset, at rest collapsed too;
-/// - the toggle sits at the lights' inset on every frame;
-/// - the bar's title lands where it already painted: no step on the landing frame.
-#[gpui::test]
-fn the_sidebar_panel_and_the_page_move_as_one_surface(cx: &mut TestAppContext) {
-    for width in [1440., 1000.] {
-        for quick in [true, false] {
-            sidebar_frames_keep_their_edge(cx, width, quick);
-        }
-    }
 }
 
 /// [`the_sidebar_panel_and_the_page_move_as_one_surface`] at one width: the Today page (`quick`)
@@ -4996,432 +841,6 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, quick: bo
     );
 }
 
-/// The owner's phone complaint: the drawer bounced in. It now flows: no overshoot in either
-/// direction at any level (the settle is critically damped), a plain end at Off, and the liquid
-/// edge is drawn while it moves and gone at rest. The drawer's offset follows the same number, so
-/// this is the offset too.
-#[gpui::test]
-fn the_phone_drawer_flows_without_overshoot_at_every_level(cx: &mut TestAppContext) {
-    use crate::design::motion::{self, Level};
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (768., 1000.));
-    let one = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            ws.update(cx, |_, cx| cx.notify());
-            window.draw(cx).clear(cx);
-        });
-    };
-    let p_now = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.mobile.drawer_flow.p());
-    let edge = |cx: &mut VisualTestContext| {
-        cx.update(|window, _| window.debug_bounds("drawer-edge").is_some())
-    };
-    for level in [Level::Playful, Level::Gentle, Level::Off] {
-        ws.update(cx, |w, _| {
-            w.mobile.drawer = false;
-            w.mobile.drawer_flow = w.mobile.drawer_flow.forced_level(level);
-            w.mobile.drawer_flow.snap(false);
-        });
-        draw(cx, &ws, (768., 1000.));
-        // Opening: tapped, so it flows in by itself.
-        motion::freeze(Some(std::time::Duration::ZERO));
-        ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-        assert!(ws.read_with(cx, |w, _| w.mobile.drawer), "{level:?}: open");
-        let mut last = 0.;
-        let mut bowed = false;
-        for ms in (0..=400).step_by(16) {
-            motion::freeze(Some(std::time::Duration::from_millis(ms)));
-            one(cx);
-            let p = p_now(cx);
-            assert!(
-                (0. ..=1.).contains(&p),
-                "{level:?} opened past its ends at {ms} ms: {p}"
-            );
-            assert!(
-                p >= last - 1e-4,
-                "{level:?} bounced at {ms} ms: {last} -> {p}"
-            );
-            last = p;
-            bowed |= edge(cx);
-        }
-        assert_eq!(last, 1., "{level:?}: it lands open");
-        if level == Level::Off {
-            assert!(!bowed, "Off draws no edge");
-        } else {
-            assert!(bowed, "{level:?}: the edge bows while it moves");
-        }
-        assert!(!edge(cx), "{level:?}: straight at rest");
-        // Closing: the same flow out, and it is gone at 0.
-        motion::freeze(Some(std::time::Duration::ZERO));
-        ws.update(cx, |w, cx| {
-            w.mobile.drawer = false;
-            cx.notify()
-        });
-        let mut last = 1.;
-        let mut bowed = false;
-        for ms in (0..=320).step_by(16) {
-            motion::freeze(Some(std::time::Duration::from_millis(ms)));
-            one(cx);
-            let p = p_now(cx);
-            assert!(
-                (0. ..=1.).contains(&p),
-                "{level:?} closed past its ends at {ms} ms: {p}"
-            );
-            assert!(
-                p <= last + 1e-4,
-                "{level:?} bounced out at {ms} ms: {last} -> {p}"
-            );
-            last = p;
-            bowed |= edge(cx);
-        }
-        assert_eq!(last, 0., "{level:?}: it lands shut");
-        if level == Level::Off {
-            assert!(!bowed, "Off draws no edge");
-        } else {
-            assert!(bowed, "{level:?}: the edge bows on the way out");
-        }
-        assert!(
-            !cx.update(|window, _| window.debug_bounds("drawer-scrim").is_some()),
-            "{level:?}: nothing of the drawer is left at rest"
-        );
-    }
-    motion::freeze(None);
-}
-
-/// The liquid edge's budget: one path (the fill and its 1 px rule) per moving frame, nothing at
-/// rest. The frame ring's scene counts are the probe: the same frame with the drawer's edge adds
-/// two paths, not a path per row. `perf-hud` (as the frame-ring test above) brings the ring.
-#[cfg(feature = "perf-hud")]
-#[gpui::test]
-fn the_drawer_edge_costs_two_paths_a_frame_and_none_at_rest(cx: &mut TestAppContext) {
-    use crate::design::motion;
-    use gpui::render_counts::{FrameSample, copy_frames, set_frame_recording};
-    // the frame ring is one global ring: the HUD tests take turns with it
-    let _hud = crate::perf_hud::test_lock();
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (768., 1000.));
-    let sample = |cx: &mut VisualTestContext| -> (usize, FrameSample) {
-        draw(cx, &ws, (768., 1000.));
-        cx.update(|window, _| window.present_if_needed());
-        let mut frames = [FrameSample::default(); gpui::render_counts::FRAME_SAMPLES];
-        let n = copy_frames(&mut frames);
-        (n, frames[..n].last().copied().expect("a presented frame"))
-    };
-    set_frame_recording(true);
-    motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    motion::freeze(Some(std::time::Duration::from_millis(600)));
-    let (n_rest, rest) = sample(cx);
-    assert!(
-        cx.update(|window, _| window.debug_bounds("drawer-edge").is_none()),
-        "straight at rest"
-    );
-    // closing: a frame 16 ms in, the edge bowed, the drawer 10 % out (its rows still drawn)
-    motion::freeze(Some(std::time::Duration::ZERO));
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = false;
-        cx.notify()
-    });
-    motion::freeze(Some(std::time::Duration::from_millis(16)));
-    let (n_moving, moving) = sample(cx);
-    assert!(
-        cx.update(|window, _| window.debug_bounds("drawer-edge").is_some()),
-        "the edge is drawn mid-move"
-    );
-    eprintln!(
-        "drawer edge: frames {n_rest}/{n_moving}, paths {} -> {}, quads {} -> {}, \
-         paint {} -> {} ns",
-        rest.scene.paths,
-        moving.scene.paths,
-        rest.scene.quads,
-        moving.scene.quads,
-        rest.paint_ns,
-        moving.paint_ns
-    );
-    let extra = moving.scene.paths.saturating_sub(rest.scene.paths);
-    assert!(
-        (1..=4).contains(&extra),
-        "the edge is one path and its rule, not a path per row: {} -> {} (quads {} -> {})",
-        rest.scene.paths,
-        moving.scene.paths,
-        rest.scene.quads,
-        moving.scene.quads
-    );
-    set_frame_recording(false);
-    motion::freeze(None);
-}
-
-/// QA 52 F4: Esc closes the phone's Connections sheet, the top layer, before it clears the note's
-/// block selection underneath.
-#[gpui::test]
-fn escape_closes_the_phone_connections_sheet(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.gx.panel = true;
-        w.reader.selected = Some("qa-52-block".into());
-        cx.notify();
-    });
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("gx-panel-sheet").is_some(),
-        "the sheet at 390"
-    );
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("gx-panel-sheet").is_none(),
-        "Esc closed the sheet"
-    );
-    ws.read_with(cx, |w, _| {
-        assert!(
-            w.reader.selected.is_some(),
-            "the selection underneath is the next layer, not this one"
-        )
-    });
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert!(w.reader.selected.is_none(), "then the selection clears")
-    });
-}
-
-/// QA 54 F: Esc closes the Connections panel at 1440 too, where it takes the margin's place,
-/// as the top layer before the note's block selection (the spec's "close (Esc)").
-#[gpui::test]
-fn escape_closes_the_connections_panel_at_1440(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| {
-        w.gx.panel = true;
-        w.reader.selected = Some("qa-54-block".into());
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-panel-sheet").is_none(),
-        "the margin's place, not the sheet"
-    );
-    assert!(ws.read_with(cx, |w, _| w.gx.panel), "the panel is open");
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        assert!(!w.gx.panel, "Esc closed the panel");
-        assert!(
-            w.reader.selected.is_some(),
-            "the note's selection underneath is the next layer"
-        );
-    });
-}
-
-/// QA 54 G: Esc on the gutter's block menu closes it and deselects the block (the tan
-/// selection stayed behind after the B2 fix).
-#[gpui::test]
-fn escape_on_the_block_menu_closes_it_and_deselects(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1440., 900.));
-    ws.update_in(cx, |w, window, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        let block = ed.read_with(cx, |e, _| {
-            let mut found = None;
-            e.core.doc.for_each_block(|b| {
-                if found.is_none() && b.kind.has_text() && !b.text.text.is_empty() {
-                    found = Some(b.id);
-                }
-            });
-            found.expect("a text block")
-        });
-        ed.update(cx, |e, cx| e.open_block_menu(block, false, window, cx));
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert!(e.menu.is_some(), "the block menu is open");
-        assert!(e.core.in_block_mode(), "and its block is selected");
-    });
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert!(e.menu.is_none(), "Esc closed the menu");
-        assert!(!e.core.in_block_mode(), "and deselected the block");
-    });
-}
-
-/// B2-42: the Connections pill is 26 high and shows its open state as an inset outline.
-#[gpui::test]
-fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
-    // a note in Essays: the crumb is a folder's name, not a temporary library's long path
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    ws.update(cx, |w, cx| {
-        // connections to draw a chip for
-        w.gx.panel = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    let chip = cx
-        .debug_bounds("tb-conn")
-        .expect("the reader's Connections chip");
-    assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
-    assert!(cx.debug_bounds("tb-conn-open").is_none(), "closed");
-    ws.update(cx, |w, cx| {
-        w.gx.panel = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    let chip = cx.debug_bounds("tb-conn").expect("the chip while open");
-    assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
-    assert!(
-        cx.debug_bounds("tb-conn-open").is_some(),
-        "the inset outline marks it open"
-    );
-}
-
-/// QA 55 D2 / QA 56 P3-3: at 820 the folder leaves the crumb by design, so it must take no room;
-/// the Connections pill then shows its words when they fit and its count when they do not — never
-/// a bare glyph (idea-visualisation §6.13).
-#[gpui::test]
-fn a_narrow_bar_does_not_drop_to_a_bare_connection_glyph(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Parking");
-    draw(cx, &ws, (820., 1180.));
-    let chip = cx
-        .debug_bounds("tb-conn")
-        .expect("the Connections pill is drawn");
-    // the count is ~46 wide and the bare glyph ~33; either the words or the count is showing
-    assert!(
-        cx.debug_bounds("tb-conn-count").is_some() || f32::from(chip.size.width) > 40.,
-        "the pill shows its count or its words, not the bare glyph"
-    );
-}
-
-/// B2-10: the cadence picked in the top bar's menu is saved, and the bridge follows the saved
-/// setting; a reload reads it back.
-#[gpui::test]
-fn the_cadence_menu_saves_its_choice(cx: &mut TestAppContext) {
-    use crate::delu_settings::Cadence;
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| {
-        w.shell.cadence_open = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.select_cadence(Cadence::OnAsk, cx));
-    cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
-        assert!(!w.shell.cadence_open, "the menu closes");
-        assert_eq!(
-            crate::settings::prefs().reader.cadence,
-            Cadence::OnAsk,
-            "the choice is saved"
-        );
-        if let Some(b) = &w.reader.bridge {
-            assert_eq!(b.mode(), delu_ai::Mode::Manual, "the live bridge follows");
-        }
-        assert_eq!(
-            w.shell_mode_label(),
-            Cadence::OnAsk.label(),
-            "the button reads it"
-        );
-    });
-    // a reload: the same saved settings
-    crate::settings::load();
-    assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
-    // back to the demo's cadence
-    ws.update(cx, |w, cx| w.select_cadence(Cadence::Paragraph, cx));
-}
-
-/// B2-25: Today, Inbox and Pinned are pages: the sidebar row moves to a place with a header and a
-/// list of notes, nothing unfolds under the nav, and Back returns to the note.
-#[gpui::test]
-fn today_is_a_page_not_a_disclosure_row(cx: &mut TestAppContext) {
-    use crate::delu_shell::Quick;
-    let (ws, cx) = open_with_note(cx);
-    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    draw(cx, &ws, (1440., 900.));
-    let tree = ws.read_with(cx, |w, _| w.sidebar_model.rows.len());
-    let b = cx.debug_bounds("dl-quick-Today").expect("the Today row");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::List(Quick::Today));
-        assert_eq!(
-            w.sidebar_model.rows.len(),
-            tree,
-            "no note rows unfold under the nav"
-        );
-        assert!(!w.sidebar_model.quick[0].is_empty(), "Today has notes");
-    });
-    // the page draws its notes
-    assert!(
-        cx.debug_bounds("quick-row").is_some(),
-        "the page lists notes"
-    );
-    // Back returns to the note
-    cx.simulate_keystrokes("cmd-[");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::Doc);
-        assert_eq!(w.current, Some(note));
-    });
-}
-
-/// The three pages' routes: `#/today`, `#/inbox`, `#/pinned`, each a place with a name.
-#[gpui::test]
-fn the_quick_pages_are_history_places(cx: &mut TestAppContext) {
-    use crate::delu_shell::Quick;
-    use crate::nav_history::{Place, Route, hash_for, route_from_hash};
-    let _ = open(cx);
-    for (q, place, hash) in [
-        (Quick::Today, Place::Today, "#/today"),
-        (Quick::Inbox, Place::Inbox, "#/inbox"),
-        (Quick::Pinned, Place::Pinned, "#/pinned"),
-    ] {
-        assert_eq!(hash_for(&place, "general"), hash);
-        assert_eq!(
-            route_from_hash(hash, |_| true),
-            Route::Open(place.clone()),
-            "{hash}"
-        );
-        assert_eq!(q.slug(), hash.trim_start_matches("#/"));
-    }
-}
-
-/// B2-25 on a phone: the drawer closes on the tap, the page fills the pane, and Back returns.
-#[gpui::test]
-fn the_phone_drawer_opens_the_today_page(cx: &mut TestAppContext) {
-    use crate::delu_shell::Quick;
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the sidebar control");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
-    let row = cx
-        .debug_bounds("tr-quick-Today")
-        .expect("Today in the drawer");
-    cx.simulate_click(row.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert!(!w.mobile.drawer, "the drawer closed under the page");
-        assert_eq!(w.view, View::List(Quick::Today));
-    });
-    assert!(
-        cx.debug_bounds("quick-row").is_some(),
-        "the page fills the pane"
-    );
-    cx.simulate_keystrokes("cmd-[");
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| assert_eq!(w.view, View::Doc));
-}
-
 /// The editor's text as Markdown, as the reader's mirror gets it.
 fn note_markdown(w: &Workspace, cx: &gpui::App) -> String {
     w.reader_note(cx).expect("a note is open").1
@@ -5450,132 +869,6 @@ fn select_words(ws: &Entity<Workspace>, cx: &mut VisualTestContext, words: &str)
     });
 }
 
-/// Backspace at the start of the first paragraph merges it into the title (with that setting
-/// on); Undo brings the text back, and the highlight and the margin note on it with it: the
-/// annotations of a byte-identical text sit where they sat, however the edit got there.
-#[gpui::test]
-fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut TestAppContext) {
-    use delu_doc::editor::core::{Pos, Selection};
-    let (ws, cx) = open_with_text(
-        cx,
-        include_str!(
-            "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
-        ),
-    );
-    let mut prefs = crate::settings::prefs();
-    prefs.backspace_to_title = true;
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
-    crate::settings::set_prefs_for_test(prefs);
-    draw(cx, &ws, (1360., 900.));
-    // a highlight on some words and a margin note of the author's on others
-    select_words(
-        &ws,
-        cx,
-        "everyone pays for parking whether or not they drive",
-    );
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
-    select_words(&ws, cx, "folklore, copied from one city");
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_margin_note(window, cx)));
-    ws.update(cx, |w, cx| {
-        w.reader
-            .note_field
-            .update(cx, |f, cx| f.set_text("mine", cx));
-        w.reader_note_submit(cx);
-    });
-    cx.run_until_parked();
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    for _ in 0..60 {
-        cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(2));
-    }
-    cx.run_until_parked();
-    let (before, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
-    let shape_before = shape;
-    assert_eq!(shape.0, 1, "a highlight");
-    assert_eq!(shape.2, 0, "none detached");
-    assert!(
-        shape.1 >= 3,
-        "a note and a Delu card on each paragraph: {shape:?}"
-    );
-    let quotes_before = quotes_of(&ws, cx);
-
-    // the caret at the start of the first paragraph, and the real Backspace
-    ws.update(cx, |w, cx| {
-        let ed = w.editor.clone().expect("editor");
-        ed.update(cx, |e, _| {
-            let mut first = None;
-            e.core.doc.for_each_block(|b| {
-                first = first.or(Some(b.id));
-            });
-            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
-        });
-    });
-    cx.update(|window, cx| {
-        let f = ws
-            .read(cx)
-            .editor
-            .as_ref()
-            .expect("editor")
-            .read(cx)
-            .focus
-            .clone();
-        window.focus(&f, cx);
-    });
-    cx.dispatch_action(crate::editor::keymap::Backspace);
-    cx.run_until_parked();
-    let merged = ws.read_with(cx, note_markdown);
-    assert_ne!(
-        merged, before,
-        "Backspace merged the paragraph into the title"
-    );
-
-    for _ in 0..8 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(2));
-        cx.run_until_parked();
-    }
-    assert!(
-        ws.read_with(cx, |w, _| shape_of(w).2) >= 3,
-        "the marks on the merged paragraph wait in the detached list"
-    );
-    // the save ran between the two edits: the file is named after the title, so it was renamed
-    cx.dispatch_action(crate::editor::keymap::Undo);
-    for _ in 0..8 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(2));
-        cx.run_until_parked();
-    }
-    let (after, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
-    assert_eq!(after, before, "Undo brings the text back byte for byte");
-    assert_eq!(
-        shape, shape_before,
-        "and the highlight and the note with it"
-    );
-
-    // Redo and Undo again: the round trip holds
-    cx.dispatch_action(crate::editor::keymap::Redo);
-    for _ in 0..8 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(2));
-        cx.run_until_parked();
-    }
-    cx.dispatch_action(crate::editor::keymap::Undo);
-    for _ in 0..8 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(2));
-        cx.run_until_parked();
-    }
-    let (after, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
-    assert_eq!(after, before);
-    assert_eq!(shape, shape_before, "after Redo and Undo again");
-    assert_eq!(
-        quotes_of(&ws, cx),
-        quotes_before,
-        "every note on the words it was on"
-    );
-}
-
 /// What each annotation of the open note quotes, in a fixed order.
 fn quotes_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(String, String)> {
     ws.read_with(cx, |w, _| {
@@ -5601,2031 +894,6 @@ fn shape_of(w: &Workspace) -> (usize, usize, usize) {
         w.reader.cards.len(),
         w.reader.detached.len(),
     )
-}
-
-/// A burst of keys schedules a save each time. Only the first changes what the shell shows
-/// ("saving…"), so only it notifies the Workspace: the top bar and status bar do not render per key.
-#[gpui::test]
-fn save_scheduling_notifies_the_shell_once_per_burst(cx: &mut TestAppContext) {
-    let (ws, cx) = open(cx);
-    draw(cx, &ws, (1360., 900.));
-    let hits = std::rc::Rc::new(std::cell::Cell::new(0usize));
-    let seen = hits.clone();
-    cx.update(|_, cx| {
-        cx.observe(&ws, move |_, _| seen.set(seen.get() + 1))
-            .detach();
-    });
-    for _ in 0..5 {
-        ws.update_in(cx, |w, window, cx| w.schedule_save(window, cx));
-    }
-    assert_eq!(hits.get(), 1, "one notify for five keys");
-    // a save lands: the next key shows "saving…" again
-    ws.update(cx, |w, _| {
-        w.unsaved = false;
-        w.status = super::SaveStatus::Saved;
-    });
-    ws.update_in(cx, |w, window, cx| w.schedule_save(window, cx));
-    assert_eq!(hits.get(), 2);
-}
-
-/// P0 (web QA log, entry 21): with 退格键回到标题 on, Backspace at the start of a long first
-/// paragraph joined it into the title, and the file name (120 bytes at most) took the title's
-/// place on a reload: the rest of the paragraph was in neither the title nor the body. The title
-/// keeps every character, saved and loaded back from the disk; only the file name is shortened.
-#[gpui::test]
-fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut TestAppContext) {
-    use delu_doc::editor::core::{Pos, Selection};
-    let text = include_str!(
-        "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
-    );
-    let (_, body) = delu_doc::markdown::front_matter(text);
-    let first = body.split("\n\n").next().expect("a first paragraph").trim();
-    let rest = body
-        .split("\n\n")
-        .nth(1)
-        .expect("a second block")
-        .trim_start_matches('#')
-        .trim();
-    assert!(first.chars().count() > 300, "a long first paragraph");
-    let (ws, cx) = open_with_text(cx, text);
-    let mut prefs = crate::settings::prefs();
-    prefs.backspace_to_title = true;
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
-    crate::settings::set_prefs_for_test(prefs);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| {
-        let ed = w.editor.clone().expect("editor");
-        ed.update(cx, |e, _| {
-            let mut first = None;
-            e.core.doc.for_each_block(|b| {
-                first = first.or(Some(b.id));
-            });
-            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
-        });
-    });
-    cx.update(|window, cx| {
-        let f = ws
-            .read(cx)
-            .editor
-            .as_ref()
-            .expect("editor")
-            .read(cx)
-            .focus
-            .clone();
-        window.focus(&f, cx);
-    });
-    cx.dispatch_action(crate::editor::keymap::Backspace);
-    cx.run_until_parked();
-    for _ in 0..8 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(2));
-        cx.run_until_parked();
-    }
-    ws.update(cx, |w, cx| w.flush(cx));
-    cx.run_until_parked();
-    // what the editor holds, and what a fresh library read of the folder holds
-    let (shown, dir) = ws.read_with(cx, |w, cx| {
-        let id = w.current.clone().expect("open");
-        let dir = w
-            .store
-            .file_path(&id)
-            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
-            .expect("a folder");
-        let title = w
-            .editor
-            .as_ref()
-            .expect("editor")
-            .read(cx)
-            .core
-            .doc
-            .title
-            .text
-            .clone();
-        (title, dir)
-    });
-    let want = format!("Parking{first}");
-    assert_eq!(shown, want, "the editor's title holds the whole paragraph");
-    let mut store = delu_doc::store::Store::open_at(dir).expect("reopened");
-    let all = store.list();
-    assert_eq!(all.len(), 1, "one note");
-    let doc = store.load(&all[0].id).expect("loaded");
-    assert_eq!(
-        doc.title.text, want,
-        "after a reload the title still holds every character"
-    );
-    assert!(
-        doc.plain_text().contains(rest),
-        "and the body is the rest: {:?}",
-        doc.plain_text()
-    );
-    // the file name is the shortened slug; the whole title is in the file
-    let path = store.file_path(&all[0].id).expect("a file");
-    let stem = path
-        .file_stem()
-        .expect("a name")
-        .to_string_lossy()
-        .into_owned();
-    assert!(stem.len() <= 120, "a shortened file name: {stem}");
-    let on_disk = std::fs::read_to_string(&path).expect("read");
-    assert!(on_disk.contains(&want), "the title is in the file");
-    assert!(
-        on_disk.contains("tags: [cities, housing]"),
-        "the properties stay"
-    );
-}
-
-/// The autosave writes off the window's thread, one save at a time and in the order of the edits: text typed
-/// while one is on its way is not written by it, is not marked saved, and goes out in the next.
-#[gpui::test]
-fn a_background_save_lands_in_order_with_the_edits_typed_meanwhile(cx: &mut TestAppContext) {
-    use delu_doc::editor::core::{Pos, Selection};
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    fn type_text(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
-        ws.update_in(cx, |w, window, cx| {
-            let ed = w.editor.clone().expect("editor");
-            ed.update(cx, |e, _| {
-                let mut last = None;
-                e.core.doc.for_each_block(|b| {
-                    if b.kind.has_text() {
-                        last = Some((b.id, b.text.len()));
-                    }
-                });
-                let (id, n) = last.expect("a paragraph");
-                e.core.sel = Selection::caret(Pos::new(id, n));
-                e.core.insert_text(text);
-            });
-            w.schedule_save(window, cx);
-        });
-    }
-    let path = ws.read_with(cx, |w, _| {
-        let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("a file")
-    });
-    type_text(&ws, cx, "AAA");
-    ws.update_in(cx, |w, _window, cx| {
-        w.autosave(cx);
-        assert!(w.autosave.is_some(), "the save is on its way");
-    });
-    // typed while it is written
-    type_text(&ws, cx, "BBB");
-    cx.run_until_parked();
-    let first = std::fs::read_to_string(&path).expect("read");
-    assert!(first.contains("AAA") && !first.contains("BBB"), "{first}");
-    ws.read_with(cx, |w, _| {
-        assert!(w.autosave.is_none(), "it landed");
-        assert!(w.unsaved, "the later edit is not saved yet");
-        assert!(w.save_task.is_some(), "and the next save is due");
-    });
-    for _ in 0..4 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(2));
-        cx.run_until_parked();
-    }
-    let second = std::fs::read_to_string(&path).expect("read");
-    assert!(second.contains("AAABBB"), "{second}");
-    ws.read_with(cx, |w, _| {
-        assert!(!w.unsaved && w.autosave.is_none());
-        assert_eq!(w.status, super::SaveStatus::Saved);
-    });
-    // what the library holds is what the file says: a save from the window again changes nothing
-    ws.update(cx, |w, cx| assert!(w.flush(cx)));
-    assert_eq!(std::fs::read_to_string(&path).expect("read"), second);
-}
-
-/// Two windows on one note (#488): the first has a background save on its way holding the text so far, types
-/// more (which the second shows), and the second saves that before the first one's write is made. The older
-/// text must not be written over the newer, neither window may read as saved while the disk is stale, and
-/// quitting then loses nothing.
-#[gpui::test]
-async fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_save(
-    cx: &mut TestAppContext,
-) {
-    use delu_doc::editor::core::{Pos, Selection};
-    let (a, cx) = open_with_note(cx);
-    draw(cx, &a, (1360., 900.));
-    let id = a.read_with(cx, |w, _| w.current.clone().expect("open"));
-    let path = a.read_with(cx, |w, _| w.store.file_path(&id).expect("a file"));
-    // the second window, on the same note
-    let b = cx
-        .update(|_window, app| {
-            app.open_window(gpui::WindowOptions::default(), |window, app| {
-                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
-            })
-        })
-        .await
-        .expect("a second window");
-    b.update(cx, |w, window, cx| w.open(&id, window, cx))
-        .expect("opened");
-    cx.run_until_parked();
-    let type_text = |cx: &mut VisualTestContext, text: &str| {
-        a.update_in(cx, |w, window, cx| {
-            let ed = w.editor.clone().expect("editor");
-            ed.update(cx, |e, _| {
-                let mut last = None;
-                e.core.doc.for_each_block(|b| {
-                    if b.kind.has_text() {
-                        last = Some((b.id, b.text.len()));
-                    }
-                });
-                let (id, n) = last.expect("a paragraph");
-                e.core.sel = Selection::caret(Pos::new(id, n));
-                e.core.insert_text(text);
-            });
-            w.schedule_save(window, cx);
-            w.sync_document(window, cx);
-        });
-    };
-    type_text(cx, "AAA");
-    a.update_in(cx, |w, _window, cx| {
-        w.autosave(cx);
-        assert!(w.autosave.is_some(), "the save is on its way");
-    });
-    // typed while it is on its way, and shown in the second window
-    type_text(cx, "BBB");
-    // the second window saves it first
-    b.update(cx, |w, _window, cx| {
-        assert!(w.unsaved, "the second window holds the edit");
-        assert!(w.flush(cx));
-    })
-    .expect("flushed");
-    assert!(
-        std::fs::read_to_string(&path)
-            .expect("read")
-            .contains("AAABBB"),
-        "the second window wrote it"
-    );
-    a.read_with(cx, |w, _| {
-        assert!(
-            w.unsaved,
-            "a window whose own save is on its way is not made clean by a sibling's"
-        );
-    });
-    cx.run_until_parked();
-    let text = std::fs::read_to_string(&path).expect("read");
-    assert!(
-        text.contains("AAABBB"),
-        "the older text was written over the newer: {text}"
-    );
-    for _ in 0..4 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(2));
-        cx.run_until_parked();
-    }
-    assert!(
-        std::fs::read_to_string(&path)
-            .expect("read")
-            .contains("AAABBB"),
-        "still the newer text"
-    );
-    a.read_with(cx, |w, _| {
-        assert!(!w.unsaved && w.autosave.is_none(), "settled");
-        assert_eq!(w.status, super::SaveStatus::Saved);
-    });
-    // quitting writes nothing older either
-    a.update(cx, |w, cx| assert!(w.flush(cx)));
-    b.update(cx, |w, _window, cx| assert!(w.flush(cx)))
-        .expect("flushed");
-    assert!(
-        std::fs::read_to_string(&path)
-            .expect("read")
-            .contains("AAABBB"),
-        "after both windows closed their saves"
-    );
-}
-
-/// Typing in a paragraph leaves the outline, the heading numbers and the cursor units as they were; a heading
-/// edit or a new block moves them (`catalogue::structure_key`).
-#[gpui::test]
-fn typing_in_a_paragraph_keeps_the_structure_and_a_heading_edit_moves_it(cx: &mut TestAppContext) {
-    use delu_doc::editor::core::{Pos, Selection};
-    let (ws, cx) = open_with_text(
-        cx,
-        "# Parking\n\n## Quota\n\nCities copy the quota.\n\nSecond one.\n",
-    );
-    draw(cx, &ws, (1360., 900.));
-    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("editor"));
-    let gen_of = |cx: &mut VisualTestContext| ed.read_with(cx, |e, _| e.struct_gen());
-    let before = gen_of(cx);
-    let at = |cx: &mut VisualTestContext, heading: bool| {
-        ed.update(cx, |e, cx| {
-            let mut pick = None;
-            e.core.doc.for_each_block(|b| {
-                let is_heading = matches!(b.kind, delu_doc::model::BlockKind::Heading { .. });
-                if is_heading == heading {
-                    pick = Some((b.id, b.text.len()));
-                }
-            });
-            let (id, n) = pick.expect("a block");
-            e.core.sel = Selection::caret(Pos::new(id, n));
-            e.core.insert_text("x");
-            cx.notify();
-        });
-    };
-    at(cx, false);
-    draw(cx, &ws, (1360., 900.));
-    assert_eq!(gen_of(cx), before, "a paragraph edit keeps the structure");
-    at(cx, true);
-    draw(cx, &ws, (1360., 900.));
-    assert!(gen_of(cx) > before, "a heading edit moves it");
-}
-
-/// A window that lands on the Graph with no note open (a reload on #/graph) has not given the graph its
-/// library yet: the Graph opens it, and fills once the index is built (QA 26, "Nothing to draw yet").
-#[gpui::test]
-fn the_graph_opened_before_any_note_fills_when_the_index_arrives(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = ["Parking", "Newsletter", "Cities"]
-        .iter()
-        .map(|n| {
-            (
-                (*n).to_owned(),
-                format!("# {n}\n\nSee [[Parking]] and [[Cities]] for the quota.\n"),
-            )
-        })
-        .collect();
-    let (ws, cx) = open_files_with(cx, &files, false);
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    cx.run_until_parked();
-    draw(cx, &ws, (1360., 900.));
-    let notes = ws.read_with(cx, |w, cx| w.graph.read(cx).status().notes);
-    assert_eq!(notes, 3, "the graph read the library");
-    // the reader's contradictions (the graph's tensions) do not wait for a note to be opened
-    assert!(
-        ws.read_with(cx, |w, _| w.reader.bridge.is_some()),
-        "the reader's bridge covers the library, so the tensions are the same as through a note"
-    );
-    let drawn = ws.update(cx, |w, cx| w.gx_scene(cx).map_or(0, |s| s.nodes.len()));
-    assert_eq!(drawn, 3, "the Graph has every note to draw");
-}
-
-/// Table, Tensions and the Graph are places in the history: Back steps through them in order (QA 26).
-#[gpui::test]
-fn back_steps_through_the_graph_views_in_order(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Table, cx));
-    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Tensions, cx));
-    draw(cx, &ws, (1360., 900.));
-    let back = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.update_in(cx, |w, window, cx| {
-            w.go(crate::nav_history::Dir::Back, window, cx)
-        });
-        draw(cx, ws, (1360., 900.));
-    };
-    back(&ws, cx);
-    ws.read_with(cx, |w, _| {
-        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Table));
-    });
-    back(&ws, cx);
-    ws.read_with(cx, |w, _| {
-        assert_eq!((w.view, w.gx.mode), (View::Graph, Mode::Graph));
-    });
-    back(&ws, cx);
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::Doc, "the note it came from")
-    });
-}
-
-/// Back into the Graph again and again keeps the zoom to the digit: the layout is not run again for a
-/// library that has not changed, so the camera has nothing to follow (QA 26: 196, 192, 188, 184 %).
-#[gpui::test]
-fn graph_back_keeps_the_zoom_over_round_trips(cx: &mut TestAppContext) {
-    use crate::delu_graph::ui::scene::Camera;
-    let files: Vec<(String, String)> = (0..8)
-        .map(|i| {
-            (
-                format!("Note {i}"),
-                format!(
-                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
-                    (i + 1) % 8,
-                    (i + 3) % 8
-                ),
-            )
-        })
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (1360., 900.));
-    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    cx.run_until_parked();
-    draw(cx, &ws, (1360., 900.));
-    let start = Camera {
-        x: 12.,
-        y: -7.,
-        zoom: 1.96,
-    };
-    ws.update(cx, |w, cx| {
-        w.gx.touched.set(true);
-        w.gx.cam.set(Some(start));
-        cx.notify();
-    });
-    for trip in 0..4 {
-        ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
-        draw(cx, &ws, (1360., 900.));
-        ws.update_in(cx, |w, window, cx| {
-            w.go(crate::nav_history::Dir::Back, window, cx)
-        });
-        draw(cx, &ws, (1360., 900.));
-        cx.run_until_parked();
-        draw(cx, &ws, (1360., 900.));
-        let c = ws.read_with(cx, |w, _| w.gx.cam.get().expect("a camera"));
-        assert!(
-            (c.zoom - start.zoom).abs() < 1e-4,
-            "trip {trip}: zoom {} (was {})",
-            c.zoom,
-            start.zoom
-        );
-    }
-}
-
-/// A tablet window shrunk to a phone: the Graph that was never panned is fitted to the new size, and a tap on a
-/// note selects it and opens its sheet (QA 26, at 390: not fitted, a tap did nothing).
-#[gpui::test]
-fn the_graph_fits_a_phone_and_a_tap_picks_a_note(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..8)
-        .map(|i| {
-            (
-                format!("Note {i}"),
-                format!(
-                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
-                    (i + 1) % 8,
-                    (i + 3) % 8
-                ),
-            )
-        })
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    cx.run_until_parked();
-    draw(cx, &ws, (1360., 900.));
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    let (cam, fit) = ws.update(cx, |w, cx| {
-        let s = w.gx_scene(cx).expect("a scene");
-        let size = w.gx.size.get();
-        (w.gx.cam.get().expect("a camera"), s.fit(size, 72.))
-    });
-    assert!(
-        (cam.zoom - fit.zoom).abs() < 1e-4 && (cam.x - fit.x).abs() < 1e-3,
-        "fitted to the phone: {cam:?} against {fit:?}"
-    );
-    // a tap on a note
-    let (at, canvas) = ws.read_with(cx, |w, _| {
-        let f = w.gx.frame.borrow();
-        let n = f
-            .as_ref()
-            .and_then(|f| f.nodes.first())
-            .expect("a drawn note");
-        let o = w.gx.origin.get();
-        (
-            [n.p[0] + o[0], n.p[1] + o[1]],
-            w.gx.canvas.clone().expect("the canvas"),
-        )
-    });
-    canvas.update(cx, |c, cx| {
-        c.pointer_down(at);
-        c.pointer_up(gpui::point(px(at[0]), px(at[1])), cx);
-    });
-    cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
-        assert!(w.gx.selected.is_some(), "the tap picked a note");
-        assert!(w.gx.picked, "and its sheet is up");
-    });
-}
-
-/// A Hugo-style note: the author's `title: My Post` is theirs. Joining a long first paragraph
-/// into the title keeps every character through a reload (in Delu's own `delu-title:` key, as the
-/// file name is cut), leaves `title: My Post` and `date:` as they were, and Undo restores the
-/// file's exact bytes.
-#[gpui::test]
-fn a_long_title_beside_an_authors_title_key_keeps_every_character_and_undoes_exactly(
-    cx: &mut TestAppContext,
-) {
-    use delu_doc::editor::core::{Pos, Selection};
-    let para = "Almost every new building in an American city arrives with a legal quota of parking spaces attached, and the numbers look like engineering, though they are closer to folklore. "
-        .repeat(2);
-    let para = para.trim();
-    let text = format!("---\ntitle: My Post\ndate: 2024-01-01\n---\n\n{para}\n\nSecond block.\n");
-    let (ws, cx) = open_with_text(cx, &text);
-    let mut prefs = crate::settings::prefs();
-    prefs.backspace_to_title = true;
-    prefs.reader.provider = crate::delu_settings::Provider::Mock;
-    crate::settings::set_prefs_for_test(prefs);
-    draw(cx, &ws, (1360., 900.));
-    let path_now = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.read_with(cx, |w, _| {
-            let id = w.current.clone().expect("open");
-            w.store.file_path(&id).expect("a file")
-        })
-    };
-    let settle = |cx: &mut VisualTestContext| {
-        for _ in 0..8 {
-            cx.executor()
-                .advance_clock(std::time::Duration::from_secs(2));
-            cx.run_until_parked();
-        }
-    };
-    assert_eq!(
-        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
-        text,
-        "the file as the author wrote it"
-    );
-    ws.update(cx, |w, cx| {
-        let ed = w.editor.clone().expect("editor");
-        ed.update(cx, |e, _| {
-            let mut first = None;
-            e.core.doc.for_each_block(|b| {
-                first = first.or(Some(b.id));
-            });
-            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
-        });
-    });
-    cx.update(|window, cx| {
-        let f = ws
-            .read(cx)
-            .editor
-            .as_ref()
-            .expect("editor")
-            .read(cx)
-            .focus
-            .clone();
-        window.focus(&f, cx);
-    });
-    cx.dispatch_action(crate::editor::keymap::Backspace);
-    cx.run_until_parked();
-    settle(cx);
-    ws.update(cx, |w, cx| w.flush(cx));
-    cx.run_until_parked();
-    let want = format!("Parking{para}");
-    let path = path_now(&ws, cx);
-    let dir = path.parent().expect("a folder").to_path_buf();
-    let on_disk = std::fs::read_to_string(&path).expect("read");
-    assert!(
-        on_disk.contains("\ntitle: My Post\n"),
-        "the author's key: {on_disk}"
-    );
-    assert!(on_disk.contains("\ndate: 2024-01-01\n"), "{on_disk}");
-    let mut store = delu_doc::store::Store::open_at(dir).expect("reopened");
-    let all = store.list();
-    assert_eq!(all.len(), 1, "one note");
-    let doc = store.load(&all[0].id).expect("loaded");
-    assert_eq!(doc.title.text, want, "every character, after a reload");
-    drop(store);
-
-    // Undo: the title and the file are as they were, byte for byte
-    cx.dispatch_action(crate::editor::keymap::Undo);
-    settle(cx);
-    ws.update(cx, |w, cx| w.flush(cx));
-    cx.run_until_parked();
-    assert_eq!(
-        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
-        text,
-        "Undo restores the exact bytes"
-    );
-}
-
-/// The phone's top-left control opens the library as a drawer over the note (owner's change, 5 Dec
-/// 2026): the note stays open, the scrim, Esc and the control shut it, and a picked note opens.
-#[gpui::test]
-fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, point};
-    let files: Vec<(String, String)> = (0..6)
-        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (390., 844.));
-    let here = ws.read_with(cx, |w, _| (w.view, w.current.clone()));
-    assert_eq!(here.0, View::Doc);
-    let center = |cx: &mut VisualTestContext, name: &'static str| {
-        let b = cx
-            .debug_bounds(name)
-            .unwrap_or_else(|| panic!("{name} drawn"));
-        point(
-            b.origin.x + b.size.width / 2.,
-            b.origin.y + b.size.height / 2.,
-        )
-    };
-    let open = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.mobile.drawer);
-    // no Back chevron any more: the sidebar control is there
-    assert!(cx.debug_bounds("sidebar-toggle").is_some());
-    assert!(cx.debug_bounds("phone-back").is_none());
-    assert!(!open(cx));
-
-    // the control opens it, and the note stays open underneath
-    let at = center(cx, "sidebar-toggle");
-    cx.simulate_click(at, Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    assert!(open(cx));
-    assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
-    // the current note's row is drawn in the drawer, highlighted by its place
-    let cur = here.1.clone().expect("a note is open");
-    assert!(
-        cx.debug_bounds(Box::leak(format!("tr-doc-{cur}").into_boxed_str()))
-            .is_some()
-    );
-
-    // Esc shuts it
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (390., 844.));
-    assert!(!open(cx));
-    assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
-
-    // the scrim shuts it: a tap right of the drawer
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
-    draw(cx, &ws, (390., 844.));
-    assert!(open(cx));
-    cx.simulate_click(point(px(380.), px(400.)), Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    assert!(!open(cx));
-    assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
-
-    // the control toggles
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
-    assert!(open(cx));
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
-    assert!(!open(cx));
-
-    // picking another note opens it and shuts the drawer
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
-    draw(cx, &ws, (390., 844.));
-    let other = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| {
-                !(e.meta.folder.is_some() && e.note.is_none()) && Some(&e.id) != w.current.as_ref()
-            })
-            .map(|e| e.id.clone())
-            .expect("another note")
-    });
-    let name: &'static str = Box::leak(format!("tr-doc-{other}").into_boxed_str());
-    // let the drawer finish sliding in (the motion clock is real time)
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    draw(cx, &ws, (390., 844.));
-    let at = center(cx, name);
-    cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    assert!(!open(cx));
-    assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(other));
-}
-
-/// Opening the phone drawer and closing it again keeps the caret where it was, on every way of
-/// closing it (QA 35: the caret jumped to the end of the note). The keys do not come back with
-/// it (owner, 6 Dec 2026): the keyboard stays down until a tap in the text.
-#[gpui::test]
-fn the_drawer_keeps_the_caret_and_leaves_the_keys_down_on_every_close(cx: &mut TestAppContext) {
-    use crate::editor::core::{Pos, Selection, TITLE};
-    use gpui::{Modifiers, point};
-    let files = vec![(
-        "Note".to_string(),
-        "# Note\n\nAlmost every new building is overblown. And then some more words.\n".to_string(),
-    )];
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (390., 844.));
-    let place = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            ws.update(cx, |w, cx| {
-                let ed = w.editor.clone().expect("an editor");
-                ed.update(cx, |e, cx| {
-                    let id = e
-                        .core
-                        .units()
-                        .into_iter()
-                        .find(|u| u.text && u.id != TITLE)
-                        .expect("a paragraph")
-                        .id;
-                    e.core.sel = Selection::caret(Pos::new(id, 5));
-                    window.focus(&e.focus, cx);
-                });
-            })
-        });
-        draw(cx, &ws, (390., 844.));
-    };
-    let state = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            let ed = ws.read(cx).editor.clone().expect("an editor");
-            let e = ed.read(cx);
-            (e.core.sel, e.focus.is_focused(window))
-        })
-    };
-    let paths: [(&str, fn(&mut VisualTestContext, &Entity<Workspace>)); 4] = [
-        ("button", |cx, ws| {
-            ws.update(cx, |w, cx| w.toggle_drawer(cx));
-        }),
-        ("esc", |cx, _| cx.simulate_keystrokes("escape")),
-        ("scrim", |cx, _| {
-            cx.simulate_click(point(px(380.), px(400.)), Modifiers::none())
-        }),
-        ("layer", |cx, ws| {
-            ws.update(cx, |w, cx| {
-                w.mobile.drawer = false;
-                cx.notify()
-            });
-        }),
-    ];
-    for (name, close) in paths {
-        place(cx);
-        let before = state(cx);
-        assert!(before.1, "{name}: the editor has the focus to begin with");
-        ws.update(cx, |w, cx| w.toggle_drawer(cx));
-        draw(cx, &ws, (390., 844.));
-        assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
-        close(cx, &ws);
-        draw(cx, &ws, (390., 844.));
-        assert!(!ws.read_with(cx, |w, _| w.mobile.drawer), "{name}: closed");
-        let after = state(cx);
-        assert_eq!(after.0, before.0, "{name}: the caret comes back exactly");
-        assert!(
-            !after.1,
-            "{name}: the keys stay down; a tap in the text takes them"
-        );
-    }
-}
-
-/// The Graph's zoom is the same with the drawer open over it: the drawer overlays, it never refits.
-#[gpui::test]
-fn the_drawer_over_the_graph_keeps_its_zoom(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..8)
-        .map(|i| {
-            (
-                format!("Note {i}"),
-                format!(
-                    "# Note {i}\n\nSee [[Note {}]] and [[Note {}]].\n",
-                    (i + 1) % 8,
-                    (i + 3) % 8
-                ),
-            )
-        })
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    for _ in 0..3 {
-        draw(cx, &ws, (390., 844.));
-        cx.run_until_parked();
-    }
-    let zoom = |cx: &mut VisualTestContext| {
-        ws.read_with(cx, |w, _| {
-            (w.gx.cam.get().map(|c| (c.x, c.y, c.zoom)), w.gx.size.get())
-        })
-    };
-    let before = zoom(cx);
-    assert!(before.0.is_some(), "a camera");
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
-    for _ in 0..3 {
-        draw(cx, &ws, (390., 844.));
-        cx.run_until_parked();
-    }
-    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
-    assert_eq!(
-        zoom(cx),
-        before,
-        "the drawer open: same camera, same canvas"
-    );
-    // the canvas changes size under the open drawer (a keyboard, a rotation within the phone class): no refit
-    draw(cx, &ws, (400., 844.));
-    draw(cx, &ws, (400., 844.));
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.gx.cam.get().map(|c| (c.x, c.y, c.zoom))),
-        before.0,
-        "no refit while the drawer is open"
-    );
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
-    draw(cx, &ws, (390., 844.));
-    assert_eq!(
-        zoom(cx),
-        before,
-        "the drawer shut: same camera, same canvas"
-    );
-}
-
-/// Trash at 390: its header ends inside the window, and its sidebar control opens the same drawer.
-#[gpui::test]
-fn the_trash_header_fits_a_phone_and_opens_the_drawer(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, point};
-    let (ws, cx) = open(cx);
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
-    draw(cx, &ws, (390., 844.));
-    let head = cx.debug_bounds("page-header").expect("the header is drawn");
-    assert!(
-        head.origin.x + head.size.width <= px(390.) + px(0.5),
-        "header {head:?}"
-    );
-    for id in ["trash-days-box", "trash-tools", "trash-search-box"] {
-        if let Some(b) = cx.debug_bounds(id) {
-            assert!(
-                b.origin.x + b.size.width <= px(390.) + px(0.5),
-                "{id} {b:?} runs off the right edge"
-            );
-        }
-    }
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the sidebar control");
-    cx.simulate_click(
-        point(
-            b.origin.x + b.size.width / 2.,
-            b.origin.y + b.size.height / 2.,
-        ),
-        Modifiers::none(),
-    );
-    draw(cx, &ws, (390., 844.));
-    assert!(ws.read_with(cx, |w, _| w.mobile.drawer && w.view == View::Trash));
-}
-
-/// A folder crumb opens that folder's page (QA 36): the library's own crumb and each folder's.
-#[gpui::test]
-fn a_folder_crumb_opens_the_folders_page(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    draw(cx, &ws, (1360., 900.));
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            let top = w
-                .entries
-                .iter()
-                .find(|e| crate::shared_store::top_of_row(&e.id).is_some())
-                .map(|e| e.id.clone())
-                .expect("the library's row");
-            let essays = w
-                .entries
-                .iter()
-                .find(|e| e.meta.folder.as_deref() == Some("Essays"))
-                .map(|e| e.id.clone())
-                .expect("the Essays folder");
-            for id in [essays, top] {
-                w.open(&id, window, cx);
-                assert!(w.current.is_none(), "a folder page, not a note");
-                assert_eq!(w.folder_current.as_deref(), Some(id.as_str()));
-            }
-        })
-    });
-}
-
-/// The top bar's folder crumb is a button: a press opens that folder's page (QA 42).
-#[gpui::test]
-fn clicking_the_top_bars_folder_crumb_opens_the_folder(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    draw(cx, &ws, (1360., 900.));
-    draw(cx, &ws, (1360., 900.));
-    let essays = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
-            .map(|e| e.id.clone())
-            .expect("the Essays folder")
-    });
-    let at = cx
-        .debug_bounds("top-bar-crumb")
-        .expect("the folder crumb is drawn")
-        .center();
-    let m = gpui::Modifiers::none();
-    cx.simulate_mouse_move(at, None, m);
-    cx.simulate_mouse_down(at, gpui::MouseButton::Left, m);
-    cx.simulate_mouse_up(at, gpui::MouseButton::Left, m);
-    cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
-        assert!(w.current.is_none(), "a folder page, not a note");
-        assert_eq!(w.folder_current.as_deref(), Some(essays.as_str()));
-    });
-}
-
-/// QA 47 item 7: deleting the open note left its crumb, `saved`, `0 words` and `Markdown` in the
-/// bar and the status bar (and the editor gone): the window was between notes. A neighbour opens
-/// and the bars are its own.
-#[gpui::test]
-fn deleting_the_open_note_opens_a_neighbour_without_leftovers(cx: &mut TestAppContext) {
-    let files = [
-        (
-            "Umbrella".to_owned(),
-            "# Umbrella\n\nOne two three.\n".to_owned(),
-        ),
-        ("Two".to_owned(), "# Two\n\nTwo.\n".to_owned()),
-        ("Three".to_owned(), "# Three\n\nThree.\n".to_owned()),
-    ];
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (1360., 900.));
-    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id), window, cx)
-    });
-    cx.run_until_parked();
-    draw(cx, &ws, (1360., 900.));
-    let (now, editor, in_entries) = ws.read_with(cx, |w, _| {
-        (
-            w.current.clone(),
-            w.editor.is_some(),
-            w.current
-                .as_ref()
-                .is_some_and(|c| w.entries.iter().any(|e| &e.id == c)),
-        )
-    });
-    assert!(editor, "a note is open after the delete");
-    assert!(
-        now.as_deref() != Some(id.as_str()) && in_entries,
-        "the neighbour is open, not the deleted id: {now:?}"
-    );
-    for slot in ["status-saved", "status-words", "status-format"] {
-        assert!(cx.debug_bounds(slot).is_some(), "{slot} with the neighbour");
-    }
-    assert!(
-        cx.debug_bounds("top-bar-title").is_some(),
-        "the neighbour's title is drawn"
-    );
-    let title_w = cx
-        .debug_bounds("top-bar-title")
-        .map_or(0., |b| f32::from(b.size.width));
-    assert!(title_w > 10., "not an empty title: {title_w}");
-}
-
-/// QA 47 item 8: a root note's Trash row said it would go back to "My documents" instead of the
-/// library's own name. The row reads the live parent when there is one, else the library.
-#[gpui::test]
-fn a_root_notes_trash_row_names_the_library(cx: &mut TestAppContext) {
-    let files = [
-        ("Umbrella".to_owned(), "# Umbrella\n\nOne.\n".to_owned()),
-        ("Two".to_owned(), "# Two\n\nTwo.\n".to_owned()),
-    ];
-    let (ws, cx) = open_files(cx, &files);
-    let (id, library) = ws.read_with(cx, |w, _| {
-        (
-            w.current.clone().expect("a note is open"),
-            w.front_top_name(),
-        )
-    });
-    assert!(
-        !library.is_empty() && library != "My documents",
-        "the library has a name of its own: {library:?}"
-    );
-    ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id), window, cx)
-    });
-    // The row goes at once; the Trash list is read back after the store's file task has moved the
-    // file and synced the move. Wait for the list itself, not a count of parked passes or a wall
-    // clock: a loaded disk takes as long as it takes, and this list is not a timeout. The bound
-    // only keeps a broken delete from hanging the suite, and its failure says which gate held it.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        cx.run_until_parked();
-        if ws.read_with(cx, |w, _| w.trash.iter().any(|t| t.id == id)) {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the note is in the Trash within 30 s: listed={}, trash={}, file task busy={}, \
-             history busy={}, tree writes={}",
-            ws.read_with(cx, |w, _| w.entries.iter().any(|e| e.id == id)),
-            ws.read_with(cx, |w, _| w.trash.len()),
-            ws.read_with(cx, |w, _| w.store.file_task_busy()),
-            ws.read_with(cx, |w, _| w.file_history.busy),
-            ws.read_with(cx, |w, _| w.tree_writes_pending()),
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    let (row, at) = ws.read_with(cx, |w, _| {
-        let t = w
-            .trash
-            .iter()
-            .find(|t| t.id == id)
-            .expect("the note is in the Trash");
-        (w.trash_location(t), t.parent.clone())
-    });
-    assert_eq!(at, None, "a root note's parent is the library itself");
-    assert_eq!(row, library, "the row names the library, not My documents");
-}
-
-/// QA 47 item 6: the contradiction card on *In defence of boring software* named its source
-/// *Why I quit tracking habits* without its date. Both live in `Essays/`; the library lookup
-/// filtered `meta.folder.is_none()`, so every note in a folder was skipped and the card fell back
-/// to the mirror's copy, which had no `created`. The source's date comes from its library file.
-#[gpui::test]
-fn a_sources_date_comes_from_its_library_file_inside_a_folder(cx: &mut TestAppContext) {
-    let files = [
-        (
-            "Essays/In defence of boring software".to_owned(),
-            "# In defence of boring software\n\nPick the dull tool and keep it.\n".to_owned(),
-        ),
-        (
-            "Essays/Why I quit tracking habits".to_owned(),
-            "---\nid: 01SRCDATE\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
-        ),
-    ];
-    let (ws, cx) = open_files(cx, &files);
-    let got = ws.read_with(cx, |w, _| w.library_title_of("01SRCDATE"));
-    assert_eq!(
-        got,
-        Some((
-            "Why I quit tracking habits".to_owned(),
-            Some("19 Sep".to_owned())
-        )),
-        "a note in Essays/ is looked up like one at the root"
-    );
-}
-
-/// The folder crumb is drawn whenever it fits, and the title is cut before the folder goes
-/// (QA 45 item 1: it was dropped at 1440 and 1100 with room to spare).
-#[gpui::test]
-fn the_folder_crumb_stays_at_1440_and_1100(cx: &mut TestAppContext) {
-    // the demo's fixture title (QA 47: "for everyone" was never in its display title)
-    let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Stop making cities build parking");
-    for (w, sidebar) in [(1440., true), (1440., false), (1100., true), (1100., false)] {
-        ws.update(cx, |v, cx| {
-            v.sidebar_open = sidebar;
-            v.sidebar_auto_hidden = false;
-            cx.notify();
-        });
-        for _ in 0..3 {
-            draw(cx, &ws, (w, 900.));
-        }
-        let at = format!("{w}, sidebar {sidebar}");
-        assert!(cx.debug_bounds("top-bar-crumb").is_some(), "crumb at {at}");
-        let title = cx.debug_bounds("top-bar-title").expect("title drawn");
-        assert!(f32::from(title.size.width) >= 50., "title at {at}");
-    }
-}
-
-/// QA 45 item 2: a drawer row has a "..." that is always drawn (no hover on touch), and it opens
-/// the row menu; a second press closes it.
-#[gpui::test]
-fn a_drawer_row_has_an_always_drawn_more_button(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the sidebar control");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let slot = format!("touch-more-{id}");
-    let more = ws
-        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
-        .expect("the row's more button is drawn without hover");
-    assert!(f32::from(more.size.width) >= 32., "a touch target");
-    cx.simulate_click(more.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(
-            w.row_menu.as_ref().map(|m| m.id.as_str()),
-            Some(id.as_str())
-        );
-    });
-    cx.simulate_click(more.center(), gpui::Modifiers::none());
-    ws.read_with(cx, |w, _| {
-        assert!(w.row_menu.is_none(), "a second press closes it")
-    });
-}
-
-/// QA 47 item 4: a click on a sidebar row gives the tree the arrow keys and the row its ring, on
-/// a touch tap (the web's route) as with a mouse: the key handlers need the window's own focus.
-#[gpui::test]
-fn a_touch_tap_on_a_folder_row_puts_arrows_on_the_tree(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    ws.update(cx, |v, cx| {
-        v.sidebar_open = true;
-        v.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
-    }
-    let (essays, row) = ws.read_with(cx, |w, _| {
-        let id = w
-            .entries
-            .iter()
-            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
-            .map(|e| e.id.clone())
-            .expect("the Essays folder");
-        let b = w
-            .more_bounds
-            .borrow()
-            .get(&format!("doc-{id}"))
-            .copied()
-            .expect("the row is drawn");
-        (id, b)
-    });
-    let at = gpui::point(row.left() - px(60.), row.center().y);
-    // the tap the browser sends: a touch start and end, which the recognizer turns into a click
-    for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
-        cx.simulate_event(gpui::TouchEvent {
-            id: gpui::TouchId(7),
-            phase,
-            position: at,
-            predicted_position: None,
-            force: None,
-        });
-    }
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    let focused = cx.update(|window, cx| ws.read_with(cx, |w, _| w.focus.is_focused(window)));
-    assert!(focused, "the tap gave the window's own keys back");
-    cx.simulate_keystrokes("down");
-    draw(cx, &ws, (1440., 900.));
-    let (lit, cursor) = ws.read_with(cx, |w, _| (w.tree_lit.clone(), w.tree_cursor.clone()));
-    assert!(lit.is_some(), "the cursor row is ringed: {cursor:?}");
-    assert_eq!(lit, cursor);
-    assert!(cursor.is_some(), "why {essays}");
-}
-
-/// QA 47 item 3: in the 390 drawer a long press and a right-click both open the row's menu. The
-/// route is the real one: a touch start (the gesture recognizer's 500 ms timer) and a right mouse
-/// down, not a call into the row.
-#[gpui::test]
-fn a_drawer_rows_menu_opens_by_long_press_and_right_click(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the sidebar control");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let slot = format!("touch-more-{id}");
-    let more = ws
-        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
-        .expect("the row is drawn");
-    let at = gpui::point(more.left() - px(40.), more.center().y);
-    // a long press, from the touch the browser sends to the timer the recognizer sets
-    cx.simulate_event(gpui::TouchEvent {
-        id: gpui::TouchId(1),
-        phase: gpui::TouchPhase::Started,
-        position: at,
-        predicted_position: None,
-        force: None,
-    });
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(600));
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(
-            w.row_menu.as_ref().map(|m| m.id.as_str()),
-            Some(id.as_str()),
-            "a long press opens the row menu"
-        );
-    });
-    // the menu's own commands are elsewhere; close it and try the right button on the row
-    ws.update(cx, |w, cx| {
-        w.row_menu = None;
-        cx.notify();
-    });
-    draw(cx, &ws, (390., 844.));
-    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(
-            w.row_menu.as_ref().map(|m| m.id.as_str()),
-            Some(id.as_str()),
-            "a right-click opens the row menu"
-        );
-    });
-}
-
-/// QA 46: the browser's longPress probe opens a drawer row's menu without taking the keys. A focus
-/// from a script is no tap: the mobile browser zooms the page in on one (the app redrew at a third
-/// of its width at DPR 3), so the probe's opener leaves the focus where it was.
-#[gpui::test]
-fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the sidebar control");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let slot = format!("touch-more-{id}");
-    let more = ws
-        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
-        .expect("the row is drawn");
-    let at = gpui::point(more.left() - px(40.), more.center().y);
-    // opening the drawer took the keys (the owner's rule): the probe must leave that as it is
-    assert!(
-        !editor_focused(&ws, cx),
-        "the drawer is open and has the keys"
-    );
-    ws.update_in(cx, |w, window, cx| {
-        w.open_touch_row_menu_at(&id, at, gpui::Anchor::TopLeft, false, window, cx);
-    });
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(
-            w.row_menu.as_ref().map(|m| m.id.as_str()),
-            Some(id.as_str()),
-            "the probe's long press opens the row's menu"
-        );
-    });
-    assert!(!editor_focused(&ws, cx), "the probe takes no keys either");
-}
-
-/// QA 45 item 3: the arrow keys walk the sidebar's rows, and the row the keys are on is lit (its
-/// ring and its buttons).
-#[gpui::test]
-fn arrows_light_a_sidebar_row(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    ws.update(cx, |v, cx| {
-        v.sidebar_open = true;
-        v.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
-    }
-    ws.update_in(cx, |w, window, cx| {
-        let n = w.sidebar_model.rows.len();
-        assert!(
-            w.enter_tree(window, cx),
-            "the keys go to the tree: {n} rows, open {}",
-            w.sidebar_open
-        );
-    });
-    draw(cx, &ws, (1440., 900.));
-    let first = ws.read_with(cx, |w, _| w.tree_lit.clone());
-    assert!(first.is_some(), "the cursor row is lit after F6");
-    cx.simulate_keystrokes("down");
-    draw(cx, &ws, (1440., 900.));
-    let (lit, cursor) = ws.read_with(cx, |w, _| (w.tree_lit.clone(), w.tree_cursor.clone()));
-    assert!(lit.is_some() && lit == cursor, "{lit:?} {cursor:?}");
-}
-
-/// QA 45 item 3: a click puts the keyboard's cursor on the row, and ↓ then moves it without F6.
-#[gpui::test]
-fn clicking_a_folder_row_puts_arrows_on_the_tree(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
-    }
-    let essays = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
-            .map(|e| e.id.clone())
-            .expect("the Essays folder")
-    });
-    let slot = format!("doc-{essays}");
-    let more = ws
-        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
-        .expect("the Essays row is drawn");
-    let at = gpui::point(more.left() - px(60.), more.center().y);
-    cx.simulate_click(at, gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    // the name opens the folder's page and unfolds it (navigation spec §14 Q1), so ↓ has a row
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, crate::app::View::Folder);
-        assert_eq!(w.folder_current.as_deref(), Some(essays.as_str()));
-        assert!(w.expanded.contains(&essays), "the folder unfolded");
-    });
-    let before = ws.read_with(cx, |w, _| w.tree_cursor.clone());
-    assert_eq!(before.as_deref(), Some(essays.as_str()));
-    cx.simulate_keystrokes("down");
-    draw(cx, &ws, (1440., 900.));
-    let (lit, after) = ws.read_with(cx, |w, _| (w.tree_lit.clone(), w.tree_cursor.clone()));
-    assert!(
-        after.is_some() && after != before,
-        "↓ moved: {before:?} {after:?}"
-    );
-    assert_eq!(lit, after, "the row the keys are on is ringed");
-}
-
-/// QA 45 item 5: the ⋯ has the mockup's gap from the title, not its last glyph.
-#[gpui::test]
-fn a_sidebar_rows_more_button_keeps_its_gap(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder(cx);
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
-    }
-    let id = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
-            .map(|e| e.id.clone())
-            .expect("the Essays folder")
-    });
-    let slot = format!("doc-{id}");
-    ws.update_in(cx, |w, window, cx| {
-        w.tree_cursor = Some(id.clone());
-        crate::design::focus::show(window);
-        window.focus(&w.focus.clone(), cx);
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    let label = cx
-        .debug_bounds("sidebar-label-focused")
-        .expect("the focused row's title is measured");
-    let more = ws
-        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
-        .expect("the more button is drawn");
-    assert!(
-        f32::from(more.left()) - f32::from(label.right()) >= 6.,
-        "a gap, not {:.1} px: {label:?} {more:?}",
-        f32::from(more.left()) - f32::from(label.right())
-    );
-}
-
-/// QA 45 aside: a folder hidden from the sidebar by `.delu/folder-order` is hidden from its page too.
-#[gpui::test]
-fn the_root_folder_page_uses_the_sidebars_folder_rule(cx: &mut TestAppContext) {
-    let files = [
-        ("Archive/Old".to_owned(), "# Old\n\nOld.\n".to_owned()),
-        (
-            "Essays/Parking".to_owned(),
-            "# Parking\n\nCars.\n".to_owned(),
-        ),
-        (
-            ".delu/folder-order".to_owned(),
-            "Essays\n- Archive\n".to_owned(),
-        ),
-    ];
-    let (ws, cx) = open_files(cx, &files);
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    for _ in 0..3 {
-        draw(cx, &ws, (1360., 900.));
-    }
-    let (sidebar, page): (Vec<String>, Vec<String>) = ws.read_with(cx, |w, _| {
-        let root = w
-            .entries
-            .iter()
-            .find(|e| crate::shared_store::top_of_row(&e.id).is_some())
-            .map(|e| e.id.clone())
-            .expect("the library's root row");
-        (
-            w.sidebar_model
-                .rows
-                .iter()
-                .filter(|r| r.folder)
-                .map(|r| r.title.to_string())
-                .collect(),
-            w.level_entries(Some(&root))
-                .iter()
-                .filter(|e| e.meta.folder.is_some() && e.note.is_none())
-                .map(|e| e.title.clone())
-                .collect(),
-        )
-    });
-    assert_eq!(sidebar, ["Essays"], "the sidebar {sidebar:?}");
-    assert_eq!(page, sidebar, "the root folder page {page:?}");
-}
-
-/// The library switcher at the top of the sidebar opens the library menu, on a desktop window and a tablet.
-#[gpui::test]
-fn a_second_press_on_the_library_switcher_closes_its_menu(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    for size in [(1360., 900.), (1100., 800.)] {
-        second_press_closes(
-            &ws,
-            cx,
-            size,
-            |w| w.library_trigger_bounds(),
-            |w| w.shell.lib_open,
-        );
-    }
-}
-
-/// On a phone it sits in the drawer.
-#[gpui::test]
-fn a_second_press_on_the_library_switcher_closes_its_menu_in_the_phone_drawer(
-    cx: &mut TestAppContext,
-) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the sidebar control");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        ws.read_with(cx, |w, _| w.mobile.drawer),
-        "the drawer is open"
-    );
-    // it slides in on the real clock (`motion::since`)
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    second_press_closes(
-        &ws,
-        cx,
-        (390., 844.),
-        |w| w.library_trigger_bounds(),
-        |w| w.shell.lib_open,
-    );
-}
-
-/// The Graph's scope button ("All notes") opens its menu, and a second press closes it.
-#[gpui::test]
-fn a_second_press_on_the_graph_scope_button_closes_its_menu(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            ("Essays/Parking".to_owned(), "# Parking\n\nx\n".to_owned()),
-            ("Essays/Kerbs".to_owned(), "# Kerbs\n\nx\n".to_owned()),
-            ("Journal/Monday".to_owned(), "# Monday\n\nx\n".to_owned()),
-        ],
-    );
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    second_press_closes(
-        &ws,
-        cx,
-        (1360., 900.),
-        |w| w.gx.scope.bounds.get(),
-        |w| w.gx.scope.open,
-    );
-}
-
-/// The folder page's breadcrumb "…" and a Trash row's "…".
-#[gpui::test]
-fn a_second_press_on_the_breadcrumb_and_trash_row_triggers_closes_them(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            (
-                "Deep/One/Two/Three/Note".to_owned(),
-                "# Note\n\nx\n".to_owned(),
-            ),
-            ("Deep/Other".to_owned(), "# Other\n\nx\n".to_owned()),
-        ],
-    );
-    let find = |cx: &mut VisualTestContext, title: &str| {
-        ws.read_with(cx, |w, _| {
-            w.entries
-                .iter()
-                .find(|e| e.title == title)
-                .map(|e| e.id.clone())
-                .expect("listed")
-        })
-    };
-    let (three, other) = (find(cx, "Three"), find(cx, "Other"));
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&three, window, cx)));
-    second_press_closes(
-        &ws,
-        cx,
-        (1360., 900.),
-        |w| w.folder_page.anchor("folder-crumb-more"),
-        |w| w.crumb_menu.is_some(),
-    );
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            w.delete_docs(std::slice::from_ref(&other), window, cx)
-        })
-    });
-    cx.run_until_parked();
-    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
-    let slot = format!(
-        "trash-more-{}",
-        ws.read_with(cx, |w, _| w.trash[0].id.clone())
-    );
-    second_press_closes(
-        &ws,
-        cx,
-        (1360., 900.),
-        |w| w.more_bounds.borrow().get(&slot).copied(),
-        |w| w.trash_menu.is_some(),
-    );
-}
-
-/// The Graph's strip says what the scope keeps ("scope: Journal · 1 note"), and "Near this note" has a count.
-#[gpui::test]
-fn the_graph_strip_names_the_scope_and_its_notes(cx: &mut TestAppContext) {
-    use crate::delu_graph::ui::scope::Scope;
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            ("Essays/Parking".to_owned(), "# Parking\n\nx\n".to_owned()),
-            ("Essays/Kerbs".to_owned(), "# Kerbs\n\nx\n".to_owned()),
-            ("Journal/Monday".to_owned(), "# Monday\n\nx\n".to_owned()),
-        ],
-    );
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.gx_scope_line(), None, "all notes say nothing")
-    });
-    ws.update(cx, |w, cx| {
-        w.gx.scope.scope = Scope::Folder("Essays".into());
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(
-            w.gx_scope_line().as_deref(),
-            Some("scope: Essays \u{b7} 2 notes")
-        );
-        assert!(w.gx_near_count().is_some(), "Near this note has a count");
-    });
-    ws.update(cx, |w, cx| {
-        w.gx.scope.scope = Scope::Folder("Journal".into());
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(
-            w.gx_scope_line().as_deref(),
-            Some("scope: Journal \u{b7} 1 note")
-        )
-    });
-}
-
-/// Esc with the library menu open in the phone drawer shuts the menu first, then the drawer (QA 41).
-#[gpui::test]
-fn escape_shuts_the_library_menu_before_the_drawer(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the sidebar control");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.shell.lib_open = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (390., 844.));
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert!(!w.shell.lib_open, "the menu is the top layer");
-        assert!(w.mobile.drawer, "the drawer stays");
-    });
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        !ws.read_with(cx, |w, _| w.mobile.drawer),
-        "a second Esc shuts the drawer"
-    );
-}
-
-/// A press outside the library menu in the phone drawer shuts the menu and goes no further (QA 41).
-#[gpui::test]
-fn a_press_outside_a_menu_in_the_drawer_does_not_reach_the_row_under_it(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..8)
-        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (390., 844.));
-    let b = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the sidebar control");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.shell.lib_open = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (390., 844.));
-    let (here, other) = ws.read_with(cx, |w, _| {
-        let here = w.current.clone().expect("a note is open");
-        let other = w
-            .entries
-            .iter()
-            .map(|e| e.id.clone())
-            .find(|id| *id != here);
-        (here, other.expect("another note"))
-    });
-    let row = cx
-        .debug_bounds(Box::leak(format!("tr-doc-{other}").into_boxed_str()))
-        .expect("the row is drawn in the drawer");
-    cx.simulate_click(row.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert!(!w.shell.lib_open, "the press shuts the menu");
-        assert_eq!(
-            w.current.as_deref(),
-            Some(here.as_str()),
-            "and opens nothing"
-        );
-        assert!(w.mobile.drawer, "the drawer stays");
-    });
-}
-
-/// QA 47 item 5: at 1000 the top bar cut the title while keeping the folder crumb (`Essays ›
-/// Stop making cities build pa…`). The title keeps its whole width first: it is measured in the
-/// bar's own font, so the plan cannot be wrong about a string the web shapes differently, and the
-/// crumb stays only when the measured title and crumb fit beside the controls.
-#[gpui::test]
-fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
-    const TITLE: &str = "Stop making cities build parking";
-    let (ws, cx, _dir) = open_in_subfolder_titled(cx, TITLE);
-    for (w, sidebar) in [
-        (820., true),
-        (900., true),
-        (1000., true),
-        (1000., false),
-        (1100., true),
-        (1100., false),
-        (1440., true),
-        (1440., false),
-    ] {
-        ws.update(cx, |v, cx| {
-            v.sidebar_open = sidebar;
-            v.sidebar_auto_hidden = false;
-            cx.notify();
-        });
-        for _ in 0..3 {
-            draw(cx, &ws, (w, 900.));
-        }
-        let size = if crate::delu_mobile::touch_targets() {
-            14.5
-        } else {
-            13.
-        };
-        let want = cx.update(|window, _| {
-            crate::delu_shell::bar_text_w(window, TITLE, size, gpui::FontWeight(600.))
-        });
-        let title = cx
-            .debug_bounds("top-bar-title")
-            .expect("the title is drawn");
-        assert!(
-            f32::from(title.size.width) >= want - 1.,
-            "{w}, sidebar {sidebar}: the title is cut to {} of {want}",
-            f32::from(title.size.width)
-        );
-        let crumb = cx.debug_bounds("top-bar-crumb").is_some();
-        match w {
-            900. => assert!(!crumb, "{w}: no folder crumb at the medium width"),
-            1100. | 1440. => assert!(crumb, "{w}, sidebar {sidebar}: the crumb fits"),
-            _ => {}
-        }
-    }
-}
-
-/// QA 48 A12: Browser Back from an inner Settings page left Settings in one step; the phone's list
-/// of pages was never a stop. Each page is a browser entry of its own and `#/settings` is the
-/// list's address: this drives the address the browser reaches and asserts the screen drawn.
-#[gpui::test]
-fn a_settings_address_draws_its_page_and_the_phone_list(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| w.show_view(View::Settings, cx));
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("settings-phone-list").is_some(),
-        "the phone opens on the list"
-    );
-
-    // an inner page's address, as Back and Forward reach it
-    ws.update(cx, |w, cx| {
-        w.web_apply_settings_hash("#/settings/editor", cx)
-    });
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("settings-phone-list").is_none(),
-        "a page, not the list"
-    );
-    assert!(
-        cx.debug_bounds("settings-page-Editor").is_some(),
-        "the page the address names is drawn"
-    );
-
-    // Back, onto the list's address: the list is drawn, Settings stays open
-    ws.update(cx, |w, cx| w.web_apply_settings_hash("#/settings", cx));
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("settings-phone-list").is_some(),
-        "Back lands on the list of pages"
-    );
-    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
-}
-
-/// QA 48 C10: the first F6 rang a row the arrow keys had walked earlier, not the open note, and the
-/// second kept the tree's ring. The ring is asserted on the drawn row, then its absence.
-#[gpui::test]
-fn f6_lands_on_the_open_notes_row_then_leaves_the_tree(cx: &mut TestAppContext) {
-    let files = [
-        (
-            "Essays/Parking".to_owned(),
-            "# Parking\n\nCities copy the same parking quota.\n".to_owned(),
-        ),
-        (
-            "Essays/Zzz other".to_owned(),
-            "# Zzz other\n\nAnother page in the folder.\n".to_owned(),
-        ),
-    ];
-    let (ws, cx) = open_files(cx, &files);
-    ws.update(cx, |v, cx| {
-        v.sidebar_open = true;
-        v.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    let (parking, essays_row) = ws.read_with(cx, |w, _| {
-        let parking = w
-            .entries
-            .iter()
-            .find(|e| e.title == "Parking")
-            .map(|e| e.id.clone())
-            .expect("the open note");
-        let essays = w
-            .entries
-            .iter()
-            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
-            .map(|e| e.id.clone())
-            .expect("the Essays folder");
-        let row = w
-            .more_bounds
-            .borrow()
-            .get(&format!("doc-{essays}"))
-            .copied()
-            .expect("the folder row is drawn");
-        (parking, row)
-    });
-    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
-    draw(cx, &ws, (1440., 900.));
-
-    // the arrow keys walk to another row first, as in the QA run. The folder's name opens its
-    // page now (QA 55 item 1), so Back returns to the note before F6.
-    cx.simulate_click(
-        gpui::point(essays_row.left() - px(60.), essays_row.center().y),
-        gpui::Modifiers::none(),
-    );
-    cx.simulate_keystrokes("down");
-    draw(cx, &ws, (1440., 900.));
-    let walked = ws.read_with(cx, |w, _| w.tree_cursor.clone());
-    assert_ne!(
-        walked.as_deref(),
-        Some(parking.as_str()),
-        "the cursor was moved off the open note"
-    );
-    ws.update_in(cx, |w, window, cx| {
-        w.go(crate::nav_history::Dir::Back, window, cx)
-    });
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-
-    // back into the note, then F6
-    cx.simulate_click(gpui::point(px(700.), px(420.)), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    cx.simulate_keystrokes("f6");
-    draw(cx, &ws, (1440., 900.));
-    let lit = cx
-        .debug_bounds("sidebar-label-focused")
-        .expect("the cursor row is ringed");
-    let open_row = ws.read_with(cx, |w, _| {
-        w.more_bounds
-            .borrow()
-            .get(&format!("doc-{parking}"))
-            .copied()
-    });
-    let open_row = open_row.expect("the open note's row is drawn");
-    assert!(
-        (f32::from(lit.center().y) - f32::from(open_row.center().y)).abs() < 4.,
-        "F6 rings the open note's row, not the walked one: {} vs {}",
-        f32::from(lit.center().y),
-        f32::from(open_row.center().y)
-    );
-
-    // the second F6 leaves the tree: no ring, the header has the keys
-    cx.simulate_keystrokes("f6");
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("sidebar-label-focused").is_none(),
-        "the tree's ring is gone"
-    );
-    let header = cx.update(|window, cx| {
-        ws.read_with(cx, |w, _| {
-            (
-                w.parts.header.contains_focused(window, cx),
-                w.tree_lit.clone(),
-            )
-        })
-    });
-    assert!(header.0, "the header part has the keys");
-    assert_eq!(header.1, None, "and the tree shows no lit row");
-}
-
-/// QA 49 B10: a portrait tablet (820) keeps the scope in the Graph's top bar, as the desktop
-/// does; the phone's scope lives in its filter sheet.
-#[gpui::test]
-fn the_tablet_graph_top_bar_keeps_the_scope(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        w.gx_open(Mode::Graph, cx);
-    });
-    draw(cx, &ws, (820., 1100.));
-    let b = cx
-        .debug_bounds("gx-scope")
-        .expect("the scope in the tablet's top bar");
-    assert!(f32::from(b.size.width) > 20., "a real button: {b:?}");
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-scope").is_some(),
-        "the desktop's scope, where it always was"
-    );
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("gx-scope").is_none(),
-        "the phone's scope is in its filter sheet, not the bar"
-    );
-}
-
-/// QA 48 C17: a scope names exactly the notes it singles out. The drawn canvas is read, not the
-/// scene's plan: every note in the folder is named, and a note outside it is not.
-#[gpui::test]
-fn a_scoped_folder_names_its_notes_and_no_others(cx: &mut TestAppContext) {
-    let mut files: Vec<(String, String)> = (1..=6)
-        .map(|i| {
-            let links: Vec<String> = (1..=6)
-                .filter(|j| *j != i)
-                .map(|j| format!("[[S{j}]]"))
-                .collect();
-            (
-                format!("Snailbox/S{i}"),
-                format!("# S{i}\n\nA note in the folder. {}\n", links.join(" ")),
-            )
-        })
-        .collect();
-    files.push((
-        "Cities/C1".to_owned(),
-        "# C1\n\nA note outside the scope. [[S1]]\n".to_owned(),
-    ));
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (1440., 900.));
-    // The Graph always names its selected note, even outside the scope, so open a note inside the
-    // folder first: which entry `open_files` leaves open depends on the library's modified-time
-    // order (the test writes C1 last), and a selected C1 would be named with the scope on.
-    let inside = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.title == "S1")
-            .map(|e| e.id.clone())
-            .expect("S1 is listed")
-    });
-    ws.update_in(cx, |w, window, cx| w.open(&inside, window, cx));
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw_graph_until_ready(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| {
-        w.gx.scope.scope = crate::delu_graph::ui::scope::Scope::Folder("Snailbox".to_owned());
-        if let Some(canvas) = w.gx.canvas.clone() {
-            canvas.update(cx, |_, cx| cx.notify());
-        }
-        cx.notify();
-    });
-    // The canvas repaints on the Workspace's next frame; a fixed two draws read the frame from
-    // before the scope change on a loaded machine (QA 49: a fixed number of draws is not a
-    // wait). Draw until the painted labels are the scope's, bounded.
-    let names_scope = |labels: &[String]| {
-        (1..=6).all(|i| labels.iter().any(|l| l == &format!("S{i}")))
-            && !labels.iter().any(|l| l == "C1")
-    };
-    let mut labels = Vec::new();
-    for _ in 0..200 {
-        draw(cx, &ws, (1440., 900.));
-        // `draw` only marks the window dirty; a frame that really renders is what the canvas
-        // reads its scope in. `window.refresh()` disables the cached region for this draw, so
-        // the labels read below come from after the scope change, not the frame before it.
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        labels = ws.read_with(cx, |w, cx| {
-            w.gx.canvas
-                .as_ref()
-                .map(|c| c.read(cx).painted_labels())
-                .unwrap_or_default()
-        });
-        if names_scope(&labels) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    for i in 1..=6 {
-        assert!(
-            labels.iter().any(|l| l == &format!("S{i}")),
-            "S{i} is drawn: {labels:?}"
-        );
-    }
-    assert!(
-        !labels.iter().any(|l| l == "C1"),
-        "a note outside the scope is not named: {labels:?}"
-    );
-}
-
-/// QA 51 F3: the loose-notes list follows the Graph's scope, as the canvas does: a narrowed
-/// Graph names only the loose notes it keeps.
-#[gpui::test]
-fn the_loose_list_follows_the_graph_scope(cx: &mut TestAppContext) {
-    let files = [
-        ("Essays/A".to_owned(), "# A\n\n[[B]]\n".to_owned()),
-        ("Essays/B".to_owned(), "# B\n\nSee [[A]].\n".to_owned()),
-        (
-            "Essays/Loose in".to_owned(),
-            "# Loose in\n\nAlone.\n".to_owned(),
-        ),
-        (
-            "Inbox/Loose out".to_owned(),
-            "# Loose out\n\nAlone.\n".to_owned(),
-        ),
-    ];
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw_graph_until_ready(cx, &ws, (1440., 900.));
-    let rows = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.read_with(cx, |w, _| {
-            let scene = w.gx.scene.clone().expect("the scene");
-            let mut p: Vec<String> = w
-                .gx_loose_rows(&scene)
-                .iter()
-                .map(|r| r.path.clone())
-                .collect();
-            p.sort();
-            p
-        })
-    };
-    assert_eq!(
-        rows(&ws, cx),
-        ["Essays/Loose in.md", "Inbox/Loose out.md"],
-        "no scope names every loose note"
-    );
-    ws.update(cx, |w, cx| {
-        w.gx.scope.scope = crate::delu_graph::ui::scope::Scope::Folder("Essays".to_owned());
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert_eq!(
-        rows(&ws, cx),
-        ["Essays/Loose in.md"],
-        "the scope narrows the loose list too"
-    );
-}
-
-/// QA 48 C12: the margin card's earlier note is drawn with its date when the library's file has
-/// one (the bundled fixture had lost it; the browser keeps a saved copy across builds, which the
-/// sample refresh in web.rs replaces). The drawn source line is asserted, not the lookup.
-#[gpui::test]
-fn a_dated_margin_source_is_drawn_with_its_date(cx: &mut TestAppContext) {
-    let note = "# In defence of boring software\n\nPick the dull tool and keep it for ten years.\n";
-    let annotation = r#"{"type":"created","event_id":"ev1","at":1,"annotation":{"id":"01QA48CARD00000000000000001","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{"exact":"Pick the dull tool and keep it for ten years.","prefix":"","suffix":"","start":36,"end":85},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{"note_id":"01QA48SRC","block_id":"b1","quote":"I kept the tool for six weeks."}]}}"#;
-    let files = [
-        (
-            "Essays/In defence of boring software".to_owned(),
-            format!("---\nid: 01QA48SELF\n---\n{note}"),
-        ),
-        (
-            "Essays/Why I quit tracking habits".to_owned(),
-            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
-                .to_owned(),
-        ),
-        (
-            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
-            format!("{annotation}\n"),
-        ),
-    ];
-    let (ws, cx) = open_files(cx, &files);
-    let id = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.title == "In defence of boring software")
-            .map(|e| e.id.clone())
-            .expect("the note")
-    });
-    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
-    for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
-    }
-    assert!(
-        cx.debug_bounds("margin-source-dated").is_some(),
-        "the card's earlier note is drawn with its date"
-    );
 }
 
 /// UTF-16LE with its BOM: `FF FE` is invalid UTF-8, so the library refuses the file
@@ -7684,345 +952,6 @@ fn open_bytes_with<'a>(
     (ws, cx)
 }
 
-/// A refused file is in the snapshot the rows read, the sidebar and the phone library draw
-/// with it, its row opens the explanation rather than a document, and its bytes never move.
-#[gpui::test]
-fn a_refused_file_is_badged_and_opens_the_explanation(cx: &mut TestAppContext) {
-    let (ws, cx) = open_bytes_with(
-        cx,
-        &[
-            (
-                "Parking.md",
-                b"# Parking\n\nCities copy the same parking quota.\n",
-            ),
-            ("Essays/Draft.md", &utf16("# Draft\n")),
-        ],
-        true,
-    );
-    let (path, before) = ws.read_with(cx, |w, _| {
-        assert_eq!(w.refused.len(), 1, "{:?}", w.refused);
-        assert_eq!(w.refused[0].rel, "Essays/Draft.md");
-        let p = w.refused[0].path.clone();
-        let bytes = std::fs::read(&p).expect("the refused file");
-        (p, bytes)
-    });
-    assert_eq!(before, utf16("# Draft\n"));
-    // The desktop tree draws with the group in it (§2), and its click opens the dialog.
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("refused-row").is_some(),
-        "the refused row is drawn"
-    );
-    ws.update_in(cx, |w, _window, cx| {
-        let current = w.current.clone();
-        w.open_refused(&path, cx);
-        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
-        // §4.2: the page behind it does not change.
-        assert_eq!(w.current, current);
-    });
-    // The dialog draws over the page without a GPUI debug assert, then closes back to it.
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| {
-        w.close_refused(cx);
-        assert!(w.refused_dialog.is_none());
-    });
-    // The phone's library draws too, with the group at the end of its list. The layout must be
-    // Compact before the view changes: at a wider one `shell_home` reopens a note on the next
-    // frame, and the phone library is never drawn.
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.view = View::Default;
-        w.mobile.drawer = false;
-        // A sidebar open in a narrow window widens it (`render_root`): the phone's library has none.
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("refused-row").is_some(),
-        "the phone row is drawn"
-    );
-    assert!(
-        cx.debug_bounds("refused-sentence").is_some(),
-        "the phone's sentence is drawn"
-    );
-    assert_eq!(std::fs::read(&path).expect("still there"), before);
-    assert_eq!(
-        delu_doc::not_utf8::NOT_UTF8_LABEL,
-        "Not UTF-8 — left untouched"
-    );
-    // Owner decision 3: the folder's own page shows the group too.
-    let folder = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.rel == "Essays")
-            .map(|e| e.id.clone())
-            .expect("the folder is listed")
-    });
-    ws.update_in(cx, |w, window, cx| w.open(&folder, window, cx));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("folder-refusals").is_some(),
-        "the folder page shows the group"
-    );
-    assert_eq!(std::fs::read(&path).expect("still there"), before);
-}
-
-/// The notice is one toast per file per window session, and one toast for a batch (§3).
-#[gpui::test]
-fn the_notice_is_shown_once_per_file(cx: &mut TestAppContext) {
-    let (ws, cx) = open_bytes_with(
-        cx,
-        &[
-            ("Parking.md", b"# Parking\n"),
-            ("Draft.md", &utf16("Draft")),
-        ],
-        true,
-    );
-    let count = |cx: &mut TestAppContext| {
-        let shown = cx.update(crate::design::toast::titles);
-        shown
-            .iter()
-            .filter(|t| *t == delu_doc::not_utf8::NOT_UTF8_LABEL)
-            .count()
-    };
-    assert_eq!(count(cx), 1, "the first list announces it");
-    // A second list with the same file says nothing new.
-    ws.update(cx, |w, cx| {
-        w.entries.set(w.store.list());
-        w.sort();
-        w.refresh_refusals(cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(count(cx), 1);
-    // A second refused file is a second announcement.
-    let dir = ws.read_with(cx, |w, _| w.refused[0].path.parent().unwrap().to_path_buf());
-    std::fs::create_dir_all(dir.join("Letters")).expect("folder");
-    std::fs::write(dir.join("Letters/Old.md"), utf16("Old")).expect("second refusal");
-    ws.update(cx, |w, cx| {
-        w.entries.set(w.store.list());
-        w.sort();
-        w.refresh_refusals(cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(ws.read_with(cx, |w, _| w.refused.len()), 2);
-    assert_eq!(count(cx), 2);
-}
-
-/// Opening a refused id (a stale wikilink, a kept row) lands on the explanation, not the
-/// editor; the open note stays.
-#[gpui::test]
-fn try_open_on_a_refused_note_does_not_open_it(cx: &mut TestAppContext) {
-    let (ws, cx) = open_bytes_with(
-        cx,
-        &[
-            ("Parking.md", b"# Parking\n"),
-            ("Draft.md", &utf16("Draft")),
-        ],
-        false,
-    );
-    let (id, path, before, current) = ws.read_with(cx, |w, _| {
-        let f = &w.refused[0];
-        (
-            f.id.clone(),
-            f.path.clone(),
-            std::fs::read(&f.path).unwrap(),
-            w.current.clone(),
-        )
-    });
-    let opened = ws.update_in(cx, |w, window, cx| w.try_open(&id, window, cx));
-    assert!(!opened);
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.current, current, "nothing was opened instead");
-        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
-    });
-    assert_eq!(std::fs::read(&path).unwrap(), before);
-}
-
-/// A note open while its file turns non-UTF-8: read-only, the unsaved text in 版本历史, and
-/// no save — ⌘S or otherwise — writes over the other program's bytes.
-#[gpui::test]
-fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
-    let (ws, cx) = open_bytes_with(
-        cx,
-        &[(
-            "Parking.md",
-            b"# Parking\n\nCities copy the same parking quota.\n",
-        )],
-        true,
-    );
-    cx.simulate_keystrokes("x");
-    cx.run_until_parked();
-    ws.read_with(cx, |w, _| assert!(w.unsaved, "a change is pending"));
-    let path = ws.read_with(cx, |w, _| {
-        w.current
-            .as_deref()
-            .and_then(|id| w.store.file_path(id))
-            .expect("the open note's file")
-    });
-    let bytes = utf16("Parking");
-    std::fs::write(&path, &bytes).expect("another program wrote it");
-    // Even a save asked for now (`flush`) refuses: nothing is written.
-    assert!(ws.update(cx, |w, cx| w.flush(cx)));
-    ws.read_with(cx, |w, cx| {
-        let ed = w.editor.as_ref().expect("the note is open").read(cx);
-        assert!(ed.read_only && ed.locked, "the editor is read only");
-        assert!(!w.unsaved, "the buffer is parked, not pending");
-        let id = w.current.clone().unwrap();
-        let versions = w.store.with(Some(&id), |s| Ok(s.versions(&id))).unwrap();
-        assert!(!versions.is_empty(), "the unsaved text is in 版本历史");
-        assert!(w.refused.iter().any(|f| f.id == id));
-    });
-    assert_eq!(
-        std::fs::read(&path).unwrap(),
-        bytes,
-        "the file is untouched"
-    );
-    // The watcher's look lands on the same place, and says so once.
-    let settled = ws.update(cx, |w, cx| w.refresh_external(None, cx));
-    assert!(!settled);
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    let shown = cx.update(|_, cx| crate::design::toast::titles(cx));
-    assert!(
-        shown
-            .iter()
-            .any(|t| t == delu_doc::not_utf8::NOT_UTF8_LABEL),
-        "{shown:?}"
-    );
-}
-
-/// The phone's row says the whole sentence under the path; the tablet's (the drawer) shows the
-/// compact badge (§2.2).
-#[gpui::test]
-fn the_phone_row_says_the_whole_sentence(cx: &mut TestAppContext) {
-    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    let (ws, cx) = open_bytes_with(
-        cx,
-        &[
-            ("Parking.md", b"# Parking\n"),
-            ("Draft.md", &utf16("Draft")),
-        ],
-        true,
-    );
-    // Compact first (at a wider layout `shell_home` reopens a note when the view changes), then
-    // the library screen, which is the phone's home.
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.view = View::Default;
-        w.mobile.drawer = false;
-        // A sidebar open in a narrow window widens it (`render_root`): the phone's library has none.
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("refused-sentence").is_some(),
-        "the phone's second line is the sentence"
-    );
-    // The layout change itself closes the drawer, so it settles first; then the drawer opens over
-    // the page, which is where the tablet's rows are.
-    draw(cx, &ws, (820., 1100.));
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = true;
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(600));
-    cx.run_until_parked();
-    draw(cx, &ws, (820., 1100.));
-    assert!(
-        cx.debug_bounds("refused-badge").is_some(),
-        "the tablet row's badge is compact"
-    );
-}
-
-/// The refused group takes the sidebar's keyboard cursor on the desktop and in the drawer:
-/// the arrows reach it, Enter opens the explanation, Esc closes it (§2.3).
-#[gpui::test]
-fn the_refused_row_takes_the_sidebar_keys(cx: &mut TestAppContext) {
-    let (ws, cx) = open_bytes_with(
-        cx,
-        &[
-            ("Parking.md", b"# Parking\n"),
-            ("Draft.md", &utf16("Draft")),
-        ],
-        true,
-    );
-    let key = ws.read_with(cx, |w, _| crate::tree_keys::refused_key(&w.refused[0]));
-    let path = ws.read_with(cx, |w, _| w.refused[0].path.clone());
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    // F6's route: the keys on the sidebar, the cursor on the open note's row.
-    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
-    draw(cx, &ws, (1360., 900.));
-    // End goes to the group after the tree; its row is ringed while the keys are here.
-    cx.simulate_keystrokes("end");
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.tree_cursor.as_deref(), Some(key.as_str()));
-        assert_eq!(w.tree_lit.as_deref(), Some(key.as_str()));
-    });
-    assert!(
-        cx.debug_bounds("sidebar-label-focused").is_some(),
-        "the refused row is ringed"
-    );
-    // Enter: the explanation, with the page behind it unchanged.
-    let current = ws.read_with(cx, |w, _| w.current.clone());
-    cx.simulate_keystrokes("enter");
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
-        assert_eq!(w.current, current);
-    });
-    // Esc, with the dialog's keys, closes it back to the row.
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, _| assert!(w.refused_dialog.is_none()));
-    // The drawer has the same rows and the same keys. The layout change itself closes the
-    // drawer, so it settles first; then it opens over the page. A tablet is a finger even though
-    // the test window's pointer is a mouse.
-    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    draw(cx, &ws, (820., 1100.));
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = true;
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(600));
-    cx.run_until_parked();
-    draw(cx, &ws, (820., 1100.));
-    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
-    draw(cx, &ws, (820., 1100.));
-    cx.simulate_keystrokes("end");
-    draw(cx, &ws, (820., 1100.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.tree_cursor.as_deref(), Some(key.as_str()));
-        assert_eq!(w.tree_lit.as_deref(), Some(key.as_str()));
-    });
-    assert!(
-        cx.debug_bounds("touch-row-ring").is_some(),
-        "the drawer's refused row is ringed"
-    );
-    cx.simulate_keystrokes("enter");
-    draw(cx, &ws, (820., 1100.));
-    ws.read_with(cx, |w, _| {
-        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()))
-    });
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (820., 1100.));
-    ws.read_with(cx, |w, _| assert!(w.refused_dialog.is_none()));
-}
-
 // ---- the consent sheet, the hold and its banner (privacy UX B8)
 
 /// A note open, a remote provider picked, and a key in a throwaway store: the hold is real.
@@ -8065,116 +994,6 @@ fn consent_pending(
     cx.update(|_, app| crate::delu_consent::pending(app, id))
 }
 
-fn consent_auto(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    let id = ws.entity_id();
-    cx.update(|_, app| crate::delu_consent::auto_allowed(app, id))
-}
-
-#[gpui::test]
-fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        ws.read_with(cx, |w, _| w.reader.consent_held),
-        "a saved remote key holds the reader until it is confirmed"
-    );
-    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    for s in SIZES {
-        draw(cx, &ws, s);
-        assert!(
-            cx.debug_bounds("consent-sheet").is_some(),
-            "{s:?}: the sheet is drawn"
-        );
-    }
-}
-
-/// The consent sheet closes like every other transient surface: it stays drawn for its exit (the
-/// card and its scrim fading together, the card sliding back down on a phone) and nothing of it is
-/// left once `--dur-exit` is up (design/motion.md, "Phone bottom sheet").
-#[gpui::test]
-fn the_consent_sheet_fades_out_with_its_scrim(cx: &mut TestAppContext) {
-    use std::time::Duration;
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    crate::design::motion::freeze(Some(Duration::from_millis(500)));
-    draw(cx, &ws, (390., 844.));
-    assert!(consent_open(&ws, cx));
-    let open = cx.debug_bounds("consent-sheet").expect("the sheet at rest");
-    // dismissed: the first frame of the exit still draws it, from the place it had
-    crate::design::motion::freeze(Some(Duration::ZERO));
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    draw(cx, &ws, (390., 844.));
-    assert!(!consent_open(&ws, cx), "the state says closed");
-    assert_eq!(
-        cx.debug_bounds("consent-sheet"),
-        Some(open),
-        "still drawn on the first frame of the exit"
-    );
-    assert!(
-        cx.debug_bounds("page-text").is_some(),
-        "the note is underneath"
-    );
-    // 60 ms in: still drawn, sliding back down
-    crate::design::motion::freeze(Some(Duration::from_millis(60)));
-    draw(cx, &ws, (390., 844.));
-    let mid = cx
-        .debug_bounds("consent-sheet")
-        .expect("still drawn mid-exit");
-    assert!(
-        mid.origin.y > open.origin.y,
-        "the phone sheet slides back down: {open:?} -> {mid:?}"
-    );
-    // and gone once the exit is over, with nothing kept
-    crate::design::motion::freeze(Some(Duration::from_millis(120)));
-    draw(cx, &ws, (390., 844.));
-    assert_eq!(
-        cx.debug_bounds("consent-sheet"),
-        None,
-        "gone on the frame the exit ends"
-    );
-    crate::design::motion::freeze(None);
-}
-
-#[gpui::test]
-fn the_held_banner_draws_until_it_is_closed_for_the_session(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    assert!(cx.debug_bounds("consent-banner").is_some());
-    let id = ws.entity_id();
-    cx.update(|_, app| crate::delu_consent::hide_banner(app, id));
-    assert!(cx.update(|_, app| crate::delu_consent::banner_hidden(app, id)));
-    draw(cx, &ws, (1360., 900.));
-    assert!(cx.debug_bounds("consent-banner").is_none());
-    // a new launch (a fresh UI) brings it back while the hold remains
-    cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
-    draw(cx, &ws, (1360., 900.));
-    assert!(cx.debug_bounds("consent-banner").is_some());
-}
-
-#[gpui::test]
-fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    ws.update(cx, |w, cx| {
-        w.open_settings(crate::settings::Page::Reader, cx)
-    });
-    for s in SIZES {
-        draw(cx, &ws, s);
-        assert!(
-            cx.debug_bounds("cadence-held").is_some(),
-            "{s:?}: the held hint is drawn"
-        );
-    }
-}
-
 /// A counting `MockLlm` and `ReplayHttp` behind the bridge's Egress, so a run or a Jev call shows.
 #[cfg(not(target_family = "wasm"))]
 fn fake_bridge_http(
@@ -8210,858 +1029,7 @@ fn fake_bridge_http(
     (mock, http)
 }
 
-/// The counting LLM alone, for the tests that do not call Jev.
-#[cfg(not(target_family = "wasm"))]
-fn fake_bridge(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> std::sync::Arc<delu_ai::MockLlm> {
-    fake_bridge_http(ws, cx).0
-}
-
-/// No provider request is made while the hold is on: the bridge's MockLlm (the fake transport) is
-/// not called by Check me, and confirming the sheet runs it once.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    let mock = fake_bridge(&ws, cx);
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    assert_eq!(mock.calls(), 0, "the hold sent nothing");
-    assert!(consent_open(&ws, cx));
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::CheckMe)
-    );
-
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
-    cx.run_until_parked();
-    assert!(!consent_open(&ws, cx));
-    assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
-}
-
-/// `Not now` is no consent: the held Check me is dropped, nothing is sent, and automatic work never
-/// reopens the sheet on its own.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    let mock = fake_bridge(&ws, cx);
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    assert!(consent_open(&ws, cx));
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    cx.run_until_parked();
-    assert_eq!(mock.calls(), 0, "Not now sends nothing");
-    assert!(!consent_open(&ws, cx));
-    assert!(!consent_auto(&ws, cx));
-    assert!(
-        ws.read_with(cx, |w, _| w.reader.consent_held),
-        "the hold remains"
-    );
-    // An automatic send may not reopen it either.
-    let reopened = ws.update(cx, |_, cx| {
-        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
-    });
-    assert!(!reopened && !consent_open(&ws, cx));
-    // A send the person asks for again does reopen it; Argue back is one of those.
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    assert!(consent_open(&ws, cx));
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    ws.update(cx, |w, cx| {
-        w.reader_reply("an-annotation", "my own words", cx)
-    });
-    assert!(consent_open(&ws, cx));
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::Reply {
-            id: "an-annotation".to_owned(),
-            body: "my own words".to_owned(),
-        })
-    );
-    assert_eq!(mock.calls(), 0);
-}
-
-/// The Jev router sends through the gated HTTP client: nothing while held, nothing after Not now,
-/// one request after Turn on Delu, with the transcript in its body.
-#[gpui::test]
-fn a_jev_route_waits_for_consent(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
-    draw(cx, &ws, (1360., 900.));
-    let (mock, http) = fake_bridge_http(&ws, cx);
-    ws.update(cx, |w, cx| {
-        w.set_pref(|p| p.voice.ai_routing = true, cx);
-        w.voice_test_card(WORDS, cx);
-        w.voice_route_ai(cx);
-    });
-    assert_eq!(http.seen().len(), 0, "Jev sent while held");
-    assert_eq!(mock.calls(), 0);
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    ws.update(cx, |w, cx| w.voice_route_ai(cx));
-    assert_eq!(http.seen().len(), 0, "Jev sent after Not now");
-    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    ws.update(cx, |w, cx| w.voice_route_ai(cx));
-    assert_eq!(http.seen().len(), 0, "Jev sent before Turn on Delu");
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
-    cx.run_until_parked();
-    let seen = http.seen();
-    assert_eq!(seen.len(), 1, "Turn on Delu sends the held route once");
-    let body = String::from_utf8_lossy(&seen[0].body);
-    assert!(body.contains(&WORDS[..20]), "the transcript is in the body");
-    assert!(
-        body.contains("Voice note:"),
-        "the choice question is in the body"
-    );
-}
-
-#[gpui::test]
-fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    let mock = fake_bridge(&ws, cx);
-    let reset = |cx: &mut VisualTestContext| {
-        cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
-    };
-
-    ws.update(cx, |w, cx| {
-        let asked_by = cx.entity_id();
-        w.graph
-            .update(cx, |g, cx| g.start_library_pass(asked_by, cx))
-    });
-    assert!(consent_open(&ws, cx), "the relation pass opened the sheet");
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::Relations(ws.entity_id()))
-    );
-    assert_eq!(mock.calls(), 0);
-    reset(cx);
-
-    ws.update(cx, |w, cx| {
-        w.set_pref(
-            |p| {
-                p.voice.ai_routing = true;
-                p.voice.suggest_title = true;
-            },
-            cx,
-        );
-        w.voice_test_card(WORDS, cx);
-        w.voice_route_ai(cx);
-    });
-    assert!(consent_open(&ws, cx), "voice routing opened the sheet");
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::VoiceRoute)
-    );
-    assert_eq!(mock.calls(), 0);
-    reset(cx);
-
-    // The title call, when the card offers a new note.
-    let offered = ws.update(cx, |w, cx| {
-        let ix = w.voice.session.suggestion().and_then(|s| {
-            s.options
-                .iter()
-                .position(|o| o.target == delu_voice::Target::NewNote)
-        });
-        if let Some(ix) = ix {
-            w.voice.card.selected = Some(ix);
-        }
-        w.voice.card.title_state = crate::voice::TitleState::Idle;
-        w.voice_maybe_title(cx);
-        ix.is_some()
-    });
-    assert!(offered, "the card offers a new note");
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::VoiceTitle)
-    );
-    assert_eq!(mock.calls(), 0);
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
-    cx.run_until_parked();
-    assert_eq!(mock.calls(), 1, "Turn on Delu runs the held title once");
-}
-
-#[gpui::test]
-async fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppContext) {
-    let (a, cx) = open_with_note(cx);
-    draw(cx, &a, (1360., 900.));
-    ready_remote(&a, cx);
-    draw(cx, &a, (1360., 900.));
-    let mock_a = fake_bridge(&a, cx);
-    let note = a.read_with(cx, |w, _| w.current.clone().expect("open"));
-    let b_handle = cx
-        .update(|_window, app| {
-            app.open_window(gpui::WindowOptions::default(), |window, app| {
-                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
-            })
-        })
-        .await
-        .expect("a second window");
-    b_handle
-        .update(cx, |w, window, cx| w.open(&note, window, cx))
-        .expect("opened");
-    let b = b_handle.root(cx).expect("the second window's root");
-    cx.run_until_parked();
-    b.update(cx, |w, cx| w.reader_apply_prefs(cx));
-    let mock_b = fake_bridge(&b, cx);
-
-    a.update(cx, |w, cx| w.reader_check_me(cx));
-    assert!(consent_open(&a, cx));
-    assert!(
-        !consent_open(&b, cx),
-        "the second window drew no sheet for the first's send"
-    );
-    assert_eq!(
-        consent_pending(&a, cx),
-        Some(crate::delu_consent::Action::CheckMe)
-    );
-    assert_eq!(mock_a.calls(), 0);
-
-    b.update(cx, |w, cx| w.reader_check_me(cx));
-    assert!(consent_open(&b, cx));
-    assert_eq!(
-        consent_pending(&b, cx),
-        Some(crate::delu_consent::Action::CheckMe)
-    );
-    assert_eq!(mock_b.calls(), 0);
-
-    a.update(cx, |w, cx| w.consent_dismiss(cx));
-    assert!(!consent_open(&a, cx));
-    assert!(
-        consent_open(&b, cx),
-        "dismissing one window leaves the other"
-    );
-
-    // The Graph's Check opens only the window that pressed it, and does not re-arm the other.
-    b.update(cx, |w, cx| w.consent_dismiss(cx));
-    let auto_b = consent_auto(&b, cx);
-    a.update(cx, |w, cx| {
-        let asked_by = cx.entity_id();
-        w.graph
-            .update(cx, |g, cx| g.start_library_pass(asked_by, cx));
-    });
-    assert!(consent_open(&a, cx), "the asking window opens its sheet");
-    assert_eq!(
-        consent_pending(&a, cx),
-        Some(crate::delu_consent::Action::Relations(a.entity_id()))
-    );
-    assert!(!consent_open(&b, cx), "the other window stays closed");
-    assert_eq!(consent_pending(&b, cx), None);
-    assert_eq!(consent_auto(&b, cx), auto_b, "its Not now is untouched");
-    assert!(!consent_auto(&a, cx), "a Graph check keeps A's Not now");
-}
-
-#[gpui::test]
-fn the_sheet_confirms_the_provider_it_described(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    assert!(consent_open(&ws, cx));
-    ws.update(cx, |w, cx| {
-        w.set_pref(
-            |p| p.reader.provider = crate::delu_settings::Provider::Google,
-            cx,
-        )
-    });
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
-    let (anthropic, google) = ws.read_with(cx, |_, _| {
-        let p = crate::settings::prefs().reader;
-        (
-            p.is_confirmed(crate::delu_settings::Provider::Anthropic),
-            p.is_confirmed(crate::delu_settings::Provider::Google),
-        )
-    });
-    assert!(anthropic, "the sheet's provider is confirmed");
-    assert!(!google, "the provider changed behind the sheet is not");
-}
-
-/// Every automatic path after one `Not now`: each is called in turn and both the LLM double and
-/// the fake HTTP transport stay untouched. The table is the list of automatic triggers in
-/// `delu_consent.rs`; an explicit Check me or Argue back is covered by the tests above.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn every_automatic_path_after_not_now_sends_nothing(cx: &mut TestAppContext) {
-    #[derive(Clone, Copy, Debug)]
-    enum Automatic {
-        Read,
-        Relations,
-        VoiceRoute,
-        VoiceTitle,
-        FiledRead,
-    }
-
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    let (mock, http) = fake_bridge_http(&ws, cx);
-    let (id, filed) = ws.update(cx, |w, cx| {
-        w.set_pref(
-            |p| {
-                p.voice.ai_routing = true;
-                p.voice.suggest_title = true;
-                p.voice.read_after_filing = true;
-            },
-            cx,
-        );
-        w.voice_test_card(WORDS, cx);
-        if let Some(ix) = w.voice.session.suggestion().and_then(|s| {
-            s.options
-                .iter()
-                .position(|o| o.target == delu_voice::Target::NewNote)
-        }) {
-            w.voice.card.selected = Some(ix);
-        }
-        w.voice.card.title_state = crate::voice::TitleState::Idle;
-        let (_, text) = w.reader_note(cx).expect("the open note");
-        (
-            w.current.clone().expect("open"),
-            delu_voice::Filed {
-                text: text.clone(),
-                range: 0..text.len(),
-                hash: delu_voice::hash_bytes(&text),
-                quote: String::new(),
-                first_block: None,
-            },
-        )
-    });
-
-    // One explicit request, declined: this is the state every automatic path must respect.
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    assert!(consent_open(&ws, cx));
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    assert!(!consent_auto(&ws, cx), "Not now is recorded");
-    assert_eq!(http.seen().len(), 0, "the declined request sent HTTP");
-    assert_eq!(mock.calls(), 0, "the declined request called the model");
-
-    let cases = [
-        Automatic::Read,
-        Automatic::Relations,
-        Automatic::VoiceRoute,
-        Automatic::VoiceTitle,
-        Automatic::FiledRead,
-    ];
-    for case in cases {
-        ws.update(cx, |w, cx| match case {
-            Automatic::Read => w.reader_evaluate(cx),
-            Automatic::Relations => {
-                let asked_by = cx.entity_id();
-                w.graph
-                    .update(cx, |g, cx| g.start_library_pass(asked_by, cx));
-            }
-            Automatic::VoiceRoute => w.voice_route_ai(cx),
-            Automatic::VoiceTitle => w.voice_maybe_title(cx),
-            Automatic::FiledRead => w.voice_read_filed(&id, &filed, cx),
-        });
-        assert_eq!(
-            http.seen().len(),
-            0,
-            "{case:?} reached the HTTP transport after Not now"
-        );
-        assert_eq!(mock.calls(), 0, "{case:?} reached MockLlm after Not now");
-    }
-}
-
-#[gpui::test]
-fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    let mock = fake_bridge(&ws, cx);
-    let (id, path, text) = ws.update(cx, |w, cx| {
-        w.set_pref(|p| p.voice.read_after_filing = true, cx);
-        let (path, text) = w.reader_note(cx).expect("the open note");
-        (w.current.clone().expect("open"), path, text)
-    });
-    let _ = path;
-    let filed = delu_voice::Filed {
-        text: text.clone(),
-        range: 0..text.len(),
-        hash: delu_voice::hash_bytes(&text),
-        quote: String::new(),
-        first_block: None,
-    };
-    ws.update(cx, |w, cx| w.voice_read_filed(&id, &filed, cx));
-    assert_eq!(mock.calls(), 0, "the filed read sent while held");
-    assert!(consent_open(&ws, cx));
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::VoiceRead {
-            id: id.clone(),
-            filed: filed.clone(),
-        })
-    );
-
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    ws.update(cx, |w, cx| w.voice_read_filed(&id, &filed, cx));
-    assert!(!consent_open(&ws, cx), "Not now re-armed an automatic send");
-    assert_eq!(mock.calls(), 0);
-}
-
-/// Sheets are bounded by live windows: closing a window drops its state on the next draw, and
-/// opening and closing windows does not accumulate entries.
-#[gpui::test]
-async fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
-    let (a, cx) = open_with_note(cx);
-    draw(cx, &a, (1360., 900.));
-    ready_remote(&a, cx);
-    draw(cx, &a, (1360., 900.));
-    a.update(cx, |_, cx| crate::delu_consent::review(cx));
-    assert_eq!(cx.update(|_, app| crate::delu_consent::sheet_count(app)), 1);
-
-    let mut handles = Vec::new();
-    for _ in 0..2 {
-        let h = cx
-            .update(|_window, app| {
-                app.open_window(gpui::WindowOptions::default(), |window, app| {
-                    gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
-                })
-            })
-            .await
-            .expect("a window");
-        h.update(cx, |_, _, cx| crate::delu_consent::review(cx))
-            .expect("review");
-        handles.push(h);
-    }
-    assert_eq!(cx.update(|_, app| crate::delu_consent::sheet_count(app)), 3);
-    handles
-        .pop()
-        .expect("one")
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("closed");
-    draw(cx, &a, (1360., 900.));
-    assert_eq!(cx.update(|_, app| crate::delu_consent::sheet_count(app)), 2);
-    for h in handles.drain(..) {
-        h.update(cx, |_, window, _| window.remove_window())
-            .expect("closed");
-    }
-    draw(cx, &a, (1360., 900.));
-    assert_eq!(cx.update(|_, app| crate::delu_consent::sheet_count(app)), 1);
-
-    // Repeating it does not grow the Vec: one entry per live window at most.
-    for _ in 0..20 {
-        let h = cx
-            .update(|_window, app| {
-                app.open_window(gpui::WindowOptions::default(), |window, app| {
-                    gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
-                })
-            })
-            .await
-            .expect("a window");
-        h.update(cx, |_, _, cx| crate::delu_consent::review(cx))
-            .expect("review");
-        h.update(cx, |_, window, _| window.remove_window())
-            .expect("closed");
-        draw(cx, &a, (1360., 900.));
-        assert_eq!(cx.update(|_, app| crate::delu_consent::sheet_count(app)), 1);
-    }
-}
-
-/// An automatic read opens the sheet once; after Not now it never reopens by itself.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn an_automatic_read_opens_the_sheet_but_not_after_not_now(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    let mock = fake_bridge(&ws, cx);
-    let opened = ws.update(cx, |_, cx| {
-        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
-    });
-    assert!(opened && consent_open(&ws, cx));
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::AutoRead)
-    );
-    assert_eq!(mock.calls(), 0);
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    let again = ws.update(cx, |_, cx| {
-        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
-    });
-    assert!(!again && !consent_open(&ws, cx));
-    assert_eq!(mock.calls(), 0);
-}
-
-/// The hold covers the sends that are not Check me: a run handed to `reader_start`, and Argue
-/// back. Neither reaches the client, and the reply waits for the sheet.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn the_hold_stops_a_run_and_argue_back(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1360., 900.));
-    let mock = fake_bridge(&ws, cx);
-    assert!(
-        ws.read_with(cx, |w, _| w.reader.consent_held),
-        "the hold is on"
-    );
-
-    let run = ws.update(cx, |w, _cx| {
-        let path = w.reader.path.clone().expect("a note is open");
-        w.reader
-            .bridge
-            .as_mut()
-            .expect("bridge")
-            .check_me(&path)
-            .expect("a run")
-    });
-    let before = mock.calls();
-    ws.update(cx, |w, cx| w.reader_start(run, cx));
-    cx.run_until_parked();
-    assert_eq!(mock.calls(), before, "a run sent while held");
-
-    ws.update(cx, |w, cx| {
-        w.reader_reply("an-annotation", "my own words", cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(mock.calls(), before, "Argue back sent while held");
-    assert!(consent_open(&ws, cx));
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::Reply {
-            id: "an-annotation".to_owned(),
-            body: "my own words".to_owned(),
-        })
-    );
-}
-
-/// A new callout keeps the writer's last colours but not a remembered glyph:
-/// the pear `!` is the default, a picked emoji stays with its callout.
-#[gpui::test]
-fn new_callouts_keep_the_last_colour_but_not_the_last_emoji(cx: &mut TestAppContext) {
-    use crate::model::BlockKind;
-    let (ws, cx) = open_with_note(cx);
-    let kind = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note is open")
-                .read(cx)
-                .new_callout_kind()
-        })
-    };
-    crate::editor::emoji::save_callout(None, None, Some("💡"));
-    assert_eq!(
-        kind(&ws, cx),
-        BlockKind::Callout {
-            emoji: "!".into(),
-            bg: None,
-            border: None,
-            text_color: None,
-            md: Some("note".into()),
-        },
-        "plain, with the pear glyph"
-    );
-    crate::editor::emoji::save_callout(Some("light-blue"), Some("blue"), None);
-    assert_eq!(
-        kind(&ws, cx),
-        BlockKind::Callout {
-            emoji: "!".into(),
-            bg: Some(crate::model::ColorName("light-blue".into())),
-            border: Some(crate::model::ColorName("blue".into())),
-            text_color: None,
-            md: Some("note".into()),
-        },
-        "the last colours are kept"
-    );
-    crate::editor::emoji::save_callout(None, None, None);
-}
-
-/// Typing `[[` opens the link picker, Enter makes a wiki chip, and Esc leaves
-/// the raw text; the phone toolbar's `[[` key takes the same path.
-#[gpui::test]
-fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
-    use crate::editor::links::MentionKind;
-    use delu_doc::editor::core::{Pos, Selection};
-    let (ws, cx) = open_library(cx, &["Ideas", "Parking"]);
-    let parking = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.title == "Parking")
-            .map(|e| e.id.clone())
-            .expect("Parking is listed")
-    });
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&parking, window, cx)));
-    draw(cx, &ws, (1360., 900.));
-    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
-    let caret = |ed: &Entity<crate::editor::view::Editor>, cx: &mut VisualTestContext| {
-        ed.update(cx, |e, cx| {
-            let b = e.core.units()[1].id;
-            let end = e.core.len_of(b);
-            e.core.sel = Selection::caret(Pos::new(b, end));
-            cx.notify();
-        });
-        cx.update(|window, cx| window.focus(&ed.read(cx).focus.clone(), cx));
-    };
-    caret(&ed, cx);
-    cx.simulate_input("[[");
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert!(
-            e.mention
-                .as_ref()
-                .is_some_and(|m| m.kind == MentionKind::Wiki),
-            "the picker is open"
-        );
-    });
-    cx.simulate_keystrokes("enter");
-    let (text, link) = ed.read_with(cx, |e, _| {
-        let t = e.core.text_of(e.core.units()[1].id).expect("text");
-        (
-            t.text.clone(),
-            t.spans()
-                .find_map(|(_, m)| m.link.clone())
-                .expect("the link mark"),
-        )
-    });
-    assert!(text.ends_with("Ideas"), "{text}");
-    assert_eq!(link, "delu-wiki:Ideas", "the writer's mark");
-
-    // Esc leaves the raw query, and the next parse can chipify it.
-    caret(&ed, cx);
-    cx.simulate_input("[[Park");
-    cx.simulate_keystrokes("escape");
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert!(e.mention.is_none(), "Esc closed the picker");
-        let t = e.core.text_of(e.core.units()[1].id).expect("text");
-        assert!(t.text.ends_with("[[Park"), "{}", t.text);
-    });
-
-    // The phone toolbar's `[[` key opens the same picker.
-    cx.update(|window, cx| {
-        let ed = ed.clone();
-        ed.update(cx, |e, cx| e.touch_insert("[[", window, cx));
-    });
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        assert!(
-            e.mention
-                .as_ref()
-                .is_some_and(|m| m.kind == MentionKind::Wiki),
-            "the touch key opens the picker"
-        );
-    });
-}
-
-/// The selection bar puts Highlight and Note first (DESIGN.md §7), fits at
-/// 1000, and a click on the top bar puts it away while the selection stays.
-#[gpui::test]
-fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, point};
-    let (ws, cx) = open_with_text(
-        cx,
-        "# Parking\n\nCities copy the same parking quota from each other.\n",
-    );
-    draw(cx, &ws, (1440., 900.));
-    cx.update(|window, cx| {
-        let ed = ws.read(cx).editor.clone().expect("the note is open");
-        window.focus(&ed.read(cx).focus.clone(), cx);
-    });
-    select_words(&ws, cx, "parking quota");
-    draw(cx, &ws, (1440., 900.));
-    let hl = cx
-        .debug_bounds("tb-highlight")
-        .expect("Highlight on the bar");
-    let note = cx.debug_bounds("tb-note").expect("Note on the bar");
-    assert!(
-        hl.origin.x < note.origin.x,
-        "Highlight, then Note: {hl:?} {note:?}"
-    );
-    draw(cx, &ws, (1000., 900.));
-    let hl = cx
-        .debug_bounds("tb-highlight")
-        .expect("Highlight fits at 1000");
-    assert!(
-        hl.right() <= px(1000.),
-        "the bar stays inside the pane: {hl:?}"
-    );
-    // A press on the top bar hides the bar; the words stay selected.
-    let before = ws.read_with(cx, note_place);
-    cx.simulate_click(point(px(500.), px(6.)), Modifiers::none());
-    draw(cx, &ws, (1000., 900.));
-    assert!(
-        cx.debug_bounds("tb-highlight").is_none(),
-        "the bar went with the click"
-    );
-    assert_eq!(ws.read_with(cx, note_place), before);
-}
-
-/// A new note starts with the caret in its title (audit #53): the title is
-/// where a writer names the note, and its 38 px line is not a block heading.
-#[gpui::test]
-fn a_new_note_starts_in_the_title(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.new_doc(window, cx)));
-    cx.run_until_parked();
-    draw(cx, &ws, (1360., 900.));
-    ws.read_with(cx, |w, cx| {
-        let ed = w.editor.as_ref().expect("the new note is open");
-        let e = ed.read(cx);
-        assert_eq!(
-            e.core.sel.head.block,
-            delu_doc::editor::core::TITLE,
-            "the caret is in the title"
-        );
-    });
-}
-
-/// ⌘\ works the phone drawer, as the top-left control does (S2): it opens over
-/// the note, closes on the second press with the caret kept and the keys left
-/// down, and does nothing on the library screen. A tablet keeps it too.
-#[gpui::test]
-fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
-    cx.update(|window, cx| {
-        let ed = ws.read(cx).editor.clone().expect("the note is open");
-        window.focus(&ed.read(cx).focus.clone(), cx);
-    });
-    cx.simulate_keystrokes("cmd-\\");
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        ws.read_with(cx, |w, _| w.mobile.drawer),
-        "the key opens the drawer"
-    );
-    // its rows are drawn (the slide is motion, not content)
-    let cur = ws
-        .read_with(cx, |w, _| w.current.clone())
-        .expect("the note");
-    assert!(
-        cx.debug_bounds(Box::leak(format!("tr-doc-{cur}").into_boxed_str()))
-            .is_some(),
-        "the drawer is drawn"
-    );
-    cx.simulate_keystrokes("cmd-\\");
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        !ws.read_with(cx, |w, _| w.mobile.drawer),
-        "a second press shuts it"
-    );
-    assert!(
-        !editor_focused(&ws, cx),
-        "the keys stay down; a tap in the text takes them"
-    );
-
-    // The library screen is the phone's home, not an overlay.
-    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
-    let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
-    draw(cx, &ws, (390., 844.));
-    cx.simulate_keystrokes("cmd-\\");
-    draw(cx, &ws, (390., 844.));
-    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer));
-    assert_eq!(ws.read_with(cx, |w, _| w.sidebar_open), sidebar);
-
-    // A tablet's drawer still answers the key.
-    ws.update(cx, |w, cx| w.show_view(View::Doc, cx));
-    draw(cx, &ws, (820., 1100.));
-    cx.simulate_keystrokes("cmd-\\");
-    draw(cx, &ws, (820., 1100.));
-    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
-}
-
 // ---- QA 50: the consent sheet and the hold (Web QA 50, 5 Dec 2026)
-
-/// The read-only guide closes from its Close button, its ✕, a press on the scrim and Esc. Every
-/// one of them runs inside this window's own update, so none may enter it again: QA 50 P1-1 froze
-/// at 1440 with a `RefCell` borrow loop after Close.
-#[gpui::test]
-fn the_network_guide_closes_from_every_way_out(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    for (w, h) in [(1440., 900.), (390., 844.)] {
-        for way in 0..4 {
-            ws.update_in(cx, |w, window, cx| w.open_network_guide(window, cx));
-            draw(cx, &ws, (w, h));
-            assert!(
-                cx.debug_bounds("network-guide-mask").is_some(),
-                "{w}: the guide is drawn"
-            );
-            match way {
-                0 => {
-                    let b = cx
-                        .debug_bounds("network-guide-close")
-                        .unwrap_or_else(|| panic!("{w}: the Close button"));
-                    cx.simulate_click(b.center(), gpui::Modifiers::none());
-                }
-                1 => {
-                    let b = cx
-                        .debug_bounds("dialog-close")
-                        .unwrap_or_else(|| panic!("{w}: the ✕"));
-                    cx.simulate_click(b.center(), gpui::Modifiers::none());
-                }
-                2 => {
-                    // the scrim: its corner, clear of the centred card
-                    let m = cx
-                        .debug_bounds("network-guide-mask")
-                        .unwrap_or_else(|| panic!("{w}: the scrim"));
-                    cx.simulate_click(
-                        gpui::point(m.origin.x + px(6.), m.origin.y + px(6.)),
-                        gpui::Modifiers::none(),
-                    );
-                }
-                _ => cx.simulate_keystrokes("escape"),
-            }
-            draw(cx, &ws, (w, h));
-            assert!(
-                ws.read_with(cx, |w, _| w.guide.is_none()),
-                "{w}, way {way}: the guide closed"
-            );
-            assert!(
-                cx.debug_bounds("network-guide-mask").is_none(),
-                "{w}, way {way}: it is gone"
-            );
-        }
-    }
-}
-
-/// A held bar keeps "held until you choose" where a plain status line would fold into its counter.
-/// QA 50 P2-1: at 1440 the Connections pill took the room, so the hold vanished from the top bar.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn the_held_chip_stays_in_the_top_bar_where_a_status_would_fold(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, &long_note());
-    // 1000 with the library beside it is the narrowest desktop bar; the status line folds here.
-    ws.update(cx, |w, cx| {
-        w.sidebar_open = true;
-        w.sidebar_auto_hidden = false;
-        cx.notify();
-    });
-    draw(cx, &ws, (1000., 900.));
-    assert!(
-        cx.debug_bounds("reader-held").is_none(),
-        "a plain status line folds at this width"
-    );
-    ready_remote(&ws, cx);
-    for (w, h) in [(1000., 900.), (1440., 900.), (820., 1100.)] {
-        draw(cx, &ws, (w, h));
-        let b = cx
-            .debug_bounds("reader-held")
-            .unwrap_or_else(|| panic!("{w}: the held chip is drawn"));
-        assert!(
-            b.right() <= px(w) && b.origin.x >= px(0.),
-            "{w}: the held chip is inside the bar: {b:?}"
-        );
-        assert!(
-            f32::from(b.size.width) >= 28.,
-            "{w}: it keeps its words, not a cut glyph: {b:?}"
-        );
-    }
-}
 
 /// A `MockLlm` run's first card id, once the margin has one: the real `check_me` path, so the
 /// card has a stored annotation that Argue back can answer.
@@ -9085,1261 +1053,29 @@ fn a_card(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     })
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn reply_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    use gpui::Focusable as _;
+/// A finger's event to the window, as the recognizer dispatches it. GPUI reports a tap as a down
+/// and an up on release, so the check's press and action are the touch layer's. The bool is the
+/// event's `default_prevented`: true when the layer claimed a touch that began on a check.
+fn finger(
+    cx: &mut VisualTestContext,
+    phase: gpui::TouchPhase,
+    from: gpui::Point<gpui::Pixels>,
+    at: gpui::Point<gpui::Pixels>,
+) -> bool {
+    use gpui::InputEvent as _;
     cx.update(|window, cx| {
-        ws.read_with(cx, |w, cx| {
-            w.reader
-                .reply_field
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
-        })
+        window
+            .dispatch_event(
+                gpui::TouchDragEvent {
+                    phase,
+                    start_position: from,
+                    position: at,
+                }
+                .to_platform_input(),
+                cx,
+            )
+            .default_prevented
     })
-}
-
-/// QA 50 P2-2: a pointer on Argue back opened nothing: the card's own click toggled it shut and
-/// took the caret back to the note. It opens the reply field, that field keeps the card open, and
-/// a held reply opens the sheet; Turn on Delu sends it once.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn argue_back_opens_with_a_pointer_and_a_held_reply_opens_the_sheet(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 900.));
-    let id = a_card(&ws, cx);
-    for (w, h) in [(1440., 900.), (820., 1100.)] {
-        // the layout takes a frame after a width change; open the card once it has, so its margin
-        // is the one that width draws (a column at 1440, the gutter at 820)
-        draw(cx, &ws, (w, h));
-        draw(cx, &ws, (w, h));
-        // each width starts held: the width before chose Turn on Delu
-        ready_remote(&ws, cx);
-        let mock = fake_bridge(&ws, cx);
-        ws.update_in(cx, |w, window, cx| {
-            w.reader_select(None, window, cx);
-            w.reader_select(Some(id.clone()), window, cx);
-        });
-        draw(cx, &ws, (w, h));
-        draw(cx, &ws, (w, h));
-        // Argue back is a button on the desktop column and the reply pill on the tablet's card
-        let opener = cx
-            .debug_bounds("note-argue")
-            .or_else(|| cx.debug_bounds("reply-pill"))
-            .unwrap_or_else(|| panic!("{w}: Argue back is drawn"));
-        cx.simulate_click(opener.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (w, h));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.reader.selected.clone()),
-            Some(id.clone()),
-            "{w}: the card stays open"
-        );
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.reader.replying.clone()),
-            Some(id.clone()),
-            "{w}: the reply field opens"
-        );
-        assert!(reply_focused(&ws, cx), "{w}: the field has the caret");
-
-        ws.update(cx, |w, cx| {
-            w.reader
-                .reply_field
-                .update(cx, |f, cx| f.set_text("My words", cx))
-        });
-        let before = mock.calls();
-        if w < 1000. {
-            // the tablet card's send arrow, which was inert (QA 50 P2-2)
-            let send = cx
-                .debug_bounds("reply-send")
-                .unwrap_or_else(|| panic!("{w}: the send arrow is drawn"));
-            cx.simulate_click(send.center(), gpui::Modifiers::none());
-        } else {
-            cx.simulate_keystrokes("enter");
-        }
-        draw(cx, &ws, (w, h));
-        assert!(consent_open(&ws, cx), "{w}: the held reply opens the sheet");
-        assert_eq!(
-            consent_pending(&ws, cx),
-            Some(crate::delu_consent::Action::Reply {
-                id: id.clone(),
-                body: "My words".to_owned(),
-            })
-        );
-        assert_eq!(mock.calls(), before, "{w}: nothing sent while held");
-        ws.update(cx, |w, cx| w.consent_confirm(cx));
-        cx.run_until_parked();
-        assert_eq!(mock.calls(), before + 1, "{w}: Turn on Delu sends it once");
-        // a fresh sheet for the next width; the card is opened again after its resize
-        cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
-    }
-}
-
-/// QA 50 P2-3: on a phone the open margin sheet and the consent sheet were both drawn, the
-/// margin's over Turn on Delu and Not now. Only the consent sheet is drawn, and its buttons work.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (390., 844.));
-    let id = a_card(&ws, cx);
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (390., 844.));
-    ws.update_in(cx, |w, window, cx| {
-        w.reader_select(Some(id.clone()), window, cx)
-    });
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("touch-sheet").is_some(),
-        "the margin sheet is up"
-    );
-    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    draw(cx, &ws, (390., 844.));
-    // a deferred layer takes the window's size from the frame before; the second draw is the one
-    // that lays the sheet out for this window (a person sees the settled frame too)
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("consent-sheet").is_some(),
-        "the consent sheet is up"
-    );
-    assert!(
-        cx.debug_bounds("touch-sheet").is_none(),
-        "the margin sheet is not drawn under it"
-    );
-    // The sheet's own place in the frame, and a pointer on it, are the browser's to confirm (the
-    // test window lays a deferred layer against the page it draws, not the 390 x 844 viewport);
-    // here both buttons are drawn in order, and the choice closes the sheet and hands the window
-    // back to the margin.
-    let b = cx
-        .debug_bounds("consent-turn-on")
-        .expect("Turn on Delu is drawn");
-    let n = cx
-        .debug_bounds("consent-not-now")
-        .expect("Not now is drawn");
-    assert!(
-        b.bottom() <= n.origin.y,
-        "Not now sits under Turn on Delu: {b:?} {n:?}"
-    );
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
-    draw(cx, &ws, (390., 844.));
-    assert!(!consent_open(&ws, cx), "the choice closed the sheet");
-    assert!(
-        !ws.read_with(cx, |w, _| w.reader.consent_held),
-        "Turn on Delu confirmed the provider"
-    );
-    assert!(
-        cx.debug_bounds("touch-sheet").is_some(),
-        "the margin sheet is back after the choice"
-    );
-}
-
-/// A phone's safe area can arrive after the sheet's first frame (a browser bar collapsing, a home
-/// indicator appearing). The sheet must reflow to it, and its hitboxes must move with the paint: a
-/// tap at the old painted center then lands on Not now, 58 px below, never on the primary; the new
-/// painted center confirms.
-#[gpui::test]
-fn a_phone_consent_sheet_refits_when_the_safe_area_arrives(cx: &mut TestAppContext) {
-    // The paint offsets come from the arrival animation, which a test's clock does not advance:
-    // pin it settled so the bounds are the final frame's.
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(300)));
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (390., 844.));
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    let before = cx
-        .debug_bounds("consent-turn-on")
-        .expect("Turn on Delu is drawn");
-    let before_not_now = cx
-        .debug_bounds("consent-not-now")
-        .expect("Not now is drawn");
-    crate::delu_mobile::set_safe(crate::delu_mobile::Insets {
-        bottom: 58.,
-        ..Default::default()
-    });
-    // gpui_web's safe-area observer calls window.refresh() when the probe's box changes.
-    ws.update(cx, |_, cx| cx.notify());
-    draw(cx, &ws, (390., 844.));
-    let after = cx
-        .debug_bounds("consent-turn-on")
-        .expect("Turn on Delu is still drawn");
-    let after_not_now = cx
-        .debug_bounds("consent-not-now")
-        .expect("Not now is still drawn");
-    assert_eq!(
-        before.origin.y - after.origin.y,
-        px(58.),
-        "the sheet moved up by the new safe inset: {before:?} -> {after:?}"
-    );
-    assert_eq!(
-        before_not_now.origin.y - after_not_now.origin.y,
-        px(58.),
-        "both buttons move together: {before_not_now:?} -> {after_not_now:?}"
-    );
-    assert!(
-        before.center().y > after.bottom()
-            && after_not_now.origin.y <= before.center().y
-            && before.center().y <= after_not_now.bottom(),
-        "the old painted center is on Not now, not the primary: new {after:?} {after_not_now:?}, old center {:?}",
-        before.center()
-    );
-    // The pointer path uses the same geometry as the paint: the new center confirms, once.
-    cx.simulate_click(after.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        !consent_open(&ws, cx),
-        "a click at the painted center closed the sheet"
-    );
-    assert!(
-        !ws.read_with(cx, |w, _| w.reader.consent_held),
-        "it was Turn on Delu that confirmed"
-    );
-    crate::delu_mobile::clear_safe();
-    crate::design::motion::freeze(None);
-}
-
-/// QA 50 P3-6: at 820 and 390 a tap on a margin glyph did nothing, and only a tap on the
-/// annotation's text line opened its card. The glyph has to be a hit area of its own.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(
-        cx,
-        "# Parking\n\nEveryone hates sitting in traffic, and nobody has ever defended a parking lot in a town square. The evidence is all around us.\n",
-    );
-    draw(cx, &ws, (820., 1100.));
-    let id = a_card(&ws, cx);
-    for (w, h) in [(820., 1100.), (390., 844.)] {
-        // a resize settles the editor's column a frame after the window's; the test takes its
-        // bounds from the frame the app then keeps drawing (as a person's second look does)
-        draw(cx, &ws, (w, h));
-        draw(cx, &ws, (w, h));
-        let b = cx
-            .debug_bounds("glyph-hit")
-            .unwrap_or_else(|| panic!("{w}: the glyph is drawn"));
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (w, h));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.reader.selected.clone()),
-            Some(id.clone()),
-            "{w}: the glyph opens its card, at {b:?}"
-        );
-        ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
-    }
-}
-
-// ---- The writing surface's small effects (docs/plans/gpu-ui-ideas.html W2, W3, W5, A3)
-
-/// The four effects have a Playful path and an instant one; these tests take the
-/// Playful path. Another test running beside this one may leave the process-wide
-/// level elsewhere, so each sets it here.
-fn effect_test_playful() {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
-}
-
-/// W2 "A caret that lands": a jump over a line glides on the frozen clock, from
-/// where the caret was through a point between, and lands exactly with no
-/// overlay left. The pure start/middle/end and Gentle/Off cases are in
-/// `editor::effects`; here the real editor paints it.
-#[gpui::test]
-fn writing_surface_a_caret_jump_glides_and_lands(cx: &mut TestAppContext) {
-    effect_test_playful();
-    use crate::design::motion;
-    use std::time::Duration;
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1360., 900.));
-    let (near, far) = ws.read_with(cx, |w, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        let e = ed.read(cx);
-        let ids: Vec<_> = e.core.units().iter().map(|u| u.id).collect();
-        (ids[1], ids[5])
-    });
-    // The caret on the first paragraph, placed without a jump of its own.
-    ws.update_in(cx, |w, window, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        ed.update(cx, |e, cx| {
-            e.core.sel =
-                delu_doc::editor::core::Selection::caret(delu_doc::editor::core::Pos::new(near, 0));
-            e.changed(window, cx);
-        });
-    });
-    draw(cx, &ws, (1360., 900.));
-    draw(cx, &ws, (1360., 900.));
-    motion::freeze(Some(Duration::ZERO));
-    ws.update(cx, |w, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        ed.update(cx, |e, cx| e.scroll_to_block(far, cx));
-    });
-    draw(cx, &ws, (1360., 900.));
-    let start = cx
-        .debug_bounds("caret-glide")
-        .expect("the caret starts at the paragraph it left");
-    motion::freeze(Some(motion::CARET_GLIDE / 2));
-    draw(cx, &ws, (1360., 900.));
-    let mid = cx
-        .debug_bounds("caret-glide")
-        .expect("the caret is on its way");
-    assert!(
-        mid.origin.y > start.origin.y && mid.origin.y < start.origin.y + px(400.),
-        "the glide travels down the page: {start:?} -> {mid:?}"
-    );
-    motion::freeze(Some(motion::CARET_GLIDE + Duration::from_millis(20)));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("caret-glide").is_none(),
-        "the glide is over and the exact caret is drawn"
-    );
-    motion::freeze(None);
-}
-
-/// W3 "Paragraph fog": turning it on draws the paper veil over the rest of the
-/// page; off (on the settled clock) removes it at once and leaves no overlay.
-#[gpui::test]
-fn writing_surface_paragraph_fog_draws_outside_the_caret_and_off_clears_it(
-    cx: &mut TestAppContext,
-) {
-    effect_test_playful();
-    use crate::design::motion;
-    use std::time::Duration;
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("paragraph-fog").is_some(),
-        "the page outside the paragraph carries the paper fog"
-    );
-    // Let the 240 ms crossfade settle, then turn it off: the fog is gone at once.
-    motion::freeze(Some(Duration::from_millis(300)));
-    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("paragraph-fog").is_none(),
-        "Off is the instant state: no fog at all"
-    );
-    motion::freeze(None);
-}
-
-/// W5 "The typographer's blink": after a pause the mono hint appears beside the
-/// substituted em dash, and after its 700 ms it is gone.
-#[gpui::test]
-fn writing_surface_the_typographers_hint_waits_then_shows_and_goes(cx: &mut TestAppContext) {
-    effect_test_playful();
-    use crate::design::motion;
-    use gpui::EntityInputHandler as _;
-    use std::time::Duration;
-    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
-    draw(cx, &ws, (1360., 900.));
-    // The caret goes to the end of the body paragraph: an opening quote in the
-    // title would have text after it, and the hint never appears mid-word.
-    let (block, end) = ws.read_with(cx, |w, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        let e = ed.read(cx);
-        let block = e.core.units().last().expect("the body").id;
-        let end = e.core.text_of(block).map_or(0, |t| t.len());
-        (block, end)
-    });
-    ws.update_in(cx, |w, window, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        let focus = ed.read(cx).focus.clone();
-        window.focus(&focus, cx);
-        ed.update(cx, |e, cx| {
-            e.core.sel = delu_doc::editor::core::Selection::caret(
-                delu_doc::editor::core::Pos::new(block, end),
-            );
-            e.changed(window, cx);
-        });
-    });
-    draw(cx, &ws, (1360., 900.));
-    motion::freeze(Some(Duration::ZERO));
-    ws.update_in(cx, |w, window, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        ed.update(cx, |e, cx| {
-            e.replace_text_in_range(None, "He said --", window, cx);
-        });
-    });
-    draw(cx, &ws, (1360., 900.));
-    let text = ws.read_with(cx, |w, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        let e = ed.read(cx);
-        e.core
-            .text_of(e.core.sel.head.block)
-            .map(|t| t.text.clone())
-            .unwrap_or_default()
-    });
-    assert!(
-        text.ends_with('\u{2014}'),
-        "the dashes became an em dash: {text:?}"
-    );
-    assert!(
-        cx.debug_bounds("typography-hint").is_none(),
-        "no hint before the writer pauses"
-    );
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
-    motion::freeze(Some(motion::MICRO));
-    // One frame may still be the one the timer landed after; the next draws the hint.
-    draw(cx, &ws, (1360., 900.));
-    draw(cx, &ws, (1360., 900.));
-    let probe = ws.read_with(cx, |w, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        ed.read(cx).typography_probe()
-    });
-    assert!(
-        cx.debug_bounds("typography-hint").is_some(),
-        "the pause passed: the hint is beside the glyph; probe {probe:?}"
-    );
-    motion::freeze(Some(motion::HINT + Duration::from_millis(20)));
-    draw(cx, &ws, (1360., 900.));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("typography-hint").is_none(),
-        "the hint has had its 700 ms and is gone"
-    );
-    motion::freeze(None);
-}
-
-/// QA 59: the keyboard toolbar rides on the IME (design-notes 11.8). It is drawn whenever the
-/// caret is in the note and the keyboard is up: at cold launch, and after a physical key arrives
-/// while the IME stays up. "Hide keyboard" takes it away until the IME is shown again.
-#[gpui::test]
-fn writing_surface_the_keyboard_toolbar_follows_the_ime(cx: &mut TestAppContext) {
-    use delu_doc::editor::core::{Pos, Selection};
-    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    crate::delu_mobile::set_keyboard(320.);
-    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
-    draw(cx, &ws, (390., 844.));
-    // The note is open and the caret sits in the body paragraph, as after opening a note.
-    ws.update_in(cx, |w, window, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        let focus = ed.read(cx).focus.clone();
-        window.focus(&focus, cx);
-        ed.update(cx, |e, cx| {
-            let block = e.core.units().last().expect("the body").id;
-            let end = e.core.text_of(block).map_or(0, |t| t.len());
-            e.core.sel = Selection::caret(Pos::new(block, end));
-            e.changed(window, cx);
-        });
-    });
-    draw(cx, &ws, (390., 844.));
-    let at = cx
-        .debug_bounds("kb-toolbar")
-        .expect("the IME is up and the caret is in the note: the toolbar rides on it");
-    // A physical key while the IME stays up (Ctrl+Z injected by adb, or a tablet's keyboard with
-    // the on-screen one open): hints come on, and the toolbar stays — the IME is what it sits on.
-    cx.simulate_keystrokes("ctrl-z");
-    draw(cx, &ws, (390., 844.));
-    let after_key = cx
-        .debug_bounds("kb-toolbar")
-        .expect("a physical key does not take the toolbar away while the IME is up");
-    assert_eq!(after_key, at, "it stays where it was");
-    // Hide keyboard (the right-hand key) puts it away; showing the IME again brings it back.
-    cx.simulate_click(
-        point(after_key.right() - px(22.), after_key.center().y),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("kb-toolbar").is_none(),
-        "Hide keyboard takes the toolbar away"
-    );
-    // The IME hides, then the next tap in the text shows it again: an inset change, which the
-    // platform reports by refreshing the window.
-    crate::delu_mobile::set_keyboard(0.);
-    cx.update(|window, _| window.refresh());
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("kb-toolbar").is_none(),
-        "no IME: there is nothing to sit on"
-    );
-    crate::delu_mobile::set_keyboard(320.);
-    cx.update(|window, _| window.refresh());
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("kb-toolbar").is_some(),
-        "the IME is shown again: the toolbar is back"
-    );
-    crate::delu_mobile::set_keyboard(0.);
-}
-
-/// QA 59: a composition the IME finishes without a text edit is committed text, and the smart
-/// punctuation runs on it then — Gboard's "..." stayed three dots. The commit also opens no undo
-/// step that does nothing: one Undo is one visible change, and Redo puts the glyph back.
-#[gpui::test]
-fn writing_surface_a_finalised_composition_runs_the_shortcuts(cx: &mut TestAppContext) {
-    use delu_doc::editor::core::{Pos, Selection};
-    use gpui::EntityInputHandler as _;
-    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
-    draw(cx, &ws, (1360., 900.));
-    let (block, end) = ws.read_with(cx, |w, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        let e = ed.read(cx);
-        let block = e.core.units().last().expect("the body").id;
-        let end = e.core.text_of(block).map_or(0, |t| t.len());
-        (block, end)
-    });
-    ws.update_in(cx, |w, window, cx| {
-        let ed = w.editor.clone().expect("the note is open");
-        let focus = ed.read(cx).focus.clone();
-        window.focus(&focus, cx);
-        ed.update(cx, |e, cx| {
-            e.core.sel = Selection::caret(Pos::new(block, end));
-            e.changed(window, cx);
-            e.replace_text_in_range(None, "He said ", window, cx);
-            // Gboard composes the three dots: they are in the document and marked. The IME
-            // finishes by clearing the composition, with no text edit.
-            e.replace_and_mark_text_in_range(None, "...", None, window, cx);
-            e.unmark_text(window, cx);
-        });
-    });
-    draw(cx, &ws, (1360., 900.));
-    let read = |cx: &mut VisualTestContext| -> String {
-        ws.read_with(cx, |w, cx| {
-            let ed = w.editor.clone().expect("the note is open");
-            ed.read(cx)
-                .core
-                .text_of(block)
-                .map(|t| t.text.clone())
-                .unwrap_or_default()
-        })
-    };
-    let after_commit = read(cx);
-    assert_eq!(
-        after_commit, "A paragraph.He said \u{2026}",
-        "the committed composition took the ellipsis"
-    );
-    // One tap, one visible change: the substitution's step first (the typed dots come back)...
-    cx.dispatch_action(crate::editor::keymap::Undo);
-    let one = read(cx);
-    assert_eq!(
-        one, "A paragraph.He said ...",
-        "one Undo restores the typed dots"
-    );
-    // ...then the run that led to it; the commit left no step of its own.
-    cx.dispatch_action(crate::editor::keymap::Undo);
-    let two = read(cx);
-    assert_eq!(two, "A paragraph.", "the next Undo takes the whole run");
-    // Redo is the mirror: the typed run, then the glyph.
-    cx.dispatch_action(crate::editor::keymap::Redo);
-    let back = read(cx);
-    assert_eq!(back, one, "the first Redo restores the typed dots");
-    cx.dispatch_action(crate::editor::keymap::Redo);
-    let again = read(cx);
-    assert_eq!(
-        again, after_commit,
-        "the next Redo restores the glyph, not the dots"
-    );
-}
-
-/// A3 "The save pulse": one pear line sweeps along the status hairline over its
-/// 160 ms and is gone; the status word alone carries the state after.
-#[gpui::test]
-fn writing_surface_the_save_pulse_breathes_once(cx: &mut TestAppContext) {
-    effect_test_playful();
-    use crate::design::motion;
-    use std::time::Duration;
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    motion::freeze(Some(Duration::ZERO));
-    ws.update(cx, |w, cx| {
-        w.unsaved = false;
-        w.status = super::SaveStatus::Saved;
-        w.save_pulse = Some(motion::now());
-        w.last_save_pulse = Some(motion::now());
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
-    if let Some(start) = cx.debug_bounds("save-pulse") {
-        assert!(
-            start.size.width <= px(1.),
-            "it starts as a point: {start:?}"
-        );
-    }
-    motion::freeze(Some(Duration::from_millis(80)));
-    draw(cx, &ws, (1360., 900.));
-    let mid = cx.debug_bounds("save-pulse").expect("the breath is out");
-    assert!(
-        mid.size.width > px(100.),
-        "the pear line swept along the hairline: {mid:?}"
-    );
-    motion::freeze(Some(Duration::from_millis(200)));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("save-pulse").is_none(),
-        "the 160 ms are over; nothing redraws"
-    );
-    motion::freeze(None);
-}
-
-/// The Perf HUD's frame ring, end to end on the vendored GPUI: a drawn workspace reports all three
-/// draw phases, and they are within the frame's total. Taffy 0.16 does its layout in prepaint, so
-/// the request-layout phase is the views' own work and prepaint carries the layout engine.
-#[cfg(feature = "perf-hud")]
-mod perf_hud_frame {
-    use super::{draw, open};
-    use gpui::TestAppContext;
-    use gpui::render_counts::{FRAME_SAMPLES, FrameSample};
-
-    #[gpui::test]
-    fn a_drawn_frame_reports_its_phases(cx: &mut TestAppContext) {
-        let _hud = crate::perf_hud::test_lock();
-        let (ws, cx) = open(cx);
-        gpui::render_counts::set_frame_recording(true);
-        draw(cx, &ws, (1100., 800.));
-        draw(cx, &ws, (1100., 800.));
-        // The test platform draws without presenting; the scene counts are recorded at present.
-        cx.update(|window, _| window.present_if_needed());
-        let mut samples = [FrameSample::default(); FRAME_SAMPLES];
-        let n = gpui::render_counts::copy_frames(&mut samples);
-        let last = samples[..n].last().expect("a drawn frame");
-        assert!(last.draw_ns > 0, "{last:?}");
-        assert!(last.request_layout_ns > 0, "{last:?}");
-        assert!(last.prepaint_ns > 0, "{last:?}");
-        assert!(last.paint_ns > 0, "{last:?}");
-        let phases = last
-            .request_layout_ns
-            .saturating_add(last.prepaint_ns)
-            .saturating_add(last.paint_ns);
-        assert!(phases <= last.draw_ns, "{last:?}");
-        // The presented scene carries the window's chrome and every primitive is in the replay
-        // log. (The test window's text system draws no glyph sprites, so only the quads are a
-        // count the test can rely on.)
-        assert!(last.scene.quads > 0, "{last:?}");
-        assert!(last.scene.paint_operations >= last.scene.quads, "{last:?}");
-        gpui::render_counts::set_frame_recording(false);
-    }
-
-    #[gpui::test]
-    fn a_cross_block_text_drag_draw_stays_under_the_frame_budget(cx: &mut TestAppContext) {
-        use super::{body_text, caret_point, draw, open_with_text, select_text, text_blocks};
-        let _hud = crate::perf_hud::test_lock();
-        let (ws, cx) = open_with_text(
-            cx,
-            "# N\n\none two three four five\n\nsix seven eight nine ten\n",
-        );
-        draw(cx, &ws, (1200., 800.));
-        let blocks = text_blocks(&ws, cx);
-        let (a, _) = blocks[0];
-        let (b, b_len) = blocks[1];
-        select_text(&ws, cx, a, 4, 13);
-        draw(cx, &ws, (1200., 800.));
-        let press = caret_point(&ws, cx, a, 6) + gpui::point(gpui::px(2.), gpui::px(6.));
-        let target = caret_point(&ws, cx, b, b_len.saturating_sub(3))
-            + gpui::point(gpui::px(2.), gpui::px(6.));
-        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-        cx.simulate_mouse_move(
-            target,
-            Some(gpui::MouseButton::Left),
-            gpui::Modifiers::none(),
-        );
-        gpui::render_counts::set_frame_recording(true);
-        draw(cx, &ws, (1200., 800.));
-        cx.update(|window, _| window.present_if_needed());
-        let mut samples = [FrameSample::default(); FRAME_SAMPLES];
-        let n = gpui::render_counts::copy_frames(&mut samples);
-        let last = samples[..n].last().expect("a drawn drag frame");
-        eprintln!(
-            "text drag draw_ns={} paint_ns={}",
-            last.draw_ns, last.paint_ns
-        );
-        assert!(
-            last.draw_ns < 50_000_000,
-            "a cross-block drag frame stays under 50 ms: {last:?}"
-        );
-        gpui::render_counts::set_frame_recording(false);
-        assert!(body_text(&ws, cx, a).contains("one"));
-    }
-}
-
-// ---- QA 53: what Turn on Delu sends, and Back closing the guide (Web QA 53, 5 Dec 2026)
-
-/// QA 53 step 5: after Turn on Delu, three proxy POSTs where one held action was expected. Two of
-/// them are the automatic read that was due before the choice: its Jev decision (a provider call),
-/// then the read. The held reply is one send, once. This counts all three on a typical note.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn confirming_sends_the_held_reply_once_and_the_read_that_was_due(cx: &mut TestAppContext) {
-    const TEXT: &str = "# Parking\n\n\
-Cities keep copying the same parking quota from each other and nobody checks the numbers, so \
-every new café opens with more spaces than seats and the rent carries the bill for all of us.\n\
-\n\
-A second paragraph also has enough words for the reader's engine to consider it as a paragraph \
-worth reading on its own, which keeps the note typical rather than special; it says nothing much, \
-and that is the point of a typical note.\n";
-    let (ws, cx) = open_with_text(cx, TEXT);
-    draw(cx, &ws, (1360., 900.));
-    let id = a_card(&ws, cx);
-    ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
-    draw(cx, &ws, (1360., 900.));
-    let (mock, http) = fake_bridge_http(&ws, cx);
-    // the QA's window was focused; the test platform reports its window inactive
-    ws.update(cx, |w, _| w.reader.window_active = true);
-
-    // Replace most of a sentence and leave the paragraph while held: the engine settles it at once
-    // (the caret moved on), which is the automatic read the sheet is holding when the reply goes.
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            let ed = w.editor.clone().expect("editor");
-            window.focus(&ed.read(cx).focus.clone(), cx);
-        })
-    });
-    select_words(
-        &ws,
-        cx,
-        "it says nothing much, and that is the point of a typical note",
-    );
-    cx.simulate_input(
-        "the point of a typical note is that it says very little about anything at all",
-    );
-    draw(cx, &ws, (1360., 900.));
-    select_words(&ws, cx, "Cities keep copying the same parking quota");
-    for _ in 0..6 {
-        draw(cx, &ws, (1360., 900.));
-    }
-    assert!(
-        consent_open(&ws, cx),
-        "the due read opened the sheet while held"
-    );
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::AutoRead)
-    );
-
-    // Argue back while that read is due: the sheet holds the reply instead (the person's send).
-    ws.update(cx, |w, cx| w.reader_reply(&id, "my own words", cx));
-    assert_eq!(
-        consent_pending(&ws, cx),
-        Some(crate::delu_consent::Action::Reply {
-            id: id.clone(),
-            body: "my own words".to_owned(),
-        })
-    );
-    let (calls_before, http_before) = (mock.calls(), http.seen().len());
-
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
-    for _ in 0..12 {
-        cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(250));
-    }
-    cx.run_until_parked();
-
-    let seen = http.seen();
-    assert_eq!(
-        seen.len() - http_before,
-        1,
-        "one decision call for the read: {seen:?}"
-    );
-    assert!(
-        seen.last().is_some_and(|r| r.url.contains("/systemone")),
-        "the decision endpoint, and no other host: {seen:?}"
-    );
-    assert_eq!(
-        mock.calls() - calls_before,
-        2,
-        "the held reply and the read, once each: no duplicate"
-    );
-    assert_eq!(
-        (mock.calls() - calls_before) + (seen.len() - http_before),
-        3,
-        "the three sends of QA 53: the held reply, the decision for the due read, then the read"
-    );
-    ws.read_with(cx, |w, _| {
-        let card = w
-            .reader
-            .cards
-            .iter()
-            .find(|c| c.id == id)
-            .expect("the card the reply answered");
-        assert_eq!(
-            card.thread.iter().filter(|l| l.mine).count(),
-            1,
-            "the author's words join the thread once"
-        );
-    });
-}
-
-/// QA 53 finding 2: browser Back closes the top overlay first, as Esc and Android Back do. The
-/// read-only guide is part of that order at every width (owner decision): the layer closes and the
-/// Settings page under it stays, so Back does not step the route behind the guide.
-#[gpui::test]
-fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    for (w, h) in [(1440., 900.), (390., 844.)] {
-        ws.update(cx, |w, cx| {
-            w.open_settings(Page::General, cx);
-        });
-        draw(cx, &ws, (w, h));
-        assert!(
-            !ws.read_with(cx, |w, _| w.nav_layer_open()),
-            "{w}: the Settings page alone is no layer"
-        );
-        ws.update_in(cx, |w, window, cx| w.open_network_guide(window, cx));
-        draw(cx, &ws, (w, h));
-        assert!(
-            ws.read_with(cx, |w, _| w.nav_layer_open()),
-            "{w}: the guide is the layer Back closes"
-        );
-        ws.update_in(cx, |w, window, cx| w.nav_close_layer(window, cx));
-        draw(cx, &ws, (w, h));
-        assert!(
-            ws.read_with(cx, |w, _| w.guide.is_none()),
-            "{w}: Back closed the guide"
-        );
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.view),
-            View::Settings,
-            "{w}: and left the page under it"
-        );
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.settings_page),
-            Page::General,
-            "{w}: the page did not step behind the guide"
-        );
-        assert!(
-            !ws.read_with(cx, |w, _| w.nav_layer_open()),
-            "{w}: the layer is gone"
-        );
-    }
-}
-
-// ---- QA 54 F1: nothing leaves the hold without Turn on Delu (Web QA 54, 5 Dec 2026)
-
-/// QA 54 F1: after stray clicks on a shifted layout the Delu page showed another provider, a
-/// cadence and a limit, and the top bar read idle instead of held. Every Delu control and the
-/// Delu palette commands are exercised while held: none confirms consent, changes the stored
-/// cadence, or sends. A provider switch is the one legitimate change: a local or keyless provider
-/// has nothing to send, so the hold does not apply (the state QA 54 saw); switching back to the
-/// keyed remote holds again, and only the sheet's Turn on Delu confirms.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
-    use crate::delu_settings::Provider;
-
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1360., 900.));
-    ready_remote(&ws, cx);
-    // a second remote with a key: picking it must hold too, not drop the sheet
-    cx.update(|_, app| {
-        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
-    });
-    draw(cx, &ws, (1360., 900.));
-    let (mock, http) = fake_bridge_http(&ws, cx);
-    ws.update(cx, |w, cx| {
-        w.open_settings(crate::settings::Page::Reader, cx)
-    });
-    for _ in 0..2 {
-        draw(cx, &ws, (1360., 900.));
-    }
-
-    let held = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.reader.consent_held);
-    let sends = |_cx: &mut VisualTestContext| (mock.calls(), http.seen().len());
-    let stored = || crate::settings::prefs().reader.cadence;
-    let assert_still_held = |cx: &mut VisualTestContext, at: &str| {
-        assert!(held(cx), "{at}: the hold is still on");
-        let status = ws.read_with(cx, |w, _| w.reader.status_text());
-        assert!(
-            status.contains("held until you choose"),
-            "{at}: the bar says the hold, not idle ({status})"
-        );
-        let (calls, http_seen) = sends(cx);
-        assert_eq!((calls, http_seen), (0, 0), "{at}: nothing was sent");
-    };
-    let click = |cx: &mut VisualTestContext, name: &'static str, at: &str| {
-        let b = cx
-            .debug_bounds(name)
-            .unwrap_or_else(|| panic!("{at}: {name} is drawn"));
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (1360., 900.));
-    };
-
-    let cadence_before = stored();
-    // (whatever the saved cadence is, no control below may write it while held)
-
-    // Settings cadence: each segment is the sheet's trigger, never a silent write.
-    for (name, at) in [
-        ("reader-cadence-paragraph", "settings Paragraph"),
-        ("reader-cadence-five", "settings Every 5 minutes"),
-        ("reader-cadence-ask", "settings Only when I ask"),
-    ] {
-        click(cx, name, at);
-        assert!(consent_open(&ws, cx), "{at}: the sheet opens");
-        assert_eq!(
-            consent_pending(&ws, cx),
-            None,
-            "{at}: Review, nothing queued"
-        );
-        assert_eq!(
-            stored(),
-            cadence_before,
-            "{at}: the stored cadence did not move"
-        );
-        assert_still_held(cx, at);
-        ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1360., 900.));
-        assert_still_held(cx, at);
-    }
-
-    // The sheet's own cadence rows save only with Turn on Delu (a dismiss writes nothing).
-    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    draw(cx, &ws, (1360., 900.));
-    for (name, at) in [
-        ("consent-cadence-0", "sheet Paragraph"),
-        ("consent-cadence-1", "sheet Every 5 minutes"),
-    ] {
-        click(cx, name, at);
-        assert_eq!(stored(), cadence_before, "{at}: no write before the choice");
-        assert_eq!(consent_pending(&ws, cx), None, "{at}: no request queued");
-        assert_still_held(cx, at);
-    }
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    draw(cx, &ws, (1360., 900.));
-    assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
-    assert_still_held(cx, "sheet Not now");
-
-    // Limits, kinds, battery, the privacy block's Review and guide: settings, never consent.
-    for (name, at) in [
-        ("reader-less", "at most -"),
-        ("reader-more", "at most +"),
-        ("reader-battery", "battery switch"),
-    ] {
-        click(cx, name, at);
-        assert_still_held(cx, at);
-    }
-    // The held hint's Review (the privacy block's own copy is below the left column's fold at this
-    // height; both call the same review): it opens the sheet, never confirms.
-    click(cx, "cadence-review", "held hint Review");
-    assert!(consent_open(&ws, cx), "Review opens the sheet");
-    assert_still_held(cx, "held hint Review");
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    draw(cx, &ws, (1360., 900.));
-    assert_still_held(cx, "held hint Review, dismissed");
-
-    // Every provider row: a keyed remote keeps the hold; a local or keyless one has nothing to
-    // send, so the hold does not apply (the QA 54 state); returning to the keyed remote re-holds.
-    for p in Provider::ALL {
-        let at = format!("provider {}", p.name());
-        let Some(b) = cx.debug_bounds(p.name()) else {
-            continue;
-        };
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (1360., 900.));
-        assert_eq!(mock.calls(), 0, "{at}: nothing sent");
-        assert!(http.seen().is_empty(), "{at}: nothing sent");
-        if p == Provider::Anthropic {
-            assert!(held(cx), "{at}: the keyed remote holds");
-            if consent_open(&ws, cx) {
-                ws.update(cx, |w, cx| w.consent_dismiss(cx));
-                draw(cx, &ws, (1360., 900.));
-            }
-        } else if p.is_remote() && cx.update(|_, app| crate::delu_settings::provider_ready(app, p))
-        {
-            assert!(held(cx), "{at}: another keyed remote holds too");
-            if consent_open(&ws, cx) {
-                ws.update(cx, |w, cx| w.consent_dismiss(cx));
-                draw(cx, &ws, (1360., 900.));
-            }
-        } else {
-            assert!(
-                !held(cx),
-                "{at}: local or keyless, so the hold does not apply"
-            );
-        }
-        assert_eq!(crate::settings::prefs().reader.provider, p, "{at}: picked");
-    }
-    // back to the keyed remote: held again, with its sheet if a key save opened it
-    let b = cx
-        .debug_bounds(Provider::Anthropic.name())
-        .expect("Anthropic row");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1360., 900.));
-    assert!(held(cx), "the keyed remote holds again");
-    if consent_open(&ws, cx) {
-        ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1360., 900.));
-    }
-    let _ = fake_bridge_http(&ws, cx);
-
-    // The Delu palette commands: Check me (both wordings) opens the sheet, never sends; nothing
-    // else touches the hold.
-    for cmd in crate::delu_palette::COMMANDS {
-        let at = format!("palette {}", cmd.title);
-        if cmd.ctx() == crate::delu_palette::CmdCtx::Note
-            && ws.read_with(cx, |w, _| w.current.is_none())
-        {
-            continue;
-        }
-        ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
-        draw(cx, &ws, (1360., 900.));
-        let ran = cx.update(|window, cx| {
-            ws.update(cx, |w, cx| {
-                w.open_search(window, cx);
-                w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
-                let ix = w
-                    .palette_rows(cx)
-                    .iter()
-                    .position(|r| matches!(r, crate::delu_palette::Row::Command(c) if crate::delu_palette::COMMANDS[*c].title == cmd.title));
-                let Some(ix) = ix else { return false };
-                w.run_palette_row(ix, window, cx);
-                true
-            })
-        });
-        draw(cx, &ws, (1360., 900.));
-        assert!(ran, "{at}: the command is in the palette");
-        if consent_open(&ws, cx) {
-            assert_still_held(cx, &at);
-            ws.update(cx, |w, cx| w.consent_dismiss(cx));
-            draw(cx, &ws, (1360., 900.));
-        } else {
-            assert_still_held(cx, &at);
-        }
-    }
-
-    assert!(held(cx), "after everything, the hold is still on");
-    assert_eq!(
-        stored(),
-        cadence_before,
-        "and the stored cadence never moved"
-    );
-    assert_eq!(
-        (mock.calls(), http.seen().len()),
-        (0, 0),
-        "nothing was sent"
-    );
-}
-
-// ---- a control must hit where it is painted (QA 54)
-
-/// After a width change the Settings page must still answer a click at the painted center of a
-/// control.
-#[gpui::test]
-fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.open_settings(crate::settings::Page::Reader, cx)
-    });
-    for _ in 0..2 {
-        draw(cx, &ws, (390., 844.));
-    }
-    for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
-    }
-    let b = cx
-        .debug_bounds("reader-cadence-five")
-        .expect("the segment is drawn");
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    let cadence = crate::settings::prefs().reader.cadence;
-    assert_eq!(
-        cadence,
-        crate::delu_settings::Cadence::FiveMinutes,
-        "the click at the painted segment reached it"
-    );
-}
-
-/// The Delu page's hint grows when the provider starts holding (one line to the held sentence with
-/// Review), moving every control below it down. A click at the painted segment must still reach it.
-#[gpui::test]
-fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| {
-        w.open_settings(crate::settings::Page::Reader, cx)
-    });
-    for _ in 0..2 {
-        draw(cx, &ws, (1440., 900.));
-    }
-    ready_remote(&ws, cx);
-    for _ in 0..2 {
-        draw(cx, &ws, (1440., 900.));
-    }
-    if consent_open(&ws, cx) {
-        ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1440., 900.));
-    }
-    let b = cx
-        .debug_bounds("reader-cadence-five")
-        .expect("the segment is drawn");
-    assert!(
-        cx.debug_bounds("cadence-held").is_some(),
-        "the page shows the held hint after the key is saved"
-    );
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        consent_open(&ws, cx),
-        "the click at the painted segment reached it (held: Review)"
-    );
-}
-
-// ---- GPU UI ideas D1–D3 (docs/plans/gpu-ui-ideas.html)
-
-/// D1: the thinking pad takes one breath of its soft field — present at the start and the middle,
-/// gone by the end — and then holds still with no field and no further frames.
-#[gpui::test]
-fn d1_the_pad_breathes_once_while_it_thinks_then_holds_still(cx: &mut TestAppContext) {
-    use std::time::Duration;
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("delu-breath").is_none(),
-        "the logo at rest draws no field"
-    );
-    // freeze before the pose begins, so its age is the test's to step
-    crate::design::motion::freeze(Some(Duration::ZERO));
-    ws.update(cx, |_, cx| {
-        crate::delu_face::play(crate::delu_face::Moment::Ponder, cx)
-    });
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("delu-breath").is_none(),
-        "the breath starts at zero"
-    );
-    // start, middle: the field is drawn while the breath runs
-    crate::design::motion::freeze(Some(Duration::from_millis(90)));
-    draw(cx, &ws, (1360., 900.));
-    let start = cx
-        .debug_bounds("delu-breath")
-        .expect("the field is drawn at the breath's start");
-    crate::design::motion::freeze(Some(Duration::from_millis(450)));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("delu-breath").is_some(),
-        "the field is still there at the middle"
-    );
-    // end: the breath is over; the pose holds with no field at all
-    crate::design::motion::freeze(Some(crate::design::motion::BREATH));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("delu-breath").is_none(),
-        "the field is gone when the breath ends"
-    );
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("delu-breath").is_none(),
-        "and it does not loop while the model thinks"
-    );
-    assert_eq!(
-        start.size.width,
-        px(33.),
-        "the field's soft silhouette behind the 22 px pad"
-    );
-    ws.update(cx, |_, cx| {
-        crate::delu_face::play(crate::delu_face::Moment::Settle, cx)
-    });
-    crate::design::motion::freeze(None);
-}
-
-/// D2: the pad leans towards a pointer moving in the sidebar, its shadow goes the other way, and
-/// both are exactly gone after the settle: no idle lean.
-#[gpui::test]
-fn d2_the_pad_leans_at_the_sidebar_pointer_then_returns_to_the_logo(cx: &mut TestAppContext) {
-    use std::time::Duration;
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("delu-lean-shadow").is_none(),
-        "the logo at rest has no lean shadow"
-    );
-    crate::design::motion::freeze(Some(Duration::ZERO));
-    cx.simulate_mouse_move(
-        gpui::point(px(180.), px(320.)),
-        None,
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1360., 900.));
-    let lean = cx
-        .debug_bounds("delu-lean-shadow")
-        .expect("the shadow is drawn while the pointer moves");
-    // mid-settle: still leaning, on its way back
-    crate::design::motion::freeze(Some(
-        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN / 2,
-    ));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("delu-lean-shadow").is_some(),
-        "it settles through a middle, not a cut"
-    );
-    // end: exactly the logo, no shadow
-    crate::design::motion::freeze(Some(
-        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN,
-    ));
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("delu-lean-shadow").is_none(),
-        "the pad is the logo again after the settle"
-    );
-    draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("delu-lean-shadow").is_none(),
-        "no idle lean and no frames at rest"
-    );
-    assert_eq!(lean.size.width, px(22.));
-    crate::design::motion::freeze(None);
-}
-
-/// D3: a new reader note starts at its sentence's line, moves through the middle of the arc and
-/// lands exactly in its margin slot; after that it does not move again.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn d3_a_new_note_drifts_from_its_sentence_into_the_margin(cx: &mut TestAppContext) {
-    use std::time::Duration;
-    let text = "# Parking\n\n\
-Cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n\
-The flat has a view of the river, and the rent is honest. It is ten minutes to the station.\n\n\
-No off-street parking, though: the permit lottery again, every spring, without fail.\n";
-    let (ws, cx) = open_with_text(cx, text);
-    draw(cx, &ws, (1360., 900.));
-    crate::design::motion::freeze(Some(Duration::ZERO));
-    let _ = a_card(&ws, cx);
-    // let the mock run finish, so every card of the read exists before the first drift frame
-    for _ in 0..80 {
-        cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
-        if ws.read_with(cx, |w, _| {
-            w.reader.status == crate::delu_reader::state::Status::Idle
-        }) {
-            break;
-        }
-    }
-    draw(cx, &ws, (1360., 900.));
-    let start = cx
-        .debug_bounds("margin-drift-note")
-        .expect("the new note is drawn");
-    // a quarter of the way: between the sentence and the slot
-    crate::design::motion::freeze(Some(Duration::from_millis(45)));
-    draw(cx, &ws, (1360., 900.));
-    let mid = cx
-        .debug_bounds("margin-drift-note")
-        .expect("the note is drawn while it drifts");
-    // well past the 240 ms drift: landed
-    crate::design::motion::freeze(Some(Duration::from_millis(400)));
-    draw(cx, &ws, (1360., 900.));
-    let end = cx
-        .debug_bounds("margin-drift-note")
-        .expect("the note is in its slot");
-    assert!(
-        mid.origin.x > start.origin.x && mid.origin.x < end.origin.x,
-        "the note moves right out of the text column: {start:?} -> {mid:?} -> {end:?}"
-    );
-    let (lo, hi) = if start.origin.y < end.origin.y {
-        (start.origin.y, end.origin.y)
-    } else {
-        (end.origin.y, start.origin.y)
-    };
-    assert!(
-        mid.origin.y > lo && mid.origin.y < hi,
-        "it drifts from the sentence's line to its slot: {start:?} -> {mid:?} -> {end:?}"
-    );
-    draw(cx, &ws, (1360., 900.));
-    let again = cx
-        .debug_bounds("margin-drift-note")
-        .expect("the note is still drawn");
-    assert_eq!(again.origin, end.origin, "it rests in its slot");
-    crate::design::motion::freeze(None);
 }
 
 /// Turn the Perf HUD on for a test (developer mode and no stored corner).
@@ -10357,165 +1093,1084 @@ fn show_hud(cx: &mut VisualTestContext, ws: &Entity<Workspace>, pos: Option<(f32
 
 /// The HUD's natural size, in logical px.
 #[cfg(feature = "perf-hud")]
-const HUD: (f32, f32) = (344., 128.);
+const HUD: (f32, f32) = (344., 156.);
 
-/// QA 59: the phone showed the HUD as an empty narrow pill over the dock. The old panel took its
-/// width from the canvas it had painted, lost two pixels a frame to the clamp and collapsed; a
-/// phone-sized window must keep the natural size draw after draw and stay above the dock and the
-/// gesture inset.
-#[cfg(feature = "perf-hud")]
-#[gpui::test]
-fn the_perf_hud_keeps_its_size_on_a_phone(cx: &mut TestAppContext) {
-    let _hud = crate::perf_hud::test_lock();
-    let (ws, cx) = open_with_note(cx);
-    show_hud(cx, &ws, None);
-    crate::delu_mobile::set_safe(crate::delu_mobile::Insets {
-        top: 32.,
-        right: 0.,
-        bottom: 24.,
-        left: 0.,
-    });
-    for _ in 0..6 {
-        draw(cx, &ws, (390., 780.));
+/// The block whose text holds `needle`: any text unit but the title, headings
+/// included (the kind matrix needs them).
+fn block_with_text(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    needle: &str,
+) -> delu_doc::model::BlockId {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| {
+                u.text
+                    && u.id != crate::editor::core::TITLE
+                    && e.core
+                        .text_of(u.id)
+                        .is_some_and(|t| t.text.contains(needle))
+            })
+            .map(|u| u.id)
+            .expect("a block with the run")
+    })
+}
+
+/// The drop's text built from the stable paragraph and the run at `at`, with
+/// the destination seams the move adds: a space where two non-spaces meet.
+fn v4_expected_with_run(stable: &str, at: usize, run: &str) -> String {
+    let at = at.min(stable.len());
+    let before = stable[..at].chars().next_back();
+    let after = stable[at..].chars().next();
+    let first = run.chars().next();
+    let last = run.chars().next_back();
+    let mut out = String::with_capacity(stable.len() + run.len() + 2);
+    out.push_str(&stable[..at]);
+    if before.is_some_and(|c| !c.is_whitespace()) && first.is_some_and(|c| !c.is_whitespace()) {
+        out.push(' ');
     }
-    let hud = cx.debug_bounds("perf-hud").expect("the HUD is drawn");
-    assert_eq!(
-        hud.size,
-        size(px(HUD.0), px(HUD.1)),
-        "the HUD keeps its natural size: {hud:?}"
-    );
-    assert!(
-        hud.origin.x >= px(8.) && hud.right() <= px(390. - 8.),
-        "inside the window's width: {hud:?}"
-    );
-    assert!(
-        hud.origin.y >= px(32. + 8.),
-        "below the status-bar inset: {hud:?}"
-    );
-    assert!(
-        hud.bottom() <= px(780. - 24.),
-        "above the gesture inset: {hud:?}"
-    );
-    let search = cx
-        .debug_bounds("bb-search")
-        .expect("the phone dock draws its search button");
-    assert!(
-        hud.bottom() <= search.top() - px(8.),
-        "the HUD is clear of the dock: {hud:?} {search:?}"
-    );
-    crate::delu_mobile::clear_safe();
-    ws.update(cx, |_, cx| {
-        crate::perf_hud::developer_mode_changed(false, cx)
-    });
-}
-
-/// The same at a phone's 3x density: Pixels are logical on every backend, so the HUD keeps its
-/// size and place when the window reports a 3x scale factor.
-#[cfg(feature = "perf-hud")]
-#[gpui::test]
-fn the_perf_hud_keeps_its_size_at_three_x(cx: &mut TestAppContext) {
-    let _hud = crate::perf_hud::test_lock();
-    let (ws, cx) = open_with_note(cx);
-    show_hud(cx, &ws, None);
-    cx.simulate_scale_factor_change(3.0);
-    for _ in 0..4 {
-        draw(cx, &ws, (390., 780.));
+    out.push_str(run);
+    if last.is_some_and(|c| !c.is_whitespace()) && after.is_some_and(|c| !c.is_whitespace()) {
+        out.push(' ');
     }
-    assert_eq!(
-        cx.update(|window, _| window.scale_factor()),
-        3.0,
-        "the window is at the phone's density"
-    );
-    let hud = cx.debug_bounds("perf-hud").expect("the HUD is drawn");
-    assert_eq!(
-        hud.size,
-        size(px(HUD.0), px(HUD.1)),
-        "the natural size does not follow the scale factor: {hud:?}"
-    );
-    assert!(
-        hud.right() <= px(390.) && hud.bottom() <= px(780.),
-        "inside the phone's window: {hud:?}"
-    );
+    out.push_str(&stable[at..]);
+    out
 }
 
-/// A corner saved at another window size is re-clamped for the window it is drawn in, never
-/// shrunk: on a phone the old desktop corner still leaves the natural panel, clear of the dock.
-#[cfg(feature = "perf-hud")]
-#[gpui::test]
-fn a_saved_hud_corner_is_re_clamped_on_a_phone(cx: &mut TestAppContext) {
-    let _hud = crate::perf_hud::test_lock();
-    let (ws, cx) = open_with_note(cx);
-    show_hud(cx, &ws, Some((900., 700.)));
-    draw(cx, &ws, (390., 780.));
-    draw(cx, &ws, (390., 780.));
-    let hud = cx.debug_bounds("perf-hud").expect("the HUD is drawn");
-    assert_eq!(
-        hud.size,
-        size(px(HUD.0), px(HUD.1)),
-        "the saved corner never sets the size: {hud:?}"
-    );
-    assert!(
-        hud.origin.x >= px(8.) && hud.origin.y >= px(8.),
-        "the old corner is inside: {hud:?}"
-    );
-    assert!(
-        hud.right() <= px(390. - 8.) && hud.bottom() <= px(780. - 8.),
-        "the old corner is clamped to the phone: {hud:?}"
-    );
-    let search = cx
-        .debug_bounds("bb-search")
-        .expect("the dock's search button");
-    assert!(
-        hud.bottom() <= search.top() - px(8.),
-        "the clamped corner is above the dock: {hud:?} {search:?}"
-    );
-    ws.update(cx, |_, cx| {
-        crate::perf_hud::developer_mode_changed(false, cx)
+/// The two sides of one whitespace character are the same visual slot; the
+/// edged pointer may land on either.
+fn v4_same_slot(stable: &str, a: usize, b: usize) -> bool {
+    a == b
+        || (a.min(b) + 1 == a.max(b)
+            && stable
+                .get(a.min(b)..a.max(b))
+                .is_some_and(|s| s.chars().all(char::is_whitespace)))
+}
+
+/// How the pointer's slot should be read for this call: the normal aim, the
+/// look-refresh rule (re-read only while the pointer is on the source row), or
+/// the kept slot (a scroll does not re-read).
+#[derive(Clone, Copy, PartialEq)]
+enum V4SlotRule {
+    Aim,
+    Look,
+}
+
+fn v4_word_edge(text: &str, offset: usize) -> bool {
+    offset <= text.len()
+        && (offset == 0
+            || offset == text.len()
+            || text[..offset]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace)
+            || text[offset..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace))
+}
+
+/// The nearest word edge to `at` on the pointer's row of `l`, from the
+/// layout's own positions. The test's aim, not a copy of the editor's hit
+/// test: the two sides of a space are the same place and are checked as a
+/// pair by [`v4_slot_ok`].
+fn v4_nearest_edge(
+    l: &crate::editor::text::TextLayout,
+    text: &str,
+    at: gpui::Point<gpui::Pixels>,
+) -> Option<usize> {
+    let top = l.bounds.top();
+    let bottom = l.bounds.bottom();
+    let y = at.y.clamp(top, bottom - px(0.5));
+    let row = l.row_at_y(y - top);
+    let range = l.row_range(row)?;
+    let mut edges = vec![range.start, range.end];
+    let slice = text.get(range.clone())?;
+    for (i, c) in slice.char_indices() {
+        if c.is_whitespace() {
+            edges.push(range.start + i);
+            edges.push(range.start + i + c.len_utf8());
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    edges.retain(|o| v4_word_edge(text, *o));
+    let x_of = |o: usize| {
+        if o == range.end {
+            l.position_at_row_end(o).x
+        } else {
+            l.position_for(o).x
+        }
+    };
+    let d = |o: usize| f32::from((x_of(o) - at.x).abs());
+    edges.into_iter().min_by(|a, b| d(*a).total_cmp(&d(*b)))
+}
+
+/// At rest the held preview must paint every word at full ink.
+fn v4_assert_rest_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext, what: &str) {
+    let ink = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_ink_debug()
     });
+    if let Some(units) = ink {
+        for (range, opacity) in units {
+            assert!(
+                (opacity - 1.).abs() < 1e-3,
+                "{what}: the word at {range:?} rests at ink {opacity}"
+            );
+        }
+    }
 }
 
-// ---- text drag
+/// The slot rule: the aimed edge, or the other side of its one space; a move
+/// the source refuses keeps the shown slot.
+fn v4_slot_ok(
+    l: &crate::editor::text::TextLayout,
+    stable: &str,
+    aimed: usize,
+    old: usize,
+    actual: usize,
+    accepted: bool,
+) -> bool {
+    if !accepted {
+        return actual == old;
+    }
+    // The two sides of one space, or the other edge within the app's one-pixel
+    // hold (the pointer-move rule the look/scroll re-read uses), are the same
+    // visual slot. Every other edge must be the aimed one.
+    actual == aimed
+        || v4_same_slot(stable, actual, aimed)
+        || (l.position_for(actual).x - l.position_for(aimed).x).abs() <= px(1.)
+}
 
+/// The editor's `pointer_in_block`: the block's painted row decides.
+fn v4_pointer_in_block(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    at: gpui::Point<gpui::Pixels>,
+) -> bool {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let within = |b: gpui::Bounds<gpui::Pixels>| at.y >= b.top() && at.y <= b.bottom();
+        if let Some(b) = e.block_bounds.borrow().get(&block) {
+            return within(*b);
+        }
+        e.cache
+            .borrow()
+            .get(&block)
+            .is_some_and(|l| within(l.bounds))
+    })
+}
+
+/// One same-block move: hold `run` in the block that contains it, aim at the
+/// word edge of `slot` in the paragraph without the run, then require every
+/// painted glyph of the held frame to equal the dropped one within 0.5 px.
+fn v4_accept_move(
+    cx: &mut TestAppContext,
+    title: &str,
+    note: &str,
+    run: &str,
+    slot: &str,
+    width: f32,
+    level: crate::design::motion::Level,
+    check_slot: bool,
+    change: impl FnOnce(&Entity<Workspace>, &mut VisualTestContext, f32) -> (f32, V4SlotRule),
+) {
+    use crate::design::motion;
+    motion::set_test_level(Some(level));
+    let (ws, cx) = open_files(cx, &[(title.to_owned(), note.to_owned())]);
+    // The held frame glides: run the app's real motion (the test switch)
+    // frozen past the longest glide, so the frame the test measures is the
+    // settled preview. The glide's own tests step it frame by frame.
+    motion::set_reflow_for_test(true);
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    draw(cx, &ws, (width, 900.));
+    let block = block_with_text(&ws, cx, run);
+    let text = body_text(&ws, cx, block);
+    let original = text.clone();
+    let at = text.find(run).expect("the run");
+    let run_len = run.len();
+    select_text(&ws, cx, block, at, at + run_len);
+    draw(cx, &ws, (width, 900.));
+    let press = caret_point(&ws, cx, block, at + run_len.min(2)) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(24.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (width, 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held in {run:?}");
+    let old_stable = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_stable_slot_debug()
+        })
+        .expect("the lifted preview's slot");
+    let stable = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, stable, _, _)| stable)
+        .expect("the same-block preview");
+    let stable_at = stable.text.find(slot).unwrap_or_else(|| {
+        panic!("{slot:?} in the without-run text {:?}", stable.text);
+    });
+    let aim = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the stable layout");
+        l.position_for(stable_at) + point(px(1.), px(6.))
+    });
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (width, 900.));
+    // The slot after the aim is the one a look change starts from.
+    let pre_change_stable = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_stable_slot_debug()
+        })
+        .expect("the aimed preview's slot");
+    let (width, rule) = change(&ws, cx, width);
+    draw(cx, &ws, (width, 900.));
+    let in_block = v4_pointer_in_block(&ws, cx, block, aim);
+    let base_old = match rule {
+        V4SlotRule::Aim => old_stable,
+        V4SlotRule::Look => pre_change_stable,
+    };
+    let aimed = match rule {
+        V4SlotRule::Aim => Some(stable_at),
+        V4SlotRule::Look if in_block => ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&block).expect("the stable layout");
+            v4_nearest_edge(l, &stable.text, aim)
+        }),
+        V4SlotRule::Look => None,
+    };
+    let aimed_doc = aimed.map(|edge| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_real_debug(edge)
+        })
+        .unwrap_or(edge)
+    });
+    let accepted = aimed_doc.is_some_and(|edge| {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            e.core.can_move_range(
+                (
+                    delu_doc::editor::core::Pos::new(block, at),
+                    delu_doc::editor::core::Pos::new(block, at + run_len),
+                ),
+                delu_doc::editor::core::Pos::new(block, edge),
+            )
+        })
+    });
+    let (preview_stable, slot_pos, preview_texts) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (
+            e.text_drag_preview_stable_slot_debug(),
+            e.text_drag_preview_debug().map(|(_, o, _)| o),
+            e.text_drag_preview_texts_debug()
+                .map(|(_, _, text, carried)| (text, carried)),
+        )
+    });
+    let (preview_text, _carried) = preview_texts.expect("the same-block preview");
+    let actual = preview_stable.expect("the same-block preview");
+    let slot_pos = slot_pos.expect("the same-block preview");
+    let preview_plain = preview_text.plain_text();
+    if check_slot {
+        let aimed_edge = aimed.unwrap_or(base_old);
+        let slot_ok = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&block).expect("the stable layout");
+            v4_slot_ok(l, &stable.text, aimed_edge, base_old, actual, accepted)
+        });
+        assert!(
+            slot_ok,
+            "the slot is the aimed edge {aimed_edge} (actual {actual}, old {base_old}, accepted {accepted}, in_block {in_block})"
+        );
+        let actual_doc = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_preview_real_debug(actual)
+            })
+            .unwrap_or(actual);
+        assert_eq!(slot_pos, actual_doc, "the drop byte is the selected edge");
+        let expected_plain = v4_expected_with_run(&stable.text, actual, run);
+        assert_eq!(
+            preview_plain, expected_plain,
+            "the held text is the stable text plus the run at the selected edge"
+        );
+    }
+    let _ = crate::editor::text::take_tint_probe();
+    let held = painted_glyphs_at(&ws, cx, block, (width, 900.));
+    let tint = crate::editor::text::take_tint_probe();
+    // A look's settle may re-read the slot while this frame is drawn; the
+    // drop and the tint probe are the frame that was just painted, so read
+    // the preview again here rather than trusting the earlier snapshot.
+    let (preview_text, carried, slot_pos) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let p = e.text_drag_preview_debug();
+        let t = e
+            .text_drag_preview_texts_debug()
+            .map(|(_, _, text, carried)| (text, carried));
+        match t {
+            Some((text, carried)) => (Some(text), Some(carried), p.map(|(_, o, _)| o)),
+            None => (None, None, None),
+        }
+    });
+    let preview_text = preview_text.expect("the same-block preview");
+    let carried = carried.expect("the same-block preview");
+    let slot_pos = slot_pos.expect("the same-block preview");
+    let preview_plain = preview_text.plain_text();
+    let doc_text = body_text(&ws, cx, block);
+    let slot_pos = slot_pos.min(doc_text.len());
+    let at_edge = slot_pos == 0
+        || slot_pos == doc_text.len()
+        || doc_text[..slot_pos]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace)
+        || doc_text[slot_pos..]
+            .chars()
+            .next()
+            .is_some_and(char::is_whitespace);
+    assert!(
+        at_edge,
+        "the slot is a word edge in the document text: {slot_pos:?}"
+    );
+    assert!(!held.is_empty(), "the held frame paints the block");
+    v4_assert_rest_ink(&ws, cx, &format!("{title} at {width}"));
+    // The big heading's glyph boxes are taller than its line spacing, so the
+    // paragraph's no-overlap check is its own; every kind still compares glyphs.
+    let plain = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.core.text_of(block).is_some()
+            && matches!(e.core.kind_of(block), Some(crate::model::BlockKind::Text))
+    });
+    if plain {
+        assert_disjoint(
+            &held.iter().map(|(_, b)| *b).collect::<Vec<_>>(),
+            "held painted glyphs",
+        );
+    }
+    let mut segs: Vec<_> = tint
+        .iter()
+        .filter(|(id, range, _)| {
+            *id == block.0 && carried.start <= range.start && range.end <= carried.end
+        })
+        .map(|(_, range, _)| range.clone())
+        .collect();
+    segs.sort_by_key(|r| r.start);
+    assert!(
+        segs.first().is_some_and(|r| r.start == carried.start)
+            && segs.last().is_some_and(|r| r.end == carried.end),
+        "the carried range is tinted end to end: {tint:?} vs {carried:?}"
+    );
+    assert!(
+        segs.windows(2).all(|w| w[0].end >= w[1].start),
+        "the carried tint has no hole: {segs:?}"
+    );
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (width, 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        preview_plain,
+        "the dropped text is the held paragraph, byte for byte"
+    );
+    let dropped = painted_glyphs_at(&ws, cx, block, (width, 900.));
+    assert_eq!(held.len(), dropped.len(), "every held glyph is dropped");
+    let by_index: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        dropped.into_iter().collect();
+    for (index, held) in &held {
+        let after = by_index.get(index).expect("the glyph after the drop");
+        assert!(
+            (held.origin.x - after.origin.x).abs() <= px(0.5)
+                && (held.origin.y - after.origin.y).abs() <= px(0.5),
+            "glyph {index} moved: {held:?} -> {after:?}"
+        );
+    }
+    // The note is a file in the test library: leave it as it was so the next
+    // case in a sweep still finds its run.
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, _| {
+                assert!(e.core.undo(), "the drop is one undo step");
+            });
+        }
+    });
+    draw(cx, &ws, (width, 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        original,
+        "the undo restores the note"
+    );
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// Lift `run` in `source_prefix` and hold it over `slot_word` in `target_prefix`.
+/// The caller owns motion settings and inspects the held frame before release.
+fn v4_hold_cross<'a>(
+    cx: &'a mut TestAppContext,
+    title: &str,
+    note: &str,
+    source_prefix: &str,
+    run: &str,
+    target_prefix: &str,
+    slot_word: &str,
+    width: f32,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+    delu_doc::model::BlockId,
+    gpui::Point<gpui::Pixels>,
+) {
+    let (ws, cx) = open_files(cx, &[(title.to_owned(), note.to_owned())]);
+    draw(cx, &ws, (width, 900.));
+    let source = block_starting_with(&ws, cx, source_prefix);
+    let target = block_starting_with(&ws, cx, target_prefix);
+    let text = body_text(&ws, cx, source);
+    let at = text.find(run).expect("the run");
+    select_text(&ws, cx, source, at, at + run.len());
+    draw(cx, &ws, (width, 900.));
+    let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (width, 900.));
+    let offset = body_text(&ws, cx, target)
+        .find(slot_word)
+        .expect("the slot");
+    let aim = caret_point(&ws, cx, target, offset) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (width, 900.));
+    (ws, cx, source, target, aim)
+}
+
+/// One cross-paragraph move: the held frame is the source closed up plus the
+/// target with the run in place. Every painted glyph, the tint and the mark
+/// must match the dropped frame; one undo restores text and mark.
+fn v4_cross_accept_move(
+    cx: &mut TestAppContext,
+    title: &str,
+    note: &str,
+    source_prefix: &str,
+    run: &str,
+    target_prefix: &str,
+    slot_word: &str,
+    width: f32,
+) {
+    use crate::delu_reader::marks::Mark;
+    use crate::design::motion;
+    use delu_annot::Kind;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let (ws, cx) = open_files(cx, &[(title.to_owned(), note.to_owned())]);
+    draw(cx, &ws, (width, 900.));
+    let block = block_starting_with(&ws, cx, source_prefix);
+    let target = block_starting_with(&ws, cx, target_prefix);
+    let original = body_text(&ws, cx, block);
+    let text = original.clone();
+    let at = text.find(run).expect("the run");
+    let mark_at = at..at + run.len();
+    select_text(&ws, cx, block, at, at + run.len());
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, cx| {
+            e.margin.by_block.insert(
+                block.0,
+                vec![Mark {
+                    ann: "carried".into(),
+                    range: mark_at.clone(),
+                    kind: Kind::Comment,
+                    quote: text[mark_at.clone()].to_string(),
+                    at: 0,
+                }],
+            );
+            e.set_find_hits_for_test(block, vec![mark_at.clone()]);
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (width, 900.));
+    let press = caret_point(&ws, cx, block, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (width, 900.));
+    let aim_offset = body_text(&ws, cx, target)
+        .find(slot_word)
+        .expect("the slot word");
+    let aim = caret_point(&ws, cx, target, aim_offset) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (width, 900.));
+    let state = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (
+            e.text_drag_cross_debug(),
+            e.text_drag_preview_debug(),
+            e.text_drag_target_debug(),
+        )
+    });
+    let (frames, slot, floating) = state.0.clone().unwrap_or_else(|| {
+        panic!(
+            "the cross-block held preview in {title}: state {state:?}, press {press:?}, aim {aim:?}"
+        )
+    });
+    assert_eq!(floating, run, "the floating copy is a replica of the run");
+    assert_eq!(
+        slot.map(|s| s.block),
+        Some(target),
+        "the slot is the target"
+    );
+    let slot_offset = slot.expect("a valid slot").offset;
+    assert_eq!(
+        slot_offset, aim_offset,
+        "the drop uses the same stable word edge the pointer chose"
+    );
+    let source_text = frames
+        .iter()
+        .find(|(id, _, _)| *id == block)
+        .map(|(_, t, _)| t.clone())
+        .expect("the source frame");
+    let target_text = frames
+        .iter()
+        .find(|(id, _, _)| *id == target)
+        .map(|(_, t, _)| t.clone())
+        .expect("the target frame");
+    let carried_at = target_text.find(run).expect("the run in the target frame");
+    let expected_source = original
+        .replacen(run, "", 1)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        source_text, expected_source,
+        "the held source is closed up with one seam space"
+    );
+    assert!(
+        target_text.get(slot_offset..slot_offset + run.len()) == Some(run)
+            || (carried_at..carried_at + run.len()).contains(&slot_offset),
+        "the run sits at the held slot: {slot_offset} in {target_text:?}"
+    );
+    let mapped = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_cross_map(mark_at.clone())
+        })
+        .expect("the mark follows the run");
+    assert_eq!(
+        mapped,
+        carried_at..carried_at + run.len(),
+        "the mark is on the carried run"
+    );
+    crate::editor::text::deco_probe::start();
+    let _ = crate::editor::text::take_tint_probe();
+    let held_source = painted_glyphs_at(&ws, cx, block, (width, 900.));
+    let held_target = painted_glyphs_at(&ws, cx, target, (width, 900.));
+    let tint = crate::editor::text::take_tint_probe();
+    let deco = crate::editor::text::deco_probe::take();
+    assert!(
+        deco.iter()
+            .any(|(id, k, r, _, _)| *id == target.0 && *k == "find" && *r == mapped),
+        "find hit paints on the carried run's line: {deco:?}"
+    );
+    assert!(
+        tint.iter()
+            .any(|(id, r, _)| *id == target.0 && *r == mapped),
+        "the carried run is tinted at its held place: {tint:?}"
+    );
+    assert!(
+        !tint.iter().any(|(id, _, _)| *id == block.0),
+        "no detached tint is left on the source"
+    );
+    assert!(
+        !held_source.is_empty() && !held_target.is_empty(),
+        "both frames paint"
+    );
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (width, 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        source_text,
+        "the source drops as held"
+    );
+    assert_eq!(
+        body_text(&ws, cx, target),
+        target_text,
+        "the target drops as held"
+    );
+    let dropped_source = painted_glyphs_at(&ws, cx, block, (width, 900.));
+    let dropped_target = painted_glyphs_at(&ws, cx, target, (width, 900.));
+    for (what, held, dropped) in [
+        ("source", held_source, dropped_source),
+        ("target", held_target, dropped_target),
+    ] {
+        assert_eq!(
+            held.len(),
+            dropped.len(),
+            "{what}: every held glyph is dropped"
+        );
+        let by_index: std::collections::HashMap<_, _> = dropped.into_iter().collect();
+        for (index, b) in &held {
+            let after = by_index.get(index).expect("the dropped glyph");
+            assert!(
+                (b.origin.x - after.origin.x).abs() <= px(0.5)
+                    && (b.origin.y - after.origin.y).abs() <= px(0.5),
+                "{what} glyph {index} moved: {b:?} -> {after:?}"
+            );
+        }
+    }
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, _| {
+                assert!(e.core.undo(), "one undo restores the move");
+            });
+        }
+    });
+    draw(cx, &ws, (width, 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        original,
+        "undo restores the text"
+    );
+    let _ = crate::editor::text::take_tint_probe();
+    draw(cx, &ws, (width, 900.));
+    let tint = crate::editor::text::take_tint_probe();
+    assert!(
+        tint.is_empty(),
+        "after undo no carried tint is left detached: {tint:?}"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+fn assert_clear_of_callout_with(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    p3: delu_doc::model::BlockId,
+    callout: delu_doc::model::BlockId,
+    child: delu_doc::model::BlockId,
+    at: (f32, f32),
+    what: &str,
+    between: impl FnOnce(),
+    column_x: f32,
+) {
+    let column = cx
+        .debug_bounds("page-text")
+        .expect("the text column was painted");
+    assert!(
+        (f32::from(column.origin.x) - column_x).abs() <= 1.,
+        "{what}: the column moved to {:?}",
+        column.origin.x
+    );
+    let shift = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_reflow_shift_debug(callout)
+    });
+    let laid = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .block_bounds
+            .borrow()
+            .get(&callout)
+            .copied()
+            .expect("the Callout row was laid out")
+    });
+    let card_top = laid.top() + gpui::px(shift);
+    between();
+    let child_top = painted_glyphs_at(ws, cx, child, at)
+        .into_iter()
+        .map(|(_, r)| r.top())
+        .min()
+        .expect("the Callout line painted");
+    assert!(
+        child_top >= card_top + gpui::px(4.),
+        "{what}: the card's line stayed at {child_top:?} with the card at {card_top:?}"
+    );
+    let bottom = painted_glyphs_at(ws, cx, p3, at)
+        .into_iter()
+        .map(|(_, r)| r.bottom())
+        .max()
+        .expect("P3 painted glyphs");
+    assert!(
+        bottom <= card_top + gpui::px(4.),
+        "{what}: P3's last row paints at {bottom:?}, inside the card at {card_top:?}"
+    );
+}
+
+/// Delu's underlines and author highlights, and find hits, are mapped through
+/// the move and painted where the drop will put them; a mark the run splits is
+/// gone, as it is after the drop.
+const V4_P1: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine. Somebody in the class could do horses. Everybody else concluded that drawing was a thing you either had or did not have, and went off to be good at something else.";
+
+const V4_P2: &str = "Nobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. [[Edwards — Drawing on the Right Side of the Brain|Edwards]] built a whole course on this and the before-and-after portraits in her book are the best argument I know.";
+
+/// The one acceptance that matters: hold a run in the Talent paragraph, aim
+/// at a word edge of the paragraph WITHOUT the run, then require every painted
+/// glyph of the held paragraph to equal the dropped one within 0.5 px, with
+/// the carried range tinted and no overlaps while held.
+fn v4_held_frame_is_the_dropped_paragraph(
+    cx: &mut TestAppContext,
+    level: crate::design::motion::Level,
+    width: f32,
+) {
+    crate::design::motion::set_test_level(Some(level));
+    let (ws, cx) = open_with_text(cx, &format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n"));
+    draw(cx, &ws, (width, 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (p2, _) = blocks[1];
+    let text = body_text(&ws, cx, p2);
+    let run = text.find("Habits are").expect("the run");
+    let matters = text.find("matters").expect("the slot");
+    let press = caret_point(&ws, cx, p2, run + 2) + point(px(1.), px(6.));
+    select_text(&ws, cx, p2, run, run + "Habits are".len());
+    draw(cx, &ws, (width, 900.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (width, 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    // Aim at "matters" in the WITHOUT-run layout: that is the slot rule.
+    let (stable, _, _) = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, stable, text, carried)| (stable, text, carried))
+        .expect("the same-block preview");
+    let stable_matters = stable.text.find("matters").expect("the stable slot");
+    let aim = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&p2).expect("the stable layout");
+        l.position_for(stable_matters) + point(px(1.), px(6.))
+    });
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (width, 900.));
+    let slot = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_debug()
+    });
+    let (_, slot, _) = slot.expect("the same-block preview");
+    assert_eq!(slot, matters, "the slot is the without-run word edge");
+    let (_, _, preview_text, carried) = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .expect("the same-block preview");
+    let preview_plain = preview_text.plain_text();
+    let _ = crate::editor::text::take_tint_probe();
+    let held = painted_glyphs_at(&ws, cx, p2, (width, 900.));
+    let tint = crate::editor::text::take_tint_probe();
+    assert!(!held.is_empty(), "the held paragraph paints glyphs");
+    assert_disjoint(
+        &held.iter().map(|(_, b)| *b).collect::<Vec<_>>(),
+        "held painted glyphs",
+    );
+    assert!(
+        tint.iter().any(|(_, range, _)| *range == carried),
+        "the carried range is tinted: {tint:?} vs {carried:?}"
+    );
+    for (index, glyph) in &held {
+        // The glyph probe's origin is the glyph's baseline point, not its ink
+        // box: a point just inside its top-left lands in the row's tint.
+        let at = point(glyph.left() + px(0.5), glyph.top() + px(0.5));
+        let is_space = preview_text
+            .text
+            .get(*index..)
+            .and_then(|s| s.chars().next())
+            .is_some_and(char::is_whitespace);
+        let tinted = tint
+            .iter()
+            .any(|(_, range, b)| range.contains(index) && b.contains(&at));
+        assert_eq!(
+            tinted || is_space,
+            carried.contains(index) || is_space,
+            "glyph {index} tinted={tinted:?} carried={carried:?} glyph={glyph:?} tint={tint:?}"
+        );
+    }
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (width, 900.));
+    assert_eq!(
+        body_text(&ws, cx, p2),
+        preview_plain,
+        "the dropped text is the held paragraph, byte for byte"
+    );
+    let dropped = painted_glyphs_at(&ws, cx, p2, (width, 900.));
+    assert_eq!(held.len(), dropped.len(), "every held glyph is dropped");
+    let by_index: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        dropped.into_iter().collect();
+    for (index, held) in &held {
+        let after = by_index.get(index).expect("the glyph after the drop");
+        assert!(
+            (held.origin.x - after.origin.x).abs() <= px(0.5)
+                && (held.origin.y - after.origin.y).abs() <= px(0.5),
+            "glyph {index} moved: {held:?} -> {after:?}"
+        );
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+/// The glyphs of one drawn frame (no extra frames): for a first frame after an
+/// event, where `painted_glyphs_at`'s draw loop would already run the glide on.
+fn v4_glyphs_frame(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
+    gpui::start_glyph_probe();
+    frame(ws, cx);
+    let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
+        std::collections::HashMap::new();
+    for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
+        if tag != block.0 || index == usize::MAX {
+            continue;
+        }
+        last.insert(
+            index,
+            (index, gpui::Bounds::new(origin, size(advance, line_height))),
+        );
+    }
+    last.into_values().collect()
+}
+
+fn v4_sorted_positions(glyphs: &[(usize, gpui::Bounds<gpui::Pixels>)]) -> Vec<(f32, f32)> {
+    let mut out: Vec<(f32, f32)> = glyphs
+        .iter()
+        .map(|(_, b)| (f32::from(b.origin.x), f32::from(b.origin.y)))
+        .collect();
+    out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+fn v4_glide_common_start<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+    run: &str,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+    gpui::Point<gpui::Pixels>,
+    Vec<(usize, gpui::Bounds<gpui::Pixels>)>,
+) {
+    use crate::design::motion::{self, Level};
+    use std::time::Duration;
+    motion::set_test_level(Some(Level::Playful));
+    let (ws, cx) = open_files(cx, &[("glide-common".to_owned(), note.to_owned())]);
+    draw(cx, &ws, (1440., 900.));
+    motion::set_reflow_for_test(true);
+    motion::freeze(Some(Duration::ZERO));
+    draw(cx, &ws, (1440., 900.));
+    let block = block_with_text(&ws, cx, run);
+    let text = body_text(&ws, cx, block);
+    let at = text.find(run).expect("the run");
+    let source_glyphs = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    select_text(&ws, cx, block, at, at + run.len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(24.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    (ws, cx, block, press, source_glyphs)
+}
+
+fn v4_glide_aim(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    slot: &str,
+) -> gpui::Point<gpui::Pixels> {
+    let stable_at = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let stable = e
+            .text_drag_preview_texts_debug()
+            .map(|(_, stable, _, _)| stable)
+            .expect("the preview");
+        stable.text.find(slot).expect("the aim word")
+    });
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the stable layout");
+        l.position_for(stable_at) + point(px(1.), px(6.))
+    })
+}
+
+/// Hold `run` at `width` and `level`: open, settle the look, select, press
+/// inside and lift. Shared by the ink and scroll tests.
+fn v4_hold_run_at_named<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+    name: &str,
+    run: &str,
+    width: f32,
+    level: crate::design::motion::Level,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+) {
+    use crate::design::motion;
+    use std::time::Duration;
+    motion::set_test_level(Some(level));
+    let (ws, cx) = open_files(cx, &[(name.to_owned(), note.to_owned())]);
+    draw(cx, &ws, (width, 900.));
+    motion::set_reflow_for_test(true);
+    motion::freeze(Some(Duration::ZERO));
+    draw(cx, &ws, (width, 900.));
+    let block = block_with_text(&ws, cx, run);
+    let text = body_text(&ws, cx, block);
+    let at = text.find(run).expect("the run");
+    select_text(&ws, cx, block, at, at + run.len());
+    draw(cx, &ws, (width, 900.));
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(24.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (width, 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    (ws, cx, block)
+}
+
+fn v4_hold_run_at<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+    run: &str,
+    width: f32,
+    level: crate::design::motion::Level,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+) {
+    v4_hold_run_at_named(cx, note, &format!("hold-{width}"), run, width, level)
+}
+
+/// The first word edge on each of `rows` of the stable paragraph, as aims.
+fn v4_row_aims(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    rows: &[usize],
+) -> Vec<gpui::Point<gpui::Pixels>> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let stable = e
+            .text_drag_preview_texts_debug()
+            .map(|(_, stable, _, _)| stable)
+            .expect("the preview");
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the stable layout");
+        rows.iter()
+            .filter_map(|row| {
+                let range = l.row_range(*row)?;
+                let text = stable.text.as_str();
+                let mut edges = vec![range.start, range.end];
+                for (i, c) in text.get(range.clone())?.char_indices() {
+                    if c.is_whitespace() {
+                        edges.push(range.start + i);
+                        edges.push(range.start + i + c.len_utf8());
+                    }
+                }
+                edges.sort_unstable();
+                edges.dedup();
+                edges.retain(|o| v4_word_edge(text, *o));
+                let edge = edges.into_iter().find(|o| {
+                    text.get(*o..)
+                        .and_then(|s| s.chars().next())
+                        .is_some_and(|c| !c.is_whitespace())
+                })?;
+                Some(l.position_for(edge) + point(px(1.), px(6.)))
+            })
+            .collect()
+    })
+}
+
+/// The ink the carried run's first word is painted with this frame.
+fn v4_carried_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<f32> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let carried = e
+            .text_drag_preview_texts_debug()
+            .map(|(_, _, _, carried)| carried)?;
+        let units = e.text_drag_preview_ink_debug()?;
+        units
+            .iter()
+            .find(|(range, _)| range.start <= carried.start && carried.start < range.end)
+            .map(|(_, opacity)| *opacity)
+    })
+}
+
+#[allow(dead_code, reason = "retained drag test helper")]
 fn window_bounds(cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
     let mut b = gpui::Bounds::default();
     cx.update(|window, _| b = window.bounds());
     b
-}
-
-fn drag_frame(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<(
-    gpui::Point<gpui::Pixels>,
-    gpui::Point<gpui::Pixels>,
-    delu_doc::model::BlockId,
-    usize,
-    bool,
-    Vec<gpui::Bounds<gpui::Pixels>>,
-    Option<gpui::Bounds<gpui::Pixels>>,
-)> {
-    let wb = window_bounds(cx);
-    ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_frame_debug(wb)
-    })
-}
-
-fn overlay_bounds(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<gpui::Bounds<gpui::Pixels>> {
-    let wb = window_bounds(cx);
-    ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_overlay_debug(wb)
-    })
 }
 
 fn glyph_rects(
@@ -10556,6 +2211,7 @@ fn assert_disjoint(rects: &[gpui::Bounds<gpui::Pixels>], what: &str) {
     }
 }
 
+#[allow(dead_code, reason = "retained drag test helper")]
 fn block_bounds(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -10567,243 +2223,101 @@ fn block_bounds(
     })
 }
 
+fn painted_glyphs_at(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    size: (f32, f32),
+) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
+    gpui::start_glyph_probe();
+    draw(cx, ws, size);
+    let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
+        std::collections::HashMap::new();
+    for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
+        if tag != block.0 || index == usize::MAX {
+            continue;
+        }
+        last.insert(
+            index,
+            (
+                index,
+                gpui::Bounds::new(origin, gpui::size(advance, line_height)),
+            ),
+        );
+    }
+    last.into_values().collect()
+}
+
 fn painted_glyphs(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     block: delu_doc::model::BlockId,
 ) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
-    gpui::start_glyph_probe();
-    draw(cx, ws, (1200., 800.));
-    let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
-        std::collections::HashMap::new();
-    for (tag, index, origin, size) in gpui::take_glyph_probe() {
-        if tag != block.0 || index == usize::MAX {
-            continue;
-        }
-        last.insert(index, (index, gpui::Bounds::new(origin, size)));
-    }
-    last.into_values().collect()
+    painted_glyphs_at(ws, cx, block, (1200., 800.))
 }
 
-fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::design::motion::Level) {
-    crate::design::motion::set_test_level(Some(level));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\n## A heading here\n\nfirst paragraph one two three four five\n\nsecond paragraph six seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (b, b_len) = blocks[1];
-    let heading = heading_block(&ws, cx).expect("heading");
-    select_text(&ws, cx, a, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    for (block, len) in [(b, b_len), (heading, 12), (a, 20), (b, b_len)] {
-        let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-        cx.simulate_mouse_move(
-            target,
-            Some(gpui::MouseButton::Left),
-            gpui::Modifiers::none(),
-        );
-        draw(cx, &ws, (1200., 800.));
-        let (pointer, _grab, frame_block, _slot, inline, gaps, carried) =
-            drag_frame(&ws, cx).expect("a frame");
-        assert_eq!(frame_block, block);
-        if inline {
-            assert!(!gaps.is_empty(), "the source gap is open");
-            assert!(
-                gaps.iter()
-                    .any(|g| g.contains(&pointer)
-                        || (pointer.y >= g.top() && pointer.y <= g.bottom())),
-                "the source gap is at the pointer: {gaps:?} {pointer:?}"
-            );
-        } else {
-            assert!(carried.is_some(), "the frame carries the run");
-            let c = overlay_bounds(&ws, cx).expect("the carried overlay");
-            assert!(
-                c.contains(&pointer),
-                "the overlay holds the pointer: {c:?} {pointer:?}"
-            );
-            let win = window_bounds(cx);
-            assert!(c.left() >= win.left() && c.right() <= win.right());
-            assert!(c.top() >= win.top() && c.bottom() <= win.bottom());
-        }
-    }
-    crate::design::motion::set_test_level(None);
-}
-
-#[gpui::test]
-fn text_drag_overlay_tracks_pointer_playful(cx: &mut TestAppContext) {
-    text_drag_overlay_tracks_pointer(cx, crate::design::motion::Level::Playful);
-}
-#[gpui::test]
-fn text_drag_overlay_tracks_pointer_gentle(cx: &mut TestAppContext) {
-    text_drag_overlay_tracks_pointer(cx, crate::design::motion::Level::Gentle);
-}
-#[gpui::test]
-fn text_drag_overlay_tracks_pointer_off(cx: &mut TestAppContext) {
-    text_drag_overlay_tracks_pointer(cx, crate::design::motion::Level::Off);
-}
-
-#[gpui::test]
-fn text_drag_back_in_source_opens_a_gap_and_is_disjoint(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\nfirst paragraph one two three four five\n\nsecond paragraph six seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (b, b_len) = blocks[1];
-    select_text(&ws, cx, a, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
-    let away = caret_point(&ws, cx, b, b_len.saturating_sub(3)) + point(px(2.), px(6.));
-    let back = caret_point(&ws, cx, a, 8) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(away, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_mouse_move(back, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    for _ in 0..120 {
-        draw(cx, &ws, (1200., 800.));
-        let moving = ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note is open")
-                .read(cx)
-                .text_drag_moving_debug()
-        });
-        if !moving {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(4));
-    }
-    let (_, _, block, _, inline, gaps, _) = drag_frame(&ws, cx).expect("a frame");
-    assert_eq!(block, a);
-    assert!(inline);
-    assert!(!gaps.is_empty(), "the source opens a gap at the pointer");
-    assert_disjoint(&glyph_rects(&ws, cx, a), "source glyphs");
-}
-
-#[gpui::test]
-fn text_drag_settles_without_overlaps(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\nfirst paragraph one two three four five\n\nsecond paragraph six seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (b, b_len) = blocks[1];
-    select_text(&ws, cx, a, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, b, b_len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    for _ in 0..60 {
-        draw(cx, &ws, (1200., 800.));
-        std::thread::sleep(std::time::Duration::from_millis(8));
-    }
-    draw(cx, &ws, (1200., 800.));
-    let moving = ws.read_with(cx, |w, cx| {
+/// The painted rows of a block, in window coordinates: byte range and top.
+fn painted_rows(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<(usize, usize, gpui::Pixels)> {
+    ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
-        (e.text_drag_moving_debug(), e.text_drag_closing_debug())
-    });
-    assert_eq!(moving, (false, false), "the drag settled");
-    assert_disjoint(&glyph_rects(&ws, cx, a), "source glyphs");
-    assert_disjoint(&glyph_rects(&ws, cx, b), "target glyphs");
+        e.cache
+            .borrow()
+            .get(&block)
+            .map(|l| {
+                // The rows this frame painted: the built map includes the page's overdraw,
+                // which shows nothing and is not a row the tests may point at.
+                l.window_range()
+                    .filter_map(|ri| l.rows.get(ri.checked_sub(l.first_row)?))
+                    .map(|r| (r.range.start, r.range.end, l.bounds.top() + r.y + r.base_dy))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
 }
 
-#[gpui::test]
-fn text_drag_run_ending_in_punctuation_gets_one_space(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
-    let (ws, cx) = open_with_text(cx, "# N\n\nwalk to the ferry.\n\nnew st\n");
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (b, _) = blocks[1];
-    select_text(&ws, cx, a, 12, 18);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, a, 14) + point(px(1.), px(1.));
-    let target = caret_point(&ws, cx, b, 0);
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_mouse_move(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert_eq!(body_text(&ws, cx, a), "walk to the");
-    assert_eq!(body_text(&ws, cx, b), "ferry. new st");
+macro_rules! carry_word_selectors {
+    ($($n:expr),* $(,)?) => {
+        const CARRY_WORD_SELECTORS: &[&str] = &[
+            $(concat!("text-drag-carry-word-", stringify!($n))),*
+        ];
+    };
+}
+carry_word_selectors!(
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+    50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+);
+
+/// The painted word divs of the carried run, in window coordinates.
+#[allow(dead_code, reason = "retained drag test helper")]
+fn carried_word_rects(cx: &mut VisualTestContext) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let mut out = Vec::new();
+    for selector in CARRY_WORD_SELECTORS {
+        match cx.debug_bounds(selector) {
+            Some(b) => out.push(b),
+            None => break,
+        }
+    }
+    out
 }
 
-#[gpui::test]
-fn text_drag_release_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none\n\ntwo\n\nthree\n\nfour\n\nfive starts here\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (target_block, _) = *blocks.last().expect("the fifth paragraph");
-    select_text(&ws, cx, a, 0, 3);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, a, 1) + point(px(1.), px(1.));
-    let b = block_bounds(&ws, cx, target_block);
-    let target = point(b.left() - px(20.), b.top() + px(8.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    let (_, _, block, slot, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
-    assert_eq!(block, target_block, "the left-of-column row answers");
-    assert_eq!(slot, 0, "the block start");
-    assert!(!gaps.is_empty(), "the gap shows at the block start");
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert!(body_text(&ws, cx, target_block).starts_with("one "));
-}
-
-#[gpui::test]
-fn text_drag_hidden_source_run_is_not_painted(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\nSomebody else on this and the before-and-after portraits are the best argument.\n\nNobody is born seeing better than anybody else.\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (b, _) = blocks[1];
-    select_text(&ws, cx, a, 0, 5);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, a, 2) + point(px(1.), px(1.));
-    let target = caret_point(&ws, cx, b, 4);
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    let painted = painted_glyphs(&ws, cx, a);
-    assert!(
-        painted.iter().all(|(index, _)| !(0..5).contains(index)),
-        "the hidden source run was painted: {painted:?}"
-    );
+#[allow(dead_code, reason = "retained drag test helper")]
+fn word_starts(text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut in_word = false;
+    for (i, c) in text.char_indices() {
+        if c.is_whitespace() {
+            in_word = false;
+        } else if !in_word {
+            out.push(i);
+            in_word = true;
+        }
+    }
+    out
 }
 
 fn text_drag_deadline_snaps(
@@ -10883,317 +2397,11 @@ fn text_drag_deadline_snaps(
     assert_eq!(moving, (false, false), "the deadline snapped at {level:?}");
 }
 
-#[gpui::test]
-fn text_drag_deadline_snaps_at_off(cx: &mut TestAppContext) {
-    text_drag_deadline_snaps(cx, crate::design::motion::Level::Off, 1200.);
-}
+const QA71_TALENT: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine. Somebody in the class could do horses. Everybody else concluded that drawing was a thing you either had or did not have, and went off to be good at something else.\n\nNobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. [[Edwards — Drawing on the Right Side of the Brain|Edwards]] built a whole course on this and the before-and-after portraits in her book are the best argument I know.\n\nI am my own small experiment. On 1 September I could not draw a mug. Twelve weeks on I can draw a mug, a hand on a bad day, and most of a bicycle. Nothing about my eyes changed. I just looked for longer. The record is in [[Learning to draw at thirty-four]].\n\nCan anyone really learn to draw, or only the people who already see?\n\nI think anyone. But I notice I am arguing against [[Some people just see better|my own note about Ines]], and I have not worked out which of us is right.\n";
 
-#[gpui::test]
-fn text_drag_deadline_snaps_at_gentle(cx: &mut TestAppContext) {
-    text_drag_deadline_snaps(cx, crate::design::motion::Level::Gentle, 1200.);
-}
-
-#[gpui::test]
-fn text_drag_deadline_snaps_at_playful_on_a_wrap(cx: &mut TestAppContext) {
-    text_drag_deadline_snaps(cx, crate::design::motion::Level::Playful, 390.);
-}
-
-#[gpui::test]
-fn text_drag_grab_is_press_minus_the_painted_run(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let (ws, cx) = open_with_text(cx, "# N\n\nfirst paragraph one two three\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, _) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let (selection, expected) = ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        let range = e
-            .core
-            .range_in(block, &e.core.units())
-            .expect("a selection");
-        let expected = e
-            .cache
-            .borrow()
-            .get(&block)
-            .expect("laid out")
-            .rects_for(range)
-            .into_iter()
-            .reduce(|a, b| {
-                gpui::Bounds::from_corners(
-                    point(a.left().min(b.left()), a.top().min(b.top())),
-                    point(a.right().max(b.right()), a.bottom().max(b.bottom())),
-                )
-            });
-        (e.text_drag_selection_bounds_debug(), expected)
-    });
-    assert_eq!(
-        selection, expected,
-        "selection bounds are the painted rects"
-    );
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, 20);
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    let grab = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_grab_debug()
-    });
-    assert_eq!(grab, selection.map(|b| press - b.origin));
-}
-
-#[gpui::test]
-fn text_drag_carries_a_wrapped_run_as_one_line(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\nfirst paragraph one two three four five six seven eight nine ten eleven twelve\n\nsecond paragraph target\n",
-    );
-    draw(cx, &ws, (390., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (b, _) = blocks[1];
-    select_text(&ws, cx, a, 4, 45);
-    draw(cx, &ws, (390., 800.));
-    let press = caret_point(&ws, cx, a, 8) + point(px(1.), px(1.));
-    let target = caret_point(&ws, cx, b, 2);
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (390., 800.));
-    let (pointer, _, _, _, inline, _, carried) = drag_frame(&ws, cx).expect("a frame");
-    assert!(!inline, "a wrapped run uses the carried overlay");
-    assert!(carried.is_some());
-    let b = overlay_bounds(&ws, cx).expect("the carried overlay");
-    assert_eq!(
-        b.size.height,
-        px(crate::editor_theme::body_line()),
-        "the carried run is one line"
-    );
-    assert!(
-        b.contains(&pointer),
-        "one piece under the pointer: {b:?} {pointer:?}"
-    );
-}
-
-#[gpui::test]
-fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n\nseven\n\neight\n\nnine\n\nten\n\neleven\n\ntwelve\n",
-    );
-    draw(cx, &ws, (1440., 900.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (under, under_bounds) = blocks
-        .iter()
-        .map(|(id, _)| (*id, block_bounds(&ws, cx, *id)))
-        .min_by(|(_, a), (_, b)| {
-            let da = (a.center().y - px(687.)).abs();
-            let db = (b.center().y - px(687.)).abs();
-            f32::from(da).total_cmp(&f32::from(db))
-        })
-        .expect("a paragraph near y 687");
-    select_text(&ws, cx, a, 0, 3);
-    draw(cx, &ws, (1440., 900.));
-    let press = caret_point(&ws, cx, a, 1) + point(px(1.), px(1.));
-    let target = point(px(350.), under_bounds.top() + px(8.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1440., 900.));
-    let (pointer, _, block, slot, inline, gaps, _) = drag_frame(&ws, cx).expect("a frame");
-    assert_eq!(block, under, "the row under the pointer answers");
-    assert_eq!(slot, 0, "the block start");
-    assert!(!gaps.is_empty(), "the gap shows at the block start");
-    if !inline {
-        let b = overlay_bounds(&ws, cx).expect("the carried overlay");
-        assert!(
-            b.contains(&pointer),
-            "the run stays under the pointer: {b:?} {pointer:?}"
-        );
-    }
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    assert!(body_text(&ws, cx, under).starts_with("one "));
-}
-
-#[gpui::test]
-fn text_drag_multi_block_undo_restores_the_source_break(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none two three\n\nNobody is born seeing better\n\nseven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, a_len) = blocks[0];
-    let (b, _) = blocks[1];
-    let (t, _) = blocks[2];
-    let before = text_blocks(&ws, cx);
-    select_across(&ws, cx, (a, a_len), (b, 2));
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, b, 1);
-    let target = caret_point(&ws, cx, t, 6);
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_keystrokes("cmd-z");
-    draw(cx, &ws, (1200., 800.));
-    assert_eq!(text_blocks(&ws, cx), before, "one undo restores the blocks");
-}
-
-#[gpui::test]
-fn text_drag_gap_does_not_cover_painted_glyphs(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\nWhen an adult says no, they report a rumour. Somebody in the class could do horses.\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned. Edwards built a whole course on this.\n\nI could not draw a bicycle.\n",
-    );
-    draw(cx, &ws, (1440., 900.));
-    let blocks = text_blocks(&ws, cx);
-    let (b, _) = blocks[1];
-    let (c, _) = blocks[2];
-    select_text(&ws, cx, c, 0, 8);
-    draw(cx, &ws, (1440., 900.));
-    let press = caret_point(&ws, cx, c, 3) + point(px(1.), px(1.));
-    let target = caret_point(&ws, cx, b, 90);
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1440., 900.));
-    let (_, _, _, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
-    let target_pos = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_target_debug()
-    });
-    let Some(target_pos) = target_pos else {
-        panic!("a target");
-    };
-    let text = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .core
-            .text_of(target_pos.block)
-            .map(|t| t.text.clone())
-            .unwrap_or_default()
-    });
-    assert!(
-        target_pos.offset == 0
-            || text[..target_pos.offset]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_whitespace),
-        "the gap is at a word edge: {target_pos:?}"
-    );
-    for (index, r) in painted_glyphs(&ws, cx, b) {
-        assert!(
-            !gaps.iter().any(|g| g.contains(&r.center())),
-            "the gap covers painted glyph {index}: {r:?}"
-        );
-    }
-}
-
-#[gpui::test]
-fn text_drag_horizontal_move_does_not_scroll(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\nfirst paragraph one two three four five\n\nsecond paragraph six seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (b, _) = blocks[1];
-    select_text(&ws, cx, a, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
-    let row = caret_point(&ws, cx, b, 0);
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    let before = scroll_top(&ws, cx);
-    for i in 0..16 {
-        let x = row.x + px(i as f32 * 12.);
-        let target = point(x, row.y + px(6.));
-        cx.simulate_mouse_move(
-            target,
-            Some(gpui::MouseButton::Left),
-            gpui::Modifiers::none(),
-        );
-        draw(cx, &ws, (1200., 800.));
-        assert_eq!(
-            scroll_top(&ws, cx),
-            before,
-            "a horizontal move never scrolls"
-        );
-    }
-}
-
-#[gpui::test]
-fn text_drag_phone_glyphs_stay_in_the_column(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\nfirst paragraph one two three four five six seven eight nine ten\n\nsecond paragraph eleven twelve thirteen fourteen fifteen sixteen\n",
-    );
-    draw(cx, &ws, (390., 844.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, _) = blocks[0];
-    let (b, b_len) = blocks[1];
-    select_text(&ws, cx, a, 4, 13);
-    draw(cx, &ws, (390., 844.));
-    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, b, b_len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (390., 844.));
-    let (_, _, block, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
-    assert_eq!(block, b);
-    let b = block_bounds(&ws, cx, block);
-    for g in &gaps {
-        assert!(
-            g.left() >= b.left() - px(1.) && g.right() <= b.right() + px(1.),
-            "a gap row fits the phone column: {g:?} in {b:?}"
-        );
-    }
-    for r in glyph_rects(&ws, cx, block) {
-        assert!(
-            r.left() >= b.left() - px(1.) && r.right() <= b.right() + px(1.),
-            "a phone glyph stays in the column: {r:?} in {b:?}"
-        );
-    }
-}
+/// A shorter version of QA 73's note: the native test text system wraps wider
+/// than the web build, so these rows put P3/P4/P5 at QA's y 531/640/687.
+const QA73_TALENT: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine.\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. Edwards built a course on this and the before-and-after portraits in her book are the best argument I know.\n\nI could not draw a mug. Twelve weeks on I can draw a mug and most of a bicycle. I just looked for longer. The record is here.\n\nCan anyone really learn to draw?\n\nI think anyone, but I notice I am arguing with myself and have not worked out which of us is right.\n";
 
 fn text_block(
     ws: &Entity<Workspace>,
@@ -11274,6 +2482,7 @@ fn text_blocks(
     })
 }
 
+#[allow(dead_code, reason = "retained drag test helper")]
 fn heading_block(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -11336,125 +2545,6 @@ fn text_drag_active(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool 
     })
 }
 
-#[gpui::test]
-fn text_drag_does_not_lift_below_the_threshold(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, _) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_mouse_move(
-        press + point(px(1.), px(0.)),
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    let phase = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_phase_debug()
-    });
-    assert!(
-        phase.0 != Some("moving"),
-        "one point is below the lift threshold: {phase:?}"
-    );
-    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert_eq!(body_text(&ws, cx, block), "one two three four five");
-}
-
-#[gpui::test]
-fn text_drag_lifts_drops_and_undoes_as_one_step(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx), "the run is lifted");
-    let debug = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_debug(target)
-    });
-    assert!(
-        debug.1.is_some(),
-        "a valid target is kept for the drop: {debug:?}"
-    );
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    let moved = body_text(&ws, cx, block);
-    assert_ne!(moved, "one two three four five", "the run moved: {moved:?}");
-    assert!(
-        moved.starts_with("one four"),
-        "the source closed: {moved:?}"
-    );
-    assert!(moved.contains("two three"), "the run landed: {moved:?}");
-    let selected = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .core
-            .selected_text()
-    });
-    assert_eq!(selected, "two three");
-    ws.update(cx, |w, cx| {
-        if let Some(ed) = w.editor.clone() {
-            ed.update(cx, |e, _| assert!(e.core.undo()));
-        }
-    });
-    assert_eq!(body_text(&ws, cx, block), "one two three four five");
-}
-
-#[gpui::test]
-fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    cx.simulate_keystrokes("escape");
-    draw(cx, &ws, (1200., 800.));
-    let phase = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_phase_debug()
-    });
-    assert!(
-        phase.0.is_none() || phase.0 == Some("cancelling"),
-        "Escape starts the return: {phase:?}"
-    );
-    assert_eq!(body_text(&ws, cx, block), "one two three four five");
-}
-
 fn text_drag_escape_settles(cx: &mut TestAppContext, level: crate::design::motion::Level) {
     crate::design::motion::set_test_level(Some(level));
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
@@ -11490,846 +2580,15 @@ fn text_drag_escape_settles(cx: &mut TestAppContext, level: crate::design::motio
     panic!("Escape did not settle at {level:?}");
 }
 
-#[gpui::test]
-fn text_drag_escape_settles_at_playful(cx: &mut TestAppContext) {
-    text_drag_escape_settles(cx, crate::design::motion::Level::Playful);
-}
-
-#[gpui::test]
-fn text_drag_escape_settles_at_gentle(cx: &mut TestAppContext) {
-    text_drag_escape_settles(cx, crate::design::motion::Level::Gentle);
-}
-
-#[gpui::test]
-fn text_drag_two_line_mid_word_run_moves_exactly_and_undoes(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(
-        cx,
-        "# Talent is a rumour\n\nA first paragraph with a few words.\n\nSomebody else on this and the before-and-after portraits in her book are the best argument I know.\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (p1, p1_len) = blocks[0];
-    let (p2, _) = blocks[1];
-    let before = (body_text(&ws, cx, p1), body_text(&ws, cx, p2));
-    let text = before.1.clone();
-    let a = text.find("se on this").expect("the run starts mid-word");
-    let b = text.find("argument I kn").expect("the run ends mid-word") + "argument I kn".len();
-    let run = text[a..b].to_owned();
-    select_text(&ws, cx, p2, a, b);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, p2, a + 2) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, p1, p1_len) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    assert!(
-        ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_carried_rows_debug()
-                >= 2
-        }),
-        "the run spans two lines"
-    );
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    let selected = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .core
-            .selected_text()
-    });
-    assert_eq!(selected, run, "the dropped run is exactly the lifted text");
-    ws.update(cx, |w, cx| {
-        if let Some(ed) = w.editor.clone() {
-            ed.update(cx, |e, _| assert!(e.core.undo()));
-        }
-    });
-    assert_eq!(
-        (body_text(&ws, cx, p1), body_text(&ws, cx, p2)),
-        before,
-        "one undo restores both paragraphs exactly"
-    );
-}
-
-#[gpui::test]
-fn text_drag_drops_into_a_heading_at_a_word_edge(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\n## A heading here\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (p1, _) = text_blocks(&ws, cx)[0];
-    let heading = heading_block(&ws, cx).expect("the heading");
-    select_text(&ws, cx, p1, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, heading, 3) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    let gap = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_gap_debug()
-    });
-    assert_eq!(
-        gap.map(|(b, _)| b),
-        Some(heading),
-        "the heading opens the gap"
-    );
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    let text = body_text(&ws, cx, heading);
-    assert!(
-        text.contains(" two three") || text.starts_with("two three"),
-        "the run lands on a word edge in the heading: {text:?}"
-    );
-}
-
-#[gpui::test]
-fn text_drag_reduced_motion_has_a_gap_and_settles_at_once(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (p1, _) = blocks[0];
-    let (p2, p2_len) = blocks[1];
-    select_text(&ws, cx, p1, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    assert!(
-        ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_gap_debug()
-                .is_some()
-        }),
-        "reduced motion still shows the gap"
-    );
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert!(!text_drag_active(&ws, cx));
-    crate::design::motion::set_test_level(None);
-}
-
-fn text_drag_visits_blocks(cx: &mut TestAppContext, level: crate::design::motion::Level) {
-    crate::design::motion::set_test_level(Some(level));
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none two three four five\n\nsix seven eight nine ten\n\neleven twelve thirteen fourteen\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (a, a_len) = blocks[0];
-    let (b, b_len) = blocks[1];
-    let (c, c_len) = blocks[2];
-    select_text(&ws, cx, a, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    for (block, len) in [(b, b_len), (c, c_len), (a, a_len), (c, c_len)] {
-        let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-        cx.simulate_mouse_move(
-            target,
-            Some(gpui::MouseButton::Left),
-            gpui::Modifiers::none(),
-        );
-        draw(cx, &ws, (1200., 800.));
-        let gap = ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_gap_debug()
-        });
-        assert_eq!(
-            gap.as_ref().map(|(id, _)| *id),
-            Some(block),
-            "the one gap is in the block under the pointer"
-        );
-        for _ in 0..8 {
-            draw(cx, &ws, (1200., 800.));
-        }
-    }
-    let target = caret_point(&ws, cx, c, c_len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    for _ in 0..60 {
-        draw(cx, &ws, (1200., 800.));
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    draw(cx, &ws, (1200., 800.));
-    assert!(
-        !ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_moving_debug()
-        }),
-        "the reflow settles on the final block"
-    );
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    let c_text = body_text(&ws, cx, c);
-    assert!(
-        c_text.contains("two three"),
-        "the drop follows the gap: {c_text:?}"
-    );
-    crate::design::motion::set_test_level(None);
-}
-
-#[gpui::test]
-fn text_drag_visits_blocks_on_playful(cx: &mut TestAppContext) {
-    text_drag_visits_blocks(cx, crate::design::motion::Level::Playful);
-}
-
-#[gpui::test]
-fn text_drag_visits_blocks_on_gentle(cx: &mut TestAppContext) {
-    text_drag_visits_blocks(cx, crate::design::motion::Level::Gentle);
-}
-
-#[gpui::test]
-fn text_drag_visits_blocks_off(cx: &mut TestAppContext) {
-    text_drag_visits_blocks(cx, crate::design::motion::Level::Off);
-}
-
-#[gpui::test]
-fn text_drag_springs_settle_while_the_pointer_rests(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (p1, _) = blocks[0];
-    let (p2, p2_len) = blocks[1];
-    select_text(&ws, cx, p1, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    for _ in 0..60 {
-        draw(cx, &ws, (1200., 800.));
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    draw(cx, &ws, (1200., 800.));
-    assert!(
-        !ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_moving_debug()
-        }),
-        "the springs settle while the pointer rests"
-    );
-}
-
-#[gpui::test]
-fn text_drag_outside_the_column_shows_the_row_end_gap_and_drops_there(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (p1, _) = blocks[0];
-    let (p2, p2_len) = blocks[1];
-    select_text(&ws, cx, p1, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
-    let row = caret_point(&ws, cx, p2, 0);
-    let target = point(
-        caret_point(&ws, cx, p2, p2_len).x + px(120.),
-        row.y + px(6.),
-    );
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    let gap = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_gap_debug()
-    });
-    let (gap_block, gap_rects) = gap.expect("the row-end gap is shown");
-    assert_eq!(gap_block, p2, "the gap is in the block under the pointer");
-    assert!(
-        gap_rects
-            .iter()
-            .any(|b| target.y >= b.top() && target.y <= b.bottom()),
-        "the gap is on the pointer's row: {gap_rects:?} at {target:?}"
-    );
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    let p2_text = body_text(&ws, cx, p2);
-    assert!(
-        p2_text.ends_with("two three"),
-        "the run lands at the row end the gap showed: {p2_text:?}"
-    );
-}
-
-#[gpui::test]
-fn text_drag_escape_after_crossing_a_block_restores_exactly(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (p1, _) = blocks[0];
-    let (p2, p2_len) = blocks[1];
-    let before = (body_text(&ws, cx, p1), body_text(&ws, cx, p2));
-    select_text(&ws, cx, p1, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    cx.simulate_keystrokes("escape");
-    for _ in 0..20 {
-        draw(cx, &ws, (1200., 800.));
-    }
-    assert!(!text_drag_active(&ws, cx), "Escape ends the drag");
-    assert_eq!(
-        (body_text(&ws, cx, p1), body_text(&ws, cx, p2)),
-        before,
-        "Escape restores both paragraphs exactly"
-    );
-}
-
-#[gpui::test]
-fn text_drag_dropping_inside_the_source_is_refused(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
+/// A raw press-and-hold at `offset` in a phone note: the word it selects and whether it carried.
+fn phone_long_press_word(cx: &mut TestAppContext, note: &str, offset: usize) -> (String, bool) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (390., 844.));
     let (block, _) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let inside = caret_point(&ws, cx, block, 9) + point(px(1.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        inside,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    let debug = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_debug(inside)
-    });
-    assert!(
-        debug.1.is_none(),
-        "a drop inside the source is refused: {debug:?}"
-    );
-    cx.simulate_mouse_up(inside, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert_eq!(body_text(&ws, cx, block), "one two three four five");
-}
-
-#[gpui::test]
-fn text_drag_release_outside_the_page_still_ends(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    // The pointer left the editor before the release; the window-level
-    // listener, not a hitbox on the page, must end the drag.
-    cx.simulate_mouse_up(
-        point(px(-40.), px(-40.)),
-        gpui::MouseButton::Left,
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(
-        !text_drag_active(&ws, cx),
-        "a release outside the page ends the drag"
-    );
-}
-
-#[gpui::test]
-fn text_drag_release_over_the_gap_drops(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    // The release lands on the carried words themselves, not on a plain
-    // part of the paragraph.
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert!(!text_drag_active(&ws, cx), "the release dropped the run");
-    let moved = body_text(&ws, cx, block);
-    assert_ne!(moved, "one two three four five", "the run moved: {moved:?}");
-}
-
-#[gpui::test]
-fn text_drag_lost_button_on_move_drops(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    // A move with no button held means the up was missed: end the drag.
-    cx.simulate_mouse_move(target, None, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert!(!text_drag_active(&ws, cx), "a buttonless move drops");
-    assert_ne!(
-        body_text(&ws, cx, block),
-        "one two three four five",
-        "the missed release still dropped at the last target"
-    );
-}
-
-#[gpui::test]
-fn text_drag_second_press_drops_a_stuck_run(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    // The pointerup never arrived; the next press ends the drag at its
-    // current target instead of starting a second gesture.
-    cx.simulate_mouse_down(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert!(!text_drag_active(&ws, cx), "the second press ends the drag");
-    assert_ne!(
-        body_text(&ws, cx, block),
-        "one two three four five",
-        "the stuck run dropped at its last target"
-    );
-}
-
-#[gpui::test]
-fn text_drag_window_loss_cancels(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    // The platform's active-status change runs on the foreground executor
-    // in the real app; call the same handler it invokes. (The test platform's
-    // deactivate_window does not pump that executor.)
-    ws.update(cx, |w, cx| {
-        if let Some(ed) = w.editor.clone() {
-            ed.update(cx, |e, cx| e.abandon_text_drag(cx));
-        }
-    });
-    draw(cx, &ws, (1200., 800.));
-    assert!(!text_drag_active(&ws, cx), "window loss cancels");
-    assert_eq!(body_text(&ws, cx, block), "one two three four five");
-}
-
-#[gpui::test]
-fn text_drag_slot_sweep_is_monotonic_and_past_the_end_is_not_the_start(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none two three four five six seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-
-    let start = caret_point(&ws, cx, block, 0).x - px(24.);
-    let end = caret_point(&ws, cx, block, len).x + px(90.);
-    let y = caret_point(&ws, cx, block, 0).y + px(6.);
-    let mut last = 0;
-    let mut seen = 0;
-    for i in 0..48 {
-        let x = start + (end - start) * (i as f32 / 47.);
-        let at = point(x, y);
-        cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-        let slot = ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_slot_debug(at)
-        });
-        if let Some((_, slot)) = slot {
-            assert!(
-                slot >= last,
-                "the slot went backwards at x={x:?}: {last} -> {slot}"
-            );
-            last = slot;
-            seen += 1;
-        }
-    }
-    assert!(seen > 0, "the sweep saw a target");
-    assert!(
-        last > 0,
-        "past the end of the line maps to its end, never its start"
-    );
-}
-
-#[gpui::test]
-fn text_drag_opens_a_gap_in_another_paragraph(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (p1, _) = blocks[0];
-    let (p2, p2_len) = blocks[1];
-    select_text(&ws, cx, p1, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    assert!(
-        ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_carried_debug()
-        }),
-        "a cross-paragraph run uses the carried text"
-    );
-    let (_, debug_target) = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_debug(target)
-    });
-    assert_eq!(
-        debug_target.map(|(b, _)| b),
-        Some(p2),
-        "the gap targets the paragraph under the pointer"
-    );
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    let p2_text = body_text(&ws, cx, p2);
-    assert!(
-        p2_text.contains("two three"),
-        "the run landed in the other paragraph: {p2_text:?}"
-    );
-    assert!(
-        !p2_text.contains("  "),
-        "the drop keeps prose spacing: {p2_text:?}"
-    );
-}
-
-#[gpui::test]
-fn text_drag_moves_a_multi_block_run_as_carried_text(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(
-        cx,
-        "# N\n\none two three four\n\nfive six seven eight\n\nnine ten eleven twelve\n",
-    );
-    draw(cx, &ws, (1200., 800.));
-    let blocks = text_blocks(&ws, cx);
-    let (p1, _) = blocks[0];
-    let (p2, _) = blocks[1];
-    let (p3, p3_len) = blocks[2];
-    let before = (
-        body_text(&ws, cx, p1),
-        body_text(&ws, cx, p2),
-        body_text(&ws, cx, p3),
-    );
-    select_across(&ws, cx, (p1, 4), (p2, blocks[1].1));
-    draw(cx, &ws, (1200., 800.));
-    let selected_before = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .core
-            .selected_text()
-    });
-    assert_eq!(
-        selected_before, "two three four\nfive six seven eight",
-        "the test selected both blocks"
-    );
-    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, p3, p3_len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        target,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1200., 800.));
-    assert!(
-        ws.read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_carried_debug()
-        }),
-        "a multi-block run is carried as text"
-    );
-    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    let after: Vec<String> = text_blocks(&ws, cx)
-        .into_iter()
-        .map(|(b, _)| body_text(&ws, cx, b))
-        .collect();
-    let joined = after.join("\n");
-    assert!(
-        joined.contains("two three four") && joined.contains("five six seven eight"),
-        "the multi-block run is preserved: {joined:?}"
-    );
-    assert!(
-        after.iter().any(|t| t.contains("two three four")),
-        "the first carried block sits inline at the slot: {after:?}"
-    );
-    ws.update(cx, |w, cx| {
-        if let Some(ed) = w.editor.clone() {
-            ed.update(cx, |e, _| assert!(e.core.undo()));
-        }
-    });
-    assert_eq!(
-        (
-            body_text(&ws, cx, p1),
-            body_text(&ws, cx, p2),
-            body_text(&ws, cx, p3)
-        ),
-        before,
-        "one undo restores all three source/target blocks"
-    );
-}
-
-#[gpui::test]
-fn text_drag_autoscrolls_near_the_edge(cx: &mut TestAppContext) {
-    let mut text = String::from("# N\n\n");
-    for i in 0..80 {
-        text.push_str(&format!("paragraph {i} has a few words to fill a line\n\n"));
-    }
-    let (ws, cx) = open_with_text(cx, &text);
-    draw(cx, &ws, (800., 600.));
-    let (block, _) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 0, 4);
-    draw(cx, &ws, (800., 600.));
-    let before = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .page
-            .scroll_px_offset_for_scrollbar()
-            .y
-    });
-    let press = caret_point(&ws, cx, block, 1) + point(px(2.), px(6.));
-    let bottom = ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        e.page.viewport_bounds().bottom() - px(10.)
-    });
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        point(press.x, bottom),
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    for _ in 0..24 {
-        draw(cx, &ws, (800., 600.));
-    }
-    let after = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .page
-            .scroll_px_offset_for_scrollbar()
-            .y
-    });
-    assert!(
-        after != before,
-        "the page scrolled under the pointer: {before:?} -> {after:?}"
-    );
-    cx.simulate_mouse_up(
-        point(press.x, bottom),
-        gpui::MouseButton::Left,
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (800., 600.));
-}
-
-#[gpui::test]
-fn a_mouse_selection_drag_keeps_its_first_character(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\nroom: you pass through it.\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, _) = text_block(&ws, cx);
-    let press = caret_point(&ws, cx, block, 0) + point(px(1.), px(6.));
-    let end = caret_point(&ws, cx, block, 22) + point(px(1.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(end, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    let selected = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .core
-            .selected_text()
-    });
-    assert_eq!(selected, "room: you pass through");
-}
-
-#[gpui::test]
-fn a_key_after_a_press_inside_a_selection_does_not_move_the_run(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, _) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    // A press inside the selection arms a move; a key before the mouse up
-    // settles the click to a caret, so the shortcut cannot move the old run.
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_keystrokes("cmd-alt-down");
-    draw(cx, &ws, (1200., 800.));
-    assert_eq!(body_text(&ws, cx, block), "one two three four five");
-    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-}
-
-#[gpui::test]
-fn text_drag_touch_long_press_on_a_selection_moves_it(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    let arm = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .can_arm_debug(press)
-    });
-    // A real touch, held for the recognizer's long-press delay.
+    let press = caret_point(&ws, cx, block, offset) + point(px(2.), px(6.));
     cx.simulate_event(gpui::TouchEvent {
-        id: gpui::TouchId(1),
+        id: gpui::TouchId(6),
         phase: gpui::TouchPhase::Started,
         position: press,
         predicted_position: None,
@@ -12338,57 +2597,32 @@ fn text_drag_touch_long_press_on_a_selection_moves_it(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(600));
     cx.run_until_parked();
-    draw(cx, &ws, (1200., 800.));
-    let phase = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_phase_debug()
+    draw(cx, &ws, (390., 844.));
+    let got = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.selected_text(), e.text_drag_active())
     });
-    assert!(
-        text_drag_active(&ws, cx),
-        "a long press on a selection lifts it: {arm:?} {phase:?}"
-    );
     cx.simulate_event(gpui::TouchEvent {
-        id: gpui::TouchId(1),
-        phase: gpui::TouchPhase::Moved,
-        position: target,
-        predicted_position: None,
-        force: None,
-    });
-    draw(cx, &ws, (1200., 800.));
-    cx.simulate_event(gpui::TouchEvent {
-        id: gpui::TouchId(1),
+        id: gpui::TouchId(6),
         phase: gpui::TouchPhase::Ended,
-        position: target,
+        position: press,
         predicted_position: None,
         force: None,
     });
-    draw(cx, &ws, (1200., 800.));
-    let moved = body_text(&ws, cx, block);
-    assert_ne!(moved, "one two three four five", "the run moved: {moved:?}");
-    let selected = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .core
-            .selected_text()
-    });
-    assert_eq!(selected, "two three");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    got
 }
 
-#[gpui::test]
-fn text_drag_touch_cancel_returns_without_an_edit(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, _) = text_block(&ws, cx);
-    select_text(&ws, cx, block, 4, 13);
-    draw(cx, &ws, (1200., 800.));
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+/// A raw press-and-hold at the right edge of a note's title (the file has no body block, so the
+/// file name is the title). The hit lands on the word's last byte.
+fn phone_long_press_title_word(cx: &mut TestAppContext) -> String {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "alpha beta gamma delta");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, crate::editor::core::TITLE, 8) + point(px(2.), px(6.));
     cx.simulate_event(gpui::TouchEvent {
-        id: gpui::TouchId(2),
+        id: gpui::TouchId(10),
         phase: gpui::TouchPhase::Started,
         position: press,
         predicted_position: None,
@@ -12397,36 +2631,8 @@ fn text_drag_touch_cancel_returns_without_an_edit(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(600));
     cx.run_until_parked();
-    draw(cx, &ws, (1200., 800.));
-    assert!(text_drag_active(&ws, cx));
-    cx.simulate_event(gpui::TouchEvent {
-        id: gpui::TouchId(2),
-        phase: gpui::TouchPhase::Cancelled,
-        position: press,
-        predicted_position: None,
-        force: None,
-    });
-    draw(cx, &ws, (1200., 800.));
-    assert!(!text_drag_active(&ws, cx), "touch cancel ends the drag");
-    assert_eq!(body_text(&ws, cx, block), "one two three four five");
-}
-
-#[gpui::test]
-fn text_drag_touch_long_press_on_unselected_text_still_selects_a_word(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
-    draw(cx, &ws, (1200., 800.));
-    let (block, _) = text_block(&ws, cx);
-    let press = caret_point(&ws, cx, block, 5) + point(px(2.), px(6.));
-    cx.simulate_event(gpui::LongPressEvent {
-        phase: gpui::TouchPhase::Started,
-        start_position: press,
-        position: press,
-    });
-    draw(cx, &ws, (1200., 800.));
-    assert!(
-        !text_drag_active(&ws, cx),
-        "unselected text gets a word selection, not a lift"
-    );
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
     let selected = ws.read_with(cx, |w, cx| {
         w.editor
             .as_ref()
@@ -12435,75 +2641,8 @@ fn text_drag_touch_long_press_on_unselected_text_still_selects_a_word(cx: &mut T
             .core
             .selected_text()
     });
-    assert_eq!(selected, "two");
-}
-
-/// The page scrollbar: at rest its thumb is not drawn; dragged half way down the track, the page
-/// stands half way through it. Phase 1's check that the page element still feeds the same thumb
-/// and lands a drag where it did (`docs/plans/note-page-element.md`).
-#[gpui::test]
-fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppContext) {
-    use crate::design::scroll::{PAD, THUMB, WINDOW_R, ends_for};
-    let text: String = (0..40)
-        .map(|i| {
-            format!(
-                "Paragraph {i}: cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n"
-            )
-        })
-        .collect();
-    let (ws, cx) = open_with_text(cx, &text);
-    draw(cx, &ws, (1000., 700.));
-    draw(cx, &ws, (1000., 700.));
-    let (view, content) = ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        let (_, content, _) = e.page.estimated_scroll_metrics();
-        (e.page.viewport_bounds(), content)
-    });
-    assert!(content > view.size.height, "the note scrolls: {content:?}");
-    // At rest the bar draws nothing: the thumb fades in on hover.
-    let quads = cx.update(|window, _| window.painted_quads());
-    let right = f32::from(view.right());
-    let lane = (right - PAD - THUMB - 1., right - PAD + 1.);
-    assert!(
-        !quads.iter().any(|q| {
-            let (x, w) = (q.bounds.origin.x.as_f32(), q.bounds.size.width.as_f32());
-            let h = q.bounds.size.height.as_f32();
-            x >= lane.0 && x + w <= lane.1 && w <= THUMB + 1. && h >= 32.
-        }),
-        "a thumb drawn at rest in {lane:?}"
-    );
-    // Press the thumb at its top (f = 0), then drag to half the track's travel.
-    let x = view.right() - px(PAD + THUMB / 2.);
-    let top = view.top() + px(PAD);
-    let track = view.size.height - px(2. * ends_for(WINDOW_R));
-    let thumb = (view.size.height * (view.size.height / content))
-        .max(px(32.))
-        .min(track);
-    let press = point(x, top + px(1.));
-    cx.simulate_mouse_move(press, None, gpui::Modifiers::none());
-    draw(cx, &ws, (1000., 700.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    let travel = (track - thumb).max(px(1.));
-    let to = point(x, press.y + travel * 0.5);
-    cx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    draw(cx, &ws, (1000., 700.));
-    cx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
-    for _ in 0..10 {
-        draw(cx, &ws, (1000., 700.));
-    }
-    let (offset, content, view_h) = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .page
-            .estimated_scroll_metrics()
-    });
-    let f = f32::from(offset) / f32::from(content - view_h);
-    assert!(
-        (f - 0.5).abs() < 0.12,
-        "the drag stopped at {f} ({offset:?} of {content:?} less {view_h:?})"
-    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    selected
 }
 
 /// A wheel or trackpad step over the phone's chrome: GPUI's delta for a wheel down is negative
@@ -12518,818 +2657,818 @@ fn wheel_at(cx: &mut VisualTestContext, (x, y): (f32, f32), dy: f32) {
     });
 }
 
-/// QA 60 F1: the phone's library shows the notes a `Folder/*` line hides, under a "Show all n" row
-/// as the desktop sidebar does, and the row brings them in. The drawer over a note has it too.
-#[gpui::test]
-fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            ("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned()),
-            ("Essays/B".to_owned(), "# B\n\nTwo.\n".to_owned()),
-            ("Essays/C".to_owned(), "# C\n\nThree.\n".to_owned()),
-            ("Essays/D".to_owned(), "# D\n\nFour.\n".to_owned()),
-            (
-                ".delu/folder-order".to_owned(),
-                "Essays\nEssays/*\nEssays/A.md\nEssays/B.md\n".to_owned(),
-            ),
-        ],
-    );
-    // the layout has to be the phone's before the view changes
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.show_view(View::Default, cx);
-        w.mobile.drawer = false;
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-    });
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    let essays = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
-            .map(|e| e.id.clone())
-            .expect("the folder")
-    });
-    let (hidden, items, rows) = ws.read_with(cx, |w, _| {
-        (
-            w.sidebar_model.rows.iter().position(|r| r.hidden.is_some()),
-            w.mobile.library_list.as_ref().map_or(0, |l| l.item_count()),
-            w.sidebar_model.rows.len(),
-        )
-    });
-    let at = hidden.expect("the phone's rows carry the reveal row");
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.sidebar_model.rows[at].hidden),
-        Some(2)
-    );
-    assert_eq!(
-        items,
-        rows + 5,
-        "the tree plus the quick rows and the label"
-    );
-    let name: &'static str = Box::leak(format!("tr-show-all-{essays}").into_boxed_str());
-    let row = cx.debug_bounds(name).expect("the Show all row is drawn");
-    for hidden_note in ["C", "D"] {
-        let id = ws.read_with(cx, |w, _| {
-            w.entries
-                .iter()
-                .find(|e| e.title == hidden_note)
-                .map(|e| e.id.clone())
+// ===== Animated re-wrap (reflow_anim) =====
+//
+// When the text column's width or place changes, the new wrap is laid out at once and every word
+// is painted where it was, then glides to its new place; the rows after a paragraph whose height
+// changed move by that change, and the margin cards read the same offsets. These walk the frames
+// on the animation's own paint table and the page's reflow state: the painted table is the text
+// drag's, and what these check is that a real width change (the sidebar landing, a window step, a
+// drag of the window's edge) registers the words, steps the legs with the move, lands exactly and
+// asks for no frame at rest.
+
+const REFLOW_NOTE: &str = "# Talent is a rumour\n\nWhen an adult says another adult is really good at something, we might think that's just talk. But that person is really reacting to something they saw in the other person's face: a rumour they heard about themselves, or a version of themselves they'd like to believe in.\n\nNobody is born seeing better than anybody else.\n";
+
+/// One frame of the page: the editor and the shell re-render, nothing else changes (the motion
+/// clock is whatever the test set).
+fn frame(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(editor) = w.editor.clone() {
+                editor.update(cx, |_, cx| cx.notify());
+            }
+            cx.notify();
         });
-        if let Some(id) = id {
-            let drawn: &'static str = Box::leak(format!("tr-doc-{id}").into_boxed_str());
-            assert!(
-                cx.debug_bounds(drawn).is_none(),
-                "the hidden note {hidden_note} has no row of its own"
-            );
-        }
-    }
-    cx.simulate_click(row.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert!(
-            w.sidebar_model.rows.iter().all(|r| r.hidden.is_none()),
-            "the reveal row goes"
-        );
-        let names: Vec<&str> = w
-            .sidebar_model
-            .rows
-            .iter()
-            .map(|r| r.title.as_ref())
-            .collect();
-        assert!(
-            names.contains(&"C") && names.contains(&"D"),
-            "the hidden notes came in: {names:?}"
-        );
-    });
-    let drawn = cx.debug_bounds(name);
-    assert!(drawn.is_none(), "the row is gone after the reveal");
-    // the drawer over a note carries the same row, for the same folder
-    let note = ws.read_with(cx, |w, _| {
-        w.entries
-            .iter()
-            .find(|e| e.title == "A")
-            .map(|e| e.id.clone())
-    });
-    let note = note.expect("A");
-    ws.update_in(cx, |w, window, cx| {
-        w.open(&note, window, cx);
-        w.show_all_folders.clear();
-        w.mobile.drawer = true;
-        cx.notify();
-    });
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    let row = cx.debug_bounds(name).expect("the drawer's Show all row");
-    cx.simulate_click(row.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| {
-        assert!(
-            w.sidebar_model.rows.iter().all(|r| r.hidden.is_none()),
-            "the drawer's row reveals the notes too"
-        );
+        window.draw(cx).clear(cx);
     });
 }
 
-/// QA 60 F2: after the phone drawer's list reaches its end, a wheel back up moves it: the quick
-/// rows and the label scroll in the same box, so a wheel over them is a wheel over the list.
-#[gpui::test]
-fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..40)
-        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = true;
-        cx.notify();
-    });
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    let offset = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.read_with(cx, |w, _| f32::from(w.list_scroll.offset().y))
-    };
-    let mut last = f32::INFINITY;
-    for _ in 0..40 {
-        wheel_at(cx, (150., 500.), -3000.);
-        draw(cx, &ws, (390., 844.));
-        let y = offset(&ws, cx);
-        if y == last {
-            break;
-        }
-        last = y;
-    }
-    let end = offset(&ws, cx);
-    let max = ws.read_with(cx, |w, _| f32::from(w.list_scroll.max_offset().y));
-    assert!(
-        end < -100. && (end - -max).abs() < 1.,
-        "the list reached its end: {end} of {max}"
-    );
-    // the point QA's wheel used: over the quick rows, inside the one scroller
-    wheel_at(cx, (150., 300.), 800.);
-    draw(cx, &ws, (390., 844.));
-    let up = offset(&ws, cx);
-    assert!(
-        up > end,
-        "a wheel up over the drawer moves its list: {end} -> {up}"
-    );
-    for _ in 0..8 {
-        wheel_at(cx, (150., 300.), 800.);
-        draw(cx, &ws, (390., 844.));
-    }
-    assert_eq!(offset(&ws, cx), 0., "enough ups reach the top");
-}
-
-/// QA 60 F3: a tap lands on the row drawn under it after the phone list scrolls, and after a list
-/// change puts new rows in view. The drawn row is the hit row, and the tap opens that note.
-#[gpui::test]
-fn phone_rows_answer_where_they_paint_after_a_scroll_or_a_change(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..30)
-        .map(|i| (format!("Note {i:02}"), format!("# Note {i:02}\n\nx\n")))
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.show_view(View::Default, cx);
-        w.mobile.drawer = false;
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-    });
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    // scroll the list, then take a row in view: its box is what a finger sees
-    for _ in 0..3 {
-        wheel_at(cx, (150., 500.), -700.);
-        draw(cx, &ws, (390., 844.));
-    }
-    let ids: Vec<String> = ws.read_with(cx, |w, _| {
-        w.sidebar_model.rows.iter().map(|r| r.id.clone()).collect()
-    });
-    let drawn: Vec<(&'static str, String, gpui::Bounds<gpui::Pixels>)> = ids
-        .iter()
-        .filter_map(|id| {
-            let name: &'static str = Box::leak(format!("tr-doc-{id}").into_boxed_str());
-            cx.debug_bounds(name).map(|b| (name, id.clone(), b))
-        })
-        .collect();
-    assert!(
-        drawn.len() >= 3,
-        "the scrolled list draws its rows: {}",
-        drawn.len()
-    );
-    let (name, id, b) = drawn
-        .into_iter()
-        // the row nearest the middle of the window: surely on screen, never one only in the overdraw
-        .min_by_key(|(_, _, b)| (f32::from(b.center().y) - 500.).abs() as i32)
-        .expect("a drawn row");
-    let hits = cx.update(|window, _| window.debug_hit(b.center()));
-    assert!(
-        hits.iter().any(|h| h == name),
-        "{name} does not answer at its painted centre after a scroll: {b:?} hits {hits:?}"
-    );
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.current.clone()),
-        Some(id),
-        "the tap opened the row drawn under it"
-    );
-    // a list change: the open note's row is drawn in the drawer, which scrolls to it
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    ws.update(cx, |w, cx| {
-        w.mobile.drawer = true;
-        cx.notify();
-    });
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    draw(cx, &ws, (390., 844.));
-    draw(cx, &ws, (390., 844.));
-    let cur = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let name: &'static str = Box::leak(format!("tr-doc-{cur}").into_boxed_str());
-    let b = cx
-        .debug_bounds(name)
-        .expect("the current note's row in the drawer");
-    let hits = cx.update(|window, _| window.debug_hit(b.center()));
-    assert!(
-        hits.iter().any(|h| h == name),
-        "{name} does not answer at its painted centre in the opened drawer: {b:?} hits {hits:?}"
-    );
-}
-
-/// QA 60 F8: at 390 the library footer's words ended in "155 fi…", the count cut mid-word under
-/// the New note button. The library's name gives way first: the count keeps its whole width at
-/// every window size, and every part of the footer sits inside it, before the buttons.
-#[gpui::test]
-fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
-    let files: Vec<(String, String)> = (0..155)
-        .map(|i| {
-            (
-                format!("Umbrella Notes/Note {i:03}"),
-                format!("# Note {i:03}\n\nx\n"),
-            )
-        })
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| {
-        w.show_view(View::Default, cx);
-        w.mobile.drawer = false;
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-    });
-    let widths = |cx: &mut VisualTestContext, at: (f32, f32)| {
-        draw(cx, &ws, at);
-        draw(cx, &ws, at);
-        (
-            cx.debug_bounds("lib-foot-name").expect("the footer's name"),
-            cx.debug_bounds("lib-foot-count")
-                .expect("the footer's count"),
-        )
-    };
-    let (name, count) = widths(cx, (390., 844.));
-    let bar = cx.debug_bounds("lib-footer").expect("the footer");
-    let folder = cx.debug_bounds("lib-folder").expect("the folder button");
-    let new = cx.debug_bounds("lib-new").expect("New note");
-    assert!(
-        count.right() <= folder.left(),
-        "the count ends before the folder button: {count:?} vs {folder:?}"
-    );
-    assert!(
-        name.right() <= count.left() && name.right() <= folder.left(),
-        "the name ends before the count and the buttons: {name:?} {count:?}"
-    );
-    assert!(
-        new.right() <= bar.right() && folder.right() <= new.left(),
-        "the footer's buttons stay inside it: {bar:?} {folder:?} {new:?}"
-    );
-    assert!(name.size.width > px(40.), "a real name run: {name:?}");
-    // the count is the same size in a window with room to spare (a phone one class wider): it is
-    // never the part cut
-    let (wide_name, wide_count) = widths(cx, (560., 844.));
-    assert_eq!(
-        count.size.width, wide_count.size.width,
-        "the count is whole at 390: {count:?} vs {wide_count:?}"
-    );
-    assert!(
-        name.size.width < wide_name.size.width,
-        "the name is what gives way: {name:?} vs {wide_name:?}"
-    );
-}
-
-/// QA 60 F3, the cached-region half: a cached view replays its prepaint and paint, hitboxes included,
-/// with the element offset of the frame it recorded, and a slide's offset is not in its cache key (the
-/// phone bars' bug, 9e402e09). A sidebar on its way in renders inline, so at 1100 x 800 with a finger
-/// its rows answer where they paint through the slide, a tap mid-slide acts on the row under it, and
-/// once the slide lands the row answers at its rest place.
-#[gpui::test]
-fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppContext) {
-    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    let files: Vec<(String, String)> = (0..12)
-        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    ws.update(cx, |w, _| {
-        w.sidebar_open = false;
-        w.sidebar_auto_hidden = false;
-        w.sidebar_user = false;
-    });
-    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    draw(cx, &ws, (1100., 800.));
-    draw(cx, &ws, (1100., 800.));
-    assert_eq!(
-        crate::delu_mobile::metrics::current(),
-        crate::delu_mobile::Layout::Docked,
-        "the touch sidebar's width"
-    );
-    assert!(
-        cx.debug_bounds("sb-settings").is_none(),
-        "the sidebar starts hidden"
-    );
-    // the row the tap will take: a note that is not the open one
-    let (id, before) = ws.read_with(cx, |w, _| {
-        (
-            w.entries
-                .iter()
-                .find(|e| Some(&e.id) != w.current.as_ref())
-                .map(|e| e.id.clone())
-                .expect("another note"),
-            w.current.clone(),
-        )
-    });
-    let sel: &'static str = Box::leak(format!("tr-doc-{id}").into_boxed_str());
-    // open it: the first frame of the move, then a frozen moment a fifth of the way in
-    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    draw(cx, &ws, (1100., 800.));
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
-    draw(cx, &ws, (1100., 800.));
-    let slide = crate::delu_mobile::metrics::slide();
-    assert!(slide > 1., "the sidebar is on its way in: {slide}");
-    assert!(
-        ws.read_with(cx, |w, _| w.sidebar_progress.moving()),
-        "the move is in flight"
-    );
-    let mid = cx
-        .debug_bounds(sel)
-        .expect("the row is drawn through the slide");
-    assert!(
-        mid.origin.x < px(0.),
-        "the row is still partly off the left edge: {mid:?}"
-    );
-    // what is drawn is what answers: the row's visible part hits it
-    let on_it = point(px(16.), mid.center().y);
-    assert!(mid.contains(&on_it), "{mid:?} holds {on_it:?}");
-    let hits = cx.update(|window, _| window.debug_hit(on_it));
-    assert!(
-        hits.iter().any(|h| h == sel),
-        "{sel} answers where it paints mid-slide: {mid:?} hits {hits:?}"
-    );
-    // a point the row will cover once landed (its right part) is not the row yet
-    let later = point(px(230.), mid.center().y);
-    assert!(!mid.contains(&later), "{mid:?} does not hold {later:?} yet");
-    let hits = cx.update(|window, _| window.debug_hit(later));
-    assert!(
-        !hits.iter().any(|h| h == sel),
-        "{sel} answers at a place it does not paint mid-slide: hits {hits:?}"
-    );
-    // and the tap acts on the row under it, not on whatever used to be there
-    cx.simulate_click(on_it, gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (1100., 800.));
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.current.clone()),
-        Some(id.clone()),
-        "the tap opened {sel}, not the page under its old place"
-    );
-    assert_ne!(
-        ws.read_with(cx, |w, _| w.current.clone()),
-        before,
-        "a different note than before the tap"
-    );
-    // the landing: the row at rest answers at its rest place, including the point above
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
-    draw(cx, &ws, (1100., 800.));
-    draw(cx, &ws, (1100., 800.));
-    assert_eq!(crate::delu_mobile::metrics::slide(), 0., "the move landed");
-    assert!(!ws.read_with(cx, |w, _| w.sidebar_progress.moving()));
-    let landed = cx.debug_bounds(sel).expect("the row at rest");
-    assert!(
-        landed.origin.x >= px(0.) && landed.origin.x > mid.origin.x + px(40.),
-        "the row came in with the slide: {mid:?} -> {landed:?}"
-    );
-    for at in [landed.center(), later] {
-        let hits = cx.update(|window, _| window.debug_hit(at));
-        assert!(
-            hits.iter().any(|h| h == sel),
-            "{sel} answers at its rest place: {landed:?} hits {hits:?}"
-        );
-    }
-    crate::design::motion::freeze(None);
-}
-
-/// Closing Settings mirrors the open (owner, 6 Dec 2026): the page and its section column stay
-/// drawn at the place they had, over the place underneath (drawn on the same frame), and fade out
-/// over `--dur-exit`; the column is part of the surface, so the page never shifts when the
-/// library's sidebar comes back. At desktop width and on a phone.
-#[gpui::test]
-fn settings_close_fades_out_from_where_it_was(cx: &mut TestAppContext) {
-    use std::time::Duration;
-    let (ws, cx) = open_with_note(cx);
-    for (w, h) in [(1440., 900.), (390., 844.)] {
-        let at = format!("{w} wide");
-        // settled open: the open arrival is older than its 240 ms
-        crate::design::motion::freeze(Some(Duration::from_millis(500)));
-        ws.update(cx, |v, cx| {
-            v.sidebar_open = true;
-            v.sidebar_auto_hidden = false;
-            v.open_settings(Page::General, cx);
-        });
-        draw(cx, &ws, (w, h));
-        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Settings, "{at}");
-        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 1., "{at}");
-        let open_col = cx
-            .debug_bounds("settings-column")
-            .unwrap_or_else(|| panic!("the settings page at {at}"));
-        let open_nav = cx.debug_bounds("settings-nav-General");
-        if w >= 1000. {
-            assert!(open_nav.is_some(), "{at}: the section column is drawn");
-        }
-        assert_eq!(
-            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
-            Some("Parking".to_owned()),
-            "{at}: the exit row names the note"
-        );
-        // close, held on the first frame of the exit: the whole surface is still there, at its place
-        crate::design::motion::freeze(Some(Duration::ZERO));
-        ws.update_in(cx, |v, window, cx| v.close_surface(window, cx));
-        draw(cx, &ws, (w, h));
-        assert_eq!(
-            ws.read_with(cx, |v, _| v.view),
-            View::Doc,
-            "{at}: the note is back"
-        );
-        assert!(
-            cx.debug_bounds("page-text").is_some(),
-            "{at}: the note is drawn underneath"
-        );
-        assert_eq!(
-            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
-            Some("Parking".to_owned()),
-            "{at}: the exit row keeps the note's name while the page fades"
-        );
-        assert_eq!(
-            ws.read_with(cx, |v, _| v.settings_fade.p()),
-            1.,
-            "{at}: the close starts fully there, not from a jump"
-        );
-        assert_near(
-            cx.debug_bounds("settings-column")
-                .unwrap_or_else(|| panic!("the page on the close frame at {at}")),
-            open_col,
-            "the page is where it was, not shifted by the library's room",
-        );
-        if let Some(nav) = open_nav {
-            assert_near(
-                cx.debug_bounds("settings-nav-General")
-                    .unwrap_or_else(|| panic!("the column on the close frame at {at}")),
-                nav,
-                "the column goes with the page",
-            );
-        }
-        // 60 ms into the 120 ms exit: still drawn, at the opacity and paint offset of that frame
-        crate::design::motion::freeze(Some(Duration::from_millis(60)));
-        draw(cx, &ws, (w, h));
-        let p = ws.read_with(cx, |v, _| v.settings_fade.p());
-        assert!(p > 0.8 && p < 1., "{at}: mid-close, p {p}");
-        let mid = cx
-            .debug_bounds("settings-column")
-            .unwrap_or_else(|| panic!("the page is still drawn mid-close at {at}"));
-        assert_eq!(
-            mid, open_col,
-            "{at}: the exit fades the page where it was, with no sideways jump and no travel"
-        );
-        // the exit is over: nothing of Settings is drawn, and nothing is kept
-        crate::design::motion::freeze(Some(Duration::from_millis(120)));
-        draw(cx, &ws, (w, h));
-        assert!(!ws.read_with(cx, |v, _| v.settings_fade.moving()));
-        assert_eq!(
-            cx.debug_bounds("settings-column"),
-            None,
-            "{at}: gone on the frame the exit ends"
-        );
-        assert_eq!(cx.debug_bounds("settings-nav-General"), None, "{at}");
-        crate::design::motion::freeze(None);
-        draw(cx, &ws, (w, h));
-    }
-}
-
-/// A close mid-open, and an open mid-close, turn the fade around from the value on screen: no
-/// frame of either direction starts from an end (motion.md §3 rule 3). At desktop width and on
-/// a phone.
-#[gpui::test]
-fn settings_fade_turns_around_mid_flight(cx: &mut TestAppContext) {
-    use std::time::Duration;
-    let (ws, cx) = open_with_note(cx);
-    for (w, h) in [(1440., 900.), (390., 844.)] {
-        let at = format!("{w} wide");
-        ws.update(cx, |v, cx| {
-            v.sidebar_open = true;
-            v.sidebar_auto_hidden = false;
-            v.show_view(View::Doc, cx);
-        });
-        // a settled close from a previous pass, then a clean start at 0
-        crate::design::motion::freeze(Some(Duration::from_millis(500)));
-        draw(cx, &ws, (w, h));
-        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 0., "{at}");
-        // opening, stopped at 120 ms of the 240 ms arrival
-        crate::design::motion::freeze(Some(Duration::ZERO));
-        ws.update(cx, |v, cx| v.open_settings(Page::General, cx));
-        draw(cx, &ws, (w, h));
-        crate::design::motion::freeze(Some(Duration::from_millis(120)));
-        draw(cx, &ws, (w, h));
-        let opening = ws.read_with(cx, |v, _| v.settings_fade.p());
-        assert!(opening > 0.9 && opening < 1., "{at}: {opening}");
-        let open_col = cx
-            .debug_bounds("settings-column")
-            .unwrap_or_else(|| panic!("the page at {at}"));
-        // closed mid-open: it starts the exit where it is, not from a full page
-        crate::design::motion::freeze(Some(Duration::ZERO));
-        ws.update_in(cx, |v, window, cx| v.close_surface(window, cx));
-        draw(cx, &ws, (w, h));
-        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Doc, "{at}");
-        let (closing, rise) = ws.read_with(cx, |v, _| v.settings_fade.frame());
-        assert_eq!(closing, opening, "{at}: the turn keeps where it was");
-        let ghost = cx
-            .debug_bounds("settings-column")
-            .unwrap_or_else(|| panic!("the ghost mid-close at {at}"));
-        assert_eq!(ghost.origin.x, open_col.origin.x, "{at}: no sideways jump");
-        assert!(
-            (ghost.origin.y - (open_col.origin.y + px(rise))).abs() < px(1.),
-            "{at}: the ghost continues from the page's place: {open_col:?} -> {ghost:?}, rise {rise}"
-        );
-        // 60 ms into the exit, reopened: the page is drawn from the same value and place, so
-        // the frame the ghost became the page again does not jump
-        crate::design::motion::freeze(Some(Duration::from_millis(60)));
-        draw(cx, &ws, (w, h));
-        let before_turn = ws.read_with(cx, |v, _| v.settings_fade.frame());
-        let before = cx
-            .debug_bounds("settings-column")
-            .unwrap_or_else(|| panic!("the ghost at 60 ms at {at}"));
-        crate::design::motion::freeze(Some(Duration::ZERO));
-        ws.update(cx, |v, cx| v.open_settings(Page::General, cx));
-        draw(cx, &ws, (w, h));
-        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Settings, "{at}");
-        assert_eq!(
-            ws.read_with(cx, |v, _| v.settings_fade.frame()),
-            before_turn,
-            "{at}: the open keeps where it was"
-        );
-        assert_near(
-            cx.debug_bounds("settings-column")
-                .unwrap_or_else(|| panic!("the page after the turn at {at}")),
-            before,
-            "the page takes over the ghost's frame without a jump",
-        );
-        // and it settles fully open, with no frame left asked for
-        crate::design::motion::freeze(Some(Duration::from_millis(500)));
-        draw(cx, &ws, (w, h));
-        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 1., "{at}");
-        assert!(!ws.read_with(cx, |v, _| v.settings_fade.moving()));
-        // leave the next pass a closed page, not a ghost mid-exit
-        ws.update(cx, |v, cx| v.show_view(View::Doc, cx));
-        draw(cx, &ws, (w, h));
-        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 0., "{at}");
-        crate::design::motion::freeze(None);
-        draw(cx, &ws, (w, h));
-    }
-}
-
-/// A menu's exit (design/motion.md, "Slash menu and menus"): on the frame it closes it is still
-/// drawn at its size, it is still drawn mid-fade, and it is gone once `--dur-exit` is up. The
-/// shared presence carries the fade and its 4 px back (unit-tested in `motion`); the position is
-/// not compared here because a menu hangs from its trigger and a parallel test can change the
-/// preferences that move the page under it. The tests run at Playful; Off draws it gone at once.
-fn assert_menu_exit(
+/// (active, rows gliding, the width change this frame, the column's x offset).
+fn reflow_state(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
-    size: (f32, f32),
-    selector: &'static str,
-    close: impl FnOnce(&mut Workspace, &mut gpui::Context<Workspace>),
-) {
-    use std::time::Duration;
-    // the caller opened it under `freeze(500)`: its entry is at the menu spring's end
-    let open = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is drawn while open"))
-        .size;
-    crate::design::motion::freeze(Some(Duration::ZERO));
-    ws.update(cx, |w, cx| close(w, cx));
-    draw(cx, ws, size);
-    let first = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is drawn on the close frame"));
-    assert_eq!(first.size, open, "{selector} is not relaid out by its exit");
-    // 60 ms in: still drawn, fading and back through its 4 px
-    crate::design::motion::freeze(Some(Duration::from_millis(60)));
-    draw(cx, ws, size);
-    let mid = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is drawn mid-exit"));
-    assert_eq!(mid.size, open, "{selector} is not relaid out mid-exit");
-    // and gone once --dur-exit is up
-    crate::design::motion::freeze(Some(Duration::from_millis(120)));
-    draw(cx, ws, size);
-    assert_eq!(
-        cx.debug_bounds(selector),
-        None,
-        "{selector} is gone once the exit ends"
-    );
-    crate::design::motion::freeze(None);
+) -> (bool, usize, Option<(f32, f32)>, f32) {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| {
+                let (active, blocks, change, column, _) = e.read(cx).reflow_debug();
+                (active, blocks, change, f32::from(column))
+            })
+            .unwrap_or((false, 0, None, 0.))
+    })
 }
 
-/// The sidebar's popovers — a row's menu and the library switcher — leave through the shared
-/// menu presence: still drawn on the frame they close, gone after `--dur-exit`.
-#[gpui::test]
-fn sidebar_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    ws.update(cx, |w, cx| {
+/// A note with the owner's re-wrapping paragraph, the sidebar open at 480 (460 at 1000), the
+/// margin reserved as the reader cards reserve it: the text column is 552 wide beside the
+/// sidebar and 620 alone at 1440, so the landing and a resize both re-wrap it.
+fn open_reflow_note(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    // `open_with_text` resets the thread's switches; turn the re-wrap on for this walk.
+    crate::design::motion::set_reflow_for_test(true);
+    ws.update(cx, |w, _cx| {
+        // 800 at 1440 (the widest the room allows) leaves a 640 pane, so the text column is 508
+        // beside the sidebar and 620 alone: the owner's wrap changes. At 1000 the width clamps
+        // to 460 and the pane to 540. No margin reserve: the reader glue owns that cell.
+        w.sidebar_width = 800.;
         w.sidebar_open = true;
         w.sidebar_auto_hidden = false;
-        cx.notify();
+        w.sidebar_user = true;
     });
-    draw(cx, &ws, (1440., 900.));
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    ws.update(cx, |w, cx| {
-        w.row_menu = Some(crate::app::RowMenu {
-            id,
-            pos: point(px(320.), px(240.)),
-            corner: gpui::Anchor::TopLeft,
-            sub: false,
-            batch: false,
-            from: None,
-        });
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert_menu_exit(&ws, cx, (1440., 900.), "row-menu", |w, _| w.row_menu = None);
-    // the library switcher under the library's name
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    ws.update(cx, |w, cx| {
-        w.shell.lib_open = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert_menu_exit(&ws, cx, (1440., 900.), "library-menu", |w, _| {
-        w.shell.lib_open = false
-    });
+    draw(cx, &ws, (width, 900.));
+    draw(cx, &ws, (width, 900.));
+    settle_open(&ws, cx);
+    (ws, cx)
 }
 
-/// 回收站's two popovers — a row's menu and the 自动删除 list — share the menu exit.
-#[gpui::test]
-fn trash_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
-    draw(cx, &ws, (1440., 900.));
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    ws.update(cx, |w, cx| {
-        w.trash_menu = Some((
-            "gone".to_owned(),
-            point(px(900.), px(300.)),
-            gpui::Anchor::TopLeft,
-        ));
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert_menu_exit(&ws, cx, (1440., 900.), "trash-menu", |w, _| {
-        w.trash_menu = None
-    });
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    ws.update(cx, |w, cx| {
-        w.trash_days_menu = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert_menu_exit(&ws, cx, (1440., 900.), "trash-days-menu", |w, _| {
-        w.trash_days_menu = false
-    });
+/// The note opens with a short entrance; the frame walk steps the motion clock itself, so let it
+/// land and leave the clock just past it (the same age steps the sidebar and the re-wrap).
+fn settle_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    for _ in 0..4 {
+        frame(ws, cx);
+    }
 }
 
-/// A breadcrumb's folded-crumb menu shares the menu exit.
-#[gpui::test]
-fn breadcrumb_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1440., 900.));
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    ws.update(cx, |w, cx| {
-        w.crumb_menu = Some((
-            vec![("Parking".to_owned(), None)],
-            point(px(360.), px(120.)),
-            gpui::Anchor::TopLeft,
-        ));
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert_menu_exit(&ws, cx, (1440., 900.), "crumb-menu", |w, _| {
-        w.crumb_menu = None
-    });
+/// The window's new size, then the one forced frame the browser draws for it: cached views
+/// re-rendered and nothing else. No next-frame callback runs.
+fn forced_frame(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) -> f64 {
+    cx.simulate_resize(size(px(w), px(h)));
+    cx.update(|window, cx| {
+        window.refresh();
+        ws.update(cx, |_, cx| cx.notify());
+        let t = std::time::Instant::now();
+        window.draw(cx).clear(cx);
+        t.elapsed().as_secs_f64() * 1000.
+    })
 }
 
-/// 外观's theme dropdown shares the menu exit.
-#[gpui::test]
-fn theme_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
-    draw(cx, &ws, (1440., 900.));
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    ws.update(cx, |w, cx| {
-        w.theme_menu = Some(crate::settings::prefs().theme_id());
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert_menu_exit(&ws, cx, (1440., 900.), "theme-menu", |w, _| {
-        w.theme_menu = None
-    });
+/// The page's text column this frame, and the note's opening fade as it stands.
+fn column_and_fade(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (gpui::Bounds<gpui::Pixels>, f32) {
+    let text = cx
+        .update(|window, _| window.debug_bounds("page-text"))
+        .expect("the text column is drawn");
+    let opacity = ws
+        .read_with(cx, |w, _| w.note_arrive.as_ref().map(|(_, at)| *at))
+        .map(|at| crate::design::motion::note_arrive_frame(at).opacity)
+        .unwrap_or(0.);
+    (text, opacity)
 }
 
-/// 通用's dropdown pickers share the menu exit.
-#[gpui::test]
-fn preference_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
-    draw(cx, &ws, (1440., 900.));
-    let at = ws
-        .read_with(cx, |w, _| {
-            *w.pref_anchors
-                .borrow()
-                .get("browser")
-                .expect("the Open links picker is drawn")
+// ===== QA 77 round 5: N2 (the Callout row under P3) and NF1 (stale source table) =====
+//
+// QA called the Thesis card an inline margin card. It is a document Callout: one `Item::Block`
+// row, not a `MarginView`. These walk the same paint path: a held gap pushes P3's last row below
+// its laid-out box, and a drag table built at 1000 must not be applied to the 1280 wrap.
+
+/// The demo note's opening, P3, the Thesis Callout and the next heading. The Callout parses as
+/// a real `BlockKind::Callout`, not a reader card.
+const N2_NOTE: &str = "# N\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.\n\n## What makes a room\n\nA room is somewhere you are allowed to do nothing in particular. A corridor is not a room: you pass through it.\n\nPeople sit where there are places to sit, and they stay where other people are already staying. That is nearly the whole of Whyte, and I did not believe it until I tried the bench test on my own walk to the ferry.\n\n> [!NOTE] Thesis, one line\n> A street is good in proportion to the number of reasons it gives you to stand still.\n\n## Who is watching\n\nA street is watched by the people who use it, or it is not watched at all.\n";
+
+fn block_starting_with(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    prefix: &str,
+) -> delu_doc::model::BlockId {
+    fn walk(blocks: &[delu_doc::model::Block], prefix: &str) -> Option<delu_doc::model::BlockId> {
+        blocks.iter().find_map(|b| {
+            let here = b.text.text.starts_with(prefix).then_some(b.id);
+            here.or_else(|| walk(&b.children, prefix))
         })
-        .center();
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    cx.simulate_click(at, gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    assert_menu_exit(&ws, cx, (1440., 900.), "pref-menu", |w, _| {
-        w.pref_menu = None
+    }
+    ws.read_with(cx, |w, cx| {
+        walk(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+            prefix,
+        )
+        .unwrap_or_else(|| panic!("no block starts with {prefix:?}"))
+    })
+}
+
+fn callout_block(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> delu_doc::model::BlockId {
+    fn walk(blocks: &[delu_doc::model::Block]) -> Option<delu_doc::model::BlockId> {
+        blocks.iter().find_map(|b| {
+            matches!(b.kind, delu_doc::model::BlockKind::Callout { .. })
+                .then_some(b.id)
+                .or_else(|| walk(&b.children))
+        })
+    }
+    ws.read_with(cx, |w, cx| {
+        walk(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+        )
+        .expect("the note has a Callout")
+    })
+}
+
+/// The Thesis card's first child line, whose painted glyphs follow the row if the card moves.
+fn callout_child(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> delu_doc::model::BlockId {
+    let id = callout_block(ws, cx);
+    fn find(
+        blocks: &[delu_doc::model::Block],
+        id: delu_doc::model::BlockId,
+    ) -> Option<&delu_doc::model::Block> {
+        blocks
+            .iter()
+            .find_map(|b| (b.id == id).then_some(b).or_else(|| find(&b.children, id)))
+    }
+    ws.read_with(cx, |w, cx| {
+        find(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+            id,
+        )
+        .and_then(|b| b.children.first())
+        .expect("the Callout has a line")
+        .id
+    })
+}
+
+/// No P3 row may paint into the Thesis card. The card is laid out (`block_bounds`) and drawn
+/// with a paint-only `Shift`, so add that shift to its laid-out top and check the child line
+/// actually moved with it, not just the arithmetic.
+fn assert_clear_of_callout(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    p3: delu_doc::model::BlockId,
+    callout: delu_doc::model::BlockId,
+    child: delu_doc::model::BlockId,
+    at: (f32, f32),
+    what: &str,
+) {
+    assert_clear_of_callout_with(ws, cx, p3, callout, child, at, what, || {}, 314.);
+}
+
+// ===== Backgrounds follow their glyphs (text drag and re-wrap) =====
+
+/// What one frame painted as backgrounds, marks and strikes, and the last place each glyph was
+/// painted: a frame's fills and its glyphs, never a mix of two frames.
+#[allow(clippy::type_complexity)]
+#[allow(dead_code, reason = "retained drag test helper")]
+fn painted_frame(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (
+    Vec<(
+        u64,
+        &'static str,
+        std::ops::Range<usize>,
+        gpui::Bounds<gpui::Pixels>,
+        f32,
+    )>,
+    Vec<(u64, usize, gpui::Bounds<gpui::Pixels>)>,
+) {
+    // One frame, after the page has settled: every fill and glyph in the probes comes from the
+    // same paint, so two blocks' places can be compared. A frame replayed from the cached view
+    // would walk no rows at all, hence the editor's own notify.
+    ws.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    gpui::start_glyph_probe();
+    crate::editor::text::deco_probe::start();
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    let mut fills: std::collections::HashMap<
+        (u64, &'static str, std::ops::Range<usize>),
+        gpui::Bounds<gpui::Pixels>,
+    > = std::collections::HashMap::new();
+    let mut inks: std::collections::HashMap<(u64, &'static str, std::ops::Range<usize>), f32> =
+        std::collections::HashMap::new();
+    for (block, kind, range, at, ink) in crate::editor::text::deco_probe::take() {
+        fills.insert((block, kind, range.clone()), at);
+        inks.insert((block, kind, range), ink);
+    }
+    let painted = fills
+        .into_iter()
+        .filter_map(|(key, at)| inks.get(&key).map(|ink| (key.0, key.1, key.2, at, *ink)))
+        .collect();
+    let mut last: std::collections::HashMap<
+        (u64, usize),
+        (u64, usize, gpui::Bounds<gpui::Pixels>),
+    > = std::collections::HashMap::new();
+    for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
+        if index == usize::MAX {
+            continue;
+        }
+        last.insert(
+            (tag, index),
+            (
+                tag,
+                index,
+                gpui::Bounds::new(origin, size(advance, line_height)),
+            ),
+        );
+    }
+    (painted, last.into_values().collect())
+}
+
+/// A fill, mark or strike sits on a glyph: the glyph's origin (its ink's left, top) lies within
+/// the rect horizontally, and its row is the rect's row (a fill left a line behind is 31 px off,
+/// the glyph's own box is about 18 px below it).
+#[allow(dead_code, reason = "retained drag test helper")]
+fn glyph_sits_in(at: &gpui::Bounds<gpui::Pixels>, g: &gpui::Bounds<gpui::Pixels>) -> bool {
+    let x = f32::from(g.left());
+    let y = f32::from(g.top()) + 10.;
+    let mid = f32::from(at.top()) + f32::from(at.size.height) / 2.;
+    f32::from(at.left()) - 0.51 <= x && x <= f32::from(at.right()) + 0.51 && (y - mid).abs() <= 24.
+}
+
+/// Every painted background, mark and strike sits on the glyphs of its own byte range: it covers
+/// at least one of them, every glyph centre lies inside it, and its middle is on their row (a
+/// fill left behind by a moving row is a whole line away, ~31 px). Returns how many were checked.
+#[allow(dead_code, reason = "retained drag test helper")]
+fn assert_backgrounds_on_glyphs(
+    painted: &[(
+        u64,
+        &'static str,
+        std::ops::Range<usize>,
+        gpui::Bounds<gpui::Pixels>,
+        f32,
+    )],
+    glyphs: &[(u64, usize, gpui::Bounds<gpui::Pixels>)],
+    what: &str,
+) -> usize {
+    let mut checked = 0;
+    for (block, kind, range, at, ink) in painted {
+        if *ink <= 0.02 {
+            continue;
+        }
+        let here: Vec<(usize, &gpui::Bounds<gpui::Pixels>)> = glyphs
+            .iter()
+            .filter(|(b, i, _)| b == block && *i >= range.start && *i < range.end)
+            .map(|(_, i, g)| (*i, g))
+            .collect();
+        assert!(
+            !here.is_empty(),
+            "{what}: a {kind} fill at {at:?} covers no glyph of {block:?} {range:?}"
+        );
+        for (i, g) in &here {
+            assert!(
+                glyph_sits_in(at, g),
+                "{what}: {kind} {range:?} at {at:?} does not sit behind its glyph {i} at {:?}",
+                g.origin
+            );
+        }
+        checked += 1;
+    }
+    checked
+}
+
+/// Every glyph a wiki link carries has one of the block's wiki fills behind it: a chip that is
+/// missing (the old `reflow.is_none()` gate) leaves its words bare.
+#[allow(dead_code, reason = "retained drag test helper")]
+fn assert_chips_cover_their_glyphs(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    painted: &[(
+        u64,
+        &'static str,
+        std::ops::Range<usize>,
+        gpui::Bounds<gpui::Pixels>,
+        f32,
+    )],
+    glyphs: &[(u64, usize, gpui::Bounds<gpui::Pixels>)],
+    what: &str,
+) {
+    let spans: Vec<(u64, std::ops::Range<usize>)> = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .filter_map(|u| e.core.text_of(u.id).map(|t| (u.id, t)))
+            .flat_map(|(id, t)| {
+                t.spans()
+                    .filter(|(_, m)| {
+                        m.link
+                            .as_deref()
+                            .is_some_and(|l| l.starts_with("delu-wiki:"))
+                    })
+                    .map(|(r, _)| (id.0, r))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    });
+    assert!(!spans.is_empty(), "{what}: the note has wiki links");
+    for (block, span) in spans {
+        for (b, i, g) in glyphs {
+            if *b != block || *i < span.start || *i >= span.end {
+                continue;
+            }
+            assert!(
+                painted.iter().any(|(pb, kind, range, at, _)| {
+                    *kind == "wiki"
+                        && *pb == block
+                        && *i >= range.start
+                        && *i < range.end
+                        && glyph_sits_in(at, g)
+                }),
+                "{what}: the wiki glyph at {i} of {block:?} has no chip behind it at {:?}",
+                g.center()
+            );
+        }
+    }
+}
+
+/// A note with a paragraph above the gap, the gap's paragraph, one below it, and the run's source,
+/// each carrying a note-link chip where asked.
+#[allow(dead_code, reason = "retained drag test helper")]
+const BACKGROUND_NOTE: &str = "# N\n\nAbove paragraph with [[An above chip]] and enough words to fill the line out fully.\n\nNobody is born seeing better than anybody else. See [[Learning to draw at thirty-four]] and then some more words here to fill the line.\n\nMiddle paragraph carrying [[A middle chip]] and enough words to wrap the line twice.\n\nI could not draw a bicycle at all this year, not once.\n";
+
+// ===== Whole words with a line-change fade (glyph cascade v2, candidate B) =====
+//
+// A word moves as one paint unit on the re-wrap's spring, and a word that changes line fades by
+// position: full ink on its old or its new row, at most 0.05 once a quarter row from both. The
+// re-wrap and the text drag call the same `motion::ink_fade`, and those are walked on the paint
+// tables at fixed motion times (glyph cascade v2 §7).
+
+/// Every word's fade on the re-wrap's paint table at a fixed motion time, checked against the
+/// shared law, plus the two limits §7 puts on whole words: full ink on the rows it is between and
+/// at most 0.05 anywhere else.
+fn assert_rewrap_fades(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at_ms: u64) {
+    use crate::design::motion::ink_fade;
+    let blocks: Vec<delu_doc::model::BlockId> =
+        text_blocks(ws, cx).into_iter().map(|(id, _)| id).collect();
+    let mut seen = 0;
+    for id in blocks {
+        let units = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .reflow_units_debug(id)
+        });
+        for (range, by, opacity, y_old, y_new, lh, laid) in units {
+            seen += 1;
+            let y = laid + f32::from(by.y);
+            let want = ink_fade(y, y_old, y_new, lh);
+            assert!(
+                (opacity - want).abs() < 1e-4,
+                "{at_ms} ms: {range:?} paints ink {opacity} but the shared fade says {want} \
+                 (y {y}, rows {y_old} and {y_new}, laid {laid}, by {:?}, lh {lh})",
+                by.y
+            );
+            let off = (y - y_old).abs().min((y - y_new).abs());
+            if off > 0.35 * lh {
+                assert!(
+                    opacity <= 0.05,
+                    "{at_ms} ms: {range:?} is {off} px off both rows at ink {opacity} \
+                     (y {y}, rows {y_old} and {y_new}, laid {laid}, lh {lh})"
+                );
+            }
+            if (y - y_old).abs() < 0.01 || (y - y_new).abs() < 0.01 {
+                assert!(
+                    opacity >= 0.99,
+                    "{at_ms} ms: {range:?} is on a row at ink {opacity}"
+                );
+            }
+        }
+    }
+    assert!(seen > 0, "{at_ms} ms: the glide painted no words");
+}
+
+/// Hold a run on the phone, then run the Android Back. The drag must be the
+/// top layer on every one of Back's routes.
+fn hold_a_phone_run(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (delu_doc::model::BlockId, gpui::Point<gpui::Pixels>) {
+    draw(cx, ws, (390., 844.));
+    let (block, _) = text_block(ws, cx);
+    select_text(ws, cx, block, 4, 13);
+    draw(cx, ws, (390., 844.));
+    let press = caret_point(ws, cx, block, 6) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    assert!(text_drag_active(ws, cx), "the long press holds the run");
+    draw(cx, ws, (390., 844.));
+    (block, press)
+}
+
+fn end_phone_run(cx: &mut VisualTestContext, press: gpui::Point<gpui::Pixels>) {
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(9),
+        phase: gpui::TouchPhase::Ended,
+        position: press,
+        predicted_position: None,
+        force: None,
     });
 }
 
-/// 外观's font list shares the menu exit, through its own kept state rather than a copy.
-#[gpui::test]
-fn font_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
-    use crate::settings::FontTarget;
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
-    draw(cx, &ws, (1440., 900.));
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.toggle_font_menu(FontTarget::Ui, window, cx)));
-    draw(cx, &ws, (1440., 900.));
-    assert_menu_exit(&ws, cx, (1440., 900.), "font-menu", |w, cx| {
-        w.close_font_menu(cx)
+/// A real touch (the recognizer runs, as on the phone), unlike `finger`'s synthesized drag.
+fn phone_touch(
+    cx: &mut VisualTestContext,
+    id: u64,
+    phase: gpui::TouchPhase,
+    at: gpui::Point<gpui::Pixels>,
+) {
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(id),
+        phase,
+        position: at,
+        predicted_position: None,
+        force: None,
     });
 }
 
-/// QA 62: the first frame of the phone's Settings open is not the bare page. The note it was
-/// opened from stays drawn under the transparent sheet and is gone once the sheet has arrived.
-#[gpui::test]
-fn the_phone_settings_open_keeps_the_page_under_the_sheet(cx: &mut TestAppContext) {
+/// A real finger dragging the drawer sideways: GPUI's recognizer turns these raw touches into
+/// the phased scroll events the drawer receives on a phone. Its scroll events carry the touch's
+/// start position, so the gesture stays over a drawer that follows the finger. A frame between
+/// steps re-hit-tests the sliding drawer as the app's loop does; without it the stuck drag hid
+/// behind the last painted frame. `pause` makes the release a slow drag (settle by distance);
+/// zero makes it a flick (settle by velocity).
+fn drawer_swipe(
+    cx: &mut VisualTestContext,
+    id: u64,
+    from: f32,
+    to: f32,
+    y: f32,
+    pause: std::time::Duration,
+) {
+    phone_touch(cx, id, gpui::TouchPhase::Started, point(px(from), px(y)));
+    const STEPS: usize = 6;
+    for step in 1..=STEPS {
+        if !pause.is_zero() {
+            std::thread::sleep(pause);
+        }
+        let x = from + (to - from) * step as f32 / STEPS as f32;
+        phone_touch(cx, id, gpui::TouchPhase::Moved, point(px(x), px(y)));
+        plain_frame(cx);
+    }
+    if !pause.is_zero() {
+        std::thread::sleep(pause);
+    }
+    phone_touch(cx, id, gpui::TouchPhase::Ended, point(px(to), px(y)));
+    plain_frame(cx);
+}
+
+/// The note and the press the jitter tests share: "golf" selected in the middle of a long line.
+fn phone_jitter_setup(
+    cx: &mut TestAppContext,
+    scale: f32,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    delu_doc::model::BlockId,
+    String,
+) {
+    let line = "alpha bravo charlie delta golf hotel india juliet kilo lima mike november tango";
+    let (ws, cx) = open_files(
+        cx,
+        &[(format!("jitter-{scale}"), format!("# N\n\n{line}\n"))],
+    );
+    cx.simulate_scale_factor_change(scale);
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let at = line.find("golf").expect("golf") + 2;
+    let press = caret_point(&ws, cx, block, at) + point(px(1.), px(6.));
+    phone_touch(cx, 300, gpui::TouchPhase::Started, press);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    phone_touch(cx, 300, gpui::TouchPhase::Ended, press);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()),
+        "golf",
+        "{scale}: the word is selected first"
+    );
+    (ws, cx, block, line.to_owned())
+}
+
+/// The selection's two ends, to prove jitter never moved it.
+fn phone_selection(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (crate::editor::core::Pos, crate::editor::core::Pos) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.sel.anchor, e.core.sel.head)
+    })
+}
+
+/// A held frame's glyphs by index, so list order (a HashMap's) never decides a comparison.
+fn glyph_map(
+    glyphs: Vec<(usize, gpui::Bounds<gpui::Pixels>)>,
+) -> std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> {
+    glyphs.into_iter().collect()
+}
+
+/// Home run cases: a word at the start, middle and end of a line (the end is the owner's golf at
+/// a line end), the first and last word of a paragraph, a list item, and a run that wraps two
+/// lines. Each is (the block's own text to find, the run inside it).
+const HOME_CASES: [(&str, &str); 7] = [
+    ("golf alpha bravo charlie delta", "golf"),
+    ("alpha bravo golf charlie delta", "golf"),
+    ("alpha bravo charlie delta golf", "golf"),
+    (
+        "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap",
+        "matters",
+    ),
+    (
+        "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap",
+        "gap",
+    ),
+    (
+        "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap",
+        "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap",
+    ),
+    ("tango alpha bravo charlie", "tango"),
+];
+
+fn home_note() -> String {
+    "# Home\n\ngolf alpha bravo charlie delta\n\nalpha bravo golf charlie delta\n\nalpha bravo charlie delta golf\n\nmatters for drawing, is a set of habits: measuring one thing against another, looking at the gap\n\n- [ ] tango alpha bravo charlie\n".to_owned()
+}
+
+/// A wrapped row's last word and three press points on the finger's row: the word's left half,
+/// its right half, and the space the row ends with.
+struct WrapProbe {
+    word: String,
+    word_range: std::ops::Range<usize>,
+    left: gpui::Point<gpui::Pixels>,
+    right: gpui::Point<gpui::Pixels>,
+    space: gpui::Point<gpui::Pixels>,
+    end: gpui::Point<gpui::Pixels>,
+    row_point: gpui::Point<gpui::Pixels>,
+    line_height: gpui::Pixels,
+    row_end: usize,
+}
+
+fn wrap_probe(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> WrapProbe {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let text = e.core.text_of(block).expect("text").text.clone();
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("layout");
+        let ri = (0..256).find(|ri| l.row_wraps(*ri)).expect("a wrapped row");
+        let range = l.row_range(ri).expect("row");
+        let trimmed = text[range.clone()].trim_end();
+        let last = trimmed.char_indices().last().expect("a word in the row").0;
+        let rel = crate::editor::core::word_at(trimmed, last);
+        let word = range.start + rel.start..range.start + rel.end;
+        let a = l.position_for(word.start);
+        let b = l.position_at_row_end(word.end);
+        let row = l.position_at_row_end(range.end);
+        let y = a.y + l.line_height / 2.;
+        WrapProbe {
+            word: text[word.clone()].to_string(),
+            word_range: word,
+            left: point(a.x + (b.x - a.x) * 0.25, y),
+            right: point(a.x + (b.x - a.x) * 0.75, y),
+            space: point(b.x + (row.x - b.x) * 0.75, y),
+            end: point(row.x - px(1.), y),
+            row_point: row,
+            line_height: l.line_height,
+            row_end: range.end,
+        }
+    })
+}
+
+fn clear_selection(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) {
+    ws.update(cx, |w, cx| {
+        let Some(ed) = w.editor.clone() else {
+            return;
+        };
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                crate::editor::core::Selection::caret(crate::editor::core::Pos::new(block, 0));
+            cx.notify();
+        });
+    });
+}
+
+fn selected_text(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    })
+}
+
+const WRAP_LINE: &str = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu";
+
+/// Hold `run` in one note at `width` and `scale`, with the motion clock frozen
+/// so a settled held frame is the preview's own layout, not a mid-glide one.
+fn drag_polish_hold<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+    name: &str,
+    run: &str,
+    width: f32,
+    scale: f32,
+    level: crate::design::motion::Level,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+    usize,
+) {
+    use crate::design::motion;
     use std::time::Duration;
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("page-text").is_some(),
-        "the note is drawn before Settings"
+    motion::set_test_level(Some(level));
+    motion::freeze(Some(Duration::from_millis(400)));
+    let (ws, cx) = open_files(cx, &[(name.to_owned(), note.to_owned())]);
+    cx.simulate_scale_factor_change(scale);
+    draw(cx, &ws, (width, 900.));
+    let block = block_with_text(&ws, cx, run.trim());
+    let at = body_text(&ws, cx, block)
+        .find(run)
+        .unwrap_or_else(|| panic!("the run {run:?}"));
+    select_text(&ws, cx, block, at, at + run.len());
+    draw(cx, &ws, (width, 900.));
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(24.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
     );
-    // the open, held on its first frame
-    crate::design::motion::freeze(Some(Duration::ZERO));
-    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
-    draw(cx, &ws, (390., 844.));
-    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.settings_fade.p()),
-        0.,
-        "the first frame of the open"
-    );
-    assert!(
-        cx.debug_bounds("settings-column").is_some(),
-        "the sheet is drawn"
-    );
-    assert!(
-        cx.debug_bounds("page-text").is_some(),
-        "the note is under the transparent sheet, not a blank page"
-    );
-    // the sheet has arrived: the underlay is gone, and nothing of it is kept
-    crate::design::motion::freeze(Some(Duration::from_millis(400)));
-    draw(cx, &ws, (390., 844.));
-    assert_eq!(ws.read_with(cx, |w, _| w.settings_fade.p()), 1.);
-    assert_eq!(
-        cx.debug_bounds("page-text"),
-        None,
-        "the note is not kept under a settled Settings"
-    );
-    crate::design::motion::freeze(None);
+    draw(cx, &ws, (width, 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    (ws, cx, block, at)
+}
+
+fn drag_polish_selected(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    let (block, a, b) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let (a, b) = e.core.ordered();
+        (a.block, a.offset, b.offset)
+    });
+    body_text(ws, cx, block)
+        .get(a..b)
+        .unwrap_or("??")
+        .to_owned()
+}
+
+#[cfg(not(target_family = "wasm"))]
+struct GraphNoticeAndRow(gpui::Entity<Workspace>);
+
+#[cfg(not(target_family = "wasm"))]
+impl gpui::Render for GraphNoticeAndRow {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        self.0.update(cx, |w, cx| {
+            let notice = w.gx_notice(cx);
+            let row = w.sync_search_row(cx);
+            gpui::div()
+                .relative()
+                .size_full()
+                .children(notice)
+                .child(row)
+        })
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+struct GraphTopReason(gpui::Entity<Workspace>);
+
+#[cfg(not(target_family = "wasm"))]
+impl gpui::Render for GraphTopReason {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        let top = self.0.update(cx, |w, cx| w.gx_cached_top(cx));
+        gpui::div().relative().w(px(1360.)).h(px(60.)).child(top)
+    }
+}
+
+fn open_with_a_tension(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let annotation = r#"{"type":"created","event_id":"ev1","at":1,"annotation":{"id":"01QA48CARD00000000000000001","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{"exact":"Pick the dull tool and keep it for ten years.","prefix":"","suffix":"","start":36,"end":85},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{"note_id":"01QA48SRC","block_id":"b1","quote":"I kept the tool for six weeks."}]}}"#;
+    let files = [
+        (
+            "Essays/In defence of boring software".to_owned(),
+            "---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. See [[Why I quit tracking habits]].\n"
+                .to_owned(),
+        ),
+        (
+            "Essays/Why I quit tracking habits".to_owned(),
+            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
+                .to_owned(),
+        ),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{annotation}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "In defence of boring software")
+            .map(|e| e.id.clone())
+            .expect("the note with a tension")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    (ws, cx)
+}
+
+/// On the phone the Show/Sorted row lives in the filter sheet, not above the cards.
+struct TensionFilterProbe(Entity<Workspace>);
+
+impl gpui::Render for TensionFilterProbe {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        self.0.update(cx, |w, cx| {
+            gpui::div()
+                .relative()
+                .size_full()
+                .child(w.gx_filter_sheet(true, cx))
+        })
+    }
 }
