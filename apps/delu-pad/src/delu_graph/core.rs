@@ -744,7 +744,10 @@ impl GraphCore {
         let v = engine
             .edge(edge)
             .ok_or_else(|| ActionError("That relation is gone.".into()))?;
-        if !v.ty.is_confirmable() || v.status != Status::Proposed {
+        // A reader tension is Live until kept: Keep both confirms it like a proposal
+        // (the frontmatter key is the confirmation; the reader annotation is untouched).
+        let tension_live = v.ty == delu_graph::EdgeType::PullsAgainst && v.status == Status::Live;
+        if !v.ty.is_confirmable() || (v.status != Status::Proposed && !tension_live) {
             return Err(ActionError(
                 "Only a proposed relation can be confirmed.".into(),
             ));

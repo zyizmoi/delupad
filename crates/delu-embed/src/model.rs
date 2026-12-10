@@ -39,11 +39,36 @@ const MAX_TOKENS: usize = 512;
 /// assert_eq!(model.embed("Cats"), vec![1.0, 0.0]);
 /// # Ok::<(), delu_embed::EmbedError>(())
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct StaticModel {
     tokens: WordPiece,
     table: Vec<f32>,
     dim: usize,
+    scratch: std::sync::Mutex<Scratch>,
+}
+
+/// Clones the model with an empty scratch (its buffers refill on first use).
+impl Clone for StaticModel {
+    fn clone(&self) -> Self {
+        Self {
+            tokens: self.tokens.clone(),
+            table: self.table.clone(),
+            dim: self.dim,
+            scratch: std::sync::Mutex::new(Scratch::default()),
+        }
+    }
+}
+/// Reused tokeniser state: token ids and the three scratch strings
+/// [`WordPiece::encode_into`](crate::tokenize::WordPiece::encode_into) works
+/// in. Kept behind a mutex so a model stays `Send + Sync` (the `Embedder`
+/// bound) while repeat embeds allocate nothing after the first.
+#[derive(Debug, Default, Clone)]
+struct Scratch {
+    ids: Vec<u32>,
+    cleaned: String,
+    norm: String,
+    piece: String,
+    marks: Vec<usize>,
 }
 
 fn f16_to_f32(bits: u16) -> f32 {
@@ -166,7 +191,12 @@ impl StaticModel {
                 tokens.len()
             )));
         }
-        Ok(Self { tokens, table, dim })
+        Ok(Self {
+            tokens,
+            table,
+            dim,
+            scratch: std::sync::Mutex::new(Scratch::default()),
+        })
     }
 
     fn row(&self, id: u32) -> Option<&[f32]> {
@@ -181,23 +211,54 @@ impl Embedder for StaticModel {
     }
 
     fn embed(&self, text: &str) -> Vec<f32> {
-        let mut sum = vec![0.0_f32; self.dim];
+        let mut v = Vec::new();
+        self.embed_into(text, &mut v);
+        v
+    }
+
+    fn embed_into(&self, text: &str, out: &mut Vec<f32>) {
+        // Take the scratch out for the embed and put it back after, so the
+        // lock is held only to swap it, never across tokenising or pooling.
+        // A poisoned lock (a panic in another embed) keeps its scratch.
+        let mut scratch = {
+            let mut guard = self
+                .scratch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::take(&mut *guard)
+        };
+        scratch.ids.clear();
+        self.tokens.encode_into(
+            text,
+            &mut scratch.ids,
+            &mut scratch.cleaned,
+            &mut scratch.norm,
+            &mut scratch.piece,
+            &mut scratch.marks,
+            MAX_TOKENS,
+        );
+        out.clear();
+        out.resize(self.dim, 0.0);
         let mut used = 0_u32;
-        for id in self.tokens.encode(text).into_iter().take(MAX_TOKENS) {
-            if Some(id) == self.tokens.unk || Some(id) == self.tokens.pad {
+        for id in scratch.ids.iter().take(MAX_TOKENS) {
+            if Some(*id) == self.tokens.unk || Some(*id) == self.tokens.pad {
                 continue;
             }
-            if let Some(row) = self.row(id) {
-                for (s, v) in sum.iter_mut().zip(row) {
+            if let Some(row) = self.row(*id) {
+                for (s, v) in out.iter_mut().zip(row) {
                     *s += v;
                 }
                 used += 1;
             }
         }
         if used > 0 {
-            crate::normalise(&mut sum);
+            crate::normalise(out);
         }
-        sum
+        let mut guard = self
+            .scratch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = scratch;
     }
 }
 
@@ -249,6 +310,18 @@ pub(crate) mod tests {
         let v = m.embed("cats tax");
         let r = std::f32::consts::FRAC_1_SQRT_2;
         assert!((v[0] - r).abs() < 1e-6 && (v[2] - r).abs() < 1e-6, "{v:?}");
+    }
+
+    #[test]
+    fn embed_into_matches_embed_and_reuses_the_buffer() {
+        let m = toy();
+        let mut out = vec![9.0_f32; 7];
+        let capacity = out.capacity();
+        for text in ["cats tax", "Cats, TAX!", "", "zzz cats", "CAF\u{c9}"] {
+            m.embed_into(text, &mut out);
+            assert_eq!(out, m.embed(text), "{text:?}");
+            assert_eq!(out.capacity(), capacity, "the buffer is kept: {text:?}");
+        }
     }
 
     #[test]
