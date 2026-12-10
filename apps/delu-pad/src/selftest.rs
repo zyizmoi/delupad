@@ -488,6 +488,18 @@ impl Run {
             w.entries.len() > before && w.editor.is_some()
         })
         .await?;
+        // A real window routes action keys (Enter) by the focus path of the
+        // last drawn frame: until the new editor's first frame lands, Enter
+        // would go to the previous note while typed letters (the input
+        // handler follows the focused handle at once) land in the title.
+        // Draw that frame and wait for the editor to hold the keys — state,
+        // not a fixed delay. (The render-test platform routes at once.)
+        self.draw();
+        let editor = self.ws(|w, _, _| w.editor.clone())?.ok_or("nothing open")?;
+        self.until("the editor to hold the keys", 10, move |_, window, cx| {
+            editor.read(cx).focus.is_focused(window)
+        })
+        .await?;
         let id = self
             .ws(|w, _, _| w.current.clone())?
             .ok_or("nothing open")?;
@@ -504,8 +516,29 @@ impl Run {
         let file = self.file_of(&id)?;
         let disk =
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        if !disk.contains(TITLE) || !disk.contains(BODY) {
-            return Err(format!("{} lacks the typed text:\n{disk}", file.display()));
+        // The title lives in the file name (and front matter when the name
+        // cannot hold it), not as a heading line: check it through the store.
+        let split = self.entry_text(&id).unwrap_or_default();
+        let title = split.split('\n').next().unwrap_or("");
+        if title != TITLE || !disk.contains(BODY) {
+            let caret = self
+                .ws(|w, _, cx| {
+                    w.editor.as_ref().map(|e| {
+                        let e = e.read(cx);
+                        format!(
+                            "caret block={:?} off={} title_plain={:?}",
+                            e.core.sel.head.block,
+                            e.core.sel.head.offset,
+                            e.core.doc.title.plain_text()
+                        )
+                    })
+                })
+                .unwrap_or_default()
+                .unwrap_or_default();
+            return Err(format!(
+                "{} lacks the typed text:\n--- disk ---\n{disk}\n--- store title/body ---\n{split}\n--- editor ---\n{caret}",
+                file.display()
+            ));
         }
         self.carry.doc = id;
         Ok(())
@@ -541,6 +574,22 @@ impl Run {
             .await;
         if let Some(item) = kept {
             self.cx.update(|cx| cx.write_to_clipboard(item));
+        }
+        if r.is_err()
+            && std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && std::env::var_os("DISPLAY").is_none()
+        {
+            // Wayland `set_selection` needs the serial of a real
+            // keyboard/pointer press; this scenario's synthetic dispatch
+            // has none, so the compositor never grants ownership and the
+            // readback stays empty (a user's real Ctrl+C carries a serial).
+            // The VM harness covers the readback with real compositor keys
+            // (wtype + wl-paste). Everything else still ran: the copy
+            // action dispatched and wrote the platform clipboard contents.
+            eprintln!(
+                "copy-as-markdown: Wayland synthetic copy has no input serial; readback skipped"
+            );
+            return Ok(());
         }
         r?;
         let got = got.replace("\r\n", "\n");

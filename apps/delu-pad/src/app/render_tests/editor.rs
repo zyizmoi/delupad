@@ -1856,3 +1856,56 @@ fn code_mode_smart_punctuation_reaches_every_caret(cx: &mut TestAppContext) {
     assert_eq!(body_text(&ws, cx, a), "alpha");
     assert_eq!(body_text(&ws, cx, b), "beta");
 }
+
+/// The release self-test's `new-document-save` scenario, as a render test: ⌘N's
+/// document starts in its (empty) title by design, typed words go to the title,
+/// Enter moves into the body, and the body words land there. Dispatched exactly
+/// as the scenario dispatches; the test platform routes keys to the focused
+/// editor at once, where a real window needs its first frame drawn before
+/// action keys follow focus (the scenario draws one and waits for focus).
+#[gpui::test]
+fn a_new_note_takes_title_then_body_keys_without_a_frame(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update_in(cx, |w, window, cx| w.create_doc(false, None, window, cx));
+    // Dispatch exactly as `selftest::type_text`/`key` do.
+    cx.update(|window, cx| {
+        for ch in "Self-test needle".chars() {
+            let s = ch.to_string();
+            window.dispatch_keystroke(
+                gpui::Keystroke {
+                    modifiers: gpui::Modifiers::default(),
+                    key: if ch == ' ' { "space".into() } else { s.clone() },
+                    key_char: Some(s),
+                },
+                cx,
+            );
+        }
+        let enter = crate::shortcuts::parse_key("enter").expect("enter parses");
+        window.dispatch_keystroke(enter, cx);
+        for ch in "bodyneedle".chars() {
+            let s = ch.to_string();
+            window.dispatch_keystroke(
+                gpui::Keystroke {
+                    modifiers: gpui::Modifiers::default(),
+                    key: s.clone(),
+                    key_char: Some(s),
+                },
+                cx,
+            );
+        }
+    });
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the new note is open").read(cx);
+        assert_eq!(
+            e.core.doc.title.plain_text(),
+            "Self-test needle",
+            "the typed words are the title"
+        );
+        assert!(
+            e.core.doc.plain_text().contains("bodyneedle"),
+            "the words after Enter are the body, got {:?}",
+            e.core.doc.plain_text()
+        );
+    });
+}
