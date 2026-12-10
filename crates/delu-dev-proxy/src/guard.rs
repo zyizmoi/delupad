@@ -20,6 +20,10 @@
 pub struct Guard {
     port: u16,
     ports: Option<Vec<u16>>,
+    /// Host mode (`--host`): bound to this non-loopback local address for a
+    /// VM on the NAT network. Its requests carry no `Origin` (a native app);
+    /// any `Origin` is refused. `None` is the loopback default.
+    host: Option<std::net::Ipv4Addr>,
 }
 
 impl Guard {
@@ -30,19 +34,44 @@ impl Guard {
         Self {
             port,
             ports: allowed_ports,
+            host: None,
         }
     }
 
-    /// True when `host` (the `Host` header) is this proxy's own loopback address.
+    /// A guard for host mode: listening on `host` (an RFC 1918 local
+    /// address, e.g. the NAT gateway a Tart VM reaches). Requests must
+    /// carry no `Origin` at all; the listener and the peer check in
+    /// [`crate::Proxy`] do the rest of the restricting.
+    #[must_use]
+    pub fn with_host(port: u16, host: std::net::Ipv4Addr) -> Self {
+        Self {
+            port,
+            ports: None,
+            host: Some(host),
+        }
+    }
+
+    /// True when `host` (the `Host` header) is this proxy's own address:
+    /// a loopback name, or (host mode) the exact bound address. A guest
+    /// forwarder keeps the app's loopback `Host` while the connection
+    /// arrives on the NAT address; the peer check restricts who may
+    /// connect at all.
     #[must_use]
     pub fn host_ok(&self, host: Option<&str>) -> bool {
-        host.and_then(split_authority)
-            .is_some_and(|(name, port)| is_loopback_name(name) && port == Some(self.port))
+        host.and_then(split_authority).is_some_and(|(name, port)| {
+            port == Some(self.port)
+                && (is_loopback_name(name) || self.host.is_some_and(|h| name == h.to_string()))
+        })
     }
 
     /// True when `origin` is a page on this machine (and on an allowed port, if ports were given).
+    /// Host mode refuses every `Origin`: its only client is a native app,
+    /// which sends none.
     #[must_use]
     pub fn origin_ok(&self, origin: &str) -> bool {
+        if self.host.is_some() {
+            return false;
+        }
         let (default_port, rest) = if let Some(r) = origin.strip_prefix("http://") {
             (80, r)
         } else if let Some(r) = origin.strip_prefix("https://") {
@@ -143,5 +172,36 @@ mod tests {
         assert!(g.origin_ok("http://127.0.0.1:3000"));
         assert!(!g.origin_ok("http://localhost:9090"));
         assert!(!g.origin_ok("http://localhost"));
+    }
+
+    #[test]
+    fn host_mode_accepts_only_its_own_address_and_loopback_names() {
+        let g = Guard::with_host(8830, "192.168.64.1".parse().unwrap());
+        // The bound NAT address, and the loopback Host a forwarded guest
+        // request still carries.
+        assert!(g.host_ok(Some("192.168.64.1:8830")));
+        assert!(g.host_ok(Some("127.0.0.1:8830")));
+        // Any other address, public or private, is not this proxy.
+        for bad in [
+            "192.168.64.2:8830",
+            "10.0.0.1:8830",
+            "203.0.113.9:8830",
+            "192.168.64.1:1",
+            "192.168.64.1",
+        ] {
+            assert!(!g.host_ok(Some(bad)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn host_mode_refuses_every_origin() {
+        let g = Guard::with_host(8830, "192.168.64.1".parse().unwrap());
+        for bad in [
+            "http://localhost:8791",
+            "http://127.0.0.1:8080",
+            "https://localhost",
+        ] {
+            assert!(!g.origin_ok(bad), "{bad}");
+        }
     }
 }
