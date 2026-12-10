@@ -1336,6 +1336,7 @@ impl Workspace {
                 None,
                 cx,
             )
+            .debug_selector(|| "dl-graph-row".into())
             .child(div().children(crate::shortcuts::show_hints().then(|| {
                 crate::design::badge::key_hint_style(div())
                     .flex_none()

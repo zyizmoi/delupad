@@ -4497,6 +4497,7 @@ impl Workspace {
         page_menus.extend(self.gx_scope_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
         page_menus.extend(self.consent_layer(window, cx));
+        page_menus.extend(self.joyride_layer(window, cx));
         let theme_menu = self.render_theme_menu(window, cx);
         let pref_menu = self.render_pref_menu(window, cx);
         let font_menu = self.render_font_menu(window, cx);

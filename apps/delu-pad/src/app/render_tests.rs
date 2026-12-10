@@ -24,6 +24,8 @@ mod formatting;
 
 mod graph;
 
+mod joyride;
+
 mod navigation;
 
 mod palette;
