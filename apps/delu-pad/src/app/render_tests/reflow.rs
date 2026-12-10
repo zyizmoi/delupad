@@ -1867,6 +1867,11 @@ fn stream_frame_cost(cx: &mut TestAppContext) {
     let many = format!("{}\n\n", STREAM_TEXT).repeat(240);
     for (name, text, height) in [
         ("LTR stream (G)", long_ltr.as_str(), 900.),
+        (
+            "LTR long note, motion Off (no registration)",
+            long_ltr.as_str(),
+            900.,
+        ),
         ("RTL word glide (B)", long_rtl.as_str(), 900.),
         ("240 visible blocks (G)", many.as_str(), 20000.),
     ] {
