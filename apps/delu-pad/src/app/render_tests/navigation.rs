@@ -2173,6 +2173,95 @@ fn the_view_submenu_shows_the_checked_preset_at_both_widths(cx: &mut TestAppCont
     }
 }
 
+/// UX slice 8 (B1): the ⋯ menu is six rows — View ▸, Find, Connections, Note…,
+/// Download as, Delete — plus Outline on a phone when the note has headings. Move,
+/// pin, duplicate, child, new window, copy as Markdown, print and shortcuts left the
+/// menu; Copy as Markdown and Print live inside Download ▸ now (PDF/Print only where
+/// printing runs).
+#[gpui::test]
+fn the_doc_menu_is_cut_to_six_rows_at_both_widths(cx: &mut TestAppContext) {
+    use crate::docmenu::DocSub;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\n## Head\n\nWords here.\n");
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        ws.update(cx, |w, cx| {
+            w.doc_menu = true;
+            w.doc_sub = None;
+            cx.notify();
+        });
+        draw(cx, &ws, (w, h));
+        for row in [
+            "dm-view",
+            "dm-find",
+            "dm-connections",
+            "dm-note",
+            "dm-download",
+            "dm-delete",
+        ] {
+            assert!(cx.debug_bounds(row).is_some(), "{w}: {row} in the six");
+        }
+        if w < 500. {
+            assert!(
+                cx.debug_bounds("dm-outline").is_some(),
+                "{w}: Outline on the phone"
+            );
+        }
+        for gone in [
+            "dm-move",
+            "dm-pin",
+            "dm-child",
+            "dm-window",
+            "dm-copy",
+            "dm-copy-md",
+            "dm-print",
+            "dm-shortcuts",
+        ] {
+            assert!(cx.debug_bounds(gone).is_none(), "{w}: {gone} left the menu");
+        }
+        // Download ▸ holds Markdown and Copy as Markdown, plus PDF and Print where
+        // printing runs.
+        ws.update(cx, |w, cx| {
+            w.doc_sub = Some(DocSub::Download);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        assert!(
+            cx.debug_bounds("dm-md").is_some(),
+            "{w}: Markdown in Download ▸"
+        );
+        assert!(
+            cx.debug_bounds("dm-copy-md").is_some(),
+            "{w}: Copy as Markdown in Download ▸"
+        );
+        if crate::printing::SUPPORTED {
+            assert!(
+                cx.debug_bounds("dm-pdf").is_some(),
+                "{w}: PDF in Download ▸"
+            );
+            assert!(
+                cx.debug_bounds("dm-print").is_some(),
+                "{w}: Print in Download ▸"
+            );
+        } else {
+            assert!(
+                cx.debug_bounds("dm-pdf").is_none(),
+                "{w}: no PDF without printing"
+            );
+            assert!(
+                cx.debug_bounds("dm-print").is_none(),
+                "{w}: no Print without printing"
+            );
+        }
+        ws.update(cx, |w, cx| {
+            w.doc_sub = None;
+            w.doc_menu = false;
+            cx.notify();
+        });
+    }
+}
+
 /// Coordinator follow-up on slice 7: on a phone the ⋯ submenus drill into the same
 /// panel (‹ back row on top) instead of opening beside it and overlapping the parent
 /// menu — View, then Page width inside it, and Download as alike. Esc steps back one

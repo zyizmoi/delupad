@@ -45,6 +45,22 @@ pub(crate) enum Act {
     Link,
     /// Find in the open note.
     Find,
+    /// Move the open note to another folder (slice 8; the sidebar row menu keeps it too).
+    Move,
+    /// Pin the open note, or take it out of Pinned.
+    Pin,
+    /// Duplicate the open note.
+    Duplicate,
+    /// A new child note under the open note.
+    Child,
+    /// Open the open note in a window of its own (only where the platform makes windows).
+    Window,
+    /// Copy the open note as Markdown.
+    CopyMd,
+    /// Print the open note (only where printing runs).
+    Print,
+    /// The Shortcuts settings page.
+    Shortcuts,
     /// The Graph of the whole library.
     Graph,
     /// The Connections of the open note.
@@ -89,6 +105,13 @@ impl Cmd {
             | Act::Link
             | Act::Connections
             | Act::Find
+            | Act::Move
+            | Act::Pin
+            | Act::Duplicate
+            | Act::Child
+            | Act::Window
+            | Act::CopyMd
+            | Act::Print
             | Act::Write
             | Act::Read
             | Act::WidthDefault
@@ -101,7 +124,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 27] = [
+pub(crate) const COMMANDS: [Cmd; 35] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -318,6 +341,70 @@ pub(crate) const COMMANDS: [Cmd; 27] = [
         keys: &["\u{2318}", "F"],
         act: Act::Find,
         action: Some("workspace::FindInDoc"),
+    },
+    Cmd {
+        title: "Move to folder",
+        sub: None,
+        icon: "folder-input",
+        keys: &[],
+        act: Act::Move,
+        action: None,
+    },
+    Cmd {
+        title: "Pin this note",
+        sub: Some("or unpin it"),
+        icon: "pin",
+        keys: &[],
+        act: Act::Pin,
+        action: None,
+    },
+    Cmd {
+        title: "Duplicate this note",
+        sub: None,
+        icon: "copy",
+        keys: &[],
+        act: Act::Duplicate,
+        action: None,
+    },
+    Cmd {
+        title: "New child note",
+        sub: None,
+        icon: "plus",
+        keys: &[],
+        act: Act::Child,
+        action: None,
+    },
+    Cmd {
+        title: "Open in new window",
+        sub: None,
+        icon: "copy",
+        keys: &[],
+        act: Act::Window,
+        action: None,
+    },
+    Cmd {
+        title: "Copy as Markdown",
+        sub: None,
+        icon: "doc-md",
+        keys: &["\u{2318}", "\u{21e7}", "C"],
+        act: Act::CopyMd,
+        action: Some("editor::CopyMarkdown"),
+    },
+    Cmd {
+        title: "Print note",
+        sub: None,
+        icon: "printer",
+        keys: &[],
+        act: Act::Print,
+        action: None,
+    },
+    Cmd {
+        title: "Keyboard shortcuts",
+        sub: None,
+        icon: "keyboard",
+        keys: &["\u{2318}", "/"],
+        act: Act::Shortcuts,
+        action: Some("workspace::ToggleShortcuts"),
     },
 ];
 
@@ -543,6 +630,8 @@ pub(crate) fn matching_commands_in(q: &str, ctx: CmdCtx) -> Vec<usize> {
             let c = &COMMANDS[i];
             (ctx == CmdCtx::Note || c.ctx() == CmdCtx::Always)
                 && (c.act != Act::OnTop || crate::on_top::SUPPORTED)
+                && (c.act != Act::Print || crate::printing::SUPPORTED)
+                && (c.act != Act::Window || crate::quick_note::NEW_WINDOWS)
                 && (q.is_empty()
                     || c.title.to_lowercase().contains(&q)
                     || c.sub.is_some_and(|s| s.to_lowercase().contains(&q)))
@@ -911,6 +1000,38 @@ impl Workspace {
                     Act::NewNote => self.new_doc(window, cx),
                     Act::Link => window.dispatch_action(Box::new(crate::editor::keymap::Link), cx),
                     Act::Find => self.find_in_doc(false, window, cx),
+                    // Slice 8: the rows the ⋯ menu lost, each the fn its row called.
+                    Act::Move => {
+                        if let Some(id) = self.current.clone() {
+                            self.open_move(vec![id], window, cx);
+                        }
+                    }
+                    Act::Pin => {
+                        if let Some(id) = self.current.clone() {
+                            self.toggle_pin(&id, cx);
+                        }
+                    }
+                    Act::Duplicate => {
+                        if let Some(id) = self.current.clone() {
+                            self.duplicate_doc(&id, window, cx);
+                        }
+                    }
+                    Act::Child => {
+                        if let Some(id) = self.current.clone() {
+                            self.new_child(&id, window, cx);
+                        }
+                    }
+                    Act::Window => self.open_current_in_new_window(window, cx),
+                    Act::CopyMd => self.copy_as_markdown(cx),
+                    Act::Print => {
+                        if let Some(id) = self.current.clone() {
+                            self.print_doc(&id, window, cx);
+                        }
+                    }
+                    Act::Shortcuts => {
+                        self.shortcuts = true;
+                        cx.notify();
+                    }
                     Act::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
                     Act::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
                     Act::Loose => {
@@ -1711,10 +1832,14 @@ mod tests {
     fn a_leading_angle_bracket_is_not_part_of_the_query() {
         assert_eq!(matching_commands(">che"), matching_commands("che"));
         // ">" lists every command the platform offers: Keep window on top only where
-        // a window can stay on top (slice 7).
+        // a window can stay on top (slice 7), Print note only where printing runs and
+        // Open in new window only where the platform makes windows (slice 8).
         assert_eq!(
             matching_commands(">").len(),
-            COMMANDS.len() - usize::from(!crate::on_top::SUPPORTED)
+            COMMANDS.len()
+                - usize::from(!crate::on_top::SUPPORTED)
+                - usize::from(!crate::printing::SUPPORTED)
+                - usize::from(!crate::quick_note::NEW_WINDOWS)
         );
         assert!(matching_commands("zzz").is_empty());
     }
@@ -1786,7 +1911,8 @@ mod tests {
                 .collect()
         };
         let note = titles(CmdCtx::Note);
-        // The View presets and page widths (slice 7) are note commands too.
+        // The View presets and page widths (slice 7) and the cut menu's rows (slice 8)
+        // are note commands too.
         let mut with_note: Vec<&str> = vec![
             "Check me",
             "Check from cursor to end",
@@ -1799,9 +1925,20 @@ mod tests {
             "Page width: Default",
             "Page width: Wide",
             "Page width: Full",
+            "Move to folder",
+            "Pin this note",
+            "Duplicate this note",
+            "New child note",
+            "Copy as Markdown",
         ];
         if crate::on_top::SUPPORTED {
             with_note.push("Keep window on top");
+        }
+        if crate::printing::SUPPORTED {
+            with_note.push("Print note");
+        }
+        if crate::quick_note::NEW_WINDOWS {
+            with_note.push("Open in new window");
         }
         for t in with_note {
             assert!(note.contains(&t), "{t} with a note");
@@ -1820,6 +1957,13 @@ mod tests {
             "Page width: Wide",
             "Page width: Full",
             "Keep window on top",
+            "Move to folder",
+            "Pin this note",
+            "Duplicate this note",
+            "New child note",
+            "Open in new window",
+            "Copy as Markdown",
+            "Print note",
         ] {
             assert!(!always.contains(&t), "{t} away from a note");
         }
@@ -1831,6 +1975,7 @@ mod tests {
             "Open settings",
             "New note",
             "Loose notes",
+            "Keyboard shortcuts",
         ] {
             assert!(always.contains(&t), "{t} everywhere");
         }
@@ -1892,6 +2037,76 @@ mod tests {
             .expect("the command");
         assert_eq!(c.ctx(), CmdCtx::Note);
         assert_eq!(c.action, Some("workspace::FindInDoc"));
+    }
+
+    /// Slice 8: every row the ⋯ menu lost is a `>` command — Move to folder, Pin this
+    /// note, Duplicate this note, New child note, Open in new window, Copy as Markdown,
+    /// Print note, Keyboard shortcuts — gated like the menu rows were (print and new
+    /// window only where the platform offers them).
+    #[test]
+    fn the_cut_menu_rows_are_palette_commands() {
+        let titles = |q: &str| -> Vec<&'static str> {
+            matching_commands(q)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect()
+        };
+        for t in [
+            "Move to folder",
+            "Pin this note",
+            "Duplicate this note",
+            "New child note",
+            "Copy as Markdown",
+            "Keyboard shortcuts",
+        ] {
+            assert!(titles(t).contains(&t), "{t} found by its own title");
+        }
+        if crate::quick_note::NEW_WINDOWS {
+            assert!(
+                titles("Open in new window").contains(&"Open in new window"),
+                "Open in new window where windows exist"
+            );
+        } else {
+            assert!(
+                !titles("Open in new window").contains(&"Open in new window"),
+                "no new window where the browser is one tab"
+            );
+        }
+        if crate::printing::SUPPORTED {
+            assert!(
+                titles("Print note").contains(&"Print note"),
+                "Print note where printing runs"
+            );
+        } else {
+            assert!(
+                !titles("Print note").contains(&"Print note"),
+                "no Print note without printing"
+            );
+        }
+        // The note's own commands need the note; Keyboard shortcuts works anywhere.
+        let cmd = |title: &str| {
+            COMMANDS
+                .iter()
+                .find(|c| c.title == title)
+                .unwrap_or_else(|| panic!("{title} is a command"))
+        };
+        for t in [
+            "Move to folder",
+            "Pin this note",
+            "Duplicate this note",
+            "New child note",
+            "Open in new window",
+            "Copy as Markdown",
+            "Print note",
+        ] {
+            assert_eq!(cmd(t).ctx(), CmdCtx::Note, "{t} needs the open note");
+        }
+        assert_eq!(cmd("Keyboard shortcuts").ctx(), CmdCtx::Always);
+        assert_eq!(cmd("Copy as Markdown").action, Some("editor::CopyMarkdown"));
+        assert_eq!(
+            cmd("Keyboard shortcuts").action,
+            Some("workspace::ToggleShortcuts")
+        );
     }
 
     #[test]
