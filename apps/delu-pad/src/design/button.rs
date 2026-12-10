@@ -102,6 +102,7 @@ pub struct Button {
     optical: bool,
     autofocus: bool,
     kbd: Option<SharedString>,
+    debug: Option<&'static str>,
 }
 element!(Button, parent);
 
@@ -123,6 +124,7 @@ impl Button {
             optical: false,
             autofocus: false,
             kbd: None,
+            debug: None,
         }
     }
     pub fn primary(id: impl Into<ElementId>) -> Self {
@@ -218,6 +220,11 @@ impl Button {
         self.kbd = Some(key.into());
         self
     }
+    /// Tests: draw with this [`debug_bounds`](gpui::VisualTestContext) name.
+    pub fn debug_name(mut self, name: &'static str) -> Self {
+        self.debug = Some(name);
+        self
+    }
 }
 
 impl RenderOnce for Button {
@@ -245,7 +252,13 @@ impl RenderOnce for Button {
             self.editor,
             self.has_popup,
         );
-        let (still, optical, autofocus, kbd) = (self.still, self.optical, self.autofocus, self.kbd);
+        let (still, optical, autofocus, kbd, debug) = (
+            self.still,
+            self.optical,
+            self.autofocus,
+            self.kbd,
+            self.debug,
+        );
         // a ghost's fills: `muted` (`muted/50` under the pointer in the dark); on a raised surface in the dark, a step up
         let (ghost_hover, ghost_on) = if self.on_wash {
             (color::background(), color::background())
@@ -283,7 +296,8 @@ impl RenderOnce for Button {
                     }))
                 })
                 .when(!disabled, |d| d.cursor_default())
-                .when(disabled, |d| d.opacity(0.5));
+                .when(disabled, |d| d.opacity(0.5))
+                .when_some(debug, |d, n| d.debug_selector(move || n.into()));
             let d = match v {
                 ButtonVariant::Primary => d
                     .bg(color::primary())

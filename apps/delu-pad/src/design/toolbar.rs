@@ -92,6 +92,7 @@ pub struct Toggle {
     disabled: bool,
     icon: Option<(SharedString, bool)>,
     label: Option<SharedString>,
+    debug: Option<&'static str>,
 }
 element!(Toggle, parent);
 
@@ -106,6 +107,7 @@ impl Toggle {
             disabled: false,
             icon: None,
             label: None,
+            debug: None,
         }
     }
     pub fn sized(mut self, s: ToggleSize) -> Self {
@@ -144,6 +146,11 @@ impl Toggle {
         self.label = Some(s.into());
         self
     }
+    /// Tests: draw with this [`debug_bounds`](gpui::VisualTestContext) name.
+    pub fn debug_name(mut self, name: &'static str) -> Self {
+        self.debug = Some(name);
+        self
+    }
 }
 
 impl RenderOnce for Toggle {
@@ -155,12 +162,13 @@ impl RenderOnce for Toggle {
             ToggleSize::Lg => 40.,
         };
         let (hover, on) = ghost_fills(true);
-        let (pressed, disabled, outline, ic, lab) = (
+        let (pressed, disabled, outline, ic, lab, debug) = (
             self.pressed,
             self.disabled,
             self.outline,
             self.icon,
             self.label,
+            self.debug,
         );
         // px-2.5; the glyph's side pl-2 (pl-1.5 at sm) beside a label
         let pl = if ic.is_some() && lab.is_some() {
@@ -205,6 +213,7 @@ impl RenderOnce for Toggle {
                     })
                 })
                 .when_some(lab, |d, s| d.child(label(s)))
+                .when_some(debug, |d, n| d.debug_selector(move || n.into()))
         })
     }
 }

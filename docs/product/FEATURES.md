@@ -117,8 +117,8 @@ Every UI feature has its own cropped screenshot (pear box shows the feature); in
 
 ## Selection toolbar and keyboard toolbar
 
-- **Selection bar** (`toolbar.selection`) — Over selected text (or above the phone keyboard): Highlight first, then Note, Copy, and more (Cut, Paste, bold, italic, link on tablets). Where: touch mainly; desktop has the same actions in menus/keys. Status: shipped. Media: [features/toolbar-selection.webp](features/toolbar-selection.webp), [features/toolbar-selection-phone.webp](features/toolbar-selection-phone.webp). Code: `delu_mobile/selection.rs`, `delu_mobile/toolbar.rs`.
-- **Keyboard toolbar** (`toolbar.keyboard`) — A bar above the phone keyboard: undo/redo, block keys, styles, Highlight, Check me, hide keyboard. It scrolls sideways. Where: phone/tablet with on-screen keyboard. Status: shipped. Media: none — needs a real phone keyboard; web emulation has none. Code: `delu_mobile/toolbar.rs`.
+- **Selection bar** (`toolbar.selection`) — Over selected text: Highlight first, then Note, Copy, and an Aa toggle; the format group (turn into, align where the format allows, marks, equation, colour, and the grid menu on desktop; Cut, Paste, bold, italic, link on touch) shows only while Aa is open. Where: all. Status: shipped. Media: [features/toolbar-selection.webp](features/toolbar-selection.webp), [features/toolbar-selection-phone.webp](features/toolbar-selection-phone.webp). Code: `editor/overlays.rs`, `delu_mobile/selection.rs`, `delu_mobile/layer.rs`, `delu_mobile/toolbar.rs`.
+- **Keyboard toolbar** (`toolbar.keyboard`) — A bar above the phone keyboard: undo/redo, block keys, styles, Check me, hide keyboard. It scrolls sideways. Highlight lives on the selection bar (with a keyboard, ⌘⇧Y). Where: phone/tablet with on-screen keyboard. Status: shipped. Media: none — needs a real phone keyboard; web emulation has none. Code: `delu_mobile/toolbar.rs`.
 - **Touch selection** (`toolbar.touch-select`) — Long-press or double-tap selects a word; two handles drag to extend. With a stylus, dragging highlights at once. Where: phone/tablet/Android. Status: shipped. Media: [features/toolbar-touch-select.webp](features/toolbar-touch-select.webp). Code: `delu_mobile/input.rs`, `editor/touch.rs`.
 - **Toasts and undo** (`toolbar.toast`) — Short messages with Undo (8 seconds) after actions like Dismiss or Moved. Where: all. Status: shipped. Media: none — the toast pill was not caught on camera. Code: `design/toast.rs`.
 
@@ -206,8 +206,8 @@ Open with ⌘, or the palette. On a phone it is a list first, then one page at a
 
 - **Trash** (`lists.trash`) — Deleted notes rest here for the period set in Vault and files, then are gone for good. Reachable from the sidebar foot and the palette. Where: all. Status: shipped. Media: [features/lists-trash.webp](features/lists-trash.webp). Code: `trash.rs`.
 - **Pinned** (`lists.pinned`) — Notes pinned to the sidebar; pinned reader notes also stay visible in focus mode. Where: all. Status: shipped. Media: [features/lists-pinned.webp](features/lists-pinned.webp). Code: `sidebar_model.rs`, `delu_reader/state.rs`.
-- **Today** (`lists.today`) — Notes edited today, one click from the sidebar top. Where: all. Status: shipped. Media: [features/lists-today.webp](features/lists-today.webp). Code: `sidebar_model.rs`.
-- **Inbox** (`lists.inbox`) — Unfiled notes waiting for a folder. Where: all. Status: shipped. Media: [features/lists-inbox.webp](features/lists-inbox.webp). Code: `sidebar_model.rs`.
+- **Today** (`lists.today`) — Notes edited today, as a capped section at the sidebar top: the first five, then "Show all"; the header folds it. Where: all. Status: shipped. Code: `delu_shell.rs` (`quick_section_header`), `sidebar_model.rs`. (No Media: the section replaced the old page.)
+- **Inbox** (`lists.inbox`) — Unfiled notes waiting for a folder, as a capped section at the sidebar top like Today; hidden entirely when empty. Where: all. Status: shipped. Code: `delu_shell.rs`, `sidebar_model.rs`. (No Media: the section replaced the old page.)
 
 ## Motion settings
 

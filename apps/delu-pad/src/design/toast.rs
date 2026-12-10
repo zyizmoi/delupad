@@ -655,11 +655,17 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             ))
     };
     let vw = window.viewport_size().width;
+    // The toast's whole bounds take the tap while it is up (QA3: a late tap at the Moved
+    // toast reached Check me behind it): a press on the card or its strip stops here, so
+    // nothing beneath is clicked; the action and close buttons still run (they stop too).
     let area = div()
         .id("toaster")
+        .debug_selector(|| "toaster".into())
         .track_focus(&focus)
         .occlude()
         .on_hover(move |on, _, cx| hover(handle, *on, cx))
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .capture_any_mouse_down(|_, window, cx| take_focus(window, cx))
         .on_key_down(|e, window, cx| {
             if e.keystroke.key == "escape" && dismiss_front(window, cx) {
@@ -673,7 +679,16 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 .position_mode(AnchoredPositionMode::Window)
                 .anchor(Anchor::BottomLeft)
                 .position(point(px(0.), window.viewport_size().height - px(BOTTOM)))
-                .child(div().w(vw).flex().justify_center().child(area)),
+                .child(
+                    div()
+                        .id("toaster-strip")
+                        .w(vw)
+                        .flex()
+                        .justify_center()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(area),
+                ),
         )
         .with_priority(20)
         .into_any_element(),
