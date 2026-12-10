@@ -4,7 +4,7 @@
 
 use super::settings::draw_until_view;
 use super::{
-    crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready, open_files,
+    assert_inside, crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready, open_files,
     open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text, phone_touch,
     select_text, sidebar_frames_keep_their_edge,
 };
@@ -754,64 +754,96 @@ fn undo_restores_the_connections_pill(cx: &mut TestAppContext) {
     );
 }
 
-/// B2-42: the Connections pill is 26 high and shows its open state as an inset outline.
+/// The Links button is 26 high, shows the word "Links" with no counts, and marks its open
+/// state as an inset outline; clicking it toggles the Connections panel.
 #[gpui::test]
-fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
+fn the_links_button_is_the_designs(cx: &mut TestAppContext) {
     // a note in Essays: the crumb is a folder's name, not a temporary library's long path
     let (ws, cx, _dir) = open_in_subfolder(cx);
     ws.update(cx, |w, cx| {
-        // connections to draw a chip for
         w.gx.note_connections = false;
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
     let chip = cx
         .debug_bounds("tb-conn")
-        .expect("the reader's Connections chip");
+        .expect("the reader's Links button");
     assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
+    // glyph and word, whole: wider than the old bare glyph, and no count shapes anywhere
+    assert!(
+        cx.debug_bounds("tb-conn-label").is_some(),
+        "the word Links is drawn"
+    );
+    assert!(f32::from(chip.size.width) > 60., "glyph and word: {chip:?}");
+    assert!(cx.debug_bounds("tb-conn-count").is_none(), "no count shape");
+    assert!(
+        cx.debug_bounds("tb-conn-full").is_none(),
+        "no count text shape"
+    );
     assert!(cx.debug_bounds("tb-conn-open").is_none(), "closed");
-    ws.update(cx, |w, cx| {
-        w.gx.note_connections = true;
-        cx.notify();
-    });
+    // clicking it toggles the panel, open outline and all
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
-    let chip = cx.debug_bounds("tb-conn").expect("the chip while open");
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the click opened Connections"
+    );
+    let chip = cx.debug_bounds("tb-conn").expect("the button while open");
     assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
     assert!(
         cx.debug_bounds("tb-conn-open").is_some(),
         "the inset outline marks it open"
     );
-}
-
-/// QA 55 D2 / QA 56 P3-3: at 820 the folder leaves the crumb by design, so it must take no room;
-/// the Connections pill then shows its words when they fit and its count when they do not — never
-/// a bare glyph (idea-visualisation §6.13).
-#[gpui::test]
-fn a_narrow_bar_does_not_drop_to_a_bare_connection_glyph(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Parking");
-    draw(cx, &ws, (820., 1180.));
-    let chip = cx
-        .debug_bounds("tb-conn")
-        .expect("the Connections pill is drawn");
-    // the count is ~46 wide and the bare glyph ~33; either the words or the count is showing
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
     assert!(
-        cx.debug_bounds("tb-conn-count").is_some() || f32::from(chip.size.width) > 40.,
-        "the pill shows its count or its words, not the bare glyph"
+        !ws.read_with(cx, |w, _| w.gx.note_connections),
+        "a second click closes Connections"
     );
 }
 
-/// B2-10: the cadence picked in the top bar's menu is saved, and the bridge follows the saved
-/// setting; a reload reads it back.
+/// At 820 the folder leaves the crumb by design, so it must take no room; Links then shows
+/// whole (glyph and word) when it fits and is gone when it does not — never a bare glyph
+/// or a count.
+#[gpui::test]
+fn a_narrow_bar_shows_links_whole_or_not_at_all(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Parking");
+    draw(cx, &ws, (820., 1180.));
+    if let Some(chip) = cx.debug_bounds("tb-conn") {
+        assert!(
+            cx.debug_bounds("tb-conn-label").is_some() && f32::from(chip.size.width) > 60.,
+            "Links shows its word, not a bare glyph: {chip:?}"
+        );
+    }
+    assert!(cx.debug_bounds("tb-conn-count").is_none(), "no count shape");
+}
+
+/// The cadence picked from the margin header's menu is saved, and the bridge follows the
+/// saved setting; a reload reads it back. The button lives in the margin column now, not
+/// the top bar.
 #[gpui::test]
 fn the_cadence_menu_saves_its_choice(cx: &mut TestAppContext) {
     use crate::delu_settings::Cadence;
     let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, cx| {
-        w.shell.cadence_open = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let header = cx
+        .debug_bounds("margin-cadence-header")
+        .expect("the margin column's When it reads header");
+    let mode_btn = cx
+        .debug_bounds("reader-mode")
+        .expect("the cadence button in the margin header");
+    assert_inside(cx, "margin-cadence-header", "reader-mode");
+    assert!(
+        mode_btn.origin.x > header.origin.x,
+        "the button sits in the margin column: {mode_btn:?} in {header:?}"
+    );
+    cx.simulate_click(mode_btn.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.shell.cadence_open),
+        "the margin header's button opens the cadence popover"
+    );
     ws.update(cx, |w, cx| w.select_cadence(Cadence::OnAsk, cx));
     cx.run_until_parked();
     ws.read_with(cx, |w, _| {
@@ -835,6 +867,27 @@ fn the_cadence_menu_saves_its_choice(cx: &mut TestAppContext) {
     assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
     // back to the demo's cadence
     ws.update(cx, |w, cx| w.select_cadence(Cadence::Paragraph, cx));
+}
+
+/// The status bar keeps path, saved, words and format, and no longer repeats the reader's
+/// state (the top bar's reader status says it once).
+#[gpui::test]
+fn the_status_bar_keeps_its_words_without_the_reader_state(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    // the reader is live, so the top bar carries its status: the duplicate would show here too
+    assert!(
+        cx.debug_bounds("reader-status").is_some(),
+        "the reader's status is in the top bar"
+    );
+    for slot in [
+        "status-path",
+        "status-saved",
+        "status-words",
+        "status-format",
+    ] {
+        assert!(cx.debug_bounds(slot).is_some(), "{slot} remains");
+    }
 }
 
 /// QA 60 F3, the cached-region half: a cached view replays its prepaint and paint, hitboxes included,
@@ -1005,5 +1058,45 @@ fn the_connections_chip_is_absent_with_no_connections(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("phone-conn").is_none(),
         "an unconnected note has no Connections chip"
+    );
+}
+
+/// The phone bar's Links button: the same action as the desktop's, icon only at this
+/// width — a 48 px touch target with no count and no tension tile — and clicking it
+/// toggles the Connections sheet.
+#[gpui::test]
+fn the_phone_links_button_toggles_connections(cx: &mut TestAppContext) {
+    let files: Vec<_> = [
+        ("A", "# A\n\nA note about A.\n"),
+        ("B", "# B\n\nSee [[A]].\n"),
+    ]
+    .iter()
+    .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
+    .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let btn = cx
+        .debug_bounds("phone-conn")
+        .expect("the phone's Links button on a connected note");
+    assert!(
+        (f32::from(btn.size.width) - 48.).abs() <= 1.
+            && (f32::from(btn.size.height) - 48.).abs() <= 1.,
+        "a 48 px touch target: {btn:?}"
+    );
+    assert!(
+        !ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the sheet starts closed"
+    );
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the click opened Connections"
     );
 }
