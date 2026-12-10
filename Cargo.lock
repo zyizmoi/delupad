@@ -1481,6 +1481,7 @@ dependencies = [
  "base64 0.22.1",
  "delu-md",
  "delu-sync",
+ "dhat",
  "dirs 7.0.0",
  "html5ever",
  "js-sys",

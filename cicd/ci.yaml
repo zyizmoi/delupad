@@ -367,7 +367,7 @@ steps:
     depends: perf-idle
     run: |
       export PERF_OUT="$PWD/target/perf-results/$DAG_RUN_ID"
-      python3 tools/perf/perf_run.py report --required idle.cpu_pct.2k,idle.cpu_pct.15k
+      python3 tools/perf/perf_run.py report --required idle.cpu_pct.2k,idle.cpu_pct.15k,idle.settle_seconds.2k,idle.settle_seconds.15k
 
   # Last: rustc's codegen objects and the incremental caches are dead once a link is done, and this run wrote
   # gigabytes of them (docs/development/disk-usage.md). --trim-only never removes a worktree; every target with a

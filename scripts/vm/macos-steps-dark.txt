@@ -1,0 +1,8 @@
+wait 45000
+shot home
+deskshot desk-home 24
+key cmd-,
+wait 2000
+shot settings
+key escape
+quit

@@ -35,10 +35,11 @@ provision() {
   defaults write com.apple.screensaver idleTime 0 >/dev/null 2>&1 || true
   defaults write com.apple.screensaver askForPassword -int 0 >/dev/null 2>&1 || true
   sudo mkdir -p "$LIB" || die "sudo mkdir $LIB failed (guest user needs passwordless sudo)"
-  sudo rm -f "$LIB/macos-steps.txt" "$LIB/macos-steps-live.txt" "$LIB/proxy-forward.py" "$LIB/usage-report.py"
+  sudo rm -f "$LIB/macos-steps.txt" "$LIB/macos-steps-live.txt" "$LIB/macos-steps-dark.txt" "$LIB/proxy-forward.py" "$LIB/usage-report.py"
   sudo install -m 0755 "$stage/macos-guest.sh" "$LIB/macos-guest.sh" || die "install macos-guest.sh failed"
   sudo install -m 0644 "$stage/macos-steps.txt" "$LIB/macos-steps.txt" || die "install macos-steps.txt failed"
   sudo install -m 0644 "$stage/macos-steps-live.txt" "$LIB/macos-steps-live.txt" || die "install macos-steps-live.txt failed"
+  sudo install -m 0644 "$stage/macos-steps-dark.txt" "$LIB/macos-steps-dark.txt" || die "install macos-steps-dark.txt failed"
   sudo install -m 0755 "$stage/proxy-forward.py" "$LIB/proxy-forward.py" || die "install proxy-forward.py failed"
   sudo install -m 0755 "$stage/usage-report.py" "$LIB/usage-report.py" || die "install usage-report.py failed"
   sync
@@ -69,6 +70,25 @@ reader.setdefault("cadence", "paragraph")
 data["reader"] = reader
 json.dump(data, open(p, "w"), indent=2)
 print(f"seeded {p} provider={provider}")
+PYEOF
+}
+
+seed_appearance() {
+  /usr/bin/python3 - "$1" "$2" <<'PYEOF'
+import json, os, sys
+home, value = sys.argv[1], sys.argv[2]
+if os.path.exists(os.path.join(home, ".delu")):
+    d = os.path.join(home, ".delu", "library")
+else:
+    d = home
+p = os.path.join(d, "preferences.json")
+try:
+    data = json.load(open(p))
+except Exception:
+    data = {}
+data["appearance"] = value
+json.dump(data, open(p, "w"), indent=2)
+print(f"seeded {p} appearance={value!r}")
 PYEOF
 }
 
@@ -155,13 +175,28 @@ run_all() {
 
   if [[ "$shots" == 1 ]]; then
     [[ -x "$devbin" ]] || die "devtools binary missing: $devbin (build it on the host first)"
-    DELU_HOME="$WORK/home" FDL_SCRIPT="$LIB/macos-steps.txt" FDL_SHOTS="$OUT/shots" \
+    printf 'delu paste probe' | pbcopy 2>/dev/null || true
+    DELU_HOME="$WORK/home" FDL_TRACE=1 FDL_SCRIPT="$LIB/macos-steps.txt" FDL_SHOTS="$OUT/shots" \
       "$devbin" > "$OUT/shots.log" 2>&1
     local rc=$?
     log "devtools shots exit $rc"
     (( rc == 0 )) || fail=1
     [[ -s "$OUT/shots/home.png" ]] || fail=1
     collect_diag after-shots
+    pbpaste > "$OUT/clipboard.txt" 2>/dev/null || true
+    log "clipboard harvest: $(head -c 120 "$OUT/clipboard.txt" 2>/dev/null)"
+    # Audit theme launches (best effort): forced Dark pref, then System
+    # follow with the guest appearance set to Dark.
+    mkdir -p "$OUT/shots-dark" "$OUT/shots-sysdark"
+    seed_appearance "$WORK/home" dark || true
+    DELU_HOME="$WORK/home" FDL_SCRIPT="$LIB/macos-steps-dark.txt" FDL_SHOTS="$OUT/shots-dark" \
+      "$devbin" > "$OUT/shots-dark.log" 2>&1 || log "dark shots launch rc=$?"
+    defaults write -g AppleInterfaceStyle Dark >/dev/null 2>&1 || true
+    seed_appearance "$WORK/home" "" || true
+    DELU_HOME="$WORK/home" FDL_SCRIPT="$LIB/macos-steps-dark.txt" FDL_SHOTS="$OUT/shots-sysdark" \
+      "$devbin" > "$OUT/shots-sysdark.log" 2>&1 || log "sysdark shots launch rc=$?"
+    defaults delete -g AppleInterfaceStyle >/dev/null 2>&1 || true
+    seed_appearance "$WORK/home" "" || true
   fi
   log "run-all done fail=$fail"
   exit $fail

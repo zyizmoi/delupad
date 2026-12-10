@@ -860,39 +860,61 @@ impl LineLayoutCache {
             state.current_frame.used_wrapped_lines.push(key);
             layout
         } else {
-            #[cfg(feature = "render-counts")]
-            crate::render_counts::line_lookup(false); // delu: Perf HUD shaped-line misses
             drop(state);
+            // delu: an edited line reuses the previous frame's shaping for its
+            // unchanged prefix (reuse_edited_prefix); only the suffix from the
+            // last shared line start is shaped. RTL text never reuses.
+            let reused =
+                self.reuse_edited_prefix(text.as_ref(), font_size, runs, wrap_width, max_lines);
+            #[cfg(feature = "render-counts")]
+            crate::render_counts::line_lookup(
+                reused.as_ref().is_some_and(|(_, shaped_nothing)| *shaped_nothing),
+            ); // delu: Perf HUD shaped-line hits/misses
             let text = SharedString::from(text);
-            let mut unwrapped_layout =
-                self.layout_line::<&SharedString>(&text, font_size, runs, None);
-            let mut wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(
-                    text.as_ref(),
-                    wrap_width,
-                    max_lines,
-                    &mut self.wrap_scratch.borrow_mut(),
-                )
+            let (unwrapped_layout, wrap_boundaries) = if let Some((layout, _)) = reused {
+                let boundaries = if let Some(wrap_width) = wrap_width {
+                    layout.compute_wrap_boundaries(
+                        text.as_ref(),
+                        wrap_width,
+                        max_lines,
+                        &mut self.wrap_scratch.borrow_mut(),
+                    )
+                } else {
+                    SmallVec::new()
+                };
+                (layout, boundaries)
             } else {
-                SmallVec::new()
+                let mut layout =
+                    self.layout_line::<&SharedString>(&text, font_size, runs, None);
+                let mut boundaries = if let Some(wrap_width) = wrap_width {
+                    layout.compute_wrap_boundaries(
+                        text.as_ref(),
+                        wrap_width,
+                        max_lines,
+                        &mut self.wrap_scratch.borrow_mut(),
+                    )
+                } else {
+                    SmallVec::new()
+                };
+                // delu: right-to-left text is shaped in visual order, so the
+                // boundaries above cut it in the wrong places and order.
+                if let Some(wrap_width) = wrap_width
+                    && !boundaries.is_empty()
+                    && text.chars().any(is_rtl)
+                    && let Some((bidi_layout, bidi_boundaries)) = self.wrap_bidi(
+                        &text,
+                        font_size,
+                        runs,
+                        &layout,
+                        wrap_width,
+                        max_lines,
+                    )
+                {
+                    layout = bidi_layout;
+                    boundaries = bidi_boundaries;
+                }
+                (layout, boundaries)
             };
-            // delu: right-to-left text is shaped in visual order, so the
-            // boundaries above cut it in the wrong places and order.
-            if let Some(wrap_width) = wrap_width
-                && !wrap_boundaries.is_empty()
-                && text.chars().any(is_rtl)
-                && let Some((layout, boundaries)) = self.wrap_bidi(
-                    &text,
-                    font_size,
-                    runs,
-                    &unwrapped_layout,
-                    wrap_width,
-                    max_lines,
-                )
-            {
-                unwrapped_layout = layout;
-                wrap_boundaries = boundaries;
-            }
             let layout = Arc::new(WrappedLineLayout {
                 unwrapped_layout,
                 wrap_boundaries,
@@ -916,6 +938,159 @@ impl LineLayoutCache {
 
             layout
         }
+    }
+
+    /// delu: reuse the previous frame's shaping for the unchanged prefix of an
+    /// edited line. The wrapped-line cache keys whole hard lines, so one
+    /// keystroke in a long paragraph re-shaped every glyph (on Android,
+    /// cosmic-text shapes a long paragraph per keystroke). When the previous
+    /// frame holds a layout at the same size, width and line clamp whose fonts
+    /// over the shared prefix still match, and the shared prefix ends at a
+    /// previous line start, only the suffix from that line start is shaped;
+    /// the glyphs are spliced and the caller recomputes wrap boundaries on the
+    /// merged layout. Returns the merged layout and whether nothing was
+    /// shaped at all (a pure truncation), for the shaped-line counters.
+    /// RTL text never reuses: its shaping is in visual order.
+    fn reuse_edited_prefix(
+        &self,
+        new_text: &str,
+        font_size: Pixels,
+        runs: &[FontRun],
+        wrap_width: Option<Pixels>,
+        max_lines: Option<usize>,
+    ) -> Option<(Arc<LineLayout>, bool)> {
+        let wrap_width = wrap_width?;
+        if runs.is_empty() || new_text.chars().any(is_rtl) {
+            return None;
+        }
+        // The previous-frame layout sharing the longest prefix with the new
+        // text, at the same size, width and clamp. (Font runs are compared
+        // over the shared prefix below, not wholesale: an edit inside a span
+        // changes that span's length without changing its fonts.)
+        let candidate = {
+            let state = self.state.borrow();
+            let mut best: Option<(usize, SharedString, SmallVec<[FontRun; 1]>, Arc<WrappedLineLayout>)> =
+                None;
+            for (key, layout) in state.previous_frame.wrapped_lines.iter() {
+                if key.font_size != font_size
+                    || key.wrap_width != Some(wrap_width)
+                    || key.max_lines != max_lines
+                {
+                    continue;
+                }
+                let shared = common_prefix_len(&key.text, new_text);
+                if best.as_ref().is_none_or(|(len, _, _, _)| shared > *len) {
+                    best = Some((shared, key.text.clone(), key.runs.clone(), layout.clone()));
+                }
+            }
+            best
+        };
+        let (first_diff, old_text, old_runs, old) = candidate?;
+        if old_text.chars().any(is_rtl) {
+            return None;
+        }
+        let old_layout = &old.unwrapped_layout;
+        // Previous line starts (byte offsets): 0 and each boundary's glyph,
+        // which _index_for_position treats as the next line's first glyph.
+        let mut starts: Vec<usize> = vec![0];
+        for boundary in &old.wrap_boundaries {
+            if let Some(glyph) = old_layout
+                .runs
+                .get(boundary.run_ix)
+                .and_then(|run| run.glyphs.iter().nth(boundary.glyph_ix))
+            {
+                starts.push(glyph.index);
+            }
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        // The largest usable line start at or before the first difference:
+        // the text before it is byte-identical (so it wraps identically) and
+        // its fonts must still match the new runs over that prefix.
+        let mut splice = 0usize;
+        for start in starts.iter().rev() {
+            if *start == 0 || *start > first_diff {
+                continue;
+            }
+            if clipped_font_spans(&old_runs, *start) == clipped_font_spans(runs, *start) {
+                splice = *start;
+                break;
+            }
+        }
+        if splice == 0 {
+            return None;
+        }
+        // Shape only the suffix, in the new text's fonts from the splice on.
+        let suffix_text = &new_text[splice..];
+        let shaped_nothing = suffix_text.is_empty();
+        let suffix_layout: Arc<LineLayout> = if shaped_nothing {
+            Arc::new(LineLayout {
+                font_size,
+                ..Default::default()
+            })
+        } else {
+            let suffix_runs = clip_font_runs(runs, splice..new_text.len());
+            self.layout_line::<&str>(suffix_text, font_size, &suffix_runs, None)
+        };
+        // The advance of the shared prefix, from the old layout: the x of its
+        // first glyph at or after the splice (or the old total when none).
+        let mut prefix_width = old_layout.width;
+        'old: for run in &old_layout.runs {
+            for glyph in run.glyphs.iter() {
+                if glyph.index >= splice {
+                    prefix_width = glyph.position.x;
+                    break 'old;
+                }
+            }
+        }
+        // Splice: old glyphs before the splice keep their places; suffix
+        // glyphs move onto the prefix (cosmic's shape_segment does the same).
+        let mut merged_runs: Vec<ShapedRun> = Vec::new();
+        for run in &old_layout.runs {
+            let glyphs: Vec<ShapedGlyph> = run
+                .glyphs
+                .iter()
+                .filter(|glyph| glyph.index < splice)
+                .cloned()
+                .collect();
+            if !glyphs.is_empty() {
+                merged_runs.push(ShapedRun {
+                    font_id: run.font_id,
+                    glyphs: ShapedGlyphs::from_vec(glyphs),
+                });
+            }
+        }
+        for run in &suffix_layout.runs {
+            let mut glyphs = ShapedGlyphs::from_vec(run.glyphs.iter().cloned().collect());
+            glyphs.translate(splice, prefix_width);
+            if let Some(last) = merged_runs.last_mut().filter(|last| last.font_id == run.font_id) {
+                last.glyphs.append(&mut glyphs);
+            } else {
+                merged_runs.push(ShapedRun {
+                    font_id: run.font_id,
+                    glyphs,
+                });
+            }
+        }
+        let ascent = if suffix_layout.ascent > old_layout.ascent {
+            suffix_layout.ascent
+        } else {
+            old_layout.ascent
+        };
+        let descent = if suffix_layout.descent > old_layout.descent {
+            suffix_layout.descent
+        } else {
+            old_layout.descent
+        };
+        let merged = LineLayout {
+            font_size,
+            width: prefix_width + suffix_layout.width,
+            ascent,
+            descent,
+            runs: merged_runs,
+            len: new_text.len(),
+        };
+        Some((Arc::new(merged), shaped_nothing))
     }
 
     /// delu: wrap text that contains right-to-left scripts in logical
@@ -1507,6 +1682,51 @@ mod tests {
         let clamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), Some(1));
         assert!(clamped.wrap_boundaries.is_empty());
     }
+
+}
+
+/// delu: the shared byte prefix of two texts (the edit point for prefix reuse).
+fn common_prefix_len(a: &str, b: &str) -> usize {
+    a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
+}
+
+/// delu: a run list clipped to `[0, upto)`, as `(font_id, len)` spans — the
+/// comparison reuse_edited_prefix makes over a shared prefix (an edit inside
+/// a span changes its total length, not this prefix clipping).
+fn clipped_font_spans(runs: &[FontRun], upto: usize) -> SmallVec<[(FontId, usize); 2]> {
+    let mut spans = SmallVec::<[(FontId, usize); 2]>::new();
+    let mut offset = 0usize;
+    for run in runs {
+        if offset >= upto {
+            break;
+        }
+        let take = run.len.min(upto - offset);
+        if take > 0 {
+            spans.push((run.font_id, take));
+        }
+        offset += run.len;
+    }
+    spans
+}
+
+/// delu: a run list clipped to `range`, rebased to the range's start — the
+/// fonts for shaping an edited line's suffix on its own.
+fn clip_font_runs(runs: &[FontRun], range: Range<usize>) -> SmallVec<[FontRun; 4]> {
+    let mut clipped = SmallVec::<[FontRun; 4]>::new();
+    let mut offset = 0usize;
+    for run in runs {
+        let start = offset;
+        offset += run.len;
+        let lo = start.max(range.start);
+        let hi = offset.min(range.end);
+        if hi > lo {
+            clipped.push(FontRun {
+                len: hi - lo,
+                font_id: run.font_id,
+            });
+        }
+    }
+    clipped
 }
 
 /// delu #30: characters of right-to-left scripts (Hebrew, Arabic, Syriac,

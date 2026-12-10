@@ -46,6 +46,7 @@ js-sys = "0.3"
 
 [dev-dependencies]
 delu-sync = { workspace = true }
+dhat = { version = "0.3", default-features = false }
 
 # The document engine: unsafe is denied; the two platform calls (F_BARRIERFSYNC, the NTFS file index)
 # opt in with a scoped allow. Style lints are relaxed as in the app tier (see the
