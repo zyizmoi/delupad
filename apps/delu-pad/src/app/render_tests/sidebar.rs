@@ -944,55 +944,153 @@ fn a_narrow_bar_shows_links_whole_or_not_at_all(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tb-conn-count").is_none(), "no count shape");
 }
 
-/// The cadence picked from the margin header's menu is saved, and the bridge follows the
-/// saved setting; a reload reads it back. The button lives in the margin column now, not
-/// the top bar.
+/// The margin has no schedule row at any width (Option A: the schedule's home is Settings
+/// › Delu, with the palette commands; the margin returns to no panel background, no divider).
 #[gpui::test]
-fn the_cadence_menu_saves_its_choice(cx: &mut TestAppContext) {
+fn the_margin_has_no_cadence_row_at_any_width(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (1024., 900.), (390., 844.)] {
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        assert!(
+            cx.debug_bounds("margin-cadence-header").is_none(),
+            "no When it reads header at {w} px wide"
+        );
+        assert!(
+            cx.debug_bounds("reader-mode").is_none(),
+            "no cadence button at {w} px wide"
+        );
+    }
+}
+
+/// The palette commands set the schedule: each is saved like Settings does, the bridge
+/// follows, a reload reads it back, and the current choice is ticked (a checked menu row's
+/// mark, at the palette row's right).
+#[gpui::test]
+fn the_palette_cadence_commands_change_the_setting(cx: &mut TestAppContext) {
     use crate::delu_settings::Cadence;
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
-    draw(cx, &ws, (1440., 900.));
-    let header = cx
-        .debug_bounds("margin-cadence-header")
-        .expect("the margin column's When it reads header");
-    let mode_btn = cx
-        .debug_bounds("reader-mode")
-        .expect("the cadence button in the margin header");
-    assert_inside(cx, "margin-cadence-header", "reader-mode");
-    assert!(
-        mode_btn.origin.x > header.origin.x,
-        "the button sits in the margin column: {mode_btn:?} in {header:?}"
-    );
-    cx.simulate_click(mode_btn.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        ws.read_with(cx, |w, _| w.shell.cadence_open),
-        "the margin header's button opens the cadence popover"
-    );
-    ws.update(cx, |w, cx| w.select_cadence(Cadence::OnAsk, cx));
-    cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
-        assert!(!w.shell.cadence_open, "the menu closes");
-        assert_eq!(
-            crate::settings::prefs().reader.cadence,
-            Cadence::OnAsk,
-            "the choice is saved"
-        );
-        if let Some(b) = &w.reader.bridge {
-            assert_eq!(b.mode(), delu_ai::Mode::Manual, "the live bridge follows");
-        }
-        assert_eq!(
-            w.shell_mode_label(),
-            Cadence::OnAsk.label(),
-            "the button reads it"
-        );
+    let tick_y = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text(">Read", cx));
+                cx.notify();
+            })
+        });
+        draw(cx, &ws, (1440., 900.));
+        let tick = cx
+            .debug_bounds("pal-cadence-now")
+            .expect("the current schedule choice is ticked");
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.close_search(window, cx)));
+        f32::from(tick.origin.y)
+    };
+    // at the default, the tick sits on "Read after each paragraph"
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::Paragraph, cx)
     });
-    // a reload: the same saved settings
+    let y_default = tick_y(cx);
+    let run = |cx: &mut VisualTestContext, title: &str| {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text(title, cx));
+                let ix = w
+                    .palette_rows(cx)
+                    .iter()
+                    .position(|r| {
+                        matches!(r, crate::delu_palette::Row::Command(c)
+                            if crate::delu_palette::COMMANDS[*c].title == title)
+                    })
+                    .expect("the cadence command is listed");
+                w.run_palette_row(ix, window, cx);
+            })
+        });
+        cx.run_until_parked();
+    };
+    for (title, cadence, mode) in [
+        (
+            "Read only when I ask",
+            Cadence::OnAsk,
+            delu_ai::Mode::Manual,
+        ),
+        (
+            "Read every 5 minutes",
+            Cadence::FiveMinutes,
+            delu_ai::Mode::Every5Min,
+        ),
+        (
+            "Read after each paragraph",
+            Cadence::Paragraph,
+            delu_ai::Mode::AfterParagraph,
+        ),
+    ] {
+        run(cx, title);
+        ws.read_with(cx, |w, _| {
+            assert_eq!(
+                crate::settings::prefs().reader.cadence,
+                cadence,
+                "{title} saved the choice"
+            );
+            if let Some(b) = &w.reader.bridge {
+                assert_eq!(b.mode(), mode, "{title}: the live bridge follows");
+            }
+        });
+    }
+    // a reload reads the saved choice back, and the tick moved with it
+    run(cx, "Read only when I ask");
     crate::settings::load();
     assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
-    // back to the demo's cadence
-    ws.update(cx, |w, cx| w.select_cadence(Cadence::Paragraph, cx));
+    let y_ask = tick_y(cx);
+    assert!(
+        (y_ask - y_default).abs() > 20.,
+        "the tick moved from the default row to Only when I ask: {y_default} -> {y_ask}"
+    );
+    // back to the default
+    run(cx, "Read after each paragraph");
+}
+
+/// The status carries the schedule only off the default ("Delu · … · reads only when you
+/// ask"), and the words fold to the counter rather than push the bar at 1024 or 390.
+#[gpui::test]
+fn the_status_names_only_a_non_default_schedule_and_fits_the_bar(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::Paragraph, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    assert!(
+        !status.contains("reads only") && !status.contains("reads every"),
+        "the default says nothing extra: {status}"
+    );
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::OnAsk, cx)
+    });
+    cx.run_until_parked();
+    for (w, h) in [(1440., 900.), (1024., 900.), (390., 844.)] {
+        draw(cx, &ws, (w, h));
+        let status = ws.read_with(cx, |w, _| w.reader.status_text());
+        assert!(
+            status.contains("reads only when you ask"),
+            "the non-default choice rides the status at {w} px: {status}"
+        );
+        if cx.debug_bounds("top-bar").is_some() && cx.debug_bounds("reader-status").is_some() {
+            assert_inside(cx, "top-bar", "reader-status");
+        }
+        if let Some(bar) = cx.debug_bounds("top-bar") {
+            assert!(
+                bar.right() <= px(w) + px(0.5),
+                "the top bar fits the window at {w} px: {bar:?}"
+            );
+        }
+    }
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::Paragraph, cx)
+    });
 }
 
 /// The status bar keeps path, saved, words and format, and no longer repeats the reader's
