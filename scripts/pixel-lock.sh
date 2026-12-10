@@ -132,8 +132,13 @@ if [[ "${ZSH_EVAL_CONTEXT:-}" == "toplevel" ]]; then
       echo "pixel-lock: held ($(pixel_lock_dir))" >&2
       exit 1
       ;;
+    pixel_input)
+      shift
+      pixel_input "$@"
+      exit $?
+      ;;
     *)
-      echo "usage: scripts/pixel-lock.sh [path|try]" >&2
+      echo "usage: scripts/pixel-lock.sh [path|try|pixel_input <serial> <package> <input...>]" >&2
       exit 2
       ;;
   esac
