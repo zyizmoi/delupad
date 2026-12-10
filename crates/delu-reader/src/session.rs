@@ -921,7 +921,9 @@ impl<L: LlmClient> ReaderSession<L> {
     ) -> Result<RunOutcome, ReaderError> {
         let located = self.locate_all(ws, path, validated);
         if located.iter().all(Option::is_none) {
-            return Ok(RunOutcome::Created(Vec::new()));
+            return Ok(RunOutcome::Empty {
+                validated: validated.len(),
+            });
         }
         // Minting the note id rewrites the frontmatter, which moves every offset: do it once,
         // then locate again.
@@ -994,10 +996,15 @@ impl<L: LlmClient> ReaderSession<L> {
         }
         // Read back from the log, so the caller gets exactly what was stored.
         let stored = ws.annotations(path).await?;
-        let created = made
+        let created: Vec<Annotation> = made
             .iter()
             .filter_map(|id| stored.iter().find(|a| &a.id == id).cloned())
             .collect();
+        if created.is_empty() {
+            return Ok(RunOutcome::Empty {
+                validated: validated.len(),
+            });
+        }
         Ok(RunOutcome::Created(created))
     }
 
