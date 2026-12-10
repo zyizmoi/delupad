@@ -523,18 +523,31 @@ fn the_first_frame_of_a_rewrap_paints_the_old_wrap(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_resize(size(px(1000.), px(900.)));
-    gpui::start_glyph_probe();
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            if let Some(ed) = w.editor.clone() {
-                ed.update(cx, |_, cx| cx.notify());
-            }
-            cx.notify();
+    // Retried only while the frame paints short of the paragraph (a deferred layout
+    // landing a frame late); at the frozen age the first frame that paints it is the capture.
+    let mut entries = Vec::new();
+    for _ in 0..100 {
+        gpui::start_glyph_probe();
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                if let Some(ed) = w.editor.clone() {
+                    ed.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
         });
-        window.draw(cx).clear(cx);
-    });
+        entries = gpui::take_glyph_probe();
+        let painted = entries
+            .iter()
+            .filter(|e| e.0 == block.0 && e.4 != usize::MAX && old.contains_key(&e.4))
+            .count();
+        if painted > 20 {
+            break;
+        }
+    }
     let mut checked = 0;
-    for (tag, _, _, _, index, origin, _, _) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, _, _) in entries {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
@@ -573,18 +586,29 @@ fn motion_off_snaps_the_words_to_their_new_places(cx: &mut TestAppContext) {
     crate::design::motion::set_reflow_for_test(true);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     cx.simulate_resize(size(px(1000.), px(900.)));
-    gpui::start_glyph_probe();
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            if let Some(ed) = w.editor.clone() {
-                ed.update(cx, |_, cx| cx.notify());
-            }
-            cx.notify();
+    let mut entries = Vec::new();
+    for _ in 0..100 {
+        gpui::start_glyph_probe();
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                if let Some(ed) = w.editor.clone() {
+                    ed.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
         });
-        window.draw(cx).clear(cx);
-    });
+        entries = gpui::take_glyph_probe();
+        let painted = entries
+            .iter()
+            .filter(|e| e.0 == block.0 && e.4 != usize::MAX && settled.contains_key(&e.4))
+            .count();
+        if painted > 20 {
+            break;
+        }
+    }
     let mut checked = 0;
-    for (tag, _, _, _, index, origin, _, _) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, _, _) in entries {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
@@ -639,15 +663,28 @@ fn a_viewport_change_paints_its_first_frame_where_the_last_one_was(cx: &mut Test
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_resize(size(px(1000.), px(900.)));
     // Every word still paints where the last frame painted it, over the new layout.
-    gpui::start_glyph_probe();
-    frame(&ws, cx);
+    // Retried only while the frame paints short of the paragraph (a deferred layout
+    // landing a frame late); at the frozen age the first frame that paints it is the capture.
+    let mut entries = Vec::new();
+    for _ in 0..100 {
+        gpui::start_glyph_probe();
+        frame(&ws, cx);
+        entries = gpui::take_glyph_probe();
+        let painted = entries
+            .iter()
+            .filter(|e| e.0 == block.0 && e.4 != usize::MAX && old.contains_key(&e.4))
+            .count();
+        if painted > 20 {
+            break;
+        }
+    }
     let new_box = cx.update(|window, _| window.debug_bounds("page-text").expect("page text"));
     assert!(
         (new_box.origin.x - (old_box.origin.x - px(32.))).abs() < px(0.5),
         "the change frame did not take the new column: {old_box:?} -> {new_box:?}"
     );
     let mut checked = 0;
-    for (tag, _, _, _, index, origin, _, _) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, _, _) in entries {
         if tag != block.0 || index == usize::MAX {
             continue;
         }

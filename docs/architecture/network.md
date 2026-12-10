@@ -53,7 +53,7 @@ Owner decision, 4 Dec 2026 (audit F5, D8): the web release is hosted on **Cloudf
 
 - Crash reporting: none. The app writes logs to a local folder only.
 - The "what's new" card (`src/changelog.rs`) is compiled-in text. It still holds Quiet's upstream notes, which docs/spec/VERSIONING.md says to empty before 0.1.5.
-- Build time: cargo, the Android Gradle wrapper and scripts download dependencies. That is the developer's machine, not the shipped app.
+- Build time: cargo, the Android Gradle wrapper and scripts download dependencies. That is the developer's machine, not the shipped app. The Linux release image resolves apt packages from `snapshot.ubuntu.com` at one fixed timestamp, and `just linux --distro-matrix` pulls pinned images through `registry-1.docker.io`/`auth.docker.io`; both are build-time hosts in `cicd/network-allowlist.txt`, never reachable from the product. No note text, path or identifier is sent to them.
 - Dev scripts (`scripts/keys.sh`, `scripts/web-dev.sh`, the dev proxy, `scripts/update-contributors.py`) call hosts but are not shipped.
 
 ## Other Quiet leftovers fixed here
