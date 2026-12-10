@@ -1024,24 +1024,22 @@ fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
         !ws.read_with(cx, |w, _| w.gx.note_connections),
         "off again, from the note"
     );
-    ws.update(cx, |w, cx| {
-        w.show_view(View::List(crate::delu_shell::Quick::Pinned), cx)
-    });
+    ws.update(cx, |w, cx| w.show_view(View::Pinned, cx));
     draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
     assert!(
         ws.read_with(cx, |w, _| w.gx.note_connections),
-        "on, from the list view (the note is still open underneath)"
+        "on, from the Pinned page (the note is still open underneath)"
     );
     assert_eq!(
         ws.read_with(cx, |w, _| w.view),
-        View::List(crate::delu_shell::Quick::Pinned),
-        "the list view did not become the Graph"
+        View::Pinned,
+        "the Pinned page did not become the Graph"
     );
     ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
     assert!(
         !ws.read_with(cx, |w, _| w.gx.note_connections),
-        "off, from the list view"
+        "off, from the Pinned page"
     );
 }
 
