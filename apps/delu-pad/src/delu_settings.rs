@@ -141,7 +141,7 @@ impl Provider {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Provider::Mock => "Mock",
+            Provider::Mock => "Sample notes",
             Provider::Anthropic => "Anthropic",
             Provider::OpenAi => "OpenAI",
             Provider::ChatGpt => "ChatGPT subscription",
@@ -338,6 +338,7 @@ impl Provider {
     #[must_use]
     pub fn model_label(id: &str) -> &str {
         match id {
+            "mock" => "Sample notes",
             delu_ai::GO_HEAVY_MODEL => "DeepSeek V4.1 Flash",
             delu_ai::GO_HY4_MODEL => "Hy4 Flash",
             delu_ai::GO_DECISION_MODEL => "Jev 1.14",
@@ -363,8 +364,12 @@ impl Provider {
         }
     }
 
-    /// The key's name in the secret store.
+    /// The key's name in the secret store. The mock keeps its old key: the display
+    /// name changed, the stored name did not.
     fn secret_key(self) -> String {
+        if self == Provider::Mock {
+            return "reader.mock".to_owned();
+        }
         format!("reader.{}", self.name().to_lowercase().replace(' ', "-"))
     }
 
@@ -2094,7 +2099,12 @@ impl Workspace {
                 .child(gap(div()).child(key))
                 .child(gap(div()).child(model))
                 .children(
-                    (!advanced).then_some(div().mt(px(22.)).child(privacy_line).into_any_element()),
+                    (!advanced).then_some(
+                        div()
+                            .when(p != Provider::Mock, |d| d.mt(px(22.)))
+                            .child(privacy_line)
+                            .into_any_element(),
+                    ),
                 )
                 .child(gap(div()).child(when))
                 .child(gap(div()).child(daily_line))
@@ -2193,9 +2203,7 @@ impl Workspace {
                     .into_any_element()
             }
         } else if p == Provider::Mock {
-            div()
-                .child("No network call: sample notes are local.")
-                .into_any_element()
+            div().into_any_element()
         } else {
             div()
                 .child(format!(
@@ -2307,7 +2315,7 @@ impl Workspace {
         let keyed = has_key(secrets, q) || builtin::present(q);
         let first = q.models().first().copied().unwrap_or("");
         let sub: String = match q {
-            Provider::Mock => "Sample notes \u{b7} no network".into(),
+            Provider::Mock => "No network".into(),
             Provider::LocalFake => "Fake server on 127.0.0.1:8819".into(),
             #[cfg(feature = "dev-proxy")]
             p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
@@ -2413,7 +2421,11 @@ impl Workspace {
                                 .line_height(px(16.))
                                 .text_color(ink(Token::Ink3))
                                 .whitespace_nowrap()
-                                .child(state),
+                                .child(if q == Provider::Mock {
+                                    div().child("No network").into_any_element()
+                                } else {
+                                    state
+                                }),
                         ),
                 )
                 .on_click(on_pick)
@@ -2627,7 +2639,7 @@ impl Workspace {
         }
         if caps.auth == Auth::None {
             let note: String = if p == Provider::Mock {
-                "Sample notes \u{b7} no network. Add a provider key to use a model.".into()
+                "Add a provider key to use a model.".into()
             } else if p.is_dev_proxy() {
                 proxy_note()
             } else {
@@ -2898,16 +2910,14 @@ impl Workspace {
                         .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
                 )
                 .into_any_element()
+        } else if p == Provider::Mock {
+            div().into_any_element()
         } else if !p.is_remote() {
             div()
                 .text_size(px(12.))
                 .line_height(px(16.8))
                 .text_color(ink(Token::Ink3))
-                .child(if p == Provider::Mock {
-                    "Sample notes \u{b7} no network"
-                } else {
-                    "Runs on this machine \u{b7} nothing leaves"
-                })
+                .child("Runs on this machine \u{b7} nothing leaves")
                 .into_any_element()
         } else if !keyed {
             div()
@@ -3312,7 +3322,7 @@ impl Workspace {
                 if !prefs.kinds[i] {
                     "Off \u{b7} no passages from earlier notes are sent".to_owned()
                 } else if p == Provider::Mock {
-                    "Sample notes \u{b7} no network".to_owned()
+                    String::new()
                 } else if !crate::delu_sync::capability::contradiction_copy().is_empty() {
                     crate::delu_sync::capability::contradiction_copy().to_owned()
                 } else if held {
@@ -3325,7 +3335,7 @@ impl Workspace {
                         p.host()
                     )
                 }
-            });
+            }).filter(|s| !s.is_empty());
             div()
                 .flex()
                 .items_center()
@@ -3927,6 +3937,14 @@ mod tests {
         assert_eq!(back.model(), "hy4-flash");
         r.model = "gone".into();
         assert_eq!(r.model(), "deepseek-v4.1-flash");
+    }
+
+    #[test]
+    fn sample_notes_is_the_display_name_and_mock_stays_the_stored_key() {
+        assert_eq!(Provider::Mock.name(), "Sample notes");
+        assert_eq!(Provider::model_label("mock"), "Sample notes");
+        assert_eq!(Provider::Mock.secret_key(), "reader.mock");
+        assert_eq!(Provider::Mock.models(), &["mock"]);
     }
 
     #[test]
