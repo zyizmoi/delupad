@@ -3,9 +3,9 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    GraphNoticeAndRow, GraphTopReason, SIZES, assert_inside, draw, draw_graph_until_ready, open,
-    open_files, open_files_with, open_library, open_with_note, open_with_text, open_with_two_notes,
-    phone_graph_point,
+    GraphNoticeAndRow, GraphTopReason, SIZES, assert_inside, draw, draw_graph_until_ready,
+    note_place, open, open_files, open_files_with, open_library, open_with_a_tension,
+    open_with_note, open_with_text, open_with_two_notes, phone_graph_point,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -857,4 +857,642 @@ fn the_meaning_tab_carries_its_reason(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-meaning-reason").is_some(),
         "the disabled Meaning tab has a hover reason"
     );
+}
+
+/// Slice 11 (E1), as amended by Connections slice A: the panel's List opens with Linked here —
+/// quoted lines first — and a quoted line previews in place; only its Open button opens the
+/// linking note at its block, with the quoted words selected.
+#[gpui::test]
+fn linked_here_in_the_panel_opens_the_linking_note_at_its_block(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nQuotas everywhere.\n".to_owned(),
+        ),
+        (
+            "Newsletter".to_owned(),
+            "# Newsletter\n\nFirst para.\n\nSecond para links [[Parking]] here.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    // The startup listing is unparsed until loading ends; end it and re-list parsed, so the
+    // listing's wiki scan names Newsletter as linking to Parking (the production path).
+    ws.update(cx, |w, cx| {
+        #[cfg(not(target_family = "wasm"))]
+        w.store.end_loading(Vec::new());
+        let listed = w.store.list();
+        w.entries.set(listed);
+        w.sort();
+        cx.notify();
+    });
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the linked-to note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-linked-here").is_some(),
+        "Linked here heads the panel List"
+    );
+    let line = cx
+        .debug_bounds("gx-linked-line-0-0")
+        .expect("the linking note's quoted line");
+    let newsletter = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Newsletter")
+            .map(|e| e.id.clone())
+            .expect("the linking note")
+    });
+    cx.simulate_click(line.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(parking.clone()),
+        "a tap on a Linked here line previews, it never navigates"
+    );
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the linking passage previews in place"
+    );
+    let open = cx
+        .debug_bounds("gx-preview-open")
+        .expect("the preview's Open button");
+    cx.simulate_click(open.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(
+            w.current.as_deref(),
+            Some(newsletter.as_str()),
+            "Open opened the linking note"
+        );
+        assert_eq!(w.view, View::Doc, "still on the note");
+        // seeded ordinal 2 (the linking para, third block); editor units run one ahead of
+        // block ordinals, so the selection stands in unit 3, covering the quoted line
+        let (place, _) = note_place(w, cx);
+        assert_eq!(place.anchor.0, 3, "at the linking block: {place:?}");
+        assert_eq!(
+            place.head.0, 3,
+            "the whole quote stands in that block: {place:?}"
+        );
+        assert!(
+            place.head.1 > place.anchor.1,
+            "Open highlighted the quoted words: {place:?}"
+        );
+    });
+}
+
+/// Slice 11 (E1): the panel's three tabs switch its body, and at 1440 the panel is the
+/// 340 px column at the window's right edge with the note's measure intact beside it —
+/// the margin's place, never a sheet over the text.
+#[gpui::test]
+fn the_connections_panel_tabs_switch_and_stand_beside_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let panel = cx.debug_bounds("gx-panel").expect("the panel column");
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_none(),
+        "a column at 1440, not the sheet"
+    );
+    assert!(
+        (f32::from(panel.right()) - 1440.).abs() <= 1.
+            && (f32::from(panel.size.width) - 340.).abs() <= 1.,
+        "the 340 column at the window's right edge: {panel:?}"
+    );
+    let text = cx
+        .debug_bounds("page-text")
+        .expect("the note still stands beside the panel");
+    assert!(
+        text.right() < panel.origin.x - px(40.),
+        "the measure keeps its gutter: text {text:?}, panel {panel:?}"
+    );
+    assert!(cx.debug_bounds("cx-seg-List").is_some(), "the List tab");
+    assert!(
+        cx.debug_bounds("cx-seg-Tensions").is_some(),
+        "the Tensions tab"
+    );
+    assert!(
+        cx.debug_bounds("gx-panel-tensions").is_none(),
+        "List first, no tensions body"
+    );
+    // Tensions: this note's tensions, carded as on the Graph page
+    let seg = cx
+        .debug_bounds("cx-seg-Tensions")
+        .expect("the Tensions tab");
+    cx.simulate_click(seg.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-panel-tensions").is_some(),
+        "the Tensions tab shows this note's tensions"
+    );
+    assert!(
+        cx.debug_bounds("gx-tension-card-0").is_some(),
+        "the seeded tension is carded in the panel"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.panel_tab),
+        crate::delu_graph::ui::PanelTab::Tensions
+    );
+    // Graph: the local map replaces the tensions body
+    let seg = cx.debug_bounds("cx-seg-Graph").expect("the Graph tab");
+    cx.simulate_click(seg.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-panel-tensions").is_none(),
+        "off Tensions on the Graph tab"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.panel_tab),
+        crate::delu_graph::ui::PanelTab::Graph
+    );
+    // List again
+    let seg = cx.debug_bounds("cx-seg-List").expect("the List tab");
+    cx.simulate_click(seg.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.panel_tab),
+        crate::delu_graph::ui::PanelTab::List
+    );
+}
+
+/// Slice 11 (E1): ⌘⇧C has one destination — with a note open it toggles the per-note panel
+/// from the note and from a list view alike, never the full Graph.
+#[gpui::test]
+fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "on, from the note"
+    );
+    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    assert!(
+        !ws.read_with(cx, |w, _| w.gx.note_connections),
+        "off again, from the note"
+    );
+    ws.update(cx, |w, cx| w.show_view(View::Pinned, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "on, from the Pinned page (the note is still open underneath)"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Pinned,
+        "the Pinned page did not become the Graph"
+    );
+    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    assert!(
+        !ws.read_with(cx, |w, _| w.gx.note_connections),
+        "off, from the Pinned page"
+    );
+}
+
+/// Slice 11 (E1): with no note open, ⌘⇧C opens the Graph — the panel has nothing to show.
+#[gpui::test]
+fn toggle_connections_without_a_note_opens_the_graph(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Graph,
+        "no note open: the Graph"
+    );
+}
+
+/// Slice 11 (E1): on the phone the panel is the sheet over the note's foot, and its tabs —
+/// Tensions included — are reachable there.
+#[gpui::test]
+fn the_phone_connections_sheet_carries_the_tensions_tab(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_some(),
+        "the sheet at 390"
+    );
+    let seg = cx
+        .debug_bounds("cx-seg-Tensions")
+        .expect("the Tensions tab in the sheet");
+    cx.simulate_click(seg.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-tensions").is_some(),
+        "this note's tensions in the sheet"
+    );
+    assert!(
+        cx.debug_bounds("gx-tension-card-0").is_some(),
+        "the seeded tension is carded in the sheet"
+    );
+    let seg = cx
+        .debug_bounds("cx-seg-List")
+        .expect("the List tab in the sheet");
+    cx.simulate_click(seg.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-tensions").is_none(),
+        "back to List in the sheet"
+    );
+}
+
+/// Connections slice A setup: Parking open, Newsletter linking to it, the listing re-read
+/// parsed so the wiki scan names the link (the slice-11 production path).
+fn parking_open_with_newsletter_linking(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, String, String) {
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nQuotas everywhere.\n".to_owned(),
+        ),
+        (
+            "Newsletter".to_owned(),
+            "# Newsletter\n\nFirst para.\n\nSecond para links [[Parking]] here.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        #[cfg(not(target_family = "wasm"))]
+        w.store.end_loading(Vec::new());
+        let listed = w.store.list();
+        w.entries.set(listed);
+        w.sort();
+        cx.notify();
+    });
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the linked-to note")
+    });
+    let newsletter = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Newsletter")
+            .map(|e| e.id.clone())
+            .expect("the linking note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    (ws, cx, parking, newsletter)
+}
+
+/// Slice A: a tap on a Connections row — panel at 1440, sheet at 390, and a mini-graph
+/// (compass) node — previews in place and never navigates: the note, its caret and its
+/// scroll do not move. Tapping the row again closes the preview.
+#[gpui::test]
+fn tap_never_navigates(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let (before_id, before_place) =
+        ws.read_with(cx, |w, cx| (w.current.clone(), note_place(w, cx)));
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row in the desktop panel");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.current, before_id, "the tap did not navigate");
+        assert_eq!(note_place(w, cx), before_place, "note and caret untouched");
+        assert!(w.gx.note_connections, "the panel stays open");
+    });
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the row expanded its preview in place"
+    );
+    // a second tap closes the preview, still without navigating
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_none(),
+        "the second tap closed the preview"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), before_id);
+    // the phone sheet at 390: same gesture, preview in the sheet
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_some(),
+        "the sheet at 390"
+    );
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row in the sheet");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.current, before_id, "the sheet tap did not navigate");
+        assert_eq!(
+            note_place(w, cx),
+            before_place,
+            "the note behind the sheet untouched"
+        );
+    });
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the preview expands in the sheet"
+    );
+    // a mini-graph node in the panel's Graph tab previews too, never navigates
+    let seg = cx.debug_bounds("cx-seg-Graph").expect("the Graph tab");
+    cx.simulate_click(seg.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    let node = [
+        "gx-compass-node-0",
+        "gx-compass-node-1",
+        "gx-compass-node-2",
+        "gx-compass-node-3",
+        "gx-compass-node-4",
+        "gx-compass-node-5",
+        "gx-compass-node-6",
+        "gx-compass-node-7",
+        "gx-compass-node-8",
+        "gx-compass-node-9",
+        "gx-compass-node-10",
+        "gx-compass-node-11",
+        "gx-compass-node-12",
+        "gx-compass-node-13",
+        "gx-compass-node-14",
+        "gx-compass-node-15",
+    ]
+    .iter()
+    .find_map(|name| cx.debug_bounds(name))
+    .expect("a compass neighbour hit");
+    cx.simulate_click(node.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        before_id,
+        "a mini-graph node tap did not navigate"
+    );
+}
+
+/// Slice A: Open from a preview goes to the note with the quoted words highlighted; Back
+/// restores the note and the panel state it was left in — open, its tab, its scroll and
+/// the expanded row.
+#[gpui::test]
+fn back_restores_panel_state(cx: &mut TestAppContext) {
+    // Thirty notes link to Parking, so the panel's list is far taller than its pane
+    // and a scroll offset of -37 stands inside it (a short list clamps to 0).
+    let mut files: Vec<(String, String)> = vec![(
+        "Parking".to_owned(),
+        "# Parking\n\nQuotas everywhere.\n".to_owned(),
+    )];
+    for i in 0..30 {
+        files.push((
+            format!("Linker {i}"),
+            format!("# Linker {i}\n\nLinker {i} links [[Parking]] here.\n"),
+        ));
+    }
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        #[cfg(not(target_family = "wasm"))]
+        w.store.end_loading(Vec::new());
+        let listed = w.store.list();
+        w.entries.set(listed);
+        w.sort();
+        cx.notify();
+    });
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the linked-to note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    // whichever linker heads the drawn Linked here list is the one line 0-0 names
+    let first_linker = ws
+        .update(cx, |w, _| w.gx_linked_lines().first().map(|b| b.id.clone()))
+        .expect("a linking note heads the list");
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let parking_place = ws.read_with(cx, note_place);
+    let line = cx
+        .debug_bounds("gx-linked-line-0-0")
+        .expect("the linking note's quoted line");
+    cx.simulate_click(line.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the line previews in place"
+    );
+    // the panel scrolled a little before Open: Back must bring that scroll back. Draw
+    // after scrolling so the Open button's bounds are the scrolled ones.
+    ws.update(cx, |w, cx| {
+        w.gx.scroll.set_offset(point(px(0.), px(-37.)));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let open = cx
+        .debug_bounds("gx-preview-open")
+        .expect("the preview's Open button");
+    cx.simulate_click(open.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(first_linker),
+        "Open went to the linking note"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(
+            w.current.as_deref(),
+            Some(parking.as_str()),
+            "Back restored the note"
+        );
+        assert!(w.gx.note_connections, "Back restored the open panel");
+        assert_eq!(
+            w.gx.panel_tab,
+            crate::delu_graph::ui::PanelTab::List,
+            "Back restored the panel tab"
+        );
+        assert_eq!(
+            f32::from(w.gx.scroll.offset().y),
+            -37.,
+            "Back restored the panel scroll"
+        );
+        assert_eq!(note_place(w, cx), parking_place, "the caret came back too");
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "Back restored the expanded row's preview"
+    );
+}
+
+/// Slice A: Esc backs out one layer at a time — the preview first, then the panel or
+/// sheet — on the desktop key path and in the phone sheet alike.
+#[gpui::test]
+fn esc_ladder(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the preview is open"
+    );
+    // with a compare card over the preview (slice B's card; the ladder is slice A's),
+    // the first Esc closes only the compare, the next the preview, the next the panel
+    ws.update(cx, |w, cx| {
+        w.gx.expanded.as_mut().expect("the preview").compare = true;
+        cx.notify();
+    });
+    ws.update(cx, |w, cx| {
+        assert!(w.close_connections(cx), "the first Esc is the compare's");
+        assert!(w.gx.note_connections, "the panel survives the first Esc");
+        assert!(
+            w.gx.expanded.is_some(),
+            "the preview survives under the closed compare"
+        );
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the preview is still open under the closed compare"
+    );
+    ws.update(cx, |w, cx| {
+        assert!(w.close_connections(cx), "the second Esc is the preview's");
+        assert!(w.gx.note_connections, "the panel survives the second Esc");
+    });
+    ws.update(cx, |w, cx| {
+        assert!(w.close_connections(cx), "the third Esc is the panel's");
+        assert!(!w.gx.note_connections, "the panel closed");
+    });
+    // the phone sheet: preview first, then the sheet
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_some(),
+        "the sheet at 390"
+    );
+    let row = cx
+        .debug_bounds("gx-tension-row-0")
+        .expect("the tension row in the sheet");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_some(),
+        "the sheet preview is open"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        assert!(
+            w.close_connections_sheet(window, cx),
+            "the first Esc in the sheet is the preview's"
+        );
+        assert!(w.gx.note_connections, "the sheet survives the first Esc");
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-preview").is_none(),
+        "the sheet preview closed"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        assert!(
+            w.close_connections_sheet(window, cx),
+            "the second Esc is the sheet's"
+        );
+        assert!(!w.gx.note_connections, "the sheet closed");
+    });
+}
+
+/// Slice A: Open from a preview lands on the quoted words — the selection covers the
+/// quote in its block.
+#[gpui::test]
+fn open_highlights_the_quote(cx: &mut TestAppContext) {
+    let (ws, cx, _parking, newsletter) = parking_open_with_newsletter_linking(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let line = cx
+        .debug_bounds("gx-linked-line-0-0")
+        .expect("the linking note's quoted line");
+    cx.simulate_click(line.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let open = cx
+        .debug_bounds("gx-preview-open")
+        .expect("the preview's Open button");
+    cx.simulate_click(open.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.current.as_deref(), Some(newsletter.as_str()));
+        let ed = w.editor.clone().expect("the opened note's editor");
+        let e = ed.read(cx);
+        let a = e.core.sel.anchor;
+        let h = e.core.sel.head;
+        assert_eq!(a.block, h.block, "the selection stands in one block");
+        let text = e
+            .core
+            .text_of(a.block)
+            .map(|t| t.text.clone())
+            .expect("the block's text");
+        assert_eq!(
+            text.get(a.offset..h.offset).unwrap_or(""),
+            "Second para links Parking here.",
+            "Open selected the quoted words"
+        );
+    });
+    // a needle edited away since the preview: no selection, no panic (Open scrolls only)
+    let ed = ws.read_with(cx, |w, _| {
+        w.editor.clone().expect("the opened note's editor")
+    });
+    ed.update(cx, |e, _| {
+        assert!(
+            !e.select_exact_in_block(2, "words that were edited away"),
+            "a missing needle is not selected"
+        );
+        assert!(
+            e.select_exact_in_block(2, "Parking"),
+            "a present needle in the block is selected"
+        );
+    });
 }

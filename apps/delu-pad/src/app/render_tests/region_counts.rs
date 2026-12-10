@@ -24,21 +24,35 @@ fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
     std::thread::sleep(std::time::Duration::from_millis(400));
     draw(cx, &ws, (1360., 900.));
     draw(cx, &ws, (1360., 900.));
+
+    // A caret blink is a caret-sized repaint: it toggles the blink view, never the Editor
+    // (frames-rootcause: a blink used to rebuild the whole note every 500 ms).
     let ed = ws
         .read_with(cx, |w, _| w.editor.clone())
         .expect("a note is open");
-
-    // a caret blink notifies the editor: it renders, the regions replay
-    let before = gpui::render_counts::snapshot();
-    ed.update(cx, |e, cx| {
-        e.caret_visible = !e.caret_visible;
-        cx.notify();
-    });
+    let focus = ed.read_with(cx, |e, _| e.focus.clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    ed.update_in(cx, |e, window, cx| e.restart_blink(window, cx));
     cx.run_until_parked();
-    let d = gpui::render_counts::snapshot().since(&before);
-    assert!(count(&d.renders, "Editor") >= 1, "{d:?}");
-    for region in ["Sidebar", "TopBar", "StatusBar"] {
-        assert_eq!(count(&d.renders, region), 0, "{region} on a blink: {d:?}");
+    draw(cx, &ws, (1360., 900.));
+    for _ in 0..2 {
+        let before = gpui::render_counts::snapshot();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert_eq!(
+            count(&d.renders, "Editor"),
+            0,
+            "a caret blink rebuilt the editor: {d:?}"
+        );
+        assert!(
+            count(&d.renders, "CaretBlink") >= 1,
+            "a caret blink did not render the caret view: {d:?}"
+        );
+        for region in ["Sidebar", "TopBar", "StatusBar"] {
+            assert_eq!(count(&d.renders, region), 0, "{region} on a blink: {d:?}");
+        }
     }
 
     // the Workspace's own notify (a hover, a click) renders them again

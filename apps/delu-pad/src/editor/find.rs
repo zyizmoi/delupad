@@ -127,6 +127,45 @@ impl Editor {
         true
     }
 
+    /// Select the first exact `needle` in the `ordinal`th block (the `for_each_block`
+    /// order `open_at` walks), and report whether it was found. The Connections
+    /// preview's Open uses it to highlight the quoted words it showed: the selection
+    /// is the highlight, and dies with the next caret move. A needle that is no
+    /// longer there (the passage was edited since) leaves the selection alone and
+    /// reports false, so the caller scrolls only.
+    pub fn select_exact_in_block(&mut self, ordinal: usize, needle: &str) -> bool {
+        let needle = needle.trim();
+        if needle.is_empty() {
+            return false;
+        }
+        let mut n = 0;
+        let mut target = None;
+        self.core.doc.for_each_block(|b| {
+            if n == ordinal {
+                target = Some(b.id);
+            }
+            n += 1;
+        });
+        let Some(id) = target else {
+            return false;
+        };
+        let Some(text) = self.core.text_of(id) else {
+            return false;
+        };
+        let Some(r) = find_in(text, needle).into_iter().next() else {
+            return false;
+        };
+        self.core.block_sel = None;
+        self.core.cell_sel = None;
+        self.core.clear_extras();
+        self.core.sel = Selection {
+            anchor: Pos::new(id, r.start),
+            head: Pos::new(id, r.end),
+        };
+        self.toolbar_hidden = true;
+        true
+    }
+
     /// Recompute hits. `from_caret` picks the first hit at or after the caret,
     /// otherwise the current hit stays where it was in the document.
     pub fn refresh_find(&mut self, from_caret: bool, cx: &App) {

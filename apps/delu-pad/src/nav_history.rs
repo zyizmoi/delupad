@@ -78,6 +78,12 @@ pub enum Pos {
         scroll: Option<(u32, f32)>,
         caret: Option<(u32, u32)>,
         anchor: Option<(u32, u32)>,
+        /// The Connections panel as it was left on this note (slice A): open or not,
+        /// its tab, its scroll and its expanded preview row, so Back from a note a
+        /// preview opened restores the panel where it was. Session-only: the web
+        /// mirror does not carry it, and a reload decodes `None` here.
+        /// Boxed: a history entry stays small (the `entry_stays_small` test bounds it).
+        panel: Option<Box<crate::delu_graph::ui::PanelPos>>,
     },
     /// The Graph (navigation spec 9.3): the note in focus, the camera (centre x, y and zoom; none
     /// while the view is fitted), which view (`Mode` code) and the relation chips. A focus note
@@ -423,10 +429,13 @@ mod mirror {
     fn pos_json(p: Option<&Pos>) -> Value {
         match p {
             None => Value::Null,
+            // The panel snapshot is session state: it is not mirrored, and a reload
+            // decodes `panel: None` below (note, scroll and caret still restore).
             Some(Pos::Text {
                 scroll,
                 caret,
                 anchor,
+                panel: _,
             }) => json!([
                 "t",
                 scroll.map(|(i, y)| json!([i, y])),
@@ -457,6 +466,7 @@ mod mirror {
                 anchor: a
                     .get(3)
                     .and_then(|c| Some((n(c, 0)? as u32, n(c, 1)? as u32))),
+                panel: None,
             }),
             "g" => Some(Pos::Graph {
                 focus: a.get(1).and_then(|f| f.as_str()).map(str::to_string),
@@ -762,6 +772,7 @@ impl Workspace {
                     scroll,
                     caret,
                     anchor,
+                    panel,
                 }),
                 Place::Note(id),
             ) if self.current.as_deref() == Some(id) => {
@@ -784,6 +795,17 @@ impl Workspace {
                     }
                     cx.notify();
                 });
+                // The panel as it was left on this note, over whatever leaving the
+                // previous surface cleared (`show_view` drops `note_connections`):
+                // open, its tab, its scroll and its expanded preview row.
+                if let Some(panel) = panel {
+                    self.gx.note_connections = panel.open;
+                    self.gx.panel_tab = panel.tab;
+                    self.gx.expanded = panel.expanded;
+                    self.gx
+                        .scroll
+                        .set_offset(gpui::point(gpui::px(0.), gpui::px(panel.scroll_y)));
+                }
             }
             (
                 Some(Pos::Graph {
@@ -835,7 +857,7 @@ impl Workspace {
     }
 
     /// Before a place is left: its position goes on its history entry. A note's scroll and
-    /// caret, or the Graph's focus and camera.
+    /// caret and its Connections panel snapshot, or the Graph's focus and camera.
     pub(crate) fn nav_capture(&mut self, cx: &App) {
         use crate::app::View;
         match self.view {
@@ -861,6 +883,12 @@ impl Workspace {
                     scroll,
                     caret,
                     anchor,
+                    panel: Some(Box::new(crate::delu_graph::ui::PanelPos {
+                        open: self.gx.note_connections,
+                        expanded: self.gx.expanded.clone(),
+                        tab: self.gx.panel_tab,
+                        scroll_y: f32::from(self.gx.scroll.offset().y),
+                    })),
                 }));
             }
             View::Graph if self.nav.here().is_some_and(Place::is_graph) => {
@@ -1033,7 +1061,6 @@ impl Workspace {
             || self.nav_menu.is_some()
             || self.search_open
             || self.doc_menu
-            || self.mode_menu
             || self.mobile.drawer
             || self.confirm.is_some()
             || (on_note && connections_sheet_is_layer(self.gx.note_connections, compact))
@@ -1053,9 +1080,11 @@ impl Workspace {
             self.nav_menu = None;
         } else if self.search_open {
             self.close_search(window, cx);
-        } else if self.doc_menu || self.mode_menu {
+        } else if self.doc_menu && self.doc_sub_back(cx) {
+            // Back on a phone's drilled-in submenu steps back one level first
+        } else if self.doc_menu {
             self.doc_menu = false;
-            self.mode_menu = false;
+            self.doc_sub = None;
         } else if self.outline_sheet {
             self.outline_sheet = false;
             self.outline_refocus = true;
@@ -1085,7 +1114,6 @@ pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
     use crate::settings::Page;
     match p {
         Page::General => "general",
-        Page::Editor => "editor",
         Page::Appearance => "appearance",
         Page::Reader => "delu",
         Page::Graph => "graph",
@@ -1093,7 +1121,6 @@ pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
         Page::Shortcuts => "shortcuts",
         #[cfg(feature = "perf-hud")]
         Page::Developer => "developer",
-        Page::Library => "library",
         Page::About => "about",
     }
 }
@@ -1142,7 +1169,9 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
     let page = match parts.next() {
         None | Some("") => return Some(None),
         Some("general") => Page::General,
-        Some("editor") => Page::Editor,
+        // The Editor and Vault and files pages are General groups now
+        // (ux-simplify slice 10): their old addresses land on General.
+        Some("editor" | "library") => Page::General,
         Some("appearance") => Page::Appearance,
         Some("delu") => Page::Reader,
         Some("graph") => Page::Graph,
@@ -1150,7 +1179,7 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
         Some("shortcuts") => Page::Shortcuts,
         #[cfg(feature = "perf-hud")]
         Some("developer") => Page::Developer,
-        Some("library") => Page::Library,
+        Some("about") => Page::About,
         Some(_) => Page::General,
     };
     Some(Some(page))
@@ -1622,11 +1651,13 @@ mod tests {
             scroll: Some((7, 12.)),
             caret: Some((3, 4)),
             anchor: Some((2, 9)),
+            panel: None,
         };
         let p2 = Pos::Text {
             scroll: Some((1, 0.5)),
             caret: None,
             anchor: None,
+            panel: None,
         };
         let mut h = NavHistory::default();
         h.visit(n("a"));
@@ -1651,6 +1682,7 @@ mod tests {
             scroll: Some((2, 3.)),
             caret: Some((1, 1)),
             anchor: Some((0, 4)),
+            panel: None,
         };
         let mut h = NavHistory::default();
         h.visit(n("a"));
@@ -1660,6 +1692,7 @@ mod tests {
             scroll: None,
             caret: Some((0, 5)),
             anchor: None,
+            panel: None,
         }));
         let to = h.target(Dir::Back, 0, all).unwrap();
         assert_eq!(h.visit(to), Some(p));
@@ -1672,7 +1705,8 @@ mod tests {
             Some(Pos::Text {
                 scroll: None,
                 caret: Some((0, 5)),
-                anchor: None
+                anchor: None,
+                panel: None,
             })
         );
     }
@@ -1833,6 +1867,7 @@ mod tests {
             scroll: Some((7, 12.5)),
             caret: Some((3, 4)),
             anchor: Some((2, 9)),
+            panel: None,
         }));
         h.visit(Place::Graph);
         h.set_pos(Some(graph_pos(None)));
@@ -1870,7 +1905,8 @@ mod tests {
             Some(Pos::Text {
                 scroll: None,
                 caret: Some((1, 2)),
-                anchor: None
+                anchor: None,
+                panel: None,
             })
         );
     }
@@ -1910,9 +1946,19 @@ mod tests {
     #[test]
     fn a_settings_address_names_a_page_or_the_list() {
         use crate::settings::Page;
+        // Editor and Vault and files are General groups now (ux-simplify
+        // slice 10): their old addresses land on General, About stays a page.
         assert_eq!(
             super::settings_page_from_hash("#/settings/editor"),
-            Some(Some(Page::Editor))
+            Some(Some(Page::General))
+        );
+        assert_eq!(
+            super::settings_page_from_hash("#/settings/library"),
+            Some(Some(Page::General))
+        );
+        assert_eq!(
+            super::settings_page_from_hash("#/settings/about"),
+            Some(Some(Page::About))
         );
         assert_eq!(
             super::settings_page_from_hash("#/settings/delu"),
@@ -1921,7 +1967,7 @@ mod tests {
         assert_eq!(super::settings_page_from_hash("#/settings"), Some(None));
         assert_eq!(super::settings_page_from_hash("#/settings/"), Some(None));
         assert_eq!(super::settings_page_from_hash("#/n/abc"), None);
-        assert_eq!(hash_for(&Place::Settings, "editor"), "#/settings/editor");
+        assert_eq!(hash_for(&Place::Settings, "general"), "#/settings/general");
         assert_eq!(hash_for(&Place::Settings, ""), "#/settings");
         assert_eq!(
             route_from_hash("#/", |_| false),

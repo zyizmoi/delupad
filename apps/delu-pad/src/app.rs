@@ -894,9 +894,6 @@ pub struct Workspace {
     pub export_md: Option<crate::transfer::ExportMd>,
     /// 从其他应用导入… while open.
     pub import_apps: Option<crate::transfer::ImportApps>,
-    /// 编辑 / 阅读 dropdown, and the mode button's last-frame bounds.
-    pub mode_menu: bool,
-    pub mode_btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The header "…" button, which the doc menu hangs from.
     pub more_btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The 快捷键 drawer, and the help button's menu (open while hovered).
@@ -1450,8 +1447,6 @@ impl Workspace {
             trash: vec![],
             trash_menu: None,
             trash_days_menu: false,
-            mode_menu: false,
-            mode_btn_bounds: Rc::new(Cell::new(None)),
             more_btn_bounds: Rc::new(Cell::new(None)),
             native_sidebar: Default::default(),
             shortcuts: false,
@@ -2497,7 +2492,6 @@ impl Workspace {
         self.row_menu = None;
         self.doc_menu = false;
         self.doc_sub = None;
-        self.mode_menu = false;
         self.outline_sheet = false;
         cx.notify();
         true
@@ -3928,18 +3922,7 @@ impl Workspace {
                 opened: e.meta.opened,
             })
             .collect();
-        let backlinks = self
-            .entries
-            .iter()
-            .filter(|e| e.id != id)
-            .filter_map(|e| {
-                let lines: Vec<_> = e.links.iter().filter(|l| l.target == id).cloned().collect();
-                (!lines.is_empty()).then(|| crate::editor::links::Backlink {
-                    id: e.id.clone(),
-                    lines,
-                })
-            })
-            .collect();
+        let backlinks = self.linked_here(&id);
         let hidden = self
             .entries
             .iter()
@@ -3949,8 +3932,30 @@ impl Workspace {
         self.shell_sync_props(cx);
     }
 
+    /// The notes linking to `id`, with the paragraphs that do: the editor's reference list and
+    /// the Connections panel's Linked here section read this one list.
+    pub(crate) fn linked_here(&self, id: &str) -> Vec<crate::editor::links::Backlink> {
+        self.entries
+            .iter()
+            .filter(|e| e.id != id)
+            .filter_map(|e| {
+                let lines: Vec<_> = e.links.iter().filter(|l| l.target == id).cloned().collect();
+                (!lines.is_empty()).then(|| crate::editor::links::Backlink {
+                    id: e.id.clone(),
+                    lines,
+                })
+            })
+            .collect()
+    }
+
     /// A 反向引用 line: open that document at its `ordinal`th block.
-    fn open_at(&mut self, id: &str, ordinal: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_at(
+        &mut self,
+        id: &str,
+        ordinal: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.try_open(id, window, cx) {
             return;
         }
@@ -4147,7 +4152,7 @@ impl Workspace {
 
     /// The open note's opening fade start: one per note, created when the note opens (or here,
     /// for a note that was open before this state existed). Never restarted by a frame.
-    fn note_arrive_at(&mut self) -> Instant {
+    pub(crate) fn note_arrive_at(&mut self) -> Instant {
         let note = self.current.clone().unwrap_or_default();
         match &self.note_arrive {
             Some((seen, at)) if *seen == note => *at,
@@ -4204,7 +4209,6 @@ impl Workspace {
             || self.preview.is_some()
             || self.history.is_some()
             || self.doc_menu
-            || self.mode_menu
             || self.nav_menu.is_some()
             || self.shell.lib_open
             || self.gx.scope.open
@@ -4418,12 +4422,24 @@ impl Workspace {
         crate::delu_mobile::metrics::set_beside(crate::delu_mobile::sidebar_beside(
             layout, sb_shown,
         ));
-        // phone pages other than the library screen open it as a drawer too (owner's change, 5 Dec 2026)
         self.sync_drawer(window, cx);
-        let drawer = if (layout == crate::delu_mobile::Layout::Overlay && !settings_view)
-            || (compact && self.view != View::Default)
-        {
-            self.mobile_drawer(window, cx)
+        // Frames-rootcause: after the note settles, schedule the one-shot
+        // off-edge drawer prewarm (see `drawer_prewarm_due`); it builds on
+        // its own frame and is not the drawer being up.
+        let drawer_place = (layout == crate::delu_mobile::Layout::Overlay && !settings_view)
+            || (compact && self.view != View::Default);
+        self.drawer_prewarm_due(window, drawer_place, cx);
+        let prewarm_now = self.mobile.drawer_prewarm && !self.mobile.drawer;
+        let drawer = if prewarm_now || drawer_place {
+            let drawer = self.mobile_drawer(window, cx);
+            // The prewarm frame is invisible, but its tree is the real
+            // drawer's — scrim included. Mute its hitboxes (`inert`) so that
+            // one frame cannot take clicks meant for the page beneath it.
+            if prewarm_now {
+                drawer.map(|e| crate::design::motion::inert(e).into_any_element())
+            } else {
+                drawer
+            }
         } else {
             None
         };
@@ -4436,7 +4452,7 @@ impl Workspace {
         // the flow has drawn it) the page does not reserve the IME inset, so the keyboard sliding
         // away under the first frames of the slide cannot resize the frame it covers (the
         // drawer's own box already spans the window).
-        let drawer_up = drawer.is_some() || self.mobile.drawer;
+        let drawer_up = self.mobile.drawer || (drawer.is_some() && !prewarm_now);
         let keyboard_pad = if drawer_up { 0. } else { keyboard };
         // The page keeps its room while the sidebar is on its way out, and the sidebar keeps its
         // width while it is on its way in; either way it glides over the page, and the room
@@ -4544,7 +4560,6 @@ impl Workspace {
         } else {
             None
         };
-        let mode_menu = self.render_mode_menu(window, cx);
         // Settings' presence, stepped once here: the page and its column stay drawn at the place
         // they had while the place it returns to fades in over them, so the exit is the arrival
         // read backwards (design/motion.md, "Navigation"). A close mid-open, or an open
@@ -4750,6 +4765,12 @@ impl Workspace {
                                                 e,
                                             ),
                                         )
+                                    }))
+                                    // The caret blink's overlay: paints the rects the
+                                    // editor's blocks recorded, over the cached
+                                    // editor element, so a blink never dirties it.
+                                    .children(self.editor.as_ref().map(|e| {
+                                        gpui::AnyView::from(e.read(cx).caret_blink.clone())
                                     }))
                                     .children(
                                         self.editor
@@ -5197,7 +5218,6 @@ impl Workspace {
                 // Esc in the sidebar or the header (nothing there took it): back to the document
                 if ev.keystroke.key == "escape"
                     && !w.doc_menu
-                    && !w.mode_menu
                     && w.doc_sheet.is_none()
                     && w.history.is_none()
                     && w.escape_to_page(window, cx)
@@ -5205,14 +5225,18 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                // Esc on a phone's drilled-in submenu steps back one level, menu stays open
+                if ev.keystroke.key == "escape" && w.doc_menu && w.doc_sub_back(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape"
-                    && (w.doc_sheet.is_some() || w.history.is_some() || w.doc_menu || w.mode_menu)
+                    && (w.doc_sheet.is_some() || w.history.is_some() || w.doc_menu)
                 {
                     w.doc_sheet = None;
                     if w.history.is_some() {
                         w.close_history(cx);
                     }
-                    w.mode_menu = false;
                     w.doc_menu_refocus |= w.doc_menu;
                     w.doc_menu = false;
                     w.doc_sub = None;
@@ -5280,8 +5304,11 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    if w.doc_menu || w.mode_menu {
-                        w.mode_menu = false;
+                    if w.doc_menu && w.doc_sub_back(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.doc_menu {
                         w.doc_menu_refocus |= w.doc_menu;
                         w.doc_menu = false;
                         w.doc_sub = None;
@@ -5449,7 +5476,6 @@ impl Workspace {
             .children(row_menu)
             .children(doc_menu)
             .children(nav_menu)
-            .children(mode_menu)
             .children(doc_sheet)
             .children(trash_menu)
             .children(page_menus)
