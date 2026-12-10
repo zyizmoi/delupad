@@ -618,6 +618,19 @@ impl Render for TouchLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // a hidden toolbar must not keep last frame's key box: the canvas below sets it when drawn
         self.check.toolbar.set(None);
+        // The Connections sheet is modal over the note (like the drawer): this layer's
+        // full-window root would claim its header taps first (F6, device-verified), so
+        // the layer draws nothing while the sheet is open.
+        #[cfg(any(target_family = "wasm", target_os = "android", test))]
+        {
+            let sheet_open = self.ws.upgrade().is_some_and(|ws| {
+                let w = ws.read(cx);
+                w.gx.note_connections && w.gx_panel_is_sheet(window)
+            });
+            if sheet_open {
+                return div();
+            }
+        }
         let env: Env = super::env(cx);
         let touch = env.input.mode() == InputMode::Touch;
         let this = cx.entity();
