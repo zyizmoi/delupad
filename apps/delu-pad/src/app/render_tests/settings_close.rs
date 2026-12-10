@@ -46,7 +46,7 @@ fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
 fn settings_esc_goes_from_a_phone_page_to_the_list_then_out(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| {
-        w.open_settings(Page::Editor, cx);
+        w.open_settings(Page::General, cx);
         w.sidebar_open = false;
         w.sidebar_auto_hidden = false;
         cx.notify();
