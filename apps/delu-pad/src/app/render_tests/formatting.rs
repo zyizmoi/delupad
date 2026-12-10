@@ -4,7 +4,8 @@
 
 use super::{
     QA71_TALENT, block_with_text, body_text, caret_point, draw, note_place, open_library,
-    open_with_note, open_with_text, painted_frame, quotes_of, select_text, select_words, shape_of,
+    open_with_note, open_with_text, painted_frame_until, quotes_of, select_text, select_words,
+    shape_of,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
@@ -402,7 +403,15 @@ fn a_reader_highlight_anchors_on_the_words_selected(cx: &mut TestAppContext) {
         "the anchor quotes exactly the selected words"
     );
     let (block, range) = block_range_of(&ws, cx, "matters for");
-    let (painted, glyphs) = painted_frame(&ws, cx);
+    let (painted, glyphs) =
+        painted_frame_until(&ws, cx, "the highlight fill", |painted, glyphs| {
+            painted
+                .iter()
+                .any(|(id, kind, r, _, _)| *id == block && *kind == "mark" && *r == range)
+                && glyphs
+                    .iter()
+                    .any(|(id, ix, _)| *id == block && *ix == range.start)
+        });
     let mark = painted
         .iter()
         .find(|(id, kind, r, _, _)| *id == block && *kind == "mark" && *r == range)
@@ -501,7 +510,13 @@ fn a_wikilink_chip_never_breaks_across_rows(cx: &mut TestAppContext) {
         );
         let (ws, cx) = open_with_text(cx, &text);
         draw(cx, &ws, size);
-        let (painted, glyphs) = painted_frame(&ws, cx);
+        let (painted, glyphs) = painted_frame_until(&ws, cx, "the wiki chip", |painted, _| {
+            painted
+                .iter()
+                .filter(|(_, kind, ..)| *kind == "wiki")
+                .count()
+                == 1
+        });
         let wiki: Vec<_> = painted
             .iter()
             .filter(|(_, kind, ..)| *kind == "wiki")
