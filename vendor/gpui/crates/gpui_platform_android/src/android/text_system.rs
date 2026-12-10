@@ -1,11 +1,12 @@
-//! The Android text system: [`gpui_renderer_wgpu::CosmicTextSystem`] with the system's CJK fallback faces
-//! loaded on demand.
+//! The Android text system: [`gpui_renderer_wgpu::CosmicTextSystem`] with the system's CJK and
+//! colour-emoji fallback faces loaded on demand.
 //!
 //! The platform loads the small system faces at startup (`fonts.rs`). The CJK collections are 26
-//! to 33 MB each, so they are registered the first time a line contains a character the Latin
-//! faces cannot draw (Han, kana, Hangul, CJK punctuation), before that line is shaped. A
-//! Latin-only library never reads them; a note in Chinese, Japanese or Korean pays once. This is
-//! the Android counterpart of the Apple backend's lazy CoreText fallback (patch 0080) and keeps
+//! to 33 MB each and the colour emoji face is over 20 MB, so they are registered the first time a
+//! line contains a character that needs them (Han, kana, Hangul, CJK punctuation; pictographs
+//! and emoji-presentable symbols), before that line is shaped. A Latin-only library never reads
+//! them; a note in Chinese, Japanese or Korean pays once, as does the first emoji. This is the
+//! Android counterpart of the Apple backend's lazy CoreText fallback (patch 0080) and keeps
 //! `SYSTEM_FONT_ALLOWLIST` from making every launch pay for a script nobody is reading.
 
 use std::borrow::Cow;
@@ -24,6 +25,8 @@ pub(crate) struct AndroidTextSystem {
     inner: gpui_renderer_wgpu::CosmicTextSystem,
     /// Set before the CJK faces are read, so concurrent line layouts do not read them twice.
     cjk_checked: AtomicBool,
+    /// Set before the colour emoji face is read (patch 0148), for the same reason.
+    emoji_checked: AtomicBool,
 }
 
 impl AndroidTextSystem {
@@ -34,6 +37,7 @@ impl AndroidTextSystem {
         Self {
             inner,
             cjk_checked: AtomicBool::new(false),
+            emoji_checked: AtomicBool::new(false),
         }
     }
 
@@ -50,6 +54,20 @@ impl AndroidTextSystem {
             // Nothing to add: keep the check set, so a library without CJK faces does not scan
             // the font directories on every line.
             log::info!("CJK text has no Android system fallback face");
+        }
+    }
+
+    /// Load the colour emoji face once, when a line first needs it (patch 0148).
+    fn load_emoji_if_needed(&self, text: &str) {
+        if self.emoji_checked.load(Ordering::Relaxed) || !fonts::is_emoji_text(text) {
+            return;
+        }
+        if self.emoji_checked.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let loaded = fonts::load_emoji_fonts(&self.inner);
+        if loaded == 0 {
+            log::info!("Emoji text has no Android colour emoji face");
         }
     }
 }
@@ -109,6 +127,7 @@ impl PlatformTextSystem for AndroidTextSystem {
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
         self.load_cjk_if_needed(text);
+        self.load_emoji_if_needed(text);
         self.inner.layout_line(text, font_size, runs)
     }
 

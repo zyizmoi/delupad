@@ -42,9 +42,6 @@ pub(crate) struct Shell {
     /// note past the cap. Indexed by `Quick::index` (Pinned's slot is unused).
     pub(crate) quick_closed: [bool; 3],
     pub(crate) quick_expanded: [bool; 3],
-    /// The cadence dropdown is open, and where its button is.
-    pub(crate) cadence_open: bool,
-    cadence_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// The library switcher's menu is open, and where its button is (the sidebar's name, the drawer's, the phone's).
     pub(crate) lib_open: bool,
     lib_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -136,12 +133,6 @@ impl Shell {
     /// The notes the folder order names, by id (see `reorder`).
     pub(crate) fn listed(&self) -> &std::collections::HashMap<String, usize> {
         &self.listed
-    }
-
-    /// Where the margin header's cadence button was drawn last: the popover anchors there
-    /// (`shell_menus`), whoever drew the button.
-    pub(crate) fn cadence_bounds(&self) -> std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> {
-        self.cadence_bounds.clone()
     }
 
     /// A save wrote `links` (the note's `[[…]]` targets, `wiki_links`) for the note `id`, now
@@ -1214,6 +1205,7 @@ impl Workspace {
         let search = div()
             .id("dl-search")
             .debug_selector(|| "dl-search".into())
+            .relative()
             .flex_none()
             .mx(px(12.))
             .mb(px(8.))
@@ -1248,6 +1240,9 @@ impl Workspace {
                     .text_color(ink3)
                     .child(crate::shortcuts::keys("\u{2318}K").to_string()),
             )
+            .child(crate::joyride::anchor_marker(
+                self.joyride.anchor_cell(crate::joyride::Anchor::Search),
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, window, cx| {
@@ -1336,6 +1331,7 @@ impl Workspace {
                 None,
                 cx,
             )
+            .debug_selector(|| "dl-graph-row".into())
             .child(div().children(crate::shortcuts::show_hints().then(|| {
                 crate::design::badge::key_hint_style(div())
                     .flex_none()
@@ -1347,6 +1343,9 @@ impl Workspace {
                     ))
                     .debug_selector(|| "sidebar-shortcut-graph".into())
             })))
+            .child(crate::joyride::anchor_marker(
+                self.joyride.anchor_cell(crate::joyride::Anchor::Graph),
+            ))
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
             }));
@@ -1610,21 +1609,6 @@ impl Workspace {
             ))
             .child(footer)
             .into_any_element()
-    }
-
-    /// Picks when Delu reads from the margin header's menu: saved with the other Delu settings, so a reload
-    /// keeps it, and the bridge follows through `reader_apply_prefs` (B2-10). A second press of a
-    /// checked row closes the menu and changes nothing.
-    pub(crate) fn select_cadence(
-        &mut self,
-        cadence: crate::delu_settings::Cadence,
-        cx: &mut Context<Self>,
-    ) {
-        self.shell.cadence_open = false;
-        // the bridge applies the saved ReaderPrefs (`set_pref` → `reader_apply_prefs`); setting it here
-        // too would fight the save on a write that failed
-        self.set_pref(|p| p.reader.cadence = cadence, cx);
-        cx.notify();
     }
 
     /// One Today/Inbox section's header: title and count; its chevron folds the section, and
@@ -1931,69 +1915,10 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Esc on the open cadence dropdown shuts it: whether one was open.
-    pub(crate) fn close_cadence_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        let was = std::mem::take(&mut self.shell.cadence_open);
-        if was {
-            cx.notify();
-        }
-        was
-    }
-
-    /// The cadence dropdown under the margin header's "When it reads" button.
+    /// The shell's popovers: the library switcher's menu. The cadence menu left with the
+    /// margin header; Settings and the palette carry the schedule now.
     pub(crate) fn shell_menus(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use crate::design::{MenuItem, Popover};
-        let mut out: Vec<AnyElement> = self.library_menu(window, cx).into_iter().collect();
-        let (true, Some(b)) = (self.shell.cadence_open, self.shell.cadence_bounds.get()) else {
-            return out;
-        };
-        // while the consent sheet holds Delu, the reader reads only on Check me (Sec B8)
-        let consent_held = self.reader.consent_held;
-        let cadence = if consent_held {
-            crate::delu_settings::Cadence::OnAsk
-        } else {
-            crate::settings::prefs().reader.cadence
-        };
-        let close = |w: &mut Self, cx: &mut Context<Self>| {
-            w.shell.cadence_open = false;
-            cx.notify();
-        };
-        let mut menu = Popover::new("reader-cadence")
-            .menu()
-            .w(px(220.))
-            .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
-            .keyboard(crate::docmenu::on_ws(cx, close));
-        for (i, c) in crate::delu_settings::Cadence::ALL.into_iter().enumerate() {
-            menu = menu.child(
-                MenuItem::new(SharedString::from(format!("cadence-{i}")))
-                    .label(c.label())
-                    .checked(cadence == c)
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        if consent_held {
-                            // changing a held cadence is the sheet's question, never a silent edit
-                            w.shell.cadence_open = false;
-                            crate::delu_consent::review(cx);
-                            cx.notify();
-                        } else {
-                            // saved with the other Delu settings; the bridge follows the save
-                            w.select_cadence(c, cx);
-                        }
-                    })),
-            );
-        }
-        let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);
-        out.push(
-            deferred(
-                anchored()
-                    .anchor(corner)
-                    .position(pos)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu.fit(crate::design::room(pos, corner))),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        );
-        out
+        self.library_menu(window, cx).into_iter().collect()
     }
 
     /// Esc on an open library or Graph scope menu shuts it: whether one was open. These are the top layer
@@ -2160,21 +2085,6 @@ impl Workspace {
     /// reopen the latest note under them (QA 54 B: a fresh note's Back looked like nothing).
     pub(crate) fn shell_hold_home(&mut self) {
         self.shell.home_tries = 3;
-    }
-
-    pub(crate) fn shell_mode_label(&self) -> &'static str {
-        // a held reader reads only on Check me (Sec B8); otherwise the bridge's live mode, named
-        // by the one table (B2-10)
-        if self.reader.consent_held {
-            return crate::delu_settings::Cadence::OnAsk.label();
-        }
-        crate::delu_settings::Cadence::from_mode(
-            self.reader
-                .bridge
-                .as_ref()
-                .map_or(delu_ai::Mode::AfterParagraph, |b| b.mode()),
-        )
-        .label()
     }
 
     /// The top bar of the mockup: crumb on the left; the reader's state, Links, Check me and "more" on the right.
@@ -2456,6 +2366,9 @@ impl Workspace {
                             .border_color(c(Token::Rule3)),
                     )
                 })
+                .child(crate::joyride::anchor_marker(
+                    self.joyride.anchor_cell(crate::joyride::Anchor::Links),
+                ))
                 .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
         });
         div()
@@ -2585,7 +2498,7 @@ impl Workspace {
                         }),
                 )
                 // the design's order: status, Links, Check me, more (the schedule lives in
-                // the margin column's header and in Settings now)
+                // Settings and the palette; a non-default choice rides the status words)
                 .children(links_el)
                 .children(
                     plan.mic
@@ -2625,7 +2538,10 @@ impl Workspace {
                                     )
                                 },
                             ),
-                        ),
+                        )
+                        .child(crate::joyride::anchor_marker(
+                            self.joyride.anchor_cell(crate::joyride::Anchor::CheckMe),
+                        )),
                 )
             })
             .when(self.current.is_some(), |d| {
@@ -3017,7 +2933,7 @@ mod tests {
 
     /// The plan against the widths measured in design/navigation (a headless render of
     /// mockup-navigation.html, 4 Dec 2026): each frame's content at its pane width. The
-    /// cadence list has left the bar (it lives in the margin header now), so the frames'
+    /// schedule control has left the bar, so the frames'
     /// 171 px cadence reserve is gone from the right side below.
     #[test]
     fn top_bar_plan_matches_the_frames() {

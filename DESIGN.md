@@ -52,7 +52,7 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 **Rules for UI strings**
 
 - British spelling: *defence*, *colour*, *kerb*, *generalisation*, *metres*, *licence* (noun).
-- Sentence case everywhere: "Bring your own key", "When it reads", "Strongest opposing view". No title case, no all caps.
+- Sentence case everywhere: "Bring your own key", "When Delu reads", "Strongest opposing view". No title case, no all caps.
 - No full stop on labels, buttons and row titles. Full stops on sentences in help text.
 - State facts, not feelings: "read to ¶5 · 4 notes · 1 open point", "saved", "266 words".
 - Status is lower case and set in mono: "reader idle · reads again when you finish a paragraph", "edited 2 min ago".
@@ -239,7 +239,7 @@ Phone and tablet sizes are in §10. The page type itself is set by the "Delu" do
 | Part | Size | Surface | Notes |
 |---|---|---|---|
 | Sidebar | 248 wide (`theme::SIDEBAR_WIDTH`) | `--paper-2`, right hairline `--rule` | Library name, search field, Today and Inbox sections (header with count and fold chevron, five notes, then "Show all"; Inbox hidden at zero), Pinned (its page), Notes tree, footer in mono 11. Rows 28 high, radius 6, 1 px apart. |
-| Top bar | 44 high (`app::HEADER_H`) | `--paper`, bottom hairline | Left: Back and Forward (§10b), then folder › title. Right: reader status, cadence, *Check me*, more. |
+| Top bar | 44 high (`app::HEADER_H`) | `--paper`, bottom hairline | Left: Back and Forward (§10b), then folder › title. Right: reader status, *Check me*, more. |
 | Block handle gutter | 64 | `--paper` | "+" and grip show on hover or on the caret's block. |
 | Page measure | 620 | `--paper` | Never shrinks for chrome. |
 | Gap | 52 (`COLUMN_GAP`) | | The leader crosses it. |
@@ -400,7 +400,7 @@ Anatomy: 680 wide (640 on tablet portrait), 132 from the top on desktop (72 on t
 - Section label: 12/600 `--ink-3` ("Commands", "Notes").
 - Row: min 40 high, radius 6, icon 24 column, title, sub-label 12.5 `--ink-3`, right-aligned key caps or date. Matched letters are 750 on `--hl-mark`. Body snippets are serif 15.5.
 - Footer: `--paper-2`, 12 `--ink-3`: "↑ ↓ move", "↵ run", "> commands", "# tags", "esc close".
-- States: selected row `--paper-3`. Empty: "Nothing matches. Try fewer letters."
+- States: selected row `--paper-3`. A command that sets a choice ticks the current one: the schedule commands ("Read after each paragraph", "Read every 5 minutes", "Read only when I ask") show the check at the right in place of the key caps. Empty: "Nothing matches. Try fewer letters."
 - Do: show the shortcut on every command. Don't: add tabs, avatars or a preview pane.
 
 <a href="design/desktop-palette.png"><img src="design/desktop-palette.png" width="420" alt="Command palette"></a>
@@ -495,6 +495,17 @@ Small empties are a single line in 12 `--ink-3`: "Nothing here yet".
 
 - Do: say what is true and what to do next.
 - Don't: show sample content. None of it would be the user's. No illustrations, no mascots.
+
+### Joyride cards
+
+Anatomy: a `design::Popover` padded surface (`--raised`, pop shadow, radius 10) at 320 wide (at most 360 on a phone, always the view minus 16). Title 16/650 sans in `--ink`, an optional one line of 13.5/1.42 in `--ink-2` carrying only a fact the screen cannot show, a mono 11 `--ink-3` "n of m" meta, then Skip tour (ghost), Back (outline) and Next/Done (primary, autofocus) from `crate::design` buttons. Controls are 28 with a pointer, 44 on touch, 48 on a phone.
+
+Placement is the shared `place_bar` geometry against the chrome-cut editor view: above the anchor, else below it, else pinned inside, with 8 px kept inside the view and never over the anchored control. A missing anchor skips the stop silently. The first and last cards centre in the editor pane. Motion: arrives over `--dur-long` (the first-run token) with 4 px of travel, leaves over `--dur-exit`; reduced motion draws it at rest. States: shown, hidden under the consent sheet (layer priority 11, under consent's 12), leaving inert through its fade. Dark mode is the same tokens with the raised surface lifted and a pear focus ring. No new primitive: the card is a composition of Popover and Button, so there is no gallery page. Code: `joyride.rs`. Spec: [docs/plans/joyride.md](docs/plans/joyride.md).
+
+<a href="design/joyride/desktop-checkme.png"><img src="design/joyride/desktop-checkme.png" width="420" alt="Joyride Check me stop, desktop, dark"></a>
+<a href="design/joyride/phone-selection.png"><img src="design/joyride/phone-selection.png" width="300" alt="Joyride selection stop, phone, keyboard up"></a>
+
+<a href="design/joyride/desktop-graph.png"><img src="design/joyride/desktop-graph.png" width="420" alt="Joyride Graph stop beside the sidebar Graph row, desktop, dark"></a>
 
 ### Other inherited components
 
@@ -610,7 +621,7 @@ the width-driven jump between them is gone. See
 | | Phone 390 | Tablet portrait 820 | Tablet landscape 1180 |
 |---|---|---|---|
 | Columns | handle 32, text 326, glyphs 32 | text 620 centred, glyphs 44 | text 620, gap 44, margin 340 |
-| Top bar | 48: a chevron with the name of the place it goes back to (§10b), reader pill, more | 56: sidebar, Back and Forward, title, reader status (its counter alone in portrait), cadence, Check me, more | Same, plus folder crumb |
+| Top bar | 48: a chevron with the name of the place it goes back to (§10b), reader pill, more | 56: sidebar, Back and Forward, title, reader status (its counter alone in portrait), Check me, more | Same, plus folder crumb |
 | Bottom | Dock: search, notes pill, Check me (48 controls) | Status strip 28 | Status strip 28 |
 | Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
 | H2, title | 21, 29 | 23, 34 | 23, 34 |

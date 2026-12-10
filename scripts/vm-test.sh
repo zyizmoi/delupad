@@ -360,6 +360,7 @@ provision_macos() {
   mkdir -p "$stage"
   cp "$root/scripts/vm/macos-guest.sh" "$stage/macos-guest.sh"
   cp "$root/scripts/vm/macos-steps.txt" "$stage/macos-steps.txt"
+  cp "$root/scripts/vm/macos-steps-dark.txt" "$stage/macos-steps-dark.txt"
   cp "$root/scripts/vm/macos-steps-live.txt" "$stage/macos-steps-live.txt"
   cp "$root/scripts/vm/proxy-forward.py" "$stage/proxy-forward.py"
   cp "$root/scripts/vm/usage-report.py" "$stage/usage-report.py"

@@ -385,6 +385,76 @@ fn the_graph_fits_a_phone_and_a_tap_picks_a_note(cx: &mut TestAppContext) {
     });
 }
 
+/// A tap on a Graph area (a folded disc, not a note) centres the area. Regression: the canvas
+/// reported the tap from inside its own update and the Workspace answered by moving the camera
+/// on the canvas entity, which GPUI refuses while that entity is already being updated, so
+/// tapping an area panicked (found on the Pixel and on the web).
+#[gpui::test]
+fn a_tap_on_a_graph_area_centres_it(cx: &mut TestAppContext) {
+    let mut files = Vec::new();
+    for cluster in ["Alpha", "Beta"] {
+        for i in 0..15 {
+            let me = format!("{cluster} {i}");
+            let link1 = format!("{cluster} {}", (i + 1) % 15);
+            let link2 = format!("{cluster} {}", (i + 2) % 15);
+            let bridge = if me == "Alpha 0" { " [[Beta 0]]" } else { "" };
+            files.push((
+                me.clone(),
+                format!(
+                    "# {me}\n\n{cluster} words about {cluster}. See [[{link1}]] and [[{link2}]].{bridge}\n"
+                ),
+            ));
+        }
+    }
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    // Off: the camera lands at once, as a reduced-motion system would
+    crate::delu_graph::ui::canvas::force_camera_off(true);
+    let (at, canvas, centre, zoom) = ws.read_with(cx, |w, _| {
+        let f = w.gx.frame.borrow();
+        let disc = f
+            .as_ref()
+            .and_then(|f| f.nodes.iter().find(|n| n.style.is_fold()))
+            .expect("a folded area disc is drawn");
+        let id = u32::MAX - disc.ix;
+        let ar =
+            w.gx.scene
+                .as_ref()
+                .and_then(|s| s.areas.iter().find(|a| a.id == id))
+                .expect("the disc's area");
+        let o = w.gx.origin.get();
+        let before = w.gx.cam.get().expect("a fitted camera");
+        let zoom = (160. / (ar.r * 2.)).max(before.zoom) * 1.3;
+        (
+            [disc.p[0] + o[0], disc.p[1] + o[1]],
+            w.gx.canvas.clone().expect("the canvas"),
+            ar.c,
+            zoom,
+        )
+    });
+    canvas.update(cx, |c, cx| {
+        c.pointer_down(at);
+        c.pointer_up(gpui::point(px(at[0]), px(at[1])), cx);
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    crate::delu_graph::ui::canvas::force_camera_off(false);
+    ws.read_with(cx, |w, _| {
+        let cam = w.gx.cam.get().expect("the camera");
+        assert!(
+            (cam.x - centre[0]).abs() < 1e-3 && (cam.y - centre[1]).abs() < 1e-3,
+            "the tap centred the area: {cam:?} against {centre:?}"
+        );
+        assert!(
+            (cam.zoom - zoom).abs() < 1e-3,
+            "zoomed to the area: {cam:?} against {zoom}"
+        );
+    });
+}
+
 /// The Graph's strip says what the scope keeps ("scope: Journal · 1 note"), and "Near this note" has a count.
 #[gpui::test]
 fn the_graph_strip_names_the_scope_and_its_notes(cx: &mut TestAppContext) {

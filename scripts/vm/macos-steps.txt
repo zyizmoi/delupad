@@ -12,4 +12,102 @@ shot search
 key escape
 wait 800
 shot note-back
+key escape
+wait 800
+key escape
+wait 800
+deskshot desk-home 24
+resize 1440 900
+wait 2500
+key cmd-alt-b
+wait 1200
+shot audit-sidebar-open
+key cmd-alt-b
+wait 800
+shot audit-note
+click 700 320
+wait 600
+move 1180 210
+wait 800
+shot audit-hover
+move 480 300
+wait 2800
+shot audit-hover-long
+key alt-]
+wait 1200
+shot audit-nextnote
+key cmd-.
+wait 1000
+shot audit-focus
+key cmd-.
+wait 800
+key cmd-k
+wait 1000
+shot audit-palette
+type tensions
+wait 800
+shot audit-palette-tensions
+key escape
+wait 800
+click 700 320
+wait 600
+key cmd-v
+wait 600
+shot audit-paste
+key cmd-a
+wait 600
+shot audit-selectall
+key cmd-shift-k
+wait 1500
+shot audit-margin-create
+key escape
+wait 800
+key cmd-c
+wait 600
+rclick 700 320
+wait 1200
+shot audit-ctxmenu
+key escape
+wait 600
+resize 1100 750
+wait 2000
+shot audit-medium-1100
+resize 800 600
+wait 2500
+shot audit-small-800
+deskshot desk-small 24
+resize 1440 900
+wait 2000
+dclick 720 16
+wait 1500
+shot audit-titlebar-zoom
+deskshot desk-zoom 24
+dclick 720 16
+wait 1200
+key ctrl-cmd-f
+wait 2500
+shot audit-fullscreen
+key ctrl-cmd-f
+wait 1500
+key cmd-,
+wait 1500
+shot audit-settings2
+click 140 186
+wait 1500
+shot audit-settings-delu
+key escape
+wait 800
+key cmd-shift-g
+wait 1500
+shot audit-graph2
+key escape
+wait 800
+key cmd-k
+wait 900
+type zzznomatch
+wait 900
+shot audit-palette-empty
+key escape
+key escape
+wait 600
 quit
