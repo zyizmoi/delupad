@@ -4,11 +4,12 @@
 
 use super::{
     V4_P1, V4_P2, V4SlotRule, block_with_text, body_text, caret_point, draw, frame, glyph_map,
-    open_files, open_with_text, painted_glyphs_at, plain_frame, select_across, select_text,
-    text_block, text_blocks, text_drag_active, v4_accept_move, v4_assert_rest_ink, v4_carried_ink,
-    v4_cross_accept_move, v4_expected_with_run, v4_glide_aim, v4_glide_common_start,
-    v4_glyphs_frame, v4_held_frame_is_the_dropped_paragraph, v4_hold_cross, v4_hold_run_at,
-    v4_hold_run_at_named, v4_row_aims, v4_same_slot, v4_slot_ok, v4_sorted_positions,
+    keep_last_by, open_files, open_with_text, painted_glyphs_at, plain_frame, select_across,
+    select_text, text_block, text_blocks, text_drag_active, v4_accept_move, v4_assert_rest_ink,
+    v4_carried_ink, v4_cross_accept_move, v4_expected_with_run, v4_glide_aim,
+    v4_glide_common_start, v4_glyphs_frame, v4_held_frame_is_the_dropped_paragraph, v4_hold_cross,
+    v4_hold_run_at, v4_hold_run_at_named, v4_row_aims, v4_same_slot, v4_slot_ok,
+    v4_sorted_positions,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
@@ -225,10 +226,13 @@ fn text_drag_v4_held_paints_every_mark_in_both_paragraphs(cx: &mut TestAppContex
     });
     crate::editor::text::deco_probe::start();
     let held_glyphs = painted_glyphs_at(&ws, cx, target, (1440., 900.));
-    let held_marks: Vec<_> = crate::editor::text::deco_probe::take()
-        .into_iter()
-        .filter(|(_, kind, _, _, _)| *kind == "mark")
-        .collect();
+    let held_marks: Vec<_> = keep_last_by(
+        crate::editor::text::deco_probe::take(),
+        |(id, kind, range, _, _)| (*id, *kind, range.clone()),
+    )
+    .into_iter()
+    .filter(|(_, kind, _, _, _)| *kind == "mark")
+    .collect();
     assert!(!held_glyphs.is_empty(), "the target paints");
     assert_eq!(
         held_marks.len(),
@@ -286,10 +290,13 @@ fn text_drag_v4_held_paints_every_mark_in_both_paragraphs(cx: &mut TestAppContex
     draw(cx, &ws, (1440., 900.));
     crate::editor::text::deco_probe::start();
     let dropped_glyphs = painted_glyphs_at(&ws, cx, target, (1440., 900.));
-    let dropped_marks: Vec<_> = crate::editor::text::deco_probe::take()
-        .into_iter()
-        .filter(|(_, kind, _, _, _)| *kind == "mark")
-        .collect();
+    let dropped_marks: Vec<_> = keep_last_by(
+        crate::editor::text::deco_probe::take(),
+        |(id, kind, range, _, _)| (*id, *kind, range.clone()),
+    )
+    .into_iter()
+    .filter(|(_, kind, _, _, _)| *kind == "mark")
+    .collect();
     assert_eq!(
         dropped_glyphs.len(),
         held_glyphs.len(),
@@ -358,7 +365,9 @@ fn text_drag_v4_held_tint_is_the_run_at_1440(cx: &mut TestAppContext) {
     );
     let _ = crate::editor::text::take_tint_probe();
     let glyphs = painted_glyphs_at(&ws, cx, target, (1440., 900.));
-    let tint = crate::editor::text::take_tint_probe();
+    let tint = keep_last_by(crate::editor::text::take_tint_probe(), |(id, r, _)| {
+        (*id, r.clone())
+    });
     let tinted: Vec<String> = tint
         .iter()
         .filter(|(id, _, _)| *id == target.0)
@@ -3149,10 +3158,13 @@ fn text_drag_v4_held_target_mark_straddling_the_slot_is_painted(cx: &mut TestApp
     });
     crate::editor::text::deco_probe::start();
     let _ = painted_glyphs_at(&ws, cx, target, (1440., 900.));
-    let held: Vec<_> = crate::editor::text::deco_probe::take()
-        .into_iter()
-        .filter(|(_, kind, _, _, _)| *kind == "mark")
-        .collect();
+    let held: Vec<_> = keep_last_by(
+        crate::editor::text::deco_probe::take(),
+        |(id, kind, range, _, _)| (*id, *kind, range.clone()),
+    )
+    .into_iter()
+    .filter(|(_, kind, _, _, _)| *kind == "mark")
+    .collect();
     assert!(!held.is_empty(), "the straddling mark paints while held");
     cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
@@ -3174,10 +3186,13 @@ fn text_drag_v4_held_target_mark_straddling_the_slot_is_painted(cx: &mut TestApp
     });
     crate::editor::text::deco_probe::start();
     let _ = painted_glyphs_at(&ws, cx, target, (1440., 900.));
-    let dropped: Vec<_> = crate::editor::text::deco_probe::take()
-        .into_iter()
-        .filter(|(_, kind, _, _, _)| *kind == "mark")
-        .collect();
+    let dropped: Vec<_> = keep_last_by(
+        crate::editor::text::deco_probe::take(),
+        |(id, kind, range, _, _)| (*id, *kind, range.clone()),
+    )
+    .into_iter()
+    .filter(|(_, kind, _, _, _)| *kind == "mark")
+    .collect();
     assert_eq!(
         held.len(),
         dropped.len(),

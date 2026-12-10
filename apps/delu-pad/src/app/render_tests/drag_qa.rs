@@ -5,9 +5,9 @@
 use super::{
     N2_NOTE, assert_clear_of_callout, assert_clear_of_callout_with, block_starting_with,
     block_with_text, body_text, callout_block, callout_child, caret_point, drag_polish_hold,
-    drag_polish_selected, draw, frame, open_files, open_with_text, painted_glyphs_at, phone_touch,
-    quotes_of, select_text, select_words, shape_of, text_blocks, text_drag_active, v4_glide_aim,
-    v4_hold_cross,
+    drag_polish_selected, draw, frame, keep_last_by, open_files, open_with_text, painted_glyphs_at,
+    phone_touch, quotes_of, select_text, select_words, shape_of, text_blocks, text_drag_active,
+    v4_glide_aim, v4_hold_cross,
 };
 use gpui::{TestAppContext, point, px};
 
@@ -1020,7 +1020,9 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
         crate::editor::text::deco_probe::start();
         draw(cx, &ws, (1440., 900.));
         let held_deco = crate::editor::text::deco_probe::take();
-        let tint = crate::editor::text::take_tint_probe();
+        let tint = keep_last_by(crate::editor::text::take_tint_probe(), |(id, r, _)| {
+            (*id, r.clone())
+        });
         let (preview_text, sel) = ws.read_with(cx, |w, cx| {
             let e = w.editor.as_ref().expect("the note").read(cx);
             (
@@ -1052,19 +1054,22 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
             "the painted tint covers the moved run: {tinted:?}"
         );
         assert!(sel.is_some(), "the held frame has a drop byte for the run");
-        let held_marks: Vec<_> = held_deco
-            .iter()
-            .filter(|(id, kind, _, _, _)| *id == block.0 && *kind == "mark")
-            .map(|(_, _, range, b, _)| {
-                (
-                    range.clone(),
-                    b.origin.x,
-                    b.origin.y,
-                    b.size.width,
-                    b.size.height,
-                )
-            })
-            .collect();
+        let held_marks: Vec<_> = keep_last_by(
+            held_deco
+                .iter()
+                .filter(|(id, kind, _, _, _)| *id == block.0 && *kind == "mark")
+                .map(|(_, _, range, b, _)| {
+                    (
+                        range.clone(),
+                        b.origin.x,
+                        b.origin.y,
+                        b.size.width,
+                        b.size.height,
+                    )
+                })
+                .collect(),
+            |(range, _, _, _, _)| range.clone(),
+        );
         assert!(
             !held_marks.is_empty(),
             "the held run still paints the author's mark ({case}): {held_deco:?}"
@@ -1116,19 +1121,22 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
         crate::editor::text::deco_probe::start();
         draw(cx, &ws, (1440., 900.));
         let dropped_deco = crate::editor::text::deco_probe::take();
-        let dropped_marks: Vec<_> = dropped_deco
-            .iter()
-            .filter(|(id, kind, _, _, _)| *id == block.0 && *kind == "mark")
-            .map(|(_, _, range, b, _)| {
-                (
-                    range.clone(),
-                    b.origin.x,
-                    b.origin.y,
-                    b.size.width,
-                    b.size.height,
-                )
-            })
-            .collect();
+        let dropped_marks: Vec<_> = keep_last_by(
+            dropped_deco
+                .iter()
+                .filter(|(id, kind, _, _, _)| *id == block.0 && *kind == "mark")
+                .map(|(_, _, range, b, _)| {
+                    (
+                        range.clone(),
+                        b.origin.x,
+                        b.origin.y,
+                        b.size.width,
+                        b.size.height,
+                    )
+                })
+                .collect(),
+            |(range, _, _, _, _)| range.clone(),
+        );
         assert_eq!(
             held_marks.len(),
             dropped_marks.len(),
