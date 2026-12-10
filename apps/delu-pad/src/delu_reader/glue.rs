@@ -1896,19 +1896,8 @@ impl Workspace {
         // the whole of it (no phrase is left on the note); an automatic read stays silent,
         // as BRIEF section 5.4 says. A check whose note is not on screen says nothing here:
         // its cards, or lack of them, are on its own note when it opens.
-        if manual
-            && open
-            && live
-            && trouble.is_none()
-            && !added
-            && let Some(validated) = empty_validated
-        {
-            let msg = if validated == 0 {
-                "Nothing to flag"
-            } else {
-                "Nothing new to add"
-            };
-            self.show_toast_kind(crate::ui::ToastKind::Info, msg, cx);
+        if manual && open && live && trouble.is_none() && !added && empty_validated.is_some() {
+            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
         }
         self.reader.prune_parked();
         self.reader_evaluate(cx);

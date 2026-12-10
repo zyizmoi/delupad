@@ -908,20 +908,9 @@ impl Editor {
             );
         }
         let content_h = row_h * results.len() as f32 + 2. * 28.8 + 12.;
-        let view_h = content_h.min(max_h) + 52.;
+        let view_h = content_h.min(max_h) + 16.;
         let vh = limit;
         let thumb = self.slash_bar.render(&self.slash_scroll);
-        let footer = div()
-            .flex_none()
-            .px(px(14.))
-            .py(px(8.))
-            .border_t_1()
-            .border_color(ink(Token::Rule))
-            .bg(ink(Token::Paper2))
-            .text_size(px(12.))
-            .line_height(px(16.8))
-            .text_color(ink(Token::Ink3))
-            .child("The grey text is what lands in the file. Type it instead and skip the menu.");
         let menu = div()
             .id("slash-menu")
             .relative()
@@ -940,9 +929,7 @@ impl Editor {
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .child(list)
             .child(thumb)
-            .when(!phone, |d| {
-                d.child(footer.text_size(px(if touch { 13. } else { 12. })))
-            });
+            .when(!phone, |d| d);
         // it drops 4 px away from its anchor as it fades in, once per opening
         let above = !phone && beside.is_none() && vh - f32::from(anchor_bottom.y) < 240.;
         let menu = crate::design::motion::arrive("slash-menu-arrive", menu)

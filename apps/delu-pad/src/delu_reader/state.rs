@@ -294,7 +294,7 @@ impl Card {
 
     /// The open card's meta line: "read 2 min ago · model-id" (DESIGN.md, margin cards). The time is
     /// the reader's latest word (a reply it just sent counts), the model is the one that ran; the
-    /// provider prefix is left off ("mock" for the offline model).
+    /// provider prefix is left off ("sample notes" for the offline model).
     pub(crate) fn meta(&self, now: i64) -> String {
         let when = ago(now, self.read_at());
         // The model that spoke last: an Argue back answer may come from another model than the note did.
@@ -309,6 +309,7 @@ impl Card {
             _ => self.model.as_str(),
         };
         match model.rsplit('/').next().filter(|m| !m.is_empty()) {
+            Some("mock") => format!("read {when} \u{b7} sample notes"),
             Some(m) => format!("read {when} \u{b7} {m}"),
             None => format!("read {when}"),
         }
@@ -898,7 +899,7 @@ mod tests {
         );
         a.created_at = 0;
         let c = Card::from_annotation(&a, &|_| None);
-        assert_eq!(c.meta(2 * 3_600_000), "read 2 h ago \u{b7} mock");
+        assert_eq!(c.meta(2 * 3_600_000), "read 2 h ago \u{b7} sample notes");
         a.replies.push(delu_annot::Reply {
             id: delu_annot::ReplyId::new("r1"),
             author: Author::Ai {
@@ -908,7 +909,7 @@ mod tests {
             at: 2 * 3_600_000 - 5_000,
         });
         let c = Card::from_annotation(&a, &|_| None);
-        assert_eq!(c.meta(2 * 3_600_000), "read just now \u{b7} mock");
+        assert_eq!(c.meta(2 * 3_600_000), "read just now \u{b7} sample notes");
         a.author = Author::User;
         assert_eq!(
             Card::from_annotation(&a, &|_| None).meta(0),
