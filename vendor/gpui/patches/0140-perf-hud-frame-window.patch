@@ -1,0 +1,69 @@
+Clear the frame ring on HUD reset and tag frames with the app's navigation trigger, so each reset measures only its own step and the worst frame names its phases.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/render_counts.rs b/crates/gpui/src/render_counts.rs
+index f80bc81ef011998f3470f5fbfba947c751a1455f..f747ebbfc350fe34cc90143954332a5a85b5ec4e 100644
+--- a/crates/gpui/src/render_counts.rs
++++ b/crates/gpui/src/render_counts.rs
+@@ -118,6 +118,9 @@ pub struct FrameSample {
+     /// What the presented scene held, by primitive kind. The GPU instance buffers are these
+     /// arrays, so this is the per-frame scene-walk and upload size in instances.
+     pub scene: SceneCounts,
++    /// The navigation that asked for this frame, set by the app's `set_trigger`; empty for an
++    /// idle or unmarked frame.
++    pub trigger: &'static str,
+ }
+ 
+ /// The primitives of a presented frame's scene, one count per GPU instance array. A frame's
+@@ -175,6 +178,8 @@ struct FrameRecording {
+     /// overwrite its interval).
+     awaiting_present: bool,
+     caches: CacheCounts,
++    /// The last navigation the app marked; copied into each frame that follows it.
++    trigger: &'static str,
+ }
+ 
+ impl Default for FrameRecording {
+@@ -187,6 +192,7 @@ impl Default for FrameRecording {
+             last_present: None,
+             awaiting_present: false,
+             caches: CacheCounts::default(),
++            trigger: "",
+         }
+     }
+ }
+@@ -212,6 +218,26 @@ pub fn set_frame_recording(on: bool) {
+     FRAMES.with_borrow_mut(|f| *f = FrameRecording::default());
+ }
+ 
++/// Clears the frame window without turning recording off: a HUD reset must start a fresh
++/// measurement, not keep the last 240 frames and their input latency.
++pub fn clear_frames() {
++    FRAMES.with_borrow_mut(|f| {
++        f.next = 0;
++        f.written = 0;
++        f.input_at = None;
++        f.last_present = None;
++        f.awaiting_present = false;
++        f.caches = CacheCounts::default();
++        f.trigger = "";
++    });
++}
++
++/// Marks the navigation the next painted frame belongs to. One store on a user action; idle
++/// frames cost nothing.
++pub fn set_trigger(trigger: &'static str) {
++    FRAMES.with_borrow_mut(|f| f.trigger = trigger);
++}
++
+ /// The start of a draw, when sampling is on.
+ pub(crate) fn frame_begin() -> Option<Instant> {
+     recording().then(Instant::now)
+@@ -242,6 +268,7 @@ pub(crate) fn frame_painted(
+             input_to_paint_ns: input.map_or(0, |at| nanos(now.saturating_duration_since(at))),
+             present_interval_ns: 0,
+             scene: SceneCounts::default(),
++            trigger: f.trigger,
+         };
+         f.frames[f.next] = sample;
+         f.next = (f.next + 1) % FRAME_SAMPLES;

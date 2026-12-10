@@ -4382,7 +4382,7 @@ mod tests {
     fn cjk_fallback_glyphs() {
         use gpui::{FontFallbacks, FontRun, PlatformTextSystem, px};
         let text = "周末规划一背景本季度目标";
-        let fonts = gpui_apple::AppleTextSystem::new();
+        let fonts = gpui_platform_apple::AppleTextSystem::new();
         let mut ui = gpui::font(".SystemUIFont");
         ui.fallbacks = Some(FontFallbacks::from_fonts(vec!["PingFang SC".into()]));
         let font_id = fonts.font_id(&ui).unwrap();
@@ -4418,7 +4418,7 @@ mod tests {
     fn arabic_and_hebrew_fall_back_to_system_fonts() {
         use gpui::{FontRun, PlatformTextSystem, px};
         let text = "مرحبا שלום";
-        let fonts = gpui_apple::AppleTextSystem::new();
+        let fonts = gpui_platform_apple::AppleTextSystem::new();
         // The app's own fallback list (`font_for`), not a bare system font.
         let mut ui = gpui::font(".SystemUIFont");
         ui.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
@@ -4455,7 +4455,7 @@ mod tests {
         use gpui::{FontRun, FontWeight, PlatformTextSystem, px};
         let text = "他说“好”。用 Delu Pad 打开（文件），再按「保存」：完成！";
         let split = text.char_indices().nth(9).unwrap().0;
-        let shape = |fonts: &gpui_apple::AppleTextSystem, weight, parts: usize| {
+        let shape = |fonts: &gpui_platform_apple::AppleTextSystem, weight, parts: usize| {
             let id = fonts
                 .font_id(&gpui::Font {
                     weight,
@@ -4495,10 +4495,10 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let kept = gpui_apple::AppleTextSystem::new();
+        let kept = gpui_platform_apple::AppleTextSystem::new();
         for weight in [FontWeight::NORMAL, FontWeight::BOLD] {
             for parts in [1, 2] {
-                let fresh = shape(&gpui_apple::AppleTextSystem::new(), weight, parts);
+                let fresh = shape(&gpui_platform_apple::AppleTextSystem::new(), weight, parts);
                 for pass in 0..2 {
                     assert!(
                         shape(&kept, weight, parts) == fresh,
@@ -4556,7 +4556,9 @@ mod tests {
     #[test]
     fn quote_font_keeps_bold_and_italic() {
         use gpui::{FontStyle, FontWeight};
-        let ts = gpui::TextSystem::new(std::sync::Arc::new(gpui_apple::AppleTextSystem::new()));
+        let ts = gpui::TextSystem::new(std::sync::Arc::new(
+            gpui_platform_apple::AppleTextSystem::new(),
+        ));
         let id = |family: &str, weight, style| {
             ts.resolve_font(&gpui::Font {
                 weight,

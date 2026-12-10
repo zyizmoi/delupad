@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- viewport-fit=cover lets env(safe-area-inset-*) report the notch and home indicator, which
-     gpui_web reads into window.insets(). No interactive-widget value: gpui_web assumes the default
+     gpui_platform_web reads into window.insets(). No interactive-widget value: gpui_platform_web assumes the default
      (resizes-visual), so the keyboard shows up in visual_viewport_bounds(). -->
 <!-- Content Security Policy (docs/architecture/network.md). frame-ancestors, Referrer-Policy and the other
      headers cannot be set from a meta tag: they are in _headers. connect-src lists the allowlisted hosts of
@@ -216,7 +216,7 @@
     }
     return WebAssembly.compile(await (await fetch(wasmUrl)).arrayBuffer());
   }
-  // First frame: gpui_web's first draw gives the canvas its real backing size, which is its CSS
+  // First frame: gpui_platform_web's first draw gives the canvas its real backing size, which is its CSS
   // box at the device pixel ratio (a fresh canvas is 300x150 until then). The release build has no
   // Rust marks, so the page watches for it. Polling stops at the first frame or after 60 s.
   (() => {

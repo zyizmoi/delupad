@@ -1,0 +1,37 @@
+# Upstream snapshot of the standalone GPUI repository. `cargo xtask vendor` reads this file;
+# see vendor/PATCHES.md for the workflow.
+repo = "https://github.com/zed-industries/gpui"
+rev = "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9"
+
+# Crate directories copied from the GPUI repository, at their upstream paths.
+# 18 upstream crates (bench_metrics is bench-only and dropped, like the old
+# ztracing crates), plus our Android backend from patch 0061.
+crates = [
+    "crates/gpui",
+    "crates/gpui_platform",
+    "crates/gpui_platform_macos",
+    "crates/gpui_platform_apple",
+    "crates/gpui_macros",
+    "crates/gpui_util",
+    "crates/gpui_shared_string",
+    "crates/refineable",
+    "crates/refineable/derive_refineable",
+    "crates/sum_tree",
+    "crates/gpui_scheduler",
+    "crates/http_client",
+    "crates/gpui_platform_windows",
+    "crates/gpui_renderer_d3d11",
+    "crates/gpui_platform_linux",
+    "crates/gpui_renderer_wgpu",
+    "crates/gpui_platform_web",
+    "crates/gpui_platform_ios",
+    # Not in upstream: added by patch 0061 (ported from Zed PR #61057, Apache-2.0).
+    "crates/gpui_platform_android",
+]
+
+# Directories dropped from every copied crate (not built for a non-member path
+# dependency, and gpui's examples alone are several MB).
+drop = ["examples", "benches"]
+
+# No [git-to-crates-io] table: v0.3.0 takes wgpu/naga 31 from crates.io
+# (patch 0027 dropped), and every other git dependency already names a version.

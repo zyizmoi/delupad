@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use delu_sync::shared::{Action, Manifest, Stamp, plan};
-use gpui_android::{android_app, java_string_to_rust, with_activity};
+use gpui_platform_android::{android_app, java_string_to_rust, with_activity};
 use jni::{
     Env, jni_sig, jni_str,
     objects::{JObject, JValue},
