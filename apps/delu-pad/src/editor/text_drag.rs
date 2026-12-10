@@ -766,6 +766,7 @@ impl PreviewGlide {
     /// kept for the next retarget only when the text still maps.
     fn clear_plain(&mut self) {
         self.paint.units.borrow_mut().clear();
+        self.paint.glyphs.borrow_mut().clear();
         self.cur.clear();
         self.landing_prev.clear();
         self.shift = reflow_anim::Leg::default();
@@ -968,9 +969,37 @@ impl PreviewGlide {
                 }
             }
         }
+        // The previous slot's glyphs, by stable word identity: a retarget
+        // re-seeds each glyph from its own painted place (spec §1.5 rule 4),
+        // matched by GlideKey + ordinal inside the word — never by
+        // (range, unit), whose meaning changes with every slot's text and
+        // unit cuts (the owner's "either" frame). Words with no previous
+        // glyph (first prepare, a new unit cut) fall back to their own
+        // word's painted place below.
+        let prev_glyphs = std::mem::take(&mut *self.paint.glyphs.borrow_mut());
+        let prev_units: &[GlideUnit] = if !self.cur.is_empty() {
+            &self.cur
+        } else {
+            &self.landing_prev
+        };
+        let mut prev_painted: std::collections::HashMap<(GlideKey, usize), Point<Pixels>> =
+            std::collections::HashMap::new();
+        {
+            let mut ordinals: std::collections::HashMap<usize, usize> =
+                std::collections::HashMap::new();
+            for g in &prev_glyphs {
+                let Some(u) = prev_units.get(g.unit) else {
+                    continue;
+                };
+                let ordinal = ordinals.entry(g.unit).or_insert(0);
+                prev_painted.insert((u.id, *ordinal), g.laid_at + g.by);
+                *ordinal += 1;
+            }
+        }
         let mut table = self.paint.units.borrow_mut();
         table.clear();
         let mut cur = Vec::with_capacity(units.len());
+        let mut painted_words: Vec<Point<Pixels>> = Vec::with_capacity(units.len());
         let mut started = false;
         for (i, u) in units.iter().enumerate() {
             let id = GlideKey {
@@ -1012,6 +1041,7 @@ impl PreviewGlide {
                 started = true;
             }
             let by = leg.value(over);
+            painted_words.push(laid + by);
             table.push(UnitShift {
                 range: u.range.clone(),
                 by,
@@ -1027,6 +1057,42 @@ impl PreviewGlide {
                 y_old,
                 y_new,
             });
+        }
+        // Stream glyphs for this slot: seeded from each glyph's own previous
+        // painted place by stable identity (above), else from its word's
+        // painted place; targets are this layout's laid places. Ineligible
+        // paragraphs (RTL, caps, hard breaks, Off) build nothing and the
+        // word table paints. The `same` early-return above keeps a repeated
+        // prepare at unchanged places from rebuilding any of this.
+        {
+            let width = f32::from(layout.bounds.size.width);
+            let ordinals = RefCell::new(vec![0usize; units.len()]);
+            let from_of = |unit: usize, dx: Pixels, _: &Range<usize>| {
+                let ordinal = ordinals.borrow_mut().get_mut(unit).map_or(0, |n| {
+                    let c = *n;
+                    *n += 1;
+                    c
+                });
+                let id = GlideKey {
+                    word: ids
+                        .get(unit)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(GlideWord::Stable(u32::MAX)),
+                    space: spaces.get(unit).copied().unwrap_or(false),
+                };
+                if let Some(p) = prev_painted.get(&(id, ordinal)) {
+                    return *p;
+                }
+                painted_words.get(unit).copied().unwrap_or_default() + point(dx, px(0.))
+            };
+            let to_of = |unit: usize, dx: Pixels, _: &Range<usize>| {
+                new_laid.get(unit).copied().unwrap_or_default() + point(dx, px(0.))
+            };
+            let mut glyphs =
+                reflow_anim::build_flow_glyphs(text, line, &units, width, width, &from_of, &to_of);
+            reflow_anim::expand_flow(&mut glyphs, &table, f32::from(lh));
+            *self.paint.glyphs.borrow_mut() = glyphs;
         }
         // A new slot or look: the rows after the block start at the place the
         // last layout's height put them, and glide to this layout's height.
@@ -1063,6 +1129,7 @@ impl PreviewGlide {
     /// the glide cannot map.
     fn snap_units(&mut self) {
         self.paint.units.borrow_mut().clear();
+        self.paint.glyphs.borrow_mut().clear();
         self.cur.clear();
         self.landing_prev.clear();
         self.shift = reflow_anim::Leg::default();
@@ -1121,6 +1188,11 @@ impl PreviewGlide {
                 }
             }
         }
+        if !self.paint.glyphs.borrow().is_empty() {
+            let words = self.paint.units.borrow();
+            let mut glyphs = self.paint.glyphs.borrow_mut();
+            reflow_anim::expand_flow(&mut glyphs, &words, f32::from(self.line_height));
+        }
         if self.shift.carries() {
             if self.shift.at.is_none() {
                 self.shift.at = Some(now);
@@ -1133,6 +1205,7 @@ impl PreviewGlide {
             // Landed: paint the plain layout at the target, and keep the
             // prepared words only as the next retarget's start places.
             self.paint.units.borrow_mut().clear();
+            self.paint.glyphs.borrow_mut().clear();
             // Landed: every word paints at its own place, so the next
             // retarget starts at `laid`, not at a stale offset.
             for u in &mut self.cur {
@@ -2086,6 +2159,67 @@ impl Editor {
         let g = d.glide_for(id)?.borrow();
         let table = g.paint.units.borrow();
         Some(table.iter().map(|u| (u.range.clone(), u.opacity)).collect())
+    }
+    /// Test-only: the held (or landing) preview glide's glyph-stream table for
+    /// `id` (empty when no glide paints it or the word table paints).
+    #[cfg(test)]
+    pub(crate) fn text_drag_flow_glyphs_debug(
+        &self,
+        id: BlockId,
+    ) -> Vec<crate::editor::text::GlyphPaint> {
+        let g = self
+            .text_drag_preview_glide(id)
+            .or_else(|| self.text_landing_glide(id));
+        let Some(g) = g else { return Vec::new() };
+        g.borrow().paint.glyphs.borrow().clone()
+    }
+
+    /// Test-only: the held (or landing) preview glide's word table as painted:
+    /// (range, offset, ink, row left, row arrived on, row height, laid y) —
+    /// the same shape the re-wrap's `debug_units` gives, so stream assertions
+    /// read both writers alike. Empty when no glide paints the block.
+    #[cfg(test)]
+    pub(crate) fn text_drag_preview_units_debug(
+        &self,
+        id: BlockId,
+    ) -> Vec<(Range<usize>, Point<Pixels>, f32, f32, f32, f32, f32)> {
+        let g = self
+            .text_drag_preview_glide(id)
+            .or_else(|| self.text_landing_glide(id));
+        let Some(g) = g else { return Vec::new() };
+        let g = g.borrow();
+        let table = g.paint.units.borrow();
+        if g.cur.is_empty() {
+            return table
+                .iter()
+                .map(|u| {
+                    (
+                        u.range.clone(),
+                        u.by,
+                        u.opacity,
+                        0.,
+                        0.,
+                        f32::from(g.line_height),
+                        0.,
+                    )
+                })
+                .collect();
+        }
+        g.cur
+            .iter()
+            .zip(table.iter())
+            .map(|(u, s)| {
+                (
+                    s.range.clone(),
+                    s.by,
+                    s.opacity,
+                    u.y_old,
+                    u.y_new,
+                    f32::from(g.line_height),
+                    f32::from(u.laid.y),
+                )
+            })
+            .collect()
     }
 
     /// Test-only: the landing glide's paint table for `id` (range, ink).
