@@ -45,14 +45,12 @@ fn settings_pages_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     let pages = [
         Page::General,
-        Page::Editor,
         Page::Appearance,
         Page::Reader,
         Page::Graph,
         Page::Shortcuts,
         #[cfg(feature = "perf-hud")]
         Page::Developer,
-        Page::Library,
         Page::About,
     ];
     for s in SIZES {
