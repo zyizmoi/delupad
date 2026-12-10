@@ -1919,4 +1919,59 @@ fn stream_frame_cost(cx: &mut TestAppContext) {
     }
 }
 
+/// Isolated stream-registration cost (spec Section 5 gate): only the work B never does —
+/// `build_flow_glyphs` plus its first `expand_flow`, timed per paragraph in
+/// `ReflowAnim::paragraph` under `cfg(test)` — summed over the long note's registered
+/// paragraphs per draw. Cold: 20 fresh opens at distinct widths (shaping cache cold per
+/// width). Warm: 20 alternating-width draws on one workspace. Run with
+/// `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release -p delu-pad --bin
+/// delu-pad stream_registration_cost -- --ignored --nocapture`.
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --release --ignored --nocapture"]
+fn stream_registration_cost(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use crate::editor::take_stream_reg_times;
+    fn summarize(label: &str, samples_ms: &[f64], paragraphs: usize) {
+        let mut sorted = samples_ms.to_vec();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let median = sorted[sorted.len() / 2];
+        let p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
+        println!(
+            "{label}: {paragraphs} paragraphs/draw, registration median {median:.3} ms \
+             p95 {p95:.3} ms (n={})",
+            samples_ms.len()
+        );
+    }
     fn draw_reg(cx: &mut VisualTestContext, ws: &Entity<Workspace>, w: f32) -> (f64, usize) {
+        let _ = take_stream_reg_times();
+        crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+        draw(cx, ws, (w, 900.));
+        let times = take_stream_reg_times();
+        (
+            times.iter().map(|t| t.as_secs_f64() * 1000.).sum(),
+            times.len(),
+        )
+    }
+    let long = REFLOW_NOTE.repeat(12);
+    let mut cold = Vec::new();
+    let mut cold_paras = 0;
+    for i in 0..20u32 {
+        let (ws, cx) = open_reflow_note_with_text(cx, &long, 1440.);
+        let (ms, paras) = draw_reg(cx, &ws, 1000. + i as f32 * 7.);
+        cold_paras = paras;
+        cold.push(ms);
+        motion::freeze(None);
+    }
+    summarize("cold (20 fresh opens)", &cold, cold_paras);
+    let (ws, cx) = open_reflow_note_with_text(cx, &long, 1440.);
+    let mut warm = Vec::new();
+    let mut warm_paras = 0;
+    for i in 0..20u32 {
+        let w = if i % 2 == 0 { 1000. } else { 1440. };
+        let (ms, paras) = draw_reg(cx, &ws, w);
+        warm_paras = paras;
+        warm.push(ms);
+    }
+    summarize("warm (20 alternating draws)", &warm, warm_paras);
+    motion::freeze(None);
+}
