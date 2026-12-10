@@ -4,9 +4,9 @@
 
 use super::{
     TensionFilterProbe, assert_inside, body_text, caret_point, draw, draw_graph_until_ready,
-    drawer_swipe, editor_focused, long_note, open_bytes_with, open_files, open_with_a_tension,
-    open_with_note, open_with_text, open_with_two_notes, phone_touch, plain_frame, ready_remote,
-    select_text, text_block, utf16, wheel_at,
+    drawer_swipe, editor_focused, long_note, open_bytes_with, open_files, open_in_subfolder,
+    open_with_a_tension, open_with_note, open_with_text, open_with_two_notes, phone_touch,
+    plain_frame, ready_remote, select_text, text_block, utf16, wheel_at,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -455,11 +455,158 @@ fn the_phone_drawer_flows_without_overshoot_at_every_level(cx: &mut TestAppConte
     motion::freeze(None);
 }
 
-/// B2-25 on a phone: the drawer closes on the tap, the page fills the pane, and Back returns.
+/// Ux-simplify slice 9: in the phone drawer Today is a section, not a page — its header
+/// folds and unfolds it in place (the drawer stays open), and its note rows open notes.
 #[gpui::test]
-fn the_phone_drawer_opens_the_today_page(cx: &mut TestAppContext) {
-    use crate::delu_shell::Quick;
+fn the_phone_drawer_today_section_folds_and_opens_notes(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let first_today = ws.read_with(cx, |w, _| {
+        w.sidebar_model.quick[0]
+            .first()
+            .and_then(|ix| w.entries.get(*ix))
+            .map(|e| e.id.clone())
+            .expect("a Today note")
+    });
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    let note_row = format!("tr-today-note-{first_today}");
+    assert!(
+        cx.update(|window, _| window.debug_bounds(&note_row))
+            .is_some(),
+        "the section's note is drawn under its header"
+    );
+    // the header folds the section in place: drawer open, note open nowhere moved
+    let head = cx
+        .debug_bounds("tr-quick-Today")
+        .expect("Today in the drawer");
+    cx.simulate_click(head.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.mobile.drawer, "the drawer stays open");
+        assert_eq!(w.view, View::Doc, "no page opened");
+        assert!(w.shell.quick_closed[0], "Today folded");
+    });
+    assert!(
+        cx.update(|window, _| window.debug_bounds(&note_row))
+            .is_none(),
+        "its notes folded away"
+    );
+    // unfold, then a section note opens that note and closes the drawer
+    let head = cx.debug_bounds("tr-quick-Today").expect("Today folded");
+    cx.simulate_click(head.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    let row = cx
+        .update(|window, _| window.debug_bounds(&note_row))
+        .expect("the section's note again");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the drawer closed under the note");
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current.as_deref(), Some(first_today.as_str()));
+    });
+}
+
+/// Ux-simplify slice 9 at phone width: the library's Today section caps at five notes, its
+/// "Show all" expands it in place, and a section note opens its note.
+#[gpui::test]
+fn the_phone_library_today_section_caps_at_five(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..7)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    let today_ids: Vec<String> = ws.read_with(cx, |w, _| {
+        assert_eq!(w.sidebar_model.quick[0].len(), 7, "all seven edited today");
+        w.sidebar_model.quick[0]
+            .iter()
+            .filter_map(|ix| w.entries.get(*ix))
+            .map(|e| e.id.clone())
+            .collect()
+    });
+    let row = |id: &str| format!("tr-today-note-{id}");
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    for id in &today_ids[..5] {
+        assert!(
+            cx.update(|window, _| window.debug_bounds(&row(id)))
+                .is_some(),
+            "Today note {id} under the cap"
+        );
+    }
+    assert!(
+        cx.update(|window, _| window.debug_bounds(&row(&today_ids[5])))
+            .is_none(),
+        "the sixth waits for Show all"
+    );
+    let show_all = cx
+        .debug_bounds("tr-quick-show-all-Today")
+        .expect("Show all");
+    cx.simulate_click(show_all.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.update(|window, _| window.debug_bounds(&row(&today_ids[5])))
+            .is_some(),
+        "expanded past the cap"
+    );
+    assert!(
+        cx.update(|window, _| window.debug_bounds(&row(&today_ids[6])))
+            .is_some()
+    );
+    assert!(cx.debug_bounds("tr-quick-show-all-Today").is_none());
+    let last = cx
+        .update(|window, _| window.debug_bounds(&row(&today_ids[6])))
+        .expect("the seventh Today note");
+    cx.simulate_click(last.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current.as_deref(), Some(today_ids[6].as_str()));
+    });
+}
+
+/// Ux-simplify slice 9 at phone width: no Inbox section at zero in the library either.
+#[gpui::test]
+fn the_phone_library_has_no_inbox_section_at_zero(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = ["Alpha", "Beta"]
+        .into_iter()
+        .map(|n| (format!("Essays/{n}"), format!("# {n}\n\nWords.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| assert!(w.sidebar_model.quick[1].is_empty()));
+    assert!(
+        cx.debug_bounds("tr-quick-Inbox").is_none(),
+        "no Inbox section at zero"
+    );
+    assert!(cx.debug_bounds("tr-quick-Today").is_some());
+}
+
+/// Ux-simplify slice 9 (F02 regression) in the drawer: Pinned keeps its page — the row
+/// opens it (drawer closing under it), a pinned row opens the note, Back returns.
+#[gpui::test]
+fn the_phone_drawer_pinned_row_opens_the_pinned_page(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    ws.update(cx, |w, cx| w.toggle_pin(&note, cx));
     draw(cx, &ws, (390., 844.));
     let b = cx
         .debug_bounds("sidebar-toggle")
@@ -469,23 +616,82 @@ fn the_phone_drawer_opens_the_today_page(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
     let row = cx
-        .debug_bounds("tr-quick-Today")
-        .expect("Today in the drawer");
+        .debug_bounds("tr-quick-Pinned")
+        .expect("Pinned in the drawer");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(!w.mobile.drawer, "the drawer closed under the page");
-        assert_eq!(w.view, View::List(Quick::Today));
+        assert_eq!(w.view, View::Pinned);
     });
     assert!(
-        cx.debug_bounds("quick-row").is_some(),
-        "the page fills the pane"
+        cx.debug_bounds("pinned-heading").is_some(),
+        "the Pinned page"
     );
+    let note_row = cx
+        .debug_bounds("pinned-row")
+        .expect("the pinned note's row");
+    cx.simulate_click(note_row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current.as_deref(), Some(note.as_str()));
+    });
     cx.simulate_keystrokes("cmd-[");
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| assert_eq!(w.view, View::Doc));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Pinned, "Back returns to Pinned")
+    });
+}
+
+/// Ux-simplify slice 9 (folder pages unchanged) in the drawer: a folder row's chevron
+/// folds it (drawer stays), its name opens the folder page (drawer closes over it).
+#[gpui::test]
+fn the_phone_drawer_folder_row_folds_and_opens(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    draw(cx, &ws, (390., 844.));
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        let note = w.current.clone().expect("the note is open");
+        let folder = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.note.is_none())
+            .map(|e| e.id.clone())
+            .expect("the folder");
+        (note, folder)
+    });
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    let was_open = ws.read_with(cx, |w, _| w.expanded.contains(&folder));
+    let fold = cx.debug_bounds("folder-fold").expect("the folder chevron");
+    cx.simulate_click(fold.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.mobile.drawer, "folding keeps the drawer open");
+        assert_eq!(w.view, View::Doc, "folding stays on the note");
+        assert_eq!(w.current.as_deref(), Some(note.as_str()));
+        assert_eq!(w.expanded.contains(&folder), !was_open);
+    });
+    let row = cx
+        .update(|window, _| window.debug_bounds(&format!("tr-doc-{folder}")))
+        .expect("the folder row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the drawer closed over the page");
+        assert_eq!(w.view, View::Folder);
+        assert_eq!(w.folder_current.as_deref(), Some(folder.as_str()));
+    });
 }
 
 /// The phone's top-left control opens the library as a drawer over the note (owner's change, 5 Dec
@@ -893,11 +1099,20 @@ fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext)
             .map(|e| e.id.clone())
             .expect("the folder")
     });
-    let (hidden, items, rows) = ws.read_with(cx, |w, _| {
+    let (hidden, items, rows, head) = ws.read_with(cx, |w, _| {
+        let section = |kind: crate::delu_shell::Quick| -> usize {
+            let n = w.sidebar_model.quick[kind.index()].len();
+            if !kind.present(n) {
+                return 0;
+            }
+            let (shown, show_all) = w.quick_section_rows(kind, n);
+            1 + shown + usize::from(show_all)
+        };
         (
             w.sidebar_model.rows.iter().position(|r| r.hidden.is_some()),
             w.mobile.library_list.as_ref().map_or(0, |l| l.item_count()),
             w.sidebar_model.rows.len(),
+            section(crate::delu_shell::Quick::Today) + section(crate::delu_shell::Quick::Inbox) + 3,
         )
     });
     let at = hidden.expect("the phone's rows carry the reveal row");
@@ -907,8 +1122,8 @@ fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext)
     );
     assert_eq!(
         items,
-        rows + 5,
-        "the tree plus the quick rows and the label"
+        rows + head,
+        "the tree plus the Today/Inbox sections, Pinned, Graph and the label"
     );
     let name: &'static str = Box::leak(format!("tr-show-all-{essays}").into_boxed_str());
     let row = cx.debug_bounds(name).expect("the Show all row is drawn");
@@ -1797,16 +2012,25 @@ fn the_phone_library_footer_keeps_the_name_and_count(cx: &mut TestAppContext) {
     );
 }
 
-/// UI audit F01/F02 probe: at phone width, a tap on each drawn row centre must open that row's
-/// screen — in the full-screen library, on the Today page, and on the Settings list across
-/// repeated visits (the audit saw the hit area drift down one row per visit). Back from Today
-/// must leave through the layer/history steps, never trap.
+/// UI audit F01/F02 probe, updated for ux-simplify slice 9: at phone width, a tap on each
+/// drawn row centre must do that row's job — in the full-screen library, the Today header
+/// folds its section in place and a section note opens the note; on the Settings list
+/// across repeated visits, the General row opens General every time (the audit saw the
+/// hit area drift down one row per visit). Back from the note lands on the library and
+/// never traps.
 #[gpui::test]
 fn phone_list_row_centres_open_their_screens(cx: &mut TestAppContext) {
-    use crate::delu_shell::Quick;
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
-    // Full-screen phone library: Today row centre opens Today.
+    let first_today = ws.read_with(cx, |w, _| {
+        w.sidebar_model.quick[0]
+            .first()
+            .and_then(|ix| w.entries.get(*ix))
+            .map(|e| e.id.clone())
+            .expect("a Today note")
+    });
+    let note_row = format!("tr-today-note-{first_today}");
+    // Full-screen phone library: the Today header folds its section in place.
     ws.update(cx, |w, cx| w.show_view(View::Default, cx));
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
@@ -1817,27 +2041,36 @@ fn phone_list_row_centres_open_their_screens(cx: &mut TestAppContext) {
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::List(Quick::Today), "Today row centre")
+        assert_eq!(w.view, View::Default, "the header opens no page");
+        assert!(w.shell.quick_closed[0], "the section folded");
     });
-    // On Today: a note row centre opens the note.
-    let row = cx.debug_bounds("quick-row").expect("a note row on Today");
+    assert!(
+        cx.update(|window, _| window.debug_bounds(&note_row))
+            .is_none(),
+        "its notes folded away"
+    );
+    // Unfold again (hit areas must not drift: the same centre, the same row), then a
+    // section note's centre opens the note.
+    let today = cx
+        .debug_bounds("tr-quick-Today")
+        .expect("Today folded in the library");
+    cx.simulate_click(today.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    let row = cx
+        .update(|window, _| window.debug_bounds(&note_row))
+        .expect("a Today note row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::Doc, "note row centre opens the note")
+        assert_eq!(w.view, View::Doc, "note row centre opens the note");
+        assert_eq!(w.current.as_deref(), Some(first_today.as_str()));
     });
-    // Back from the note returns (never a trap), then Back from Today lands on the library.
+    // Back from the note lands on the library (never a trap).
     ws.update_in(cx, |w, window, cx| w.android_back(window, cx));
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
-    let view = ws.read_with(cx, |w, _| w.view);
-    assert!(view != View::Doc, "Back leaves the note");
-    if view == View::List(Quick::Today) {
-        ws.update_in(cx, |w, window, cx| w.android_back(window, cx));
-        cx.run_until_parked();
-        draw(cx, &ws, (390., 844.));
-    }
     ws.read_with(cx, |w, _| {
         assert_eq!(w.view, View::Default, "Back lands on the library")
     });
