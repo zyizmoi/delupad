@@ -17,6 +17,10 @@
 #   3. An idle check with the demo library: 30 s of the android_main
 #      thread's ticks and voluntary context switches against
 #      android.idle_* in cicd/budgets.json.
+#   4. Energy by ODPM power rail (slice 1a): one typing capture with
+#      tools/perf/android_energy_probe.py, printed per rail (mJ/mW) against the proposed
+#      android.energy_* budgets as a WARNING only. It never fails this step until the
+#      owner accepts a binding number.
 #
 # Phone rules honored: no settings changed outside Delu Pad (no rotation,
 # no screen timeout), no uninstall, no pm clear, demo library only, the
@@ -235,6 +239,47 @@ else
   echo "pixel idle: could not sample the android_main thread" >&2
 fi
 
+
+# Energy by rail (slice 1a): one typing capture under the lease this step already holds
+# (PIXEL_HOLDER_PID=$$ is what the probe's pixel_input guard checks). Warning only: the
+# budgets are 'proposed' until the owner accepts them, so an over-max or missing-rails
+# result prints a WARNING line and never fails the step.
+export PIXEL_HOLDER_PID=$$
+energy_rc=0
+python3 tools/perf/android_energy_probe.py --scenario typing --apk "$apk" --skip-install \
+  --out "$out_dir/energy" 2>&1 | tee "$out_dir/energy.log" || energy_rc=$?
+python3 - "$out_dir/energy.log" "$energy_rc" cicd/budgets.json <<'PY' || true
+import json, sys
+log_path, energy_rc, budgets_path = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+budgets = json.load(open(budgets_path))
+rows = {}
+for line in open(log_path):
+    line = line.strip()
+    if line.startswith('{"scenario"'):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        rows[r.get("window")] = r
+if not rows:
+    print(f"pixel energy: WARNING probe produced no rail numbers (exit {energy_rc}); not failing the step (slice 1a, warning first)")
+    sys.exit(0)
+for window, key in (("typing", "android.energy_typing_mw"), ("idle-tail", "android.energy_idle_mw")):
+    r = rows.get(window)
+    limit = budgets.get(key, {}).get("max")
+    if r is None:
+        print(f"pixel energy: WARNING no {window} window in the capture; not failing the step")
+        continue
+    total = r.get("total_mw")
+    top = max(r.get("rails") or [], key=lambda x: x.get("avg_mw") or 0, default=None)
+    top_s = f", top rail {top['rail']} {top['avg_mw']:.0f} mW" if top else ", no rails reported (ODPM absent?)"
+    if total is None:
+        print(f"pixel energy: WARNING {window}: no rail totals{top_s}; not failing the step")
+    elif limit is not None and total > limit:
+        print(f"pixel energy: WARNING {window} total {total:.0f} mW over proposed max {limit:.0f} mW{top_s} (warning only until the owner accepts the budget)")
+    else:
+        print(f"pixel energy: {window} total {total:.0f} mW within proposed max {limit} mW{top_s}")
+PY
 adb -s "$serial" shell am force-stop "$package" >/dev/null 2>&1 || true
 if (( verdict_rc != 0 )); then
   echo "pixel: frame budgets failed (see pixel frames FAIL above)" >&2

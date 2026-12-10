@@ -205,7 +205,6 @@ fn bar_controls_answer_where_they_paint_after_a_move(cx: &mut TestAppContext) {
     let controls = [
         "sidebar-toggle",
         "reader-check",
-        "reader-mode",
         "doc-more",
         "bb-search",
         "bb-notes",
@@ -232,7 +231,7 @@ fn bar_controls_answer_where_they_paint_after_a_move(cx: &mut TestAppContext) {
             let mut seen = 0;
             for sel in controls {
                 let Some(b) = cx.debug_bounds(sel) else {
-                    continue; // this width's margin is the gutter, so no cadence header (the phone's schedule lives in Settings)
+                    continue; // this control is not drawn at this width
                 };
                 seen += 1;
                 assert!(

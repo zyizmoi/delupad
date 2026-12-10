@@ -413,7 +413,10 @@ fn block_drag_drop_shows_moved_undo_toast_that_undoes_the_move(cx: &mut TestAppC
         .expect("the handle is drawn");
     // The grip half of the handle (its left 21 px is the plus, which opens the add menu).
     let grip = handle.origin + gpui::point(px(32.), px(13.));
-    let target = caret_point(&ws, cx, second, second_len) + point(px(20.), px(10.));
+    // Past the second paragraph: the drop probe rides `pointer - grab` (the press sits
+    // on the first line now), so landing the pointer 10 px into the neighbour's line
+    // probes its upper half and drops back in the original slot.
+    let target = caret_point(&ws, cx, second, second_len) + point(px(20.), px(34.));
     cx.simulate_mouse_down(grip, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.simulate_mouse_move(
         target,

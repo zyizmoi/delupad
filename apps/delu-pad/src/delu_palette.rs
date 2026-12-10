@@ -9,7 +9,7 @@ use gpui::*;
 
 use crate::app::Workspace;
 use crate::delu_mobile::{self, Layout};
-use crate::delu_settings::kbd;
+use crate::delu_settings::{Cadence, kbd};
 use crate::delu_theme::{self as delu, Oklch, Token};
 use crate::settings::display_title;
 use crate::theme;
@@ -19,6 +19,11 @@ use crate::theme;
 pub(crate) enum Act {
     /// Delu reads the note now.
     CheckMe,
+    /// Delu reads only when the writer asks (the schedule's palette commands; Settings › Delu
+    /// is the schedule's one home, and these set the same choice from the keyboard).
+    CadenceParagraph,
+    CadenceFive,
+    CadenceOnAsk,
     /// Turn the block under the caret into a to-do.
     TurnTodo,
     /// Hide the sidebar and the margin.
@@ -124,7 +129,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 35] = [
+pub(crate) const COMMANDS: [Cmd; 38] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -164,6 +169,30 @@ pub(crate) const COMMANDS: [Cmd; 35] = [
         icon: "delu-mark",
         keys: &[],
         act: Act::CheckMe,
+        action: None,
+    },
+    Cmd {
+        title: "Read after each paragraph",
+        sub: Some("When Delu reads"),
+        icon: "delu-mark",
+        keys: &[],
+        act: Act::CadenceParagraph,
+        action: None,
+    },
+    Cmd {
+        title: "Read every 5 minutes",
+        sub: Some("When Delu reads"),
+        icon: "delu-mark",
+        keys: &[],
+        act: Act::CadenceFive,
+        action: None,
+    },
+    Cmd {
+        title: "Read only when I ask",
+        sub: Some("When Delu reads"),
+        icon: "delu-mark",
+        keys: &[],
+        act: Act::CadenceOnAsk,
         action: None,
     },
     Cmd {
@@ -936,6 +965,17 @@ impl Workspace {
             .collect()
     }
 
+    /// Picks when Delu reads from a palette command: the same saved choice Settings › Delu
+    /// carries. While the consent sheet holds Delu, the choice is the sheet's question
+    /// (Review), never a silent write; the bridge follows the save through `set_pref`.
+    fn pick_cadence(&mut self, cadence: Cadence, cx: &mut Context<Self>) {
+        if self.reader.consent_held {
+            crate::delu_consent::review(cx);
+        } else {
+            self.set_pref(|p| p.reader.cadence = cadence, cx);
+        }
+    }
+
     /// Runs the row `ix`: a command or opening a note.
     pub(crate) fn run_palette_row(
         &mut self,
@@ -969,6 +1009,9 @@ impl Workspace {
                     Act::CheckMe => {
                         window.dispatch_action(Box::new(crate::delu_reader::CheckMe), cx)
                     }
+                    Act::CadenceParagraph => self.pick_cadence(Cadence::Paragraph, cx),
+                    Act::CadenceFive => self.pick_cadence(Cadence::FiveMinutes, cx),
+                    Act::CadenceOnAsk => self.pick_cadence(Cadence::OnAsk, cx),
                     Act::TurnTodo => {
                         window.dispatch_action(Box::new(crate::editor::keymap::TurnTodo), cx)
                     }
@@ -1445,6 +1488,19 @@ impl Workspace {
                             window,
                         ))
                 });
+                // the schedule commands tick the current choice, as a checked menu row does
+                // (design/menu.rs): a held reader reads only on ask, whatever is saved.
+                let cadence_now = if self.reader.consent_held {
+                    Cadence::OnAsk
+                } else {
+                    crate::settings::prefs().reader.cadence
+                };
+                let is_now = matches!(
+                    (cmd.act, cadence_now),
+                    (Act::CadenceParagraph, Cadence::Paragraph)
+                        | (Act::CadenceFive, Cadence::FiveMinutes)
+                        | (Act::CadenceOnAsk, Cadence::OnAsk)
+                );
                 base.child(icon_cell(cmd.icon))
                     .child(
                         div()
@@ -1456,14 +1512,29 @@ impl Workspace {
                             .child(title)
                             .children(sub),
                     )
-                    .child(div().flex_none().flex().items_center().gap(px(4.)).when(
-                        pm.caps_shown(cmd.act),
-                        |d| {
-                            d.children(caps.into_iter().map(|cap| {
-                                kbd(cap.clone()).debug_selector(|| format!("pal-cap-{cap}"))
-                            }))
-                        },
-                    ))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .when(is_now, |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(16.))
+                                        .flex()
+                                        .justify_center()
+                                        .debug_selector(|| "pal-cadence-now".into())
+                                        .child(crate::design::icon("check", 16., ink(Token::Ink))),
+                                )
+                            })
+                            .when(pm.caps_shown(cmd.act), |d| {
+                                d.children(caps.into_iter().map(|cap| {
+                                    kbd(cap.clone()).debug_selector(|| format!("pal-cap-{cap}"))
+                                }))
+                            }),
+                    )
                     .into_any_element()
             }
             Row::Tag(i) => {
@@ -1815,7 +1886,15 @@ mod tests {
                 .map(|i| COMMANDS[i].title)
                 .collect()
         };
-        assert_eq!(found("graph"), ["Open graph", "Tensions in Graph"]);
+        // "paragraph" holds "graph", so the schedule command answers the query too.
+        assert_eq!(
+            found("graph"),
+            [
+                "Read after each paragraph",
+                "Open graph",
+                "Tensions in Graph"
+            ]
+        );
         assert_eq!(found("connections"), ["Connections of this note"]);
         assert_eq!(found("tension"), ["Tensions in Graph"]);
         assert_eq!(found("proposed"), ["Proposed relations"]);
@@ -1976,6 +2055,9 @@ mod tests {
             "New note",
             "Loose notes",
             "Keyboard shortcuts",
+            "Read after each paragraph",
+            "Read every 5 minutes",
+            "Read only when I ask",
         ] {
             assert!(always.contains(&t), "{t} everywhere");
         }

@@ -59,15 +59,24 @@ per-frame cost with the sections on and off was the same within its software ren
 
 ## 3. Both halves in one file, with a computer
 
-`tools/perf/phone-trace.cfg` records the timeline, process memory and 500 Hz callstacks of
-`app.delu.pad` in a single trace:
+`tools/perf/phone-trace.cfg` records the timeline, process memory, 500 Hz callstacks of
+`app.delu.pad` and the Android power source (battery counters plus the ODPM power rails,
+`collect_power_rails: true`) in a single trace. The config and the output live under
+`/data/misc/perfetto-configs/` and `/data/misc/perfetto-traces/` on the Pixel: measured in
+Dec 2026, `/data/local/tmp/` is permission-denied for the config (the light-mode frames
+probe already wrote its traces under `/data/misc/perfetto-traces/`).
 
 ```sh
-adb push tools/perf/phone-trace.cfg /data/local/tmp/
-adb shell perfetto --txt -c /data/local/tmp/phone-trace.cfg \
-                   -o /sdcard/Download/phone-trace.pftrace
-# 30 s: start it, then do the gesture. Taildrop the file from Download to the Mac.
+adb push tools/perf/phone-trace.cfg /data/misc/perfetto-configs/
+adb shell perfetto --txt -c /data/misc/perfetto-configs/phone-trace.cfg \
+                   -o /data/misc/perfetto-traces/phone-trace.pftrace
+# 30 s: start it, then do the gesture. adb pull the trace from perfetto-traces.
 ```
+
+For the energy numbers by rail from such a trace (or the whole capture driven for you),
+use `just pixel-energy <scenario>` (`tools/perf/android_energy_probe.py`); it also
+reports time-weighted cpufreq and per-thread wakeups for the same window. See
+`docs/development/profiling.md`.
 
 Or record the same config from Chrome: `ui.perfetto.dev` → *Record new trace* → *Load config* →
 `tools/perf/phone-trace.cfg`, with the phone attached by USB (WebUSB).
