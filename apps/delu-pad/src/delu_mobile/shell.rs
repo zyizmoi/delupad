@@ -2428,7 +2428,7 @@ impl Workspace {
                                 // width: a 48 px touch target, no count and no tension tile.
                                 div()
                                     .id("phone-conn")
-                                    .when(cfg!(test), |d| d.debug_selector(|| "phone-conn".into()))
+                                    .debug_selector(|| "phone-conn".into())
                                     .no_drag()
                                     .w(px(48.))
                                     .h(px(48.))
@@ -2466,6 +2466,9 @@ impl Workspace {
                                                 .bg(ink),
                                         )
                                     })
+                                    .child(crate::joyride::anchor_marker(
+                                        self.joyride.anchor_cell(crate::joyride::Anchor::Links),
+                                    ))
                                     .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
                             }),
                     )
@@ -2580,6 +2583,8 @@ impl Workspace {
             }),
             listening: self.voice.listening(),
             troubled: self.reader.troubled(),
+            joyride_check: self.joyride.anchor_cell(crate::joyride::Anchor::CheckMe),
+            joyride_search: self.joyride.anchor_cell(crate::joyride::Anchor::Search),
         };
         phone_bottom_bar(
             count,

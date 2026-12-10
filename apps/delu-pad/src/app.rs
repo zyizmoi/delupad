@@ -954,6 +954,8 @@ pub struct Workspace {
     /// The built-in "Network and privacy" guide, read-only, when the library has no such note (the
     /// viewer never imports one; owner decision, 5 Dec 2026).
     pub(crate) guide: Option<std::rc::Rc<Vec<crate::model::Block>>>,
+    /// The joyride tour's per-window state (joyride.rs); the seen flag itself is a preference.
+    pub(crate) joyride: crate::joyride::Tour,
     _subs: Vec<Subscription>,
 }
 
@@ -1483,6 +1485,7 @@ impl Workspace {
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
             guide: None,
+            joyride: Default::default(),
             _subs: subs,
         };
         ws.sort();
@@ -4494,6 +4497,7 @@ impl Workspace {
         page_menus.extend(self.gx_scope_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
         page_menus.extend(self.consent_layer(window, cx));
+        page_menus.extend(self.joyride_layer(window, cx));
         let theme_menu = self.render_theme_menu(window, cx);
         let pref_menu = self.render_pref_menu(window, cx);
         let font_menu = self.render_font_menu(window, cx);
@@ -5285,6 +5289,12 @@ impl Workspace {
                 }
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.consent_key(k.key.as_str(), cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && w.joyride_key(k.key.as_str(), window, cx)
                 {
                     cx.stop_propagation();
                     return;

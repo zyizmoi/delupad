@@ -496,6 +496,17 @@ Small empties are a single line in 12 `--ink-3`: "Nothing here yet".
 - Do: say what is true and what to do next.
 - Don't: show sample content. None of it would be the user's. No illustrations, no mascots.
 
+### Joyride cards
+
+Anatomy: a `design::Popover` padded surface (`--raised`, pop shadow, radius 10) at 320 wide (at most 360 on a phone, always the view minus 16). Title 16/650 sans in `--ink`, an optional one line of 13.5/1.42 in `--ink-2` carrying only a fact the screen cannot show, a mono 11 `--ink-3` "n of m" meta, then Skip tour (ghost), Back (outline) and Next/Done (primary, autofocus) from `crate::design` buttons. Controls are 28 with a pointer, 44 on touch, 48 on a phone.
+
+Placement is the shared `place_bar` geometry against the chrome-cut editor view: above the anchor, else below it, else pinned inside, with 8 px kept inside the view and never over the anchored control. A missing anchor skips the stop silently. The first and last cards centre in the editor pane. Motion: arrives over `--dur-long` (the first-run token) with 4 px of travel, leaves over `--dur-exit`; reduced motion draws it at rest. States: shown, hidden under the consent sheet (layer priority 11, under consent's 12), leaving inert through its fade. Dark mode is the same tokens with the raised surface lifted and a pear focus ring. No new primitive: the card is a composition of Popover and Button, so there is no gallery page. Code: `joyride.rs`. Spec: [docs/plans/joyride.md](docs/plans/joyride.md).
+
+<a href="design/joyride/desktop-checkme.png"><img src="design/joyride/desktop-checkme.png" width="420" alt="Joyride Check me stop, desktop, dark"></a>
+<a href="design/joyride/phone-selection.png"><img src="design/joyride/phone-selection.png" width="300" alt="Joyride selection stop, phone, keyboard up"></a>
+
+<a href="design/joyride/desktop-graph.png"><img src="design/joyride/desktop-graph.png" width="420" alt="Joyride Graph stop beside the sidebar Graph row, desktop, dark"></a>
+
 ### Other inherited components
 
 Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crate::design` and are documented in [COMPONENTS.md](docs/ui/COMPONENTS.md). They already draw in Delu colours. Add any new component to the gallery panel (`apps/delu-pad/src/gallery/`, `scripts/components.sh`).
