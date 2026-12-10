@@ -35,6 +35,10 @@ impl Workspace {
             crate::settings::prefs().reader,
         );
         let sensed = self.reader_sense();
+        // The web build has no sync tick to start a saved-on model load; opening a
+        // library is its moment (slice E).
+        #[cfg(target_family = "wasm")]
+        self.web_embed_kick(cx);
         let embedder = self.graph_embedder();
         let spend = self.reader.spend.clone();
         self.graph.update(cx, |g, cx| {
