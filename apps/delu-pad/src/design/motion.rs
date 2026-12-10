@@ -2623,10 +2623,7 @@ mod tests {
         let from2 = (560., 0.);
         let to2 = (80., 31.);
         let d2 = (from2.0 - to2.0, from2.1 - to2.1);
-        let at2 =
-            |q: f32| stream_point(from2, to2, (d2.0 * (1. - q), d2.1 * (1. - q)), right, right);
-        let e1 = 80. / 671.;
-        let e2 = 40. / ((right - 560.) + 31. + (right - 80.));
+        let at2 = |q: f32| {
             stream_point(
                 from2,
                 to2,
@@ -2635,6 +2632,9 @@ mod tests {
                 right,
                 row,
             )
+        };
+        let e1 = (dip + 80.) / 671.;
+        let e2 = (dip + 40.) / (dip + 40. + (right - 80.) + dip);
         assert!(e2 < e1, "later glyph wraps first: {e2} < {e1}");
         assert!((at(e1).0 - right).abs() < 1.);
         assert!((at2(e2).0 - right).abs() < 1.);
@@ -2643,7 +2643,6 @@ mod tests {
         let d3 = (from3.0 - to3.0, from3.1 - to3.1);
         for step in 0..=40 {
             let q = step as f32 / 40.;
-            let p = stream_point(from3, to3, (d3.0 * (1. - q), d3.1 * (1. - q)), right, right);
             let p = stream_point(
                 from3,
                 to3,
@@ -2657,14 +2656,18 @@ mod tests {
                 "up inside column: {p:?}"
             );
             assert!(p.1 >= -0.01 && p.1 <= 31.01, "up between rows: {p:?}");
+            if p.1 > 31. - dip + 1. {
                 assert!(
                     (p.0 - from3.0).abs() < 1.,
                     "up on the old row off-slot: {p:?}"
                 );
+            }
+            if p.1 < dip - 1. {
                 assert!(
                     (p.0 - to3.0).abs() < 1.,
                     "up on the new row off-slot: {p:?}"
                 );
+            }
         }
         assert_eq!(stream_point(from3, to3, d3, right, right, row), from3);
         assert_eq!(stream_point(from3, to3, (0., 0.), right, right, row), to3);
@@ -2717,7 +2720,6 @@ mod tests {
         let md = (mfrom.0 - mto.0, mfrom.1 - mto.1);
         for step in 0..=40 {
             let q = step as f32 / 40.;
-            let p = stream_point(mfrom, mto, (md.0 * (1. - q), md.1 * (1. - q)), right, right);
             let p = stream_point(
                 mfrom,
                 mto,
@@ -2738,7 +2740,6 @@ mod tests {
         assert_eq!(flow_q((0., 0.), delta), 1.);
         let q = flow_q((delta.0 * 0.5, delta.1 * 0.5 + 40.), delta);
         assert!((0. ..=1.).contains(&q), "projected q {q}");
-        let pr = stream_point(from, to, (delta.0 * 0.5, delta.1 * 0.5 + 40.), right, right);
         let pr = stream_point(
             from,
             to,
