@@ -3,8 +3,9 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    SIZES, WORDS, draw, editor_focused, long_note, note_place, open, open_files, open_in_subfolder,
-    open_in_subfolder_titled, open_with_note, open_with_text, open_with_two_notes, set_note_place,
+    SIZES, WORDS, assert_inside, draw, editor_focused, long_note, note_place, open, open_files,
+    open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text,
+    open_with_two_notes, set_note_place,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -750,6 +751,18 @@ fn the_note_sheet_opens_on_details_switches_tabs_and_esc_closes(cx: &mut TestApp
             props.contains(&("tags".to_owned(), "cities".to_owned())),
             "{w}: {props:?}"
         );
+        if w == 390. {
+            // Compact stacks the Location card: the path wraps on full-width lines
+            // inside the card instead of ellipsising beside the button.
+            assert_inside(cx, "note-sheet-location", "note-sheet-path");
+            let path = cx
+                .debug_bounds("note-sheet-path")
+                .expect("the Location path");
+            assert!(
+                path.size.height > px(21.),
+                "390: the Location path wraps instead of ellipsising: {path:?}"
+            );
+        }
         for (probe, want) in [
             ("note-tab-properties", NoteTab::Properties),
             ("note-tab-history", NoteTab::History),

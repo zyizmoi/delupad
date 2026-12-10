@@ -281,7 +281,7 @@ fn tab_bar(tab: NoteTab, cx: &mut Context<Workspace>) -> AnyElement {
 /// The open tab's content, in the sheet's one scrolling body.
 fn sheet_body(sheet: &NoteSheet, compact: bool, cx: &mut Context<Workspace>) -> AnyElement {
     let inner: AnyElement = match sheet.tab {
-        NoteTab::Details => details_body(&sheet.info),
+        NoteTab::Details => details_body(&sheet.info, compact),
         NoteTab::Properties => properties_body(&sheet.props, compact),
         NoteTab::History => history_body(&sheet.versions, cx),
     };
@@ -295,7 +295,7 @@ fn sheet_body(sheet: &NoteSheet, compact: bool, cx: &mut Context<Workspace>) -> 
         .into_any_element()
 }
 
-fn details_body(info: &DocInfo) -> AnyElement {
+fn details_body(info: &DocInfo, compact: bool) -> AnyElement {
     let section = |title: &'static str| {
         div()
             .text_size(px(13.))
@@ -345,78 +345,152 @@ fn details_body(info: &DocInfo) -> AnyElement {
         .flex_col()
         .child(section(crate::settings::text("概览")))
         .child(grid(vec![
-            tile(crate::settings::text("创建时间"), format_date(info.created), false),
+            tile(
+                crate::settings::text("创建时间"),
+                format_date(info.created),
+                false,
+            ),
             tile(
                 crate::settings::text("最近修改"),
                 format_relative(info.modified),
                 false,
             ),
         ]))
-        .child(div().mt(px(24.)).child(section(crate::settings::text("文档统计"))))
+        .child(
+            div()
+                .mt(px(24.))
+                .child(section(crate::settings::text("文档统计"))),
+        )
         .child(grid(vec![
-            tile(crate::settings::text("总字数"), info.words.to_string(), true),
-            tile(crate::settings::text("总字符数"), info.chars.to_string(), true),
+            tile(
+                crate::settings::text("总字数"),
+                info.words.to_string(),
+                true,
+            ),
+            tile(
+                crate::settings::text("总字符数"),
+                info.chars.to_string(),
+                true,
+            ),
             tile(crate::settings::text("大小"), format_size(info.size), true),
         ]))
         // 存储位置: the file itself, edited where it is — what 打开 means, and what 导入 copied into.
-        .child(div().mt(px(24.)).child(section(crate::settings::tr("存储位置", "Location"))))
+        .child(
+            div()
+                .mt(px(24.))
+                .child(section(crate::settings::tr("存储位置", "Location"))),
+        )
         .when_some(info.path.clone(), |d, path| {
-            d.child(
-                div()
-                    .mt(px(12.))
-                    .w_full()
-                    .px(px(16.))
-                    .py(px(10.))
-                    .rounded(px(crate::design::R))
-                    .bg(crate::design::color::muted())
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .line_height(px(20.))
-                                    .text_color(crate::design::color::foreground())
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(crate::ui::tilde(&path)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .line_height(px(18.))
-                                    .text_color(crate::design::color::muted_foreground())
-                                    .child(
-                                        if info.local {
-                                            crate::settings::tr(
-                                                "单独打开的文件：在原位置编辑，改动直接写回这个文件",
-                                                "Opened on its own: edited where it is, changes go straight back to this file",
-                                            )
-                                            .to_string()
-                                        } else {
-                                            crate::localized_format!(
-                                                "在「{}」文件夹里：改动直接写入这个文件",
-                                                "In the “{}” folder: changes go straight into this file",
-                                                info.place
-                                            )
-                                        },
-                                    ),
+            let explain = if info.local {
+                crate::settings::tr(
+                    "单独打开的文件：在原位置编辑，改动直接写回这个文件",
+                    "Opened on its own: edited where it is, changes go straight back to this file",
+                )
+                .to_string()
+            } else {
+                crate::localized_format!(
+                    "在「{}」文件夹里：改动直接写入这个文件",
+                    "In the “{}” folder: changes go straight into this file",
+                    info.place
+                )
+            };
+            // On Compact the path gets its own full-width lines (wrapping, never
+            // ellipsised) and the button sits under the explanation; wide keeps the
+            // one-row card with the path ellipsised to the room beside the button.
+            if compact {
+                d.child(
+                    div()
+                        .id("note-sheet-location")
+                        .debug_selector(|| "note-sheet-location".into())
+                        .mt(px(12.))
+                        .w_full()
+                        .px(px(16.))
+                        .py(px(10.))
+                        .rounded(px(crate::design::R))
+                        .bg(crate::design::color::muted())
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .id("note-sheet-path")
+                                        .debug_selector(|| "note-sheet-path".into())
+                                        .w_full()
+                                        .text_size(px(13.))
+                                        .line_height(px(20.))
+                                        .text_color(crate::design::color::foreground())
+                                        .child(crate::ui::tilde(&path)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .line_height(px(18.))
+                                        .text_color(crate::design::color::muted_foreground())
+                                        .child(explain),
+                                ),
+                        )
+                        .child(
+                            div().flex().child(
+                                crate::design::Button::outline("note-sheet-reveal")
+                                    .sized(crate::design::ButtonSize::Sm)
+                                    .label(crate::local_folders::show_in_files())
+                                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
                             ),
-                    )
-                    .child(
-                        crate::design::Button::outline("note-sheet-reveal")
-                            .sized(crate::design::ButtonSize::Sm)
-                            .label(crate::local_folders::show_in_files())
-                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
-                    ),
-            )
+                        ),
+                )
+            } else {
+                d.child(
+                    div()
+                        .id("note-sheet-location")
+                        .debug_selector(|| "note-sheet-location".into())
+                        .mt(px(12.))
+                        .w_full()
+                        .px(px(16.))
+                        .py(px(10.))
+                        .rounded(px(crate::design::R))
+                        .bg(crate::design::color::muted())
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .id("note-sheet-path")
+                                        .debug_selector(|| "note-sheet-path".into())
+                                        .text_size(px(13.))
+                                        .line_height(px(20.))
+                                        .text_color(crate::design::color::foreground())
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(crate::ui::tilde(&path)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .line_height(px(18.))
+                                        .text_color(crate::design::color::muted_foreground())
+                                        .child(explain),
+                                ),
+                        )
+                        .child(
+                            crate::design::Button::outline("note-sheet-reveal")
+                                .sized(crate::design::ButtonSize::Sm)
+                                .label(crate::local_folders::show_in_files())
+                                .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                        ),
+                )
+            }
         })
         .into_any_element()
 }
@@ -474,11 +548,6 @@ fn delta_text(delta: Option<(usize, usize)>) -> String {
         Some((0, r)) => crate::localized_format!("−{} 行", "−{} lines", r),
         Some((a, r)) => crate::localized_format!("+{} 行 −{} 行", "+{} −{} lines", a, r),
     }
-}
-
-fn hhmm(secs: u64) -> String {
-    let (_, _, _, h, mi) = crate::time::civil(secs);
-    format!("{h:02}:{mi:02}")
 }
 
 fn history_body(versions: &[NoteVersion], cx: &mut Context<Workspace>) -> AnyElement {
@@ -547,11 +616,11 @@ fn history_body(versions: &[NoteVersion], cx: &mut Context<Workspace>) -> AnyEle
                 .child(
                     div()
                         .flex_none()
-                        .w(px(44.))
+                        .w(px(118.))
                         .text_size(px(13.))
                         .line_height(px(20.))
                         .text_color(crate::design::color::foreground())
-                        .child(hhmm(secs)),
+                        .child(format_time(secs)),
                 )
                 .child(
                     div()
@@ -583,14 +652,6 @@ fn history_body(versions: &[NoteVersion], cx: &mut Context<Workspace>) -> AnyEle
                                 .text_ellipsis()
                                 .child(delta_text(v.delta)),
                         ),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(12.))
-                        .line_height(px(18.))
-                        .text_color(crate::design::color::muted_foreground())
-                        .child(format_time(secs)),
                 ),
         );
     }
