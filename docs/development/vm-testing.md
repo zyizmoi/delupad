@@ -53,7 +53,7 @@ wgpu renders on Mesa's software Vulkan (lavapipe); the guest driver pins
 
 | `--session` | What runs |
 |---|---|
-| `hyprland` | Hyprland with its aquamarine headless backend first, DRM on the virtio-gpu device if the seat allows; then seatd; then nested under a headless sway; else sway (the effective session is recorded in `out/session.txt`) |
+| `hyprland` | Hyprland in the autologin tty1 logind seat (provisioned in the golden; the effective session is recorded in `out/session.txt`), then direct DRM/headless, seatd, nested under headless sway, else sway |
 | `sway` | `sway --headless` (wlroots headless backend) |
 | `x11` | Xvfb (last-resort fallback; no fractional scaling) |
 
@@ -146,11 +146,24 @@ demo library — the guest never sees host notes.
   gone at the next boot): `tart stop` can cut power before dirty pages
   land (`dnf` fsyncs, `install` does not). Both guest provisioners `sync`
   before returning; keep it that way.
-- Hyprland still will not start headless in the Tart guest (all attempts
-  in `out/hyprland-attempt*.log`): aquamarine's DRM session never
-  activates through seatd from a `tart exec` session (no VT/logind seat),
-  and nested Hyprland needs a dmabuf parent. Sway `--headless` with
-  `WLR_RENDERER=pixman` is the working Wayland path; the effective session
-  is recorded in `out/session.txt`.
-- macOS first launch takes 20-35 s in the guest (loading page). The
-  devtools scripts wait it out; shots taken earlier show the loading page.
+- Hyprland will not start from a `tart exec` session (no logind seat: aquamarine's DRM backend
+  never activates, seatd included). The golden provisions a getty autologin on tty1 whose
+  login profiles run Hyprland in that seat session; `run-all` attempt 0 adopts it (sockets under
+  `/run/user/<uid>`) and records `hyprland (autologin-seat)` in `out/session.txt`. On failure
+  `out/hyprland-autologin-diag.txt` has the sessions, unit, Hyprland log and crash reports.
+  The autologin loop is `$LIB/hypr-autologin.sh`, hooked from `.profile`/`.zprofile`/
+  `.bash_profile` (a `.profile`-only hook never ran: the autologin shell does not source it).
+- Clipboard/IME probes focus the editor by opening the note from the palette (Ctrl+K):
+  Escape from Graph does not reliably refocus it, and ydotool clicks do not work in the image
+  (no uinput permission; `out/ydotool-diag.txt`). Under Hyprland the clipboard write works
+  (`wl-paste` types + readback in `out/`); under sway the same key sequence still loses keys
+  after palette close. IME: fcitx5 pinyin preedit reaches the editor as marked text; in this
+  headless harness Space commits the latin preedit (no candidate window) — candidate
+  selection needs an interactive session to judge.
+- macOS guest "Loading the library" page stuck (cold-load stall): not the listing (app log:
+  listed in ~1.5 s; Spotlight indexing is already disabled in the golden). The loading fade
+  is frame-driven (starts on the 2nd frame drawn after the listing lands) and the parked
+  headless window gets no display-link frames during the scripted wait, so the cover never
+  faded until an event forced frames. Fixed app-side: `loading::Phase` drops the cover by
+  the clock (`FRAMELESS_GONE`, 5 s) when no frame arrives instead of holding it forever.
+  Evidence harvest per run: `out/diag-*.txt` (mdutil status) and `out/app-log-*.log`.

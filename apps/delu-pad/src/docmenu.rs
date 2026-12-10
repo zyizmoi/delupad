@@ -702,7 +702,7 @@ impl Workspace {
             .tip_right(
                 crate::settings::tr(
                     "只留正文，鼠标移到顶部可退出",
-                    "Just the page; point at the top to exit",
+                    "Only the page. Point at the top to leave.",
                 ),
                 None,
             )
@@ -721,13 +721,6 @@ impl Workspace {
                 )
                 .debug_selector(|| "dm-view-on-top".into())
                 .switch(on_top)
-                .tip_right(
-                    crate::settings::tr(
-                        "窗口会一直显示在其他应用的窗口之上",
-                        "Stays above other apps' windows",
-                    ),
-                    None,
-                )
                 .on_hover(hover_to(DocSub::View))
                 .on_click(cx.listener(move |w, _, window, cx| w.set_on_top(!on_top, window, cx)))
                 .into_any_element(),

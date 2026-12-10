@@ -10,10 +10,10 @@
 #      is never copied or published). Installed with `install -r` only,
 #      by the probe.
 #   2. tools/perf/android_frames_probe.py: cold/warm drawer open and note
-#      switch frames against cicd/budgets.json (android.navigation_*).
-#      The probe's blink-draw 10 ms target is a warning line in CI (the
-#      caret blink re-renders the Workspace root; measured 16-21 ms) and
-#      stays a failure in manual probe runs. See the TODO at the probe run.
+#      switch frames against cicd/budgets.json (android.navigation_*), and
+#      the idle blink draw against the probe's 10 ms target — a hard gate
+#      since the partial-redraw fix (docs/plans/caret-blink-cost.md;
+#      blink draw measured 5.0–5.9 ms after, 17.5–19.7 ms before).
 #   3. An idle check with the demo library: 30 s of the android_main
 #      thread's ticks and voluntary context switches against
 #      android.idle_* in cicd/budgets.json.
@@ -86,6 +86,14 @@ done
 (( unlocked )) || skip "phone locked or not awake after KEYCODE_WAKEUP (locked=$locked)"
 
 print -r -- "pixel: $serial attached, unlocked and free; building personal APK"
+# The shared Pixel may carry a build from a checkout ahead of this one
+# (higher versionCode); `install -r` refuses a downgrade, so build one code
+# above the installed one (DELU_VERSION_CODE_MIN in scripts/version.sh).
+installed_vc=$(adb -s "$serial" shell dumpsys package "$package" 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)
+if [[ -n "$installed_vc" ]]; then
+  export DELU_VERSION_CODE_MIN=$(( installed_vc + 1 ))
+  print -r -- "pixel: installed versionCode $installed_vc; building with DELU_VERSION_CODE_MIN=$DELU_VERSION_CODE_MIN"
+fi
 just apk-personal
 apk="$root/target/android/delu-pad-personal-latest.apk"
 [[ -f "$apk" ]] || { echo "pixel: expected personal APK not found: $apk" >&2; exit 1; }
@@ -103,13 +111,11 @@ PY
 
 # Frame budgets on the phone (install -r inside the probe). The probe exits
 # 1 for a navigation-frame failure and for a blink-draw over its 10 ms
-# target alike; CI gates the first and only warns on the second, so the
-# verdict below reads the probe's per-case JSON rows from its log instead
-# of trusting the exit code alone.
-# TODO(followups): the caret blink re-renders the Workspace root, so blink
-# draws measure 16-21 ms against the 10 ms target (measured 10 Dec 2026).
-# Scoped caret invalidation is the app fix; until it lands, blink is a
-# warning in this step and still a failure in manual probe runs.
+# target alike; this step gates both, so the verdict below reads the
+# probe's per-case JSON rows from its log instead of trusting the exit
+# code alone. Blink draw is a hard gate since the partial-redraw fix
+# (docs/plans/caret-blink-cost.md): measured 5.0–5.9 ms worst over three
+# runs after, against 17.5–19.7 ms before.
 out_dir="$root/target/pixel-probe/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out_dir"
 probe_rc=0
@@ -142,8 +148,10 @@ if over:
     sys.exit(1)
 print(f"pixel frames: navigation worst within {nav_max} ms over {len(rows)} runs")
 if blink_worst is not None and blink_worst > blink_target:
-    print(f"pixel blink: WARN blink over target: worst draw {blink_worst:.1f} ms > {blink_target:.1f} ms target "
-          "(warning only in CI; known issue pending the app fix, see cicd/README.md)")
+    print(f"pixel blink: FAIL blink over target: worst draw {blink_worst:.1f} ms > {blink_target:.1f} ms target")
+    sys.exit(1)
+if blink_worst is not None:
+    print(f"pixel blink: worst draw {blink_worst:.1f} ms within {blink_target:.1f} ms target")
 sys.exit(0)
 PY
 )

@@ -908,20 +908,9 @@ impl Editor {
             );
         }
         let content_h = row_h * results.len() as f32 + 2. * 28.8 + 12.;
-        let view_h = content_h.min(max_h) + 52.;
+        let view_h = content_h.min(max_h) + 16.;
         let vh = limit;
         let thumb = self.slash_bar.render(&self.slash_scroll);
-        let footer = div()
-            .flex_none()
-            .px(px(14.))
-            .py(px(8.))
-            .border_t_1()
-            .border_color(ink(Token::Rule))
-            .bg(ink(Token::Paper2))
-            .text_size(px(12.))
-            .line_height(px(16.8))
-            .text_color(ink(Token::Ink3))
-            .child("The grey text is what lands in the file. Type it instead and skip the menu.");
         let menu = div()
             .id("slash-menu")
             .relative()
@@ -940,9 +929,7 @@ impl Editor {
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .child(list)
             .child(thumb)
-            .when(!phone, |d| {
-                d.child(footer.text_size(px(if touch { 13. } else { 12. })))
-            });
+            .when(!phone, |d| d);
         // it drops 4 px away from its anchor as it fades in, once per opening
         let above = !phone && beside.is_none() && vh - f32::from(anchor_bottom.y) < 240.;
         let menu = crate::design::motion::arrive("slash-menu-arrive", menu)
@@ -1805,9 +1792,11 @@ impl Editor {
         let (ep, elh) = self.point_of(e)?;
         let (hp, _) = self.point_of(sel.head)?;
         // The bar is centred on the selection focus and floats 5px
-        // above the first line box (below the last one when there is no room).
+        // above the first line box (below the last one when there is no room),
+        // placed by the shared selection-bar placement against this pane: the
+        // pane starts under the top bar and ends above the status bar and the
+        // Connections panel, so flipping and clamping cannot cover chrome.
         let viewport = self.page.viewport_bounds();
-        let view_top = viewport.top();
         let pane_left = viewport.left() + px(8.);
         let pane_right = viewport.right() - px(8.);
         // Keep the bar inside the text column: the sidebar is another surface, so a bar centred
@@ -1847,13 +1836,22 @@ impl Editor {
         } else {
             (col_left, (pane_right - px(tw)).max(col_left))
         };
-        let x = (hp.x - px(tw / 2.)).max(min_x).min(max_x);
-        let above = sp.y - px(45.) >= view_top;
-        let pos = if above {
-            point(x, sp.y - px(45.))
-        } else {
-            point(x, ep.y + elh + px(5.))
-        };
+        let place = crate::delu_mobile::selection::place_bar(
+            f32::from(sp.y),
+            f32::from(ep.y + elh),
+            f32::from(hp.y),
+            f32::from(hp.x),
+            tw,
+            TOOLBAR_H,
+            5.,
+            crate::delu_mobile::selection::BarView {
+                left: f32::from(min_x),
+                right: f32::from(max_x + px(tw)),
+                top: f32::from(viewport.top()),
+                bottom: f32::from(viewport.bottom()),
+            },
+        );
+        let pos = point(px(place.x), px(place.y));
 
         let head_kind = self
             .core

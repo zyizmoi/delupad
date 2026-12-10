@@ -32,6 +32,10 @@ pub const WAIT: Duration = Duration::from_millis(150);
 pub const SHOW_AFTER: Duration = Duration::from_millis(300);
 const FADE_IN: Duration = Duration::from_millis(220);
 const FADE_OUT: Duration = Duration::from_millis(420);
+/// No frame drawn for this long after the listing landed (a parked or
+/// occluded window gets no display-link frames): drop the cover by the
+/// clock instead of holding it at full opacity until frames resume.
+const FRAMELESS_GONE: Duration = Duration::from_secs(5);
 
 /// What the loading layer looks like at a moment. The layer is a cover in
 /// the page's colour (so the empty page under it never shows) with the
@@ -71,7 +75,9 @@ impl Phase {
                 let out = fading.map_or(0., |f| {
                     secs(now.saturating_duration_since(f)) / secs(FADE_OUT)
                 });
-                if out >= 1. {
+                if out >= 1.
+                    || (fading.is_none() && now.saturating_duration_since(d) > FRAMELESS_GONE)
+                {
                     Phase::Gone
                 } else {
                     Phase::Fading {
@@ -563,6 +569,12 @@ mod tests {
                 cover: 1.,
                 content: 1.
             }
+        );
+        // No frame drawn for 5 s after done (parked/occluded window): the
+        // cover drops by the clock instead of sticking at full opacity.
+        assert_eq!(
+            Phase::at(s, Some(done), None, done + Duration::from_secs(6)),
+            Phase::Gone
         );
         let drawn = done + ms(600);
         let mid = Phase::at(s, Some(done), Some(drawn), drawn + FADE_OUT / 2);

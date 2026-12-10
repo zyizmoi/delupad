@@ -227,6 +227,7 @@ impl PetGraphEngine {
             note: ev.note.clone(),
             block: ev.block,
             exact: ev.anchor.exact.clone(),
+            cut: ev.cut,
         }
     }
 

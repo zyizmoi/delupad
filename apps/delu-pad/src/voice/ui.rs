@@ -583,7 +583,10 @@ impl Workspace {
                             .cursor_pointer()
                             .child(div().size(px(9.)).rounded(px(1.5)).bg(c(Token::Paper)))
                             .child("Stop")
-                            .child(kbd("\u{2318}\u{21e7}M", c(Token::Paper3)))
+                            .child(kbd(
+                                crate::shortcuts::keys("\u{2318}\u{21e7}M"),
+                                c(Token::Paper3),
+                            ))
                             .on_click(cx.listener(|w, _, _, cx| w.voice_stop(cx))),
                     )
                     .children(can_pause.then(|| {
@@ -780,7 +783,7 @@ impl Workspace {
                         .text_size(px(13.5))
                         .text_color(c(Token::Ink2))
                         .cursor_pointer()
-                        .child("Later")
+                        .child("Not now")
                         .child(kbd("esc", ink3))
                         .on_click(cx.listener(|w, _, _, cx| w.voice_dismiss(cx))),
                 ),
@@ -823,7 +826,7 @@ impl Workspace {
             ),
             Target::NewNote => (
                 "New note".to_owned(),
-                "its first words become the title".to_owned(),
+                "Title comes from your first words.".to_owned(),
             ),
             _ => ("Inbox".to_owned(), "Inbox.md, sort it later".to_owned()),
         };
@@ -919,7 +922,7 @@ impl Workspace {
                     .min_h(px(40.))
                     .flex()
                     .items_center()
-                    .child(mono("thinking of a title"))
+                    .child(mono("Thinking of a title\u{2026}"))
                     .into_any_element(),
             ),
             super::TitleState::Proposed => card.proposal.as_ref().map(|p| {
@@ -984,7 +987,6 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(mono("New note \u{b7} title"))
             .child(
                 div()
                     .id("voice-title-box")
