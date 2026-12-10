@@ -500,6 +500,25 @@ impl Scene {
         }
     }
 
+    /// [`Self::fit`] into a usable rect `[x0, y0, x1, y1]` of the canvas instead of the whole
+    /// pane: the zoom fits the rect, and the bounds' centre lands on the rect's centre. The
+    /// first-open card sits over the canvas' top-left (F03); while it shows, the fit keeps
+    /// every note (and its label's start) clear of it.
+    pub(crate) fn fit_in(&self, size: [f32; 2], usable: [f32; 4]) -> Camera {
+        let w = (self.bounds[2] - self.bounds[0]).max(1.);
+        let h = (self.bounds[3] - self.bounds[1]).max(1.);
+        let uw = (usable[2] - usable[0]).max(10.);
+        let uh = (usable[3] - usable[1]).max(10.);
+        let z = (uw / w).min(uh / h).clamp(Camera::MIN, 1.);
+        let cx = (usable[0] + usable[2]) / 2.;
+        let cy = (usable[1] + usable[3]) / 2.;
+        Camera {
+            x: (self.bounds[0] + self.bounds[2]) / 2. - (cx - size[0] / 2.) / z,
+            y: (self.bounds[1] + self.bounds[3]) / 2. - (cy - size[1] / 2.) / z,
+            zoom: z,
+        }
+    }
+
     /// The camera that centres one note at a mid zoom.
     pub(crate) fn centre_on(&self, ix: u32, zoom: f32) -> Camera {
         let p = self.nodes.get(ix as usize).map_or([0., 0.], |n| n.p);
@@ -688,6 +707,9 @@ pub(crate) struct Params<'a> {
     pub(crate) draw: Option<(&'a EdgeId, f32)>,
     /// The depth planes while the camera moves (G5); zero at rest.
     pub(crate) depth: Depth,
+    /// The first-open card's rect in canvas points, while it stands (F03): labels (counts
+    /// included) move aside or drop rather than draw under it.
+    pub(crate) card: Option<[f32; 4]>,
 }
 
 const AREA_OPEN_PX: f32 = 160.;
@@ -1241,8 +1263,11 @@ impl Scene {
                 occupied.push([x - 12., y - 12., x + 12., y + 12.]);
             }
         }
+        if let Some(card) = p.card {
+            occupied.push(card);
+        }
 
-        declutter(&mut f.labels, w, h, &occupied);
+        declutter(&mut f.labels, w, h, &occupied, p.card);
         f
     }
 }
@@ -1266,7 +1291,7 @@ pub(crate) fn fit_block(r: [f32; 4], bounds: [f32; 4], kept: &[[f32; 4]]) -> Opt
     if m[1] < bounds[1] || m[3] > bounds[3] || m[2] > bounds[2] + 0.5 {
         return None;
     }
-    if kept.iter().any(|k| rects_meet(m, *k, 1.)) {
+    if kept.iter().any(|k| rects_meet(m, *k, 3.)) {
         return None;
     }
     Some(dx)
@@ -1276,8 +1301,10 @@ pub(crate) fn fit_block(r: [f32; 4], bounds: [f32; 4], kept: &[[f32; 4]]) -> Opt
 fn label_rect(l: &DrawLabel) -> [f32; 4] {
     let n = l.text.chars().count() as f32;
     let (w, h, dy, centred) = match l.style {
-        LabelStyle::Note | LabelStyle::NoteDim => (n * 6.4, 16., 0., false),
-        LabelStyle::NoteBold => (n * 6.9, 16., 0., false),
+        // F03: the estimates were under the painted 12 px advances, so neighbours' glyphs
+        // touched though their boxes did not. Round up; declutter drops the surplus instead.
+        LabelStyle::Note | LabelStyle::NoteDim => (n * 7.0, 16., 0., false),
+        LabelStyle::NoteBold => (n * 7.6, 16., 0., false),
         LabelStyle::Area => (n * 7.2, 17., 7., true),
         LabelStyle::Keywords => (n * 6.6, 14., 6., true),
         LabelStyle::Count => (n * 6., 14., 0., true),
@@ -1291,25 +1318,62 @@ fn label_rect(l: &DrawLabel) -> [f32; 4] {
 /// kept, or run past an edge, is dropped. Counts inside discs stay. A note the scope singles out tries the
 /// other sides of its point first (above, below, further up and down): in a tight area the six notes of a
 /// folder sit closer than their titles are wide, and the scope exists to name them (QA 47 item 9).
-fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32, occupied: &[[f32; 4]]) {
+fn declutter(
+    labels: &mut Vec<DrawLabel>,
+    w: f32,
+    h: f32,
+    occupied: &[[f32; 4]],
+    card: Option<[f32; 4]>,
+) {
+    // 20 px steps: a 16 px label box plus the 3 px pad fit_block keeps between boxes (F03).
     const SIDES: [[f32; 2]; 7] = [
         [0., 0.],
-        [0., -18.],
-        [0., 18.],
-        [0., -36.],
-        [0., 36.],
-        [0., -54.],
-        [0., 54.],
+        [0., -20.],
+        [0., 20.],
+        [0., -40.],
+        [0., 40.],
+        [0., -60.],
+        [0., 60.],
     ];
     let mut kept: Vec<[f32; 4]> = occupied.to_vec();
     // The builder emits an area's count before its name, but a later area's count can overlap
-    // an earlier name. Reserve every badge first; names and keywords then give way (N11).
-    for l in labels.iter().filter(|l| l.style == LabelStyle::Count) {
-        kept.push(label_rect(l));
+    // an earlier name. Reserve badges first; names and keywords then give way (N11). A badge
+    // that meets the card or an earlier badge drops instead (F03 at 800: in a dense cluster
+    // the counts piled into an unreadable stack; the disc still reads as an area).
+    let mut dropped_counts: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    // A collapsed area's disc radius (DESIGN §11: 3.3 × √notes, min 15): badges whose discs
+    // overlap are dropped after the first, even when their digits alone would not touch —
+    // at 800 wide the cluster read as a pile of number chips (F03).
+    let disc_r = |l: &DrawLabel| -> f32 {
+        let n: f32 = l.text.parse().unwrap_or(0.);
+        (3.3 * n.sqrt()).max(15.)
+    };
+    let mut kept_counts: Vec<([f32; 2], f32)> = Vec::new();
+    for (i, l) in labels.iter().enumerate() {
+        if l.style != LabelStyle::Count {
+            continue;
+        }
+        let r = label_rect(l);
+        let rad = disc_r(l);
+        let blocked = card.is_some_and(|c| rects_meet(r, c, 3.))
+            || kept_counts.iter().any(|(p, kr)| {
+                let dx = l.p[0] - p[0];
+                let dy = l.p[1] - p[1];
+                dx * dx + dy * dy < (rad + *kr) * (rad + *kr)
+            });
+        if blocked {
+            dropped_counts.insert(i);
+        } else {
+            kept_counts.push((l.p, rad));
+            kept.push(r);
+        }
     }
+    let mut ix = 0usize;
     labels.retain_mut(|l| {
+        let i = ix;
+        ix += 1;
         if l.style == LabelStyle::Count {
-            return true;
+            return !dropped_counts.contains(&i);
         }
         let positions: Vec<[f32; 2]> = if l.scoped {
             // above and below the dot, then the same on its other side
@@ -1341,10 +1405,11 @@ fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32, occupied: &[[f32; 4]])
                 return true;
             }
         }
-        if l.scoped {
+        if l.scoped && !card.is_some_and(|c| rects_meet(label_rect(l), c, 3.)) {
             // The scope exists to name these notes: when every side is taken, the label stays on
             // its dot and the area names after it give way (QA 47 item 9: too few in-scope notes
-            // were labelled; every in-scope note is named first).
+            // were labelled; every in-scope note is named first). Under the first-open card it
+            // hides instead (F03): a label nobody can read names nothing.
             kept.push(label_rect(l));
             return true;
         }
@@ -1457,6 +1522,7 @@ mod tests {
             hover: None,
             draw: None,
             depth: Default::default(),
+            card: None,
         }
     }
 
@@ -1539,6 +1605,7 @@ mod tests {
             hover: None,
             draw: None,
             depth: Default::default(),
+            card: None,
         };
         let f = s.frame(&p);
         for n in &f.nodes {
@@ -1872,7 +1939,7 @@ mod tests {
                 alpha: 1.,
             },
         ];
-        declutter(&mut v, 400., 400., &[]);
+        declutter(&mut v, 400., 400., &[], None);
         let names: Vec<&str> = v.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(names, ["Parking reform", "Far away note"]);
     }
@@ -1896,7 +1963,7 @@ mod tests {
             },
         ];
         let tile = [[108., 108., 132., 132.]];
-        declutter(&mut labels, 390., 844., &tile);
+        declutter(&mut labels, 390., 844., &tile, None);
         assert_eq!(labels.len(), 1, "the note label gives way");
         assert_eq!(labels[0].style, LabelStyle::Count);
     }
@@ -1919,7 +1986,7 @@ mod tests {
                 alpha: 1.,
             },
         ];
-        declutter(&mut labels, 390., 844., &[]);
+        declutter(&mut labels, 390., 844., &[], None);
         let count = labels
             .iter()
             .find(|l| l.style == LabelStyle::Count)
@@ -1932,6 +1999,60 @@ mod tests {
                 .all(|l| !rects_meet(label_rect(l), rect, 1.)),
             "no area name is kept on top of a count badge: {labels:?}"
         );
+    }
+
+    /// F03 at 800: no label draws under the first-open card — a plain label there drops, a
+    /// scoped one hides too, and a badge on the card drops while clear labels survive.
+    #[test]
+    fn labels_hide_under_the_card() {
+        let card = [0., 0., 352., 232.];
+        let label = |text: &str, p: [f32; 2], style: LabelStyle, scoped: bool| DrawLabel {
+            text: text.into(),
+            p,
+            style,
+            scoped,
+            alpha: 1.,
+        };
+        let mut labels = vec![
+            label("Under the card", [40., 40.], LabelStyle::Note, false),
+            label("Scoped under card", [60., 80.], LabelStyle::Note, true),
+            label("9", [100., 100.], LabelStyle::Count, false),
+            label("Clear of the card", [420., 60.], LabelStyle::Note, false),
+        ];
+        declutter(&mut labels, 800., 600., &[card], Some(card));
+        let texts: Vec<&str> = labels.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["Clear of the card"], "{texts:?}");
+    }
+
+    /// F03 at 800: colliding count badges declutter — the first stays, the pile drops.
+    #[test]
+    fn colliding_count_badges_drop() {
+        let mut labels = vec![
+            DrawLabel {
+                text: "52".into(),
+                p: [200., 200.],
+                style: LabelStyle::Count,
+                scoped: false,
+                alpha: 1.,
+            },
+            DrawLabel {
+                text: "31".into(),
+                p: [206., 204.],
+                style: LabelStyle::Count,
+                scoped: false,
+                alpha: 1.,
+            },
+            DrawLabel {
+                text: "7".into(),
+                p: [400., 200.],
+                style: LabelStyle::Count,
+                scoped: false,
+                alpha: 1.,
+            },
+        ];
+        declutter(&mut labels, 800., 600., &[], None);
+        let texts: Vec<&str> = labels.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["52", "7"], "{texts:?}");
     }
 
     #[test]
@@ -2183,6 +2304,36 @@ mod tests {
         let n = &f.nodes[3];
         assert_eq!(hit_node(&f, [n.p[0] + 2., n.p[1]], 8.), Some(n.ix));
         assert_eq!(hit_node(&f, [-500., -500.], 8.), None);
+    }
+
+    /// F03: fitting into the rect right of the first-open card keeps every node's screen
+    /// point inside that rect — no label starts under the card.
+    #[test]
+    fn fit_in_keeps_every_note_out_of_the_card_rect() {
+        let s = ring(12, 2);
+        let size = [1100., 700.];
+        let usable = [364., 232., size[0] - 16., size[1] - 16.];
+        let cam = s.fit_in(size, usable);
+        let to_screen = |w: [f32; 2]| -> [f32; 2] {
+            [
+                (w[0] - cam.x) * cam.zoom + size[0] / 2.,
+                (w[1] - cam.y) * cam.zoom + size[1] / 2.,
+            ]
+        };
+        for (ix, n) in s.nodes.iter().enumerate() {
+            if n.loose {
+                continue;
+            }
+            let p = to_screen(n.p);
+            assert!(
+                p[0] >= usable[0] - 0.5 && p[1] >= usable[1] - 0.5,
+                "note {ix} at {p:?} intrudes on the card rect {usable:?}"
+            );
+            assert!(
+                p[0] <= usable[2] + 0.5 && p[1] <= usable[3] + 0.5,
+                "note {ix} at {p:?} leaves the usable rect {usable:?}"
+            );
+        }
     }
 
     #[test]

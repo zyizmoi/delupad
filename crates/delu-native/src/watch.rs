@@ -139,13 +139,17 @@ impl std::fmt::Debug for VaultWatcher {
 }
 
 /// The vault-relative path of `path`, or `None` if it is outside `root` or inside the app's own
-/// metadata (`.git`, temporary files). The root itself is `Some("")`: it covers the whole vault.
+/// metadata (`.git`, `.delu`, temporary files). The root itself is `Some("")`: it covers the
+/// whole vault. `.delu` is filtered here, not only downstream: a batch that names nothing but
+/// a `.delu` directory (the graph cache flush writes its state there a minute after a build)
+/// would otherwise coalesce to a directory-only batch — a [`WatchBatch::Rescan`] that re-reads
+/// every note, at idle, for the app's own metadata write.
 fn vault_rel(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     let mut parts = Vec::new();
     for c in rel.components() {
         let name = c.as_os_str().to_str()?;
-        if name == ".git" || name.starts_with(TEMP_PREFIX) {
+        if name == ".git" || name == ".delu" || name.starts_with(TEMP_PREFIX) {
             return None;
         }
         parts.push(name);
@@ -586,6 +590,10 @@ mod tests {
         assert_eq!(to_change(dir.path(), &dir.path().join(".git/HEAD")), None);
         assert_eq!(to_change(dir.path(), &dir.path().join(".git")), None);
         assert_eq!(
+            to_change(dir.path(), &dir.path().join(".delu/library")),
+            None
+        );
+        assert_eq!(
             to_change(dir.path(), &dir.path().join(format!("{TEMP_PREFIX}123"))),
             None
         );
@@ -617,6 +625,21 @@ mod tests {
         fs::create_dir_all(dir.path().join(".git/objects")).unwrap();
         assert_eq!(
             batch_of(dir.path(), &[dir.path().join(".git/objects")]),
+            WatchBatch::Changes(Vec::new())
+        );
+        // The app's own metadata under `.delu` (the graph cache flush writes there a minute
+        // after a build) is silent the same way: a directory-only batch there is an empty
+        // batch, never the `Rescan` a directory-only batch elsewhere stands for — that
+        // rescan re-read every note at idle for Delu's own write.
+        let delu_dir = dir.path().join(".delu/library/graph/abc");
+        fs::create_dir_all(&delu_dir).unwrap();
+        fs::write(delu_dir.join("checked.txt"), "x").unwrap();
+        assert_eq!(
+            batch_of(dir.path(), std::slice::from_ref(&delu_dir)),
+            WatchBatch::Changes(Vec::new())
+        );
+        assert_eq!(
+            batch_of(dir.path(), &[delu_dir.join("checked.txt")]),
             WatchBatch::Changes(Vec::new())
         );
         // A save by Delu itself names the note and its folder: the note is the batch, not a

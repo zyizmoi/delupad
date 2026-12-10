@@ -1158,6 +1158,7 @@ impl Workspace {
         let on_note = self.view == crate::app::View::Doc;
         let on_graph = self.view == crate::app::View::Graph;
         (include_search && self.search_open)
+            || self.joyride.open
             || self.guide.is_some()
             || self.confirm.is_some()
             || self.export_md.is_some()
@@ -1197,7 +1198,7 @@ impl Workspace {
     /// one layer per call, in the order Esc spends them.
     pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.guide.is_some() {
-            // the guide is the top deferral (priority 6): Back closes it before anything under it
+            // the guide (priority 6): Back closes it before the dialogs and menus under it
             self.guide = None;
         } else if self.confirm.is_some() {
             self.dismiss_confirm(cx);
@@ -1225,6 +1226,11 @@ impl Workspace {
             self.outline_refocus = true;
         } else if self.shortcuts && self.view == crate::app::View::Doc {
             self.shortcuts = false;
+        } else if self.joyride_shown(cx, cx.entity_id()) {
+            // The tour card: one Back closes it (writing seen, like Skip),
+            // below the shortcuts drawer and above the guide in the ladder;
+            // hidden under consent/guide/palette/menus, it is not top then.
+            self.joyride_end(cx);
         } else if self.mobile.drawer {
             self.mobile.drawer = false;
         } else if self.close_connections_sheet(window, cx) {
