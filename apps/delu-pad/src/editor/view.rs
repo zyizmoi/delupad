@@ -23,6 +23,19 @@ const BLINK_HALF: Duration = Duration::from_millis(500);
 /// Blinks before an idle caret settles on (10 s); typing or a click starts them again.
 const BLINKS: u32 = 10;
 
+#[cfg(test)]
+thread_local! {
+    /// Virtual-keyboard requests a tap in the text made since the last take (the test
+    /// platform's counter is unreachable from this crate; see `text_drag`'s dismissals).
+    static KBD_REQUESTS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Tests: virtual-keyboard requests since the last call.
+#[cfg(test)]
+pub(crate) fn take_keyboard_requests() -> u32 {
+    KBD_REQUESTS.with(|n| n.replace(0))
+}
+
 pub enum EditorEvent {
     Changed,
     /// The pointer moved onto (or off) a Delu underline.
@@ -3769,6 +3782,8 @@ impl Editor {
         // must not reopen it (`gpui::EntityInputHandler`). Android needs the request inside the
         // gesture; desktop backends make it a no-op.
         window.request_virtual_keyboard();
+        #[cfg(test)]
+        KBD_REQUESTS.with(|n| n.set(n.get() + 1));
         if let Some(h) = self.margin.hit(ev.position) {
             cx.emit(EditorEvent::MarginSelect(Some(h)));
         }

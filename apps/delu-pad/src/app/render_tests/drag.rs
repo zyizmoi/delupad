@@ -2002,3 +2002,426 @@ fn text_drag_keeps_an_unrelated_paragraph_note_open(cx: &mut TestAppContext) {
     motion::freeze(None);
     motion::set_test_level(None);
 }
+
+/// The phone drag hides the keyboard once, at the first move past the home slop, and the
+/// held run survives the inset collapsing as the keyboard leaves: the slot and the held text
+/// are unchanged by the resize, and the drop lands on the shown slot.
+#[gpui::test]
+fn phone_text_drag_hides_the_keyboard_once_and_the_drop_survives_the_inset_change(
+    cx: &mut TestAppContext,
+) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let line = "alpha bravo charlie delta echo foxtrot golf hotel india";
+    let (ws, cx) = open_with_text(
+        cx,
+        &format!("# N\n\n{line}\n\nsecond paragraph follows here\n"),
+    );
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let run_at = line.find("bravo").expect("the run");
+    select_text(&ws, cx, block, run_at, run_at + "bravo".len());
+    draw(cx, &ws, (390., 844.));
+    let _ = crate::editor::take_keyboard_dismissals();
+    let _ = crate::editor::view::take_keyboard_requests();
+    let press = caret_point(&ws, cx, block, run_at + 1) + point(px(1.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(text_drag_active(&ws, cx), "the long press holds the run");
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        0,
+        "the lift itself keeps the keyboard up: a home release must not pay for a hide"
+    );
+    // The first move past the home slop (8 px) hides it, exactly once.
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Moved,
+        start_position: press,
+        position: press + point(px(20.), px(0.)),
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        1,
+        "the first move past the home slop hides the keyboard"
+    );
+    // Aim at the start of "golf" in the stable paragraph, as the v4 phone cases do.
+    let stable = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, stable, _, _)| stable)
+        .expect("the preview");
+    let stable_at = stable.text.find("golf").expect("golf in the stable text");
+    let aim = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the stable layout");
+        l.position_for(stable_at) + point(px(1.), px(6.))
+    });
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Moved,
+        start_position: press,
+        position: aim,
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        0,
+        "once per drag: later moves do not hide it again"
+    );
+    let shown = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_debug()
+        })
+        .expect("the held preview");
+    let held_text = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, _, text, _)| text.plain_text())
+        .expect("the held text");
+    // The keyboard leaving collapses the inset mid-drag: nothing about the held run moves.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        text_drag_active(&ws, cx),
+        "the drag survives the viewport resize"
+    );
+    let after_inset = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_debug()
+        })
+        .expect("the held preview after the inset change");
+    assert_eq!(
+        after_inset, shown,
+        "the shown slot does not move with the inset"
+    );
+    let _ = crate::editor::view::take_keyboard_requests();
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Ended,
+        start_position: press,
+        position: aim,
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(!text_drag_active(&ws, cx), "the release drops the run");
+    assert_eq!(
+        body_text(&ws, cx, block),
+        held_text,
+        "the drop lands on the shown slot: held == dropped"
+    );
+    assert!(
+        !body_text(&ws, cx, block).contains("alpha bravo"),
+        "the run left its place"
+    );
+    assert_eq!(
+        crate::editor::view::take_keyboard_requests(),
+        0,
+        "the drop asks for no keyboard: the focus restore must not re-show it"
+    );
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        0,
+        "still exactly the one hide from the first move"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        line,
+        "one undo restores the paragraph"
+    );
+    // The way back is the standing one: a tap in the text asks for the keyboard again.
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    cx.simulate_click(text.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        crate::editor::view::take_keyboard_requests(),
+        1,
+        "a tap in the text brings the keyboard back"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// A release inside the home slop is a home drop that edits nothing, so the keyboard it never
+/// hid stays up throughout.
+#[gpui::test]
+fn phone_text_drag_release_inside_the_slop_keeps_the_keyboard_up(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let line = "alpha bravo charlie delta echo foxtrot golf hotel india";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{line}\n"));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let run_at = line.find("bravo").expect("the run");
+    select_text(&ws, cx, block, run_at, run_at + "bravo".len());
+    draw(cx, &ws, (390., 844.));
+    let _ = crate::editor::take_keyboard_dismissals();
+    let press = caret_point(&ws, cx, block, run_at + 1) + point(px(1.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Moved,
+        start_position: press,
+        position: press + point(px(4.), px(0.)),
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        0,
+        "inside the slop the keyboard stays up"
+    );
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Ended,
+        start_position: press,
+        position: press + point(px(4.), px(0.)),
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        line,
+        "a home release edits nothing"
+    );
+    assert_eq!(crate::editor::take_keyboard_dismissals(), 0);
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// With no soft keyboard up (already hidden, or a hardware keyboard), a full phone drag fires
+/// no dismissal at all — the gate is the inset, not the width or the pointer.
+#[gpui::test]
+fn phone_text_drag_with_the_keyboard_already_down_never_dismisses_it(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(0.);
+    let line = "alpha bravo charlie delta echo foxtrot golf hotel india";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{line}\n"));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let run_at = line.find("bravo").expect("the run");
+    select_text(&ws, cx, block, run_at, run_at + "bravo".len());
+    draw(cx, &ws, (390., 844.));
+    let _ = crate::editor::take_keyboard_dismissals();
+    let press = caret_point(&ws, cx, block, run_at + 1) + point(px(1.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Moved,
+        start_position: press,
+        position: press + point(px(20.), px(0.)),
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        0,
+        "no soft keyboard up: no dismissal call"
+    );
+    let held_text = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, _, text, _)| text.plain_text())
+        .expect("the held text");
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Ended,
+        start_position: press,
+        position: press + point(px(20.), px(0.)),
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, block), held_text, "the drag still lands");
+    assert_eq!(crate::editor::take_keyboard_dismissals(), 0);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// Esc after the hide cancels with no edit and the pre-lift selection back, and asks for no
+/// keyboard on the way out.
+#[gpui::test]
+fn phone_text_drag_escape_after_the_hide_keeps_the_keyboard_down(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let line = "alpha bravo charlie delta echo foxtrot golf hotel india";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{line}\n"));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let run_at = line.find("bravo").expect("the run");
+    select_text(&ws, cx, block, run_at, run_at + "bravo".len());
+    draw(cx, &ws, (390., 844.));
+    let _ = crate::editor::take_keyboard_dismissals();
+    let press = caret_point(&ws, cx, block, run_at + 1) + point(px(1.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Moved,
+        start_position: press,
+        position: press + point(px(20.), px(0.)),
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        1,
+        "the hide fired"
+    );
+    let _ = crate::editor::view::take_keyboard_requests();
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert!(!text_drag_active(&ws, cx), "Esc cancels the held drag");
+    assert_eq!(body_text(&ws, cx, block), line, "no edit on cancel");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert_eq!(
+            e.core.sel,
+            crate::editor::core::Selection {
+                anchor: crate::editor::core::Pos::new(block, run_at),
+                head: crate::editor::core::Pos::new(block, run_at + "bravo".len()),
+            },
+            "the pre-lift selection is restored"
+        );
+    });
+    assert_eq!(
+        crate::editor::view::take_keyboard_requests(),
+        0,
+        "cancel asks for no keyboard"
+    );
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        0,
+        "no second hide"
+    );
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// The cross-paragraph path hides once too, and its slot and frames survive the inset change
+/// mid-drag (the cross half of the same-block spec test).
+#[gpui::test]
+fn phone_cross_drag_hides_the_keyboard_once_and_survives_the_inset_change(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    crate::delu_mobile::set_keyboard(320.);
+    let _ = crate::editor::take_keyboard_dismissals();
+    let note = "# N\n\none two three four\n\n## Heading words here\n";
+    let (ws, cx, source, target, aim) = v4_hold_cross(
+        cx,
+        "kbd-cross",
+        note,
+        "one two",
+        "two",
+        "Heading",
+        "words",
+        390.,
+    );
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        1,
+        "the cross drag hides the keyboard once, on the move past the slop"
+    );
+    let (frames_before, slot_before, _) = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_cross_debug()
+        })
+        .expect("the held cross preview");
+    assert_eq!(
+        slot_before.map(|p| p.block),
+        Some(target),
+        "the slot is the target"
+    );
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 900.));
+    assert!(
+        text_drag_active(&ws, cx),
+        "the cross drag survives the inset change"
+    );
+    let (frames_after, slot_after, _) = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_cross_debug()
+        })
+        .expect("the held cross preview after the inset change");
+    assert_eq!(
+        slot_after, slot_before,
+        "the cross slot does not move with the inset"
+    );
+    assert_eq!(frames_after, frames_before, "the held frames are unchanged");
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (390., 900.));
+    assert!(
+        body_text(&ws, cx, target).contains("two"),
+        "the drop lands in the heading"
+    );
+    assert!(
+        !body_text(&ws, cx, source).contains("two"),
+        "the source closes up"
+    );
+    assert_eq!(
+        crate::editor::take_keyboard_dismissals(),
+        0,
+        "no second hide at the drop"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
