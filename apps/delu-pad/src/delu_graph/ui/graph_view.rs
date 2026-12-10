@@ -13,7 +13,7 @@ use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
 use crate::theme;
-use crate::ui::{TipExt, TitleBarExt};
+use crate::ui::TitleBarExt;
 
 impl Workspace {
     fn gx_chip_button(
