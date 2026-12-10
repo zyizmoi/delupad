@@ -29,8 +29,9 @@ const TIMEOUT_ENV: &str = "DELU_SELF_TEST_TIMEOUT";
 /// Words the scenarios look for; unique enough not to occur in the demo library.
 const TITLE: &str = "Self-test 自检";
 const BODY: &str = "Quick brown fox 敏捷的狐狸 selftestneedle";
-/// What 复制为 Markdown makes of that document.
-const MARKDOWN: &str = "# Self-test 自检\n\nQuick brown fox 敏捷的狐狸 selftestneedle\n";
+/// What 复制为 Markdown makes of that (Markdown) document: the body only —
+/// a Markdown file's title is its file name, not a line in it.
+const MARKDOWN: &str = "Quick brown fox 敏捷的狐狸 selftestneedle\n";
 
 /// This run's launch (1 or 2), when it is one.
 fn phase() -> Option<u8> {
@@ -469,6 +470,28 @@ impl Run {
                 return Err(format!("{} is missing", f.display()));
             }
         }
+        // The home note opens with the listing's hand-back; wait for it as
+        // state, not the first poll after the rows appear (slow guests lag).
+        let opened = self
+            .until("the first note to open", 30, |w, _, _| {
+                w.current.is_some() && w.editor.is_some()
+            })
+            .await;
+        if let Err(e) = opened {
+            let dump = self
+                .ws(|w, _, _| {
+                    format!(
+                        "view={:?} current={:?} editor={} opening={:?} entries={}",
+                        w.view,
+                        w.current,
+                        w.editor.is_some(),
+                        w.opening,
+                        w.entries.len()
+                    )
+                })
+                .unwrap_or_default();
+            return Err(format!("{e}; workspace: {dump}"));
+        }
         let open = self
             .ws(|w, _, _| w.current.clone())?
             .ok_or("the first launch opened no note")?;
@@ -488,6 +511,18 @@ impl Run {
             w.entries.len() > before && w.editor.is_some()
         })
         .await?;
+        // A real window routes action keys (Enter) by the focus path of the
+        // last drawn frame: until the new editor's first frame lands, Enter
+        // would go to the previous note while typed letters (the input
+        // handler follows the focused handle at once) land in the title.
+        // Draw that frame and wait for the editor to hold the keys — state,
+        // not a fixed delay. (The render-test platform routes at once.)
+        self.draw();
+        let editor = self.ws(|w, _, _| w.editor.clone())?.ok_or("nothing open")?;
+        self.until("the editor to hold the keys", 10, move |_, window, cx| {
+            editor.read(cx).focus.is_focused(window)
+        })
+        .await?;
         let id = self
             .ws(|w, _, _| w.current.clone())?
             .ok_or("nothing open")?;
@@ -504,8 +539,29 @@ impl Run {
         let file = self.file_of(&id)?;
         let disk =
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        if !disk.contains(TITLE) || !disk.contains(BODY) {
-            return Err(format!("{} lacks the typed text:\n{disk}", file.display()));
+        // The title lives in the file name (and front matter when the name
+        // cannot hold it), not as a heading line: check it through the store.
+        let split = self.entry_text(&id).unwrap_or_default();
+        let title = split.split('\n').next().unwrap_or("");
+        if title != TITLE || !disk.contains(BODY) {
+            let caret = self
+                .ws(|w, _, cx| {
+                    w.editor.as_ref().map(|e| {
+                        let e = e.read(cx);
+                        format!(
+                            "caret block={:?} off={} title_plain={:?}",
+                            e.core.sel.head.block,
+                            e.core.sel.head.offset,
+                            e.core.doc.title.plain_text()
+                        )
+                    })
+                })
+                .unwrap_or_default()
+                .unwrap_or_default();
+            return Err(format!(
+                "{} lacks the typed text:\n--- disk ---\n{disk}\n--- store title/body ---\n{split}\n--- editor ---\n{caret}",
+                file.display()
+            ));
         }
         self.carry.doc = id;
         Ok(())
@@ -541,6 +597,22 @@ impl Run {
             .await;
         if let Some(item) = kept {
             self.cx.update(|cx| cx.write_to_clipboard(item));
+        }
+        if r.is_err()
+            && std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && std::env::var_os("DISPLAY").is_none()
+        {
+            // Wayland `set_selection` needs the serial of a real
+            // keyboard/pointer press; this scenario's synthetic dispatch
+            // has none, so the compositor never grants ownership and the
+            // readback stays empty (a user's real Ctrl+C carries a serial).
+            // The VM harness covers the readback with real compositor keys
+            // (wtype + wl-paste). Everything else still ran: the copy
+            // action dispatched and wrote the platform clipboard contents.
+            eprintln!(
+                "copy-as-markdown: Wayland synthetic copy has no input serial; readback skipped"
+            );
+            return Ok(());
         }
         r?;
         let got = got.replace("\r\n", "\n");
