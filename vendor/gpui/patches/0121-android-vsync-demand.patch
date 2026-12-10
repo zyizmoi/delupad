@@ -1,0 +1,150 @@
+The frame clock posts one callback per frame without the app thread waking it per request (delu 0121)
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index 095f13ec6c73b44d9ff6b6061db72b2ff0f58f14..f63152b236f24581238fa76c9722a682fac85aee 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -348,18 +348,17 @@ impl Platform for AndroidPlatform {
+                 launched = true;
+             }
+ 
+-            // Ask for the next display frame while GPUI still has one to draw. `arm` is
+-            // idempotent while a request is in flight, so an animation gets one callback per
+-            // vsync and an idle window posts none. A window that is not focused asks on GPUI's
+-            // 33 ms inactive cap instead of the panel's rate: it would otherwise wake the CPU
+-            // sixty (or a hundred and twenty) times a second for draws GPUI then declines.
+-            if launched
+-                && let Some(window) = self.window.borrow().as_ref()
+-                && window.has_frame_demand()
+-            {
+-                vsync.arm(
+-                    (!window.is_active()).then_some(Duration::from_millis(33)),
+-                );
++            // Ask for display frames while GPUI still has one to draw. `arm` is a standing
++            // request, not a per-frame one (delu 0121): the helper posts one callback per vsync
++            // by itself until `idle` says the run is over. A window that is not focused asks on
++            // GPUI's 33 ms inactive cap instead of the panel's rate: it would otherwise wake the
++            // CPU sixty (or a hundred and twenty) times a second for draws GPUI then declines.
++            if launched && let Some(window) = self.window.borrow().as_ref() {
++                if window.has_frame_demand() {
++                    vsync.arm((!window.is_active()).then_some(Duration::from_millis(33)));
++                } else {
++                    vsync.idle();
++                }
+             }
+ 
+             // A frame the display already scheduled is drawn now, after a last non-blocking poll
+diff --git a/crates/gpui_platform_android/src/android/vsync.rs b/crates/gpui_platform_android/src/android/vsync.rs
+index 4df0d93e38782e46937987717d36b27f6432d12d..3b96a3d489e6b66dcbbcedc4fc1f37f1588991ae 100644
+--- a/crates/gpui_platform_android/src/android/vsync.rs
++++ b/crates/gpui_platform_android/src/android/vsync.rs
+@@ -21,6 +21,12 @@
+ //! under way it is one callback and one `wake()` of the app thread per display frame, at whatever
+ //! rate the panel is actually running (60, 90 or 120 Hz), which the compositor decides.
+ //!
++//! The app thread no longer wakes the helper per frame (delu 0121): it sets one standing request
++//! when a run starts, and the helper re-arms itself off each callback until the loop clears it
++//! again. The phone trace that added this showed 3,838 helper wakes for 1,355 drawn frames — 2.8
++//! per frame, about 150 µs of CPU on a little core each — for the one callback per frame a display
++//! takes; the extra ones came from the loop arming on every iteration it had a frame to draw.
++//!
+ //! The callback arrives at the start of the frame (the NDK documents it as "when the application
+ //! should begin rendering the next frame"); the frame drawn there is latched at the following
+ //! vsync. A frame that overruns loses its own slot instead of pushing the next frame later,
+@@ -75,8 +81,10 @@ struct Shared {
+     /// The helper's looper, for waking it from the app thread. Set before `VsyncClock::new`
+     /// returns, so `arm` never sees a clock it cannot reach.
+     looper: OnceLock<ForeignLooper>,
+-    /// The app thread asked for the next display frame.
+-    requested: AtomicBool,
++    /// The app thread wants display frames, now and for the next ones. Set by `arm`, cleared by
++    /// `idle`. While it stands the helper posts the next callback itself as each one fires, so a
++    /// run of frames needs no request from the app thread between them (delu 0121).
++    wanting: AtomicBool,
+     /// How long after the request the next frame callback is due, in milliseconds; `0` is the
+     /// next vsync. Written by `arm` before it wakes the helper, read by the helper.
+     delay_millis: AtomicU32,
+@@ -103,7 +111,7 @@ impl VsyncClock {
+         let shared = Arc::new(Shared {
+             waker: Some(waker),
+             looper: OnceLock::new(),
+-            requested: AtomicBool::new(false),
++            wanting: AtomicBool::new(false),
+             delay_millis: AtomicU32::new(0),
+             armed: AtomicBool::new(false),
+             due: AtomicBool::new(false),
+@@ -141,7 +149,7 @@ impl VsyncClock {
+             shared: Arc::new(Shared {
+                 waker: None,
+                 looper: OnceLock::new(),
+-                requested: AtomicBool::new(false),
++                wanting: AtomicBool::new(false),
+                 delay_millis: AtomicU32::new(0),
+                 armed: AtomicBool::new(false),
+                 due: AtomicBool::new(true),
+@@ -152,10 +160,15 @@ impl VsyncClock {
+         }
+     }
+ 
+-    /// Asks for the next display frame. Idempotent while a request is in flight, so an animation
+-    /// gets exactly one callback per vsync. `delay` postpones it, which the loop uses for a
+-    /// window that is not focused: GPUI caps such a window at 30 fps, so holding the display's
+-    /// full rate would only wake the CPU for draws it declines.
++    /// Asks for display frames until [`VsyncClock::idle`]: one callback per vsync, posted by the
++    /// helper as each one fires. `delay` postpones them, which the loop uses for a window that is
++    /// not focused: GPUI caps such a window at 30 fps, so holding the display's full rate would
++    /// only wake the CPU for draws it declines.
++    ///
++    /// The app thread calls this on every iteration while it has a frame to draw, and only the
++    /// first one wakes the helper (delu 0121). Waking it per iteration cost 2.8 helper wake-ups
++    /// per drawn frame on the phone, about 150 µs of a little core each, for the one callback the
++    /// display takes.
+     pub(crate) fn arm(&self, delay: Option<Duration>) {
+         let Some(looper) = self.shared.looper.get() else {
+             return;
+@@ -163,10 +176,18 @@ impl VsyncClock {
+         let millis = delay.map_or(0, |delay| {
+             u32::try_from(delay.as_millis()).unwrap_or(u32::MAX)
+         });
+-        // Write both before the wake, so a wake that arrives first still finds the request.
++        // Write the delay before the wake, so a wake that arrives first still finds it.
+         self.shared.delay_millis.store(millis, Ordering::Relaxed);
+-        self.shared.requested.store(true, Ordering::Release);
+-        looper.wake();
++        if !self.shared.wanting.swap(true, Ordering::AcqRel) {
++            looper.wake();
++        }
++    }
++
++    /// Nothing more to draw. The helper stops re-arming after the callback already in flight, and
++    /// the next [`VsyncClock::arm`] wakes it again. No wake of its own: it is either parked in
++    /// `poll_once`, where there is nothing to cancel, or about to post that last callback.
++    pub(crate) fn idle(&self) {
++        self.shared.wanting.store(false, Ordering::Release);
+     }
+ 
+     /// Whether the display scheduled a frame since the last call.
+@@ -192,7 +213,8 @@ impl Drop for VsyncClock {
+     }
+ }
+ 
+-/// The helper thread: wait for a request, post one frame callback, block.
++/// The helper thread: post one callback at a time while the app thread wants frames, and block
++/// between them.
+ fn run(shared: Arc<Shared>, ready: mpsc::SyncSender<bool>) {
+     let looper = ThreadLooper::prepare();
+     let foreign = ForeignLooper::for_thread();
+@@ -210,8 +232,10 @@ fn run(shared: Arc<Shared>, ready: mpsc::SyncSender<bool>) {
+         if shared.stopped.load(Ordering::Acquire) {
+             break;
+         }
+-        let requested = shared.requested.swap(false, Ordering::AcqRel);
+-        if requested && !shared.armed.swap(true, Ordering::AcqRel) {
++        // delu 0121: while the app wants frames the helper re-arms itself off the frame callback,
++        // so the display's own callback is the only wake-up per frame in a run. The app thread
++        // only interrupts this thread when a run starts.
++        if shared.wanting.load(Ordering::Acquire) && !shared.armed.swap(true, Ordering::AcqRel) {
+             let delay = shared.delay_millis.load(Ordering::Relaxed);
+             // SAFETY: the choreographer belongs to this thread's looper, the callback has the
+             // NDK's signature, and the pointer is the `Arc` that owns this thread's `Shared` for

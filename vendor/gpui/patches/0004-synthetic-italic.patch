@@ -1,0 +1,154 @@
+delu #12: synthetic italics for faces without an italic
+
+When italic text asks for a family with no italic face (PingFang), or CoreText
+falls back to such a face, use an "oblique twin" FontId of the upright face
+that is rasterized with WebKit's synthetic 14° shear; its glyph bounds are
+widened to match. Chinese italics now lean as they do in a browser; before
+they were drawn upright.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_apple/src/text_system.rs b/crates/gpui_platform_apple/src/text_system.rs
+index c545656df20bc38b218fe67e7bb13729bd365ccf..4f5dcda721aa4c130ab9e16d271348d8bb78b766 100644
+--- a/crates/gpui_platform_apple/src/text_system.rs
++++ b/crates/gpui_platform_apple/src/text_system.rs
+@@ -89,8 +89,16 @@ struct AppleTextSystemState {
+     /// CoreText rebuilds its glyph advance cache for every new `CTFont`, so `layout_line`
+     /// keeps the fonts it sets instead of making a fresh one for each run of each line.
+     sized_fonts: FxHashMap<(FontId, u32), CTFont>,
++    /// delu #12: synthetic italics. Twins of upright faces that draw sheared,
++    /// for italic text in a family without an italic face (PingFang), as
++    /// browsers do.
++    oblique: FxHashSet<FontId>,
++    oblique_twins: FxHashMap<FontId, FontId>,
+ }
+ 
++/// delu #12: WebKit's synthetic oblique, 14°.
++const OBLIQUE_SKEW: f32 = 0.2493;
++
+ /// Font sizes can animate, so the cache is cleared rather than left to grow.
+ const MAX_SIZED_FONTS: usize = 256;
+ 
+@@ -107,6 +115,8 @@ impl AppleTextSystem {
+             has_color_glyphs: Vec::new(),
+             tab_paragraph_styles: FxHashMap::default(),
+             sized_fonts: FxHashMap::default(),
++            oblique: FxHashSet::default(),
++            oblique_twins: FxHashMap::default(),
+         }))
+     }
+ }
+@@ -190,7 +200,13 @@ impl PlatformTextSystem for AppleTextSystem {
+                 },
+             )?;
+ 
+-            let font_id = candidates[ix];
++            let mut font_id = candidates[ix];
++            // delu #12: italic text in a family with no italic face leans on
++            // its own, as a browser slants it.
++            if font.style != FontStyle::Normal && candidate_properties[ix].style == FontkitStyle::Normal
++            {
++                font_id = lock.oblique_twin(font_id);
++            }
+             lock.font_selections.insert(font.clone(), font_id);
+             Ok(font_id)
+         }
+@@ -449,6 +465,24 @@ impl AppleTextSystemState {
+         }
+     }
+ 
++    /// delu #12: the sheared twin of an upright face, made once and reused.
++    fn oblique_twin(&mut self, font_id: FontId) -> FontId {
++        if let Some(&twin) = self.oblique_twins.get(&font_id) {
++            return twin;
++        }
++        let twin = FontId(self.fonts.len());
++        self.fonts.push(self.fonts[font_id.0].clone());
++        self.has_color_glyphs.push(false);
++        self.oblique.insert(twin);
++        self.oblique_twins.insert(font_id, twin);
++        twin
++    }
++
++    fn is_italic(&self, font_id: FontId) -> bool {
++        self.oblique.contains(&font_id)
++            || self.fonts[font_id.0].properties().style != FontkitStyle::Normal
++    }
++
+     fn is_emoji(&self, font_id: FontId) -> bool {
+         self.has_color_glyphs
+             .get(font_id.0)
+@@ -466,6 +500,18 @@ impl AppleTextSystemState {
+             .native_font()
+             .clone_with_font_size(f32::from(params.font_size) as CGFloat)
+             .get_bounding_rects_for_glyphs(kCTFontDefaultOrientation, &[params.glyph_id.0 as CGGlyph]);
++        // delu #12: a sheared glyph reaches further right at the top and left
++        // below the baseline.
++        let mut rect = rect;
++        if self.oblique.contains(&params.font_id) {
++            let k = OBLIQUE_SKEW as CGFloat;
++            let (x0, x1) = (
++                rect.origin.x + k * rect.origin.y,
++                rect.origin.x + rect.size.width + k * (rect.origin.y + rect.size.height),
++            );
++            rect.origin.x = x0;
++            rect.size.width = x1 - x0;
++        }
+         // Flip to "origin is top left", as font-kit does.
+         let rect = RectF::new(
+             Vector2F::new(rect.origin.x as f32, -(rect.origin.y + rect.size.height) as f32),
+@@ -550,6 +596,17 @@ impl AppleTextSystemState {
+             } else {
+                 cx.set_gray_fill_color(0.0, 1.0);
+             }
++            // delu #12: draw a synthetic italic's glyph sheared.
++            if self.oblique.contains(&params.font_id) {
++                cx.concat_ctm(core_graphics::geometry::CGAffineTransform::new(
++                    1.0,
++                    0.0,
++                    OBLIQUE_SKEW as CGFloat,
++                    1.0,
++                    0.0,
++                    0.0,
++                ));
++            }
+             self.fonts[params.font_id.0]
+                 .native_font()
+                 .clone_with_font_size(f32::from(params.font_size) as CGFloat)
+@@ -589,6 +646,9 @@ impl AppleTextSystemState {
+     }
+ 
+     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
++        // delu #12: UTF-16 ends of the runs that ask for italics, so a
++        // fallback face for such a run can lean too.
++        let mut italic_ranges: SmallVec<[(isize, isize); 4]> = SmallVec::new();
+         // Construct the attributed string, converting UTF8 ranges to UTF16 ranges.
+         let mut string = CFMutableAttributedString::new();
+         let mut max_ascent = 0.0f32;
+@@ -613,6 +673,9 @@ impl AppleTextSystemState {
+ 
+                 let length = utf16_end - utf16_start;
+                 let cf_range = CFRange::init(utf16_start, length);
++                if self.is_italic(run.font_id) {
++                    italic_ranges.push((utf16_start, utf16_end));
++                }
+                 let font = &self.fonts[run.font_id.0];
+ 
+                 let font_metrics = font.metrics();
+@@ -697,7 +760,16 @@ impl AppleTextSystemState {
+                     .downcast::<CTFont>()
+                     .unwrap()
+             };
+-            let font_id = self.id_for_native_font(font);
++            let mut font_id = self.id_for_native_font(font);
++            // delu #12: a fallback face chosen for italic text that has no
++            // italic face of its own.
++            let first = run.string_indices().first().copied().unwrap_or(-1);
++            if !self.is_italic(font_id)
++                && !self.is_emoji(font_id)
++                && italic_ranges.iter().any(|&(a, b)| (a..b).contains(&first))
++            {
++                font_id = self.oblique_twin(font_id);
++            }
+ 
+             let glyphs = match runs.last_mut() {
+                 Some(run) if run.font_id == font_id => &mut run.glyphs,

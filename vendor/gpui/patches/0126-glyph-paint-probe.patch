@@ -1,0 +1,81 @@
+Test-only glyph paint probe: debug builds can record the visible glyphs a frame paints (tag, byte index, origin, size), so native text-drag tests read painted positions and catch a stale hidden run. Recording is debug_assertions only and adds no release work.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
+index 8d751e2f931cc2eda4c49ab587bb01f392e57dc0..70cf0bbbd291f888b5fb2ccdad020dafe5f3ccba 100644
+--- a/crates/gpui/src/text_system/line.rs
++++ b/crates/gpui/src/text_system/line.rs
+@@ -1,11 +1,11 @@
+ use crate::{
+     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
+-    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
++    SharedString, Size, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
+     WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
+ };
+ use derive_more::{Deref, DerefMut};
+ use smallvec::SmallVec;
+-use std::{ops::Range, sync::Arc};
++use std::{cell::{Cell, RefCell}, ops::Range, sync::Arc};
+ 
+ /// A paint-time offset for a glyph, keyed by its byte index in the shaped
+ /// line. Painting adds it to the glyph's laid-out origin (and to the underline
+@@ -16,6 +16,31 @@ pub type GlyphOffsetFn<'a> = dyn Fn(usize) -> Point<Pixels> + 'a;
+ /// line. Shaping and layout are unchanged; only the painted colour fades.
+ pub type GlyphFadeFn<'a> = dyn Fn(usize) -> f32 + 'a;
+ 
++#[cfg(debug_assertions)]
++thread_local! {
++    /// Test-only paint probe: every visible glyph painted since `start_glyph_probe`.
++    static GLYPH_PROBE: RefCell<Option<Vec<(u64, usize, Point<Pixels>, Size<Pixels>)>>> = const { RefCell::new(None) };
++    static GLYPH_PROBE_TAG: Cell<u64> = const { Cell::new(0) };
++}
++
++/// Test-only: begin recording glyphs painted by the next frames.
++#[cfg(debug_assertions)]
++pub fn start_glyph_probe() {
++    GLYPH_PROBE.with(|p| *p.borrow_mut() = Some(Vec::new()));
++}
++
++/// Test-only: tag the glyphs painted for one block.
++#[cfg(debug_assertions)]
++pub fn set_glyph_probe_tag(tag: u64) {
++    GLYPH_PROBE_TAG.with(|t| t.set(tag));
++}
++
++/// Test-only: stop recording and return `(tag, byte index, origin, size)`.
++#[cfg(debug_assertions)]
++pub fn take_glyph_probe() -> Vec<(u64, usize, Point<Pixels>, Size<Pixels>)> {
++    GLYPH_PROBE.with(|p| p.borrow_mut().take().unwrap_or_default())
++}
++
+ /// Pre-computed glyph data for efficient painting without per-glyph cache lookups.
+ ///
+ /// This is produced by `ShapedLine::compute_glyph_raster_data` during prepaint
+@@ -988,6 +1013,27 @@ fn paint_line(
+                         )?;
+                     } else {
+                         let alpha = fade.map_or(1., |f| f(glyph.index));
++                        #[cfg(debug_assertions)]
++                        {
++                            let tag = GLYPH_PROBE_TAG.with(|t| t.get());
++                            GLYPH_PROBE.with(|p| {
++                                if let Some(v) = p.borrow_mut().as_mut() {
++                                    if alpha > 0.0 && color.a > 0.0 {
++                                        let advance = run
++                                            .glyphs
++                                            .iter()
++                                            .nth(glyph_ix + 1)
++                                            .map_or(px(0.), |next| next.position.x - glyph.position.x);
++                                        v.push((
++                                            tag,
++                                            glyph.index,
++                                            at + baseline_offset + vertical_offset,
++                                            size(advance, max_glyph_size.height),
++                                        ));
++                                    }
++                                }
++                            });
++                        }
+                         window.paint_glyph(
+                             at + baseline_offset + vertical_offset,
+                             run.font_id,
