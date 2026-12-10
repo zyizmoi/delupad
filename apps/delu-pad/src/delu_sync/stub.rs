@@ -35,6 +35,22 @@ impl Workspace {
         None
     }
 
+    /// The browser build has no model to download (slice E lifts this), so this
+    /// only saves the preference, exactly as native does minus the download:
+    /// turning on pushes the build's embedder (the dev-seed hashing stand-in on
+    /// the demo libraries, none elsewhere) into the graph model; turning off
+    /// silences any live state.
+    pub(crate) fn sync_set_meaning_search(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on {
+            self.gx_live_clear();
+        }
+        let _ = crate::delu_sync::prefs::update(|p| p.meaning_search = on);
+        if on {
+            self.graph_push_embedder(cx);
+        }
+        cx.notify();
+    }
+
     /// The sync and search sections of Settings, in their web state.
     pub(crate) fn sync_groups(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         let row = |title: &'static str, text: &'static str| {

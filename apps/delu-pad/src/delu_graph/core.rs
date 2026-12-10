@@ -854,6 +854,22 @@ impl GraphCore {
         self.record(ev)
     }
 
+    /// The raw passage dismissals in the decision log, oldest first: (derived edge,
+    /// basis). Read from the log itself, not the engine's folded decisions, because
+    /// `live_decisions` lapses a dismissal by whole-note hash while the live filter
+    /// lapses by passage basis — an unrelated edit must not resurrect a hit. One read
+    /// per debounced query, never on the typing path.
+    pub(crate) fn passage_dismissals(&mut self) -> Vec<(EdgeId, String)> {
+        self.followed_decisions()
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                RelationEvent::Dismissed { edge, basis, .. } => Some((edge.clone(), basis.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Passages similar to `text`, best first, at most `k`, over the retained block
     /// table (pointers only; no text crosses this API). Empty until a build has
     /// installed a similarity index. The caller filters hits dismissed by passage
@@ -1547,6 +1563,66 @@ pub(crate) mod tests {
         assert_eq!(*stored, made_from);
         assert_eq!(*by, delu_graph::Actor::User);
         assert_eq!(*at, 42);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Slice D: a live "Not related" sticks by passage basis — same passages stay
+    /// dismissed after a restart (the log refolded), a changed hit passage lapses it,
+    /// and an unrelated change (basis untouched) leaves it in force.
+    #[test]
+    fn not_related_persists_until_passage_changes() {
+        use crate::delu_graph::ui::panel::live_hit_dismissed;
+        let (dir, mut core) = library();
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Lots.md").unwrap(),
+        );
+        let (query, hit) = (
+            "Minimum lot sizes are the same trick, a rule that makes housing cost more.",
+            "Street parking mandates are a tax nobody voted for, paid by tenants.",
+        );
+        let made = basis(content_hash(query), content_hash(hit));
+        core.dismiss_passage(&a, &b, made, 7).unwrap();
+        let snap = core.passage_dismissals();
+        assert!(
+            live_hit_dismissed(&a, &b, query, hit, &snap),
+            "same passages: still dismissed"
+        );
+        assert!(
+            live_hit_dismissed(&b, &a, hit, query, &snap),
+            "either order: the basis matches swapped too"
+        );
+        // Simulated restart: a fresh core refolds the log alone.
+        let mut again = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
+        let snap = again.passage_dismissals();
+        assert!(
+            live_hit_dismissed(&a, &b, query, hit, &snap),
+            "after a restart the dismissal still filters the hit"
+        );
+        assert!(
+            !live_hit_dismissed(
+                &a,
+                &b,
+                query,
+                "A wholly different passage about kerbs.",
+                &snap
+            ),
+            "the hit passage changed: the basis differs and the hit returns"
+        );
+        assert!(
+            !live_hit_dismissed(
+                &a,
+                &b,
+                "A changed query paragraph about gardens.",
+                hit,
+                &snap
+            ),
+            "the query passage changed: the basis differs and the hit returns"
+        );
+        assert!(
+            live_hit_dismissed(&a, &b, query, hit, &snap),
+            "only an unrelated paragraph changed: the basis is untouched, still dismissed"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
