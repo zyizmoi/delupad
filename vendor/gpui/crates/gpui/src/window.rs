@@ -1108,6 +1108,35 @@ pub(crate) struct PaintIndex {
     painted_images_index: usize,
 }
 
+/// delu: one view's recorded frame ranges and cache key, the source for a
+/// partial redraw (`Window::try_partial_redraw`).
+#[derive(Clone)]
+pub(crate) struct ViewFrameRecord {
+    prepaint_range: Option<Range<PrepaintStateIndex>>,
+    paint_range: Option<Range<PaintIndex>>,
+    bounds: Bounds<Pixels>,
+    content_mask: ContentMask<Pixels>,
+    opacity: f32,
+    cached: bool,
+    has_view_descendant: bool,
+    rerender: Option<crate::view::RerenderLeaf>,
+}
+
+impl Default for ViewFrameRecord {
+    fn default() -> Self {
+        Self {
+            prepaint_range: None,
+            paint_range: None,
+            bounds: Bounds::default(),
+            content_mask: ContentMask::default(),
+            opacity: 1.0,
+            cached: false,
+            has_view_descendant: false,
+            rerender: None,
+        }
+    }
+}
+
 impl Frame {
     #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
     pub(crate) fn record_debug_bounds(&mut self, selector: String, bounds: Bounds<Pixels>) {
@@ -1571,6 +1600,19 @@ pub struct Window {
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
+    /// delu: partial redraw state (see `try_partial_redraw`): the views
+    /// notified since the last draw (before ancestor expansion), the last
+    /// frame's per-view records, and this frame's records being built.
+    pub(crate) notified_views: FxHashSet<EntityId>,
+    pub(crate) prev_view_records: FxHashMap<EntityId, ViewFrameRecord>,
+    pub(crate) cur_view_records: FxHashMap<EntityId, ViewFrameRecord>,
+    pub(crate) paint_view_stack: Vec<EntityId>,
+    prev_viewport_size: Size<Pixels>,
+    prev_scale_factor: f32,
+    prev_deferred_draws: usize,
+    prev_line_layout_end: LineLayoutIndex,
+    prev_prepaint_end: PrepaintStateIndex,
+    prev_appearance: WindowAppearance,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -2779,6 +2821,16 @@ impl Window {
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
+            notified_views: FxHashSet::default(), // delu: partial redraw
+            prev_view_records: FxHashMap::default(),
+            cur_view_records: FxHashMap::default(),
+            paint_view_stack: Vec::new(),
+            prev_viewport_size: Size::default(),
+            prev_scale_factor: 0.0,
+            prev_deferred_draws: 0,
+            prev_line_layout_end: LineLayoutIndex::default(),
+            prev_prepaint_end: PrepaintStateIndex::default(),
+            prev_appearance: WindowAppearance::Light,
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -2877,6 +2929,7 @@ impl ContentMask<Pixels> {
 
 impl Window {
     fn mark_view_dirty(&mut self, view_id: EntityId) {
+        self.notified_views.insert(view_id); // delu: partial redraw
         // Mark ancestor views as dirty. If already in the `dirty_views` set, then all its ancestors
         // should already be dirty.
         for view_id in self
@@ -4361,6 +4414,7 @@ impl Window {
             }
         }
         self.dirty_views.clear();
+        self.notified_views.clear(); // delu: partial redraw
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
@@ -4602,12 +4656,30 @@ impl Window {
         #[cfg(feature = "trace-slices")]
         let frame_scope = crate::trace_slice::scope(c"gpui.frame");
         self.invalidator.set_phase(DrawPhase::Prepaint);
-        self.tooltip_bounds.take();
+        let tooltip_none = self.tooltip_bounds.take().is_none(); // delu: partial redraw
 
         self.a11y.sync_active_flag();
         if self.a11y.is_active() {
             self.a11y.begin_frame();
         }
+
+        // delu: partial redraw — replay the previous frame and repaint one
+        // paint-only leaf instead of rendering the root (see
+        // `try_partial_redraw`). Any doubt falls through to the full draw.
+        if let Some((_prepaint_dur, _paint_dur)) = self.try_partial_redraw(cx, tooltip_none) {
+            #[cfg(feature = "render-counts")]
+            if let Some(frame_start) = frame_start {
+                crate::render_counts::frame_painted(
+                    frame_start,
+                    std::time::Duration::ZERO,
+                    _prepaint_dur,
+                    _paint_dur,
+                );
+            }
+            return;
+        }
+        self.cur_view_records.clear();
+        self.paint_view_stack.clear();
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
         let root_size = {
@@ -4678,6 +4750,7 @@ impl Window {
         }
 
         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        let partial_prepaint_end = self.prepaint_index(); // delu: partial redraw
 
         // Now actually paint the elements.
         #[cfg(feature = "trace-slices")]
@@ -4704,6 +4777,15 @@ impl Window {
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector_hitbox(cx);
+
+        // delu: this frame's view records become the partial-redraw source.
+        self.prev_view_records = mem::take(&mut self.cur_view_records);
+        self.prev_viewport_size = self.viewport_size;
+        self.prev_scale_factor = self.scale_factor();
+        self.prev_deferred_draws = self.next_frame.deferred_draws.len();
+        self.prev_line_layout_end = self.text_system.layout_index();
+        self.prev_prepaint_end = partial_prepaint_end;
+        self.prev_appearance = self.appearance; // delu: partial redraw gate
 
         #[cfg(feature = "profiler")]
         self.window_profiler
@@ -5085,6 +5167,463 @@ impl Window {
             &self.rendered_frame.painted_images
                 [range.start.painted_images_index..range.end.painted_images_index],
         );
+    }
+
+    // delu: partial redraw records (see `try_partial_redraw`).
+    pub(crate) fn record_view_prepaint(
+        &mut self,
+        entity_id: EntityId,
+        range: Range<PrepaintStateIndex>,
+        bounds: Bounds<Pixels>,
+        content_mask: ContentMask<Pixels>,
+        rerender: Option<crate::view::RerenderLeaf>,
+    ) {
+        let record = self.cur_view_records.entry(entity_id).or_default();
+        record.prepaint_range = Some(range);
+        record.bounds = bounds;
+        record.content_mask = content_mask;
+        record.rerender = rerender;
+    }
+
+    pub(crate) fn record_view_paint(
+        &mut self,
+        entity_id: EntityId,
+        range: Range<PaintIndex>,
+        opacity: f32,
+        cached: bool,
+    ) {
+        let record = self.cur_view_records.entry(entity_id).or_default();
+        record.paint_range = Some(range);
+        record.opacity = opacity;
+        record.cached = cached;
+    }
+
+    pub(crate) fn note_view_paint_enter(&mut self, entity_id: EntityId) {
+        for ancestor in &self.paint_view_stack {
+            if let Some(record) = self.cur_view_records.get_mut(ancestor) {
+                record.has_view_descendant = true;
+            }
+        }
+        self.paint_view_stack.push(entity_id);
+    }
+
+    pub(crate) fn note_view_paint_exit(&mut self, entity_id: EntityId) {
+        debug_assert_eq!(self.paint_view_stack.last(), Some(&entity_id));
+        self.paint_view_stack.pop();
+    }
+
+    /// delu: shift a recorded paint range across a splice: the leaf's old
+    /// span was replaced by a fresh paint ending at `fresh_end` in the new
+    /// frame. Ranges before the splice keep their indices (the prefix was
+    /// replayed at the same positions), ranges after it shift by the size
+    /// delta, and ranges containing it (ancestors) grow or shrink at the end.
+    pub(crate) fn rebase_paint_index_range(
+        range: &mut Range<PaintIndex>,
+        leaf_old: &Range<PaintIndex>,
+        fresh_end: &PaintIndex,
+    ) {
+        macro_rules! reb {
+            ($field:ident) => {{
+                let delta = fresh_end.$field as isize - leaf_old.end.$field as isize;
+                if range.end.$field <= leaf_old.start.$field {
+                } else if range.start.$field >= leaf_old.end.$field {
+                    range.start.$field = (range.start.$field as isize + delta) as usize;
+                    range.end.$field = (range.end.$field as isize + delta) as usize;
+                } else {
+                    range.end.$field = (range.end.$field as isize + delta) as usize;
+                }
+            }};
+        }
+        reb!(scene_index);
+        #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+        reb!(debug_bounds_index);
+        reb!(mouse_listeners_index);
+        reb!(input_handlers_index);
+        reb!(cursor_styles_index);
+        reb!(accessed_element_states_index);
+        reb!(tab_handle_index);
+        reb!(painted_images_index);
+        // line_layout_index has two sub-indices, shifted independently.
+        let lines_delta = fresh_end.line_layout_index.lines_index() as isize
+            - leaf_old.end.line_layout_index.lines_index() as isize;
+        let wrapped_delta = fresh_end.line_layout_index.wrapped_lines_index() as isize
+            - leaf_old.end.line_layout_index.wrapped_lines_index() as isize;
+        let (mut s_lines, mut e_lines) = (
+            range.start.line_layout_index.lines_index(),
+            range.end.line_layout_index.lines_index(),
+        );
+        if e_lines > leaf_old.start.line_layout_index.lines_index() {
+            if s_lines >= leaf_old.end.line_layout_index.lines_index() {
+                s_lines = (s_lines as isize + lines_delta) as usize;
+            }
+            e_lines = (e_lines as isize + lines_delta) as usize;
+        }
+        let (mut s_wrapped, mut e_wrapped) = (
+            range.start.line_layout_index.wrapped_lines_index(),
+            range.end.line_layout_index.wrapped_lines_index(),
+        );
+        if e_wrapped > leaf_old.start.line_layout_index.wrapped_lines_index() {
+            if s_wrapped >= leaf_old.end.line_layout_index.wrapped_lines_index() {
+                s_wrapped = (s_wrapped as isize + wrapped_delta) as usize;
+            }
+            e_wrapped = (e_wrapped as isize + wrapped_delta) as usize;
+        }
+        range.start.line_layout_index =
+            range.start.line_layout_index.clone().with_indices(s_lines, s_wrapped);
+        range.end.line_layout_index =
+            range.end.line_layout_index.clone().with_indices(e_lines, e_wrapped);
+    }
+
+    fn rebase_view_ranges(&mut self, leaf_old: &Range<PaintIndex>, fresh_end: &PaintIndex) {
+        for record in self.cur_view_records.values_mut() {
+            if let Some(range) = &mut record.paint_range {
+                Self::rebase_paint_index_range(range, leaf_old, fresh_end);
+            }
+        }
+        for state in self.rendered_frame.element_states.values_mut() {
+            if let Some(Some(state)) =
+                state.inner.downcast_mut::<Option<crate::view::ViewElementState>>()
+            {
+                state.rebase_paint_range(leaf_old, fresh_end);
+            }
+        }
+    }
+
+    #[cfg(any(feature = "inspector", debug_assertions))]
+    fn inspector_open(&self) -> bool {
+        self.inspector.is_some() // delu: partial redraw gate
+    }
+
+    #[cfg(not(any(feature = "inspector", debug_assertions)))]
+    fn inspector_open(&self) -> bool {
+        false // delu: partial redraw gate
+    }
+
+    /// delu: partial redraw. When the only view notified since the last draw
+    /// is a paint-only leaf — uncached, no nested views, no
+    /// hitboxes/tooltips/deferred draws/text layouts or
+    /// listeners/handlers/tab stops/cursors/images in its ranges, painted at
+    /// full opacity under a mask covering its bounds, with no cached
+    /// ancestor (the caret blink overlay is the motivating case) — replay
+    /// the previous frame's prepaint and paint ranges and repaint just that
+    /// leaf at its previous bounds, instead of rendering the root and
+    /// traversing every region. Returns the (prepaint, paint) durations for
+    /// the Perf HUD, or `None` to draw normally; every doubt is a `None`.
+    fn try_partial_redraw(
+        &mut self,
+        cx: &mut App,
+        tooltip_none: bool,
+    ) -> Option<(std::time::Duration, std::time::Duration)> {
+        // delu: the profiler debug overlay paints into the scene after
+        // draw_roots; replaying it would accumulate it across blink frames.
+        #[cfg(feature = "profiler")]
+        let profiler_on = true;
+        #[cfg(not(feature = "profiler"))]
+        let profiler_on = false;
+        if self.refreshing
+            || profiler_on
+            || !tooltip_none
+            || self.prompt.is_some()
+            || cx.active_drag.is_some()
+            || self.a11y.is_active()
+            || self.inspector_open()
+            || self.viewport_size != self.prev_viewport_size
+            || self.scale_factor != self.prev_scale_factor
+            || self.appearance != self.prev_appearance
+            || self.prev_line_layout_end.generation()
+                != self.text_system.layout_index().generation()
+            || self.prev_deferred_draws != 0
+            || self.notified_views.len() != 1
+        {
+            return None;
+        }
+        let leaf_id = *self.notified_views.iter().next()?;
+        if self
+            .root
+            .as_ref()
+            .is_some_and(|root| root.entity_id() == leaf_id)
+        {
+            return None;
+        }
+        let (rerender, bounds, content_mask, leaf_prepaint, leaf_paint) = {
+            let record = self.prev_view_records.get(&leaf_id)?;
+            let pre_range = record.prepaint_range.as_ref()?;
+            let paint_range = record.paint_range.as_ref()?;
+            let rerender = record.rerender.clone()?;
+            let mask = &record.content_mask.bounds;
+            let covers = mask.origin.x <= record.bounds.origin.x
+                && mask.origin.y <= record.bounds.origin.y
+                && record.bounds.origin.x + record.bounds.size.width
+                    <= mask.origin.x + mask.size.width
+                && record.bounds.origin.y + record.bounds.size.height
+                    <= mask.origin.y + mask.size.height;
+            if record.cached
+                || record.has_view_descendant
+                || record.opacity.to_bits() != 1.0f32.to_bits()
+                || !covers
+                || pre_range.start.hitboxes_index != pre_range.end.hitboxes_index
+                || pre_range.start.tooltips_index != pre_range.end.tooltips_index
+                || pre_range.start.deferred_draws_index != pre_range.end.deferred_draws_index
+                || pre_range.start.line_layout_index.lines_index()
+                    != pre_range.end.line_layout_index.lines_index()
+                || pre_range.start.line_layout_index.wrapped_lines_index()
+                    != pre_range.end.line_layout_index.wrapped_lines_index()
+                || paint_range.start.mouse_listeners_index
+                    != paint_range.end.mouse_listeners_index
+                || paint_range.start.input_handlers_index
+                    != paint_range.end.input_handlers_index
+                || paint_range.start.cursor_styles_index
+                    != paint_range.end.cursor_styles_index
+                || paint_range.start.tab_handle_index != paint_range.end.tab_handle_index
+                || paint_range.start.painted_images_index
+                    != paint_range.end.painted_images_index
+            {
+                return None;
+            }
+            (
+                rerender,
+                record.bounds,
+                record.content_mask.clone(),
+                pre_range.clone(),
+                paint_range.clone(),
+            )
+        };
+        // A cached ancestor replays this leaf wholesale on its next frame,
+        // so the leaf's recorded ranges would not have been refreshed.
+        for ancestor in self
+            .rendered_frame
+            .dispatch_tree
+            .view_path_reversed(leaf_id)
+        {
+            if ancestor != leaf_id
+                && self
+                    .prev_view_records
+                    .get(&ancestor)
+                    .is_some_and(|r| r.cached)
+            {
+                return None;
+            }
+        }
+        let line_start = self
+            .prev_prepaint_end
+            .line_layout_index
+            .clone()
+            .with_indices(0, 0);
+        // The prepaint replay ends where last frame's prepaint ended, not at
+        // its total: the paint ranges below carry the paint-phase slices,
+        // and copying both would duplicate them into this frame (and the
+        // next frame's ranges would grow by the duplication each blink).
+        let full_prepaint = PrepaintStateIndex {
+            hitboxes_index: 0,
+            tooltips_index: 0,
+            deferred_draws_index: 0,
+            dispatch_tree_index: 0,
+            accessed_element_states_index: 0,
+            line_layout_index: line_start.clone(),
+        }..self.prev_prepaint_end.clone();
+        let full_paint_start = PaintIndex {
+            // The accessed-states and line-layout arenas are shared with the
+            // prepaint replay above: paint slices start where prepaint ended.
+            accessed_element_states_index: self.prev_prepaint_end.accessed_element_states_index,
+            line_layout_index: self.prev_prepaint_end.line_layout_index.clone(),
+            ..PaintIndex::default()
+        };
+        let full_paint_end = PaintIndex {
+            scene_index: self.rendered_frame.scene.len(),
+            #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+            debug_bounds_index: self.rendered_frame.debug_bounds_records.len(),
+            mouse_listeners_index: self.rendered_frame.mouse_listeners.len(),
+            input_handlers_index: self.rendered_frame.input_handlers.len(),
+            cursor_styles_index: self.rendered_frame.cursor_styles.len(),
+            accessed_element_states_index: self.rendered_frame.accessed_element_states.len(),
+            tab_handle_index: self.rendered_frame.tab_stops.paint_index(),
+            line_layout_index: self.prev_line_layout_end.clone(),
+            painted_images_index: self.rendered_frame.painted_images.len(),
+        };
+        // delu: validate the recorded ranges against the previous frame's
+        // actual lengths before slicing them below; a corrupt rebase must
+        // fall back here, not panic inside reuse_prepaint/reuse_paint.
+        let pre = &self.prev_prepaint_end;
+        let rendered = &self.rendered_frame;
+        let ranges_ok = pre.hitboxes_index <= rendered.hitboxes.len()
+            && pre.tooltips_index <= rendered.tooltip_requests.len()
+            && pre.deferred_draws_index <= rendered.deferred_draws.len()
+            && pre.dispatch_tree_index <= rendered.dispatch_tree.len()
+            && pre.accessed_element_states_index <= rendered.accessed_element_states.len()
+            && pre.line_layout_index.generation() == self.prev_line_layout_end.generation()
+            && pre.line_layout_index.lines_index() <= self.prev_line_layout_end.lines_index()
+            && pre.line_layout_index.wrapped_lines_index()
+                <= self.prev_line_layout_end.wrapped_lines_index()
+            && leaf_prepaint.start.hitboxes_index <= leaf_prepaint.end.hitboxes_index
+            && leaf_prepaint.end.hitboxes_index <= pre.hitboxes_index
+            && leaf_prepaint.start.tooltips_index <= leaf_prepaint.end.tooltips_index
+            && leaf_prepaint.end.tooltips_index <= pre.tooltips_index
+            && leaf_prepaint.start.deferred_draws_index <= leaf_prepaint.end.deferred_draws_index
+            && leaf_prepaint.end.deferred_draws_index <= pre.deferred_draws_index
+            && leaf_prepaint.start.dispatch_tree_index <= leaf_prepaint.end.dispatch_tree_index
+            && leaf_prepaint.end.dispatch_tree_index <= pre.dispatch_tree_index
+            && leaf_prepaint.start.accessed_element_states_index
+                <= leaf_prepaint.end.accessed_element_states_index
+            && leaf_prepaint.end.accessed_element_states_index
+                <= pre.accessed_element_states_index
+            && leaf_prepaint.start.line_layout_index.lines_index()
+                <= leaf_prepaint.end.line_layout_index.lines_index()
+            && leaf_prepaint.end.line_layout_index.lines_index()
+                <= pre.line_layout_index.lines_index()
+            && leaf_prepaint.start.line_layout_index.wrapped_lines_index()
+                <= leaf_prepaint.end.line_layout_index.wrapped_lines_index()
+            && leaf_prepaint.end.line_layout_index.wrapped_lines_index()
+                <= pre.line_layout_index.wrapped_lines_index()
+            && leaf_paint.start.scene_index <= leaf_paint.end.scene_index
+            && leaf_paint.end.scene_index <= full_paint_end.scene_index
+            && leaf_paint.start.mouse_listeners_index <= leaf_paint.end.mouse_listeners_index
+            && leaf_paint.end.mouse_listeners_index <= full_paint_end.mouse_listeners_index
+            && leaf_paint.start.input_handlers_index <= leaf_paint.end.input_handlers_index
+            && leaf_paint.end.input_handlers_index <= full_paint_end.input_handlers_index
+            && leaf_paint.start.cursor_styles_index <= leaf_paint.end.cursor_styles_index
+            && leaf_paint.end.cursor_styles_index <= full_paint_end.cursor_styles_index
+            && leaf_paint.start.accessed_element_states_index
+                >= full_paint_start.accessed_element_states_index
+            && leaf_paint.start.accessed_element_states_index
+                <= leaf_paint.end.accessed_element_states_index
+            && leaf_paint.end.accessed_element_states_index
+                <= full_paint_end.accessed_element_states_index
+            && leaf_paint.start.tab_handle_index <= leaf_paint.end.tab_handle_index
+            && leaf_paint.end.tab_handle_index <= full_paint_end.tab_handle_index
+            && leaf_paint.start.line_layout_index.lines_index()
+                >= full_paint_start.line_layout_index.lines_index()
+            && leaf_paint.start.line_layout_index.lines_index()
+                <= leaf_paint.end.line_layout_index.lines_index()
+            && leaf_paint.end.line_layout_index.lines_index()
+                <= full_paint_end.line_layout_index.lines_index()
+            && leaf_paint.start.line_layout_index.wrapped_lines_index()
+                >= full_paint_start.line_layout_index.wrapped_lines_index()
+            && leaf_paint.start.line_layout_index.wrapped_lines_index()
+                <= leaf_paint.end.line_layout_index.wrapped_lines_index()
+            && leaf_paint.end.line_layout_index.wrapped_lines_index()
+                <= full_paint_end.line_layout_index.wrapped_lines_index()
+            && leaf_paint.start.painted_images_index <= leaf_paint.end.painted_images_index
+            && leaf_paint.end.painted_images_index <= full_paint_end.painted_images_index;
+        #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+        let ranges_ok = ranges_ok
+            && leaf_paint.start.debug_bounds_index <= leaf_paint.end.debug_bounds_index
+            && leaf_paint.end.debug_bounds_index <= full_paint_end.debug_bounds_index;
+        if !ranges_ok {
+            return None;
+        }
+        #[cfg(feature = "trace-slices")]
+        let roots_scope = crate::trace_slice::scope(c"gpui.roots");
+        #[cfg(feature = "trace-slices")]
+        drop(roots_scope);
+        let prepaint_start = Instant::now(); // delu: scheduler clock (std panics on wasm)
+        #[cfg(feature = "trace-slices")]
+        let prepaint_scope = crate::trace_slice::scope(c"gpui.prepaint");
+        self.reuse_prepaint(full_prepaint);
+        // Keep the window subscribed to everything the previous frame
+        // accessed: the per-view reuse restores are skipped here, and
+        // `record_entities_accessed` would otherwise drop every
+        // subscription but the leaf's (a later notify of any of those
+        // entities must still invalidate this window).
+        for state in self.rendered_frame.element_states.values() {
+            if let Some(Some(state)) =
+                state.inner.downcast_ref::<Option<crate::view::ViewElementState>>()
+            {
+                cx.entities.extend_accessed(state.accessed().iter().copied());
+            }
+        }
+        if let Some(root) = &self.root {
+            cx.entities.extend_accessed([root.entity_id()]);
+        }
+        self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        // Prepare the leaf's repaint (render + layout + prepaint) now, while
+        // the phase allows layout; its scratch prepaint side effects go to
+        // vectors swapped out for the duration and restored after.
+        let dispatch_len_before = self.next_frame.dispatch_tree.len();
+        let layout_before = self.text_system.layout_index();
+        let saved_dispatch = self.next_frame.dispatch_tree.snapshot();
+        let saved_hitboxes = mem::take(&mut self.next_frame.hitboxes);
+        let saved_tooltips = mem::take(&mut self.next_frame.tooltip_requests);
+        let saved_deferred = mem::take(&mut self.next_frame.deferred_draws);
+        let saved_accessed = mem::take(&mut self.next_frame.accessed_element_states);
+        let mut leaf_element = rerender(self, cx, bounds, content_mask.clone());
+        // delu: the fresh render must not grow side channels last frame's
+        // record said were empty (M3): a leaf that diverges fails loudly in
+        // debug builds instead of silently dropping or leaking pieces.
+        #[cfg(debug_assertions)]
+        {
+            debug_assert_eq!(self.next_frame.hitboxes.len(), 0, "partial leaf scratch hitboxes");
+            debug_assert_eq!(self.next_frame.tooltip_requests.len(), 0, "partial leaf scratch tooltips");
+            debug_assert_eq!(self.next_frame.deferred_draws.len(), 0, "partial leaf scratch deferred draws");
+            debug_assert_eq!(
+                self.next_frame.dispatch_tree.len() - dispatch_len_before,
+                leaf_prepaint.end.dispatch_tree_index
+                    - leaf_prepaint.start.dispatch_tree_index,
+                "partial leaf scratch dispatch nodes diverge from its record"
+            );
+            debug_assert_eq!(
+                self.next_frame.accessed_element_states.len(),
+                leaf_prepaint.end.accessed_element_states_index
+                    - leaf_prepaint.start.accessed_element_states_index,
+                "partial leaf scratch accessed states diverge from its record"
+            );
+            let layout_after = self.text_system.layout_index();
+            debug_assert_eq!(
+                layout_after.lines_index() - layout_before.lines_index(),
+                leaf_prepaint.end.line_layout_index.lines_index()
+                    - leaf_prepaint.start.line_layout_index.lines_index(),
+                "partial leaf scratch line layouts diverge from its record"
+            );
+            debug_assert_eq!(
+                layout_after.wrapped_lines_index() - layout_before.wrapped_lines_index(),
+                leaf_prepaint.end.line_layout_index.wrapped_lines_index()
+                    - leaf_prepaint.start.line_layout_index.wrapped_lines_index(),
+                "partial leaf scratch wrapped layouts diverge from its record"
+            );
+            debug_assert!(leaf_element.is_some(), "partial leaf rerender produced no element");
+        }
+        // The accessed-states list is restored before paint (unlike the
+        // dispatch tree, paint appends to it legitimately); the scratch
+        // entries from the prepare step are discarded with the swap.
+        self.next_frame.accessed_element_states = saved_accessed;
+        let prepaint_dur = prepaint_start.elapsed();
+        let paint_start = Instant::now(); // delu: scheduler clock (std panics on wasm)
+        #[cfg(feature = "trace-slices")]
+        drop(prepaint_scope);
+        #[cfg(feature = "trace-slices")]
+        let paint_scope = crate::trace_slice::scope(c"gpui.paint");
+        self.invalidator.set_phase(DrawPhase::Paint);
+        self.reuse_paint(full_paint_start..leaf_paint.start.clone());
+        let fresh_start = self.paint_index();
+        if let Some(element) = &mut leaf_element {
+            self.with_content_mask(Some(content_mask), |window| {
+                element.paint(window, cx);
+            });
+        }
+        let fresh_end = self.paint_index();
+        // The scratch dispatch nodes had to survive the leaf's paint (it
+        // activates them by id); discard them now, with the other swaps.
+        self.next_frame.dispatch_tree.restore(saved_dispatch);
+        self.next_frame.hitboxes = saved_hitboxes;
+        self.next_frame.tooltip_requests = saved_tooltips;
+        self.next_frame.deferred_draws = saved_deferred;
+        self.reuse_paint(leaf_paint.end.clone()..full_paint_end);
+        let paint_dur = paint_start.elapsed();
+        #[cfg(feature = "trace-slices")]
+        drop(paint_scope);
+        // Rotate the records: clone the previous frame's, rebase every paint
+        // range across the splice, and give the leaf its fresh range.
+        self.cur_view_records = self.prev_view_records.clone();
+        self.rebase_view_ranges(&leaf_paint, &fresh_end);
+        if let Some(record) = self.cur_view_records.get_mut(&leaf_id) {
+            record.paint_range = Some(fresh_start..fresh_end);
+        }
+        self.prev_view_records = mem::take(&mut self.cur_view_records);
+        self.prev_viewport_size = self.viewport_size;
+        self.prev_scale_factor = self.scale_factor();
+        self.prev_deferred_draws = self.next_frame.deferred_draws.len();
+        self.prev_line_layout_end = self.text_system.layout_index();
+        self.prev_appearance = self.appearance; // delu: partial redraw gate
+        Some((prepaint_dur, paint_dur))
     }
 
     /// Push a text style onto the stack, and call a function with that style active.

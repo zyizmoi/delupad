@@ -19,6 +19,7 @@ fn quote(note: &str, text: &str) -> Evidence {
             end: text.len(),
             block_hash: None,
         },
+        cut: false,
     }
 }
 
@@ -83,6 +84,7 @@ fn a_proposal_is_not_a_tension_until_confirmed() {
                 note: e.note.clone(),
                 block: e.block,
                 exact: e.anchor.exact.clone(),
+                cut: e.cut,
             })
             .collect::<Vec<_>>()
     );
