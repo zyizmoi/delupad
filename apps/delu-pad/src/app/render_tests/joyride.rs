@@ -258,3 +258,124 @@ fn a_missing_anchor_skips_its_stop_silently_on_a_phone(cx: &mut TestAppContext) 
         "the card must not cover the dock search button"
     );
 }
+
+#[gpui::test]
+fn consent_hides_the_tour_and_it_resumes_after(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.set_pref(|p| p.motion = "off".into(), cx));
+    draw(cx, &ws, (1440., 900.));
+    advance(cx, &ws, 1);
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(current(cx, &ws), Some(Stop::Editor));
+    ws.update_in(cx, |w, window, cx| {
+        window.dispatch_action(Box::new(crate::delu_reader::CheckMe), cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("consent-sheet").is_some(),
+        "Check me opened the consent sheet"
+    );
+    assert!(
+        cx.debug_bounds("joyride-card").is_none(),
+        "the tour hides under consent"
+    );
+    assert!(
+        !crate::settings::prefs().joyride_seen,
+        "an interruption writes no seen flag"
+    );
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        current(cx, &ws),
+        Some(Stop::Editor),
+        "the tour resumes on the same stop"
+    );
+    assert!(cx.debug_bounds("joyride-card").is_some());
+}
+
+#[gpui::test]
+fn esc_closes_the_tour_and_writes_seen(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    assert!(crate::settings::prefs().joyride_seen, "Esc writes seen");
+    assert_eq!(current(cx, &ws), None);
+}
+
+#[gpui::test]
+fn keyboard_only_completion(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("joyride-card").is_some());
+    // Focus lands on Next: Enter advances. Arrows walk too.
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(current(cx, &ws), Some(Stop::Editor));
+    cx.simulate_keystrokes("right");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(current(cx, &ws), Some(Stop::CheckMe));
+    cx.simulate_keystrokes("left");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(current(cx, &ws), Some(Stop::Editor));
+    // Tab wraps inside the card to Skip tour; Enter clicks it.
+    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(current(cx, &ws), None, "Tab+Enter reached Skip tour");
+    assert!(crate::settings::prefs().joyride_seen);
+}
+
+#[gpui::test]
+fn replay_clears_seen_and_restarts_at_card_zero(cx: &mut TestAppContext) {
+    assert!(
+        crate::delu_palette::COMMANDS
+            .iter()
+            .any(|c| c.title == "Take the tour" && c.act == crate::delu_palette::Act::Tour),
+        "the palette carries Take the tour"
+    );
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.set_pref(|p| p.motion = "off".into(), cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.joyride_end(cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("joyride-card").is_none());
+    assert!(crate::settings::prefs().joyride_seen);
+    ws.update_in(cx, |w, window, cx| w.joyride_replay(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(!crate::settings::prefs().joyride_seen, "replay clears seen");
+    assert_eq!(current(cx, &ws), Some(Stop::First));
+    assert!(cx.debug_bounds("joyride-card").is_some());
+}
+
+#[gpui::test]
+fn reduced_motion_draws_the_card_without_travel(cx: &mut TestAppContext) {
+    crate::design::motion::set_os_reduced(true);
+    let (ws, cx) = open_with_note(cx);
+    super::plain_frame(cx);
+    let card = cx
+        .debug_bounds("joyride-card")
+        .expect("the card draws at rest on the first frame");
+    assert!(card.size.width > px(200.), "a real card: {card:?}");
+    crate::design::motion::set_os_reduced(false);
+}
+
+#[gpui::test]
+fn tour_makes_no_ai_call(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    // Walk to the Check me stop and sit there: pointing is all the tour does.
+    advance(cx, &ws, 2);
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(current(cx, &ws), Some(Stop::CheckMe));
+    assert!(
+        cx.debug_bounds("consent-sheet").is_none(),
+        "no consent prompt: nothing was sent"
+    );
+    let consent = ws.read_with(cx, |w, cx| crate::delu_consent::is_open(cx, cx.entity_id()));
+    assert!(!consent);
+    advance(cx, &ws, 10);
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(current(cx, &ws), None, "the walk ended the tour");
+    assert!(crate::settings::prefs().joyride_seen);
+}

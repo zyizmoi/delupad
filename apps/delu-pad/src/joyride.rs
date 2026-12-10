@@ -650,7 +650,39 @@ impl Workspace {
             .over(crate::design::motion::LONG)
             .leave_if(leaving);
         let keys = crate::design::focus::trap(
-            div().id("joyride-keys").key_context("Joyride").child(card),
+            div()
+                .id("joyride-keys")
+                .key_context("Joyride")
+                .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
+                    let k = &ev.keystroke;
+                    if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
+                        return;
+                    }
+                    match k.key.as_str() {
+                        "escape" => {
+                            w.joyride_end(cx);
+                            cx.stop_propagation();
+                        }
+                        "right" => {
+                            w.joyride_next(cx);
+                            cx.stop_propagation();
+                        }
+                        "left" => {
+                            w.joyride_back(cx);
+                            cx.stop_propagation();
+                        }
+                        // On a button, Enter is that button's (GPUI clicks it);
+                        // anywhere else in the card it is Next.
+                        "enter" => {
+                            if !crate::design::focus::on_button(window) {
+                                w.joyride_next(cx);
+                                cx.stop_propagation();
+                            }
+                        }
+                        _ => {}
+                    }
+                }))
+                .child(card),
             &handle,
         );
         let body = div().absolute().left(px(x)).top(px(y)).w(px(w)).child(keys);
@@ -854,5 +886,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn dark_and_light_cards_use_the_theme_tokens() {
+        // The card surface is the design system's Popover, whose ground is
+        // Token::Raised in both looks (delu_theme pins the dark value); the
+        // pop shadow and edge are the component's, per DESIGN section 5.
+        assert_eq!(
+            crate::design::color::popover(),
+            crate::delu_theme::color(crate::delu_theme::Token::Raised)
+        );
     }
 }
