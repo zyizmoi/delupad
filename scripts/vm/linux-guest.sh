@@ -654,6 +654,16 @@ for c in json.load(open(sys.argv[1])):
 
     # ---- Desktop audit probes: window states (best effort, logged).
     {
+      # Scale 2.0 and a long hover (tooltip / handle reveal), best effort.
+      set_scale "$comp" 2 >/dev/null 2>&1; sleep 2
+      screenshot "$comp" "$OUT/shot-scale200.png"
+      set_scale "$comp" 1 >/dev/null 2>&1; sleep 1
+      if [ "$comp" = hyprland ]; then
+        hyprctl_cmd dispatch movecursor 300 200 >/dev/null 2>&1 || true
+      else
+        sway_cmd "seat seat0 cursor set 640 400" >/dev/null 2>&1 || true
+      fi
+      sleep 3; screenshot "$comp" "$OUT/shot-hover.png"
       local a2=""
       if [ "$comp" = hyprland ]; then
         a2=$(python3 -c 'import json,sys

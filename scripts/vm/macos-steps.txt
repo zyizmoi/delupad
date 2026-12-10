@@ -69,4 +69,28 @@ wait 800
 key cmd-shift-g
 wait 1500
 shot audit-graph2
+key escape
+wait 1000
+rclick 700 320
+wait 1200
+shot audit-ctxmenu
+key escape
+wait 600
+dclick 720 14
+wait 1500
+shot audit-titlebar-zoom
+deskshot desk-zoom 24
+dclick 720 14
+wait 1200
+move 1180 210
+wait 2800
+shot audit-hover-long
+key cmd-k
+wait 900
+type zzznomatch
+wait 900
+shot audit-palette-empty
+key escape
+key escape
+wait 600
 quit
