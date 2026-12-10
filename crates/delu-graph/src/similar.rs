@@ -7,7 +7,7 @@
 //! neighbours, the corrected score is positive, the raw cosine is high enough, and neither note
 //! already has its maximum number of similar edges.
 
-use crate::vectors::{Int8Matrix, as_cached, dot_f32, quantise, unit};
+use crate::vectors::{Int8Matrix, as_cached, dot_f32, quantise, quantise_into, unit};
 use crate::{
     Edge, EdgeId, EdgeType, Evidence, GraphData, NodeId, NoteKey, Origin, ParsedNote, Similarity,
     Weight,
@@ -17,6 +17,7 @@ use delu_embed::Embedder;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Mutex;
 
 /// Settings for similar-by-meaning edges.
 #[derive(Debug, Clone, PartialEq)]
@@ -312,6 +313,7 @@ pub struct SimilarityBuilder {
     centred: Int8Matrix,
     blocks: Int8Matrix,
     block_meta: Vec<(u32, Range<usize>)>,
+    block_owner: Vec<u32>,
     block_span: Vec<Range<u32>>,
     centring: Centring,
     knn: Vec<Vec<(u32, f32)>>,
@@ -365,10 +367,11 @@ impl SimilarityBuilder {
         let mut centred = Int8Matrix::new(dim);
         let mut blocks = Int8Matrix::new(dim);
         let mut block_meta = Vec::new();
+        let mut block_owner: Vec<u32> = Vec::new();
         let mut block_span = Vec::with_capacity(notes.len());
         let mut nodes = Vec::with_capacity(notes.len());
         let mut keys = Vec::with_capacity(notes.len());
-        for ((node, n), ok) in notes.into_iter().zip(usable) {
+        for (owner, ((node, n), ok)) in notes.into_iter().zip(usable).enumerate() {
             nodes.push(node);
             keys.push(n.key.clone());
             if ok {
@@ -385,6 +388,7 @@ impl SimilarityBuilder {
             for b in n.blocks {
                 blocks.push_raw(&b.row, b.scale);
                 block_meta.push((b.block, b.bytes));
+                block_owner.push(u32::try_from(owner).unwrap_or(u32::MAX));
             }
             block_span.push(start..u32::try_from(block_meta.len()).unwrap_or(u32::MAX));
         }
@@ -397,6 +401,7 @@ impl SimilarityBuilder {
             centred,
             blocks,
             block_meta,
+            block_owner,
             block_span,
             centring,
             knn,
@@ -461,6 +466,12 @@ impl SimilarityBuilder {
             .enumerate()
             .map(|(i, n)| (*n, i))
             .collect();
+        let key_row = self
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| (key.clone(), i))
+            .collect();
         SimilarityIndex {
             nodes: self.nodes,
             keys: self.keys,
@@ -469,6 +480,8 @@ impl SimilarityBuilder {
             centred: self.centred,
             blocks: self.blocks,
             block_meta: self.block_meta,
+            block_owner: self.block_owner,
+            key_row,
             block_span: self.block_span,
             centring: self.centring,
             knn: self.knn,
@@ -478,6 +491,7 @@ impl SimilarityBuilder {
             dim: self.dim,
             fitted_over: self.fitted_over,
             edits: 0,
+            live_cache: LiveCacheCell(Mutex::new(LiveCache::default())),
         }
     }
 }
@@ -603,6 +617,11 @@ pub struct SimilarityIndex {
     blocks: Int8Matrix,
     block_meta: Vec<(u32, Range<usize>)>,
     block_span: Vec<Range<u32>>,
+    /// Row to owning note row (`u32::MAX` for rows a replacement orphaned):
+    /// the live query's row-to-owner map, O(1) per row instead of a span scan.
+    block_owner: Vec<u32>,
+    /// Note key to note row, for the live query's excluded note.
+    key_row: HashMap<NoteKey, usize>,
     centring: Centring,
     knn: Vec<Vec<(u32, f32)>>,
     r: Vec<f32>,
@@ -611,6 +630,47 @@ pub struct SimilarityIndex {
     dim: usize,
     fitted_over: usize,
     edits: usize,
+    /// The last live query's answer and scratch, behind a mutex because
+    /// [`query_passages`](Self::query_passages) takes `&self`.
+    live_cache: LiveCacheCell,
+}
+
+/// One answered live query: the single retained entry (bounded by the
+/// `MAX_CACHED_*` caps in `query_passages`).
+#[derive(Debug, Clone)]
+struct CachedQuery {
+    text: String,
+    excluded: Option<usize>,
+    k: usize,
+    generation: (usize, usize),
+    embedder: usize,
+    hits: Vec<SimilarPassage>,
+}
+
+/// The live query cache plus its reusable scratch buffers (embed output,
+/// quantised query row, candidates), taken out while a fresh query runs.
+#[derive(Debug, Clone, Default)]
+struct LiveCache {
+    last: Option<CachedQuery>,
+    embed_buf: Vec<f32>,
+    q_row: Vec<i8>,
+    candidates: Vec<(u32, f32)>,
+}
+
+/// A locked cache with a clone (a cloned index gets its own deep copy of
+/// the cache; `Mutex` itself does not implement `Clone`).
+#[derive(Debug)]
+struct LiveCacheCell(Mutex<LiveCache>);
+
+impl Clone for LiveCacheCell {
+    fn clone(&self) -> Self {
+        Self(Mutex::new(
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        ))
+    }
 }
 
 impl SimilarityIndex {
@@ -700,11 +760,21 @@ impl SimilarityIndex {
             None
         };
         self.centred.set(i, centred.as_deref().unwrap_or(&[]));
-        // The old blocks stay behind as unused rows until the next full build.
+        // The old blocks stay behind as unused rows until the next full build:
+        // orphan their owner entries, and give the appended rows to this note.
+        if let Some(old) = self.block_span.get(i).cloned() {
+            for row in old {
+                if let Some(owner) = self.block_owner.get_mut(row as usize) {
+                    *owner = u32::MAX;
+                }
+            }
+        }
         let start = u32::try_from(self.block_meta.len()).unwrap_or(u32::MAX);
+        let owner = u32::try_from(i).unwrap_or(u32::MAX);
         for b in note.blocks {
             self.blocks.push_raw(&b.row, b.scale);
             self.block_meta.push((b.block, b.bytes));
+            self.block_owner.push(owner);
         }
         let end = u32::try_from(self.block_meta.len()).unwrap_or(u32::MAX);
         if let Some(span) = self.block_span.get_mut(i) {
@@ -883,11 +953,17 @@ impl SimilarityIndex {
     /// not this index's `dim` long, or text with nothing to embed gives no hits, never a
     /// panic.
     ///
-    /// The row-to-owner mapping scans `block_span` for each candidate (`k` is a handful),
-    /// so no owner table is kept in sync through [`update`](Self::update); rows a
-    /// replacement left behind own no span and are dropped. Candidates are fetched wider
-    /// than `k` and widened again, bounded, only when orphaned or duplicate rows ate
-    /// slots above the floor.
+    /// Rows map to their owning note through the owner table built with the
+    /// index (rows a replacement left behind are ownerless and never match),
+    /// and the excluded note is one hash lookup. The last answer is retained
+    /// (one entry, bounded — see the caps in the body) keyed by the exact
+    /// text, the excluded note, `k`, the index generation (its edit count
+    /// and block count, so an [`update`](Self::update) or a rebuild can never
+    /// serve a stale answer) and the embedder object's address: a repeat of
+    /// the last query through the same embedder object skips embedding and
+    /// scanning entirely, and any other embedder object recomputes.
+    /// Candidates are fetched wider than `k` and widened again, bounded,
+    /// only when duplicate rows ate slots.
     ///
     /// ```
     /// use delu_embed::{Embedder, HashingEmbedder};
@@ -921,59 +997,135 @@ impl SimilarityIndex {
         text: &str,
         k: usize,
     ) -> Vec<SimilarPassage> {
-        // Candidate rows fetched per scan: wider than `k` so floored, orphaned and
-        // duplicate rows cannot starve the result, bounded so a scan stays cheap.
-        const MAX_CANDIDATES: usize = 1024;
+        // The cache retains one entry, bounded: a query text up to 8 KiB and
+        // `k` up to 64 (the live panel asks for five). Larger asks recompute.
+        const MAX_CACHED_TEXT: usize = 8_192;
+        const MAX_CACHED_K: usize = 64;
         if k == 0 || self.dim == 0 || !embedder.available() || embedder.dim() != self.dim {
             return Vec::new();
         }
-        let mut v = embedder.embed(text);
-        if v.len() != self.dim || !unit(&mut v) {
-            return Vec::new();
+        let excluded = self.key_row.get(exclude).copied();
+        let generation = (self.edits, self.blocks.len());
+        let embedder_id = (embedder as *const dyn Embedder).addr();
+        {
+            let cache = self.live_cache();
+            if let Some(c) = &cache.last
+                && c.text == text
+                && c.excluded == excluded
+                && c.k == k
+                && c.generation == generation
+                && c.embedder == embedder_id
+            {
+                return c.hits.clone();
+            }
         }
-        let (q_row, q_scale) = quantise(&v);
+        let (mut embed_buf, mut q_row, mut candidates) = {
+            let mut cache = self.live_cache();
+            (
+                std::mem::take(&mut cache.embed_buf),
+                std::mem::take(&mut cache.q_row),
+                std::mem::take(&mut cache.candidates),
+            )
+        };
+        let (hits, cacheable) = self.query_passages_fresh(
+            embedder,
+            excluded,
+            text,
+            k,
+            &mut embed_buf,
+            &mut q_row,
+            &mut candidates,
+        );
+        {
+            let mut cache = self.live_cache();
+            if cacheable && text.len() <= MAX_CACHED_TEXT && k <= MAX_CACHED_K {
+                cache.last = Some(CachedQuery {
+                    text: text.to_owned(),
+                    excluded,
+                    k,
+                    generation,
+                    embedder: embedder_id,
+                    hits: hits.clone(),
+                });
+            }
+            cache.embed_buf = embed_buf;
+            cache.q_row = q_row;
+            cache.candidates = candidates;
+        }
+        hits
+    }
+
+    /// The live cache lock; a poisoned lock keeps its (still consistent) state.
+    fn live_cache(&self) -> std::sync::MutexGuard<'_, LiveCache> {
+        self.live_cache
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The uncached half of [`query_passages`](Self::query_passages): embed
+    /// into the reused `embed_buf`, quantise into `q_row`, scan into
+    /// `candidates`. The bool is false only when embedding itself failed
+    /// (wrong length, no direction), the answer must not be cached.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the scratch buffers travel together"
+    )]
+    fn query_passages_fresh(
+        &self,
+        embedder: &dyn Embedder,
+        excluded: Option<usize>,
+        text: &str,
+        k: usize,
+        embed_buf: &mut Vec<f32>,
+        q_row: &mut Vec<i8>,
+        candidates: &mut Vec<(u32, f32)>,
+    ) -> (Vec<SimilarPassage>, bool) {
+        // Candidate rows fetched per scan: wider than `k` so duplicate rows
+        // cannot starve the result, bounded so a scan stays cheap.
+        const MAX_CANDIDATES: usize = 1024;
+        embedder.embed_into(text, embed_buf);
+        if embed_buf.len() != self.dim || !unit(embed_buf) {
+            return (Vec::new(), false);
+        }
+        let q_scale = quantise_into(embed_buf, q_row);
         if q_scale <= 0.0 || !q_scale.is_finite() {
-            return Vec::new();
+            return (Vec::new(), false);
         }
-        let excluded = self
-            .keys
-            .iter()
-            .position(|key| key == exclude)
-            .and_then(|i| self.block_span.get(i).cloned());
         let total = self.blocks.len();
-        let mut want = k.saturating_mul(4).min(total.max(1));
+        if total == 0 {
+            return (Vec::new(), true);
+        }
+        let mut want = k.saturating_mul(4).min(total);
         loop {
-            let candidates = self.blocks.top_k_query(&q_row, q_scale, want, |j| {
-                let row = u32::try_from(j).unwrap_or(u32::MAX);
-                excluded.as_ref().is_none_or(|span| !span.contains(&row))
-            });
+            // Orphaned rows and the excluded note's rows never enter the
+            // scan, and scores below the floor are pruned inside it, so
+            // every candidate is a potential hit.
+            self.blocks.top_k_query_owned_into(
+                q_row,
+                q_scale,
+                want,
+                &self.block_owner,
+                excluded,
+                self.cfg.min_cosine,
+                candidates,
+            );
             let mut out: Vec<SimilarPassage> = Vec::with_capacity(k.min(candidates.len()));
             let mut lost = false;
-            let mut floored = false;
-            for &(row, score) in &candidates {
-                if score < self.cfg.min_cosine {
-                    // Best first: everything after this is floored too, widening
-                    // cannot add a hit above the floor.
-                    floored = true;
-                    break;
-                }
-                let Some(key) = self
-                    .block_span
-                    .iter()
-                    .position(|span| span.contains(&row))
-                    .and_then(|i| self.keys.get(i))
+            for &(row, score) in candidates.iter() {
+                let Some(owner) = self.block_owner.get(row as usize).copied() else {
+                    lost = true;
+                    continue;
+                };
+                let Some((key, (block, bytes))) = self
+                    .keys
+                    .get(owner as usize)
+                    .zip(self.block_meta.get(row as usize))
                 else {
                     lost = true;
                     continue;
                 };
-                let Some((block, bytes)) = self
-                    .block_meta
-                    .get(usize::try_from(row).unwrap_or(usize::MAX))
-                else {
-                    lost = true;
-                    continue;
-                };
-                if key == exclude || out.iter().any(|p| &p.key == key && p.block == *block) {
+                if out.iter().any(|p| &p.key == key && p.block == *block) {
                     lost = true;
                     continue;
                 }
@@ -987,15 +1139,16 @@ impl SimilarityIndex {
                     break;
                 }
             }
+            // `candidates.len() < want` means the scan already looked at
+            // every row: widening cannot add a hit above the floor.
             if out.len() >= k
-                || floored
                 || !lost
                 || candidates.len() < want
                 || want >= total
                 || want >= MAX_CANDIDATES
             {
                 out.truncate(k);
-                return out;
+                return (out, true);
             }
             want = want.saturating_mul(2).min(total);
         }
@@ -1326,10 +1479,57 @@ mod query_passage_tests {
         assert_eq!(hits.first().map(|h| h.key.as_str()), Some("b.md"));
     }
 
+    #[test]
+    fn query_passages_repeats_from_cache_and_recomputes_after_an_update() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Counting(HashingEmbedder, AtomicUsize);
+        impl Embedder for Counting {
+            fn dim(&self) -> usize {
+                self.0.dim()
+            }
+            fn embed(&self, text: &str) -> Vec<f32> {
+                self.1.fetch_add(1, Ordering::Relaxed);
+                self.0.embed(text)
+            }
+        }
+        let (parsed, embedded, mut index, _) = fixture();
+        let counting = Counting(HashingEmbedder::new(256), AtomicUsize::new(0));
+        let count = || counting.1.load(Ordering::Relaxed);
+        let first = index.query_passages(&counting, &key("a.md"), A_PASSAGE, 5);
+        assert_eq!(count(), 1, "the first query embeds once");
+        let repeated = index.query_passages(&counting, &key("a.md"), A_PASSAGE, 5);
+        assert_eq!(repeated, first, "a repeat returns the same hits");
+        assert_eq!(count(), 1, "a repeat does not embed again");
+        let reexcluded = index.query_passages(&counting, &key("b.md"), A_PASSAGE, 5);
+        assert_eq!(count(), 2, "a different excluded note recomputes");
+        assert_ne!(reexcluded, first);
+        let recached = index.query_passages(&counting, &key("a.md"), A_PASSAGE, 5);
+        assert_eq!(recached, first);
+        assert_eq!(count(), 3, "switching the excluded note back recomputes");
+        // Replacing b with the tomato note's blocks must not serve the
+        // cached answer: the generation moved, so the query recomputes and
+        // b (now tomato under b's key) falls below the floor.
+        let stats = index.update(vec![(parsed[1].node, embedded[3].clone())], &|_, _| false);
+        assert_eq!(stats.notes, 1);
+        let after = index.query_passages(&counting, &key("a.md"), A_PASSAGE, 5);
+        assert_eq!(count(), 4, "an update invalidates the cached answer");
+        assert!(
+            after.iter().all(|h| h.key.as_str() != "b.md"),
+            "b's old passage is gone: {after:?}"
+        );
+        assert_eq!(
+            index.query_passages(&counting, &key("a.md"), A_PASSAGE, 5),
+            after,
+            "and the new answer caches again"
+        );
+        assert_eq!(count(), 4);
+    }
+
     /// Budget check for CONSTITUTION article 4 and the connections-redesign
-    /// budget table: a query over 5,000 notes is at most 10 ms at p95, and the
-    /// query retains nothing (it reads the block table the build already paid
-    /// for). Run with:
+    /// budget table: a query over 5,000 notes is at most 2 ms at p95 (the
+    /// slice-C launch measured 0.31 ms against a 10 ms gate; the perf pass
+    /// tightened it). A query adds no block rows; it retains only the
+    /// one-entry cache (bounded in `query_passages`) and its scratch. Run with:
     /// `cargo test --release -p delu-graph query_passages_budget -- --ignored --nocapture`
     #[test]
     #[ignore = "benchmark: run by hand"]
@@ -1376,17 +1576,28 @@ mod query_passage_tests {
                 t.elapsed()
             })
             .collect();
-        assert_eq!(index.blocks.len(), blocks_before, "a query retains nothing");
+        assert_eq!(
+            index.blocks.len(),
+            blocks_before,
+            "a query adds no block rows"
+        );
         times.sort_unstable();
         let median = times[times.len() / 2];
         let p95 = times[((times.len() * 95) / 100).min(times.len() - 1)];
+        let cached_text = index
+            .live_cache()
+            .last
+            .as_ref()
+            .map_or(0, |last| last.text.len());
         eprintln!(
-            "query_passages 5,000 notes: {} blocks, block table ~{table_kib} KiB int8 retained by the build (query adds 0), median {median:?}, p95 {p95:?}",
-            index.blocks.len()
+            "query_passages 5,000 notes: {} blocks, block table ~{table_kib} KiB int8 retained by the build, owner table {} KiB, key map {} entries, cached query {cached_text} bytes, median {median:?}, p95 {p95:?}",
+            index.blocks.len(),
+            index.block_owner.len() * 4 / 1024,
+            index.key_row.len()
         );
         assert!(
-            p95 <= Duration::from_millis(10),
-            "p95 {p95:?} over the 10 ms native gate at 5,000 notes"
+            p95 <= Duration::from_millis(2),
+            "p95 {p95:?} over the 2 ms native gate at 5,000 notes"
         );
     }
 }

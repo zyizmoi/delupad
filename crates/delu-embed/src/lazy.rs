@@ -78,6 +78,13 @@ impl Embedder for LazyEmbedder {
             .map_or_else(|_| Vec::new(), |m| m.embed(text))
     }
 
+    fn embed_into(&self, text: &str, out: &mut Vec<f32>) {
+        match self.get().as_ref() {
+            Ok(m) => m.embed_into(text, out),
+            Err(_) => out.clear(),
+        }
+    }
+
     fn available(&self) -> bool {
         self.get().is_ok()
     }
