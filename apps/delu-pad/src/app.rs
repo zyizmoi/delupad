@@ -4427,7 +4427,15 @@ impl Workspace {
         self.drawer_prewarm_due(window, drawer_place, cx);
         let prewarm_now = self.mobile.drawer_prewarm && !self.mobile.drawer;
         let drawer = if prewarm_now || drawer_place {
-            self.mobile_drawer(window, cx)
+            let drawer = self.mobile_drawer(window, cx);
+            // The prewarm frame is invisible, but its tree is the real
+            // drawer's — scrim included. Mute its hitboxes (`inert`) so that
+            // one frame cannot take clicks meant for the page beneath it.
+            if prewarm_now {
+                drawer.map(|e| crate::design::motion::inert(e).into_any_element())
+            } else {
+                drawer
+            }
         } else {
             None
         };
