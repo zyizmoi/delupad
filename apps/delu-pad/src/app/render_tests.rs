@@ -2891,15 +2891,24 @@ type PaintedFills = Vec<(
 )>;
 type PaintedGlyphs = Vec<(u64, usize, gpui::Bounds<gpui::Pixels>)>;
 
-/// What one frame painted as backgrounds, marks and strikes, and the last place each glyph was
-/// painted: a frame's fills and its glyphs, never a mix of two frames.
+/// What the paints this call presents recorded as backgrounds, marks and strikes, and the last
+/// place each glyph was painted: per fill and per glyph the last paint wins, so the capture
+/// reads one settled tree even though test-mode flushes may present it more than once.
 #[allow(dead_code, reason = "retained drag test helper")]
 fn painted_frame(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> (PaintedFills, PaintedGlyphs) {
+    // Probes first: in test mode GPUI draws every dirty window when an outermost update
+    // flushes (its `flush_effects`), so each notify below and each task `run_until_parked`
+    // completes already presents a frame. Starting the probes after those flushes (the old
+    // order) left the explicit draw replaying cached paint and the capture empty on every
+    // retry under load. With the probes on from entry, whichever flush walks the rows
+    // records them; the maps below keep the last place per fill and per glyph.
+    gpui::start_glyph_probe();
+    crate::editor::text::deco_probe::start();
     // One frame, after the page has settled: every fill and glyph in the probes comes from the
-    // same paint, so two blocks' places can be compared. A frame replayed from the cached view
+    // same settled tree, so two blocks' places can be compared. A frame replayed from the cached view
     // would walk no rows at all, hence the editor's own notify.
     ws.update(cx, |_, cx| cx.notify());
     ws.update(cx, |w, cx| {
@@ -2908,8 +2917,6 @@ fn painted_frame(
         }
     });
     cx.run_until_parked();
-    gpui::start_glyph_probe();
-    crate::editor::text::deco_probe::start();
     cx.update(|window, cx| {
         window.simulate_next_frame(cx);
     });
@@ -2950,10 +2957,13 @@ fn painted_frame(
     (painted, last.into_values().collect())
 }
 
-/// `painted_frame` until the scene it asks for is in it: one frame can land before a deferred
-/// relayout or measure does (the load-dependent frame delivery `draw` documents above), so a
-/// single capture can hold none of the fills a test then asserts on. Bounded like
-/// `draw_graph_until_ready`; the 1 ms pause only lets a background measure run between frames.
+/// `painted_frame` until the scene it asks for is in it: one captured paint can land before a
+/// deferred relayout or measure does (the load-dependent frame delivery `draw` documents
+/// above), so a single capture can hold none of the fills a test then asserts on. The wait is
+/// the capture itself: each iteration settles every task (`run_until_parked` inside
+/// `painted_frame`) and presents a frame with the probes already on, so a deferred layout
+/// lands by the next capture deterministically — no draw count and no wall-clock pause is the
+/// signal. The bound is only a hang guard, like `draw_graph_until_ready`'s.
 fn painted_frame_until(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -2966,7 +2976,6 @@ fn painted_frame_until(
         if ready(&last.0, &last.1) {
             return last;
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     panic!(
         "{what}: no painted frame held the scene ({} fills, {} glyphs)",
