@@ -89,6 +89,22 @@ pub(crate) struct MobileUi {
     /// Rows the phone library built in its last frame (tests, devtools): the items in view (the
     /// first frame also measures the overdraw), never the library.
     pub(crate) library_built: Cell<usize>,
+    /// The drawer's notes list: only the rows in view are built, so a settle frame (or the
+    /// cold first open) never rebuilds and shapes the whole library. Created on the first
+    /// drawer frame; the list keeps its place.
+    pub(crate) drawer_list: Option<gpui::ListState>,
+    /// Which row metrics `drawer_list` measured its items at (phone rows carry the mono
+    /// sub-line, tablet rows do not): a switch re-measures instead of trusting stale heights.
+    pub(crate) drawer_list_phone: Option<bool>,
+    /// The current note's item index in the drawer list, from the last list built: opening
+    /// reveals it.
+    pub(crate) drawer_active_ix: Option<usize>,
+    /// Rows the drawer built in its last frame (tests): the items in view plus overdraw,
+    /// never the library.
+    pub(crate) drawer_built: Cell<usize>,
+    /// The latest drawer-picked note waiting for its frame (see
+    /// `Workspace::open_from_drawer`): a newer pick, or the drawer reopening, retires it.
+    pub(crate) drawer_open_token: u64,
     /// The library list must go to its end once it has the new rows (the refused group's `Show`
     /// runs before the frame that lists them).
     pub(crate) library_to_end: bool,

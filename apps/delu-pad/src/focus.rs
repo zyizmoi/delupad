@@ -230,6 +230,7 @@ impl Workspace {
         self.sidebar_user = true;
         self.doc_menu = false;
         self.doc_sub = None;
+        self.outline_sheet = false;
         self.focus_mode.saved = Some(Saved {
             sidebar_open: self.sidebar_open,
             sidebar_auto_hidden: self.sidebar_auto_hidden,

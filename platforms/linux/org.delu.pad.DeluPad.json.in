@@ -1,0 +1,34 @@
+{
+  "id": "org.delu.pad.DeluPad",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "24.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "delu-pad",
+  "finish-args": [
+    "--device=dri",
+    "--share=ipc",
+    "--share=network",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--filesystem=home"
+  ],
+  "modules": [
+    {
+      "name": "delu-pad",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -Dm755 bin/delu-pad -t /app/bin",
+        "install -Dm755 bin/delu -t /app/bin",
+        "cp -a share /app/",
+        "install -Dm644 LICENSE -t /app/share/doc/delu-pad"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "path": "$ARCHIVE",
+          "strip-components": 1
+        }
+      ]
+    }
+  ]
+}

@@ -42,6 +42,20 @@ pub(crate) fn take_row_lookups() -> u32 {
     ROW_LOOKUPS.with(|n| n.replace(0))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Soft-keyboard dismissals a text drag asked for since the last take. The test platform's
+    /// own counter sits behind GPUI's window, unreachable from this crate, so the call site
+    /// records its own, as the drawer's hide does on `MobileUi`.
+    static KBD_DISMISSALS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: soft-keyboard dismissals since the last call.
+#[cfg(test)]
+pub(crate) fn take_keyboard_dismissals() -> u32 {
+    KBD_DISMISSALS.with(|n| n.replace(0))
+}
+
 /// How far the pointer moves before a press inside a selection becomes a drag.
 const ARM_PX: f32 = 3.;
 /// The edge zone and speed of the page's autoscroll while dragging.
@@ -558,6 +572,15 @@ pub(crate) struct PreviewGlide {
     /// The first preview starts from these painted words.
     source: Vec<SourceWord>,
     source_ready: bool,
+    /// The block height at capture (and, for a landing, at its start): the
+    /// settled shift the rows below land on is `height - base_height`.
+    base_height: Pixels,
+    /// A captured cross target: its document text is its stable text, so
+    /// captured words classify by identity, never by the source run range.
+    source_is_stable: bool,
+    /// This glide captured (or was seeded) and has not snapped plain: only
+    /// then does it contribute a settled shift.
+    glide_active: bool,
     /// The page rows after the block: the preview's height change, painted at
     /// the old place and gliding to zero.
     shift: reflow_anim::Leg,
@@ -662,12 +685,26 @@ impl PreviewGlide {
     }
 
     /// The words the first preview starts from, and the block height the rows
-    /// after it were laid at before the lift.
-    fn capture_source(&mut self, words: Vec<SourceWord>, height: Pixels) {
+    /// after it were laid at before the lift. `source_is_stable` marks a
+    /// cross target capture (document text == stable text).
+    fn capture_source(&mut self, words: Vec<SourceWord>, height: Pixels, source_is_stable: bool) {
         self.source = words;
         self.height = height;
+        self.base_height = height;
+        self.source_is_stable = source_is_stable;
+        self.glide_active = true;
         self.source_ready = true;
         self.landing = false;
+    }
+
+    /// The settled row shift (height now minus height at capture) this
+    /// block's rows below land on; 0 for a snapped or uncaptured glide.
+    pub(super) fn settled_shift(&self) -> f32 {
+        if self.glide_active {
+            f32::from(self.height) - f32::from(self.base_height)
+        } else {
+            0.
+        }
     }
 
     /// Start the glide home from the last held frame's painted places to the
@@ -685,6 +722,9 @@ impl PreviewGlide {
         self.source.clear();
         self.source_ready = false;
         self.landing = true;
+        // The landing's settled shift is measured from the held height: the
+        // committed (or restored) layout differs from it by the remainder.
+        self.base_height = self.height;
         self.landing_since = Some(motion::now());
         self.frame = Some(frame);
         self.cur.clear();
@@ -729,6 +769,7 @@ impl PreviewGlide {
         self.cur.clear();
         self.landing_prev.clear();
         self.shift = reflow_anim::Leg::default();
+        self.glide_active = false;
     }
 
     /// The painted row offset of the page rows after this block this frame.
@@ -760,6 +801,13 @@ impl PreviewGlide {
             return false;
         }
         let text_has_break = text.contains('\n') || text.contains('\u{fffc}');
+        if over.is_zero() {
+            // Off (incl. OS reduced motion): no legs, no table — the plain
+            // laid places paint at once.
+            self.snap_units();
+            self.height = layout.bounds.size.height;
+            return false;
+        }
         // The unit cap is checked before placing the words: `units_painted`
         // asks the layout for a rect per word, which a 30k paragraph must not
         // pay on every held frame just to discover it is over the cap.
@@ -876,6 +924,10 @@ impl PreviewGlide {
                 src_spaces.push(s.word.is_empty());
                 let id = if s.word.is_empty() {
                     None
+                } else if self.source_is_stable {
+                    // A captured cross target: document bytes are stable
+                    // bytes; the source run range means nothing here.
+                    word_index_at(&stable_words, s.word.start).map(|i| GlideWord::Stable(i as u32))
                 } else if s.word.start >= frame.run.start && s.word.end <= frame.run.end {
                     word_index_at(&run_words, s.word.start - frame.run.start)
                         .map(|i| GlideWord::Run(i as u32))
@@ -980,7 +1032,14 @@ impl PreviewGlide {
         // last layout's height put them, and glide to this layout's height.
         let new_height = layout.bounds.size.height;
         let current = f32::from(self.shift.value(over).y);
-        let shift_from = current + f32::from(self.height) - f32::from(new_height);
+        // An uncaptured glide (its block was never laid out before the slot)
+        // starts no height leg: there is no earlier height to glide from.
+        let prev_height = if self.height == px(0.) && !self.source_ready && self.cur.is_empty() {
+            new_height
+        } else {
+            self.height
+        };
+        let shift_from = current + f32::from(prev_height) - f32::from(new_height);
         if shift_from.abs() > 0.01 {
             let from = point(px(0.), px(shift_from));
             self.shift = reflow_anim::Leg {
@@ -1007,6 +1066,7 @@ impl PreviewGlide {
         self.cur.clear();
         self.landing_prev.clear();
         self.shift = reflow_anim::Leg::default();
+        self.glide_active = false;
         self.landing_since = None;
     }
 
@@ -1014,6 +1074,13 @@ impl PreviewGlide {
     fn frame(&mut self) -> bool {
         let over = self.over;
         if over.is_zero() {
+            // Nothing prepared yet (the tick runs before the first
+            // prepaint): snapping here would kill a captured glide that
+            // simply has not painted. Only an Off glide with live legs
+            // snaps plain.
+            if self.cur.is_empty() && self.landing_prev.is_empty() && !self.shift.carries() {
+                return false;
+            }
             self.snap_units();
             return false;
         }
@@ -1097,6 +1164,9 @@ fn preview_glide_new(block: BlockId) -> PreviewGlide {
         source_ready: false,
         shift: reflow_anim::Leg::default(),
         height: px(0.),
+        base_height: px(0.),
+        source_is_stable: false,
+        glide_active: false,
         over: Duration::ZERO,
         line_height: px(0.),
         landing: false,
@@ -1127,8 +1197,10 @@ pub(super) struct TextDrag {
     /// The same-block preview (the drop's own paragraph). While it is set the
     /// old `frame`/`reflow` path is not painted for this block.
     pub(super) preview: Option<PreviewFrame>,
-    /// The preview's per-word glide (paint only).
-    pub(super) preview_glide: Option<Rc<RefCell<PreviewGlide>>>,
+    /// Per-block held glides (paint only), keyed by block. Bounded by the
+    /// held frames: at most one entry per block in `preview`/`cross.frames`,
+    /// each capped by `MAX_UNITS` in `prepare` with a per-block snap past it.
+    pub(super) preview_glides: Vec<(BlockId, Rc<RefCell<PreviewGlide>>)>,
     /// Pointer minus the run's top-left at the lift (window coordinates).
     pub grab: Point<Pixels>,
     /// Horizontal distance from the grabbed word's left edge to the press:
@@ -1182,6 +1254,9 @@ pub(super) struct TextDrag {
     size_refresh_pending: bool,
     /// The cross-paragraph held frames and their floating copy.
     pub(super) cross: Option<CrossDrag>,
+    /// The soft keyboard was dismissed for this drag (once, past the home slop). Outside
+    /// every glide/paint table: a per-block reset must never re-arm or lose it.
+    kbd_hidden: bool,
 }
 
 impl TextDrag {
@@ -1199,7 +1274,7 @@ impl TextDrag {
             reflow: None,
             frame: None,
             preview: None,
-            preview_glide: None,
+            preview_glides: Vec::new(),
             gap_reflow: None,
             closing_gap: None,
             carried: None,
@@ -1220,7 +1295,59 @@ impl TextDrag {
             layout_refresh_pending: false,
             window_size: Size::default(),
             size_refresh_pending: false,
+            kbd_hidden: false,
             cross: None,
+        }
+    }
+
+    /// The held glide of `block`, when this drag paints it.
+    fn glide_for(&self, block: BlockId) -> Option<&Rc<RefCell<PreviewGlide>>> {
+        self.preview_glides
+            .iter()
+            .find(|(b, _)| *b == block)
+            .map(|(_, g)| g)
+    }
+
+    /// The held glide of `block`, created uncaptured when absent.
+    fn glide_entry(&mut self, block: BlockId) -> &Rc<RefCell<PreviewGlide>> {
+        if let Some(i) = self.preview_glides.iter().position(|(b, _)| *b == block) {
+            &self.preview_glides[i].1
+        } else {
+            self.preview_glides
+                .push((block, Rc::new(RefCell::new(PreviewGlide::new(block)))));
+            &self.preview_glides[self.preview_glides.len() - 1].1
+        }
+    }
+
+    /// The held frames with their glides, for the drop/cancel landings:
+    /// the same-block preview's one frame, else every cross frame's.
+    pub(super) fn held_landings(&self) -> Vec<(PreviewFrame, Rc<RefCell<PreviewGlide>>)> {
+        if let Some(p) = &self.preview {
+            return self
+                .glide_for(p.block)
+                .cloned()
+                .map(|g| vec![(p.clone(), g)])
+                .unwrap_or_default();
+        }
+        self.cross.as_ref().map_or_else(Vec::new, |c| {
+            c.frames
+                .iter()
+                .filter_map(|f| self.glide_for(f.block).cloned().map(|g| (f.clone(), g)))
+                .collect()
+        })
+    }
+
+    /// Forget the glides of blocks a slot change no longer holds, snapped
+    /// plain first so no stale table paints on their document text.
+    fn drop_glides_except(&mut self, keep: &[BlockId]) {
+        let mut i = 0;
+        while i < self.preview_glides.len() {
+            if keep.contains(&self.preview_glides[i].0) {
+                i += 1;
+            } else {
+                let (_, g) = self.preview_glides.remove(i);
+                g.borrow_mut().clear_plain();
+            }
         }
     }
 }
@@ -1915,19 +2042,81 @@ fn carry_font(kind: Option<&BlockKind>) -> Font {
     }
 }
 
+/// Page rows of the drag's height-changing blocks, resolved once per frame:
+/// the legacy three plus every held/landing glide's block row. A row's
+/// shift is the sum over the blocks above it (§2.5 piecewise cumulative).
+#[derive(Clone, Default)]
+pub(crate) struct GapRows {
+    reflow_row: usize,
+    gap_row: usize,
+    closing_row: usize,
+    glides: Vec<(usize, Rc<RefCell<PreviewGlide>>)>,
+}
+
+impl GapRows {
+    pub(super) fn new() -> Self {
+        Self {
+            reflow_row: usize::MAX,
+            gap_row: usize::MAX,
+            closing_row: usize::MAX,
+            glides: Vec::new(),
+        }
+    }
+}
 impl Editor {
-    /// The glide table of the block the drag currently paints as its preview.
+    /// The glide table of the block the drag currently paints as a held
+    /// frame: the same-block preview or one cross frame.
     pub(super) fn text_drag_preview_glide(&self, id: BlockId) -> Option<Rc<RefCell<PreviewGlide>>> {
         let d = self.text_drag.as_ref()?;
-        d.preview.as_ref().filter(|p| p.block == id)?;
-        d.preview_glide.clone()
+        self.text_drag_preview(id)?;
+        d.glide_for(id).cloned()
+    }
+    /// Test-only: the held cross glide's paint table for `id` (range, and
+    /// whether ink is being faded), so tests read glides from the table.
+    #[cfg(test)]
+    pub(crate) fn text_drag_cross_glide_units_debug(
+        &self,
+        id: BlockId,
+    ) -> Option<Vec<(std::ops::Range<usize>, f32)>> {
+        let d = self.text_drag.as_ref()?;
+        d.cross.as_ref()?.frames.iter().find(|p| p.block == id)?;
+        let g = d.glide_for(id)?.borrow();
+        let table = g.paint.units.borrow();
+        Some(table.iter().map(|u| (u.range.clone(), u.opacity)).collect())
+    }
+
+    /// Test-only: the landing glide's paint table for `id` (range, ink).
+    #[cfg(test)]
+    pub(crate) fn text_landing_units_debug(
+        &self,
+        id: BlockId,
+    ) -> Option<Vec<(std::ops::Range<usize>, f32)>> {
+        let l = self.text_landings.iter().find(|l| l.block == id)?;
+        let g = l.glide.borrow();
+        let table = g.paint.units.borrow();
+        Some(table.iter().map(|u| (u.range.clone(), u.opacity)).collect())
+    }
+
+    /// Test-only: the held cross frame's laid height for `id`.
+    #[cfg(test)]
+    pub(crate) fn text_drag_cross_height_debug(&self, id: BlockId) -> Option<Pixels> {
+        self.cache
+            .borrow()
+            .get(&preview_cache_id(id))
+            .map(|l| l.bounds.size.height)
+    }
+
+    /// Test-only: the block's laid height under its own cache key.
+    #[cfg(test)]
+    pub(crate) fn block_height_debug(&self, id: BlockId) -> Option<Pixels> {
+        self.cache.borrow().get(&id).map(|l| l.bounds.size.height)
     }
 
     /// The glide home of the block a finished drag is still landing on.
     pub(super) fn text_landing_glide(&self, id: BlockId) -> Option<Rc<RefCell<PreviewGlide>>> {
-        self.text_landing
-            .as_ref()
-            .filter(|l| l.block == id)
+        self.text_landings
+            .iter()
+            .find(|l| l.block == id)
             .map(|l| l.glide.clone())
     }
 
@@ -1943,7 +2132,11 @@ impl Editor {
     #[cfg(test)]
     pub(crate) fn text_drag_preview_by_debug(&self) -> Option<f32> {
         let d = self.text_drag.as_ref()?;
-        let g = d.preview_glide.as_ref()?;
+        let g = d
+            .preview
+            .as_ref()
+            .and_then(|p| d.glide_for(p.block))
+            .or_else(|| d.preview_glides.first().map(|(_, g)| g))?;
         let g = g.borrow();
         let table = g.paint.units.borrow();
         Some(
@@ -1959,9 +2152,8 @@ impl Editor {
     #[cfg(test)]
     pub(crate) fn text_drag_preview_ink_debug(&self) -> Option<Vec<(Range<usize>, f32)>> {
         let d = self.text_drag.as_ref()?;
-        d.preview.as_ref()?;
-        let g = d.preview_glide.as_ref()?;
-        let g = g.borrow();
+        let p = d.preview.as_ref()?;
+        let g = d.glide_for(p.block)?.borrow();
         let table = g.paint.units.borrow();
         Some(table.iter().map(|u| (u.range.clone(), u.opacity)).collect())
     }
@@ -1969,13 +2161,13 @@ impl Editor {
     /// Test-only: the glide home is present and still owns the block's paint.
     #[cfg(test)]
     pub(crate) fn text_landing_present(&self) -> bool {
-        self.text_landing.is_some()
+        !self.text_landings.is_empty()
     }
 
     /// Test-only: the glide home's painted units and ink.
     #[cfg(test)]
     pub(crate) fn text_landing_ink_debug(&self) -> Option<Vec<(Range<usize>, f32)>> {
-        let l = self.text_landing.as_ref()?;
+        let l = self.text_landings.first()?;
         let g = l.glide.borrow();
         let table = g.paint.units.borrow();
         Some(table.iter().map(|u| (u.range.clone(), u.opacity)).collect())
@@ -1996,7 +2188,11 @@ impl Editor {
     #[cfg(test)]
     pub(crate) fn text_drag_glide_requests(&self) -> Option<u32> {
         let d = self.text_drag.as_ref()?;
-        let g = d.preview_glide.as_ref()?;
+        let g = d
+            .preview
+            .as_ref()
+            .and_then(|p| d.glide_for(p.block))
+            .or_else(|| d.preview_glides.first().map(|(_, g)| g))?;
         Some(g.borrow().requests.get())
     }
 
@@ -2121,32 +2317,31 @@ impl Editor {
             .unwrap_or(usize::MAX)
     }
 
-    /// Page rows of the drag's three re-flow blocks and the preview's row,
-    /// resolved once per frame: `row_of_block` walks the page, and a table
-    /// draws dozens of cells in one row.
-    pub(crate) fn gap_rows(&self) -> [usize; 4] {
-        let mut rows = [usize::MAX; 4];
+    /// Page rows of the drag's re-flow and glide blocks, resolved once per
+    /// frame: `row_of_block` walks the page, and a table draws dozens of
+    /// cells in one row.
+    pub(crate) fn gap_rows(&self) -> GapRows {
+        let mut rows = GapRows::new();
         if let Some(d) = self.text_drag.as_ref() {
-            rows[0] = d
+            rows.reflow_row = d
                 .reflow
                 .as_ref()
                 .map_or(usize::MAX, |r| self.row_of_block(r.block));
-            rows[1] = d
+            rows.gap_row = d
                 .gap_reflow
                 .as_ref()
                 .map_or(usize::MAX, |g| self.row_of_block(g.block));
-            rows[2] = d
+            rows.closing_row = d
                 .closing_gap
                 .as_ref()
                 .map_or(usize::MAX, |g| self.row_of_block(g.block));
+            for (block, g) in &d.preview_glides {
+                rows.glides.push((self.row_of_block(*block), g.clone()));
+            }
         }
-        let preview = self
-            .text_drag
-            .as_ref()
-            .and_then(|d| d.preview.as_ref().map(|p| p.block))
-            .or_else(|| self.text_landing.as_ref().map(|l| l.block));
-        if let Some(block) = preview {
-            rows[3] = self.row_of_block(block);
+        for l in &self.text_landings {
+            rows.glides
+                .push((self.row_of_block(l.block), l.glide.clone()));
         }
         rows
     }
@@ -2155,7 +2350,7 @@ impl Editor {
     /// Positional, not per-block-id: `core.units()` skips containers, so a Callout and its
     /// children would otherwise stay behind while the rows around them move (web QA 77 N2).
     pub(super) fn text_reflow_shift(&self, ix: usize) -> Option<((f32, f32), f32)> {
-        self.text_reflow_shift_at(ix, self.gap_rows())
+        self.text_reflow_shift_at(ix, &self.gap_rows())
     }
 
     /// [`Self::text_reflow_shift`] with the gap rows the frame already resolved: one read per
@@ -2163,35 +2358,32 @@ impl Editor {
     pub(super) fn text_reflow_shift_at(
         &self,
         ix: usize,
-        rows: [usize; 4],
+        rows: &GapRows,
     ) -> Option<((f32, f32), f32)> {
         let mut shift = 0.;
         if let Some(d) = self.text_drag.as_ref() {
             if let Some(r) = &d.reflow
-                && ix > rows[0]
+                && ix > rows.reflow_row
             {
                 shift += r.shift;
             }
             if let Some(g) = &d.gap_reflow
-                && ix > rows[1]
+                && ix > rows.gap_row
             {
                 shift += g.shift;
             }
             if let Some(g) = &d.closing_gap
-                && ix > rows[2]
+                && ix > rows.closing_row
             {
                 shift += g.shift;
             }
-            if let Some(g) = &d.preview_glide
-                && ix > rows[3]
-            {
+        }
+        // Piecewise cumulative (§2.5): a row carries the shift legs of every
+        // glide block above it — between two movers, only the upper one's.
+        for (row, g) in &rows.glides {
+            if ix > *row {
                 shift += g.borrow().shift_value();
             }
-        }
-        if let Some(l) = &self.text_landing
-            && ix > rows[3]
-        {
-            shift += l.glide.borrow().shift_value();
         }
         (shift.abs() > 0.5).then_some(((0., shift), 0.))
     }
@@ -2214,6 +2406,13 @@ impl Editor {
         {
             if ix > self.row_of_block(block) {
                 shift += at;
+            }
+        }
+        // Held glides settle on their height delta (new minus capture), the
+        // same cumulative value the paint lands on, so hit tests agree.
+        for (block, g) in &d.preview_glides {
+            if ix > self.row_of_block(*block) {
+                shift += g.borrow().settled_shift();
             }
         }
         px(shift)
@@ -2314,35 +2513,39 @@ impl Editor {
             if closing_settled {
                 d.closing_gap = None;
             }
-            if let Some(g) = d.preview_glide.as_ref() {
+            for (_, g) in d.preview_glides.iter() {
                 moving |= g.borrow_mut().frame();
             }
             moving |= forced;
         }
         let mut landing_moving = false;
-        let mut landing_stale = false;
-        if let Some(l) = self.text_landing.as_ref() {
+        let mut keep = Vec::new();
+        for l in std::mem::take(&mut self.text_landings) {
             // A glide home whose block text changed (typed, undo, paste, an
             // outside edit) or whose block left the note must paint plainly at
-            // once; its old ranges no longer describe the text.
+            // once; its old ranges no longer describe the text. Per entry: a
+            // stale block snaps while the others continue.
             let stale = self
                 .core
                 .text_of(l.block)
                 .is_none_or(|t| !l.glide.borrow().frame_text_matches(&t.text));
-            let mut g = l.glide.borrow_mut();
-            if stale {
-                g.snap_units();
-                g.landing = false;
-                landing_stale = true;
-            } else {
-                landing_moving = g.frame();
-            }
-            let still = g.moving();
-            drop(g);
-            if landing_stale || (!landing_moving && !still) {
-                self.text_landing = None;
+            let m = {
+                let mut g = l.glide.borrow_mut();
+                if stale {
+                    g.snap_units();
+                    g.landing = false;
+                    false
+                } else {
+                    g.frame()
+                }
+            };
+            let still = l.glide.borrow().moving();
+            landing_moving |= m;
+            if !stale && (m || still) {
+                keep.push(l);
             }
         }
+        self.text_landings = keep;
         // Cancel and drop clear the state themselves; a settling spring never
         // keeps a finished drag alive.
         moving || landing_moving
@@ -2727,6 +2930,9 @@ impl Editor {
         if !pressed {
             return self.drop_text_drag(Some(at), window, cx);
         }
+        if phase == Phase::Moving {
+            self.hide_keyboard_for_drag(at, window, cx);
+        }
         // A nudge below half a pixel is not a new slot: re-arming the springs
         // on it kept held words mid-flight forever (QA 71 F4).
         if phase == Phase::Moving
@@ -2740,10 +2946,50 @@ impl Editor {
                 return;
             }
             self.lift_text_drag(at, window, cx);
+            self.hide_keyboard_for_drag(at, window, cx);
             return;
         }
         self.update_text_drag_target(at, window, cx);
         cx.notify();
+    }
+
+    /// Hide the soft keyboard once per drag, at the first move past the home slop, so more
+    /// of the page shows under the held run. Dismissal only: focus is kept (no blur), the
+    /// held text, glide and drop are untouched, and the keyboard stays down after the drop
+    /// until the next tap in the text. Gated on the inset truth: with no soft keyboard up
+    /// there is no call. The paragraph position is read against the source block's current
+    /// layout, the same comparison `preview_slot_at` makes for home.
+    fn hide_keyboard_for_drag(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let past = {
+            let Some(d) = self.text_drag.as_ref() else {
+                return;
+            };
+            if d.kbd_hidden || d.phase != Phase::Moving {
+                return;
+            }
+            let origin = self
+                .cache
+                .borrow()
+                .get(&d.source.anchor.block)
+                .map_or(Point::default(), |l| l.bounds.origin);
+            ((at - origin) - d.press_para).magnitude() > home_slop()
+        };
+        if !past {
+            return;
+        }
+        if let Some(d) = self.text_drag.as_mut() {
+            d.kbd_hidden = true;
+        }
+        if crate::delu_mobile::env(cx).input.soft_keyboard() {
+            window.dismiss_virtual_keyboard();
+            #[cfg(test)]
+            KBD_DISMISSALS.with(|n| n.set(n.get() + 1));
+        }
     }
 
     /// Shape the paragraph as the drop will leave it, once for this slot. The
@@ -3180,6 +3426,9 @@ impl Editor {
             .find(|(id, _)| *id == src)
             .map(|(_, text)| text.clone())
             .unwrap_or_default();
+        let src_run = run.start.min(src_doc.text.len())..run.end.min(src_doc.text.len());
+        let src_seam = src_stable.len() as isize - src_doc.text.len() as isize
+            + (src_run.end - src_run.start) as isize;
         moved
             .blocks
             .iter()
@@ -3212,7 +3461,7 @@ impl Editor {
                     text: block.text.clone(),
                     carried: carried.clone(),
                     run: run.clone(),
-                    seam: 0,
+                    seam: if block.id == src { src_seam } else { 0 },
                     insert_at,
                     insert_len,
                     provisional: false,
@@ -3318,6 +3567,21 @@ impl Editor {
             .zip(slot)
             .map(|(m, s)| self.cross_frames(source, s, m))
             .unwrap_or_default();
+        // Capture each held block's pre-cross words once — source rules for
+        // the source block, untouched-document rules for targets — before
+        // the state swap below. Slot changes retarget from the last painted
+        // places; nothing re-snapshots on a retarget.
+        self.capture_preview_glide(source, source.anchor.block);
+        for f in &frames {
+            if f.block != source.anchor.block && self.core.text_of(f.block).is_some() {
+                self.capture_target_glide(f.block);
+            }
+        }
+        let inserted: Vec<BlockId> = frames
+            .iter()
+            .filter(|f| self.core.text_of(f.block).is_none())
+            .map(|f| f.block)
+            .collect();
         let changed = old != slot;
         let (fold_from, fold_at) = (at - grab, motion::now());
         let Some(d) = self.text_drag.as_mut() else {
@@ -3337,7 +3601,18 @@ impl Editor {
         d.phase = Phase::Moving;
         d.target = slot;
         d.preview = None;
-        d.preview_glide = None;
+        let keep: Vec<BlockId> = frames.iter().map(|f| f.block).collect();
+        d.drop_glides_except(&keep);
+        for f in &frames {
+            let g = d.glide_entry(f.block).clone();
+            let mut gb = g.borrow_mut();
+            if inserted.contains(&f.block) && !gb.source_ready {
+                // A split-inserted block has no document row to capture:
+                // no word legs, only its height leg from zero.
+                gb.capture_source(Vec::new(), px(0.), false);
+            }
+            gb.set_frame(f.clone());
+        }
         d.reflow = None;
         d.frame = None;
         d.gap_reflow = None;
@@ -3576,7 +3851,7 @@ impl Editor {
         if self
             .text_drag
             .as_ref()
-            .is_some_and(|d| d.preview_glide.is_some())
+            .is_some_and(|d| d.glide_for(block).is_some())
         {
             return;
         }
@@ -3646,10 +3921,49 @@ impl Editor {
             (l.bounds.size.height, words)
         };
         if let Some(d) = self.text_drag.as_mut() {
-            let g = d
-                .preview_glide
-                .get_or_insert_with(|| Rc::new(RefCell::new(PreviewGlide::new(block))));
-            g.borrow_mut().capture_source(words, height);
+            let g = d.glide_entry(block).clone();
+            g.borrow_mut().capture_source(words, height, false);
+        }
+    }
+
+    /// A cross target's glide starts from its untouched painted words: no
+    /// run words exist there yet, and `prepare` classifies its stable words
+    /// by identity through the frame's insertion point.
+    fn capture_target_glide(&mut self, block: BlockId) {
+        if self
+            .text_drag
+            .as_ref()
+            .is_some_and(|d| d.glide_for(block).is_some())
+        {
+            return;
+        }
+        let (height, words) = {
+            let cache = self.cache.borrow();
+            let Some(l) = cache.get(&block) else {
+                return;
+            };
+            let Some(rich) = self.core.text_of(block) else {
+                return;
+            };
+            let text = rich.text.as_str();
+            if l.lines.len() != 1 || text.contains('\n') || text.contains('\u{fffc}') {
+                return;
+            }
+            let line = &l.lines[0].1.unwrapped_layout;
+            let units = text_reflow::units_painted(text, line, l, 0..0);
+            let words = units
+                .iter()
+                .map(|u| SourceWord {
+                    word: trim_ws(text, u.range.clone()),
+                    place: u.at,
+                    y: f32::from(u.at.y),
+                })
+                .collect();
+            (l.bounds.size.height, words)
+        };
+        if let Some(d) = self.text_drag.as_mut() {
+            let g = d.glide_entry(block).clone();
+            g.borrow_mut().capture_source(words, height, true);
         }
     }
 
@@ -3685,12 +3999,10 @@ impl Editor {
         let Some(d) = self.text_drag.as_mut() else {
             return false;
         };
-        if d.preview_glide.is_none() {
-            d.preview_glide = Some(Rc::new(RefCell::new(PreviewGlide::new(frame.block))));
-        }
-        if let Some(g) = d.preview_glide.as_ref() {
-            g.borrow_mut().set_frame(frame.clone());
-        }
+        d.cross = None;
+        d.drop_glides_except(&[frame.block]);
+        let g = d.glide_entry(frame.block).clone();
+        g.borrow_mut().set_frame(frame.clone());
         d.at = at;
         d.phase = Phase::Moving;
         d.target = match slot {
@@ -3743,9 +4055,8 @@ impl Editor {
         };
         let look_key = self.look_key(frame.block);
         if let Some(d) = self.text_drag.as_mut() {
-            if let Some(g) = d.preview_glide.as_ref() {
-                g.borrow_mut().set_frame(frame.clone());
-            }
+            let g = d.glide_entry(frame.block).clone();
+            g.borrow_mut().set_frame(frame.clone());
             d.preview = Some(frame);
             d.target = match slot {
                 Slot::At(pos) => Some(pos),
@@ -3781,7 +4092,9 @@ impl Editor {
             return false;
         };
         d.preview = None;
-        d.preview_glide = None;
+        for (_, g) in d.preview_glides.drain(..) {
+            g.borrow_mut().clear_plain();
+        }
         d.target = None;
         d.frame = None;
         d.gap_reflow = None;
@@ -3843,9 +4156,8 @@ impl Editor {
             && let Some(frame) = self.frame_for_slot(source, slot, false)
             && let Some(d) = self.text_drag.as_mut()
         {
-            if let Some(g) = d.preview_glide.as_ref() {
-                g.borrow_mut().set_frame(frame.clone());
-            }
+            let g = d.glide_entry(frame.block).clone();
+            g.borrow_mut().set_frame(frame.clone());
             d.preview = Some(frame);
             d.target = match slot {
                 Slot::At(pos) => Some(pos),
@@ -3887,7 +4199,7 @@ impl Editor {
     /// and the next frame paints the settled layout. Hit tests already read the
     /// settled cache; this removes the painted table.
     pub(super) fn end_text_landing(&mut self) {
-        if let Some(l) = self.text_landing.take() {
+        for l in self.text_landings.drain(..) {
             let mut g = l.glide.borrow_mut();
             g.snap_units();
             g.landing = false;
@@ -3924,17 +4236,46 @@ impl Editor {
         })
     }
 
-    /// Continue the held frame's painted words to the drop's text (`home`
-    /// false) or back to the source (`home` true). The drag state is already
-    /// gone; the landing owns the table from its snapshot.
+    /// The frame a cancelled block glides home to: the source block gets the
+    /// run back at its seam; every other held block returns to its document
+    /// text (the run's words there simply leave with the fold).
+    fn cancel_frame_for(&self, p: &PreviewFrame, source: BlockId) -> Option<PreviewFrame> {
+        if p.block == source && !p.cross_target {
+            return self.source_preview_frame(p);
+        }
+        let text = self.core.text_of(p.block)?.clone();
+        Some(PreviewFrame {
+            block: p.block,
+            slot: Pos::new(p.block, 0),
+            stable: text.clone(),
+            text,
+            carried: 0..0,
+            run: 0..0,
+            seam: 0,
+            insert_at: 0,
+            insert_len: 0,
+            provisional: false,
+            home: false,
+            mark_source_text: None,
+            mark_source: None,
+            tints: Vec::new(),
+            cross_target: false,
+            plan: None,
+        })
+    }
+
+    /// Continue one held frame's painted words to the drop's text (`home`
+    /// false) or back to the document (`home` true), per held block. The
+    /// drag state is already gone; each landing owns its table snapshot.
     fn start_drag_landing(
         &mut self,
         preview: &PreviewFrame,
         glide: &Rc<RefCell<PreviewGlide>>,
         home: bool,
+        source: BlockId,
     ) {
         let target = if home {
-            self.source_preview_frame(preview)
+            self.cancel_frame_for(preview, source)
         } else {
             Some(preview.clone())
         };
@@ -3942,7 +4283,8 @@ impl Editor {
             return;
         };
         glide.borrow_mut().begin_landing(frame);
-        self.text_landing = Some(TextLanding {
+        self.text_landings.retain(|l| l.block != preview.block);
+        self.text_landings.push(TextLanding {
             block: preview.block,
             glide: glide.clone(),
         });
@@ -3982,10 +4324,8 @@ impl Editor {
         let Some(d) = self.text_drag.take() else {
             return;
         };
-        let landing = d
-            .preview
-            .as_ref()
-            .map(|p| (p.clone(), d.preview_glide.clone()));
+        let landings = d.held_landings();
+        let landing_source = d.source.anchor.block;
         self.touch_lift = false;
         self.drag_at = None;
         self.drag_scrolled = None;
@@ -4010,8 +4350,8 @@ impl Editor {
                 if !self.core.can_move_range(source, target) {
                     // The gap stays at the word edge the pointer showed; a
                     // refused drop cancels instead of jumping to another slot.
-                    if let Some((frame, Some(glide))) = &landing {
-                        self.start_drag_landing(frame, glide, true);
+                    for (frame, glide) in &landings {
+                        self.start_drag_landing(frame, glide, true, landing_source);
                     }
                     cx.notify();
                 } else {
@@ -4087,25 +4427,26 @@ impl Editor {
                     if moved.is_some() {
                         self.pending_move = move_info;
                         self.changed_preserving_viewport(window, cx);
+                        self.moved_toast(cx);
                         // The edit replaces the rows the press put focus in.
                         // Restore it to the editor as Zed does after a drop
                         // (vendor/zed/crates/gpui/src/window.rs:3012, focus):
                         // the very next cmd-Z belongs to this note (QA 75 N35).
                         window.focus(&self.focus, cx);
-                        if let Some((frame, Some(glide))) = &landing {
-                            self.start_drag_landing(frame, glide, false);
+                        for (frame, glide) in &landings {
+                            self.start_drag_landing(frame, glide, false, landing_source);
                         }
                     } else {
-                        if let Some((frame, Some(glide))) = &landing {
-                            self.start_drag_landing(frame, glide, true);
+                        for (frame, glide) in &landings {
+                            self.start_drag_landing(frame, glide, true, landing_source);
                         }
                         cx.notify();
                     }
                 }
             } else {
                 // The run goes back where it was; the selection never changed.
-                if let Some((frame, Some(glide))) = &landing {
-                    self.start_drag_landing(frame, glide, true);
+                for (frame, glide) in &landings {
+                    self.start_drag_landing(frame, glide, true, landing_source);
                 }
                 cx.notify();
             }
@@ -4191,12 +4532,10 @@ impl Editor {
         let Some(d) = self.text_drag.take() else {
             return;
         };
-        if let Some((frame, Some(glide))) = d
-            .preview
-            .as_ref()
-            .map(|p| (p.clone(), d.preview_glide.clone()))
-        {
-            self.start_drag_landing(&frame, &glide, true);
+        let landings = d.held_landings();
+        let landing_source = d.source.anchor.block;
+        for (frame, glide) in &landings {
+            self.start_drag_landing(frame, glide, true, landing_source);
         }
         self.touch_lift = false;
         self.drag_at = None;
@@ -4320,9 +4659,8 @@ impl Editor {
                         && let Some(frame) = self.frame_for_slot(source, slot, false)
                         && let Some(d) = self.text_drag.as_mut()
                     {
-                        if let Some(g) = d.preview_glide.as_ref() {
-                            g.borrow_mut().set_frame(frame.clone());
-                        }
+                        let g = d.glide_entry(frame.block).clone();
+                        g.borrow_mut().set_frame(frame.clone());
                         d.preview = Some(frame);
                         d.target = match slot {
                             Slot::At(pos) => Some(pos),
@@ -4836,14 +5174,8 @@ impl Editor {
         let source = d.reflow.as_ref().is_some_and(|r| !r.settled);
         let gap = d.gap_reflow.as_ref().is_some_and(|g| !g.settled);
         let closing = d.closing_gap.as_ref().is_some_and(|g| !g.settled);
-        let glide = d
-            .preview_glide
-            .as_ref()
-            .is_some_and(|g| g.borrow().moving());
-        let landing = self
-            .text_landing
-            .as_ref()
-            .is_some_and(|l| l.glide.borrow().moving());
+        let glide = d.preview_glides.iter().any(|(_, g)| g.borrow().moving());
+        let landing = self.text_landings.iter().any(|l| l.glide.borrow().moving());
         carry || source || gap || closing || glide || landing
     }
 
@@ -4851,6 +5183,11 @@ impl Editor {
     pub(crate) fn text_reflow_shift_debug(&self, id: BlockId) -> f32 {
         self.text_reflow_shift(self.row_of_block(id))
             .map_or(0., |((_, dy), _)| dy)
+    }
+    /// The settled row shift (the value the row lands on) for `id`'s page row.
+    #[cfg(test)]
+    pub(crate) fn text_reflow_shift_to_debug(&self, id: BlockId) -> f32 {
+        f32::from(self.text_reflow_shift_to(self.row_of_block(id)))
     }
 
     pub(crate) fn can_arm_debug(&self, at: gpui::Point<gpui::Pixels>) -> (bool, bool) {

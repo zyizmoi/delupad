@@ -306,10 +306,14 @@ impl Editor {
             self.cat_width = (Some(key), self.measure_catalogue(window));
         }
         let o = f32::from(self.pane_size().width);
-        // 外观 › 文档大纲 off, or 专注模式: as a document without headings, no outline and no button
+        // 外观 › 文档大纲 off, or 专注模式: as a document without headings, no outline and no button.
+        // On a phone (Compact) there is no beside-the-text placement at all (spec §5.1): the
+        // outline lives in the ⋯ menu's sheet, whatever the stored pin says, and the stored
+        // preference is not touched.
         let shown = !crate::settings::prefs().hide_outline
             && !self.focus_mode
-            && !self.cat_entries.is_empty();
+            && !self.cat_entries.is_empty()
+            && !crate::delu_mobile::metrics::current().phone();
         // Delu's margin sits beside the text: the page is laid out in what is left
         // of the pane and the margin's width is added back on the right.
         let reserve = self.margin.reserve.get().min((o - 480.).max(0.));
@@ -489,6 +493,27 @@ impl Editor {
         cx.notify();
     }
 
+    /// For the phone's outline sheet: jump there exactly as a desktop catalogue row does.
+    pub(crate) fn jump_to_heading_pub(&mut self, id: BlockId, cx: &mut Context<Self>) {
+        self.jump_to_heading(id, cx)
+    }
+
+    /// The phone sheet's snapshot: the catalogue entries and the scroll-spy active heading.
+    pub(crate) fn outline_snapshot(&self) -> (Rc<Vec<CatEntry>>, Option<BlockId>) {
+        (self.cat_entries.clone(), self.cat_active)
+    }
+
+    /// Whether the phone's ⋯ menu may offer the outline: the note has headings.
+    pub(crate) fn has_outline(&self) -> bool {
+        !self.cat_entries.is_empty()
+    }
+
+    #[cfg(test)]
+    /// Tests: pin state as the stored preference would set it, without the round-trip.
+    pub(crate) fn set_catalogue_stored_pinned(&mut self, pinned: bool, _cx: &mut Context<Self>) {
+        self.cat_pinned = pinned;
+    }
+
     fn jump_to_heading(&mut self, id: BlockId, cx: &mut Context<Self>) {
         self.cat_active = Some(id);
         self.cat_jump = Some(id);
@@ -528,6 +553,7 @@ impl Editor {
         let pinned = self.cat_pinned;
         let pin = crate::design::Button::ghost(SharedString::from(format!("cat-pin-{pinned}")))
             .sized(crate::design::ButtonSize::Xs)
+            .debug_selector(|| format!("cat-pin-{pinned}"))
             .absolute()
             // where it is in the margin, as the panel floats out of it
             .left(px(if floating { 14. - FLOAT_X } else { 14. }))

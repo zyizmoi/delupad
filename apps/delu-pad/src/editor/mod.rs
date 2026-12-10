@@ -1,7 +1,7 @@
 mod bidi;
 mod button;
 mod caption;
-mod catalogue;
+pub(crate) mod catalogue;
 mod countdown;
 mod ctxmenu;
 pub use delu_doc::editor::core;
@@ -28,6 +28,8 @@ mod reading;
 pub mod reminder;
 mod render;
 mod scrollbar;
+#[cfg(test)]
+pub(crate) use render::Reveal;
 pub(crate) use render::equation_numbers;
 mod subpages;
 pub mod table;
@@ -37,6 +39,8 @@ mod reflow_anim;
 pub mod text;
 mod text_drag;
 pub(crate) use text_drag::MovedRun;
+#[cfg(test)]
+pub(crate) use text_drag::take_keyboard_dismissals;
 #[cfg(test)]
 pub(crate) use text_drag::take_row_lookups;
 mod text_reflow;

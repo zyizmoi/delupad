@@ -23,6 +23,19 @@ const BLINK_HALF: Duration = Duration::from_millis(500);
 /// Blinks before an idle caret settles on (10 s); typing or a click starts them again.
 const BLINKS: u32 = 10;
 
+#[cfg(test)]
+thread_local! {
+    /// Virtual-keyboard requests a tap in the text made since the last take (the test
+    /// platform's counter is unreachable from this crate; see `text_drag`'s dismissals).
+    static KBD_REQUESTS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Tests: virtual-keyboard requests since the last call.
+#[cfg(test)]
+pub(crate) fn take_keyboard_requests() -> u32 {
+    KBD_REQUESTS.with(|n| n.replace(0))
+}
+
 pub enum EditorEvent {
     Changed,
     /// The pointer moved onto (or off) a Delu underline.
@@ -242,7 +255,7 @@ pub struct Editor {
     /// Everything `item_keys` was built from, hashed (`sync_items`).
     pub(super) items_key: Option<u64>,
     /// Scroll request applied once this frame's layout is known.
-    pub(super) reveal: Option<(super::render::Reveal, u8)>,
+    pub(crate) reveal: Option<(super::render::Reveal, u8)>,
     pub(super) frame: super::render::Frame,
     /// Wrapped rows per hard line of code blocks (last frame).
     pub(super) code_rows: HashMap<BlockId, Vec<usize>>,
@@ -266,14 +279,14 @@ pub struct Editor {
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
     /// A drop's old/new paragraph, handed to the reader once the mirror sees the edit.
     pub(super) pending_move: Option<super::text_drag::MovedRun>,
-    /// The glide home after a held drag ended (paint only).
-    pub(super) text_landing: Option<super::text_drag::TextLanding>,
+    /// The glides home after a held drag ended (paint only), one per block.
+    pub(super) text_landings: Vec<super::text_drag::TextLanding>,
     /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
     pub(super) reflow: Rc<RefCell<super::reflow_anim::ReflowAnim>>,
     /// Page rows of the held text drag's gap blocks, resolved once per frame: the row shift is
     /// read from these instead of scanning the page for every block and table cell drawn in a
     /// row (`text_drag::gap_rows`).
-    pub(super) paint_gap_rows: std::cell::Cell<[usize; 4]>,
+    pub(super) paint_gap_rows: RefCell<super::text_drag::GapRows>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -670,9 +683,9 @@ impl Editor {
             dragging: false,
             text_drag: None,
             pending_move: None,
-            text_landing: None,
+            text_landings: Vec::new(),
             reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
-            paint_gap_rows: std::cell::Cell::new([usize::MAX; 4]),
+            paint_gap_rows: RefCell::new(super::text_drag::GapRows::new()),
             touch_lift: false,
             marquee: None,
             long_press: false,
@@ -3045,6 +3058,26 @@ impl Editor {
         self.changed(window, cx);
     }
 
+    /// "Moved · Undo" after a drag-move commits (design-notes 11.6: "Dropping shows
+    /// Moved · Undo"): shown for a text-drag move as for a block drop, with the same toast
+    /// tokens as every other undo toast. Its Undo needs no keyboard — a touch drag leaves
+    /// it down, the toolbar with it — and no prior focus: the tap takes the keys back to
+    /// the editor, then undoes the move as the one step it took.
+    pub(super) fn moved_toast(&mut self, cx: &mut Context<Self>) {
+        let me = cx.entity();
+        let t = crate::design::Toast::new(
+            crate::ui::ToastKind::Success,
+            crate::settings::tr("已移动", "Moved"),
+        )
+        .action(crate::settings::tr("撤销", "Undo"), move |window, cx| {
+            me.update(cx, |e, cx| {
+                window.focus(&e.focus, cx);
+                e.on_undo(&k::Undo, window, cx);
+            });
+        });
+        self.toast_with(t, cx);
+    }
+
     fn on_save(&mut self, _: &k::Save, window: &mut Window, cx: &mut Context<Self>) {
         if !self.guard(window, cx) {
             return;
@@ -3769,6 +3802,8 @@ impl Editor {
         // must not reopen it (`gpui::EntityInputHandler`). Android needs the request inside the
         // gesture; desktop backends make it a no-op.
         window.request_virtual_keyboard();
+        #[cfg(test)]
+        KBD_REQUESTS.with(|n| n.set(n.get() + 1));
         if let Some(h) = self.margin.hit(ev.position) {
             cx.emit(EditorEvent::MarginSelect(Some(h)));
         }

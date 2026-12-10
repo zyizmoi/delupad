@@ -3,8 +3,9 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    SIZES, WORDS, draw, editor_focused, long_note, note_place, open, open_files, open_in_subfolder,
-    open_in_subfolder_titled, open_with_note, open_with_text, open_with_two_notes, set_note_place,
+    SIZES, WORDS, assert_inside, draw, editor_focused, long_note, note_place, open, open_files,
+    open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text,
+    open_with_two_notes, set_note_place,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -707,32 +708,163 @@ fn the_sidebar_rename_edits_the_row_in_place(cx: &mut TestAppContext) {
     assert_eq!(title(&ws, cx, &id).as_deref(), Some("Gamma"));
 }
 
-/// The ⋯ menu's Properties shows the note's front matter, read-only, and Esc closes it (QA 29).
+/// The ⋯ menu's Note… opens one sheet on Details (the old 文档信息), its tabs switch
+/// (Properties lists the front matter, read-only), and Esc closes it at both widths
+/// without previewing anything (QA 29, ux-simplify slice 5).
 #[gpui::test]
-fn the_properties_sheet_lists_the_front_matter(cx: &mut TestAppContext) {
+fn the_note_sheet_opens_on_details_switches_tabs_and_esc_closes(cx: &mut TestAppContext) {
+    use crate::note_sheet::NoteTab;
     let (ws, cx) = open_with_text(
         cx,
         "---\ntitle: Parking\nstatus: draft\ntags: [cities]\n---\n\n# Parking\n\nBody.\n",
     );
-    draw(cx, &ws, (1360., 900.));
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_doc_props(window, cx)));
-    draw(cx, &ws, (1360., 900.));
-    let rows = ws
-        .read_with(cx, |w, _| w.doc_props.clone())
-        .expect("the sheet is open");
-    assert!(
-        rows.contains(&("status".to_owned(), "draft".to_owned())),
-        "{rows:?}"
-    );
-    assert!(
-        rows.contains(&("tags".to_owned(), "cities".to_owned())),
-        "{rows:?}"
-    );
-    cx.simulate_keystrokes("escape");
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.open_note_sheet(window, cx)));
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.doc_sheet.as_ref().map(|s| s.tab)),
+            Some(NoteTab::Details),
+            "{w}: the sheet opens on Details"
+        );
+        assert!(
+            cx.debug_bounds("note-sheet").is_some(),
+            "{w}: the sheet is drawn"
+        );
+        assert!(
+            cx.debug_bounds("note-sheet-mask").is_some(),
+            "{w}: the scrim is drawn"
+        );
+        let (words, props) = ws
+            .read_with(cx, |w, _| {
+                w.doc_sheet
+                    .as_ref()
+                    .map(|s| (s.info.words, s.props.clone()))
+            })
+            .expect("the sheet is open");
+        assert!(words > 0, "{w}: Details counts the words");
+        assert!(
+            props.contains(&("status".to_owned(), "draft".to_owned())),
+            "{w}: {props:?}"
+        );
+        assert!(
+            props.contains(&("tags".to_owned(), "cities".to_owned())),
+            "{w}: {props:?}"
+        );
+        if w == 390. {
+            // Compact stacks the Location card: the path wraps on full-width lines
+            // inside the card instead of ellipsising beside the button.
+            assert_inside(cx, "note-sheet-location", "note-sheet-path");
+            let path = cx
+                .debug_bounds("note-sheet-path")
+                .expect("the Location path");
+            assert!(
+                path.size.height > px(21.),
+                "390: the Location path wraps instead of ellipsising: {path:?}"
+            );
+        }
+        for (probe, want) in [
+            ("note-tab-properties", NoteTab::Properties),
+            ("note-tab-history", NoteTab::History),
+            ("note-tab-details", NoteTab::Details),
+        ] {
+            let b = cx
+                .debug_bounds(probe)
+                .unwrap_or_else(|| panic!("{w}: {probe}"));
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+            draw(cx, &ws, (w, h));
+            assert_eq!(
+                ws.read_with(cx, |w, _| w.doc_sheet.as_ref().map(|s| s.tab)),
+                Some(want),
+                "{w}: {probe} switches the tab"
+            );
+        }
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(
+            ws.read_with(cx, |w, _| w.doc_sheet.is_none()),
+            "{w}: Esc closes the sheet"
+        );
+        assert!(
+            ws.read_with(cx, |w, _| w.preview.is_none() && w.history.is_none()),
+            "{w}: Esc previews nothing"
+        );
+    }
+}
+
+/// Picking a version in the sheet's History tab closes the sheet and previews that
+/// version through the existing history drawer flow (ux-simplify slice 5).
+#[gpui::test]
+fn picking_a_version_in_the_note_sheet_previews_it_and_closes_the_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst marker alpha.\n");
+    let id = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note is open");
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the first version saves"),
+            "the first version is written"
+        );
+    });
+    cx.simulate_input(" beta");
     cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        w.flush(cx);
+    });
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the second version saves"),
+            "the edited text is a second version"
+        );
+    });
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
+    let older = versions[1].name.clone();
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_note_sheet(window, cx)));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.doc_sheet.as_ref().map(|s| s.versions.len())),
+        Some(2),
+        "the History snapshot lists both versions"
+    );
+    let tab = cx
+        .debug_bounds("note-tab-history")
+        .expect("the History tab");
+    cx.simulate_click(tab.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let row = cx
+        .debug_bounds("note-version-1")
+        .expect("the older version's row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
     assert!(
-        ws.read_with(cx, |w, _| w.doc_props.is_none()),
-        "Esc closes it"
+        ws.read_with(cx, |w, _| w.doc_sheet.is_none()),
+        "the pick closes the sheet"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.preview.as_ref().map(|p| p.name.clone())),
+        Some(older.clone()),
+        "the picked version is previewed"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| {
+            w.history.as_ref().and_then(|h| h.selected.clone())
+        }),
+        Some(older),
+        "the history drawer has it selected"
+    );
+    let shown = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        crate::docinfo::doc_text(&ed.read(cx).core.doc)
+    });
+    assert!(
+        shown.contains("First marker alpha"),
+        "the page shows the picked version: {shown:?}"
     );
 }
 

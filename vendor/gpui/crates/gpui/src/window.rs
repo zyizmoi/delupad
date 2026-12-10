@@ -3411,6 +3411,8 @@ impl Window {
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
     pub fn request_animation_frame(&self) {
+        #[cfg(feature = "render-counts")]
+        crate::render_counts::animation_frame_input();
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
