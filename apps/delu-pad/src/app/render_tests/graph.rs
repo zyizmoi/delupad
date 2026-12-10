@@ -1454,7 +1454,16 @@ fn live_group_states(cx: &mut TestAppContext) {
     let armed_wake = ws.update(cx, |w, cx| {
         let now = crate::delu_reader::clock::now_ms();
         assert!(
-            w.gx_live_arm_text(now, 1_500, &note, 0, query, cx),
+            // Fresh words: the planted `live_for` above already carries `query`'s
+            // hash, and the hash gate rightly refuses to arm the same text twice.
+            w.gx_live_arm_text(
+                now,
+                1_500,
+                &note,
+                0,
+                "Cities copy the same parking quota everywhere, again.",
+                cx
+            ),
             "pref on: armed"
         );
         w.gx.live_wake.is_some()
