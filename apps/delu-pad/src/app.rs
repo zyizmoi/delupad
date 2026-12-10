@@ -2,7 +2,6 @@
 //! (see `sidebar.rs`) and the editor on the right, with the
 //! 64px top bar (breadcrumb title + save status) above the page.
 
-use crate::docinfo::DocInfo;
 use crate::docmenu::DocSub;
 use crate::editor::view::{Editor, EditorEvent};
 use crate::input::{TextField, TextFieldEvent};
@@ -818,9 +817,8 @@ pub struct Workspace {
     pub focus_mode: crate::focus::Focus,
     /// Last-frame bounds of the open submenu (clicks there keep the menu open).
     pub doc_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub doc_info: Option<DocInfo>,
-    /// The Properties sheet: the open note's front matter as key and value (`docinfo.rs`).
-    pub doc_props: Option<Vec<(String, String)>>,
+    /// The Note sheet (⋯ › Note…): Details / Properties / History snapshot (`note_sheet.rs`).
+    pub doc_sheet: Option<crate::note_sheet::NoteSheet>,
     /// 版本历史 drawer, open for `HistoryView::id`.
     pub history: Option<crate::history::HistoryView>,
     /// A snapshot is on screen: the editor state to put back, and which one.
@@ -1411,8 +1409,7 @@ impl Workspace {
             focus_mode: Default::default(),
             doc_sub: None,
             doc_sub_bounds: Rc::new(Cell::new(None)),
-            doc_info: None,
-            doc_props: None,
+            doc_sheet: None,
             history: None,
             preview: None,
             version_rename: None,
@@ -2916,8 +2913,7 @@ impl Workspace {
         if self.view != View::Doc
             || self.search_open
             || self.confirm.is_some()
-            || self.doc_info.is_some()
-            || self.doc_props.is_some()
+            || self.doc_sheet.is_some()
             || self.export_md.is_some()
             || self.import_apps.is_some()
             || self.rename.is_some()
@@ -4183,8 +4179,7 @@ impl Workspace {
             || self.search_open
             || self.confirm.is_some()
             || self.refused_dialog.is_some()
-            || self.doc_info.is_some()
-            || self.doc_props.is_some()
+            || self.doc_sheet.is_some()
             || self.export_md.is_some()
             || self.import_apps.is_some()
             || self.preview.is_some()
@@ -4501,14 +4496,12 @@ impl Workspace {
         let doc_menu = self.render_doc_menu(window, cx);
         let outline_sheet = self.render_outline_sheet(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
-        let doc_info = self.render_doc_info(cx);
-        let doc_props = self.render_doc_props(cx);
+        let doc_sheet = self.render_note_sheet(window, cx);
         let history = self.render_history(cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
         self.dialog_focus.sync(
             self.export_md.is_some()
-                || self.doc_info.is_some()
-                || self.doc_props.is_some()
+                || self.doc_sheet.is_some()
                 || self.import_apps.is_some()
                 || self.refused_dialog.is_some()
                 || self.guide.is_some(),
@@ -5186,8 +5179,7 @@ impl Workspace {
                 if ev.keystroke.key == "escape"
                     && !w.doc_menu
                     && !w.mode_menu
-                    && w.doc_info.is_none()
-                    && w.doc_props.is_none()
+                    && w.doc_sheet.is_none()
                     && w.history.is_none()
                     && w.escape_to_page(window, cx)
                 {
@@ -5195,14 +5187,9 @@ impl Workspace {
                     return;
                 }
                 if ev.keystroke.key == "escape"
-                    && (w.doc_info.is_some()
-                        || w.doc_props.is_some()
-                        || w.history.is_some()
-                        || w.doc_menu
-                        || w.mode_menu)
+                    && (w.doc_sheet.is_some() || w.history.is_some() || w.doc_menu || w.mode_menu)
                 {
-                    w.doc_info = None;
-                    w.doc_props = None;
+                    w.doc_sheet = None;
                     if w.history.is_some() {
                         w.close_history(cx);
                     }
@@ -5241,6 +5228,11 @@ impl Workspace {
                     }
                     if w.outline_sheet {
                         w.close_outline_sheet(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.doc_sheet.is_some() {
+                        w.close_note_sheet(cx);
                         cx.stop_propagation();
                         return;
                     }
@@ -5439,8 +5431,7 @@ impl Workspace {
             .children(doc_menu)
             .children(nav_menu)
             .children(mode_menu)
-            .children(doc_info)
-            .children(doc_props)
+            .children(doc_sheet)
             .children(trash_menu)
             .children(page_menus)
             .children(theme_menu)
