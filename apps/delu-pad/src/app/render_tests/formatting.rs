@@ -756,6 +756,44 @@ fn the_note_button_and_key_both_add_a_margin_note(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
 }
 
+/// F11 (desktop audit): a margin note on a selection spanning several paragraphs must not
+/// silently anchor to one block. It refuses with a reason the writer can act on, and makes
+/// no note at all (one empty note per paragraph would litter the margin).
+#[gpui::test]
+fn a_margin_note_on_a_multi_paragraph_selection_refuses_with_a_reason(cx: &mut TestAppContext) {
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nFirst paragraph about quotas and permits.\n\nSecond paragraph about the lottery.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    assert!(
+        blocks.len() >= 2,
+        "two paragraphs to select across: {blocks:?}"
+    );
+    select_across(&ws, cx, (blocks[0].0, 0), (blocks[1].0, blocks[1].1));
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_margin_note(window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        quotes_of_kind(&ws, cx, delu_annot::Kind::Comment),
+        Vec::<String>::new(),
+        "no margin note is anchored to part of a multi-paragraph selection"
+    );
+    ws.read_with(cx, |w, _| {
+        let why = w.reader.error().expect("the refusal says why");
+        assert!(
+            why.contains("one passage"),
+            "the reason names the one-passage rule: {why:?}"
+        );
+    });
+}
+
 /// A new note starts with the caret in its title (audit #53): the title is
 /// where a writer names the note, and its 38 px line is not a block heading.
 #[gpui::test]

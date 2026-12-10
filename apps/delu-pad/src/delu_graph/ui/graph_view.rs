@@ -531,6 +531,38 @@ impl Workspace {
                     // a chip is never cut without a sign: the edge that has more behind it fades to the row
                     .child(edge_fades(scroll.clone())),
             )
+            .when(more, |d| {
+                let s = scroll.clone();
+                d.child(
+                    div()
+                        .id("gx-chip-more")
+                        .debug_selector(|| "gx-chip-more".into())
+                        .h(px(super::page::chip_h(touch)))
+                        .pl(px(10.))
+                        .pr(px(7.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(3.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(c(Token::Rule2))
+                        .bg(c(Token::Paper))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight(550.))
+                        .text_color(c(Token::Ink3))
+                        .cursor_pointer()
+                        .whitespace_nowrap()
+                        .child("More")
+                        .child(icon("dl-chev-r", 14., c(Token::Ink3)))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let at = -s.offset().x;
+                            let next = (f32::from(at) + 220.).min(f32::from(s.max_offset().x));
+                            s.set_offset(point(px(next), s.offset().y));
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 div()
                     .id("fc-only")

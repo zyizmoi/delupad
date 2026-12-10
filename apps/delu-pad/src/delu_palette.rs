@@ -1260,8 +1260,13 @@ impl Workspace {
             .text_size(px(12.))
             .line_height(px(16.8))
             .text_color(ink(Token::Ink3))
-            .child(foot_item(vec!["\u{2191}", "\u{2193}"], "move"))
-            .child(foot_item(vec!["\u{21b5}"], "run"))
+            .when(!rows.is_empty(), |d| {
+                d.child(
+                    foot_item(vec!["\u{2191}", "\u{2193}"], "move")
+                        .debug_selector(|| "pal-foot-move".into()),
+                )
+                .child(foot_item(vec!["\u{21b5}"], "run").debug_selector(|| "pal-foot-run".into()))
+            })
             .child(
                 div()
                     .ml_auto()

@@ -1534,6 +1534,57 @@ fn input_face(id: &'static str) -> Stateful<Div> {
         .text_color(ink(Token::Ink))
 }
 
+/// A provider tile's descriptor (under its name) and state (at its right): the copy pass's
+/// four states. Sample notes needs no network, so it says so as a fact in the fixed
+/// vocabulary ("On this device, no network"), never as a fault; a ChatGPT sign-in is not a
+/// key, so it never reads "No key yet" (F08).
+fn provider_tile_copy(
+    q: Provider,
+    keyed: bool,
+    signed_in: bool,
+    on: bool,
+    model: &str,
+) -> (String, &'static str) {
+    let first = q.models().first().copied().unwrap_or("");
+    let sub: String = match q {
+        Provider::Mock => "On this device, no network".into(),
+        Provider::LocalFake => "Fake server on 127.0.0.1:8819".into(),
+        #[cfg(feature = "dev-proxy")]
+        p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
+        Provider::Ollama => format!("Local \u{b7} {}", q.address()),
+        Provider::LmStudio => format!("Local \u{b7} {}", q.address()),
+        Provider::ChatGpt if signed_in => {
+            if on {
+                model.to_owned()
+            } else {
+                first.to_owned()
+            }
+        }
+        Provider::ChatGpt => "Sign in with ChatGPT".into(),
+        _ if keyed && !first.is_empty() => {
+            if on {
+                model.to_owned()
+            } else {
+                first.to_owned()
+            }
+        }
+        _ if keyed => "Saved, not tested".into(),
+        _ => "No key yet".into(),
+    };
+    let state: &'static str = match q {
+        Provider::Mock => "",
+        Provider::LocalFake => "Not running",
+        #[cfg(feature = "dev-proxy")]
+        p if p.is_dev_proxy() => "Saved, not tested",
+        Provider::Ollama | Provider::LmStudio => "Not running",
+        Provider::ChatGpt if signed_in => "Saved, not tested",
+        Provider::ChatGpt => "Sign in",
+        _ if builtin::present(q) => "Saved, not tested",
+        _ if keyed => "Saved, not tested",
+        _ => "No key yet",
+    };
+    (sub, state)
+}
 impl Workspace {
     /// Esc inside Settings, one layer at a time: a page on a phone goes to the page list, and the
     /// tablet portrait's section list closes. False when nothing is above Settings, so Esc then
