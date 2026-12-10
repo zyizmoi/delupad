@@ -21,6 +21,10 @@ harness = false
 name = "incremental"
 harness = false
 
+[[bench]]
+name = "live_query"
+harness = false
+
 [dependencies]
 delu-ai = { path = "../delu-ai" }
 delu-annot = { path = "../delu-annot" }
@@ -38,6 +42,7 @@ relate = { version = "=1.5.0", default-features = false, optional = true }
 [dev-dependencies]
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 futures = { workspace = true, features = ["executor"] }
+dhat = { version = "0.3", default-features = false }
 
 [lints]
 workspace = true
