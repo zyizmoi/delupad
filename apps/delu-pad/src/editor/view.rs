@@ -3058,6 +3058,26 @@ impl Editor {
         self.changed(window, cx);
     }
 
+    /// "Moved · Undo" after a drag-move commits (design-notes 11.6: "Dropping shows
+    /// Moved · Undo"): shown for a text-drag move as for a block drop, with the same toast
+    /// tokens as every other undo toast. Its Undo needs no keyboard — a touch drag leaves
+    /// it down, the toolbar with it — and no prior focus: the tap takes the keys back to
+    /// the editor, then undoes the move as the one step it took.
+    pub(super) fn moved_toast(&mut self, cx: &mut Context<Self>) {
+        let me = cx.entity();
+        let t = crate::design::Toast::new(
+            crate::ui::ToastKind::Success,
+            crate::settings::tr("已移动", "Moved"),
+        )
+        .action(crate::settings::tr("撤销", "Undo"), move |window, cx| {
+            me.update(cx, |e, cx| {
+                window.focus(&e.focus, cx);
+                e.on_undo(&k::Undo, window, cx);
+            });
+        });
+        self.toast_with(t, cx);
+    }
+
     fn on_save(&mut self, _: &k::Save, window: &mut Window, cx: &mut Context<Self>) {
         if !self.guard(window, cx) {
             return;

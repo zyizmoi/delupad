@@ -75,3 +75,47 @@ fn a_cross_block_text_drag_draw_stays_under_the_frame_budget(cx: &mut TestAppCon
     gpui::render_counts::set_frame_recording(false);
     assert!(body_text(&ws, cx, a).contains("one"));
 }
+
+/// The drawer close p95 rests on its settle frames, not one sample: the tap that closes
+/// the drawer anchors the settle, and each animation frame queued by the settle carries
+/// its own input→paint sample (patch 0142). Before it, a close measured 2 frames and
+/// its p95 was one number pretending to be a percentile.
+#[gpui::test]
+fn a_drawer_close_counts_its_settle_frames(cx: &mut TestAppContext) {
+    let _hud = crate::perf_hud::test_lock();
+    use super::open_with_note;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    // The close is measured from a cleared ring, as the phone probe reads it.
+    gpui::render_counts::set_frame_recording(true);
+    gpui::render_counts::clear_frames();
+    cx.simulate_click(
+        gpui::point(gpui::px(380.), gpui::px(400.)),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    cx.update(|window, _| window.present_if_needed());
+    let mut samples = [FrameSample::default(); FRAME_SAMPLES];
+    let n = gpui::render_counts::copy_frames(&mut samples);
+    let counted = samples[..n]
+        .iter()
+        .filter(|s| s.input_to_paint_ns > 0)
+        .count();
+    gpui::render_counts::set_frame_recording(false);
+    assert!(
+        counted >= 3,
+        "the close settle counts its frames (first frame is the tap's, the rest the \
+         animation's): {counted} of {n} samples carry input→paint: {:?}",
+        &samples[..n]
+    );
+}

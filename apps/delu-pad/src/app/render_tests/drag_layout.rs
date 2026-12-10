@@ -6,7 +6,8 @@ use super::{
     QA71_TALENT, QA73_TALENT, body_text, caret_point, draw, open_with_text, painted_glyphs,
     painted_rows, scroll_top, select_across, select_text, text_blocks,
 };
-use gpui::{TestAppContext, point, px};
+use crate::app::Workspace;
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
 
 #[gpui::test]
 fn text_drag_multi_block_undo_restores_the_source_break(cx: &mut TestAppContext) {
@@ -377,4 +378,68 @@ fn a_table_draw_without_a_text_drag_looks_up_no_page_rows(cx: &mut TestAppContex
         lookups, 0,
         "with no text drag the drag paint shift must not resolve a page row"
     );
+}
+
+/// A block drag drop shows the same "Moved · Undo" toast (design-notes 11.6: "Dropping
+/// shows Moved · Undo"), and its Undo puts the blocks back.
+#[gpui::test]
+fn block_drag_drop_shows_moved_undo_toast_that_undoes_the_move(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three\n\nsix seven eight\n");
+    draw(cx, &ws, (1200., 800.));
+    let order = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        text_blocks(ws, cx)
+            .iter()
+            .map(|(id, _)| body_text(ws, cx, *id))
+            .collect::<Vec<_>>()
+    };
+    let before = order(&ws, cx);
+    assert_eq!(before.len(), 2, "two paragraphs: {before:?}");
+    let (first, _) = text_blocks(&ws, cx)[0];
+    let (second, second_len) = text_blocks(&ws, cx)[1];
+    // The handle paints for the hovered block, as a resting pointer leaves it.
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.hover = Some(first);
+            e.hover_clipped = false;
+            e.typing = false;
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1200., 800.));
+    let handle = cx
+        .debug_bounds("block-handle")
+        .expect("the handle is drawn");
+    // The grip half of the handle (its left 21 px is the plus, which opens the add menu).
+    let grip = handle.origin + gpui::point(px(32.), px(13.));
+    let target = caret_point(&ws, cx, second, second_len) + point(px(20.), px(10.));
+    cx.simulate_mouse_down(grip, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let after = order(&ws, cx);
+    assert_ne!(after, before, "the block moved: {before:?} -> {after:?}");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.iter().any(|t| t == "Moved"),
+        "the block drop shows the Moved toast: {titles:?}"
+    );
+    let clicked = ws.update_in(cx, |_, window, cx| {
+        crate::design::toast::click_action(window, cx, "Undo")
+    });
+    assert!(clicked, "the Moved toast offers Undo");
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        order(&ws, cx),
+        before,
+        "the toast's Undo puts the blocks back"
+    );
+    crate::design::motion::set_test_level(None);
 }

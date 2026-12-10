@@ -573,6 +573,57 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(other));
 }
 
+/// Picking a note in the drawer splits the switch across frames: the closing drawer's
+/// first frame draws over the old page alone, and the new editor is created for the next
+/// one, so no single frame pays a closing drawer and a first editor layout together
+/// (the compound frame behind the note-switch budget misses).
+#[gpui::test]
+fn picking_a_note_in_the_drawer_opens_it_after_the_closing_frame(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..3)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let here = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("a note is open");
+    let other = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.id != here)
+            .map(|e| e.id.clone())
+            .expect("another note")
+    });
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    let name: &'static str = Box::leak(format!("tr-doc-{other}").into_boxed_str());
+    let at = cx
+        .debug_bounds(name)
+        .expect("the other row is drawn")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the drawer closed on the tap");
+        assert_eq!(
+            w.current.as_deref(),
+            Some(here.as_str()),
+            "the new editor is not created in the closing drawer's first frame"
+        );
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(other),
+        "the picked note opens on the next frame"
+    );
+}
+
 /// Opening the phone drawer and closing it again keeps the caret where it was, on every way of
 /// closing it (QA 35: the caret jumped to the end of the note). The keys do not come back with
 /// it (owner, 6 Dec 2026): the keyboard stays down until a tap in the text.
@@ -941,8 +992,19 @@ fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
     std::thread::sleep(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
+    // The drawer's list is virtualised: its scroll position is the list state's, read the
+    // way a scrollbar reads it (negative y scrolled down, 0 at the top).
     let offset = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.read_with(cx, |w, _| f32::from(w.list_scroll.offset().y))
+        ws.read_with(cx, |w, _| {
+            f32::from(
+                w.mobile
+                    .drawer_list
+                    .as_ref()
+                    .expect("the drawer list")
+                    .scroll_px_offset_for_scrollbar()
+                    .y,
+            )
+        })
     };
     let mut last = f32::INFINITY;
     for _ in 0..40 {
@@ -955,9 +1017,18 @@ fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
         last = y;
     }
     let end = offset(&ws, cx);
-    let max = ws.read_with(cx, |w, _| f32::from(w.list_scroll.max_offset().y));
+    let max = ws.read_with(cx, |w, _| {
+        f32::from(
+            w.mobile
+                .drawer_list
+                .as_ref()
+                .expect("the drawer list")
+                .max_offset_for_scrollbar()
+                .y,
+        )
+    });
     assert!(
-        end < -100. && (end - -max).abs() < 1.,
+        end < -100. && (end + max).abs() < 1.,
         "the list reached its end: {end} of {max}"
     );
     // the point QA's wheel used: over the quick rows, inside the one scroller
@@ -973,6 +1044,56 @@ fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
         draw(cx, &ws, (390., 844.));
     }
     assert_eq!(offset(&ws, cx), 0., "enough ups reach the top");
+}
+
+/// The drawer list is virtualised: a frame builds the rows in view (plus overdraw), never
+/// the library, so a settle frame or a cold first open does not rebuild and shape every
+/// row. An off-screen note has no row until the list reveals it.
+#[gpui::test]
+fn the_phone_drawer_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..60)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (far, ix) = ws.read_with(cx, |w, _| {
+        let k = w
+            .sidebar_model
+            .rows
+            .iter()
+            .rposition(|r| r.hidden.is_none() && !r.folder)
+            .expect("a note row is in the model");
+        (w.sidebar_model.rows[k].id.clone(), 5 + k)
+    });
+    let name: &'static str = Box::leak(format!("tr-doc-{far}").into_boxed_str());
+    assert!(
+        cx.debug_bounds(name).is_none(),
+        "an off-screen row is not built in the drawer"
+    );
+    let built = ws.read_with(cx, |w, _| w.mobile.drawer_built.get());
+    assert!(
+        built < 30,
+        "the drawer frame built {built} rows for a 60-note library, not the library"
+    );
+    // Scrolling to it builds it where it paints.
+    assert!(ix > 5, "the far row is past the first screen: {ix}");
+    let mut drawn = false;
+    for _ in 0..40 {
+        wheel_at(cx, (150., 500.), -3000.);
+        draw(cx, &ws, (390., 844.));
+        if cx.debug_bounds(name).is_some() {
+            drawn = true;
+            break;
+        }
+    }
+    assert!(drawn, "the scrolled-to row is drawn");
 }
 
 /// QA 60 F3: a tap lands on the row drawn under it after the phone list scrolls, and after a list

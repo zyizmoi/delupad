@@ -1093,7 +1093,7 @@ fn show_hud(cx: &mut VisualTestContext, ws: &Entity<Workspace>, pos: Option<(f32
 
 /// The HUD's natural size, in logical px.
 #[cfg(feature = "perf-hud")]
-const HUD: (f32, f32) = (344., 156.);
+const HUD: (f32, f32) = (344., 170.);
 
 /// The block whose text holds `needle`: any text unit but the title, headings
 /// included (the kind matrix needs them).

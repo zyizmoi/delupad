@@ -270,4 +270,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-insert", Copy, c),
         KeyBinding::new("shift-insert", Paste, c),
     ]);
+    // Android hardware keyboards send Ctrl, not Cmd (design-notes 11.9: every shortcut
+    // works there, Ctrl on Android): Undo/Redo get their Ctrl chords under that runtime
+    // identity, so they bind whether or not `shortcuts::init`'s PC mapping ran. Desktop
+    // keeps its own path above (Cmd on the Mac, the mapping off it).
+    if cx.platform_info().os == OperatingSystem::Android {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-z", Undo, Some("Editor")),
+            KeyBinding::new("ctrl-shift-z", Redo, Some("Editor")),
+            KeyBinding::new("ctrl-z", Undo, v),
+            KeyBinding::new("ctrl-shift-z", Redo, v),
+        ]);
+    }
 }
