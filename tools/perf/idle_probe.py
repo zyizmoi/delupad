@@ -6,6 +6,17 @@ No script driver runs while measuring idle. Window visibility/activation is obse
 `--prefs '{"developer_mode": true}'` adds preference keys to the scratch library (the Perf HUD
 on versus off is one such run each). `wakeups_per_s` reads the process's package-idle and
 interrupt wake-ups from the same rusage_info, so a change in idle wake-ups shows up beside CPU.
+
+Before each measured window (visible, then hidden) the probe waits for real quiescence:
+1 s CPU samples under `--settle-threshold-pct` for `--settle-consecutive-seconds` in a row,
+and never shorter than the window's minimum (`--warmup` visible, 3 s hidden). The wait is
+capped at `--settle-timeout-seconds`; hitting the cap fails the run instead of measuring
+through unfinished startup work. The wait's duration is reported per row as
+`settle_seconds` (visible: from the first window; hidden: from the window going hidden)
+and gated in cicd/budgets.json as `idle.settle_seconds.2k`/`.15k` (the max of the two
+windows per scene). CPU, footprint and wake-ups are therefore measured only on a settled
+app: comparable with the settled tail of earlier runs, where a fixed warm-up could leak
+the tail of the initial library build into the first samples of a window.
 """
 import argparse
 import ctypes
@@ -100,6 +111,39 @@ def wait_for(check, timeout, description):
     return round(time.monotonic() - start, 3)
 
 
+def wait_for_quiescence(usage, pid, description, threshold_pct=0.5, consecutive=5,
+                        timeout=180, minimum=0, sleep=time.sleep, monotonic=time.monotonic):
+    """Wait until CPU stays under `threshold_pct`% for `consecutive` 1 s samples.
+
+    `minimum` seconds must elapse before quiescence can be declared (the sampled
+    stable run keeps counting meanwhile, so a spike inside the minimum still resets
+    it). Returns the seconds waited, rounded to 3 decimals. Raises RuntimeError past
+    `timeout`, with the recent per-second CPU samples, so a window that never settles
+    fails the run instead of being measured through.
+    """
+    start = monotonic()
+    prev = usage.read(pid)
+    stable = 0
+    recent = []
+    while True:
+        sleep(1)
+        now = usage.read(pid)
+        dt = now[0] - prev[0]
+        cpu = 100 * (now[1] - prev[1]) / dt if dt > 0 else 0.0
+        prev = now
+        recent.append(round(cpu, 3))
+        recent = recent[-10:]
+        stable = stable + 1 if cpu < threshold_pct else 0
+        elapsed = monotonic() - start
+        if elapsed >= minimum and stable >= consecutive:
+            return round(elapsed, 3)
+        if elapsed > timeout:
+            raise RuntimeError(
+                f'{description} did not settle within {timeout}s '
+                f'(threshold {threshold_pct}% for {consecutive} consecutive seconds; '
+                f'recent CPU% samples: {recent})')
+
+
 def run(args, scene, work, helper, usage):
     library, paths = fixture(work, scene, args.prefs)
     env = dict(os.environ, DELU_HOME=str(library), DELU_NO_TELEMETRY='1')
@@ -112,20 +156,27 @@ def run(args, scene, work, helper, usage):
         try:
             wait_for(lambda: p.poll() is None and windows(helper, p.pid)[0] > 0, 20, 'first window')
             launch = round(time.monotonic() - start, 3)
-            time.sleep(args.warmup)
+            def settle(state, minimum):
+                return wait_for_quiescence(
+                    usage, p.pid, f'{scene} {state}',
+                    threshold_pct=args.settle_threshold_pct,
+                    consecutive=args.settle_consecutive_seconds,
+                    timeout=args.settle_timeout_seconds, minimum=minimum)
+            visible_settle = settle('visible', args.warmup)
             def tick(i):
                 if scene == 'burst' and i < 10:
                     (library / 'group-00' / f'new{i}.md').write_text('New note.\n')
-            def report(state, duration, tick):
+            def report(state, duration, tick, settle_seconds):
                 before = windows(helper, p.pid)
                 values = measure(usage, p.pid, duration, tick)
                 after = windows(helper, p.pid)
                 print(json.dumps(dict(scene=scene, state=state, window_seconds=launch,
+                                      settle_seconds=settle_seconds,
                                       window_before=before, window_after=after, **values)), flush=True)
             expected = 2 if scene == 'multi' else 1
             if windows(helper, p.pid)[0] != expected:
                 raise RuntimeError(f'Expected {expected} visible windows for {scene}')
-            report('visible', args.seconds, tick)
+            report('visible', args.seconds, tick, visible_settle)
             if scene == 'stress':
                 # Measure when the app has indexed an external change, independently of rendering.
                 index, = library.glob('.delu/library/local/*/files.json')
@@ -141,8 +192,8 @@ def run(args, scene, work, helper, usage):
             if scene in ('short', 'large', 'stress', 'multi'):
                 subprocess.run([helper, str(p.pid), 'hide'], check=True)
                 wait_for(lambda: windows(helper, p.pid)[0] == 0, 5, 'hidden windows')
-                time.sleep(3)
-                report('hidden', args.hidden_seconds, lambda _: None)
+                hidden_settle = settle('hidden', 3)
+                report('hidden', args.hidden_seconds, lambda _: None, hidden_settle)
         finally:
             if p.poll() is None:
                 p.terminate()
@@ -157,7 +208,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('scenes', choices=SCENES, nargs='+')
-    parser.add_argument('--warmup', type=int, default=60)
+    parser.add_argument('--warmup', type=int, default=60,
+                        help='minimum seconds before visible quiescence can be declared')
+    parser.add_argument('--settle-threshold-pct', type=float, default=0.5,
+                        help='CPU %% under which a 1 s sample counts as settled (default 0.5)')
+    parser.add_argument('--settle-consecutive-seconds', type=int, default=5,
+                        help='consecutive sub-threshold 1 s samples required to settle (default 5)')
+    parser.add_argument('--settle-timeout-seconds', type=int, default=180,
+                        help='cap on each settle wait; hitting it fails the run (default 180)')
     parser.add_argument('--seconds', type=int, default=30)
     parser.add_argument('--hidden-seconds', type=int, default=15)
     parser.add_argument('--prefs', type=json.loads, default={},
@@ -166,8 +224,11 @@ def main():
     # SIGTERM / SIGHUP unwind through run()'s finally, which stops the app this probe started.
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda n, _f: sys.exit(128 + n))
-    if sys.platform != 'darwin' or min(args.seconds, args.hidden_seconds) < 1 or args.warmup < 0:
-        parser.error('Requires macOS and positive sampling intervals')
+    if (sys.platform != 'darwin' or min(args.seconds, args.hidden_seconds) < 1 or args.warmup < 0
+            or args.settle_threshold_pct <= 0 or args.settle_consecutive_seconds < 1
+            or args.settle_timeout_seconds < max(args.warmup, 3)):
+        parser.error('Requires macOS, positive sampling intervals and a settle timeout '
+                     'at least the warm-up minimum')
     args.binary = args.binary.resolve(strict=True)
     usage = Usage()
     with tempfile.TemporaryDirectory(prefix='delu-idle-') as temp:
