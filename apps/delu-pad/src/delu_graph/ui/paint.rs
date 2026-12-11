@@ -25,8 +25,12 @@ pub(crate) fn plum() -> kinds::Hue {
 }
 
 thread_local! {
-    /// Shaped labels by text, size and style. Bounded: cleared when it passes 512 lines.
-    static SHAPED: RefCell<HashMap<(String, u32, u8), ShapedLine>> = RefCell::new(HashMap::new());
+    /// Shaped labels by text, size, style and colour. Bounded: cleared when it passes 512 lines.
+    /// The colour bits are part of the key: GPUI bakes the run colour into the shaped
+    /// line, so sharing one entry across colours would paint labels in the first
+    /// colour ever shaped (Note in Ink2, then NoteDim in Ink3 reusing it).
+    static SHAPED: RefCell<HashMap<(String, u32, u8, [u32; 4]), ShapedLine>> =
+        RefCell::new(HashMap::new());
 }
 
 #[cfg(test)]
@@ -56,6 +60,12 @@ pub(crate) fn shape(
         text.to_owned(),
         (size * 10.) as u32,
         (weight / 50.) as u8 | if mono { 0x80 } else { 0 } | (u8::from(theme::dark()) << 6),
+        [
+            color.h.to_bits(),
+            color.s.to_bits(),
+            color.l.to_bits(),
+            color.a.to_bits(),
+        ],
     );
     let hit = SHAPED.with(|s| s.borrow().get(&key).cloned());
     if let Some(l) = hit {
@@ -206,22 +216,10 @@ fn add_arrow(b: &mut PathBuilder, o: Point<Pixels>, e: &DrawEdge) -> bool {
 }
 
 fn arrow(window: &mut Window, o: Point<Pixels>, e: &DrawEdge, color: Hsla) {
-    let (dx, dy) = (e.b[0] - e.a[0], e.b[1] - e.a[1]);
-    let l = (dx * dx + dy * dy).sqrt();
-    if l < 14. {
-        return;
-    }
-    let (ux, uy) = (dx / l, dy / l);
-    // Stop at the note's edge, not its centre.
-    let tip = [e.b[0] - ux * 7., e.b[1] - uy * 7.];
-    let base = [tip[0] - ux * 5., tip[1] - uy * 5.];
-    let (px_, py_) = (-uy * 2.6, ux * 2.6);
     let mut b = PathBuilder::fill();
-    b.move_to(pt(tip, o));
-    b.line_to(pt([base[0] + px_, base[1] + py_], o));
-    b.line_to(pt([base[0] - px_, base[1] - py_], o));
-    b.close();
-    if let Ok(p) = b.build() {
+    if add_arrow(&mut b, o, e)
+        && let Ok(p) = b.build()
+    {
         window.paint_path(p, color);
     }
 }
