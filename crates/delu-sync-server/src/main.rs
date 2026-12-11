@@ -49,9 +49,9 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    let args = match parse_args(&argv) {
-        Ok(args) => args,
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let args = match parse_args(&raw_args) {
+        Ok(parsed) => parsed,
         Err(message) => {
             eprintln!("delu-sync-server: {message}");
             eprintln!("usage: delu-sync-server --ephemeral [--addr HOST:PORT]");
@@ -90,21 +90,15 @@ fn main() -> ExitCode {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build();
-    let runtime = match runtime {
-        Ok(runtime) => runtime,
-        Err(_) => {
-            eprintln!("delu-sync-server: failed to build runtime");
-            return ExitCode::FAILURE;
-        }
+    let Ok(runtime) = runtime else {
+        eprintln!("delu-sync-server: failed to build runtime");
+        return ExitCode::FAILURE;
     };
     runtime.block_on(async move {
         let state = AxumState::new(config);
-        let listener = match tokio::net::TcpListener::bind(args.addr).await {
-            Ok(listener) => listener,
-            Err(_) => {
-                eprintln!("delu-sync-server: could not bind {}", args.addr);
-                return ExitCode::FAILURE;
-            }
+        let Ok(listener) = tokio::net::TcpListener::bind(args.addr).await else {
+            eprintln!("delu-sync-server: could not bind {}", args.addr);
+            return ExitCode::FAILURE;
         };
         eprintln!(
             "delu-sync-server listening on {} (ephemeral in-memory store: vaults are lost on restart; pass no flag in production once the durable store lands)",

@@ -1,0 +1,49 @@
+# Delu Sync Worker (deploy doc §8–§9): workers-rs build into a
+# per-vault Durable Object (SQLite) + R2 blob bucket + Rate Limiting
+# bindings for the unauthenticated routes. Slice 5 ships this config for
+# dry runs only — nothing is deployed or provisioned until the owner
+# approves the first deploy, and only delu-sync-* resources in the
+# owner's account are ever touched.
+name = "delu-sync"
+main = "src/worker.js"
+compatibility_date = "2025-09-03"
+
+[build]
+command = "worker-build --release --features worker"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[[durable_objects.bindings]]
+name = "VAULTS"
+class_name = "VaultObject"
+
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "delu-sync-blobs"
+
+[[ratelimits]]
+name = "SLOT_CHALLENGE_LIMITER"
+namespace_id = "1001"
+
+[ratelimits.simple]
+limit = 60
+period = 60
+
+[[ratelimits]]
+name = "PAIRING_LIMITER"
+namespace_id = "1002"
+
+[ratelimits.simple]
+limit = 120
+period = 60
+
+# Non-secret vars only. The challenge secret and the optional creation
+# secret are secret bindings (wrangler secret put / cf secrets), never
+# values in this file. The origin defaults to the request host when
+# DELU_SYNC_ORIGIN is unset; set it once the public hostname exists.
+[vars]

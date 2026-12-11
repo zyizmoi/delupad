@@ -1,8 +1,8 @@
-#![cfg(feature = "axum")]
 //! Axum adapter tests: request translation into the core handler, the
 //! per-source throttle on unauthenticated routes, and the adapter body
 //! cap. The full protocol flows stay in the conformance suite (handler
 //! level, store-agnostic); these tests pin the adapter-only duties.
+#![cfg(feature = "axum")]
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
