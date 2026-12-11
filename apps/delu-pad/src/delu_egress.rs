@@ -337,11 +337,16 @@ pub(crate) fn oauth_http() -> HttpArc {
     Arc::new(Egress::http_only(Arc::new(delu_llm::NativeHttp::new())))
 }
 
+/// The hosts the embedding-model download may be redirected to: huggingface.co and its CDN, as
+/// docs/architecture/network.md states (X05-02). A redirect anywhere else is refused.
+#[cfg(not(target_family = "wasm"))]
+const MODEL_HOSTS: &[&str] = &["huggingface.co", "us.aws.cdn.hf.co"];
+
 /// The one HTTP client for the pinned embedding-model download.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn model_http() -> HttpArc {
     Arc::new(Egress::http_only(Arc::new(
-        delu_llm::NativeHttp::following_https_redirects(),
+        delu_llm::NativeHttp::following_https_redirects_to(MODEL_HOSTS),
     )))
 }
 
@@ -528,6 +533,17 @@ mod tests {
             code_of(r#"let s = "a \" // b"; x"#),
             r#"let s = "a \" // b"; x"#
         );
+    }
+
+    /// X05-02: the model download's redirect allowlist names exactly the hosts network.md does.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_model_download_follows_only_hugging_face() {
+        assert_eq!(MODEL_HOSTS, ["huggingface.co", "us.aws.cdn.hf.co"]);
+        let doc = include_str!("../../../docs/architecture/network.md");
+        for host in MODEL_HOSTS {
+            assert!(doc.contains(host), "network.md names {host}");
+        }
     }
 
     /// Everything in `src` reaches the network through the one egress, except the named inbound
