@@ -8,8 +8,6 @@
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 /// One file of the model.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelFile {
@@ -210,15 +208,9 @@ fn check_response(status: u16, len: u64, max_bytes: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Lower-case hex SHA-256.
+/// Lower-case hex SHA-256 (delu-crypt's, the one helper every crate shares).
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
+    delu_crypt::sha256_hex(bytes)
 }
 
 pub(crate) fn verified(f: &ModelFile, bytes: &[u8]) -> bool {
