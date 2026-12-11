@@ -80,7 +80,6 @@ for _ in $(seq 1 15); do
   sleep 1
 done
 export WAYLAND_DISPLAY
-export XDG_CURRENT_DESKTOP=sway
 DBUS_ADDR=$(dbus-daemon --session --fork --print-address 2>/dev/null || true)
 export DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR"
 gnome-keyring-daemon --start --components=secrets > "$OUT/keyring.log" 2>&1 || true
@@ -133,6 +132,15 @@ no_panic "$OUT/app-first-run.log" && step first-run-log 1 "" || step first-run-l
 wtype_key -k Escape
 sleep 2
 shot shot-02-tour-dismissed.png
+# Settle, then prove keys reach the app (palette probe) before the pick:
+# a portal request fired too early after launch was rejected silently in
+# earlier runs (no dialog, no toast in shots).
+sleep 8
+wtype_key -M ctrl -k k -m ctrl
+sleep 2
+shot shot-02b-palette-probe.png
+wtype_key -k Escape
+sleep 1
 gdbus call --session --dest org.freedesktop.portal.Desktop \
   --object-path /org/freedesktop/portal/desktop \
   --method org.freedesktop.DBus.Properties.GetAll org.freedesktop.portal.FileChooser \
