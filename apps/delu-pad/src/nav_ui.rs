@@ -3,7 +3,7 @@
 //!
 //! The arrows are arrows, not chevrons ("arrows are history, a chevron has a name"). Both are
 //! always drawn: a greyed one keeps its plain tooltip, so the bar never shifts. The list opens on
-//! a right-click or a 500 ms press; Zed's pane has the same pair (workspace/src/pane.rs 3505-3560,
+//! a right-click or a 600 ms press; Zed's pane has the same pair (workspace/src/pane.rs 3505-3560,
 //! disabled by `can_navigate_backward`, tooltip with the bound key).
 
 use crate::app::Workspace;
