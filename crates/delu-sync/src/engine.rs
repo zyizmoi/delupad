@@ -324,7 +324,7 @@ pub fn is_synced(path: &str) -> bool {
         return false;
     }
     // A `.git` segment at any depth is outside the synced set (§1, RC7).
-    if segments.iter().any(|seg| *seg == ".git") {
+    if segments.contains(&".git") {
         return false;
     }
     if path.starts_with(".assets/thumbs/") {
@@ -605,7 +605,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
                 .await?;
         }
         journal.seq = 0;
-        journal.apply_intents = live_intents.clone();
+        journal.apply_intents.clone_from(&live_intents);
         journal.uploads = Vec::new();
         journal.sealed_manifest = None;
         for intent in live_intents {
@@ -1294,8 +1294,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let old_bytes = if had_old {
             match self.vault.read(&vault_path).await {
                 Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => Some(bytes),
-                Ok(_) => return Ok(false),
-                Err(PortError::NotFound(_)) => return Ok(false),
+                Ok(_) | Err(PortError::NotFound(_)) => return Ok(false),
                 Err(e) => return Err(e.into()),
             }
         } else {
@@ -1622,25 +1621,24 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             let node = self.decode_manifest(blob_id, kind_byte, &bytes)?;
             let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
             resend_graph.insert(existing.clone(), node.clone());
-            let resent_files = match snapshot_at(&resend_graph, &existing) {
-                Ok(files) => files,
-                Err(_) => {
-                    // Stored parents unavailable: a snapshot carries its
-                    // map; a delta applies to the base it was sealed
-                    // against (the pull-committed snapshot still stored).
-                    let mut files = state.snapshot.clone();
-                    if let Some(snapshot) = &node.snapshot {
-                        files = snapshot.files.clone();
-                    } else if let Some(delta) = &node.delta {
-                        for (path, entry) in &delta.upserts {
-                            files.insert(path.clone(), entry.clone());
-                        }
-                        for path in &delta.deletes {
-                            files.remove(path);
-                        }
+            let resent_files = if let Ok(files) = snapshot_at(&resend_graph, &existing) {
+                files
+            } else {
+                // Stored parents unavailable: a snapshot carries its
+                // map; a delta applies to the base it was sealed
+                // against (the pull-committed snapshot still stored).
+                let mut files = state.snapshot.clone();
+                if let Some(snapshot) = &node.snapshot {
+                    files = snapshot.files.clone();
+                } else if let Some(delta) = &node.delta {
+                    for (path, entry) in &delta.upserts {
+                        files.insert(path.clone(), entry.clone());
                     }
-                    files
+                    for path in &delta.deletes {
+                        files.remove(path);
+                    }
                 }
+                files
             };
             let resent_fold = fold(&resend_graph).ok();
             let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
@@ -2103,10 +2101,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     if let Some(entry) = remote.files.get(&plan.path).cloned() {
                         self.commit_remote_base(&mut working, &plan.path, &entry, &remote)
                             .await?;
-                    } else {
-                        if let Some(old) = working.remove(&plan.path) {
-                            self.delete_base_text(&old.h).await?;
-                        }
+                    } else if let Some(old) = working.remove(&plan.path) {
+                        self.delete_base_text(&old.h).await?;
                     }
                 }
                 PlannedAction::Merged(_) | PlannedAction::ConflictCopy { .. } => {
