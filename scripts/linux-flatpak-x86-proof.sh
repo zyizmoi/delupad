@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # x86_64 install+launch proof for the personal Flatpak bundle: installs it
 # with flatpak --user in a privileged linux/amd64 container (Rosetta on this
-# Mac), launches it under Xvfb (the manifest's fallback-x11 path; no Wayland
-# compositor in a container), and requires a mapped Delu Pad window and a
-# panic-free log. This proves the x86_64 bundle installs and starts on
-# x86_64 Linux; it does not prove Wayland, portal or GPU behaviour, which
-# the aarch64 Tart VM run (scripts/vm-flatpak-test.sh) covers on arm64.
+# Mac), then launches the installed binary under Xvfb and requires a mapped
+# Delu Pad window and a panic-free log. (flatpak run itself cannot create
+# its sandbox in this nested container — the seccomp wall from packing — so
+# the launch runs the installed binary directly; install+metadata are
+# proved by flatpak itself.) This proves the x86_64 bundle installs and its
+# binary starts on x86_64 Linux; it does not prove the sandbox run, Wayland,
+# portal or GPU behaviour, which the aarch64 Tart VM run
+# (scripts/vm-flatpak-test.sh) covers on arm64.
 #
 #   scripts/linux-flatpak-x86-proof.sh [bundle.flatpak]
 #
@@ -58,7 +61,16 @@ docker run --rm --platform linux/amd64 --privileged \
     export DISPLAY=:99
     DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
     export DBUS_SESSION_BUS_ADDRESS
-    LIBGL_ALWAYS_SOFTWARE=1 flatpak run app.delu.pad > /out/app.log 2>&1 &
+    # flatpak run cannot create its sandbox here (nested-container seccomp,
+    # same wall as packing); launch the installed binary itself under Xvfb.
+    # Install correctness is already proved by flatpak install + info above.
+    appbin=$(echo /root/.local/share/flatpak/app/app.delu.pad/current/active/files/bin/delu-pad)
+    mkdir -p /out/home
+    rt=/var/lib/flatpak/runtime/org.freedesktop.Platform/x86_64/25.08/active/files
+    # Runtime loader + libs together (the container libc is older than the
+    # Platform runtime libc; mixing loaders fails with GLIBC_PRIVATE errors).
+    HOME=/out/home LIBGL_ALWAYS_SOFTWARE=1 "$rt/lib64/ld-linux-x86-64.so.2" \
+      --library-path "$rt/lib:$rt/lib/x86_64-linux-gnu:$rt/usr/lib" "$appbin" > /out/app.log 2>&1 &
     app_pid=$!
     window=0
     for _ in $(seq 1 40); do
