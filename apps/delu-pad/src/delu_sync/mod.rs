@@ -2,8 +2,9 @@
 //! (BRIEF 4.4, docs/spec/sync-protocol.md, docs/architecture/embeddings.md).
 //!
 //! * `model`, `prefs`, `embed`: pure and shared with the web build. Settings are saved in their own file.
-//!   `embed`'s fetch-and-check loop is one code path; only where the files live differs
-//!   (the app cache natively, the browser's private storage on the web).
+//!   `embed` holds the model pins and checks both builds use; the fetch-and-check loop is
+//!   synchronous natively (`embed::ensure_in_progress`) and asynchronous on the web
+//!   (`stub::load_web_model`, over the browser's private storage).
 //! * `engine`, `scan`, `watch`, `native`: native only. On the web the same entry points
 //!   exist (`stub`) and Settings says git sync is not available in the browser.
 //! * `ui`: the Settings section, the status line, the conflict banner and the merge view.
@@ -34,6 +35,16 @@ mod stub;
 mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod watch;
+
+// The Android shared-folder mirror's pure rules build only for Android with their module; the
+// host test run includes the file here so they are tested on every machine.
+#[cfg(all(test, not(target_os = "android"), not(target_family = "wasm")))]
+#[path = "../android/mirror.rs"]
+mod android_mirror;
+// The same for the web storage's decisions (the web module builds only for wasm32).
+#[cfg(all(test, not(target_family = "wasm")))]
+#[path = "../web/policy.rs"]
+mod web_policy;
 
 use model::{Item, Status};
 
