@@ -2026,3 +2026,72 @@ fn the_folder_fold_waits_for_the_first_listing(cx: &mut TestAppContext) {
         "the fold applies once the listing has landed"
     );
 }
+
+/// Design-notes 11.6: pinch belongs to the Graph, never to text (text size
+/// is a setting). A two-finger touch pinch arrives as the same `PinchEvent`
+/// a trackpad sends, so the editor handler tells them apart by the input
+/// modality: the touch recognizer's pinch must not zoom the note.
+#[gpui::test]
+fn a_touch_pinch_on_text_does_not_zoom_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Title\n\nFirst paragraph for the pinch test, long enough to lay out over several lines in the editor pane today.\n\nSecond paragraph follows here with more words to fill the page out.\n",
+    );
+    draw(cx, &ws, (1280., 800.));
+    draw(cx, &ws, (1280., 800.));
+    let before = crate::settings::prefs().doc_size.clone();
+    let (block, _) = text_block(&ws, cx);
+    let centre = caret_point(&ws, cx, block, 10);
+    let (cx0, cy0) = (f32::from(centre.x), f32::from(centre.y));
+    let touch = |id: u64, phase, x: f32, y: f32| gpui::TouchEvent {
+        id: gpui::TouchId(id),
+        phase,
+        position: gpui::point(px(x), px(y)),
+        predicted_position: None,
+        force: None,
+    };
+    cx.simulate_event(touch(1, gpui::TouchPhase::Started, cx0 - 30., cy0));
+    cx.simulate_event(touch(2, gpui::TouchPhase::Started, cx0 + 30., cy0));
+    // Spread the fingers 60 -> 380 px: unguarded, the accumulated pinch
+    // delta would zoom the text in several steps.
+    for i in 1..=8 {
+        let spread = 30. + 20. * i as f32;
+        cx.simulate_event(touch(1, gpui::TouchPhase::Moved, cx0 - spread, cy0));
+        cx.simulate_event(touch(2, gpui::TouchPhase::Moved, cx0 + spread, cy0));
+    }
+    cx.simulate_event(touch(1, gpui::TouchPhase::Ended, cx0 - 190., cy0));
+    cx.simulate_event(touch(2, gpui::TouchPhase::Ended, cx0 + 190., cy0));
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(
+        crate::settings::prefs().doc_size,
+        before,
+        "a touch pinch on text zooms nothing: text size is a setting"
+    );
+}
+
+/// The desktop half of the same handler, unchanged by the touch gate: a
+/// trackpad pinch (a plain `PinchEvent`, no touch modality) still zooms.
+#[gpui::test]
+fn a_trackpad_pinch_on_text_still_zooms_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Title\n\nFirst paragraph for the pinch test, long enough to lay out over several lines in the editor pane today.\n\nSecond paragraph follows here with more words to fill the page out.\n",
+    );
+    draw(cx, &ws, (1280., 800.));
+    draw(cx, &ws, (1280., 800.));
+    let before = crate::settings::prefs().doc_size.clone();
+    let (block, _) = text_block(&ws, cx);
+    let centre = caret_point(&ws, cx, block, 10);
+    cx.simulate_event(gpui::PinchEvent {
+        position: centre,
+        delta: 0.4,
+        modifiers: gpui::Modifiers::default(),
+        phase: gpui::TouchPhase::Moved,
+    });
+    draw(cx, &ws, (1280., 800.));
+    assert_ne!(
+        crate::settings::prefs().doc_size,
+        before,
+        "a trackpad pinch over the note still zooms its text"
+    );
+}

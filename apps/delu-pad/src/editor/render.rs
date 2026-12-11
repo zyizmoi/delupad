@@ -3203,9 +3203,12 @@ impl Editor {
                     );
                 }
                 window.set_ime_active(!(ime_off && window.is_window_active()));
-                // ⌘-wheel (Ctrl off the Mac) and a pinch over the note zoom its text, as ⌘+ / ⌘−
+                // ⌘-wheel (Ctrl off the Mac) and a trackpad pinch over the note zoom its text, as ⌘+ / ⌘−
                 // do, and never scroll it: a notch or `WHEEL_STEP` points of a trackpad, `PINCH_STEP`
-                // of a pinch is one step (a 数据库 in front keeps its own).
+                // of a pinch is one step (a 数据库 in front keeps its own). A two-finger touch
+                // pinch is the same PinchEvent, but pinch on text does nothing (design-notes
+                // 11.6: pinch belongs to the Graph; text size is a setting) — the input
+                // modality below is what tells touch from trackpad.
                 const WHEEL_STEP: f32 = 48.;
                 const PINCH_STEP: f32 = 0.08;
                 let e = entity.clone();
@@ -3225,7 +3228,10 @@ impl Editor {
                 });
                 let e = entity.clone();
                 window.on_mouse_event(move |ev: &PinchEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture || !bounds.contains(&ev.position) {
+                    if phase != DispatchPhase::Capture
+                        || window.last_input_was_touch()
+                        || !bounds.contains(&ev.position)
+                    {
                         return;
                     }
                     cx.stop_propagation();

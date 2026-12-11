@@ -38,7 +38,7 @@ use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
     protocol::{
         wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
-        wl_shm_pool, wl_surface,
+        wl_shm_pool, wl_surface, wl_touch,
     },
 };
 use wayland_protocols::ext::background_effect::v1::client::{
@@ -92,6 +92,7 @@ use crate::linux::{
     capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
     open_uri_internal, read_fd_with_timeout, reveal_path_internal,
+    touch::{TouchFrameBuffer, TouchTracker, touch_input},
     wayland::{
         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, HTML_MIME_TYPE, TEXT_MIME_TYPES},
         cursor::Cursor,
@@ -364,6 +365,11 @@ pub(crate) struct WaylandClientState {
     pub compositor_gpu: Option<CompositorGpuHint>,
     wl_seat: wl_seat::WlSeat, // TODO: Multi seat support
     wl_pointer: Option<wl_pointer::WlPointer>,
+    wl_touch: Option<wl_touch::WlTouch>,
+    // delu: 0158 linux-touch. Live wl_touch contacts by raw id, and the
+    // updates buffered until the next `frame` event.
+    touch_tracker: TouchTracker<i32, WaylandWindowStatePtr>,
+    touch_buffer: TouchFrameBuffer<WaylandWindowStatePtr>,
     pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
     pinch_scale: f32,
     wl_keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -807,6 +813,10 @@ impl WaylandClientStatePtr {
         let client = self.get_client();
         let mut state = client.borrow_mut();
         let closed_window = state.windows.remove(surface_id).unwrap();
+        // delu: 0158 linux-touch. A touch that began on this surface can
+        // never end normally now; cancel it (and anything buffered for
+        // it) before the window goes away.
+        let touch_inputs = state.cancel_touches_for_window(&closed_window);
         if let Some(window) = state.mouse_focused_window.take()
             && !window.ptr_eq(&closed_window)
         {
@@ -821,6 +831,10 @@ impl WaylandClientStatePtr {
             && !window.ptr_eq(&closed_window)
         {
             state.cursor_hidden_window = Some(window);
+        }
+        drop(state);
+        for (window, input) in touch_inputs {
+            window.handle_input(input);
         }
     }
 }
@@ -877,6 +891,63 @@ impl WaylandClientState {
             scale,
         );
     }
+
+    // delu: 0158 linux-touch. Converts buffered wl_touch updates into
+    // inputs routed to the window each contact started on.
+    fn flush_touch(&mut self) -> Vec<(WaylandWindowStatePtr, PlatformInput)> {
+        self.touch_buffer
+            .flush()
+            .into_iter()
+            .map(|queued| {
+                (
+                    queued.window,
+                    touch_input(queued.id, queued.phase, queued.position),
+                )
+            })
+            .collect()
+    }
+
+    /// Flushes buffered updates, then cancels every live contact at its
+    /// last position (seat capability loss, compositor `cancel`).
+    fn cancel_all_touches(&mut self) -> Vec<(WaylandWindowStatePtr, PlatformInput)> {
+        let mut inputs = self.flush_touch();
+        for (_raw_id, active) in self.touch_tracker.drain() {
+            inputs.push((
+                active.value,
+                touch_input(active.id, TouchPhase::Cancelled, active.position),
+            ));
+        }
+        inputs
+    }
+
+    /// Like [`Self::cancel_all_touches`] for one departing window; other
+    /// windows' buffered updates stay buffered.
+    fn cancel_touches_for_window(
+        &mut self,
+        window: &WaylandWindowStatePtr,
+    ) -> Vec<(WaylandWindowStatePtr, PlatformInput)> {
+        let mut inputs: Vec<(WaylandWindowStatePtr, PlatformInput)> = self
+            .touch_buffer
+            .extract_where(|queued| queued.window.ptr_eq(window))
+            .into_iter()
+            .map(|queued| {
+                (
+                    queued.window,
+                    touch_input(queued.id, queued.phase, queued.position),
+                )
+            })
+            .collect();
+        for (_raw_id, active) in self
+            .touch_tracker
+            .drain_where(|_, active| active.value.ptr_eq(window))
+        {
+            inputs.push((
+                active.value,
+                touch_input(active.id, TouchPhase::Cancelled, active.position),
+            ));
+        }
+        inputs
+    }
 }
 
 /// A connection to the Wayland compositor.
@@ -902,6 +973,9 @@ impl Drop for WaylandConnection {
 
         if let Some(wl_pointer) = &state.wl_pointer {
             wl_pointer.release();
+        }
+        if let Some(wl_touch) = &state.wl_touch {
+            wl_touch.release();
         }
         if let Some(cursor_shape_device) = &state.cursor_shape_device {
             cursor_shape_device.destroy();
@@ -1070,6 +1144,9 @@ impl WaylandConnection {
             compositor_gpu,
             wl_seat: seat,
             wl_pointer: None,
+            wl_touch: None,
+            touch_tracker: TouchTracker::new(),
+            touch_buffer: TouchFrameBuffer::new(),
             wl_keyboard: None,
             pinch_gesture: None,
             pinch_scale: 1.0,
@@ -2034,6 +2111,23 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
 
                 state.wl_pointer = Some(pointer);
             }
+            // delu: 0158 linux-touch. Touch is bound per seat capability;
+            // losing it mid-contact cancels every active touch (the
+            // pointer branch above only handles gain, which is fine for a
+            // cursor but would strand touch contacts).
+            let mut touch_cancels = Vec::new();
+            if capabilities.contains(wl_seat::Capability::Touch) {
+                if state.wl_touch.is_none() {
+                    state.wl_touch = Some(seat.get_touch(qh, ()));
+                }
+            } else if let Some(wl_touch) = state.wl_touch.take() {
+                touch_cancels = state.cancel_all_touches();
+                wl_touch.release();
+            }
+            drop(state);
+            for (window, input) in touch_cancels {
+                window.handle_input(input);
+            }
         }
     }
 }
@@ -2758,6 +2852,94 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     }
                 }
             }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+
+        // delu: 0158 linux-touch. Raw contacts go to GPUI as
+        // PlatformInput::Touch; the portable recognizer in gpui core makes
+        // taps, pans (with momentum), long presses and pinches from them,
+        // the same as on Android. Updates buffer until `frame`.
+        match event {
+            wl_touch::Event::Down {
+                serial,
+                surface,
+                id,
+                x,
+                y,
+                ..
+            } => {
+                let position = point(px(x as f32), px(y as f32));
+                let Some(window) = get_window(&mut state, &surface.id()) else {
+                    return;
+                };
+                state.serial_tracker.update_with_focused_surface(
+                    SerialKind::TouchPress,
+                    serial,
+                    Some(surface.clone()),
+                );
+                // A reused raw id must not strand the previous contact.
+                if let Some(old) = state.touch_tracker.end(&id) {
+                    state.touch_buffer.push(
+                        old.value.clone(),
+                        old.id,
+                        TouchPhase::Cancelled,
+                        old.position,
+                    );
+                }
+                let touch_id = state.touch_tracker.begin(id, position, window.clone());
+                state
+                    .touch_buffer
+                    .push(window, touch_id, TouchPhase::Started, position);
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                let position = point(px(x as f32), px(y as f32));
+                if let Some(active) = state.touch_tracker.get_mut(&id) {
+                    active.position = position;
+                    let (touch_id, window) = (active.id, active.value.clone());
+                    state
+                        .touch_buffer
+                        .push(window, touch_id, TouchPhase::Moved, position);
+                }
+            }
+            wl_touch::Event::Up { id, .. } => {
+                if let Some(active) = state.touch_tracker.end(&id) {
+                    state.touch_buffer.push(
+                        active.value,
+                        active.id,
+                        TouchPhase::Ended,
+                        active.position,
+                    );
+                }
+            }
+            wl_touch::Event::Frame => {
+                let inputs = state.flush_touch();
+                drop(state);
+                for (window, input) in inputs {
+                    window.handle_input(input);
+                }
+            }
+            wl_touch::Event::Cancel => {
+                let inputs = state.cancel_all_touches();
+                drop(state);
+                for (window, input) in inputs {
+                    window.handle_input(input);
+                }
+            }
+            // Shape/orientation (seat >= 6): no GPUI consumer.
             _ => {}
         }
     }
