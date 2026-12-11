@@ -17,6 +17,12 @@
 
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set once the platform has declined a session (no hint HAL, as on emulators): the loop would
+/// otherwise ask again on every frame of every run, a binder round trip and a log line each
+/// (repo review V02-14). A device either has the service or it does not.
+static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 use std::time::Duration;
 
 /// Opaque ADPF types; the pointees are never touched.
@@ -128,6 +134,9 @@ impl PerformanceHint {
     /// Opens a session over `thread_ids` with `target` as the frame budget, or `None` when the
     /// platform has no ADPF (below API 33, or no hint service on this build).
     pub(crate) fn start(thread_ids: &[i32], target: Duration) -> Option<Self> {
+        if UNAVAILABLE.load(Ordering::Relaxed) {
+            return None;
+        }
         let symbols = symbols()?;
         if thread_ids.is_empty() {
             return None;
@@ -138,6 +147,8 @@ impl PerformanceHint {
         let session = unsafe {
             let manager = (symbols.get_manager)();
             if manager.is_null() {
+                UNAVAILABLE.store(true, Ordering::Relaxed);
+                log::info!("adpf: no performance-hint manager on this device");
                 return None;
             }
             (symbols.create_session)(
@@ -148,7 +159,8 @@ impl PerformanceHint {
             )
         };
         if session.is_null() {
-            log::info!("adpf: no performance-hint session on this device");
+            UNAVAILABLE.store(true, Ordering::Relaxed);
+            log::info!("adpf: no performance-hint session on this device; not asking again");
             return None;
         }
         log::info!(
