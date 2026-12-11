@@ -602,11 +602,22 @@ pub const KINDS: [(Kind, &str); 5] = [
 /// Most notes one read may leave.
 pub const MAX_NOTES: u8 = 6;
 
+/// A saved provider, or the default for a name this build does not know.
+fn provider_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Provider, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(Provider::deserialize(&v).unwrap_or_else(|e| {
+        log::warn!("settings: unknown reader provider {v} ({e}); using the default");
+        Provider::default()
+    }))
+}
+
 /// Delu's settings that are not secret. Saved with the other preferences.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReaderPrefs {
-    /// Who reads.
+    /// Who reads. A provider this build does not know (written by a newer build) reads as the
+    /// default rather than failing the whole preferences file (A06-02).
+    #[serde(deserialize_with = "provider_or_default")]
     pub provider: Provider,
     /// The model; empty is the provider's first.
     pub model: String,
@@ -1102,11 +1113,25 @@ fn proxy_note() -> String {
     String::new()
 }
 
+/// The provider the reader may run on: the saved one when this build lists it, else the mock. A
+/// dev-only choice (the local fake server, a dev proxy) saved by a dev build and read by a
+/// release build must not send note text anywhere (X05-03).
+pub(crate) fn effective_provider(prefs: &ReaderPrefs) -> Provider {
+    let p = prefs.provider;
+    let dev_only = p == Provider::LocalFake || p.is_dev_proxy();
+    if dev_only && !Provider::listed(dev_options(prefs)).any(|q| q == p) {
+        Provider::Mock
+    } else {
+        p
+    }
+}
+
 /// What the reader should run on now: the saved provider and model, and its key from the store.
 /// The store is not touched for providers that need no key (the mock, local servers).
 pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
-    let prefs = crate::settings::prefs().reader;
-    let p = prefs.provider;
+    let mut prefs = crate::settings::prefs().reader;
+    let p = effective_provider(&prefs);
+    prefs.pick_provider(p);
     let key = (p.caps().auth == Auth::ApiKey)
         .then(|| resolve_key(&secrets(cx), p))
         .flatten();
@@ -3783,6 +3808,20 @@ mod tests {
         // The saved preferences never carry a key.
         let json = serde_json::to_string(&ReaderPrefs::default()).unwrap();
         assert!(!json.contains("sk-"));
+    }
+
+    /// X05-03: a dev-only provider saved by a dev build runs as the mock where it is not listed.
+    #[test]
+    fn an_unlisted_dev_provider_runs_as_the_mock() {
+        let mut p = ReaderPrefs {
+            provider: Provider::LocalFake,
+            ..ReaderPrefs::default()
+        };
+        if !dev_options(&p) {
+            assert_eq!(effective_provider(&p), Provider::Mock);
+        }
+        p.provider = Provider::Anthropic;
+        assert_eq!(effective_provider(&p), Provider::Anthropic);
     }
 
     /// A test never opens the app's real keychain entry, not even when Settings renders.

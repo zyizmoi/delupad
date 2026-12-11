@@ -446,13 +446,46 @@ fn page_consent(cleared: &AtomicBool, page: bool, loaded: &mut bool) {
     }
 }
 
+/// Reads a JSON settings file. A missing file is `None`. A file that cannot be read or parsed is
+/// logged, and one that does not parse is moved aside to `<name>.bad` (replacing an older one),
+/// so the defaults used in its place never overwrite it on the next save (A06-02).
+pub(crate) fn read_json_or_set_aside<T: serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
+    let bytes = match delu_doc::vfs::read(p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            log::warn!("settings: reading {}: {e}", p.display());
+            return None;
+        }
+    };
+    match serde_json::from_slice::<T>(&bytes) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let bad = p.with_file_name(format!("{name}.bad"));
+            match delu_doc::vfs::rename(p, &bad) {
+                Ok(()) => log::warn!(
+                    "settings: {} does not parse ({e}); kept as {} and using defaults",
+                    p.display(),
+                    bad.display()
+                ),
+                Err(r) => log::warn!(
+                    "settings: {} does not parse ({e}); could not set it aside: {r}",
+                    p.display()
+                ),
+            }
+            None
+        }
+    }
+}
+
 /// The preferences: this computer's (应用级), the document theme, font and
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
 pub fn load() {
-    let mut p = delu_doc::vfs::read(path())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Preferences>(&b).ok())
-        .unwrap_or_default();
+    let mut p = read_json_or_set_aside::<Preferences>(&path()).unwrap_or_default();
     if let Some(root) = look_dir() {
         let look = crate::store::Store::look_at(&root);
         let d = Preferences::default();
@@ -5481,6 +5514,43 @@ pub(crate) fn mac_reduce_motion() -> bool {
         }
         let on: objc::runtime::BOOL = msg_send![ws, accessibilityDisplayShouldReduceMotion];
         on != objc::runtime::NO
+    }
+}
+
+#[cfg(test)]
+mod set_aside_tests {
+    use super::read_json_or_set_aside;
+    use std::collections::BTreeMap;
+
+    /// A06-02: a file that does not parse is kept as `.bad`, not left to be overwritten.
+    #[test]
+    fn a_file_that_does_not_parse_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("delu-set-aside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("shortcuts.json");
+        let bad = dir.join("shortcuts.json.bad");
+        let _ = std::fs::remove_file(&bad);
+        assert_eq!(read_json_or_set_aside::<BTreeMap<String, String>>(&p), None);
+        assert!(!bad.exists(), "a missing file is not set aside");
+        std::fs::write(&p, br#"{"a":"cmd-k"}"#).unwrap();
+        let m = read_json_or_set_aside::<BTreeMap<String, String>>(&p).unwrap();
+        assert_eq!(m.get("a").map(String::as_str), Some("cmd-k"));
+        std::fs::write(&p, br#"{"a":"cmd-k""#).unwrap();
+        assert_eq!(read_json_or_set_aside::<BTreeMap<String, String>>(&p), None);
+        assert!(!p.exists(), "the broken file moved");
+        assert_eq!(std::fs::read(&bad).unwrap(), br#"{"a":"cmd-k""#);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A06-02: a provider this build does not know (a newer build's) keeps the rest of the file.
+    #[test]
+    fn an_unknown_provider_keeps_the_other_preferences() {
+        let p: super::Preferences = serde_json::from_str(
+            r#"{"prefs_schema":1,"reader":{"provider":"martian","max_notes":3}}"#,
+        )
+        .unwrap();
+        assert_eq!(p.reader.provider, crate::delu_settings::Provider::Mock);
+        assert_eq!(p.reader.max_notes, 3);
     }
 }
 
