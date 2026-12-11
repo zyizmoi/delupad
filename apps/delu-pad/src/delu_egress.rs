@@ -495,6 +495,41 @@ mod tests {
         }
     }
 
+    /// The part of `line` before a `//` comment. A `//` inside a string literal (a URL) starts
+    /// nothing: cutting there let `let u = "https://h"; let c = NativeHttp::new();` pass (A09-10).
+    fn code_of(line: &str) -> &str {
+        let (mut in_str, mut escaped) = (false, false);
+        let bytes = line.as_bytes();
+        for (i, &b) in bytes.iter().enumerate() {
+            if in_str {
+                match (escaped, b) {
+                    (true, _) => escaped = false,
+                    (false, b'\\') => escaped = true,
+                    (false, b'"') => in_str = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match b {
+                b'"' => in_str = true,
+                b'/' if bytes.get(i + 1) == Some(&b'/') => return line.get(..i).unwrap_or(line),
+                _ => {}
+            }
+        }
+        line
+    }
+
+    #[test]
+    fn a_url_before_a_raw_client_does_not_hide_it() {
+        let line = r#"let u = "https://h"; let c = NativeHttp::new();"#;
+        assert!(BANNED.iter().any(|t| code_of(line).contains(t)), "{line}");
+        assert_eq!(code_of("let a = 1; // NativeHttp::new()"), "let a = 1; ");
+        assert_eq!(
+            code_of(r#"let s = "a \" // b"; x"#),
+            r#"let s = "a \" // b"; x"#
+        );
+    }
+
     /// Everything in `src` reaches the network through the one egress, except the named inbound
     /// and dev-only surfaces. The check uses full relative paths: a same-named file elsewhere in
     /// the tree is not allowlisted by accident.
@@ -525,7 +560,7 @@ mod tests {
                     continue;
                 };
                 for (n, line) in text.lines().enumerate() {
-                    let code = line.split("//").next().unwrap_or("");
+                    let code = code_of(line);
                     for token in BANNED {
                         if code.contains(token) {
                             found.push(format!("{rel}:{}: {token}", n + 1));
