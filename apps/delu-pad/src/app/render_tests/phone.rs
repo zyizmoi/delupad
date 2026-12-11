@@ -85,6 +85,53 @@ fn phone_strips_and_footers_truncate_inside_their_bars(cx: &mut TestAppContext) 
     );
 }
 
+/// The opens a cold launch must not change: a note picked inside the app (the drawer's,
+/// the palette's and a link's one path, `open`) puts the keys in the editor, a new note
+/// starts focused for typing, and redraws without a reopen — a warm resume's shape —
+/// leave the focus exactly as found. The Android-only half of the decision (a cold
+/// launch there opens keyboard-down) is `launch_focus_tests` in app.rs, whose platform
+/// comes in as a parameter; here, off Android, even the launch-restore open keeps the
+/// desktop focus it always had.
+#[gpui::test]
+fn in_app_open_and_new_note_take_the_editor_focus(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    cx.update(|_window, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    draw(cx, &ws, (390., 844.));
+    let (current, other) = ws.read_with(cx, |w, _| {
+        let current = w.current.clone().expect("a note is open");
+        let other = w
+            .entries
+            .iter()
+            .map(|e| e.id.clone())
+            .find(|id| id != &current)
+            .expect("a second note");
+        (current, other)
+    });
+    assert!(
+        editor_focused(&ws, cx),
+        "the first note is open and focused"
+    );
+    ws.update_in(cx, |w, window, cx| w.open(&other, window, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(editor_focused(&ws, cx), "an in-app open focuses the editor");
+    ws.update_in(cx, |w, window, cx| {
+        w.try_open_at(&current, true, window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        editor_focused(&ws, cx),
+        "off Android a launch-restore open keeps its focus"
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        editor_focused(&ws, cx),
+        "redraws with no reopen leave the focus as found"
+    );
+    ws.update_in(cx, |w, window, cx| w.create_doc(false, None, window, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(editor_focused(&ws, cx), "a new note is focused for typing");
+}
+
 /// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
 /// past the right edge by the controls that keep their place.
 #[gpui::test]
