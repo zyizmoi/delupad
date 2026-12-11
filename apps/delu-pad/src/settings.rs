@@ -704,6 +704,8 @@ pub fn sync_dark(cx: &App) -> bool {
     );
     #[cfg(target_family = "wasm")]
     record_look(on);
+    #[cfg(target_os = "android")]
+    crate::android::bars::set_light_icons(!on);
     let old_paper = crate::delu_theme::color(crate::delu_theme::Token::Paper);
     let changed = theme::set_dark(on);
     if changed {

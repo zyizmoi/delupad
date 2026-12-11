@@ -17,6 +17,7 @@ use gpui_platform_android::{AndroidApp, android_app, set_android_app, with_activ
 use jni::{JValue, jni_sig, jni_str};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub(crate) mod bars;
 pub(crate) mod power;
 mod probe;
 mod saf;
