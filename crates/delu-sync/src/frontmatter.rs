@@ -22,14 +22,14 @@ pub(crate) struct KeyConflict {
 
 /// A top-level key with its value and continuation lines.
 #[derive(Debug, Clone, Copy)]
-struct Entry<'a> {
-    key: &'a str,
-    text: &'a str,
+pub(crate) struct Entry<'a> {
+    pub(crate) key: &'a str,
+    pub(crate) text: &'a str,
     /// The EOL of the line before this entry: what a line without its own ending uses.
-    eol: Eol,
+    pub(crate) eol: Eol,
 }
 
-fn entries(raw: &str, open_eol: Eol) -> Vec<Entry<'_>> {
+pub(crate) fn entries(raw: &str, open_eol: Eol) -> Vec<Entry<'_>> {
     let mut out: Vec<Entry<'_>> = Vec::new();
     let mut start = 0;
     let mut key = "";
