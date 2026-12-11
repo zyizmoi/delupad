@@ -283,10 +283,14 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
         env.started = true;
         env.input = InputState::new(native_touch() || web::coarse(cx));
     }
-    if window.last_input_was_touch() {
-        env.input.pointer(PointerKind::Touch);
-    } else if let Some(k) = web::last_pointer() {
+    // Density follows the last input kind on every platform: the page
+    // script's pointer type on web (pen included), GPUI's modality
+    // natively. Keyboard input leaves the kind alone.
+    if let Some(k) = web::last_pointer() {
         env.input.pointer(k);
+    } else {
+        env.input
+            .follow_last_input(window.last_input_was_touch(), window.last_input_was_mouse());
     }
     env.input.set_soft_keyboard(env.keyboard >= KEYBOARD_MIN);
     TOUCH.with(|t| t.set(env.input.mode() == InputMode::Touch));
