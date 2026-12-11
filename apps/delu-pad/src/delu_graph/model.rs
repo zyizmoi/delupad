@@ -44,14 +44,8 @@ use delu_graph::LayoutProgress;
 
 /// A graph of at most this many notes is updated on the UI thread: the update is budgeted at 50 ms
 /// there (CONSTITUTION article 4), and no frame ever sees the graph missing. Bigger ones update on the
-/// background executor.
-#[cfg_attr(
-    target_arch = "wasm32",
-    expect(
-        dead_code,
-        reason = "native-only: the browser slices graph updates by note count instead of this threshold"
-    )
-)]
+/// background executor (native). On the web there is no background executor and an update is not
+/// sliced, so a bigger graph takes a sliced full build instead (see `schedule_build`).
 const INLINE_UPDATE_NOTES: usize = 2_500;
 /// A save settles this long before the build starts, so a burst of saves is one build.
 const DEBOUNCE: Duration = Duration::from_secs(3);
@@ -201,8 +195,10 @@ pub(crate) struct GraphModel {
     layout_holds_scene: bool,
     error: Option<String>,
     /// Note paths whose cached Graph excerpt is stale (saved, changed, moved): drained
-    /// by the canvas input on its next draw and dropped there. Bounded by edits.
-    excerpt_drops: Vec<String>,
+    /// by the canvas input on its next draw and dropped there. A set, so repeated
+    /// saves of one note are one entry, and capped: past the cap the oldest pending
+    /// drops are forgotten rather than growing for a session that never opens the Graph.
+    excerpt_drops: std::collections::HashSet<String>,
 }
 
 impl EventEmitter<GraphEvent> for GraphModel {}
@@ -317,7 +313,7 @@ impl GraphModel {
             layout_shape: None,
             kept: None,
             layout_unsaved: false,
-            excerpt_drops: Vec::new(),
+            excerpt_drops: std::collections::HashSet::new(),
             layout_holds_scene: false,
             error: None,
         }
@@ -372,9 +368,9 @@ impl GraphModel {
 
     /// The saved settings (the section in Settings). A change that alters what a build makes rebuilds.
     pub(crate) fn set_prefs(&mut self, prefs: GraphPrefs, cx: &mut Context<Self>) {
-        if self.gate.cap() != prefs.hourly_cap() {
-            self.gate = RelationGate::new(prefs.hourly_cap());
-        }
+        // Keep the counted starts: a fresh gate would reopen a spent hour every
+        // time the cap is stepped (A10-07).
+        self.gate.set_cap(prefs.hourly_cap());
         let key = prefs.build_key();
         let rebuild = self.build_key.as_ref().is_some_and(|k| *k != key);
         self.prefs = prefs;
@@ -510,6 +506,9 @@ impl GraphModel {
     ) {
         // Excerpts first, whatever the graph build decides: a saved note's cached
         // excerpt is stale even when the build needs no update for it.
+        if self.excerpt_drops.len() > 4096 {
+            self.excerpt_drops.clear();
+        }
         self.excerpt_drops
             .extend(changed.iter().chain(removed.iter()).cloned());
         let Some(core) = &self.core else { return };
@@ -533,6 +532,9 @@ impl GraphModel {
     /// graph is then built again after the debounce, because other notes' links to these may have been rewritten, and
     /// it follows the old names so a link written with one still finds its note.
     pub(crate) fn paths_moved(&mut self, moves: Vec<(String, String)>, cx: &mut Context<Self>) {
+        if self.excerpt_drops.len() > 4096 {
+            self.excerpt_drops.clear();
+        }
         self.excerpt_drops
             .extend(moves.iter().map(|(old, _)| old.clone()));
         let Some(core) = self.core.as_mut() else {
@@ -614,7 +616,8 @@ impl GraphModel {
         self.layout_shape = None;
         self.kept = None;
         self.layout_unsaved = false;
-        self.checked = Checked::default();
+        // The paid-for check results stay: rebuilding the graph does not make old
+        // pairs worth re-asking the model about (A10-12).
         self.schedule_build(true, cx);
     }
 
@@ -640,8 +643,11 @@ impl GraphModel {
             return;
         }
         // One edit is patched in, not built again: the vectors of the other notes, the neighbour lists
-        // and the edges stay, and the areas are found again only when enough edges changed.
-        if !self.full_next && !self.links_only_engine && !first {
+        // and the edges stay, and the areas are found again only when enough edges changed. On the
+        // web an update runs whole in one task (it is not sliced like a build), so past the inline
+        // threshold it falls through to a sliced full build below.
+        let wasm_heavy = cfg!(target_family = "wasm") && core.note_count() > INLINE_UPDATE_NOTES;
+        if !self.full_next && !self.links_only_engine && !first && !wasm_heavy {
             let paths: Vec<String> = self.pending.drain().collect();
             let embedder = self.embedder.as_ref().map(|(e, _)| e.clone());
             if let Some(job) =
@@ -1332,7 +1338,7 @@ impl GraphModel {
     /// The note paths whose cached excerpt went stale since the last drain (graph-zoom
     /// slice 1). The canvas drops them on its next draw.
     pub(crate) fn take_excerpt_drops(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.excerpt_drops)
+        self.excerpt_drops.drain().collect()
     }
 
     /// Connections of a note, grouped by relation (backs up, expands on, pulls against, same question, ...).
