@@ -206,6 +206,10 @@ pub struct UploadJournal {
     /// journal compacts after a state save that includes them).
     #[serde(skip)]
     pub committed_bases: Vec<(String, Option<ManifestEntry>)>,
+    /// First live journal sequence (compaction start marker, FM3;
+    /// mirror only, never serialized).
+    #[serde(skip)]
+    pub base: u64,
 }
 
 /// One durable journal record (RC6 append-only journal): one small
@@ -432,6 +436,10 @@ fn journal_log_key(vault: delu_crypt::VaultId, seq: u64) -> String {
     format!("journal/{vault}/log/{seq:020}")
 }
 
+fn journal_base_key(vault: delu_crypt::VaultId) -> String {
+    format!("journal/{vault}/base")
+}
+
 fn sealed_key(vault: delu_crypt::VaultId, blob: &str) -> String {
     format!("sealed/{vault}/{blob}")
 }
@@ -591,7 +599,19 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
                 .unwrap_or(0),
             None => 0,
         };
-        for seq in 0..counter {
+        let base = match self
+            .state_store
+            .get(&journal_base_key(self.session.vault_id))
+            .await?
+        {
+            Some(bytes) => std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|text| text.trim().parse::<u64>().ok())
+                .unwrap_or(0),
+            None => 0,
+        }
+        .min(counter);
+        for seq in base..counter {
             let Some(bytes) = self
                 .state_store
                 .get(&journal_log_key(self.session.vault_id, seq))
@@ -603,6 +623,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
                 mirror.apply_record(record);
             }
         }
+        mirror.base = base;
         mirror.seq = counter;
         Ok(mirror)
     }
@@ -631,12 +652,14 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
         Ok(())
     }
 
-    /// Compacts the journal after a state save (RC6, decision 1):
-    /// resets the counter, deletes the old log keys, and re-appends
-    /// only live records (open intents, in-flight uploads, a pending
-    /// sealed manifest). A crash mid-compaction loses live references
-    /// only — uploads restart and a pending manifest is republished
-    /// fresh, never corrupted state (the state save already landed).
+    /// Compacts the journal after a state save (RC6, decision 1; FM3
+    /// crash-safe order): live records (open intents, in-flight
+    /// uploads, a pending sealed manifest) are appended at fresh
+    /// sequence numbers first, then the start marker (`base`) moves
+    /// past the old range, then the old keys are deleted. A crash in
+    /// any window replays a consistent range: old records plus any
+    /// appended live duplicates (replay is idempotent), or live
+    /// records only — a pending sealed manifest is never lost.
     async fn compact_journal(&self, journal: &mut UploadJournal) -> Result<(), EngineError> {
         let live_intents: Vec<ApplyIntent> = journal
             .apply_intents
@@ -646,37 +669,39 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
             .collect();
         let live_uploads = journal.uploads.clone();
         let live_sealed = journal.sealed_manifest.clone();
-        let old_seq = journal.seq;
-        if old_seq == 0
+        let old_base = journal.base;
+        let old_end = journal.seq;
+        if old_end == old_base
             && live_intents.is_empty()
             && live_uploads.is_empty()
             && live_sealed.is_none()
         {
             return Ok(());
         }
+        for intent in &live_intents {
+            self.append_journal(journal, JournalRecord::Intent(intent.clone()))
+                .await?;
+        }
+        for upload in &live_uploads {
+            self.append_journal(journal, JournalRecord::Upload(upload.clone()))
+                .await?;
+        }
+        if let Some(blob) = &live_sealed {
+            self.append_journal(journal, JournalRecord::Sealed { blob: blob.clone() })
+                .await?;
+        }
+        journal.apply_intents.retain(|intent| !intent.committed);
         self.state_store
-            .put(&journal_seq_key(self.session.vault_id), b"0")
+            .put(
+                &journal_base_key(self.session.vault_id),
+                old_end.to_string().as_bytes(),
+            )
             .await?;
-        for seq in 0..old_seq {
+        journal.base = old_end;
+        journal.committed_bases.clear();
+        for seq in old_base..old_end {
             self.state_store
                 .delete(&journal_log_key(self.session.vault_id, seq))
-                .await?;
-        }
-        journal.seq = 0;
-        journal.committed_bases.clear();
-        journal.apply_intents.clone_from(&live_intents);
-        journal.uploads = Vec::new();
-        journal.sealed_manifest = None;
-        for intent in live_intents {
-            self.append_journal(journal, JournalRecord::Intent(intent))
-                .await?;
-        }
-        for upload in live_uploads {
-            self.append_journal(journal, JournalRecord::Upload(upload))
-                .await?;
-        }
-        if let Some(blob) = live_sealed {
-            self.append_journal(journal, JournalRecord::Sealed { blob })
                 .await?;
         }
         Ok(())
