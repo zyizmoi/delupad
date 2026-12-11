@@ -1140,19 +1140,19 @@ fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestApp
 fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert!(
         ws.read_with(cx, |w, _| w.gx.note_connections),
         "on, from the note"
     );
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert!(
         !ws.read_with(cx, |w, _| w.gx.note_connections),
         "off again, from the note"
     );
     ws.update(cx, |w, cx| w.show_view(View::Pinned, cx));
     draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert!(
         ws.read_with(cx, |w, _| w.gx.note_connections),
         "on, from the Pinned page (the note is still open underneath)"
@@ -1162,7 +1162,7 @@ fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
         View::Pinned,
         "the Pinned page did not become the Graph"
     );
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert!(
         !ws.read_with(cx, |w, _| w.gx.note_connections),
         "off, from the Pinned page"
@@ -1174,7 +1174,7 @@ fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
 fn toggle_connections_without_a_note_opens_the_graph(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert_eq!(
         ws.read_with(cx, |w, _| w.view),
         View::Graph,
@@ -1251,6 +1251,31 @@ fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
     );
     // The test window reports inactive on attach; the run's focus gate reads this.
     ws.update(cx, |w, _cx| w.reader.window_active = true);
+    // The index must exist for a query to run (and count): seed the stand-in
+    // embedder the graph tests use and let its build land.
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| {
+            g.set_embedder(
+                Some((
+                    std::sync::Arc::new(delu_embed::HashingEmbedder::new(64))
+                        as std::sync::Arc<dyn delu_embed::Embedder>,
+                    "test-hashing".to_owned(),
+                )),
+                cx,
+            );
+        });
+    });
+    for _ in 0..1000 {
+        draw(cx, &ws, (1440., 900.));
+        if ws.read_with(cx, |w, cx| w.graph.read(cx).similar_ready()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(
+        ws.read_with(cx, |w, cx| w.graph.read(cx).similar_ready()),
+        "the similarity index is built"
+    );
     let note = ws.read_with(cx, |w, _| w.reader.path.clone().expect("a note is open"));
     let text = "Minimum lot sizes make housing cost more for everyone here.";
     let armed = ws.update(cx, |w, cx| {
@@ -1657,6 +1682,216 @@ fn live_not_related_removes_the_hit(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("tb-conn-live-dot").is_none(),
         "dot goes with last hit"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Owner, 11 Dec 2026: while the model downloads, verifies or loads, the sheet
+/// says so (with the percent while downloading); when the hits land while the
+/// sheet is open they appear in place, no close-and-reopen needed.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn live_group_shows_the_download_and_arrives_in_place(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::{LiveHit, LiveQuery};
+    use crate::delu_sync::EmbedPhase;
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        w.sync.embed = EmbedPhase::Downloading;
+        w.sync.embed_received = 15_000_000;
+        w.sync.embed_total = Some(30_000_000);
+        w.sync.embed_verifying = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-downloading").is_some(),
+        "the downloading state heads the list, percent and all"
+    );
+    ws.update(cx, |w, cx| {
+        w.sync.embed_verifying = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-verifying").is_some(),
+        "the check after the bytes is verifying"
+    );
+    assert!(
+        cx.debug_bounds("gx-live-downloading").is_none(),
+        "downloading leaves with the bytes"
+    );
+    ws.update(cx, |w, cx| {
+        w.sync.embed = EmbedPhase::Loading;
+        w.sync.embed_verifying = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-loading").is_some(),
+        "loading the model is its own state"
+    );
+    // The arrival itself, sheet still open: hits land and paint in place.
+    let (note, other) = ws.read_with(cx, |w, _| {
+        let note = w.reader.path.clone().expect("a note is open");
+        let other = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel != note)
+            .map(|e| e.meta.rel.clone())
+            .expect("a second note");
+        (note, other)
+    });
+    let query = "Cities copy the same parking quota everywhere.";
+    ws.update(cx, |w, cx| {
+        w.sync.embed = EmbedPhase::Ready;
+        w.gx.live_for = Some(LiveQuery {
+            note_rel: note.clone(),
+            block: 0,
+            hash: delu_graph::content_hash(query),
+            text: query.to_owned(),
+            due_ms: 0,
+            done: true,
+            finished: false,
+        });
+        w.gx.live_hits = vec![LiveHit {
+            key: delu_graph::NoteKey::new(&other).expect("a note key"),
+            block: 1,
+            bytes: 0..10,
+            score: 0.9,
+            quote: "Cities copy the same parking quota.".to_owned(),
+            hit_text: "Cities copy the same parking quota.".to_owned(),
+            cut: false,
+        }];
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the sheet was never shut"
+    );
+    assert!(
+        cx.debug_bounds("gx-live-hit-0").is_some(),
+        "the hits arrive in place, no reopen"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Readiness re-arms the live query: when a build lands the similarity index,
+/// the caret paragraph is armed with no edit, so its query runs on the pause
+/// timer and the dot lights without more typing.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn graph_ready_rearms_the_live_query(cx: &mut TestAppContext) {
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    use delu_doc::editor::core::{Pos, Selection};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::NeedsDownload));
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        w.reader.window_active = true;
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+        w.gx.live_wake = None;
+        w.gx.live_for = None;
+        w.gx.live_queried = None;
+        w.gx.live_hits.clear();
+    });
+    draw(cx, &ws, (1440., 900.));
+    // While the model is still arriving the edit clock arms nothing: the
+    // capability gate holds, exactly as it did for the owner mid-download.
+    ws.update(cx, |w, cx| w.gx_live_arm(cx));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.live_wake.is_none()
+            && w.gx.live_for.is_none()),
+        "mid-download, no arm"
+    );
+    // The model lands: capability ready, embedder into the graph; the build
+    // landing (its Changed event) is the trigger that re-arms.
+    set_for_test(Some(MeaningSearch::Ready));
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| {
+            g.set_embedder(
+                Some((
+                    std::sync::Arc::new(delu_embed::HashingEmbedder::new(64))
+                        as std::sync::Arc<dyn delu_embed::Embedder>,
+                    "test-hashing".to_owned(),
+                )),
+                cx,
+            );
+        });
+    });
+    let mut armed = false;
+    for _ in 0..1000 {
+        draw(cx, &ws, (1440., 900.));
+        armed = ws.read_with(cx, |w, cx| {
+            w.graph.read(cx).similar_ready() && w.gx.live_for.is_some()
+        });
+        if armed {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(armed, "readiness armed the caret paragraph with no edit");
+    // Returning to the caret arms again too (a build that landed while Settings
+    // was up fired its change there, where the Doc gate fails).
+    ws.update_in(cx, |w, window, cx| {
+        w.gx.live_wake = None;
+        w.gx.live_for = None;
+        assert!(w.focus_editor(window, cx), "the caret takes focus");
+        assert!(w.gx.live_for.is_some(), "returning to the caret re-arms");
+    });
+    let due = ws
+        .read_with(cx, |w, _| w.gx.live_for.as_ref().map(|f| f.due_ms))
+        .expect("armed");
+    ws.update(cx, |w, cx| w.gx_live_evaluate(due, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.live_queries_run),
+        1,
+        "the re-armed paragraph queries once"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Owner: a model that fails after the person turned it on says so once,
+/// wherever they are: one toast with the sheet's copy, and the Failed phase
+/// the sheet and Settings already render.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_failed_model_arrival_toasts_once(cx: &mut TestAppContext) {
+    use crate::delu_sync::EmbedPhase;
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, _window, cx| {
+        w.sync_embed_failed(crate::delu_sync::embed::LOAD_FAILED_COPY.to_owned(), cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("toaster").is_some(),
+        "the failure toasts where the writer is"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.sync.embed.clone()),
+        EmbedPhase::Failed(crate::delu_sync::embed::LOAD_FAILED_COPY.to_owned()),
+        "the phase the sheet reads"
     );
     crate::delu_sync::prefs::set_meaning_for_test(None);
     set_for_test(None);

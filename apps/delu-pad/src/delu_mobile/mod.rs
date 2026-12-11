@@ -304,6 +304,22 @@ pub(crate) fn env(cx: &App) -> Env {
     }
 }
 
+/// Hides the soft keyboard when one is actually up (its inset is over the
+/// window): blur whatever holds the keys, then ask the platform to dismiss
+/// the IME. With a hardware keyboard or on desktop there is no inset and
+/// nothing happens, so every caller can share this one path; the platform
+/// split is only the hide call itself (`Window::dismiss_virtual_keyboard`,
+/// plus the blur that drops the focused text handler). Returns whether it hid.
+pub(crate) fn hide_soft_keyboard(window: &mut gpui::Window, cx: &mut gpui::App) -> bool {
+    if env(cx).keyboard <= 0. {
+        return false;
+    }
+    if window.focused(cx).is_some() {
+        window.blur(cx);
+    }
+    window.dismiss_virtual_keyboard();
+    true
+}
 /// What the page script tells us (web only; natively these are inert).
 /// The scroll position the page asked for (`?scroll=`), if any.
 pub(crate) fn scroll_override() -> Option<f32> {

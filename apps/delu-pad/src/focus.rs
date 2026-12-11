@@ -185,6 +185,7 @@ impl Workspace {
     }
 
     pub fn toggle_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_soft_keyboard(window, cx);
         if self.focus_mode.on() {
             self.leave_focus(window, cx)
         } else {
@@ -352,7 +353,10 @@ impl Workspace {
                                 .text_size(px(if phone { 14. } else { 13.5 }))
                                 .font_weight(gpui::FontWeight(600.))
                                 .text_color(color(Token::Ink2))
-                                .on_click(cx.listener(|w, _, window, cx| w.leave_focus(window, cx)))
+                                .on_click(cx.listener(|w, _, window, cx| {
+                                    w.dismiss_soft_keyboard(window, cx);
+                                    w.leave_focus(window, cx)
+                                }))
                                 .child("Focus")
                                 .child(if phone || !env.input.shortcut_hints() {
                                     crate::design::icon("x", 16., color(Token::Ink2))
@@ -390,7 +394,10 @@ impl Workspace {
                     .font_family(crate::theme::UI_FONT)
                     .text_size(px(12.5))
                     .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
-                    .on_click(cx.listener(|w, _, window, cx| w.leave_focus(window, cx)))
+                    .on_click(cx.listener(|w, _, window, cx| {
+                        w.dismiss_soft_keyboard(window, cx);
+                        w.leave_focus(window, cx)
+                    }))
                     .child("Focus")
                     .child(crate::design::Kbd::new(crate::focus::hint())),
             )

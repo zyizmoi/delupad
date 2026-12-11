@@ -503,9 +503,9 @@ impl Workspace {
                                         let name = format!("tn-dis-{idx}");
                                         d.debug_selector(move || name.clone())
                                     })
-                                    .on_click(
-                                        cx.listener(move |w, _, _, cx| w.gx_dismiss(&id2, cx)),
-                                    ),
+                                    .on_click(cx.listener(
+                                        move |w, _, window, cx| w.gx_dismiss(&id2, window, cx),
+                                    )),
                                 )
                                 .child(
                                     btn(SharedString::from(format!("tn-pin-{idx}")), "Pin")
@@ -724,9 +724,9 @@ impl Workspace {
                                 .child(
                                     btn(SharedString::from(format!("pq-no-{idx}")), "Not related")
                                         .child(kbd_s("D", c(Token::Ink3)))
-                                        .on_click(
-                                            cx.listener(move |w, _, _, cx| w.gx_dismiss(&e2, cx)),
-                                        ),
+                                        .on_click(cx.listener(move |w, _, window, cx| {
+                                            w.gx_dismiss(&e2, window, cx)
+                                        })),
                                 )
                                 .child(
                                     btn(SharedString::from(format!("pq-open-{idx}")), "Open both")

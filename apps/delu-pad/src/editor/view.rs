@@ -4514,6 +4514,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Cut, Copy and Delete end the typing bout (the selection is spent);
+        // the rest are in-place edits the caret lands back in, keyboard up.
+        let drop_kbd_action = matches!(act, BlockAct::Cut | BlockAct::Copy | BlockAct::Delete);
         // The 标题行 / 标题列 switches flip in place; the menu stays open.
         if !matches!(act, BlockAct::HeaderRow | BlockAct::HeaderCol) {
             self.menu = None;
@@ -4572,7 +4575,10 @@ impl Editor {
             BlockAct::HeaderCol => self.core.table_toggle_header_col(block),
             BlockAct::DistributeCols => self.core.table_distribute(block),
         }
-        window.focus(&self.focus, cx);
+        let drop_kbd = drop_kbd_action && crate::delu_mobile::hide_soft_keyboard(window, cx);
+        if !drop_kbd {
+            window.focus(&self.focus, cx);
+        }
         self.changed(window, cx);
     }
 
