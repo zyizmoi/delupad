@@ -909,6 +909,79 @@ fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
     );
 }
 
+/// The same open note refused a second time in one session still parks its unsaved tail:
+/// the once-per-session toast is not a once-per-session rescue (A07-01).
+#[gpui::test]
+fn a_second_non_utf8_refusal_still_parks_the_unsaved_tail(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    const ORIGINAL: &[u8] = b"# Parking\n\nCities copy the same parking quota.\n";
+    let (ws, cx) = open_bytes_with(cx, &[("Parking.md", ORIGINAL)], true);
+    cx.simulate_keystrokes("x");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| assert!(w.unsaved, "a change is pending"));
+    let path = ws.read_with(cx, |w, _| {
+        w.current
+            .as_deref()
+            .and_then(|id| w.store.file_path(id))
+            .expect("the open note's file")
+    });
+    let first_bytes = utf16("Parking");
+    std::fs::write(&path, &first_bytes).expect("another program wrote it");
+    assert!(ws.update(cx, |w, cx| w.flush(cx)));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.unsaved, "the first refusal parked the tail")
+    });
+    // Converted back to UTF-8: the note unlocks, though its path stays announced.
+    std::fs::write(&path, ORIGINAL).expect("converted back");
+    assert!(ws.update(cx, |w, cx| w.refresh_external(None, cx)));
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert!(!ed.locked && !ed.read_only, "the note is editable again");
+    });
+    // Type again, then the file turns non-UTF-8 a second time.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut last = None;
+            e.core.doc.for_each_block(|b| {
+                if b.kind.has_text() {
+                    last = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = last.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            e.core.insert_text("secondtail");
+        });
+        w.unsaved = true;
+        w.schedule_save(window, cx);
+    });
+    let second_bytes = utf16("# Parking again\n");
+    std::fs::write(&path, &second_bytes).expect("another program wrote it again");
+    assert!(ws.update(cx, |w, cx| w.flush(cx)));
+    ws.read_with(cx, |w, cx| {
+        assert!(!w.unsaved, "the second refusal parked the tail too");
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert!(ed.read_only && ed.locked, "the editor is read only again");
+        let id = w.current.clone().expect("the open note");
+        let versions = w.store.versions(&id);
+        let newest = versions.first().expect("a kept version");
+        let text = w
+            .store
+            .version_document(&id, &newest.name)
+            .expect("the kept version")
+            .plain_text();
+        assert!(
+            text.contains("secondtail"),
+            "the unsaved tail is in version history: {text:?}"
+        );
+    });
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        second_bytes,
+        "the file is untouched"
+    );
+}
+
 /// The four effects have a Playful path and an instant one; these tests take the
 /// Playful path. Another test running beside this one may leave the process-wide
 /// level elsewhere, so each sets it here.
