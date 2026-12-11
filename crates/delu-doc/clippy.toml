@@ -7,4 +7,9 @@ disallowed-methods = [
   { path = "std::time::SystemTime::now", reason = "panics in a browser: use web_time::SystemTime" },
   { path = "std::env::temp_dir", reason = "no temp dir in a browser: use delu_doc::vfs::temp_dir" },
   { path = "std::process::id", reason = "no process in a browser: use delu_doc::vfs::process_id" },
+  # No threads in a browser either (I01-07): native-only code is cfg'd off the web build.
+  { path = "std::thread::spawn", reason = "no threads in a browser: keep it behind cfg(not(target_family = \"wasm\"))" },
+  { path = "std::thread::scope", reason = "no threads in a browser: keep it behind cfg(not(target_family = \"wasm\"))" },
+  { path = "std::thread::Builder::spawn", reason = "no threads in a browser: keep it behind cfg(not(target_family = \"wasm\"))" },
+  { path = "std::thread::sleep", reason = "panics in a browser: keep it behind cfg(not(target_family = \"wasm\"))" },
 ]

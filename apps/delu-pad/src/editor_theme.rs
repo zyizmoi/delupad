@@ -23,6 +23,112 @@ pub fn block_gap() -> f32 {
 fn h(level: u8) -> u8 {
     level.clamp(1, 9)
 }
+/// The style keys of each heading level, written out so the paint path does not format a key
+/// per call (A06-13). Index: level 1–9, then [`HKey`].
+const HEADING_KEYS: [[&str; 7]; 9] = [
+    [
+        "h1.size",
+        "h1.line",
+        "h1.mt",
+        "h1.mb",
+        "h1.weight",
+        "h1.font",
+        "h1.color",
+    ],
+    [
+        "h2.size",
+        "h2.line",
+        "h2.mt",
+        "h2.mb",
+        "h2.weight",
+        "h2.font",
+        "h2.color",
+    ],
+    [
+        "h3.size",
+        "h3.line",
+        "h3.mt",
+        "h3.mb",
+        "h3.weight",
+        "h3.font",
+        "h3.color",
+    ],
+    [
+        "h4.size",
+        "h4.line",
+        "h4.mt",
+        "h4.mb",
+        "h4.weight",
+        "h4.font",
+        "h4.color",
+    ],
+    [
+        "h5.size",
+        "h5.line",
+        "h5.mt",
+        "h5.mb",
+        "h5.weight",
+        "h5.font",
+        "h5.color",
+    ],
+    [
+        "h6.size",
+        "h6.line",
+        "h6.mt",
+        "h6.mb",
+        "h6.weight",
+        "h6.font",
+        "h6.color",
+    ],
+    [
+        "h7.size",
+        "h7.line",
+        "h7.mt",
+        "h7.mb",
+        "h7.weight",
+        "h7.font",
+        "h7.color",
+    ],
+    [
+        "h8.size",
+        "h8.line",
+        "h8.mt",
+        "h8.mb",
+        "h8.weight",
+        "h8.font",
+        "h8.color",
+    ],
+    [
+        "h9.size",
+        "h9.line",
+        "h9.mt",
+        "h9.mb",
+        "h9.weight",
+        "h9.font",
+        "h9.color",
+    ],
+];
+
+#[derive(Clone, Copy)]
+enum HKey {
+    Size,
+    Line,
+    Mt,
+    Mb,
+    Weight,
+    Font,
+    Color,
+}
+
+/// The key of `prop` for heading `level` (clamped to 1–9).
+fn hkey(level: u8, prop: HKey) -> &'static str {
+    HEADING_KEYS
+        .get(usize::from(h(level)) - 1)
+        .and_then(|row| row.get(prop as usize))
+        .copied()
+        .unwrap_or("h1.size")
+}
+
 pub fn heading_metrics(level: u8) -> BlockMetrics {
     let (s, l) = (style(), h(level));
     // phones and tablets: the 11.2 sizes for H2 and the spacing above it
@@ -35,20 +141,20 @@ pub fn heading_metrics(level: u8) -> BlockMetrics {
         };
     }
     BlockMetrics {
-        size: doc_len(s.num(&format!("h{l}.size"))),
-        line_height: doc_len(s.num(&format!("h{l}.line"))),
-        mt: s.num(&format!("h{l}.mt")),
-        mb: s.num(&format!("h{l}.mb")),
+        size: doc_len(s.num(hkey(l, HKey::Size))),
+        line_height: doc_len(s.num(hkey(l, HKey::Line))),
+        mt: s.num(hkey(l, HKey::Mt)),
+        mb: s.num(hkey(l, HKey::Mb)),
     }
 }
 pub fn heading_weight(level: u8) -> gpui::FontWeight {
-    gpui::FontWeight(style().num(&format!("h{}.weight", h(level))))
+    gpui::FontWeight(style().num(hkey(level, HKey::Weight)))
 }
 pub fn heading_font(level: u8) -> &'static str {
-    crate::themes::doc_font(&format!("h{}.font", h(level)))
+    crate::themes::doc_font(hkey(level, HKey::Font))
 }
 pub fn heading_color(level: u8) -> Option<gpui::Hsla> {
-    style().color(&format!("h{}.color", h(level)))
+    style().color(hkey(level, HKey::Color))
 }
 /// The page title.
 pub fn title() -> BlockMetrics {
@@ -241,6 +347,25 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A06-13: the written-out heading keys are the ones the formatted names gave.
+    #[test]
+    fn heading_keys_match_their_names() {
+        let props = [
+            (HKey::Size, "size"),
+            (HKey::Line, "line"),
+            (HKey::Mt, "mt"),
+            (HKey::Mb, "mb"),
+            (HKey::Weight, "weight"),
+            (HKey::Font, "font"),
+            (HKey::Color, "color"),
+        ];
+        for level in 0..=12u8 {
+            for (k, name) in props {
+                assert_eq!(hkey(level, k), format!("h{}.{name}", h(level)));
+            }
+        }
+    }
 
     /// The selection is the design's neutral `--sel` on the Feishu base too (#22).
     #[test]

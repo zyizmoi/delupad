@@ -27,7 +27,12 @@
 //! replayed with `--jev-replay DIR`. The report then adds the gate's pass rate per category, the
 //! verdicts by the model's own severity and confidence, and per-call time and tokens.
 //!
-//! Exit status: 0 on success, 1 when `--compare` finds a regression, 2 on a usage or file error.
+//! An app-mode report lists the constitution budgets it misses (precision, hard-negative false
+//! alarms, truncation, call time). They are informational unless `--enforce-budgets` is given, which
+//! makes a miss exit 1, for the owner's live app-mode runs.
+//!
+//! Exit status: 0 on success, 1 when `--compare` finds a regression (or a partial run is compared,
+//! or `--enforce-budgets` finds a miss), 2 on a usage or file error.
 //! The report has no timestamps, so a run against the mock is the same every time.
 #![forbid(unsafe_code)]
 
@@ -199,7 +204,7 @@ mod cli {
                   [--provider ID --model NAME] [--max-usd 0.50]
                   [--record DIR | --replay DIR] [--usage-out runs.jsonl] [--price-as MODEL]
                   [--thinking low|medium|high|xhigh]
-                  [--app] [--gate jev] [--jev-record DIR | --jev-replay DIR]
+                  [--app] [--gate jev] [--jev-record DIR | --jev-replay DIR] [--enforce-budgets]
                   [--max-per-block N] [--min-severity minor|moderate|major]
                   [--notes N [--per-note M]]  (whole-note eval: Check me)
                   [--related-model DIR]  (potion-base-8M files: retrieval before the gate)
@@ -258,6 +263,8 @@ mod cli {
         notes: usize,
         /// Paragraphs per note in whole-note mode.
         per_note: usize,
+        /// A missed constitution budget (app mode) fails the run.
+        enforce_budgets: bool,
     }
 
     impl Default for Args {
@@ -286,6 +293,7 @@ mod cli {
                 related_model: None,
                 notes: 0,
                 per_note: 8,
+                enforce_budgets: false,
             }
         }
     }
@@ -313,6 +321,7 @@ mod cli {
                 "--usage-out" => a.usage_out = Some(value()?.into()),
                 "--price-as" => a.price_as = Some(value()?),
                 "--app" => a.app = true,
+                "--enforce-budgets" => a.enforce_budgets = true,
                 "--gate" => match value()?.as_str() {
                     "jev" => a.gate_jev = true,
                     other => return Err(CliError::Usage(format!("unknown gate {other:?}"))),
@@ -411,6 +420,9 @@ mod cli {
         }
         if a.jev_record.is_some() && a.jev_replay.is_some() {
             return usage("--jev-record and --jev-replay cannot be used together");
+        }
+        if a.enforce_budgets && !(a.app || a.gate_jev) {
+            return usage("--enforce-budgets belongs to --app or --gate jev");
         }
         if a.related_model.is_some() && !a.gate_jev {
             return usage("--related-model belongs to --gate jev");
@@ -609,13 +621,18 @@ mod cli {
         let model_name = model.to_string();
         let mut notes = Vec::new();
 
-        // Only a call that costs money is capped.
-        let capped = a.client == "live" && a.replay.is_none();
-        let budget = capped
+        // Only a call that costs money is capped: the reader's, the decision gate's, or both
+        // (one budget shared by the two, so --max-usd covers every paid call).
+        let reader_live = a.client == "live" && a.replay.is_none();
+        let jev_live = a.gate_jev && a.jev_replay.is_none();
+        let budget = (reader_live || jev_live)
             .then(|| {
                 // Reason: a validated, non-negative dollar amount; a cast saturates, never wraps.
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let cap = MicroUsd((a.max_usd * 1_000_000.0).round() as u64);
+                if !reader_live {
+                    return Ok(Budget::decision_only(cap));
+                }
                 let budget = Budget::new(cap, PriceTable::bundled());
                 if budget.knows(&model.model) {
                     Ok(budget)
@@ -692,7 +709,11 @@ mod cli {
                 }
                 None => Via(base_ref),
             };
-            Some(JevSignals::new(http, key))
+            let s = JevSignals::new(http, key);
+            Some(match budget.as_ref().filter(|_| jev_live) {
+                Some(b) => s.with_budget(b.clone()),
+                None => s,
+            })
         } else {
             None
         };
@@ -713,7 +734,7 @@ mod cli {
             Run {
                 report: n.report,
                 spent: n.spent,
-                skipped: 0,
+                skipped: n.skipped_paragraphs,
             }
         } else {
             futures::executor::block_on(run_with_related(
@@ -737,12 +758,12 @@ mod cli {
             ));
         }
         if let Some(b) = &budget {
-            notes.push(format!("spent about {} of the {} cap", run.spent, b.cap()));
+            notes.push(format!("spent about {} of the {} cap", b.spent(), b.cap()));
             if run.skipped > 0 {
                 notes.push(format!(
                     "stopped at the spend cap: {} paragraphs were not run, so this report covers {} of {}",
                     run.skipped,
-                    data.len() - run.skipped,
+                    run.report.dataset.paragraphs,
                     data.len()
                 ));
             }
@@ -789,6 +810,22 @@ mod cli {
                     source,
                 })?;
             regressions = report.regressions(&baseline, a.tolerance);
+            // Scores over part of the dataset cannot stand in for the whole: a partial run never
+            // passes a comparison.
+            if run.skipped > 0 {
+                regressions.push(format!(
+                    "partial coverage: stopped at the spend cap with {} paragraphs not run",
+                    run.skipped
+                ));
+            }
+        }
+        if a.enforce_budgets {
+            regressions.extend(
+                report
+                    .budget_misses()
+                    .into_iter()
+                    .map(|m| format!("budget: {m}")),
+            );
         }
         Ok(Outcome {
             report,
@@ -875,6 +912,13 @@ mod cli {
             assert_eq!(a.split, Some(Split::HeldOut));
             assert_eq!(a.out, Some(PathBuf::from("x.json")));
             assert_eq!(a.tolerance, 0.1);
+        }
+
+        #[test]
+        fn enforce_budgets_belongs_to_app_mode() {
+            assert!(args(&["--enforce-budgets"]).is_err());
+            let a = args(&["--app", "--enforce-budgets"]).unwrap().unwrap();
+            assert!(a.enforce_budgets);
         }
 
         #[test]

@@ -11,6 +11,7 @@ use wasm_bindgen_futures::JsFuture;
 #[cfg(feature = "dev-seed")]
 mod motion_dev;
 pub(crate) mod nav;
+mod policy;
 pub(crate) mod storage;
 
 async fn fetch(url: &str) -> Result<Vec<u8>, String> {
@@ -56,45 +57,29 @@ fn library_url() -> String {
     format!("libraries/{}.qmdb", library_name())
 }
 
-/// A bundle is a run of `[u32 LE path length][path][u32 LE data length][data]`,
-/// paths relative to the library folder (see web/bundle.py); `QMZ1` and a zlib
-/// stream of that run when it is packed (static hosts don't compress it).
-fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
-    let inflated;
-    let bytes = match bytes.strip_prefix(b"QMZ1") {
-        Some(z) => {
-            inflated = miniz_oxide::inflate::decompress_to_vec_zlib(z)
-                .map_err(|e| format!("bundle: {e:?}"))?;
-            &inflated[..]
+/// A served bundle's files (`bundle::unpack`, the one decoder every build shares), keeping only
+/// paths that stay inside the library (`policy::safe_rel`): no empty, `.` or `..` segment, not
+/// absolute, no backslash.
+fn bundle_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut out = Vec::new();
+    crate::bundle::unpack(bytes, |path, data| {
+        if policy::safe_rel(path) {
+            out.push((path.to_owned(), data));
         }
-        None => bytes,
-    };
-    let (mut at, mut n) = (0usize, 0usize);
+    })?;
+    Ok(out)
+}
+
+/// Seeds a served bundle into the in-memory library under `root`; returns the file count.
+fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
+    let now = delu_doc::time::now_ms();
     // `.web/times` (a parity library): "<path>\t<ms ago>" lines give files a last-changed time that is
     // that long before now, so relative times ("2 min ago", "yesterday") read the same on every run
     let mut times: Vec<(String, f64)> = vec![];
-    let take = |len: usize, at: &mut usize| -> Result<std::ops::Range<usize>, String> {
-        let r = *at..*at + len;
-        if r.end > bytes.len() {
-            return Err("truncated bundle".into());
-        }
-        *at = r.end;
-        Ok(r)
-    };
-    while at < bytes.len() {
-        let len =
-            |r: std::ops::Range<usize>| u32::from_le_bytes(bytes[r].try_into().unwrap()) as usize;
-        let l = len(take(4, &mut at)?);
-        let path = std::str::from_utf8(&bytes[take(l, &mut at)?])
-            .map_err(|_| "bad path")?
-            .to_string();
-        let l = len(take(4, &mut at)?);
-        let data = bytes[take(l, &mut at)?].to_vec();
-        if path.split('/').any(|c| c == "..") {
-            continue;
-        }
+    let mut n = 0;
+    for (path, data) in bundle_entries(bytes)? {
         let data = if path.starts_with(".delu/") {
-            crate::bundle::relative_times(data, delu_doc::time::now_ms())
+            crate::bundle::relative_times(data, now)
         } else {
             data
         };
@@ -108,53 +93,14 @@ fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
                 .collect();
         }
         match times.iter().find(|(p, _)| *p == path) {
-            Some((_, ago)) => delu_doc::vfs::seed_with_time(
-                &root.join(&path),
-                data,
-                delu_doc::time::now_ms() as f64 - ago,
-            ),
+            Some((_, ago)) => {
+                delu_doc::vfs::seed_with_time(&root.join(&path), data, now as f64 - ago)
+            }
             None => delu_doc::vfs::seed(&root.join(&path), data),
         }
         n += 1;
     }
     Ok(n)
-}
-
-/// The seed notes and `.web/` metadata of a served bundle, without touching the library.
-fn seed_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let inflated;
-    let bytes = match bytes.strip_prefix(b"QMZ1") {
-        Some(z) => {
-            inflated = miniz_oxide::inflate::decompress_to_vec_zlib(z)
-                .map_err(|e| format!("bundle: {e:?}"))?;
-            &inflated[..]
-        }
-        None => bytes,
-    };
-    let (mut at, mut out) = (0usize, Vec::new());
-    let take = |len: usize, at: &mut usize| -> Result<std::ops::Range<usize>, String> {
-        let r = *at..*at + len;
-        if r.end > bytes.len() {
-            return Err("truncated bundle".into());
-        }
-        *at = r.end;
-        Ok(r)
-    };
-    while at < bytes.len() {
-        let len =
-            |r: std::ops::Range<usize>| u32::from_le_bytes(bytes[r].try_into().unwrap()) as usize;
-        let l = len(take(4, &mut at)?);
-        let path = std::str::from_utf8(&bytes[take(l, &mut at)?])
-            .map_err(|_| "bad path")?
-            .to_string();
-        let l = len(take(4, &mut at)?);
-        let data = bytes[take(l, &mut at)?].to_vec();
-        if path.split('/').any(|c| c == "..") {
-            continue;
-        }
-        out.push((path, data));
-    }
-    Ok(out)
 }
 
 /// Apply a served build's seed to the saved library: notes the writer never touched take the
@@ -167,7 +113,7 @@ fn seed_refresh(
     old: Option<&crate::seed::Manifest>,
     new: &crate::seed::Manifest,
 ) -> Result<usize, String> {
-    let entries = seed_entries(bytes)?;
+    let entries = bundle_entries(bytes)?;
     let by_path: std::collections::HashMap<&str, &Vec<u8>> =
         entries.iter().map(|(p, d)| (p.as_str(), d)).collect();
     let current = |p: &str| {
@@ -222,7 +168,7 @@ fn register_lazy(root: &std::path::Path, base: &str) {
             match fetch(&url).await {
                 Ok(bytes) => {
                     delu_doc::vfs::seed(&path, bytes);
-                    ARRIVED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    refresh_windows();
                 }
                 Err(e) => log::warn!("{e}"),
             }
@@ -230,8 +176,20 @@ fn register_lazy(root: &std::path::Path, base: &str) {
     });
 }
 
-/// Set when a lazy file arrived: the windows redraw to show it.
-static ARRIVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    /// The running app, for work that finishes outside it (a lazy picture arriving, a hot patch).
+    static APP: std::cell::RefCell<Option<AsyncApp>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Redraws the windows once, when something they show arrived: no timer polls for it
+/// (CONSTITUTION Article 2).
+fn refresh_windows() {
+    APP.with_borrow(|app| {
+        if let Some(cx) = app {
+            cx.update(|cx| cx.refresh_windows());
+        }
+    });
+}
 
 fn status(text: &str) {
     if let Some(el) = web_sys::window()
@@ -311,6 +269,11 @@ pub fn main() {
                     return;
                 }
             }
+        } else if storage::folder_holds_library() {
+            // A folder holds the library: the sample notes are not merged into the user's own
+            // folder (its deletions would reach it, its replacements would not). The seed
+            // manifest is left as it was, so leaving the folder refreshes the browser copy.
+            log::info!("a folder holds the library; the sample is not refreshed");
         } else if let Some(served) = served_seed {
             let old = storage::seed_manifest(&name);
             if old.as_ref().map(|m| m.version.as_str()) != Some(served.version.as_str()) {
@@ -375,11 +338,14 @@ fn run() {
     let app = Application::with_platform(std::rc::Rc::new(platform)).with_assets(assets::Assets);
     app.run(move |cx: &mut App| {
         init_app(cx);
+        APP.with_borrow_mut(|app| *app = Some(cx.to_async()));
         #[cfg(feature = "dev-seed")]
         motion_dev::install();
         #[cfg(feature = "hotpatch")]
-        crate::hot::connect(|| ARRIVED.store(true, std::sync::atomic::Ordering::Relaxed));
+        crate::hot::connect(refresh_windows);
         // delu_mobile: `?demo=mobile` shows the phone and tablet components instead of the app
+        // (dev-seed only, like `?demo=components` above: a release build always opens the app, A12-10).
+        #[cfg(feature = "dev-seed")]
         let demo = web_sys::window()
             .and_then(|w| w.location().search().ok())
             .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok())
@@ -404,27 +370,22 @@ fn run() {
             );
         }
         #[cfg(not(feature = "dev-seed"))]
-        if demo.as_deref() == Some("mobile") {
-            delu_mobile::demo::open(cx);
-        } else {
-            start(
-                true,
-                false,
-                delu_doc::top_folders::TopFolders::load,
-                local_files::Incoming::default(),
-                cx,
-            );
-        }
+        start(
+            true,
+            false,
+            delu_doc::top_folders::TopFolders::load,
+            local_files::Incoming::default(),
+            cx,
+        );
+        // The page's motion commands (dev-seed builds only) are drained on a timer; a release
+        // build runs no polling loop.
+        #[cfg(feature = "dev-seed")]
         cx.spawn(async |cx| {
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(150))
                     .await;
-                #[cfg(feature = "dev-seed")]
                 cx.update(motion_dev::drain);
-                if ARRIVED.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                    cx.update(|cx| cx.refresh_windows())
-                }
             }
         })
         .detach();

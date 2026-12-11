@@ -8,11 +8,11 @@ Read `docs/spec/BRIEF.md` first. It is the spec. `design/design-notes.md` holds 
 One Cargo workspace, one `Cargo.lock`, one `rust-toolchain.toml` (1.100.1).
 - `crates/` libraries (`delu-*`; `delu-doc` is the document engine). `apps/delu-pad` is the GPUI app, `apps/delu-cli` the `delu` CLI. `platforms/{web,android,macos,windows,linux,ios}` are shells and packaging, no Rust. `vendor/` holds GPUI (`zed`), `pele-rs` and `xim-ctext`; `xtask/` and `tools/` are developer code; `cicd/` the Dagu DAGs.
 - A bare `cargo build`, `test` or `clippy` skips the GPUI app (`default-members`). Name it with `-p delu-pad`.
-- `cargo xtask guard <brand|network|no-dev-keys|no-hotpatch|version|size>`, `cargo xtask core-wasm <build|clippy>` and `cargo xtask vendor <check|save|sync>` are the repo gates. `just --list` is the menu.
+- `cargo xtask guard <brand|network|no-dev-keys|no-hotpatch|patches|version|size>`, `cargo xtask core-wasm <build|clippy>` and `cargo xtask vendor <check|save|sync>` are the repo gates (cicd/ci.yaml runs every guard and `vendor check`). `just --list` is the menu.
 
 ## Rules
 - Rust workspace, edition 2024. Keep core crates free of UI code. Lints: `[workspace.lints]` is the strict tier; `delu-pad`, `delu-doc` and `delu-cli` write their own tables (unsafe denied or forbidden; scoped `#![allow(unsafe_code, reason = ...)]` where the app needs it).
-- Every core crate (`workspace.metadata.delu.core`) must build for `wasm32-unknown-unknown` as well as native: `cargo xtask core-wasm build`. No threads, no `std::time::SystemTime::now`, no filesystem, no randomness inside core logic: take time and IDs as inputs.
+- Every core crate (`workspace.metadata.delu.core`) must build for `wasm32-unknown-unknown` as well as native: `cargo xtask core-wasm build`. No threads, no `std::time::SystemTime::now`, no filesystem, no randomness inside core logic: take time and IDs as inputs. `delu-doc`, the document store, is the one exception: it reaches the clock, ids, the environment and files through its own shims (`vfs.rs`, `time.rs`), which the wasm build swaps in (root `Cargo.toml`, `workspace.metadata.delu`).
 - AI is mocked by default (`delu-ai` `MockLlm`). Live calls go only through the dev keychain (`scripts/keys.sh`), with spend caps, and only when the owner runs them or asks. There are still no env variables and no key files. `dev-keys` and `live` are off by default; dev recipes turn them on.
 - The AI never writes the user's text. No API may return replacement text for a note.
 - Every feature shares one code path across platforms; split only for platform-specific features or input translation (OS integration, touch/IME input, platform chrome), and say why in the commit.

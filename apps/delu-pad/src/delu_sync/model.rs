@@ -19,15 +19,13 @@ pub(crate) enum Status {
     Failed(String),
 }
 
-/// "just now", "3 min ago", "2 h ago", "5 d ago".
+/// "just now", "3 min ago", "2 h ago", "yesterday": the app's one ladder (`ui::when_at`), so the
+/// sync line reads like every other time on screen. A time ahead of the clock reads "just now".
 pub(crate) fn ago_secs(now: u64, then: u64) -> String {
-    let s = now.saturating_sub(then);
-    match s {
-        0..=44 => "just now".into(),
-        45..=3599 => format!("{} min ago", (s / 60).max(1)),
-        3600..=86_399 => format!("{} h ago", s / 3600),
-        _ => format!("{} d ago", s / 86_400),
+    if then >= now {
+        return "just now".into();
     }
+    crate::ui::when_at(now, then)
 }
 
 impl Status {

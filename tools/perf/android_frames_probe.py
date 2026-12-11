@@ -37,19 +37,19 @@ import csv
 import io
 import json
 import os
-import platform
-import shutil
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import perfetto_tp  # noqa: E402  (same-directory helper)
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 PACKAGE = "app.delu.pad"
 ACTIVITY = "app.delu.pad/.MainActivity"
-TRACE_PROCESSOR_VERSION = "v59.1"
 BUDGET_MS = 33.3
 BLINK_BUDGET_MS = 10.0
 CATEGORIES = "gfx view input sched freq idle am wm"
@@ -152,35 +152,8 @@ class Phone:
 
 
 def find_trace_processor():
-    # Pinned v59.1, repo-local under target/tools (slice 1a; the energy probe shares the
-    # location). Order: $TRACE_PROCESSOR, PATH, target/tools, the old ~/.cache copy if one
-    # is already there, else download the pinned build into target/tools.
-    for cand in (os.environ.get("TRACE_PROCESSOR"), shutil.which("trace_processor_shell")):
-        if cand and Path(cand).exists():
-            return cand
-    local = REPO / "target" / "tools" / "trace_processor_shell"
-    if local.exists():
-        return str(local)
-    cache = Path.home() / ".cache" / "delu-pad" / "perfetto" / f"trace_processor_shell-{TRACE_PROCESSOR_VERSION}"
-    if cache.exists():
-        return str(cache)
-    machine = platform.machine().lower()
-    osname = {"darwin": "mac", "linux": "linux"}.get(platform.system().lower(), "mac")
-    arch = "arm64" if machine in ("arm64", "aarch64") else "amd64"
-    url = (
-        "https://commondatastorage.googleapis.com/perfetto-luci-artifacts/"
-        f"{TRACE_PROCESSOR_VERSION}/{osname}-{arch}/trace_processor_shell"
-    )
-    local.parent.mkdir(parents=True, exist_ok=True)
-    print(f"trace_processor_shell: downloading pinned {TRACE_PROCESSOR_VERSION} to {local}", file=sys.stderr)
-    try:
-        urllib.request.urlretrieve(url, local)
-    except Exception:
-        # Framework pythons without a CA bundle fail verify here; curl
-        # (the same pinned URL, still a dev-only download) is the fallback.
-        subprocess.run(["curl", "-fsSL", "-o", str(local), url], check=True)
-    local.chmod(0o755)
-    return str(local)
+    """Pinned trace_processor_shell, checked against its SHA-256 before it runs (perfetto_tp.py)."""
+    return perfetto_tp.find(REPO)
 
 
 def tp_query(tp, trace, sql):

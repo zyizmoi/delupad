@@ -130,6 +130,78 @@ pub(crate) fn host_of(url: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// The kinds of remote address the sync accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoteKind {
+    /// `https://host/path`: a token may be sent, encrypted.
+    Https,
+    /// `ssh://…` or `user@host:path`.
+    Ssh,
+    /// A path on this machine (or `file://`).
+    Local,
+}
+
+/// The address with any password in it replaced, for errors and logs.
+fn redacted(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    let Some((userinfo, host)) = authority.rsplit_once('@') else {
+        return url.to_owned();
+    };
+    let user = userinfo.split(':').next().unwrap_or_default();
+    let slash = if rest.contains('/') { "/" } else { "" };
+    format!("{scheme}://{user}:***@{host}{slash}{path}")
+}
+
+/// What kind of remote `url` is, refusing the ones that would send notes or a token in the
+/// clear (`http://`, `git://`, any other scheme) and an address with a password in it (it would
+/// be stored in `.git/config`; the token belongs in the secret store).
+///
+/// # Errors
+/// [`Error::BadRemote`], whose text never holds the password.
+pub(crate) fn classify_remote(url: &str) -> Result<RemoteKind, Error> {
+    let bad = || Error::BadRemote(redacted(url));
+    if url.is_empty() {
+        return Err(bad());
+    }
+    if let Some((scheme, rest)) = url.split_once("://") {
+        let authority = rest.split('/').next().unwrap_or_default();
+        let has_password = authority
+            .rsplit_once('@')
+            .is_some_and(|(userinfo, _)| userinfo.contains(':'));
+        let kind = match scheme.to_ascii_lowercase().as_str() {
+            "https" => RemoteKind::Https,
+            "ssh" => RemoteKind::Ssh,
+            "file" => return Ok(RemoteKind::Local),
+            _ => return Err(bad()),
+        };
+        if has_password || host_of(url).is_empty() {
+            return Err(bad());
+        }
+        return Ok(kind);
+    }
+    // scp-style `user@host:path`: a colon before any slash, with a host in front of it.
+    if let Some((before, _)) = url.split_once(':')
+        && !before.contains('/')
+        && before.contains('@')
+    {
+        return if host_of(url).is_empty() {
+            Err(bad())
+        } else {
+            Ok(RemoteKind::Ssh)
+        };
+    }
+    Ok(RemoteKind::Local)
+}
+
+/// True when `url` is an `https://` address: the only kind an access token is sent to.
+fn is_https(url: &str) -> bool {
+    url.split_once("://")
+        .is_some_and(|(s, _)| s.eq_ignore_ascii_case("https"))
+}
+
 impl Credentials {
     /// Offer only the SSH agent (the usual setup for `git@host:` remotes). Local paths need
     /// nothing.
@@ -219,8 +291,11 @@ impl Plan<'_> {
         fresh
     }
 
+    /// The next credential for `url`. The access token is offered only to an `https://` address,
+    /// never in the clear.
     pub(crate) fn next(
         &mut self,
+        url: &str,
         url_user: Option<&str>,
         allowed: CredentialType,
     ) -> Result<Cred, git2::Error> {
@@ -239,6 +314,7 @@ impl Plan<'_> {
             }
         }
         if allowed.contains(CredentialType::USER_PASS_PLAINTEXT)
+            && is_https(url)
             && let Some(token) = &self.creds.token
             && self.first(Offer::Token)
         {
@@ -261,6 +337,62 @@ impl Plan<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HTTPS: &str = "https://forge.example.net/me/notes.git";
+
+    #[test]
+    fn a_token_is_never_offered_to_an_address_that_is_not_https() {
+        let c = Credentials::none().with_token("me", SecretValue::new("t0ken"));
+        for url in [
+            "http://forge.example.net/me/notes.git",
+            "git@forge.example.net:me/n.git",
+        ] {
+            let mut plan = c.plan();
+            assert!(
+                plan.next(url, None, CredentialType::USER_PASS_PLAINTEXT)
+                    .is_err(),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn remotes_that_would_leak_are_refused_and_the_rest_classified() {
+        for (url, kind) in [
+            ("https://github.com/me/notes.git", RemoteKind::Https),
+            ("HTTPS://github.com/me/notes.git", RemoteKind::Https),
+            ("https://me@github.com/me/notes.git", RemoteKind::Https),
+            (
+                "ssh://git@forge.example.net:2222/me/notes.git",
+                RemoteKind::Ssh,
+            ),
+            ("git@github.com:me/notes.git", RemoteKind::Ssh),
+            ("/srv/git/notes.git", RemoteKind::Local),
+            ("../notes.git", RemoteKind::Local),
+            ("file:///srv/git/notes.git", RemoteKind::Local),
+        ] {
+            assert_eq!(classify_remote(url).unwrap(), kind, "{url}");
+        }
+        for url in [
+            "",
+            "http://git.example.org/me/notes.git",
+            "git://git.example.org/me/notes.git",
+            "ftp://x/y",
+            "https:///nohost",
+        ] {
+            assert!(classify_remote(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn an_address_with_a_password_is_refused_without_repeating_it() {
+        let Err(e) = classify_remote("https://me:ghp_secret@github.com/me/notes.git") else {
+            panic!("accepted a password in the address");
+        };
+        let text = e.to_string();
+        assert!(!text.contains("ghp_secret"), "{text}");
+        assert!(text.contains("me:***@github.com"), "{text}");
+    }
 
     #[test]
     fn hosts_of_the_common_address_forms() {
@@ -299,8 +431,11 @@ mod tests {
     fn a_token_is_offered_once_then_the_plan_gives_up() {
         let c = Credentials::none().with_token("me", SecretValue::new("t0ken"));
         let mut plan = c.plan();
-        assert!(plan.next(None, CredentialType::USER_PASS_PLAINTEXT).is_ok());
-        let Err(err) = plan.next(None, CredentialType::USER_PASS_PLAINTEXT) else {
+        assert!(
+            plan.next(HTTPS, None, CredentialType::USER_PASS_PLAINTEXT)
+                .is_ok()
+        );
+        let Err(err) = plan.next(HTTPS, None, CredentialType::USER_PASS_PLAINTEXT) else {
             panic!("a token must be offered only once");
         };
         assert_eq!(err.code(), ErrorCode::Auth);
@@ -311,12 +446,15 @@ mod tests {
         let none = Credentials::none();
         let mut plan = none.plan();
         assert!(
-            plan.next(None, CredentialType::USER_PASS_PLAINTEXT)
+            plan.next(HTTPS, None, CredentialType::USER_PASS_PLAINTEXT)
                 .is_err()
         );
-        assert!(plan.next(Some("git"), CredentialType::SSH_KEY).is_err());
+        assert!(
+            plan.next(HTTPS, Some("git"), CredentialType::SSH_KEY)
+                .is_err()
+        );
         // The user name request is always answered.
-        assert!(plan.next(None, CredentialType::USERNAME).is_ok());
+        assert!(plan.next(HTTPS, None, CredentialType::USERNAME).is_ok());
     }
 
     /// A key file made up for the test: `kind` is "RSA ", "OPENSSH ", "ENCRYPTED " or "".
@@ -363,8 +501,14 @@ mod tests {
     fn the_agent_is_tried_once_for_ssh() {
         let c = Credentials::agent();
         let mut plan = c.plan();
-        assert!(plan.next(Some("git"), CredentialType::SSH_KEY).is_ok());
-        assert!(plan.next(Some("git"), CredentialType::SSH_KEY).is_err());
+        assert!(
+            plan.next(HTTPS, Some("git"), CredentialType::SSH_KEY)
+                .is_ok()
+        );
+        assert!(
+            plan.next(HTTPS, Some("git"), CredentialType::SSH_KEY)
+                .is_err()
+        );
         assert!(c.can_sign_in() && !Credentials::none().can_sign_in());
     }
 
@@ -374,11 +518,15 @@ mod tests {
         let mut plan = c.plan();
         // The first attempt is the stored key; libgit2 reports its parse failure later, at
         // connect time, so building the credential itself may succeed or fail.
-        let _ = plan.next(Some("git"), CredentialType::SSH_KEY);
+        let _ = plan.next(HTTPS, Some("git"), CredentialType::SSH_KEY);
         assert!(
-            plan.next(Some("git"), CredentialType::SSH_KEY).is_ok(),
+            plan.next(HTTPS, Some("git"), CredentialType::SSH_KEY)
+                .is_ok(),
             "agent next"
         );
-        assert!(plan.next(Some("git"), CredentialType::SSH_KEY).is_err());
+        assert!(
+            plan.next(HTTPS, Some("git"), CredentialType::SSH_KEY)
+                .is_err()
+        );
     }
 }

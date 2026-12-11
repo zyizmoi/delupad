@@ -11,8 +11,16 @@ git rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1 && exit 0
 cd "$(git rev-parse --show-toplevel)" || exit 0
 PATH="$HOME/.cargo/bin:$PATH"
 
-# Secret scan of the staged files. Uses the built xtask (scripts/xtask.sh); skipped, with a note, when it is not built.
+# Secret scan of the staged files. Uses the built xtask (scripts/xtask.sh): this worktree's, else the main
+# checkout's (xtask finds the repository root from the current directory at run time, so that binary checks
+# this worktree). Skipped, with a note, only when neither is built.
 xtask_bin=${CARGO_TARGET_DIR:-$PWD/target}/debug/xtask
+if [ ! -x "$xtask_bin" ]; then
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)
+  if [ -n "$common" ] && [ -x "$(dirname "$common")/target/debug/xtask" ]; then
+    xtask_bin="$(dirname "$common")/target/debug/xtask"
+  fi
+fi
 # Exit 0 = clean, 1 = a key was found (block); anything else (2, or 1 with a usage line from an old binary)
 # means xtask itself failed, which is not a finding: say so and go on.
 if [ -x "$xtask_bin" ]; then
@@ -33,7 +41,7 @@ if [ -x "$xtask_bin" ]; then
       ;;
   esac
 else
-  echo "pre-commit: target/debug/xtask is not built, skipping the secret scan (cargo build -p xtask)" >&2
+  echo "pre-commit: xtask is not built here or in the main checkout, skipping the secret scan (cargo build -p xtask)" >&2
 fi
 
 # The brand guard (AGENTS.md): the old fork's name belongs only in docs, and CI's guard brand step was reached
@@ -46,7 +54,7 @@ if [ -x "$xtask_bin" ]; then
     exit 1
   fi
 else
-  echo "pre-commit: target/debug/xtask is not built, skipping the brand guard (cargo build -p xtask)" >&2
+  echo "pre-commit: xtask is not built here or in the main checkout, skipping the brand guard (cargo build -p xtask)" >&2
 fi
 
 # The first-launch demo library (apps/delu-pad/demo/demo.qmdb) is generated from platforms/web/delu-demo: a

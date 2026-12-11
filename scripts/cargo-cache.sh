@@ -25,7 +25,7 @@ if [ "${RUSTC_WRAPPER:-}" = sccache ]; then
     delu_basedirs_computed=1
     delu_main=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)
     delu_top=$(git rev-parse --show-toplevel 2> /dev/null || true)
-    delu_basedirs=$HOME/workspaces/delu-pad
+    delu_basedirs=${ORCA_WORKSPACES_ROOT:-$HOME/workspaces/delu-pad}
     [ -z "$delu_main" ] || delu_basedirs="${delu_basedirs}:$(dirname "$delu_main")"
     [ -z "$delu_top" ] || delu_basedirs="${delu_basedirs}:$delu_top"
     # Every worktree, not only the one this shell runs in. `git worktree list` also names the main checkout.

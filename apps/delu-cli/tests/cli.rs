@@ -1450,6 +1450,10 @@ fn folders_add_list_and_remove() {
 /// folder or the trash; `new --open` opens what it made.
 #[test]
 fn open_hands_over_a_link() {
+    // The link log is a debug build's hook: a release build would really open the app.
+    if !cfg!(debug_assertions) {
+        return;
+    }
     let (_, file) = top_folders(&[("Work", &[("Plan", PLAN)])]);
     let caught = file.with_file_name("links.txt");
     let run = |args: &[&str]| {
@@ -1729,11 +1733,11 @@ fn mcp_refuses_every_command_outside_the_allowlist() {
             ("delu", serde_json::json!({ "args": ["find", "Ship"] })),
             (
                 "delu",
-                serde_json::json!({ "args": ["new", "Fresh", "--md", "hello"] }),
+                serde_json::json!({ "args": ["new", "Fresh", "--md", "hello"], "apply": true }),
             ),
             (
                 "delu",
-                serde_json::json!({ "args": ["insert", "Fresh", "--md", "more"] }),
+                serde_json::json!({ "args": ["insert", "Fresh", "--md", "more"], "apply": true }),
             ),
             ("delu", serde_json::json!({ "args": ["ls", "--json"] })),
             ("delu", serde_json::json!({ "args": ["trash"] })),
@@ -1881,6 +1885,225 @@ fn mcp_script_previews_until_applied_and_cannot_purge() {
     // in the shell the same script is the user's own and may purge
     let o = script(&lib, "lib.purge('Old', {force: true})", &[]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// C13-07: `--no-heading` on a heading with nothing under it never touches the heading.
+#[test]
+fn no_heading_on_an_empty_section_keeps_the_heading() {
+    let lib = library(&[("Plan", "# Goals\n# Notes\nNothing yet.")]);
+    let o = delu(&lib, &["delete", "Plan#1", "--no-heading"]);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("bad_ref"));
+    assert!(ok(&lib, &["read", "Plan"]).contains("# Goals"));
+    ok(
+        &lib,
+        &["replace", "Plan#1", "--no-heading", "--md", "First goal."],
+    );
+    let md = ok(&lib, &["read", "Plan"]);
+    assert!(md.contains("# Goals") && md.contains("First goal."), "{md}");
+    assert!(md.find("# Goals") < md.find("First goal."), "{md}");
+    assert!(md.find("First goal.") < md.find("# Notes"), "{md}");
+}
+
+/// C13-03: the `delu` tool previews a write until the agent passes apply: true.
+#[test]
+fn mcp_command_previews_until_applied() {
+    let lib = library(&[("Plan", PLAN)]);
+    let r = mcp(
+        &lib,
+        &[
+            (
+                "delu",
+                serde_json::json!({ "args": ["insert", "Plan", "--md", "previewed"] }),
+            ),
+            (
+                "delu",
+                serde_json::json!({ "args": ["replace-text", "Plan", "Ship", "Sink"], "apply": false }),
+            ),
+            // a `--` in the agent's arguments does not turn the preview off
+            (
+                "delu",
+                serde_json::json!({ "args": ["new", "--", "Dashed"] }),
+            ),
+            ("delu", serde_json::json!({ "args": ["read", "Plan"] })),
+        ],
+    );
+    for (text, failed) in &r {
+        assert!(!failed, "{text}");
+    }
+    assert!(r[0].0.contains("apply: true"), "{}", r[0].0);
+    let md = ok(&lib, &["read", "Plan"]);
+    assert!(
+        !md.contains("previewed") && md.contains("Ship the CLI"),
+        "{md}"
+    );
+    assert!(!ok(&lib, &["ls"]).contains("Dashed"));
+    let r = mcp(
+        &lib,
+        &[(
+            "delu",
+            serde_json::json!({ "args": ["insert", "Plan", "--md", "written"], "apply": true }),
+        )],
+    );
+    assert!(!r[0].1, "{}", r[0].0);
+    assert!(ok(&lib, &["read", "Plan"]).contains("written"));
+}
+
+/// C13-04: a huge script timeout neither panics the server nor stands.
+#[test]
+fn mcp_script_timeout_is_capped() {
+    let lib = library(&[("Plan", PLAN)]);
+    let r = mcp(
+        &lib,
+        &[
+            (
+                "delu_run",
+                serde_json::json!({ "code": "return 1", "timeout": u64::MAX }),
+            ),
+            ("delu_run", serde_json::json!({ "code": "return 2" })),
+        ],
+    );
+    assert_eq!(r.len(), 2, "the server died");
+    assert!(!r[0].1 && r[0].0.contains('1'), "{}", r[0].0);
+    let o = script(&lib, "return 3", &["--timeout", &u64::MAX.to_string()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// C13-05: `--library=DIR` is that library too, and a bad argument stops the server.
+#[test]
+fn mcp_serve_takes_library_in_both_spellings() {
+    use std::io::Write;
+    let lib = library(&[("Plan", PLAN)]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_delu"))
+        .arg("mcp")
+        .arg(format!("--library={}", lib.display()))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let msg = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "delu", "arguments": { "args": ["ls"] } } });
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(format!("{msg}\n").as_bytes())
+        .unwrap();
+    drop(child.stdin.take());
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(out.contains("Plan"), "{out}");
+    for bad in [
+        &["mcp", "--libary", "x"][..],
+        &["mcp", "--library"],
+        &["mcp", "extra"],
+    ] {
+        let o = Command::new(env!("CARGO_BIN_EXE_delu"))
+            .args(bad)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(2), "{bad:?}");
+    }
+}
+
+/// C13-06: a document created in a folder that a rename in the same run moved still lands there.
+#[test]
+fn script_creates_in_a_folder_it_renamed() {
+    let lib = library(&[]);
+    ok(&lib, &["mkdir", "Work"]);
+    ok(&lib, &["new", "Weekly", "--in", "Work", "--md", "Monday."]);
+    let o = script(
+        &lib,
+        "lib.doc('Work/Weekly').append('Tuesday.'); lib.rename('Work/', 'Jobs'); lib.create('Notes', {folder: 'Work', md: 'hi'});",
+        &[],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let ls = ok(&lib, &["ls", "-r"]);
+    assert!(
+        ls.contains("Jobs/Notes") && ls.contains("Jobs/Weekly"),
+        "{ls}"
+    );
+    assert!(ok(&lib, &["read", "Jobs/Weekly"]).contains("Tuesday."));
+}
+
+/// C13-01: an agent never deletes Version history, through either tool.
+#[test]
+fn mcp_agent_cannot_delete_version_history() {
+    let lib = library(&[("Plan", PLAN)]);
+    ok(&lib, &["set", "Plan#2", "--text", "Ship it all"]);
+    let count = || {
+        json(&lib, &["history", "Plan"])["versions"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let before = count();
+    assert!(before > 0);
+    for args in [
+        vec!["history", "delete", "Plan", "1"],
+        vec!["history", "rm", "Plan", "1"],
+    ] {
+        let why = refused(&lib, &args);
+        assert!(why.contains("history"), "{args:?}: {why}");
+    }
+    for code in [
+        "lib.doc('Plan').deleteVersions([1])",
+        "lib.call('version_delete', {doc: 'Plan', versions: ['1']})",
+    ] {
+        let r = mcp(
+            &lib,
+            &[(
+                "delu_run",
+                serde_json::json!({ "code": code, "apply": true }),
+            )],
+        );
+        assert!(r[0].1, "{code}: {}", r[0].0);
+    }
+    assert_eq!(count(), before, "a version was deleted");
+    // listing and reading versions stays open to agents
+    let r = mcp(
+        &lib,
+        &[("delu", serde_json::json!({ "args": ["history", "Plan"] }))],
+    );
+    assert!(!r[0].1, "{}", r[0].0);
+    // the user's own shell still deletes
+    ok(&lib, &["history", "delete", "Plan", "1"]);
+    assert_eq!(count(), before - 1);
+}
+
+/// C13-02: a script from an agent cannot change settings (trash days, versions kept),
+/// clean assets or import the guide, which the `delu` tool refuses too.
+#[test]
+fn mcp_script_cannot_change_settings_or_clean_assets() {
+    let lib = library(&[("Plan", PLAN)]);
+    let days = || json(&lib, &["settings"])["folders"][0]["trash_days"].clone();
+    let before = days();
+    for code in [
+        "lib.settings({trashDays: 1})",
+        "lib.settings({historyLimit: 1})",
+        "lib.call('settings', {trash_days: 1})",
+        "lib.call('assets_clean', {})",
+        "lib.call('guide_import', {})",
+    ] {
+        let r = mcp(
+            &lib,
+            &[(
+                "delu_run",
+                serde_json::json!({ "code": code, "apply": true }),
+            )],
+        );
+        assert!(r[0].1, "{code}: {}", r[0].0);
+    }
+    assert_eq!(days(), before, "trash days changed");
+    // reading the settings is fine
+    let r = mcp(
+        &lib,
+        &[(
+            "delu_run",
+            serde_json::json!({ "code": "return lib.settings().folders.length" }),
+        )],
+    );
+    assert!(!r[0].1, "{}", r[0].0);
 }
 
 #[test]

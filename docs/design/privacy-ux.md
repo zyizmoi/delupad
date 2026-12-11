@@ -95,9 +95,13 @@ Exact strings:
   - OpenCode Go: `OpenCode Go · opencode.ai`; upstream line `OpenCode Go passes the request to its model provider.`
   - ChatGPT subscription: `OpenAI (ChatGPT) · api.openai.com`; extra line `Signing in uses auth.openai.com.`
 - **What is sent label:** `What is sent`
-- **What is sent value:** `The paragraphs Delu reads. When it looks for contradictions, up to five short passages (800 characters each) from earlier notes.`
-  - Do not add "never your key" here; the key line already says where the key goes. Do not claim "no file names": the earlier-note payload carries a note or block identifier (`crates/delu-reader/src/retrieve.rs:34-44`, `crates/delu-ai/src/prompt.rs:279-288`).
-  - **Optional voice row, only when Settings › Voice has "Ask your model which note" on:** label `Voice`, value `When you file a voice note with Ask your model which note on, it sends the words and up to eight note titles.`
+- **What is sent value:** `The paragraphs Delu reads, with the note’s title. For contradictions: up to five passages from earlier notes, 800 characters each. Check relations in the Graph: passages from pairs of your notes.` (`apps/delu-pad/src/delu_consent.rs`, `what_is_sent`; repo review A09-06: every send this one consent opens is named, including relation checks)
+  - Do not add "never your key" here; the key line already says where the key goes. Do not claim "no file names": the read carries the note's title, and the earlier-note payload carries a note or block identifier (`crates/delu-reader/src/retrieve.rs:34-44`, `crates/delu-ai/src/prompt.rs:279-288`).
+  - **Optional voice row, only when a voice send is on:** label `Voice`, value by which sends are on (`voice_line`):
+    - "Ask your model which note" and suggested titles: `Voice notes filed with “Ask your model which note” send your words and up to eight note titles. A suggested title sends the transcript.`
+    - "Ask your model which note" only: `Voice notes filed with “Ask your model which note” send your words and up to eight note titles.`
+    - Suggested titles only: `A suggested title for a voice note sends its transcript.`
+  - The sheet must not say "only": a path that sends text after this consent and is not named here is a bug in the sheet.
 - **Your key label:** `Your key`
   - macOS: `Lives in the macOS Keychain. It goes only to <host>.`
   - Windows: `Lives in Windows Credential Manager. It goes only to <host>.`

@@ -473,6 +473,9 @@ impl WindowsPlatform {
             .name("VSyncProvider".to_owned())
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
+                // delu: while the device stays lost, retry with backoff and log only the
+                // changes, not an error and a device rebuild every vsync (repo review V01-07).
+                let mut lost: Option<DeviceLostRetry> = None;
                 loop {
                     let signal_source = vsync_provider.wait_for_vsync();
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
@@ -482,8 +485,25 @@ impl WindowsPlatform {
                     // delu #25: the device is still lost (a driver restart
                     // can take longer than the retries): log it; the monitor
                     // re-detects the lost device and retries next vsync.
-                    if let Err(err) = device_monitor() {
-                        log::error!("Device lost: {err:#}");
+                    let now = std::time::Instant::now();
+                    if lost.as_ref().is_none_or(|retry| retry.due(now)) {
+                        match device_monitor() {
+                            Ok(()) => {
+                                if let Some(retry) = lost.take() {
+                                    log::info!(
+                                        "GPU device recovered after {} retries",
+                                        retry.attempts
+                                    );
+                                }
+                            }
+                            Err(err) => match lost.as_mut() {
+                                Some(retry) => retry.failed(now),
+                                None => {
+                                    log::error!("Device lost: {err:#}; retrying with backoff");
+                                    lost = Some(DeviceLostRetry::new(now));
+                                }
+                            },
+                        }
                     }
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
@@ -2089,5 +2109,60 @@ mod tests {
                 vec![6],
             )),
         );
+    }
+}
+
+/// delu: backoff for recreating a lost GPU device, 100 ms doubling up to 5 s (repo review
+/// V01-07). A driver update or an eGPU unplug can keep the device lost for minutes.
+struct DeviceLostRetry {
+    next: std::time::Instant,
+    backoff: std::time::Duration,
+    attempts: u32,
+}
+
+impl DeviceLostRetry {
+    const FIRST: std::time::Duration = std::time::Duration::from_millis(100);
+    const MAX: std::time::Duration = std::time::Duration::from_secs(5);
+
+    fn new(now: std::time::Instant) -> Self {
+        Self {
+            next: now + Self::FIRST,
+            backoff: Self::FIRST,
+            attempts: 1,
+        }
+    }
+
+    fn due(&self, now: std::time::Instant) -> bool {
+        now >= self.next
+    }
+
+    fn failed(&mut self, now: std::time::Instant) {
+        self.attempts = self.attempts.saturating_add(1);
+        self.backoff = (self.backoff * 2).min(Self::MAX);
+        self.next = now + self.backoff;
+    }
+}
+
+#[cfg(test)]
+mod device_lost_retry_tests {
+    use super::DeviceLostRetry;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn retries_back_off_to_five_seconds() {
+        let start = Instant::now();
+        let mut retry = DeviceLostRetry::new(start);
+        assert!(!retry.due(start));
+        assert!(retry.due(start + Duration::from_millis(100)));
+        let mut waits = Vec::new();
+        for _ in 0..8 {
+            let now = retry.next;
+            retry.failed(now);
+            waits.push(retry.next - now);
+        }
+        assert_eq!(waits[0], Duration::from_millis(200));
+        assert_eq!(waits[1], Duration::from_millis(400));
+        assert_eq!(*waits.last().unwrap(), Duration::from_secs(5));
+        assert_eq!(retry.attempts, 9);
     }
 }

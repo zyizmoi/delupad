@@ -81,6 +81,7 @@ impl Editor {
             self.vim.enter_normal(&mut self.core);
         }
         self.ro_doc = on.then(|| self.core.doc.clone());
+        self.ro_gen = self.core.generation;
         self.core.break_coalescing();
         self.menu = None;
         self.slash = None;
@@ -104,12 +105,19 @@ impl Editor {
         if !self.read_only {
             return false;
         }
-        let Some(doc) = self.ro_doc.clone() else {
-            return false;
-        };
-        if doc == self.core.doc {
+        // Nothing changed since the snapshot was taken or last matched: no
+        // whole-document compare, no clone (A01-18).
+        if self.core.generation == self.ro_gen {
             return false;
         }
+        let Some(doc) = self.ro_doc.as_ref() else {
+            return false;
+        };
+        if *doc == self.core.doc {
+            self.ro_gen = self.core.generation;
+            return false;
+        }
+        let doc = doc.clone();
         self.core.restore(doc);
         self.read_only_toast(cx);
         cx.notify();
@@ -120,6 +128,7 @@ impl Editor {
     pub(super) fn keep_read_only_fold(&mut self) {
         if let Some(doc) = &mut self.ro_doc {
             *doc = self.core.doc.clone();
+            self.ro_gen = self.core.generation;
         }
     }
 

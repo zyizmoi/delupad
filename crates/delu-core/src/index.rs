@@ -37,6 +37,23 @@ pub(crate) fn is_valid_note_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// The note ID for a frontmatter `id:` value. A valid one is used as it is. Any other non-empty
+/// value (`my.note`, a long title) is the user's and is never overwritten: the ID is derived from
+/// it instead (`h-` and its FNV-1a hash), stable across reads, so its annotations stay reachable.
+fn note_id_of(raw: &str) -> Option<NoteId> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        None
+    } else if is_valid_note_id(raw) {
+        Some(NoteId::from(raw))
+    } else {
+        Some(NoteId::new(format!(
+            "h-{:016x}",
+            crate::hash::fnv1a64(raw.as_bytes())
+        )))
+    }
+}
+
 /// The frontmatter `aliases:` names: trimmed, without blanks, sorted and unique.
 fn alias_names(text: &str) -> Vec<String> {
     let mut names: Vec<String> = delu_md::frontmatter_get_list(text, "aliases")
@@ -58,9 +75,7 @@ impl NoteMeta {
         Self {
             path: path.clone(),
             title: delu_md::title(text, path.stem()),
-            id: delu_md::frontmatter_get(text, "id")
-                .filter(|s| is_valid_note_id(s))
-                .map(NoteId::from),
+            id: delu_md::frontmatter_get(text, "id").and_then(|s| note_id_of(&s)),
             tags,
             aliases: alias_names(text),
             links: delu_md::links(text),
@@ -165,6 +180,16 @@ mod tests {
         assert_eq!(r("../../x/c").as_deref(), Some("x/c.md"));
         assert_eq!(r("../../../x/c"), None, "climbs out of the vault");
         assert_eq!(r("nope/c"), None);
+    }
+
+    #[test]
+    fn an_invalid_user_id_derives_a_stable_safe_id() {
+        let a = note_id_of("my.note").unwrap();
+        assert!(is_valid_note_id(a.as_str()), "{a}");
+        assert_eq!(Some(a), note_id_of("my.note"));
+        assert_eq!(note_id_of("01ABC").unwrap().as_str(), "01ABC");
+        assert_eq!(note_id_of("  "), None);
+        assert_ne!(note_id_of("a/b"), note_id_of("a.b"));
     }
 
     #[test]

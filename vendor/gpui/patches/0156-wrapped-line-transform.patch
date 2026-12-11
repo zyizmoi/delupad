@@ -1,10 +1,10 @@
 WrappedLine::paint_transformed (0156): the WrappedLine counterpart of 0153's ShapedLine::paint_transformed - same paint_line threading, wrap boundaries and rtl_align as WrappedLine::paint, colours from decoration runs, underlines not drawn, returns emoji skipped count. The graph card spike shapes wrapped paragraphs and needs the wrapped form.
 
 diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
-index 5e7f540af6d477aa5ec9e99e5622aee245363d0d..dca611301fb9d36ecf124e4650612c921b72105c 100644
+index dabdcc0a02121786157cf140e863ed6fb6819b40..1935c8b696004b34b376fa2b6417ff820d75056b 100644
 --- a/crates/gpui/src/text_system/line.rs
 +++ b/crates/gpui/src/text_system/line.rs
-@@ -631,6 +631,41 @@ impl WrappedLine {
+@@ -644,6 +644,41 @@ impl WrappedLine {
          Ok(())
      }
  

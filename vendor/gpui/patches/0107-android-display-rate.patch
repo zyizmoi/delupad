@@ -120,7 +120,7 @@ index 74fbfb13b733049760d9a9fd4ed3c6a942b8f89d..97a1992b8ded47960ed225d52363b4e3
      }
  }
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index 5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5..aebcb364f0d611500cf1c2993d0468aab83d0093 100644
+index 3cdf7f5c9ae99e720124acc2c7bea130850d58aa..3f74ab38691e2eddd2069a4d7513fad9d4c12638 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
 @@ -3,7 +3,7 @@ use std::{
@@ -132,7 +132,7 @@ index 5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5..aebcb364f0d611500cf1c2993d0468aa
  };
  
  use anyhow::Result;
-@@ -298,14 +298,53 @@ impl Platform for AndroidPlatform {
+@@ -301,14 +301,53 @@ impl Platform for AndroidPlatform {
              Some(on_finish_launching);
          let mut launched = false;
  
@@ -187,7 +187,7 @@ index 5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5..aebcb364f0d611500cf1c2993d0468aa
                  PollEvent::Wake => {}
                  PollEvent::Timeout => {}
                  PollEvent::Main(main_event) => {
-@@ -328,17 +367,29 @@ impl Platform for AndroidPlatform {
+@@ -331,17 +370,29 @@ impl Platform for AndroidPlatform {
                  launched = true;
              }
  
@@ -226,7 +226,7 @@ index 5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5..aebcb364f0d611500cf1c2993d0468aa
                      // After the frame has settled, reconcile the soft keyboard with whatever
                      // input handler GPUI ended up wanting registered (it takes and sets the
                      // handler on every paint; only the post-frame state is real focus).
-@@ -900,3 +951,12 @@ impl<T> ContextFor<T> for Option<T> {
+@@ -903,3 +954,12 @@ impl<T> ContextFor<T> for Option<T> {
          self.ok_or_else(|| anyhow::anyhow!(msg))
      }
  }
@@ -240,7 +240,7 @@ index 5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5..aebcb364f0d611500cf1c2993d0468aa
 +    Duration::from_millis(millis + rounded)
 +}
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index bdd5304b2ae5ac75e8664d28cc90d8a4ac4c0e4d..11812013c17519c603140ae5c3a87cb269427607 100644
+index 5ecfeb4b29e1c49c27670b61c32359df560756e8..7638851a0b3bf82b0cd3555c0f06830c189e9193 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
 @@ -3,6 +3,7 @@ use std::{
@@ -251,7 +251,7 @@ index bdd5304b2ae5ac75e8664d28cc90d8a4ac4c0e4d..11812013c17519c603140ae5c3a87cb2
  };
  
  use android_activity::input::{ImeOptions, TextInputState, TextSpan};
-@@ -221,6 +222,9 @@ pub(crate) struct AndroidWindow {
+@@ -225,6 +226,9 @@ pub(crate) struct AndroidWindow {
      /// Mirrors whether the surface is currently alive. Read by `draw` to skip
      /// frames that arrive after `surfaceDestroyed`.
      surface_alive: Cell<bool>,
@@ -261,7 +261,7 @@ index bdd5304b2ae5ac75e8664d28cc90d8a4ac4c0e4d..11812013c17519c603140ae5c3a87cb2
  }
  
  impl AndroidWindow {
-@@ -275,6 +279,7 @@ impl AndroidWindow {
+@@ -279,6 +283,7 @@ impl AndroidWindow {
              gpu_context,
              surface: Mutex::new(None),
              surface_alive: Cell::new(false),
@@ -269,7 +269,7 @@ index bdd5304b2ae5ac75e8664d28cc90d8a4ac4c0e4d..11812013c17519c603140ae5c3a87cb2
              touches: RefCell::new(super::input::TouchTracker::default()),
          }
      }
-@@ -319,6 +324,9 @@ impl AndroidWindow {
+@@ -323,6 +328,9 @@ impl AndroidWindow {
          native_window: NativeWindow,
          physical_size: Size<DevicePixels>,
      ) -> Result<()> {
@@ -279,7 +279,7 @@ index bdd5304b2ae5ac75e8664d28cc90d8a4ac4c0e4d..11812013c17519c603140ae5c3a87cb2
          let surface = WindowSurface(native_window);
          *self.surface.lock() = Some(surface.clone());
          self.surface_alive.set(true);
-@@ -680,6 +688,17 @@ impl AndroidWindow {
+@@ -684,6 +692,17 @@ impl AndroidWindow {
          }
      }
  
@@ -297,7 +297,7 @@ index bdd5304b2ae5ac75e8664d28cc90d8a4ac4c0e4d..11812013c17519c603140ae5c3a87cb2
      pub(crate) fn dispatch_request_frame(&self, options: RequestFrameOptions) {
          invoke_callback(self, |callbacks| {
              if let Some(handler) = callbacks.request_frame.as_mut() {
-@@ -1082,6 +1101,13 @@ impl PlatformWindow for AndroidWindow {
+@@ -1086,6 +1105,13 @@ impl PlatformWindow for AndroidWindow {
          self.callbacks.borrow_mut().request_frame = Some(callback);
      }
  

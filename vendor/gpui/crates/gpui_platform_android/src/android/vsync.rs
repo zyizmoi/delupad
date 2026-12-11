@@ -41,7 +41,7 @@ use std::{
         mpsc,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use android_activity::AndroidAppWaker;
@@ -94,9 +94,21 @@ struct Shared {
     due: AtomicBool,
     /// Stop the helper.
     stopped: AtomicBool,
-    /// No clock (no `AChoreographer`): `take_due` answers true so a draw still follows every
-    /// event that wakes the loop, as it did before delu 0109.
+    /// No clock (no `AChoreographer`): while frames are wanted, `take_due` answers true once per
+    /// [`DEGRADED_PERIOD`] and the loop sleeps until the next one ([`VsyncClock::degraded_wait`]).
+    /// Input still draws at once. It used to answer true always, which spun the loop at a full
+    /// core with nothing to draw (repo review V02-07).
     degraded: bool,
+}
+
+/// The frame period of the degraded clock: 60 Hz, the rate every panel supports.
+const DEGRADED_PERIOD: Duration = Duration::from_millis(16);
+
+/// How long until the degraded clock's next frame, given the last one: zero when it is due.
+fn degraded_remaining(last: Option<Instant>, now: Instant) -> Duration {
+    last.map_or(Duration::ZERO, |last| {
+        DEGRADED_PERIOD.saturating_sub(now.saturating_duration_since(last))
+    })
 }
 
 /// The display's frame clock. Dropping it stops the helper thread.
@@ -106,6 +118,8 @@ pub(crate) struct VsyncClock {
     /// The helper's Linux thread id, for the ADPF session (delu 0122). `None` in the degraded
     /// clock, where there is no helper to name.
     tid: Option<i32>,
+    /// The degraded clock's last frame; unused by the real clock.
+    last_tick: std::sync::Mutex<Option<Instant>>,
 }
 
 impl VsyncClock {
@@ -135,6 +149,7 @@ impl VsyncClock {
                     shared,
                     thread: Some(thread),
                     tid: Some(tid),
+                    last_tick: std::sync::Mutex::new(None),
                 },
                 None => {
                     let _ = thread.join();
@@ -164,6 +179,7 @@ impl VsyncClock {
             }),
             thread: None,
             tid: None,
+            last_tick: std::sync::Mutex::new(None),
         }
     }
 
@@ -183,6 +199,10 @@ impl VsyncClock {
     /// per drawn frame on the phone, about 150 µs of a little core each, for the one callback the
     /// display takes.
     pub(crate) fn arm(&self, delay: Option<Duration>) {
+        if self.shared.degraded {
+            self.shared.wanting.store(true, Ordering::Release);
+            return;
+        }
         let Some(looper) = self.shared.looper.get() else {
             return;
         };
@@ -206,9 +226,28 @@ impl VsyncClock {
     /// Whether the display scheduled a frame since the last call.
     pub(crate) fn take_due(&self) -> bool {
         if self.shared.degraded {
-            return true;
+            if !self.shared.wanting.load(Ordering::Acquire) {
+                return false;
+            }
+            let now = Instant::now();
+            let mut last = self.last_tick.lock().unwrap_or_else(|e| e.into_inner());
+            if degraded_remaining(*last, now).is_zero() {
+                *last = Some(now);
+                return true;
+            }
+            return false;
         }
         self.shared.due.swap(false, Ordering::AcqRel)
+    }
+
+    /// For the degraded clock while frames are wanted, how long the loop may block before the
+    /// next frame is due; `None` otherwise (the real clock wakes the loop itself).
+    pub(crate) fn degraded_wait(&self) -> Option<Duration> {
+        if !self.shared.degraded || !self.shared.wanting.load(Ordering::Acquire) {
+            return None;
+        }
+        let last = *self.last_tick.lock().unwrap_or_else(|e| e.into_inner());
+        Some(degraded_remaining(last, Instant::now()))
     }
 }
 
@@ -293,5 +332,28 @@ unsafe extern "C" fn on_vsync(_frame_time_nanos: c_long, data: *mut c_void) {
     shared.due.store(true, Ordering::Release);
     if let Some(waker) = &shared.waker {
         waker.wake();
+    }
+}
+
+#[cfg(test)]
+mod degraded_tests {
+    use super::{DEGRADED_PERIOD, degraded_remaining};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_first_degraded_frame_is_due_at_once() {
+        assert_eq!(degraded_remaining(None, Instant::now()), Duration::ZERO);
+    }
+
+    #[test]
+    fn the_next_degraded_frame_waits_out_the_period() {
+        let last = Instant::now();
+        let left = degraded_remaining(Some(last), last + Duration::from_millis(5));
+        assert_eq!(left, DEGRADED_PERIOD - Duration::from_millis(5));
+        assert_eq!(degraded_remaining(Some(last), last + DEGRADED_PERIOD), Duration::ZERO);
+        assert_eq!(
+            degraded_remaining(Some(last), last + Duration::from_secs(3)),
+            Duration::ZERO
+        );
     }
 }

@@ -15,7 +15,7 @@
 # contender steals a live holder once the dir is older than the stale
 # window. Such holders must heartbeat instead (touch the dir every 60 s):
 #   pixel_lock_acquire && trap pixel_lock_release EXIT
-#   while true; do pixel_lock_heartbeat; sleep 60; done
+#   pixel_lock_heartbeat_loop & hb_pid=$!   (exits when the holder dies)
 # A dead holder stops touching, its dir ages past the window, and only then
 # is the lock stolen. Never `exec sleep` a namespace pid as the holder.
 #
@@ -44,9 +44,13 @@ pixel_lock_stale() {
   # its step runs.
   local dir pid age stale_s
   dir=$(pixel_lock_dir)
+  [[ -d "$dir" ]] || return 1
   pid=$(pixel_lock_holder)
-  [[ -n "$pid" ]] || return 1
-  kill -0 "$pid" 2>/dev/null && return 1
+  # A dir with no pid file is a holder that died between mkdir and writing
+  # its pid (or a hand-made dir): it goes stale on age alone.
+  if [[ -n "$pid" ]]; then
+    kill -0 "$pid" 2>/dev/null && return 1
+  fi
   stale_s=${DELU_PIXEL_LOCK_STALE_S:-300}
   age=$(python3 -c 'import os, sys, time; print(int(time.time() - os.path.getmtime(sys.argv[1])))' "$dir" 2>/dev/null || echo 0)
   (( age > stale_s ))
@@ -54,17 +58,29 @@ pixel_lock_stale() {
 
 
 pixel_lock_acquire() {
-  local dir pid tries=0
+  local dir pid seen moved tries=0
   dir=$(pixel_lock_dir)
   while (( tries < 3 )); do
     if mkdir "$dir" 2>/dev/null; then
       printf '%s\n' "$$" > "$dir/pid"
       return 0
     fi
+    seen=$(pixel_lock_holder)
     if pixel_lock_stale; then
       # Stale lock: the holder died without releasing. Rename it away
       # atomically (only one stealer wins the mv), then retry the mkdir.
-      mv "$dir" "$dir.stale.$$" 2>/dev/null && rm -rf -- "$dir.stale.$$"
+      # Between the stale check and the mv another contender may have
+      # stolen the dead lock and taken a fresh one: the renamed dir then
+      # holds a different (live) pid, so put it back and give up.
+      moved="$dir.stale.$$"
+      if mv "$dir" "$moved" 2>/dev/null; then
+        pid=$(cat "$moved/pid" 2>/dev/null || true)
+        if [[ "$pid" != "$seen" ]] || { [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; }; then
+          mv "$moved" "$dir" 2>/dev/null || rm -rf -- "$moved"
+          return 1
+        fi
+        rm -rf -- "$moved"
+      fi
       tries=$((tries + 1))
       continue
     fi
@@ -91,6 +107,28 @@ pixel_lock_heartbeat() {
   if [[ "$(pixel_lock_holder)" == "$$" ]]; then
     touch "$dir"
   fi
+}
+
+# The heartbeat loop for a holder script: touches the lock every
+# DELU_PIXEL_LOCK_HEARTBEAT_S (default 60) seconds while the holder lives.
+# Run it in the background from the holding shell:
+#   pixel_lock_heartbeat_loop & hb_pid=$!
+# A subshell sees the parent's $$, so a bare `while true; do
+# pixel_lock_heartbeat; sleep 60; done &` keeps touching after the holder
+# is SIGKILLed and the lock is never stolen (repo review I03-05). This loop
+# exits once the holder pid is gone (it runs in the holder's pid namespace,
+# so kill -0 sees it).
+pixel_lock_heartbeat_loop() {
+  local holder=$$ every=${DELU_PIXEL_LOCK_HEARTBEAT_S:-60} waited
+  while kill -0 "$holder" 2>/dev/null; do
+    pixel_lock_heartbeat
+    waited=0
+    while (( waited < every )); do
+      sleep 1
+      kill -0 "$holder" 2>/dev/null || return 0
+      waited=$((waited + 1))
+    done
+  done
 }
 
 # Send one `adb shell input` command only under our lease and only while
