@@ -3054,8 +3054,8 @@ fn stream_registration_cost(cx: &mut TestAppContext) {
 #[gpui::test]
 fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
     // A sibling test may leave the motion clock frozen mid-glide; this asserts the settled
-    // layout, so paint at layout positions. Each width opens fresh (a cold layout, as in
-    // production at that window size) rather than resizing in place.
+    // layout, so paint at layout positions on the real clock. Each width opens fresh (a cold
+    // layout, as in production at that window size) rather than resizing in place.
     crate::design::motion::freeze(None);
     crate::design::motion::set_reflow_for_test(false);
     crate::design::motion::set_test_level(None);
@@ -3064,11 +3064,17 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
         let (ws, cx) = open_with_text(cx, text);
         let (body, _) = text_block(&ws, cx);
         let title = crate::editor::core::TITLE;
-        // Settle first: a cold open can still be gliding (the sidebar landing, the re-wrap)
-        // on a thread a sibling test left mid-animation; the settled layout is the claim.
-        // Probe frame by frame until title and body agree (bounded), then assert for good.
+        // Settle first: a cold open glides on the real clock (the sidebar landing, the
+        // title's travel, the stream-in), so probe frame by frame until title and body
+        // agree (bounded), then assert for good. Back-to-back draws alone race those
+        // glides on a fast, warm machine — 40 draws can span less wall time than the
+        // landing — so step the harness clock and sleep a frame between draws: the bound
+        // is wall time past every glide, not a draw count (the settle loop
+        // `text_drag_escape_settles` uses).
         let mut settled = None;
-        for _ in 0..40 {
+        for _ in 0..200 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
             gpui::start_glyph_probe();
             draw(cx, &ws, (w, h));
             let taken = gpui::take_glyph_probe();
@@ -3099,6 +3105,7 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
                 settled = Some((title_x, body_x, body_right));
                 break;
             }
+            std::thread::sleep(std::time::Duration::from_millis(4));
         }
         let (title_x, body_x, body_right) =
             settled.unwrap_or_else(|| panic!("{w}x{h}: title and body never settled to one edge"));
