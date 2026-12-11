@@ -50,8 +50,8 @@ LOG_FILE="$(mktemp -t delu-sync-workerd.XXXXXX.log)"
 PERSIST_DIR="$(mktemp -d -t delu-sync-workerd-state.XXXXXX)"
 cleanup() {
   [ -n "${WPID:-}" ] && kill "$WPID" 2>/dev/null || true
-  rm -f .dev.vars
-  rm -rf "$PERSIST_DIR"
+  rm -f .dev.vars "$LOG_FILE"
+  rm -rf "$PERSIST_DIR" build .wrangler
 }
 trap cleanup EXIT INT TERM
 
@@ -62,7 +62,7 @@ WPID=$!
 # Wait (bounded) for the local server to answer.
 ready=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
-  if node -e "fetch('http://127.0.0.1:$PORT/nope').then(() => process.exit(0)).catch(() => process.exit(1))" 2>/dev/null; then
+  if node -e "fetch('http://127.0.0.1:$PORT/nope').then(async (r) => process.exit((await r.json()).error?.code === 'not_found' ? 0 : 1)).catch(() => process.exit(1))" 2>/dev/null; then
     ready=1
     break
   fi

@@ -19,8 +19,8 @@ use delu_crypt::{
 use delu_ports::SequenceRandomSource;
 use delu_sync_server::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue};
 use delu_sync_server::{
-    BlobState, CreationGate, Limits, PutOutcome, Request, Response, ServerConfig, Store,
-    VaultState, handle, purge_if_due,
+    BlobState, CreationGate, Limits, PutOutcome, RateClass, Request, Response, ServerConfig, Store,
+    VaultRecord, VaultState, handle, purge_if_due,
 };
 use ed25519_dalek::SigningKey;
 use x25519_dalek::StaticSecret;
@@ -426,4 +426,43 @@ fn fresh_database_has_no_tables_until_creation() {
     let resp = handle(&mut store, &config, req, NOW, &mut rng);
     assert_eq!(resp.status, 201);
     assert!(exec.table_count() >= 9, "schema created at creation");
+}
+
+#[test]
+fn rate_window_reloads_persisted_count_after_instance_reset() {
+    // V2: past half the limit the count is persisted lazily (at 30,
+    // then every 6); a fresh store instance (hibernation wake)
+    // reloads it instead of starting from zero.
+    let exec = RusqliteExec::new();
+    let vault = VaultId::from_bytes([7; 16]);
+    let mut first = SqlStore::new(exec.clone());
+    first
+        .create_vault(VaultRecord {
+            vault_id: vault,
+            slot: vec![1, 2, 3],
+            enrol_pub: [7; 32],
+            state: VaultState::Active,
+        })
+        .expect("create vault");
+    for _ in 0..35 {
+        assert!(first.rate_allow(&vault, RateClass::Changes, NOW, 60));
+    }
+    drop(first);
+    let mut second = SqlStore::new(exec.clone());
+    let mut allowed = 0;
+    while second.rate_allow(&vault, RateClass::Changes, NOW, 60) {
+        allowed += 1;
+        assert!(allowed <= 100, "runaway window");
+    }
+    assert_eq!(allowed, 30);
+    let rows = exec
+        .exec(
+            "SELECT bucket, count FROM rate_persist WHERE counter_key = 'changes'",
+            &[],
+        )
+        .expect("persisted row");
+    assert_eq!(
+        rows.first().and_then(|r| r.get(1)),
+        Some(&SqlValue::Integer(60))
+    );
 }
