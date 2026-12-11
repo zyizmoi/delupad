@@ -1787,3 +1787,43 @@ fn the_phone_aa_opens_the_format_group_and_highlight_still_works(cx: &mut TestAp
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// F3 (android sweep): a touch long-press selection showed handles and the bar but no
+/// `--sel` fill behind the glyphs (device pixel-verified, both themes). The selection
+/// segments the editor paints must reach the touch selection.
+#[gpui::test]
+fn phone_touch_selection_paints_its_fill(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 5) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(3),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    // The finger is still down and the selection is live; its fill must paint this frame.
+    crate::editor::text::deco_probe::start();
+    draw(cx, &ws, (390., 844.));
+    let deco = crate::editor::text::deco_probe::take();
+    assert!(
+        deco.iter()
+            .any(|(id, k, r, _, _)| *id == block.0 && *k == "selection" && !r.is_empty()),
+        "the touch selection paints its fill: {deco:?}"
+    );
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(3),
+        phase: gpui::TouchPhase::Ended,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
