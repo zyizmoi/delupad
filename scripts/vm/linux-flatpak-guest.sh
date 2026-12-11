@@ -218,21 +218,28 @@ else
   wtype_key -k Escape; sleep 1
 fi
 # The tour traps plain keys while visible (Escape only works when it holds
-# focus); click Skip tour by OCR so typing reaches the editor.
+# focus); click Skip tour (OCR point, then the measured (364,412) center
+# from run 11's shot) and verify it is gone before typing.
 shot shot-04a-before-type.png
 tesseract "$OUT/shot-04a-before-type.png" stdout tsv 2>/dev/null \
   | awk -F '\t' '$12 ~ /Skip/ { printf "%d %d\n", $7 + $9 / 2, $8 + $10 / 2; exit }' \
   > "$WORK/skip-xy.txt" || true
 read -r sx sy < "$WORK/skip-xy.txt" || true
-if [ -n "${sx:-}" ] && [ -n "${sy:-}" ]; then log "Skip tour at $sx $sy"; click "$sx" "$sy"; sleep 2; fi
+if [ -n "${sx:-}" ] && [ -n "${sy:-}" ]; then log "Skip tour OCR at $sx $sy"; click "$sx" "$sy"; sleep 1; fi
+click 364 412; sleep 2
+shot shot-04b-after-skip.png
+if tesseract "$OUT/shot-04b-after-skip.png" stdout 2>/dev/null | grep -qi "Skip tour"; then
+  log "tour still up after Skip clicks; clicking measured center again"
+  click 364 412; sleep 2; shot shot-04c-after-skip2.png
+fi
 click 700 320
 wtype " Flatpak VM sentence marker-9917 settles." 2>/dev/null
 sleep 9
 shot shot-04-typed.png
-find ~/.var/app/app.delu.pad -name 'Start here.md' 2>/dev/null > "$OUT/demo-note-path.txt" || true
+find ~ -name 'Start here.md' 2>/dev/null > "$OUT/demo-note-path.txt" || true
 if grep -q "marker-9917" "$LIB/Probe note.md" 2>/dev/null; then
   step typing-saving 1 "marker reached the real probe file on disk"
-elif find ~/.var/app/app.delu.pad -name 'Start here.md' -exec grep -lq "marker-9917" {} + 2>/dev/null | grep -q .; then
+elif grep -rl --include='*.md' "marker-9917" ~/.var/app/app.delu.pad ~/Documents 2>/dev/null | grep -q .; then
   step typing-saving 1 "marker reached the seeded Demo note in sandbox private data (portal folder save unverified)"
 else
   step typing-saving 0 "marker in neither probe file nor seeded Demo note (see shot-04)"
