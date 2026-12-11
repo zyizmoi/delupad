@@ -200,8 +200,8 @@ fn two(live: Div, still: Div) -> Div {
         .flex()
         .flex_col()
         .gap(px(32.))
-        .child(group("可操作", live))
-        .child(group("状态对照", still))
+        .child(group("Live", live))
+        .child(group("Still states", still))
 }
 
 // ---- 按钮 ----
@@ -835,8 +835,8 @@ pub fn badges(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         .flex()
         .flex_col()
         .gap(px(32.))
-        .child(group("可操作", live))
-        .child(group("只读", still))
+        .child(group("Live", live))
+        .child(group("Read-only", still))
 }
 
 // ---- 菜单 ----
@@ -862,7 +862,7 @@ fn act(id: impl Into<ElementId>, label: &'static str, cx: &mut Cx) -> MenuItem {
         .label(label)
         .on_click(tap(cx, move |g, _, cx| {
             g.open = None;
-            g.say(format!("点了「{label}」"), cx);
+            g.say(format!("Clicked \"{label}\""), cx);
         }))
 }
 
@@ -1259,9 +1259,9 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .flex()
         .flex_col()
         .gap(px(32.))
-        .child(group("可操作 · 应用", app))
-        .child(group("可操作 · 字段", table))
-        .child(group("子菜单和状态对照", still))
+        .child(group("Live · app", app))
+        .child(group("Live · fields", table))
+        .child(group("Submenus and still states", still))
 }
 
 // ---- 对话框 ----
@@ -1865,7 +1865,7 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .flex()
         .flex_col()
         .gap(px(32.))
-        .child(group("可操作", live))
+        .child(group("Live", live))
 }
 
 // ---- 工具栏 ----
@@ -2028,7 +2028,7 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         .flex()
         .flex_col()
         .gap(px(32.))
-        .child(group("可操作", live))
+        .child(group("Live", live))
 }
 
 // ---- 表格 ----
@@ -2366,7 +2366,7 @@ pub fn glyph_transform(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         },
     );
     let still = item(
-        "38 px 普通绘制（scale 1.0 对照）",
+        "38 px plain paint (scale 1.0 comparison)",
         div()
             .border_1()
             .border_color(color::border())
@@ -2392,10 +2392,10 @@ pub fn history_morph(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         t,
     };
     group(
-        "可操作",
+        "Live",
         row()
             .child(item(
-                "History scrub：旧版 → 新版（拖动滑杆）",
+                "History scrub: old → new (drag the slider)",
                 div().w(px(560.)).child(blend),
             ))
             .child(item("Slider", slider(g, cx))),
