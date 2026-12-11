@@ -543,12 +543,10 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
                 // fresh first sync. Nothing has shipped; no migration.
                 // A NEWER build's state (FM9) is refused, never
                 // overwritten by this older build.
-                if state.version > STATE_VERSION {
-                    Err(EngineError::BadState)
-                } else if state.version == STATE_VERSION {
-                    Ok(state)
-                } else {
-                    Ok(SyncState::default())
+                match state.version.cmp(&STATE_VERSION) {
+                    std::cmp::Ordering::Greater => Err(EngineError::BadState),
+                    std::cmp::Ordering::Equal => Ok(state),
+                    std::cmp::Ordering::Less => Ok(SyncState::default()),
                 }
             }
             None => Ok(SyncState::default()),
@@ -1490,9 +1488,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         expected_hash: &str,
         had_old: bool,
     ) -> Result<Result<(), SkipReason>, EngineError> {
-        let vault_path = match VaultPath::new(path) {
-            Ok(p) => p,
-            Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+        let Ok(vault_path) = VaultPath::new(path) else {
+            return Ok(Err(SkipReason::UnwritablePath));
         };
         if had_old {
             let old_bytes = match self.vault.read(&vault_path).await {
@@ -1526,9 +1523,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         path: &str,
         expected_hash: &str,
     ) -> Result<Result<(), SkipReason>, EngineError> {
-        let vault_path = match VaultPath::new(path) {
-            Ok(p) => p,
-            Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+        let Ok(vault_path) = VaultPath::new(path) else {
+            return Ok(Err(SkipReason::UnwritablePath));
         };
         let old_bytes = match self.vault.read(&vault_path).await {
             Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
@@ -1607,7 +1603,9 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
 
     /// Applies one planner decision. Skipped paths are recorded and keep
     /// their previous base entry (round transaction, §7.4 revision).
-    #[allow(clippy::too_many_arguments)]
+    // Reason: one match over the four plan actions with per-action skip
+    // recording; splitting it would scatter the failure table (FM4).
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn apply_plan(
         &mut self,
         plan: &crate::planner::PathPlan,
@@ -1650,10 +1648,10 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         Ok(()) => {}
                         Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
                     }
-                } else if old_file.is_some() {
-                    if let Err(reason) = self.remove_path(path, &expected).await? {
-                        record_skip(skipped_dirty, skip_reasons, path, reason);
-                    }
+                } else if old_file.is_some()
+                    && let Err(reason) = self.remove_path(path, &expected).await?
+                {
+                    record_skip(skipped_dirty, skip_reasons, path, reason);
                 }
                 Ok(())
             }
@@ -2359,6 +2357,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 )
                 .await?;
                 let skipped_before = report.skipped_dirty.len();
+                let reasons_before = report.skip_reasons.len();
                 self.apply_plan(
                     plan,
                     &local,
@@ -2370,13 +2369,21 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 )
                 .await?;
                 if report.skipped_dirty.len() > skipped_before {
-                    self.append_journal(
-                        &mut journal,
-                        JournalRecord::DropIntent {
-                            path: plan.path.clone(),
-                        },
-                    )
-                    .await?;
+                    // I/O-refused applies keep their intent (FI5): the
+                    // retry reuses a landed copy instead of minting a
+                    // second one. Other refusals drop it and replan.
+                    let io_skip = report.skip_reasons[reasons_before..]
+                        .iter()
+                        .any(|r| r.reason == SkipReason::UnwritablePath);
+                    if !io_skip {
+                        self.append_journal(
+                            &mut journal,
+                            JournalRecord::DropIntent {
+                                path: plan.path.clone(),
+                            },
+                        )
+                        .await?;
+                    }
                     continue;
                 }
             }
