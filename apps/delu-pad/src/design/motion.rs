@@ -502,6 +502,13 @@ pub fn set_os_reduced(on: bool) {
         OS_REDUCED.store(on, Ordering::Relaxed);
     }
 }
+
+/// Android's "Remove animations" switch, as the system reports it: the animator duration
+/// scale is 0 when animations are removed and 1 (or more) otherwise. Pure, so the mapping
+/// is a test; the JNI read lives in `android/power.rs`.
+pub fn os_reduced_for_scale(scale: i32) -> bool {
+    scale == 0
+}
 /// Records the Motion setting (`settings::apply`).
 pub fn set_level(level: Level) {
     #[cfg(test)]
@@ -1831,6 +1838,14 @@ mod tests {
         assert_eq!(level(), Level::Off);
         set_test_level(None);
         crate::design::paper::set(PaperPref::Auto, PowerSignals::NONE);
+    }
+
+    #[test]
+    fn the_android_duration_scale_maps_only_zero_to_reduced() {
+        assert!(os_reduced_for_scale(0));
+        assert!(!os_reduced_for_scale(1));
+        assert!(!os_reduced_for_scale(2));
+        assert!(!os_reduced_for_scale(-1));
     }
 
     const CURVES: [fn(f32) -> f32; 6] = [
