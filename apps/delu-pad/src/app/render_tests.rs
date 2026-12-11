@@ -64,22 +64,23 @@ use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
 
 thread_local! {
-    /// The last fixture library this thread made and no longer needs once the
-    /// next test helper runs here (A16-04): test threads are reused, so this
-    /// bounds leftovers to one per thread instead of one per test.
-    static PREVIOUS_TEST_DIR: std::cell::RefCell<Option<std::path::PathBuf>> =
-        const { std::cell::RefCell::new(None) };
+    /// Recent fixture libraries this thread made (A16-04): test threads are reused, so
+    /// older ones are removed here instead of accumulating one per test. A test may
+    /// hold several libraries at once (two top-level folders), so only dirs beyond
+    /// the most recent few go — deleting the previous dir broke those tests.
+    static PREVIOUS_TEST_DIRS: std::cell::RefCell<Vec<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Remember a just-created fixture library on this thread, removing the
-/// previous test's (A16-04). Only the same thread's earlier dir goes: other
+/// Remember a just-created fixture library on this thread, removing only the
+/// oldest retained ones (A16-04). Only this thread's earlier dirs go: other
 /// threads and other test processes keep theirs.
 fn track_test_dir(dir: &std::path::Path) {
-    PREVIOUS_TEST_DIR.with(|p| {
+    PREVIOUS_TEST_DIRS.with(|p| {
         let mut p = p.borrow_mut();
-        if let Some(old) = p.replace(dir.to_path_buf())
-            && old != dir
-        {
+        p.push(dir.to_path_buf());
+        while p.len() > 8 {
+            let old = p.remove(0);
             let _ = std::fs::remove_dir_all(old);
         }
     });
@@ -87,7 +88,6 @@ fn track_test_dir(dir: &std::path::Path) {
 
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     crate::test_state::fresh(cx);
-    crate::design::motion::freeze(None);
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
@@ -333,7 +333,6 @@ fn open_files_with<'a>(
     open_first: bool,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     crate::test_state::fresh(cx);
-    crate::design::motion::freeze(None);
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
@@ -404,7 +403,6 @@ fn open_in_subfolder_titled<'a>(
     std::path::PathBuf,
 ) {
     crate::test_state::fresh(cx);
-    crate::design::motion::freeze(None);
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(dir.join("Essays")).expect("temp library");
@@ -953,7 +951,6 @@ fn open_bytes_with<'a>(
     open_first: bool,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     crate::test_state::fresh(cx);
-    crate::design::motion::freeze(None);
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
