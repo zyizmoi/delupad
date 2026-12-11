@@ -134,6 +134,8 @@ pub fn pair_key(secret: &[u8; 32], ctx: PairContext) -> Result<Zeroizing<[u8; 32
 ///
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails (an internal-lengths error).
+// Reason: the arguments are the transcript (§7.2 step 6) in its fixed order;
+// each is a distinct key or id, and the function is the format's one definition.
 #[allow(clippy::too_many_arguments)]
 pub fn manual_pair_key(
     early_pair_key: &[u8; 32],
@@ -156,10 +158,21 @@ pub fn manual_pair_key(
     Ok(Zeroizing::new(hkdf32(early_pair_key, &info)?))
 }
 
+/// Characters a device name may not hold: controls (C0, DEL, C1), line and
+/// paragraph separators, and the zero-width and bidi formatting characters
+/// that could make the approval sheet or the roster show a spoofed label.
+fn forbidden_in_device_name(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        )
+}
+
 fn validate_device_name(name: &str) -> Result<(), Error> {
     if name.is_empty()
         || name.len() > MAX_DEVICE_NAME_LEN
-        || name.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || name.chars().any(forbidden_in_device_name)
     {
         return Err(Error::BadPairingPayload);
     }
@@ -176,7 +189,8 @@ pub struct JoinPayload {
     pub x25519_public: [u8; 32],
     /// The joiner's ephemeral X25519 public key.
     pub ephemeral_public: [u8; 32],
-    /// The joiner's device name (1–128 bytes, no control characters).
+    /// The joiner's device name (1–128 bytes; no control, line-separator,
+    /// zero-width or bidi formatting characters).
     pub device_name: String,
 }
 
@@ -759,6 +773,8 @@ pub fn verify_wrap_signature(
 ///
 /// # Errors
 /// As [`seal_wrap`], plus [`Error::Kdf`] from the transcript derivation.
+// Reason: `seal_wrap`'s inputs plus the PAKE key and the approver's X25519
+// secret the transcript needs; grouping them would only rename the list.
 #[allow(clippy::too_many_arguments)]
 pub fn seal_wrap_manual<R: RandomSource>(
     rng: &mut R,
@@ -791,6 +807,8 @@ pub fn seal_wrap_manual<R: RandomSource>(
 ///
 /// # Errors
 /// As [`open_wrap`], plus [`Error::Kdf`] from the transcript derivation.
+// Reason: `open_wrap`'s inputs plus the PAKE key and the hello the
+// transcript is bound to; each is a distinct key that must be checked.
 #[allow(clippy::too_many_arguments)]
 pub fn open_wrap_manual(
     recipient_static: &StaticSecret,
@@ -913,6 +931,41 @@ mod tests {
             open_join(&f.key, f.ctx, &sealed[..20]),
             Err(Error::TooShort)
         );
+        // Control, line-break, zero-width and bidi characters are refused at
+        // seal time and on open.
+        for name in [
+            "Pho\u{202E}ne",
+            "Phone\u{2028}",
+            "\u{200B}Phone",
+            "Ph\u{2066}one",
+            "Phone\u{0085}",
+            "Phone\u{009B}",
+            "Phone\u{7F}",
+            "Phone\u{FEFF}",
+        ] {
+            let mut bad = f.joiner.clone();
+            bad.device_name = name.into();
+            let mut rng = SequenceRandomSource::repeated(1);
+            assert_eq!(
+                seal_join(&mut rng, &f.key, f.ctx, &bad),
+                Err(Error::BadPairingPayload),
+                "{name:?}"
+            );
+            let mut raw = vec![JOIN_VERSION];
+            raw.extend_from_slice(&[0u8; 96]);
+            raw.extend_from_slice(&u16::try_from(name.len()).expect("len").to_be_bytes());
+            raw.extend_from_slice(name.as_bytes());
+            assert_eq!(
+                JoinPayload::from_plaintext(&raw),
+                Err(Error::BadPairingPayload),
+                "{name:?}"
+            );
+        }
+        // Non-ASCII printable names are still fine.
+        let mut ok = f.joiner.clone();
+        ok.device_name = "Zoë's Pixel 7 · 電話".into();
+        let mut rng = SequenceRandomSource::repeated(1);
+        assert!(seal_join(&mut rng, &f.key, f.ctx, &ok).is_ok());
         // Oversized device name refused at seal time.
         let mut bad = f.joiner.clone();
         bad.device_name = "x".repeat(129);
