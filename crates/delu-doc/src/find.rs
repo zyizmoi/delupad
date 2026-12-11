@@ -34,7 +34,11 @@ pub fn find_re(text: &RichText, re: &Regex, limit: usize) -> Vec<Range<usize>> {
         .collect();
     re.find_iter(&text.text)
         .map(|m| m.range())
-        .filter(|r| !r.is_empty() && !raw.iter().any(|o| o.start < r.end && r.start < o.end))
+        .filter(|r| {
+            !r.is_empty()
+                && !raw.iter().any(|o| o.start < r.end && r.start < o.end)
+                && whole_graphemes(&text.text, r)
+        })
         .take(limit)
         .collect()
 }
@@ -80,7 +84,20 @@ pub fn replace_in(t: &mut RichText, r: Range<usize>, with: &str, plain: bool) {
     t.replace(r, &ins);
 }
 
-/// Case-insensitive, non-overlapping hits of `q` in `text`, skipping inline objects.
+/// True when `r` starts and ends between characters as the reader sees them: a hit on the `e`
+/// of a decomposed `e` + U+0301 would leave the accent behind when replaced (A04-02).
+fn whole_graphemes(text: &str, r: &Range<usize>) -> bool {
+    use unicode_segmentation::GraphemeCursor;
+    let at = |k: usize| {
+        GraphemeCursor::new(k, text.len(), true)
+            .is_boundary(text, 0)
+            .unwrap_or(true)
+    };
+    text.is_ascii() || (at(r.start) && at(r.end))
+}
+
+/// Case-insensitive, non-overlapping hits of `q` in `text`, skipping inline objects and hits
+/// that would split a character made of several code points.
 pub fn find_in(text: &RichText, q: &str) -> Vec<Range<usize>> {
     let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
     let q: Vec<char> = q.chars().map(fold).collect();
@@ -103,7 +120,9 @@ pub fn find_in(text: &RichText, q: &str) -> Vec<Range<usize>> {
         {
             let start = chars[i].0;
             let end = chars.get(i + q.len()).map_or(text.len(), |(o, _)| *o);
-            if !raw.iter().any(|r| r.start < end && start < r.end) {
+            if !raw.iter().any(|r| r.start < end && start < r.end)
+                && whole_graphemes(&text.text, &(start..end))
+            {
                 out.push(start..end);
                 i += q.len();
                 continue;
@@ -159,4 +178,23 @@ pub fn replace_all(
     // The selection's offsets may now be past the shortened text.
     core.fix_selection();
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hits_never_split_a_character() {
+        // `cafe` + U+0301: the `e` is half of one character.
+        let t = RichText::plain("cafe\u{301} cafe");
+        assert_eq!(find_in(&t, "cafe"), vec![7..11]);
+        let re = compile("cafe").unwrap().unwrap();
+        assert_eq!(find_re(&t, &re, MAX_HITS), vec![7..11]);
+        // A hit ending before the accented letter is whole.
+        assert_eq!(find_in(&t, "caf"), vec![0..3, 7..10]);
+        // An emoji sequence is one character too.
+        let t = RichText::plain("👨‍👩‍👧 👨");
+        assert_eq!(find_in(&t, "👨"), vec![19..23]);
+    }
 }
