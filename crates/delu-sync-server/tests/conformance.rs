@@ -1,7 +1,9 @@
 //! Black-box protocol scenarios for the Delu Sync server core (deploy doc
 //! §8), written against the sync-protocol §7.5 tables and run against the
-//! in-memory store. Requests are built and signed with `delu-crypt` exactly
+//! both stores (in-memory and `SqlStore` over SQLite — every scenario
+//! runs against each). Requests are built and signed with `delu-crypt`
 //! as a real client would; no sockets anywhere.
+#![cfg(not(target_arch = "wasm32"))]
 
 use base64::Engine as _;
 use delu_crypt::{
@@ -104,8 +106,8 @@ impl RandomSource for LcgRandom {
     }
 }
 
-struct Harness {
-    store: MemoryStore,
+struct Harness<S: TestStore = MemoryStore> {
+    store: S,
     config: ServerConfig,
     rng: LcgRandom,
     now_ms: i64,
@@ -113,10 +115,10 @@ struct Harness {
     vault_key: VaultKey,
 }
 
-impl Harness {
+impl<S: TestStore> Harness<S> {
     fn new(gate: CreationGate) -> Self {
         Self {
-            store: MemoryStore::new(),
+            store: S::fresh(),
             config: ServerConfig {
                 origin: ORIGIN.into(),
                 creation_gate: gate,
@@ -132,13 +134,16 @@ impl Harness {
 
     fn call(&mut self, req: &Request) -> Response {
         let mut rng = SequenceRandomSource::new(self.rng_bytes(64));
-        handle(
+        let mut resp = handle(
             &mut self.store,
             &self.config,
             req.clone(),
             self.now_ms,
             &mut rng,
-        )
+        );
+        self.store.flush_pending(&self.vault_id, &mut resp);
+        assert!(!self.store.has_error(), "store recorded a SQL error");
+        resp
     }
 
     fn rng_bytes(&mut self, len: usize) -> Vec<u8> {
@@ -228,10 +233,9 @@ fn error_code(resp: &Response) -> String {
         .to_string()
 }
 
-#[test]
-fn create_vault_gate_and_duplicate() {
+fn create_vault_gate_and_duplicate_impl<S: TestStore>() {
     // Closed: refused even with a valid creator signature, nothing stored.
-    let mut closed = Harness::new(CreationGate::Closed);
+    let mut closed = Harness::<S>::new(CreationGate::Closed);
     let mut creator = Client::new(1);
     let resp = closed.create(&mut creator);
     assert_eq!(
@@ -241,7 +245,7 @@ fn create_vault_gate_and_duplicate() {
     assert!(closed.store.vault(&closed.vault_id).is_none());
 
     // Secret: wrong or missing secret refused; right secret creates.
-    let mut gated = Harness::new(CreationGate::Secret("s3cret".into()));
+    let mut gated = Harness::<S>::new(CreationGate::Secret("s3cret".into()));
     let mut creator = Client::new(1);
     let body = gated.create_body(&creator);
     let mut req = creator.signed("POST", "/v1/vaults", &body);
@@ -268,7 +272,7 @@ fn create_vault_gate_and_duplicate() {
     );
     // An empty configured secret is refused exactly like Closed (M2): no
     // header, and even an empty presented secret, both fail creation.
-    let mut empty = Harness::new(CreationGate::Secret(String::new()));
+    let mut empty = Harness::<S>::new(CreationGate::Secret(String::new()));
     let mut creator = Client::new(1);
     let body = empty.create_body(&creator);
     let req = creator.signed("POST", "/v1/vaults", &body);
@@ -284,9 +288,8 @@ fn create_vault_gate_and_duplicate() {
     assert!(empty.store.vault(&empty.vault_id).is_none());
 }
 
-#[test]
-fn create_vault_bad_signature_writes_nothing() {
-    let mut h = Harness::new(CreationGate::Open);
+fn create_vault_bad_signature_writes_nothing_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut creator = Client::new(2);
     let body = h.create_body(&creator);
     let mut req = creator.signed("POST", "/v1/vaults", &body);
@@ -299,9 +302,8 @@ fn create_vault_bad_signature_writes_nothing() {
     assert!(h.store.vault(&h.vault_id).is_none());
 }
 
-#[test]
-fn put_get_roundtrip_and_feed() {
-    let mut h = Harness::new(CreationGate::Open);
+fn put_get_roundtrip_and_feed_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let blob = BlobId::from_bytes([10; 16]);
@@ -322,9 +324,8 @@ fn put_get_roundtrip_and_feed() {
     );
 }
 
-#[test]
-fn bad_signature_put_writes_no_bytes_and_no_rows() {
-    let mut h = Harness::new(CreationGate::Open);
+fn bad_signature_put_writes_no_bytes_and_no_rows_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let blob = BlobId::from_bytes([11; 16]);
@@ -338,17 +339,16 @@ fn bad_signature_put_writes_no_bytes_and_no_rows() {
         (resp.status, error_code(&resp).as_str()),
         (401, "bad_signature")
     );
-    assert_eq!(h.store.blob_count(&h.vault_id), 0);
-    assert_eq!(h.store.change_count(&h.vault_id), 0);
+    assert_eq!(count_stored_blobs(&h.store, &h.vault_id), 0);
+    assert_eq!(count_stored_changes(&h.store, &h.vault_id), 0);
     // And the unsigned variant writes nothing either.
     let req = Client::unsigned("PUT", &path, &sealed);
     assert_eq!(h.call(&req).status, 401);
-    assert_eq!(h.store.blob_count(&h.vault_id), 0);
+    assert_eq!(count_stored_blobs(&h.store, &h.vault_id), 0);
 }
 
-#[test]
-fn idempotent_reput_and_conflict_on_different_bytes() {
-    let mut h = Harness::new(CreationGate::Open);
+fn idempotent_reput_and_conflict_on_different_bytes_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let blob = BlobId::from_bytes([12; 16]);
@@ -357,7 +357,7 @@ fn idempotent_reput_and_conflict_on_different_bytes() {
     // Identical bytes resent (seal-once write-ahead): 200, same seq, one row.
     let resp = h.put(&mut a, blob, &sealed);
     assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (200, Some(1)));
-    assert_eq!(h.store.change_count(&h.vault_id), 1);
+    assert_eq!(count_stored_changes(&h.store, &h.vault_id), 1);
     // Valid signature, different bytes under the same id: 409, original kept.
     let other = h.seal_blob(blob, Kind::DataBlob, b"two");
     let resp = h.put(&mut a, blob, &other);
@@ -369,9 +369,8 @@ fn idempotent_reput_and_conflict_on_different_bytes() {
     assert_eq!(got.body, sealed);
 }
 
-#[test]
-fn changes_cursor_paging() {
-    let mut h = Harness::new(CreationGate::Open);
+fn changes_cursor_paging_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     for i in 0..5u8 {
@@ -408,12 +407,11 @@ fn changes_cursor_paging() {
     );
 }
 
-#[test]
-fn concurrent_manifests_both_sequence() {
+fn concurrent_manifests_both_sequence_impl<S: TestStore>() {
     // Two devices publish manifests over the same parent: the server never
     // rejects for concurrency and sequences both; graph merge is the
     // client's slice-4 job (§7.4).
-    let mut h = Harness::new(CreationGate::Open);
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let mut b = Client::new(2);
@@ -454,9 +452,8 @@ fn enrol(h: &mut Harness, admin: &mut Client, device: &Client) {
     );
 }
 
-#[test]
-fn revoke_then_reads_and_writes_stop() {
-    let mut h = Harness::new(CreationGate::Open);
+fn revoke_then_reads_and_writes_stop_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let mut b = Client::new(2);
@@ -513,9 +510,8 @@ fn revoke_then_reads_and_writes_stop() {
     assert_eq!(h.get_blob(&mut a, blob).body, sealed);
 }
 
-#[test]
-fn wrong_scope_device_is_refused() {
-    let mut h = Harness::new(CreationGate::Open);
+fn wrong_scope_device_is_refused_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let mut reader = Client::new(5);
@@ -535,7 +531,6 @@ fn wrong_scope_device_is_refused() {
     );
 }
 
-#[test]
 // Reason: one black-box scenario scripted start to finish; splitting it would scatter the protocol sequence it exists to pin.
 #[allow(clippy::too_many_lines)]
 fn pairing_happy_path_forged_wrap_and_wrong_secret() {
@@ -759,9 +754,8 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret() {
     let _ = &mut joiner;
 }
 
-#[test]
-fn pairing_expires() {
-    let mut h = Harness::new(CreationGate::Open);
+fn pairing_expires_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let path = h.vpath("/pairings");
@@ -788,7 +782,6 @@ fn pairing_expires() {
     );
 }
 
-#[test]
 // Reason: one black-box scenario scripted start to finish (slot fetch, enrol, forgery, expiry), as above.
 #[allow(clippy::too_many_lines)]
 fn recovery_flow_slot_holder_enrols_nobody() {
@@ -957,9 +950,8 @@ fn recovery_flow_slot_holder_enrols_nobody() {
     let _ = &mut stranger;
 }
 
-#[test]
-fn clock_skew_answer_shape_and_order() {
-    let mut h = Harness::new(CreationGate::Open);
+fn clock_skew_answer_shape_and_order_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let path = h.vpath("/devices");
@@ -981,9 +973,8 @@ fn clock_skew_answer_shape_and_order() {
     );
 }
 
-#[test]
-fn rate_limit_and_oversize_codes() {
-    let mut h = Harness::new(CreationGate::Open);
+fn rate_limit_and_oversize_codes_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     h.config.limits.put_per_min = 2;
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -1000,10 +991,10 @@ fn rate_limit_and_oversize_codes() {
         (429, "rate_limited")
     );
     assert!(resp.header("Retry-After").is_some());
-    assert_eq!(h.store.change_count(&h.vault_id), 2);
+    assert_eq!(count_stored_changes(&h.store, &h.vault_id), 2);
 
     // Oversize data envelope (over the 2 MiB data cap) is 413.
-    let mut h2 = Harness::new(CreationGate::Open);
+    let mut h2 = Harness::<S>::new(CreationGate::Open);
     let mut a2 = Client::new(1);
     h2.create_open(&mut a2);
     let mut big = vec![0u8; 2 * 1024 * 1024 + 1];
@@ -1025,9 +1016,8 @@ fn rate_limit_and_oversize_codes() {
     );
 }
 
-#[test]
-fn vault_delete_grace_cancel_and_purge() {
-    let mut h = Harness::new(CreationGate::Open);
+fn vault_delete_grace_cancel_and_purge_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let blob = BlobId::from_bytes([70; 16]);
@@ -1089,12 +1079,11 @@ fn vault_delete_grace_cancel_and_purge() {
         (404, "vault_not_found")
     );
     assert!(h.store.vault(&h.vault_id).is_none());
-    assert_eq!(h.store.blob_count(&h.vault_id), 0);
+    assert_eq!(count_stored_blobs(&h.store, &h.vault_id), 0);
 }
 
-#[test]
-fn unknown_and_later_endpoints_answer_not_found() {
-    let mut h = Harness::new(CreationGate::Open);
+fn unknown_and_later_endpoints_answer_not_found_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let blob = BlobId::from_bytes([80; 16]);
@@ -1114,11 +1103,10 @@ fn unknown_and_later_endpoints_answer_not_found() {
     );
 }
 
-#[test]
-fn recovery_challenges_outstanding_survive_junk() {
+fn recovery_challenges_outstanding_survive_junk_impl<S: TestStore>() {
     // Stateless challenges (verification N2): nothing stored server-side to
     // evict, junk attempts consume nothing, each challenge answers once.
-    let mut h = Harness::new(CreationGate::Open);
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let wrapping = delu_crypt::recovery_wrapping_key(
@@ -1131,7 +1119,7 @@ fn recovery_challenges_outstanding_survive_junk() {
         },
     )
     .unwrap();
-    let get_challenge = |h: &mut Harness| -> ([u8; 32], i64) {
+    let get_challenge = |h: &mut Harness<S>| -> ([u8; 32], i64) {
         let path = h.vpath("/recovery-challenge");
         let resp = h.call(&Client::unsigned("GET", &path, b""));
         assert_eq!(resp.status, 200);
@@ -1148,7 +1136,7 @@ fn recovery_challenges_outstanding_survive_junk() {
     assert_ne!(c1, c2);
     let mut d1 = Client::new(6);
     let mut d2 = Client::new(7);
-    let enrol = |h: &mut Harness,
+    let enrol = |h: &mut Harness<S>,
                  device: &Client,
                  challenge: &[u8; 32],
                  wrapping: &delu_crypt::RecoveryWrappingKey,
@@ -1195,9 +1183,8 @@ fn recovery_challenges_outstanding_survive_junk() {
     let _ = (&mut d1, &mut d2);
 }
 
-#[test]
-fn revoked_cannot_cancel_or_approve_and_wrong_state_approve() {
-    let mut h = Harness::new(CreationGate::Open);
+fn revoked_cannot_cancel_or_approve_and_wrong_state_approve_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let mut b = Client::new(2);
@@ -1238,9 +1225,8 @@ fn revoked_cannot_cancel_or_approve_and_wrong_state_approve() {
     assert_eq!((resp.status, error_code(&resp).as_str()), (403, "revoked"));
 }
 
-#[test]
-fn join_body_over_cap_is_too_large() {
-    let mut h = Harness::new(CreationGate::Open);
+fn join_body_over_cap_is_too_large_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let path = h.vpath("/pairings");
@@ -1260,12 +1246,11 @@ fn join_body_over_cap_is_too_large() {
     );
 }
 
-#[test]
-fn join_status_poll_budget_is_per_session() {
+fn join_status_poll_budget_is_per_session_impl<S: TestStore>() {
     // Verification N1: unauthenticated polls of made-up pairing ids must
     // not spend the vault's authenticated changes budget, and one session's
     // poll budget does not starve another session or the changes feed.
-    let mut h = Harness::new(CreationGate::Open);
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     h.config.limits.changes_per_min = 2;
@@ -1296,9 +1281,8 @@ fn join_status_poll_budget_is_per_session() {
     );
 }
 
-#[test]
-fn manual_hello_and_pake_msg_flow() {
-    let mut h = Harness::new(CreationGate::Open);
+fn manual_hello_and_pake_msg_flow_impl<S: TestStore>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let path = h.vpath("/pairings");
@@ -1386,11 +1370,10 @@ fn b64_decode(text: &str) -> Vec<u8> {
         .unwrap()
 }
 
-#[test]
-fn lower_case_vault_id_in_path_is_refused() {
+fn lower_case_vault_id_in_path_is_refused_impl<S: TestStore>() {
     // Canonical text form only: a lower-case spelling must not reach the
     // store as the same vault (Worker: it would name a second object).
-    let mut h = Harness::new(CreationGate::Open);
+    let mut h = Harness::<S>::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let lower = h.vault_id.to_string().to_lowercase();

@@ -7,6 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+# cdylib is required by worker-build for wasm32 (it refuses to build
+# without it, slice-5 re-review m7); Cargo cannot target-gate
+# crate-type, so native builds also link the (unused) dynamic library.
 [lib]
 crate-type = ["cdylib", "rlib"]
 [dependencies]
