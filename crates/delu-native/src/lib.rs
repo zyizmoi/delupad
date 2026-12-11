@@ -54,6 +54,7 @@ mod fs_vault;
 mod ids;
 mod keychain;
 mod loopback;
+mod random;
 mod resolve;
 mod secrets;
 mod walk;
@@ -73,6 +74,7 @@ pub use fs_vault::FsVault;
 pub use ids::UlidGen;
 pub use keychain::KeyringSecretStore;
 pub use loopback::{LoopbackRedirect, parse_redirect_request};
+pub use random::OsRandomSource;
 pub use secrets::{FileFallback, NativeSecretStore, SecretBackend};
 pub use watch::{
     Change, ChangeKind, PathBatch, PathWatcher, ScriptedEvents, VaultWatcher, WatchBatch,

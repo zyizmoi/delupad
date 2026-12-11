@@ -1,7 +1,7 @@
 //! Ports (small traits) that keep platform code out of the Delu Pad core.
 //!
 //! Native, web and Android each supply adapters for [`Vault`], [`Clock`], [`IdGen`],
-//! [`SecretStore`] and [`HttpClient`]. This crate holds only the traits, their data types and,
+//! [`SecretStore`], [`HttpClient`] and [`RandomSource`]. This crate holds only the traits, their data types and,
 //! behind the `testing` feature, in-memory test doubles.
 //!
 //! Async methods return a [`PortFuture`]: `Send` on native, not `Send` on wasm32.
@@ -22,16 +22,16 @@ mod credential;
 mod error;
 mod future;
 mod http;
-mod oauth;
-mod path;
-mod secret;
-mod speech;
-mod vault;
-
 #[cfg(any(test, feature = "testing"))]
 mod http_testing;
+mod oauth;
+mod path;
+mod random;
+mod secret;
+mod speech;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
+mod vault;
 
 pub use browser_secret::EncryptedBrowserStore;
 pub use clock::{Clock, IdGen, ulid};
@@ -43,11 +43,12 @@ pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
 pub use http_testing::{Recorded, RecordingHttp, ReplayHttp, RequestHash};
 pub use oauth::{CallbackParams, OAuthRedirect};
 pub use path::{PathError, VaultPath};
+pub use random::RandomSource;
 pub use secret::{MemorySecretStore, SecretStore, SecretValue};
 pub use speech::{
     Availability, EndReason, MockSpeechEngine, SpeechEngine, SpeechEngineKind, SpeechError,
     SpeechEvent, SpeechOptions, SpeechSegment, SpeechWake, Unavailable,
 };
 #[cfg(any(test, feature = "testing"))]
-pub use testing::{FixedClock, MemoryVault, SeqIdGen};
+pub use testing::{FixedClock, MemoryVault, SeqIdGen, SequenceRandomSource};
 pub use vault::{Meta, Vault};
