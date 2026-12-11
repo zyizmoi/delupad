@@ -171,7 +171,7 @@ impl RenderOnce for Switch {
                     1.
                 } else {
                     at.map_or(1., |at| {
-                        (at.elapsed().as_secs_f32() / dur.as_secs_f32()).min(1.)
+                        (super::motion::since(at).as_secs_f32() / dur.as_secs_f32()).min(1.)
                     })
                 };
                 if k < 1. {

@@ -149,12 +149,24 @@ mod delu_settings;
 mod delu_shell;
 mod delu_sync;
 mod delu_theme;
-#[allow(dead_code, unused_imports)]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "compat re-export shim for editor/; some re-exports are used only by some targets"
+)]
 mod editor_theme;
-#[allow(dead_code, unused_imports)]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "compat re-export shim for editor/; some re-exports are used only by some targets"
+)]
 mod editor_ui;
 mod entries;
-#[allow(dead_code, unused_imports)]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "compat re-export shim for editor/; some re-exports are used only by some targets"
+)]
 mod feishu_theme;
 mod file_history;
 mod folder_card;
@@ -169,7 +181,6 @@ mod joyride;
 mod loading;
 mod local_files;
 mod local_folders;
-mod pin_drag;
 mod script_fonts;
 mod seed;
 mod settings;
@@ -391,15 +402,72 @@ fn start(
     startup::mark("app:start");
 }
 
+/// The local UTC offset at unix `secs`, installed as delu-doc's time probe
+/// (C05-03): the core has no tzdata, so per-moment DST comes from the OS here.
+#[cfg(not(target_family = "wasm"))]
+#[allow(
+    unsafe_code,
+    reason = "localtime_r is the only per-moment tz source on Unix"
+)]
+fn local_offset_at(secs: i64) -> i64 {
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+    {
+        // SAFETY: localtime_r writes one struct tm into the buffer we own;
+        // tm_gmtoff is that moment's UTC offset on these libcs.
+        unsafe {
+            let t = secs as libc::time_t;
+            let mut tm: libc::tm = std::mem::zeroed();
+            if !libc::localtime_r(&t, &mut tm).is_null() {
+                return tm.tm_gmtoff as i64;
+            }
+        }
+    }
+    current_offset()
+}
+
+/// Today's offset from `date +%z`, cached: the fallback where no per-moment
+/// probe exists (Windows, FreeBSD). UTC when `date` does not answer.
+#[cfg(not(target_family = "wasm"))]
+fn current_offset() -> i64 {
+    static OFF: std::sync::LazyLock<i64> = std::sync::LazyLock::new(system_current_offset);
+    *OFF
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn system_current_offset() -> i64 {
+    let mut date = std::process::Command::new("date");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        date.creation_flags(0x0800_0000);
+    }
+    date.arg("+%z")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| {
+            let s = s.trim();
+            let sign = if s.starts_with('-') { -1 } else { 1 };
+            let digits = s.trim_start_matches(['+', '-']);
+            let h: i64 = digits.get(0..2)?.parse().ok()?;
+            let m: i64 = digits.get(2..4)?.parse().ok()?;
+            Some(sign * (h * 3600 + m * 60))
+        })
+        .unwrap_or(0)
+}
+
 /// Fonts, keys, preferences and theme: the same for the desktop and the web build.
 pub(crate) fn init_app(cx: &mut App) {
     startup::mark("app:init");
     // The editor and fields hide the pointer themselves while typing
     // (`pointer_hidden`); GPUI would also hide it for shortcuts.
     cx.set_cursor_hide_mode(CursorHideMode::Never);
+    // KaTeX faces register lazily at the first math layout (X04-14, in
+    // editor::math), so nothing math-specific happens here.
+    #[cfg(not(target_family = "wasm"))]
+    time::set_offset_probe(local_offset_at);
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     editor::emoji::load_font(cx);
-    editor::math::load_fonts(cx);
     delu_fonts::load(cx);
     startup::mark("fonts");
     font_downloads::init(cx);
@@ -451,7 +519,12 @@ fn main() {
         std::process::exit(code)
     }
     logging::init();
-    // the design system's 组件库 panel alone: no library, no main window (src/gallery)
+    // A crashed print run's page holds the whole note: sweep it at startup
+    // instead of at the next print, which may never come (A14-05).
+    #[cfg(target_os = "windows")]
+    printing::sweep_leftovers();
+    // the design system's 组件库 panel alone: no library, no main window (src/gallery;
+    // dev builds only, A15-11)
     if gallery::wanted() {
         return gallery::run();
     }
@@ -483,7 +556,8 @@ fn main() {
     if first {
         root = store::Store::demo_dir();
     }
-    logging::write(&format!("library {}", root.display()));
+    // No path in the log (X05-04): a library folder can be named for private things.
+    logging::write("opening library");
     // A first launch goes straight in: its Demo library gets the bundled notes and becomes a
     // top-level folder; the window opens on its first note (`open_start`). That and opening
     // the top-level folders run beside GPUI's own start-up, which takes longer; `start` waits

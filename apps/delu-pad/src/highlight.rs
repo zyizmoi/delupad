@@ -82,7 +82,7 @@ fn syntax(lang: &str) -> Option<Syntax> {
         "Rust" => Syntax {
             line_comments: &["//"],
             block_comment: Some(("/*", "*/")),
-            quotes: "\"",
+            quotes: "\"'",
             keywords: &[
                 "as",
                 "async",
@@ -772,7 +772,7 @@ fn code(s: &Syntax, text: &str) -> Vec<Span> {
     };
     while i < text.len() {
         let rest = &text[i..];
-        let ch = rest.chars().next().unwrap();
+        let Some(ch) = rest.chars().next() else { break };
         if let Some(lc) = s.line_comments.iter().find(|lc| rest.starts_with(**lc)) {
             let _ = lc;
             let end = rest.find('\n').map_or(text.len(), |k| i + k);
@@ -919,7 +919,9 @@ fn markup(text: &str) -> Vec<Span> {
             push(&mut out, name_start..j, Tok::Tag);
             // Attributes until the closing '>'.
             while j < text.len() && !text[j..].starts_with('>') {
-                let c2 = text[j..].chars().next().unwrap();
+                let Some(c2) = text[j..].chars().next() else {
+                    break;
+                };
                 if c2 == '"' || c2 == '\'' {
                     let end = string_end(text, j, c2);
                     push(&mut out, j..end, Tok::String);
@@ -941,7 +943,7 @@ fn markup(text: &str) -> Vec<Span> {
             i = j;
             continue;
         }
-        i += rest.chars().next().unwrap().len_utf8();
+        i += rest.chars().next().map_or(1, char::len_utf8);
     }
     out
 }
@@ -952,7 +954,7 @@ fn css(text: &str) -> Vec<Span> {
     let mut depth = 0;
     while i < text.len() {
         let rest = &text[i..];
-        let ch = rest.chars().next().unwrap();
+        let Some(ch) = rest.chars().next() else { break };
         if let Some(body) = rest.strip_prefix("/*") {
             let end = body.find("*/").map_or(text.len(), |k| i + 2 + k + 2);
             push(&mut out, i..end, Tok::Comment);
@@ -1125,5 +1127,36 @@ mod tests {
     #[test]
     fn plain_is_uncoloured() {
         assert!(spans("Plain Text", "fn main() {}").is_empty());
+    }
+
+    /// A14-10: Rust char literals colour as strings; lifetimes do not.
+    #[test]
+    fn rust_char_literals_and_lifetimes() {
+        let text = "let a = 'x';\nlet b: &'static str = \"y\";\nlet c = '\\n';";
+        let k = kinds("Rust", text);
+        let at = |needle: &str| {
+            k.iter()
+                .find(|(s, _)| s == needle)
+                .unwrap_or_else(|| panic!("{needle:?} in {k:?}"))
+        };
+        assert_eq!(at("'x'"), &("'x'".into(), 0x89713a));
+        assert_eq!(at("'\\n'"), &("'\\n'".into(), 0x89713a));
+        assert!(k.iter().all(|(s, _)| s != "'static"), "{k:?}");
+    }
+
+    /// A14-08: unterminated constructs end at the text end, never hang or panic.
+    #[test]
+    fn unterminated_constructs_do_not_hang() {
+        for (lang, text) in [
+            ("Rust", "let s = \"abc"),
+            ("Rust", "let c = 'a"),
+            ("Rust", "/* open"),
+            ("HTML", "<a href=\"x"),
+            ("HTML", "<a href="),
+            ("CSS", "/* open"),
+            ("CSS", "a { color: \"x; }"),
+        ] {
+            let _ = spans(lang, text);
+        }
     }
 }

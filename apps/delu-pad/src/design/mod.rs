@@ -406,9 +406,6 @@ pub struct Geo {
     pub menu_row_px: f32,
     pub menu_gap: f32,
     pub rule_inset: f32,
-    /// Sidebar rows: the gap between them (the tree's, and the nav's above it), so a selected row
-    /// and a hovered one beside it never touch.
-    pub sidebar_gap: f32,
     /// Popovers holding a form: padding, gap between fields, a label over its field.
     pub popover_pad: f32,
     pub popover_gap: f32,
@@ -494,7 +491,6 @@ pub const G: Geo = Geo {
     menu_row_px: 8.,
     menu_gap: 8.,
     rule_inset: 12.,
-    sidebar_gap: 1.,
     popover_pad: 16.,
     popover_gap: 16.,
     panel_gap: 8.,

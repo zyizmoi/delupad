@@ -1073,6 +1073,9 @@ pub struct FolderPage {
     /// The header's 显示 menu (view and sort) is open.
     pub view_menu: bool,
     thumbs: RefCell<HashMap<String, (u64, Thumb, web_time::Instant)>>,
+    /// Entry indices by parent folder for thumbnails, built once per
+    /// entries generation instead of a whole-vault `Tree` per miss (A13-04).
+    thumb_kids: RefCell<(u64, HashMap<String, Vec<usize>>)>,
     /// Last-frame bounds of the controls the popovers hang from.
     anchors: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
     /// Folder cards and dragging into them (`folder_card.rs`).
@@ -1114,6 +1117,7 @@ impl Default for FolderPage {
             folders_first: false,
             view_menu: false,
             thumbs: Default::default(),
+            thumb_kids: Default::default(),
             anchors: Default::default(),
             folders: Default::default(),
             level: Default::default(),
@@ -1525,7 +1529,7 @@ impl Workspace {
         }
         // A sort picked shows everything in it, the latest visits too.
         release_visits(None);
-        self.save_page_view();
+        self.save_page_view(cx);
         self.folder_page
             .folder_grid_scroll
             .scroll_to_item(0, ScrollStrategy::Top);
@@ -1555,18 +1559,56 @@ impl Workspace {
             return t.clone();
         }
         // A child-page list shows the other pages in the document's folder, as in
-        // the open document (`sync_sub_pages`).
-        let tree = crate::tree::Tree::new(&self.entries);
+        // the open document (`sync_sub_pages`). The children come from the
+        // per-generation index (A13-04), not a whole-vault tree per miss.
         // A document with children (a folder's 正文) lists them.
         let level = if e.note.is_some() {
             Some(e.id.as_str())
         } else {
             e.meta.parent.as_deref()
         };
-        let children: Vec<&Entry> = tree
-            .children(level)
+        let kid_ix: Vec<usize> = {
+            let generation = self.entries.generation();
+            let mut cache = self.folder_page.thumb_kids.borrow_mut();
+            if cache.0 != generation {
+                let folders: std::collections::HashSet<&str> = self
+                    .entries
+                    .iter()
+                    .filter(|x| x.meta.folder.is_some())
+                    .map(|x| x.id.as_str())
+                    .collect();
+                let note_ids: std::collections::HashSet<&str> = self
+                    .entries
+                    .iter()
+                    .filter_map(|x| x.note.as_deref())
+                    .collect();
+                let mut map: HashMap<String, Vec<usize>> = HashMap::new();
+                for (i, x) in self.entries.iter().enumerate() {
+                    if x.meta.local() || note_ids.contains(x.id.as_str()) {
+                        continue;
+                    }
+                    if let Some(p) = x.meta.parent.as_deref()
+                        && folders.contains(p)
+                    {
+                        map.entry(p.to_string()).or_default().push(i);
+                    }
+                }
+                for v in map.values_mut() {
+                    v.sort_by(|&a, &b| {
+                        (self.entries[a].meta.place(), &self.entries[a].id)
+                            .cmp(&(self.entries[b].meta.place(), &self.entries[b].id))
+                    });
+                }
+                cache.0 = generation;
+                cache.1 = map;
+            }
+            level
+                .and_then(|l| cache.1.get(l))
+                .map_or_else(Vec::new, |v| v.clone())
+        };
+        let children: Vec<&Entry> = kid_ix
             .iter()
-            .copied()
+            .filter_map(|&i| self.entries.get(i))
             .filter(|p| p.id != e.id)
             .collect();
         let mut full_stamp = rustc_hash::FxHasher::default();
@@ -1754,7 +1796,7 @@ impl Workspace {
             .set_place_by_hand(self.folder_page.sort == PageSort::Manual);
     }
 
-    fn save_page_view(&mut self) {
+    fn save_page_view(&mut self, cx: &mut Context<Self>) {
         let mut s = self.store.settings();
         s.page_folders_first = self.folder_page.folders_first;
         (s.page_list, s.page_sort) = (
@@ -1765,6 +1807,11 @@ impl Workspace {
         self.store
             .set_place_by_hand(self.folder_page.sort == PageSort::Manual);
         if let Err(e) = self.store.save_settings(&s) {
+            self.show_toast_kind(
+                crate::ui::ToastKind::Error,
+                crate::settings::tr("无法保存文件夹视图", "Could not save the folder view"),
+                cx,
+            );
             eprintln!("Could not save the folder view: {e}");
         }
     }
