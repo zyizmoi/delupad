@@ -39,7 +39,7 @@ adb devices 2>/dev/null | awk -v s="$serial" '$1 == s && $2 == "device" { found=
 pixel_lock_acquire || { echo "pixel-energy: Pixel lease held by another worker ($(pixel_lock_dir)); retry when free" >&2; exit 1; }
 started=1
 export PIXEL_HOLDER_PID=$$
-( while true; do pixel_lock_heartbeat; sleep 60; done ) & hb_pid=$!
+pixel_lock_heartbeat_loop & hb_pid=$!
 
 # KEYCODE_WAKEUP is the only keyevent allowed; then prove awake + unlocked read-only.
 # A locked phone is a stop-and-ask, never an unlock attempt.
