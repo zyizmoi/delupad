@@ -19,7 +19,7 @@ use delu_ports::{PortError, PortFuture, SecretStore, SecretValue};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::atomic::write_atomic;
+use crate::atomic::{Access, write_atomic_as};
 
 const VERSION: u32 = 1;
 const KEY_LEN: usize = 32;
@@ -84,8 +84,22 @@ pub struct EncryptedFileStore {
     path: PathBuf,
     passphrase: SecretValue,
     kdf: KdfParams,
-    /// Serialises read-modify-write cycles in this process.
-    gate: Mutex<()>,
+    /// Serialises read-modify-write cycles in this process, and holds the key derived last:
+    /// Argon2 costs 19 MiB and tens of milliseconds, so it runs once per salt, not per read.
+    gate: Mutex<Option<CachedKey>>,
+}
+
+/// A derived key and the salt and costs it came from.
+struct CachedKey {
+    salt: Vec<u8>,
+    kdf: KdfParams,
+    key: Zeroizing<[u8; KEY_LEN]>,
+}
+
+impl std::fmt::Debug for CachedKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CachedKey(..)")
+    }
 }
 
 impl EncryptedFileStore {
@@ -102,7 +116,7 @@ impl EncryptedFileStore {
             path: path.into(),
             passphrase,
             kdf,
-            gate: Mutex::new(()),
+            gate: Mutex::new(None),
         }
     }
 
@@ -116,14 +130,33 @@ impl EncryptedFileStore {
         PortError::Io(format!("secrets file: {msg}"))
     }
 
+    /// The key for `salt` and `kdf`: the cached one when they match, else derived and cached.
+    fn key_for(
+        &self,
+        cache: &mut Option<CachedKey>,
+        salt: &[u8],
+        kdf: KdfParams,
+    ) -> Result<Zeroizing<[u8; KEY_LEN]>, PortError> {
+        if let Some(c) = cache.as_ref().filter(|c| c.salt == salt && c.kdf == kdf) {
+            return Ok(c.key.clone());
+        }
+        let key = derive_key(&self.passphrase, salt, kdf)?;
+        *cache = Some(CachedKey {
+            salt: salt.to_vec(),
+            kdf,
+            key: key.clone(),
+        });
+        Ok(key)
+    }
+
     /// Opens the file: the key, the doc's salt and costs, and the secrets inside.
-    fn open(&self) -> Result<Unlocked, PortError> {
+    fn open(&self, cache: &mut Option<CachedKey>) -> Result<Unlocked, PortError> {
         let bytes = match fs::read(&self.path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut salt = vec![0u8; SALT_LEN];
                 getrandom::fill(&mut salt).map_err(Self::io)?;
-                let key = derive_key(&self.passphrase, &salt, self.kdf)?;
+                let key = self.key_for(cache, &salt, self.kdf)?;
                 return Ok(Unlocked {
                     key,
                     salt,
@@ -142,7 +175,7 @@ impl EncryptedFileStore {
         let nonce = from_hex(&doc.nonce).ok_or_else(|| Self::io("damaged nonce"))?;
         let ciphertext = from_hex(&doc.ciphertext).ok_or_else(|| Self::io("damaged data"))?;
         let nonce = XNonce::try_from(nonce.as_slice()).map_err(|_| Self::io("damaged nonce"))?;
-        let key = derive_key(&self.passphrase, &salt, doc.kdf)?;
+        let key = self.key_for(cache, &salt, doc.kdf)?;
         let plain = cipher(&key)?
             .decrypt(
                 &nonce,
@@ -188,37 +221,38 @@ impl EncryptedFileStore {
         if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
             fs::create_dir_all(dir).map_err(Self::io)?;
         }
-        write_atomic(&self.path, &json).map_err(Self::io)?;
+        // Created owner-only from the start, never readable by others even for a moment.
+        write_atomic_as(&self.path, &json, Access::Private).map_err(Self::io)?;
         owner_only(&self.path).map_err(Self::io)
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, ()>, PortError> {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Option<CachedKey>>, PortError> {
         self.gate.lock().map_err(|_| Self::io("lock poisoned"))
     }
 
     fn read(&self, key: &str) -> Result<Option<SecretValue>, PortError> {
-        let _g = self.lock()?;
+        let mut g = self.lock()?;
         Ok(self
-            .open()?
+            .open(&mut g)?
             .secrets
             .get(key)
             .map(|v| SecretValue::new(v.as_str())))
     }
 
     fn write(&self, key: &str, value: &SecretValue) -> Result<(), PortError> {
-        let _g = self.lock()?;
-        let mut u = self.open()?;
+        let mut g = self.lock()?;
+        let mut u = self.open(&mut g)?;
         u.secrets
             .insert(key.to_owned(), Zeroizing::new(value.expose().to_owned()));
         self.save(&u)
     }
 
     fn remove(&self, key: &str) -> Result<(), PortError> {
-        let _g = self.lock()?;
+        let mut g = self.lock()?;
         if !self.path.exists() {
             return Ok(());
         }
-        let mut u = self.open()?;
+        let mut u = self.open(&mut g)?;
         if u.secrets.remove(key).is_some() {
             self.save(&u)?;
         }
@@ -227,8 +261,8 @@ impl EncryptedFileStore {
 
     /// Checks that the passphrase opens the file (a missing file is fine).
     pub(crate) fn check(&self) -> Result<(), PortError> {
-        let _g = self.lock()?;
-        self.open().map(|_| ())
+        let mut g = self.lock()?;
+        self.open(&mut g).map(|_| ())
     }
 }
 
