@@ -78,5 +78,19 @@ class SettleMetric(unittest.TestCase):
         self.assertNotIn("idle.settle_seconds.15k", m)
 
 
+
+class Verdicts(unittest.TestCase):
+    def test_max_and_min_both_gate(self):
+        self.assertEqual(perf_run.verdict(9, {"max": 8}), "OVER")
+        self.assertEqual(perf_run.verdict(0.8, {"min": 0.85}), "UNDER")
+        self.assertEqual(perf_run.verdict(0.9, {"min": 0.85, "max": 1}), "ok")
+        self.assertEqual(perf_run.verdict(1, {"status": "stated"}), "no budget")
+        self.assertEqual(perf_run.verdict(1, None), "no budget")
+
+    def test_every_produced_metric_is_known(self):
+        m = perf_run.metrics(None, None)
+        self.assertEqual(m, {})
+        self.assertIn("latency.open_note_ms", perf_run.PRODUCED)
+
 if __name__ == "__main__":
     unittest.main()

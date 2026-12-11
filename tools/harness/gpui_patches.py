@@ -50,13 +50,20 @@ def run(binary, tag, lib, steps, env=None):
     folder = work / tag
     script = folder.with_suffix(".txt")
     script.write_text("resize 1280 800\nwait 1500\nmove 1270 790\nwait 300\nshot scale\n" + steps + "\n")
+    # run.py names the app it started in FDL_PIDFILE: only that pid is measured, never another
+    # delu-pad started from the same binary.
+    pidfile = folder.with_suffix(".pid")
+    pidfile.unlink(missing_ok=True)
     proc = subprocess.Popen([sys.executable, str(here / "run.py"), str(script), str(lib), str(folder)],
-                            env=dict(os.environ, FDL_BIN=binary, FDL_NOBLINK="1", **(env or {})))
+                            env=dict(os.environ, FDL_BIN=binary, FDL_NOBLINK="1", FDL_PIDFILE=str(pidfile), **(env or {})))
     rss = []
     while proc.poll() is None:
-        out = subprocess.run(["pgrep", "-f", "-n", binary], capture_output=True, text=True).stdout.split()
-        if out:
-            kb = subprocess.run(["ps", "-o", "rss=", "-p", out[0]], capture_output=True, text=True).stdout.strip()
+        try:
+            app_pid = pidfile.read_text().strip()
+        except OSError:
+            app_pid = ""
+        if app_pid.isdigit():
+            kb = subprocess.run(["ps", "-o", "rss=", "-p", app_pid], capture_output=True, text=True).stdout.strip()
             if kb and int(kb) > 0: rss.append(int(kb) / 1024)
         time.sleep(0.1)
     assert proc.returncode == 0, f"{tag}: run.py failed"
