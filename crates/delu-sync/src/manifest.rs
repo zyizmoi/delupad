@@ -29,6 +29,22 @@ pub enum ManifestError {
     UnknownVersion(u32),
 }
 
+/// Reads only `"v"` first (review M5): a newer format that drops a
+/// required field must still report `UnknownVersion`, not `Json`.
+fn check_version(bytes: &[u8]) -> Result<(), ManifestError> {
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| ManifestError::Json)?;
+    let v = value
+        .get("v")
+        .and_then(Value::as_u64)
+        .ok_or(ManifestError::Json)?;
+    if v != u64::from(MANIFEST_VERSION) {
+        return Err(ManifestError::UnknownVersion(
+            u32::try_from(v).unwrap_or(u32::MAX),
+        ));
+    }
+    Ok(())
+}
+
 /// One file entry: chunk blob ids (Crockford text, in order), total
 /// plaintext size, and the hex SHA-256 of the full plaintext (§7.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,10 +135,8 @@ impl SnapshotManifest {
     /// [`ManifestError::Json`] for malformed JSON,
     /// [`ManifestError::UnknownVersion`] for a version this build lacks.
     pub fn decode(bytes: &[u8]) -> Result<Self, ManifestError> {
+        check_version(bytes)?;
         let manifest: Self = serde_json::from_slice(bytes).map_err(|_| ManifestError::Json)?;
-        if manifest.v != MANIFEST_VERSION {
-            return Err(ManifestError::UnknownVersion(manifest.v));
-        }
         Ok(manifest)
     }
 }
@@ -165,10 +179,8 @@ impl DeltaManifest {
     /// # Errors
     /// [`ManifestError::Json`] or [`ManifestError::UnknownVersion`].
     pub fn decode(bytes: &[u8]) -> Result<Self, ManifestError> {
+        check_version(bytes)?;
         let manifest: Self = serde_json::from_slice(bytes).map_err(|_| ManifestError::Json)?;
-        if manifest.v != MANIFEST_VERSION {
-            return Err(ManifestError::UnknownVersion(manifest.v));
-        }
         Ok(manifest)
     }
 }
@@ -254,5 +266,18 @@ mod tests {
             extra: serde_json::Map::new(),
         };
         assert_eq!(DeltaManifest::decode(&delta.encode()), Ok(delta));
+    }
+
+    #[test]
+    fn newer_version_is_reported_before_shape() {
+        assert_eq!(
+            SnapshotManifest::decode(br#"{"v":2}"#),
+            Err(ManifestError::UnknownVersion(2))
+        );
+        assert_eq!(
+            DeltaManifest::decode(br#"{"v":99}"#),
+            Err(ManifestError::UnknownVersion(99))
+        );
+        assert_eq!(SnapshotManifest::decode(br"{}"), Err(ManifestError::Json));
     }
 }

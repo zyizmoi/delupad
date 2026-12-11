@@ -1155,6 +1155,7 @@ fn pairing_join<S: Store>(
                     return Err(already());
                 }
                 record.pake_msg_a = Some(msg);
+                record.hello = None;
             }
             if let Some(sealed) = sealed {
                 record.join_sealed = Some(sealed);
@@ -1270,18 +1271,17 @@ fn pairing_hello_get<S: Store>(
     load_vault(store, vault_id, now_ms)?;
     // Lookup first, then the session's own poll budget (verification N1,
     // same rule as join-status): never a vault budget, never before lookup.
-    let mut record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
     if !store.pairing_poll_allow(&vault_id, &pairing_id, now_ms, cfg.limits.changes_per_min) {
         return Ok(rate_limited(retry_after_secs(now_ms)));
     }
-    match record.hello.take() {
-        Some(hello) => {
-            store.update_pairing(record).map_err(|_| internal())?;
-            Ok(Response::json(
-                200,
-                serde_json::json!({ "status": "ready", "hello": b64_encode(&hello) }),
-            ))
-        }
+    // Reading does not consume (review M3): the hello stays until a PAKE
+    // message arrives or the session expires, so a lost response retries.
+    match &record.hello {
+        Some(hello) => Ok(Response::json(
+            200,
+            serde_json::json!({ "status": "ready", "hello": b64_encode(hello) }),
+        )),
         None => Ok(Response::json(
             200,
             serde_json::json!({ "status": "waiting" }),

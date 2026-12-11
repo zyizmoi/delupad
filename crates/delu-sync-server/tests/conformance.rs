@@ -87,10 +87,27 @@ impl Client {
     }
 }
 
+/// Deterministic xorshift RNG (a cycling byte sequence repeats pairing ids).
+struct LcgRandom(u64);
+
+impl RandomSource for LcgRandom {
+    fn fill(&mut self, dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
+        for slot in dest.iter_mut() {
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            *slot = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 56) as u8;
+        }
+        Ok(())
+    }
+}
+
 struct Harness {
     store: MemoryStore,
     config: ServerConfig,
-    rng: SequenceRandomSource,
+    rng: LcgRandom,
     now_ms: i64,
     vault_id: VaultId,
     vault_key: VaultKey,
@@ -106,7 +123,7 @@ impl Harness {
                 limits: Limits::default(),
                 challenge_secret: [7u8; 32],
             },
-            rng: SequenceRandomSource::new((0u8..=255).cycle().take(4096).collect()),
+            rng: LcgRandom(0x5eed | 1),
             now_ms: NOW,
             vault_id: VaultId::from_bytes([1; 16]),
             vault_key: VaultKey::from_bytes([3; 32]),
@@ -1299,12 +1316,14 @@ fn manual_hello_and_pake_msg_flow() {
         (resp.status, error_code(&resp).as_str()),
         (409, "invalid_state")
     );
-    // The joiner fetches it exactly once (single-use).
+    // The joiner fetches it; a lost response retries the same read (the
+    // hello is not consumed by reading, review M3).
     let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
     assert_eq!(json(&resp)["status"], "ready");
     assert_eq!(json(&resp)["hello"], b64(b"hello-bytes"));
     let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
-    assert_eq!(json(&resp)["status"], "waiting");
+    assert_eq!(json(&resp)["status"], "ready");
+    assert_eq!(json(&resp)["hello"], b64(b"hello-bytes"));
 
     // Manual join: PAKE initiator message first, then the sealed join.
     let join_path = h.vpath(&format!("/pairings/{pairing_id}/join"));
@@ -1313,6 +1332,9 @@ fn manual_hello_and_pake_msg_flow() {
         .into_bytes();
     let resp = h.call(&Client::unsigned("POST", &join_path, &body));
     assert_eq!(json(&resp)["status"], "pake-started");
+    // The hello is cleared once the PAKE message arrives (session moved on).
+    let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
+    assert_eq!(json(&resp)["status"], "waiting");
     let resp = h.call(&Client::unsigned("POST", &join_path, &body));
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
@@ -1336,9 +1358,15 @@ fn manual_hello_and_pake_msg_flow() {
     // An expired session answers 410 gone for the hello fetch too.
     let path = h.vpath("/pairings");
     let req = a.signed_at("POST", &path, b"{}", h.now_ms);
-    let pairing2 = json(&h.call(&req))["pairing_id"]
+    let resp = h.call(&req);
+    let pairing2 = json(&resp)["pairing_id"]
         .as_str()
-        .unwrap()
+        .unwrap_or_else(|| {
+            panic!(
+                "pairing create failed: {}",
+                String::from_utf8_lossy(&resp.body)
+            )
+        })
         .to_string();
     h.now_ms += 600_001;
     let hello2 = h.vpath(&format!("/pairings/{pairing2}/hello"));
