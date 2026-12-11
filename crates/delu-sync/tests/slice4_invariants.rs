@@ -2863,15 +2863,19 @@ fn rm3_two_devices_merge_same_fork_no_empty_merge_trade() {
 }
 
 /// RM4: the ceremony helper must not publish snapshots after creation.
-/// Invariant (§7.4): the creation snapshot is the only ceremony snapshot;
-/// every later snapshot is written by a round from the folded map.
+/// Invariant (§7.4, RC8): the creation snapshot is the only ceremony
+/// snapshot — `Client::publish_roster_snapshot` no longer exists, so no
+/// ceremony call can publish a partial map at all. B's first engine
+/// round after pairing pulls the full folded map and publishes
+/// nothing; both files survive on both devices.
 #[test]
-#[ignore = "slice4-rc: RC8"]
 fn rm4_roster_snapshot_ceremony_cannot_publish_partial_map() {
     let _g = serial();
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
     let vault_a = MemoryVault::new();
+    let vault_b = MemoryVault::new();
+    let state_b = ProbeStore::default();
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
     seed(&vault_a, "a.md", b"a\n");
@@ -2900,28 +2904,31 @@ fn rm4_roster_snapshot_ceremony_cannot_publish_partial_map() {
         created.session,
     );
     round(&mut ea);
-    let mut client_b = h.client(&secrets_b, &mut rng_b, "Phone");
-    let partial = std::collections::BTreeMap::from([(
-        "a.md".to_string(),
-        delu_sync::manifest::ManifestEntry {
-            b: vec![BlobId::from_bytes([1; 16]).to_string()],
-            sz: 2,
-            h: content_hash(b"a\n").to_string(),
-            extra: serde_json::Map::new(),
-        },
-    )]);
     let before = h.manifest_count(&vault_id);
-    let result =
-        futures::executor::block_on(client_b.publish_roster_snapshot(&session_b, &partial));
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    let report_b = round(&mut eb);
     assert!(
-        result.is_err(),
-        "ceremony snapshot publication refused, got {result:?}"
+        report_b.published.is_none(),
+        "B's first round publishes no partial snapshot: {report_b:?}"
     );
     assert_eq!(
         h.manifest_count(&vault_id),
         before,
-        "nothing published by the ceremony call"
+        "nothing published on B's first round"
     );
+    assert_eq!(read_text(&vault_b, "a.md"), "a\n");
+    assert_eq!(read_text(&vault_b, "b.md"), "b\n");
+    assert_eq!(read_text(&vault_a, "a.md"), "a\n");
+    assert_eq!(read_text(&vault_a, "b.md"), "b\n");
 }
 
 /// RM5: entry bytes are checked against `sz` as they stream in and the
@@ -3537,7 +3544,6 @@ fn rm12_undecodable_stored_manifest_is_refetched() {
 /// RI5 (I5 remainder): the pairing anchor is persisted at enrolment and
 /// survives a restart (`load_session`), for creator and joiner alike.
 #[test]
-#[ignore = "slice4-rc: RC8"]
 fn ri5_pairing_anchor_survives_restart() {
     let _g = serial();
     let h = Harness::new();
@@ -3581,7 +3587,6 @@ fn ri5_pairing_anchor_survives_restart() {
 /// server presenting truncated history, refuses (Rollback) and applies
 /// nothing.
 #[test]
-#[ignore = "slice4-rc: RC8"]
 fn ri5_restarted_joiner_rejects_truncated_history() {
     let _g = serial();
     let h = Harness::new();
