@@ -435,7 +435,6 @@ struct ProbeStore {
     puts: AtomicUsize,
     bytes: AtomicUsize,
     gets: AtomicUsize,
-    get_bytes: AtomicUsize,
 }
 
 impl ProbeStore {
@@ -446,7 +445,6 @@ impl ProbeStore {
         self.puts.store(0, Ordering::SeqCst);
         self.bytes.store(0, Ordering::SeqCst);
         self.gets.store(0, Ordering::SeqCst);
-        self.get_bytes.store(0, Ordering::SeqCst);
     }
     fn total_puts(&self) -> usize {
         self.puts.load(Ordering::SeqCst)
@@ -457,9 +455,6 @@ impl ProbeStore {
     fn total_gets(&self) -> usize {
         self.gets.load(Ordering::SeqCst)
     }
-    fn total_get_bytes(&self) -> usize {
-        self.get_bytes.load(Ordering::SeqCst)
-    }
 }
 
 impl SyncStateStore for ProbeStore {
@@ -467,9 +462,6 @@ impl SyncStateStore for ProbeStore {
         Box::pin(async move {
             let out = self.inner.get(key).await?;
             self.gets.fetch_add(1, Ordering::SeqCst);
-            if let Some(bytes) = &out {
-                self.get_bytes.fetch_add(bytes.len(), Ordering::SeqCst);
-            }
             Ok(out)
         })
     }
@@ -780,8 +772,8 @@ impl Vault for KillVault {
     }
 }
 
-/// A vault that deletes `x.md` on the first armed read and reports
-/// NotFound: a file removed between the scan and a later read (FM10).
+/// A vault that deletes `x.md` on the second armed read and reports
+/// `NotFound`: a file removed between the scan and a later read (FM10).
 struct VanishVault {
     inner: MemoryVault,
     armed: Arc<AtomicBool>,
@@ -3604,7 +3596,7 @@ fn x5_resend_commit_after_intervening_pull_commit() {
         read_text(&vault_b, "x.md"),
         "x line, version 2 from the phone, then tweaked on the laptop\n"
     );
-    assert!(copy_paths(&vault_b).is_empty());
+    assert_eq!(copy_paths(&vault_b).len(), 0);
 }
 
 /// An HTTP wrapper that lets a manifest PUT land and loses the reply.
@@ -3699,12 +3691,12 @@ fn x6_lost_ack_then_refused_resend_no_self_conflict() {
             read_text(&vault_a, "a.md"),
             "line one, first edit, second edit\n"
         );
-        assert!(copy_paths(&vault_a).is_empty());
+        assert_eq!(copy_paths(&vault_a).len(), 0);
     }
 }
 
 /// FM7: a permanently refused resend (403 after revocation) surfaces
-/// as an error instead of pending_push forever.
+/// as an error instead of `pending_push` forever.
 #[test]
 fn fm7_permanent_resend_refusal_surfaces() {
     let _g = serial();
@@ -3915,7 +3907,7 @@ fn missing_sealed_bytes_drop_pending_and_republish() {
         assert!(report.conflicts.is_empty(), "{report:?}");
     }
     assert_eq!(read_text(&vault_a, "a.md"), "a, first edit, second edit\n");
-    assert!(copy_paths(&vault_a).is_empty());
+    assert_eq!(copy_paths(&vault_a).len(), 0);
 }
 
 /// FM3: a crash inside compaction must not lose the pending sealed
@@ -4295,7 +4287,14 @@ fn kill_between_hook_and_write_records_version_and_converges() {
     // Copy write is mutation 1; the note write (after the hook) is 2.
     vault_b.arm(2);
     tick(&h, 5_000);
-    assert!(try_round(&mut eb).is_err(), "killed between hook and write");
+    let killed = try_round(&mut eb).expect("IO kill between hook and write skips dirty (FI5)");
+    assert!(
+        killed
+            .skip_reasons
+            .iter()
+            .any(|r| r.path == "a.md" && r.reason == delu_sync::engine::SkipReason::UnwritablePath),
+        "note write refused as unwritable: {killed:?}"
+    );
     vault_b.arm(0);
     assert_eq!(
         hist_b.for_path("overwrite", "a.md"),
@@ -5329,7 +5328,7 @@ fn x9_kill_before_batched_save_then_local_edit() {
             read_text(&vault_b, "a.md"),
             "line one, edited on the laptop, then on the phone\n\npara\n"
         );
-        assert!(copy_paths(&vault_b).is_empty());
+        assert_eq!(copy_paths(&vault_b).len(), 0);
     }
 }
 
@@ -5449,7 +5448,7 @@ fn x15_stale_intent_without_copy_does_not_suppress_binary_keep_both() {
     round(&mut eb);
     seed(&vault_a, "img.bin", &[2u8; 64]);
     tick(&h, 5_000);
-    let a_report = round(&mut ea);
+    round(&mut ea);
     // B's take-theirs round stops at the chunk fetch: intent journaled, round aborts.
     let v2_blob = state_json(&state_a, &format!("state/{vault_id}"))["snapshot"]["img.bin"]["b"][0]
         .as_str()
