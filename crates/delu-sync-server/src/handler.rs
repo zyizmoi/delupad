@@ -1,0 +1,1229 @@
+//! The protocol handler (§7.5): one pure `Request -> Response` function
+//! over a [`Store`]. Adapters (axum later, the Worker in slice 5) translate
+//! their native request into [`Request`], call [`handle`], and translate
+//! [`Response`] back; sequencing, authorisation, rate limits, pairing state
+//! machines and error codes exist only here.
+//!
+//! Frozen slice-2 details (also in spec §7.5):
+//!
+//! - Authorisation order per call: vault routing (unknown vault `404`, a
+//!   soft-deleted vault `410 vault_deleting`, an expired deletion purged and
+//!   then `404`) → enrolled-and-not-revoked → signature → scope → timestamp
+//!   (`±5 min`, else `401 clock_skew` with `server_time_ms`) → replay for
+//!   admin-class calls → rate limit → handler. A bad signature therefore
+//!   writes nothing anywhere, including counters.
+//! - Replay protection records the nonce of every accepted admin-class call
+//!   (device enrol/revoke, pairing approve, vault delete) per device; a
+//!   repeat answers `401 replay`. Blob reads/writes are not recorded.
+//! - Recovery attempts (`POST …/devices/recovery`) are counted before the
+//!   enrolment signature is checked — that endpoint is unauthenticated by
+//!   design and the count is its throttle — at 5/hour per vault.
+//! - Creation gate secret arrives as `X-Delu-Creation-Secret` (base64url),
+//!   compared in constant time. Codes added beyond §7.5's list: `bad_request`
+//!   (400), `vault_not_found` (404), `device_exists` (409), `invalid_state`
+//!   (409), `challenge_expired` (401), `internal_error` (500). Unmatched
+//!   method+path combinations (including the later PATCH/DELETE-blob/nudge
+//!   endpoints) answer `404 not_found` in v1.
+
+use base64::Engine as _;
+use delu_crypt::{
+    BlobId, PairContext, PairingId, VaultId, canonical_request, device_fingerprint,
+    device_fingerprint_text, parse_fingerprint_text, parse_nonce_text, verify_enrolment,
+    verify_request, verify_wrap_signature,
+};
+use delu_ports::RandomSource;
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+use crate::store::{
+    ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass, Store,
+    StoreError, VaultRecord, VaultState,
+};
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Domain label for stateless recovery challenges (verification N2).
+const CHALLENGE_LABEL: &[u8] = b"delu-sync-recovery-challenge-v1";
+
+fn challenge_mac(
+    secret: &[u8; 32],
+    vault_id: VaultId,
+    expires_at_ms: i64,
+) -> Result<[u8; 32], ApiError> {
+    let mut mac = HmacSha256::new_from_slice(secret).map_err(|_| internal())?;
+    mac.update(CHALLENGE_LABEL);
+    mac.update(&vault_id.as_bytes());
+    mac.update(&expires_at_ms.to_be_bytes());
+    let tag = mac.finalize().into_bytes();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&tag);
+    Ok(out)
+}
+
+/// One parsed HTTP-shaped request. Adapters fill this from their native
+/// request and pass the full path **including the query string**, because
+/// the signature binds it (§7.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// Uppercase HTTP method (`GET`, `PUT`, …), used exactly as supplied.
+    pub method: String,
+    /// Path including any query string.
+    pub path: String,
+    /// Headers as `(name, value)` pairs; lookup is case-insensitive.
+    pub headers: Vec<(String, String)>,
+    /// Whole request body (blob PUTs are chunk-bounded by the protocol).
+    pub body: Vec<u8>,
+}
+
+impl Request {
+    /// The first value of a header, case-insensitively.
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn path_only(&self) -> &str {
+        self.path.split('?').next().unwrap_or(&self.path)
+    }
+
+    fn query_param(&self, key: &str) -> Option<String> {
+        let query = self.path.split_once('?').map(|(_, q)| q)?;
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=')
+                && k == key
+            {
+                return Some(v.to_owned());
+            }
+        }
+        None
+    }
+}
+
+/// One HTTP-shaped response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    /// HTTP status code.
+    pub status: u16,
+    /// Headers as `(name, value)` pairs.
+    pub headers: Vec<(String, String)>,
+    /// Response body (JSON for control calls, envelope bytes for blob GET).
+    pub body: Vec<u8>,
+}
+
+impl Response {
+    /// A JSON response.
+    #[must_use]
+    // Reason: callers build `json!` values inline; taking ownership is the ergonomic constructor shape for a one-shot response.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn json(status: u16, value: serde_json::Value) -> Self {
+        Self {
+            status,
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: serde_json::to_vec(&value).unwrap_or_default(),
+        }
+    }
+
+    /// A blob response carrying envelope bytes verbatim.
+    #[must_use]
+    pub fn bytes(status: u16, body: Vec<u8>) -> Self {
+        Self {
+            status,
+            headers: vec![("Content-Type".into(), "application/octet-stream".into())],
+            body,
+        }
+    }
+
+    /// Sets (replacing) one header and returns the response.
+    #[must_use]
+    pub fn with_header(mut self, name: &str, value: String) -> Self {
+        self.headers
+            .retain(|(key, _)| !key.eq_ignore_ascii_case(name));
+        self.headers.push((name.into(), value));
+        self
+    }
+
+    /// The first value of a response header, case-insensitively.
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// The v1 vault-creation gate (§7.5).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum CreationGate {
+    /// Anyone with a valid creator signature may create (self-host "none").
+    Open,
+    /// Nobody may create. The one-person deploy default.
+    #[default]
+    Closed,
+    /// Creation needs the operator's shared secret in the
+    /// `X-Delu-Creation-Secret` header (base64url), constant-time compared.
+    Secret(String),
+}
+
+/// Rate and size limits (§7.5 abuse floor, hosted defaults).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limits {
+    /// Blob PUTs per vault per minute.
+    pub put_per_min: u32,
+    /// Blob GETs per vault per minute.
+    pub get_blob_per_min: u32,
+    /// Changes polls per vault per minute.
+    pub changes_per_min: u32,
+    /// (Recovery has no core rate limit: unauthenticated callers cannot be
+    /// told apart in the core, so throttling is the adapter's per-source
+    /// job — verification N2.)
+    /// Largest data-kind envelope (bytes) accepted on PUT.
+    pub data_envelope_max: usize,
+    /// Largest manifest-kind envelope (bytes) accepted on PUT.
+    pub manifest_envelope_max: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            put_per_min: 120,
+            get_blob_per_min: 600,
+            changes_per_min: 60,
+            data_envelope_max: 2 * 1024 * 1024,
+            manifest_envelope_max: 16 * 1024 * 1024,
+        }
+    }
+}
+
+/// Server configuration. The origin is the server's own base URL as clients
+/// see it (`scheme://host[:port]`, no trailing slash needed — one is trimmed
+/// by the canonicalisation in `delu-crypt`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerConfig {
+    /// This server's origin, bound into every signed request.
+    pub origin: String,
+    /// The vault-creation gate.
+    pub creation_gate: CreationGate,
+    /// Rate and size limits.
+    pub limits: Limits,
+    /// Operator secret keying stateless recovery challenges (verification
+    /// N2): adapters generate it from their RNG at boot and never store it
+    /// with vault data. An all-zero secret refuses challenge issuance.
+    pub challenge_secret: [u8; 32],
+}
+
+const CLOCK_WINDOW_MS: i64 = 5 * 60 * 1000;
+const PAIRING_TTL_MS: i64 = 10 * 60 * 1000;
+const CHALLENGE_TTL_MS: i64 = 10 * 60 * 1000;
+const DELETE_GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// How long an approved wrap stays collectable (§7.2: kept until delivery
+/// or 24 hours), regardless of the session's original 10-minute expiry (M3).
+const APPROVED_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+/// Largest legal join payload the unauthenticated join endpoint stores:
+/// the biggest sealed join is well under 1 KiB (M5).
+const MAX_JOIN_SEALED_LEN: usize = 1024;
+const MAX_SLOT_LEN: usize = 4096;
+const MAX_CHANGES_PAGE: usize = 500;
+
+#[derive(Debug, Clone)]
+struct ApiError {
+    status: u16,
+    code: &'static str,
+    message: &'static str,
+    server_time_ms: Option<i64>,
+}
+
+impl ApiError {
+    fn new(status: u16, code: &'static str, message: &'static str) -> Self {
+        Self {
+            status,
+            code,
+            message,
+            server_time_ms: None,
+        }
+    }
+
+    fn clock_skew(now_ms: i64) -> Self {
+        Self {
+            status: 401,
+            code: "clock_skew",
+            message: "This device clock looks wrong. Check the date and time, then sync again.",
+            server_time_ms: Some(now_ms),
+        }
+    }
+
+    fn into_response(self) -> Response {
+        let mut error = serde_json::json!({ "code": self.code, "message": self.message });
+        if let Some(t) = self.server_time_ms {
+            error["server_time_ms"] = serde_json::json!(t);
+        }
+        Response::json(self.status, serde_json::json!({ "error": error }))
+    }
+}
+
+type ApiResult<T> = Result<T, ApiError>;
+
+fn bad_request() -> ApiError {
+    ApiError::new(400, "bad_request", "The request was not understood.")
+}
+fn bad_signature() -> ApiError {
+    ApiError::new(
+        401,
+        "bad_signature",
+        "The request signature did not verify.",
+    )
+}
+fn not_found() -> ApiError {
+    ApiError::new(404, "not_found", "Not found.")
+}
+fn vault_not_found() -> ApiError {
+    ApiError::new(404, "vault_not_found", "No such vault.")
+}
+fn vault_deleting() -> ApiError {
+    ApiError::new(410, "vault_deleting", "This vault is being deleted.")
+}
+fn internal() -> ApiError {
+    ApiError::new(500, "internal_error", "Something went wrong on the server.")
+}
+fn rate_limited(retry_after_secs: i64) -> Response {
+    ApiError::new(429, "rate_limited", "Too many requests. Try again later.")
+        .into_response()
+        .with_header("Retry-After", retry_after_secs.max(1).to_string())
+}
+
+fn b64_encode(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn b64_decode(text: &str) -> ApiResult<Vec<u8>> {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(text)
+        .map_err(|_| bad_request())
+}
+
+fn decode32(text: &str) -> ApiResult<[u8; 32]> {
+    let bytes = b64_decode(text)?;
+    let mut out = [0u8; 32];
+    if bytes.len() != 32 {
+        return Err(bad_request());
+    }
+    out.copy_from_slice(&bytes);
+    Ok(out)
+}
+
+fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Purges a soft-deleted vault whose 7-day grace has elapsed, if due.
+/// Adapters call this from their alarm/sweep so deletion completes even
+/// when no client calls the vault again (review M6). Returns whether a
+/// purge happened.
+pub fn purge_if_due<S: Store>(store: &mut S, vault_id: &VaultId, now_ms: i64) -> bool {
+    match store.vault(vault_id) {
+        Some(record) => match record.state {
+            VaultState::Deleting { since_ms }
+                if now_ms.saturating_sub(since_ms) >= DELETE_GRACE_MS =>
+            {
+                store.purge_vault(vault_id);
+                true
+            }
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+/// Loads a vault for routing: unknown is `404 vault_not_found`, a deletion
+/// past its grace is purged (via `purge_if_due`) and then `404`, a live
+/// deletion is `410`.
+fn load_vault<S: Store>(store: &mut S, vault_id: VaultId, now_ms: i64) -> ApiResult<VaultRecord> {
+    let record = store.vault(&vault_id).ok_or_else(vault_not_found)?;
+    if let VaultState::Deleting { .. } = record.state {
+        if purge_if_due(store, &vault_id, now_ms) {
+            return Err(vault_not_found());
+        }
+        return Err(vault_deleting());
+    }
+    Ok(record)
+}
+
+struct Authed {
+    record: DeviceRecord,
+}
+
+/// The §7.5 check order for an authenticated call (see module docs). On
+/// success for admin-class calls the nonce is recorded for replay refusal.
+#[allow(clippy::too_many_arguments)]
+fn authenticate<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    vault_id: VaultId,
+    now_ms: i64,
+    admin_class: bool,
+) -> ApiResult<Authed> {
+    let fingerprint_text = req.header("X-Delu-Device").ok_or_else(bad_signature)?;
+    let fingerprint = parse_fingerprint_text(fingerprint_text).map_err(|_| bad_signature())?;
+    let timestamp: i64 = req
+        .header("X-Delu-Timestamp")
+        .ok_or_else(bad_signature)?
+        .trim()
+        .parse()
+        .map_err(|_| bad_signature())?;
+    let nonce_text = req
+        .header("X-Delu-Nonce")
+        .ok_or_else(bad_signature)?
+        .to_owned();
+    let nonce = parse_nonce_text(&nonce_text).map_err(|_| bad_signature())?;
+    let signature_bytes = b64_decode(req.header("X-Delu-Signature").ok_or_else(bad_signature)?)
+        .map_err(|_| bad_signature())?;
+    let mut signature = [0u8; 64];
+    if signature_bytes.len() != 64 {
+        return Err(bad_signature());
+    }
+    signature.copy_from_slice(&signature_bytes);
+
+    if store.is_revoked(&vault_id, &fingerprint) {
+        return Err(ApiError::new(
+            403,
+            "revoked",
+            "This device was removed from the vault.",
+        ));
+    }
+    let record = store
+        .device(&vault_id, &fingerprint)
+        .ok_or_else(bad_signature)?;
+    if device_fingerprint(&record.ed_pub) != fingerprint {
+        return Err(bad_signature());
+    }
+    let canonical = canonical_request(
+        &req.method,
+        &cfg.origin,
+        &req.path,
+        &req.body,
+        timestamp,
+        &nonce,
+        fingerprint_text,
+    )
+    .map_err(|_| bad_signature())?;
+    verify_request(&record.ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
+    if record.scope != "admin" {
+        return Err(ApiError::new(
+            403,
+            "wrong_scope",
+            "This device cannot do that.",
+        ));
+    }
+    if now_ms.saturating_sub(timestamp).unsigned_abs()
+        > u64::try_from(CLOCK_WINDOW_MS).unwrap_or(u64::MAX)
+    {
+        return Err(ApiError::clock_skew(now_ms));
+    }
+    if admin_class {
+        if store.replay_seen(&vault_id, &fingerprint, &nonce_text, now_ms) {
+            return Err(ApiError::new(
+                401,
+                "replay",
+                "This request was already used.",
+            ));
+        }
+        store.record_replay(&vault_id, &fingerprint, nonce_text, now_ms);
+    }
+    Ok(Authed { record })
+}
+
+fn check_clock_skew(timestamp: i64, now_ms: i64) -> ApiResult<()> {
+    if now_ms.saturating_sub(timestamp).unsigned_abs()
+        > u64::try_from(CLOCK_WINDOW_MS).unwrap_or(u64::MAX)
+    {
+        return Err(ApiError::clock_skew(now_ms));
+    }
+    Ok(())
+}
+
+fn retry_after_secs(now_ms: i64) -> i64 {
+    let window_end = (now_ms.div_euclid(60_000) + 1) * 60_000;
+    let remaining_ms = window_end.saturating_sub(now_ms);
+    remaining_ms.div_euclid(1000) + i64::from(remaining_ms.rem_euclid(1000) > 0)
+}
+
+fn rate_check<S: Store>(
+    store: &mut S,
+    vault_id: VaultId,
+    class: RateClass,
+    limit: u32,
+    now_ms: i64,
+) -> Option<Response> {
+    if store.rate_allow(&vault_id, class, now_ms, limit) {
+        return None;
+    }
+    Some(rate_limited(retry_after_secs(now_ms)))
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateVaultBody {
+    vault_id: String,
+    ed_pub: String,
+    x25519_pub: String,
+    slot: String,
+    enrol_pub: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct EnrolBody {
+    ed_pub: String,
+    x25519_pub: String,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+fn parse_enrol_body(body: &[u8]) -> ApiResult<(DeviceRecord, [u8; 32])> {
+    let parsed: EnrolBody = serde_json::from_slice(body).map_err(|_| bad_request())?;
+    if let Some(scope) = &parsed.scope
+        && scope != "admin"
+    {
+        return Err(bad_request());
+    }
+    let ed_pub = decode32(&parsed.ed_pub)?;
+    let x25519_pub = decode32(&parsed.x25519_pub)?;
+    let record = DeviceRecord {
+        fingerprint: device_fingerprint(&ed_pub),
+        ed_pub,
+        x25519_pub,
+        scope: "admin".into(),
+    };
+    Ok((record, ed_pub))
+}
+
+fn device_json(record: &DeviceRecord) -> serde_json::Value {
+    serde_json::json!({
+        "fingerprint": device_fingerprint_text(&record.ed_pub),
+        "ed_pub": b64_encode(&record.ed_pub),
+        "x25519_pub": b64_encode(&record.x25519_pub),
+        "scope": record.scope,
+    })
+}
+
+fn create_vault_inner<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    let parsed: CreateVaultBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    let vault_id: VaultId = parsed.vault_id.parse().map_err(|_| bad_request())?;
+    let ed_pub = decode32(&parsed.ed_pub)?;
+    let x25519_pub = decode32(&parsed.x25519_pub)?;
+    let enrol_pub = decode32(&parsed.enrol_pub)?;
+    let slot = b64_decode(&parsed.slot)?;
+    if slot.is_empty() || slot.len() > MAX_SLOT_LEN {
+        return Err(bad_request());
+    }
+    // Creator signature over the body, verified with the body’s own key; the
+    // fingerprint header must be that key’s fingerprint (§7.5 creation).
+    let fingerprint_text = req.header("X-Delu-Device").ok_or_else(bad_signature)?;
+    if parse_fingerprint_text(fingerprint_text).map_err(|_| bad_signature())?
+        != device_fingerprint(&ed_pub)
+    {
+        return Err(bad_signature());
+    }
+    let timestamp: i64 = req
+        .header("X-Delu-Timestamp")
+        .ok_or_else(bad_signature)?
+        .trim()
+        .parse()
+        .map_err(|_| bad_signature())?;
+    let nonce = parse_nonce_text(req.header("X-Delu-Nonce").ok_or_else(bad_signature)?)
+        .map_err(|_| bad_signature())?;
+    let sig_bytes = b64_decode(req.header("X-Delu-Signature").ok_or_else(bad_signature)?)
+        .map_err(|_| bad_signature())?;
+    let mut signature = [0u8; 64];
+    if sig_bytes.len() != 64 {
+        return Err(bad_signature());
+    }
+    signature.copy_from_slice(&sig_bytes);
+    let canonical = canonical_request(
+        &req.method,
+        &cfg.origin,
+        &req.path,
+        &req.body,
+        timestamp,
+        &nonce,
+        fingerprint_text,
+    )
+    .map_err(|_| bad_signature())?;
+    verify_request(&ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
+    check_clock_skew(timestamp, now_ms)?;
+    let closed = || {
+        ApiError::new(
+            403,
+            "creation_closed",
+            "Vault creation is closed on this server.",
+        )
+    };
+    match &cfg.creation_gate {
+        CreationGate::Open => {}
+        CreationGate::Closed => return Err(closed()),
+        // An empty configured secret is a misconfiguration, never an open
+        // gate: refuse exactly like Closed (review M2).
+        CreationGate::Secret(secret) if secret.is_empty() => return Err(closed()),
+        CreationGate::Secret(secret) => {
+            let presented = req.header("X-Delu-Creation-Secret").unwrap_or("");
+            let presented_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(presented)
+                .unwrap_or_default();
+            if !ct_eq_bytes(&presented_bytes, secret.as_bytes()) {
+                return Err(ApiError::new(
+                    403,
+                    "creation_closed",
+                    "Vault creation is closed on this server.",
+                ));
+            }
+        }
+    }
+    let record = VaultRecord {
+        vault_id,
+        slot,
+        enrol_pub,
+        state: VaultState::Active,
+    };
+    store.create_vault(record).map_err(|e| match e {
+        StoreError::VaultExists => ApiError::new(409, "vault_exists", "That vault already exists."),
+        _ => internal(),
+    })?;
+    let creator = DeviceRecord {
+        fingerprint: device_fingerprint(&ed_pub),
+        ed_pub,
+        x25519_pub,
+        scope: "admin".into(),
+    };
+    store
+        .add_device(&vault_id, creator)
+        .map_err(|_| internal())?;
+    Ok(Response::json(
+        201,
+        serde_json::json!({ "vault_id": parsed.vault_id }),
+    ))
+}
+
+#[derive(Debug, Serialize)]
+struct ChangeJson {
+    seq: u64,
+    blob_id: String,
+    size: u64,
+    kind: u8,
+}
+
+/// Handles one request end to end. `now_ms` is the server clock (injected so
+/// the core reads no clock itself) and `rng` supplies challenge and pairing
+/// randomness; time and entropy are inputs, per the workspace rule.
+pub fn handle<S: Store, R: RandomSource>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    now_ms: i64,
+    rng: &mut R,
+) -> Response {
+    match handle_inner(store, cfg, req, now_ms, rng) {
+        Ok(response) => response,
+        Err(error) => error.into_response(),
+    }
+}
+
+// Reason: one routing function over the whole v1 route table; splitting it
+// would scatter the authorisation order this ordering exists to keep visible.
+#[allow(clippy::too_many_lines)]
+fn handle_inner<S: Store, R: RandomSource>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    now_ms: i64,
+    rng: &mut R,
+) -> ApiResult<Response> {
+    let path = req.path_only();
+    let segments: Vec<&str> = path.split('/').collect();
+    // ["", "v1", "vaults", ...]
+    if segments.len() < 3 || segments[1] != "v1" || segments[2] != "vaults" {
+        return Err(not_found());
+    }
+    if segments.len() == 3 {
+        if req.method == "POST" {
+            return create_vault_inner(store, cfg, req, now_ms);
+        }
+        return Err(not_found());
+    }
+    let vault_id: VaultId = segments[3].parse().map_err(|_| bad_request())?;
+    let rest = &segments[4..];
+
+    // The one signed call allowed while deleting (§7.5): cancel within grace.
+    if rest == ["cancel-delete"] && req.method == "POST" {
+        return cancel_delete(store, cfg, req, vault_id, now_ms);
+    }
+
+    // Public-to-vault-id-holder routes: slot and recovery challenge. These
+    // still answer 410/404 for a deleting/purged vault.
+    if rest == ["slot"] && req.method == "GET" {
+        let record = load_vault(store, vault_id, now_ms)?;
+        return Ok(Response::json(
+            200,
+            serde_json::json!({
+                "slot": b64_encode(&record.slot),
+                "enrol_pub": b64_encode(&record.enrol_pub),
+            }),
+        ));
+    }
+    if rest == ["recovery-challenge"] && req.method == "GET" {
+        load_vault(store, vault_id, now_ms)?;
+        if cfg.challenge_secret == [0u8; 32] {
+            return Err(internal());
+        }
+        // Stateless (verification N2): the server stores nothing for a
+        // challenge, so unauthenticated GETs cannot evict the owner's.
+        let expires_at_ms = now_ms.saturating_add(CHALLENGE_TTL_MS);
+        let challenge = challenge_mac(&cfg.challenge_secret, vault_id, expires_at_ms)?;
+        return Ok(Response::json(
+            200,
+            serde_json::json!({
+                "challenge": b64_encode(&challenge),
+                "expires_at_ms": expires_at_ms,
+            }),
+        ));
+    }
+    if rest == ["devices", "recovery"] && req.method == "POST" {
+        return recovery_enrol(store, cfg, req, vault_id, now_ms);
+    }
+    if rest.len() == 3
+        && rest[0] == "pairings"
+        && (rest[2] == "join" && req.method == "POST"
+            || rest[2] == "join-status" && req.method == "GET")
+    {
+        let pairing_id: PairingId = rest[1].parse().map_err(|_| bad_request())?;
+        if rest[2] == "join" {
+            return pairing_join(store, req, vault_id, pairing_id, now_ms);
+        }
+        return pairing_join_status(store, cfg, vault_id, pairing_id, now_ms);
+    }
+    if rest.len() == 4
+        && rest[0] == "pairings"
+        && rest[2] == "join-status"
+        && rest[3] == "ack"
+        && req.method == "POST"
+    {
+        let pairing_id: PairingId = rest[1].parse().map_err(|_| bad_request())?;
+        return pairing_ack(store, vault_id, pairing_id, now_ms);
+    }
+
+    // Everything else needs the vault to be live, then an enrolled device.
+    load_vault(store, vault_id, now_ms)?;
+
+    match rest {
+        ["devices"] if req.method == "GET" => {
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let devices: Vec<serde_json::Value> =
+                store.devices(&vault_id).iter().map(device_json).collect();
+            Ok(Response::json(
+                200,
+                serde_json::json!({ "devices": devices }),
+            ))
+        }
+        ["devices"] if req.method == "POST" => {
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            let (record, _) = parse_enrol_body(&req.body)?;
+            let fingerprint = device_fingerprint_text(&record.ed_pub);
+            store.add_device(&vault_id, record).map_err(|e| match e {
+                StoreError::DeviceExists => {
+                    ApiError::new(409, "device_exists", "That device is already enrolled.")
+                }
+                _ => internal(),
+            })?;
+            Ok(Response::json(
+                201,
+                serde_json::json!({ "fingerprint": fingerprint }),
+            ))
+        }
+        ["devices", fingerprint_text] if req.method == "DELETE" => {
+            let fingerprint =
+                parse_fingerprint_text(fingerprint_text).map_err(|_| bad_request())?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            store
+                .remove_device(&vault_id, &fingerprint)
+                .map_err(|e| match e {
+                    StoreError::DeviceNotFound => not_found(),
+                    _ => internal(),
+                })?;
+            Ok(Response::json(
+                200,
+                serde_json::json!({ "fingerprint": b64_encode(&fingerprint) }),
+            ))
+        }
+        ["pairings"] if req.method == "POST" => {
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let pairing_id = PairingId::generate(rng).map_err(|_| internal())?;
+            let expires_at_ms = now_ms.saturating_add(PAIRING_TTL_MS);
+            store
+                .put_pairing(PairingRecord {
+                    vault_id,
+                    pairing_id,
+                    expires_at_ms,
+                    join_sealed: None,
+                    wrap_sealed: None,
+                    state: PairingState::Open,
+                })
+                .map_err(|_| internal())?;
+            Ok(Response::json(
+                201,
+                serde_json::json!({
+                    "pairing_id": pairing_id.to_string(),
+                    "expires_at_ms": expires_at_ms,
+                }),
+            ))
+        }
+        ["pairings", pairing_text] if req.method == "GET" => {
+            let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+            let status = match record.state {
+                PairingState::Open => "waiting",
+                PairingState::Joined => "joined",
+                PairingState::Approved => "approved",
+            };
+            Ok(Response::json(
+                200,
+                serde_json::json!({
+                    "status": status,
+                    "sealed": record.join_sealed.map(|b| b64_encode(&b)),
+                    "expires_at_ms": record.expires_at_ms,
+                }),
+            ))
+        }
+        ["pairings", pairing_text, "approve"] if req.method == "POST" => {
+            let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            pairing_approve(store, req, vault_id, pairing_id, &auth, now_ms)
+        }
+        ["blobs", blob_text] if req.method == "PUT" => {
+            let blob_id: BlobId = blob_text.parse().map_err(|_| bad_request())?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            if let Some(limited) = rate_check(
+                store,
+                vault_id,
+                RateClass::Put,
+                cfg.limits.put_per_min,
+                now_ms,
+            ) {
+                return Ok(limited);
+            }
+            if req.body.is_empty() {
+                return Err(bad_request());
+            }
+            let kind_byte = req.body.get(1).copied().unwrap_or(0);
+            let limit = if kind_byte == 2 || kind_byte == 3 {
+                cfg.limits.manifest_envelope_max
+            } else {
+                cfg.limits.data_envelope_max
+            };
+            if req.body.len() > limit {
+                return Err(ApiError::new(413, "too_large", "That object is too large."));
+            }
+            let (status, seq) =
+                match store.put_blob(&vault_id, blob_id, req.body.clone(), kind_byte) {
+                    PutOutcome::Created { seq } => (201, seq),
+                    PutOutcome::ExistsSame { seq } => (200, seq),
+                    PutOutcome::Conflict => {
+                        return Err(ApiError::new(
+                            409,
+                            "blob_conflict",
+                            "That blob id already holds different bytes.",
+                        ));
+                    }
+                    PutOutcome::VaultNotFound => return Err(vault_not_found()),
+                };
+            Ok(Response::json(
+                status,
+                serde_json::json!({ "blob_id": blob_id.to_string(), "seq": seq }),
+            ))
+        }
+        ["blobs", blob_text] if req.method == "GET" => {
+            let blob_id: BlobId = blob_text.parse().map_err(|_| bad_request())?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            if let Some(limited) = rate_check(
+                store,
+                vault_id,
+                RateClass::GetBlob,
+                cfg.limits.get_blob_per_min,
+                now_ms,
+            ) {
+                return Ok(limited);
+            }
+            let bytes = store.get_blob(&vault_id, &blob_id).ok_or_else(not_found)?;
+            Ok(Response::bytes(200, bytes))
+        }
+        ["changes"] if req.method == "GET" => {
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            if let Some(limited) = rate_check(
+                store,
+                vault_id,
+                RateClass::Changes,
+                cfg.limits.changes_per_min,
+                now_ms,
+            ) {
+                return Ok(limited);
+            }
+            let since_text = req.query_param("since").unwrap_or_else(|| "0".into());
+            let since: u64 = since_text.trim().parse().map_err(|_| bad_request())?;
+            let limit: usize = match req.query_param("limit") {
+                Some(text) => text.trim().parse().map_err(|_| bad_request())?,
+                None => MAX_CHANGES_PAGE,
+            };
+            let limit = limit.clamp(1, MAX_CHANGES_PAGE);
+            let (rows, has_more) = store.changes(&vault_id, since, limit);
+            let next_cursor = rows.last().map_or(since, |row| row.seq);
+            let changes: Vec<ChangeJson> = rows
+                .iter()
+                .map(|row: &ChangeEntry| ChangeJson {
+                    seq: row.seq,
+                    blob_id: row.blob_id.to_string(),
+                    size: row.size,
+                    kind: row.kind,
+                })
+                .collect();
+            Ok(Response::json(
+                200,
+                serde_json::json!({
+                    "changes": serde_json::to_value(&changes).unwrap_or(serde_json::Value::Null),
+                    "next_cursor": next_cursor.to_string(),
+                    "has_more": has_more,
+                }),
+            ))
+        }
+        [] if req.method == "DELETE" => {
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            let purge_after_ms = now_ms.saturating_add(DELETE_GRACE_MS);
+            store
+                .set_vault_state(&vault_id, VaultState::Deleting { since_ms: now_ms })
+                .map_err(|_| internal())?;
+            Ok(Response::json(
+                200,
+                serde_json::json!({ "status": "deleting", "purge_after_ms": purge_after_ms }),
+            ))
+        }
+        _ => Err(not_found()),
+    }
+}
+
+fn cancel_delete<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    vault_id: VaultId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    if purge_if_due(store, &vault_id, now_ms) {
+        return Err(vault_not_found());
+    }
+    let record = store.vault(&vault_id).ok_or_else(vault_not_found)?;
+    if !matches!(record.state, VaultState::Deleting { .. }) {
+        return Err(ApiError::new(
+            409,
+            "invalid_state",
+            "This vault is not being deleted.",
+        ));
+    }
+    // Replay-recorded like other admin-class calls (review M4).
+    let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+    store
+        .set_vault_state(&vault_id, VaultState::Active)
+        .map_err(|_| internal())?;
+    Ok(Response::json(
+        200,
+        serde_json::json!({ "status": "active" }),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct RecoveryBody {
+    ed_pub: String,
+    x25519_pub: String,
+    signature: String,
+    expires_at_ms: i64,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+fn recovery_enrol<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    vault_id: VaultId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    let record = load_vault(store, vault_id, now_ms)?;
+    if cfg.challenge_secret == [0u8; 32] {
+        return Err(internal());
+    }
+    let parsed: RecoveryBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    if let Some(scope) = &parsed.scope
+        && scope != "admin"
+    {
+        return Err(bad_request());
+    }
+    let ed_pub = decode32(&parsed.ed_pub)?;
+    let x25519_pub = decode32(&parsed.x25519_pub)?;
+    let sig_bytes = b64_decode(&parsed.signature).map_err(|_| bad_signature())?;
+    let mut signature = [0u8; 64];
+    if sig_bytes.len() != 64 {
+        return Err(bad_signature());
+    }
+    signature.copy_from_slice(&sig_bytes);
+    // Stateless challenge (verification N2): recompute the MAC for the
+    // claimed expiry, verify the enrolment signature over it, then consume
+    // it in the used-set. Junk attempts consume nothing; there is no
+    // per-vault counter for a vault-id holder to exhaust.
+    if now_ms > parsed.expires_at_ms {
+        return Err(ApiError::new(
+            401,
+            "challenge_expired",
+            "The recovery challenge has expired. Ask for a new one.",
+        ));
+    }
+    let challenge = challenge_mac(&cfg.challenge_secret, vault_id, parsed.expires_at_ms)?;
+    verify_enrolment(
+        vault_id,
+        &record.enrol_pub,
+        &challenge,
+        &ed_pub,
+        &x25519_pub,
+        &signature,
+    )
+    .map_err(|_| bad_signature())?;
+    if !store.record_used_challenge(&vault_id, &challenge, parsed.expires_at_ms, now_ms) {
+        return Err(ApiError::new(
+            401,
+            "challenge_expired",
+            "The recovery challenge has expired. Ask for a new one.",
+        ));
+    }
+    let device = DeviceRecord {
+        fingerprint: device_fingerprint(&ed_pub),
+        ed_pub,
+        x25519_pub,
+        scope: "admin".into(),
+    };
+    let fingerprint = device_fingerprint_text(&ed_pub);
+    store.add_device(&vault_id, device).map_err(|e| match e {
+        StoreError::DeviceExists => {
+            ApiError::new(409, "device_exists", "That device is already enrolled.")
+        }
+        _ => internal(),
+    })?;
+    Ok(Response::json(
+        201,
+        serde_json::json!({ "fingerprint": fingerprint }),
+    ))
+}
+
+fn live_pairing<S: Store>(
+    store: &mut S,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    now_ms: i64,
+) -> ApiResult<PairingRecord> {
+    let record = store
+        .pairing(&vault_id, &pairing_id)
+        .ok_or_else(not_found)?;
+    // The first call that finds a session expired answers 410 gone and
+    // deletes it; later calls answer 404 (review M5).
+    if now_ms > record.expires_at_ms {
+        store.delete_pairing(&vault_id, &pairing_id);
+        return Err(ApiError::new(
+            410,
+            "gone",
+            "This pairing session has expired.",
+        ));
+    }
+    Ok(record)
+}
+
+#[derive(Debug, Deserialize)]
+struct SealedBody {
+    sealed: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApproveBody {
+    sealed_wrap: String,
+}
+
+fn pairing_join<S: Store>(
+    store: &mut S,
+    req: &Request,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    load_vault(store, vault_id, now_ms)?;
+    let mut record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    if record.state != PairingState::Open {
+        return Err(ApiError::new(
+            429,
+            "rate_limited",
+            "This pairing session already has a join message.",
+        ));
+    }
+    let parsed: SealedBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    let sealed = b64_decode(&parsed.sealed)?;
+    if sealed.is_empty() {
+        return Err(bad_request());
+    }
+    if sealed.len() > MAX_JOIN_SEALED_LEN {
+        return Err(ApiError::new(413, "too_large", "That object is too large."));
+    }
+    record.join_sealed = Some(sealed);
+    record.state = PairingState::Joined;
+    store.update_pairing(record).map_err(|_| internal())?;
+    Ok(Response::json(
+        200,
+        serde_json::json!({ "status": "joined" }),
+    ))
+}
+
+fn pairing_join_status<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    load_vault(store, vault_id, now_ms)?;
+    // Lookup first (verification N1): only a holder of a live pairing id
+    // spends that session's poll budget, never the vault's changes budget.
+    let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    if !store.pairing_poll_allow(&vault_id, &pairing_id, now_ms, cfg.limits.changes_per_min) {
+        return Ok(rate_limited(retry_after_secs(now_ms)));
+    }
+    match record.state {
+        // Reading does not delete (M3): the wrap stays collectable until
+        // the joiner acknowledges or the approved lifetime runs out.
+        PairingState::Approved => {
+            let wrap = record.wrap_sealed.clone().ok_or_else(internal)?;
+            Ok(Response::json(
+                200,
+                serde_json::json!({ "status": "ready", "sealed_wrap": b64_encode(&wrap) }),
+            ))
+        }
+        _ => Ok(Response::json(
+            200,
+            serde_json::json!({ "status": "waiting" }),
+        )),
+    }
+}
+
+fn pairing_ack<S: Store>(
+    store: &mut S,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    load_vault(store, vault_id, now_ms)?;
+    let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    if record.state != PairingState::Approved {
+        return Err(ApiError::new(
+            409,
+            "invalid_state",
+            "This pairing session has no wrap to acknowledge.",
+        ));
+    }
+    store.delete_pairing(&vault_id, &pairing_id);
+    Ok(Response::json(200, serde_json::json!({ "status": "done" })))
+}
+
+fn pairing_approve<S: Store>(
+    store: &mut S,
+    req: &Request,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    auth: &Authed,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    let mut record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    if !matches!(record.state, PairingState::Joined | PairingState::Approved) {
+        return Err(ApiError::new(
+            409,
+            "invalid_state",
+            "This pairing session cannot be approved now.",
+        ));
+    }
+    let parsed: ApproveBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    let wrap = b64_decode(&parsed.sealed_wrap)?;
+    let ctx = PairContext {
+        vault_id,
+        pairing_id,
+    };
+    let pending = verify_wrap_signature(&auth.record.ed_pub, ctx, &wrap).map_err(|e| match e {
+        delu_crypt::Error::TooShort
+        | delu_crypt::Error::LengthOutOfRange
+        | delu_crypt::Error::UnknownVersion(_) => bad_request(),
+        _ => ApiError::new(403, "bad_signature", "The wrap signature did not verify."),
+    })?;
+    // In Approved state only the identical pending device may re-approve
+    // (verification N3): a wrap for a different joiner must not replace
+    // the stored wrap and strand the first joiner.
+    if record.state == PairingState::Approved {
+        let stored_wrap = record.wrap_sealed.clone().ok_or_else(internal)?;
+        let stored = verify_wrap_signature(&auth.record.ed_pub, ctx, &stored_wrap)
+            .map_err(|_| internal())?;
+        if stored != pending {
+            return Err(ApiError::new(
+                409,
+                "invalid_state",
+                "This pairing session was already approved for a different device.",
+            ));
+        }
+    }
+    let device = DeviceRecord {
+        fingerprint: device_fingerprint(&pending.ed_public),
+        ed_pub: pending.ed_public,
+        x25519_pub: pending.x25519_public,
+        scope: "admin".into(),
+    };
+    let fingerprint = device_fingerprint_text(&pending.ed_public);
+    match store.add_device(&vault_id, device.clone()) {
+        Ok(()) => {}
+        Err(StoreError::DeviceExists) => {
+            // Idempotent re-approval of the identical record (M3): a retried
+            // approve after a lost response succeeds instead of trapping the
+            // joiner at 409 with its wrap still uncollected.
+            let existing = store
+                .device(&vault_id, &device.fingerprint)
+                .ok_or_else(internal)?;
+            if existing.ed_pub != device.ed_pub || existing.x25519_pub != device.x25519_pub {
+                return Err(ApiError::new(
+                    409,
+                    "device_exists",
+                    "That device is already enrolled.",
+                ));
+            }
+        }
+        Err(_) => return Err(internal()),
+    }
+    record.wrap_sealed = Some(wrap);
+    record.state = PairingState::Approved;
+    record.expires_at_ms = now_ms.saturating_add(APPROVED_TTL_MS);
+    store.update_pairing(record).map_err(|_| internal())?;
+    Ok(Response::json(
+        200,
+        serde_json::json!({ "status": "approved", "fingerprint": fingerprint }),
+    ))
+}

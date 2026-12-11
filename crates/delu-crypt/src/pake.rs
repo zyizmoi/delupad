@@ -103,7 +103,7 @@ fn check_code(code: &[u8]) -> Result<(), Error> {
 /// rejection range.
 pub fn generate_manual_code<R: RandomSource>(rng: &mut R) -> Result<String, Error> {
     // Largest multiple of 10^8 in u32 range: draws at or above it retry.
-    const BOUND: u32 = 4_294_000_000;
+    const BOUND: u32 = 4_200_000_000;
     for _ in 0..1000 {
         let mut bytes = Zeroizing::new([0u8; 4]);
         rng.fill(&mut *bytes)?;

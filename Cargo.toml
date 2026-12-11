@@ -51,6 +51,7 @@ delu-native = { path = "crates/delu-native" }
 delu-ports = { path = "crates/delu-ports" }
 delu-reader = { path = "crates/delu-reader" }
 delu-sync = { path = "crates/delu-sync" }
+delu-sync-server = { path = "crates/delu-sync-server" }
 delu-voice = { path = "crates/delu-voice" }
 # Shared third-party versions (one place per version).
 anyhow = "1.0.104"

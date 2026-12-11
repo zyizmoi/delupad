@@ -21,8 +21,8 @@ const ENVELOPE_SHA256: &str = "8da76240d823d8f31d51ba2277c1855b8a14b3cd7fc5ca45c
 const ENVELOPE_EMPTY_SHA256: &str =
     "09e91451da072381bccb1e37f66bb61682e5b1a003fe7e6bcfb1b777d9932ab8";
 const SLOT_HEX: &str = "0100010000000000030000000110000102030405060708090a0b0c0d0e0f0001101112131415161718191a1b1c1d1e1f2021222324252627cc471c506059543bd0eff92762b48207e799be3c2cd685ddb7473dff812e48d1adb0901b8eb1aaadcc594a0fb1e4597e";
-const ENROL_PUB: &str = "10b0fcc96abcda3dfffad3617c1977ca04a29d1c976e9d918f6d0540b9d3805e";
-const ENROL_SIG: &str = "3956ab5fc60090cd4b6c72b8673e38d234f4eaf5e3b0c274411e99856a62b821d918c639dcc9d5e48af2ccae4ee6e4abbb1ec837bd4a788931e2db10ed031a0a";
+const ENROL_PUB: &str = "9efc516a3ea27c8bf1a9f6e1ccd6b6590cc68f299e702917588feff002baa86d";
+const ENROL_SIG: &str = "bda93ad46370351c8425bbaa4e27f72237c8fb787b2a677f9a373f190e6cf0dbb31f127359837a74c8fb3da3f6f2df86845921ec76f4aacbef2be4b65a512f03";
 const PAIR_KEY: &str = "4b4515942208e5ceb833be52bd44a6ed7fee94bed02df2dbbb4cddc5cc3ddb72";
 const JOIN_HEX: &str = "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f167948af3209f5fe5fce022c2dab8487bc42eaef26e821114219c01610f0049d37767f64f7b6fb267e82ca7898d5abb91de45a06bfa5bf32a6f8ccfa55f8959c81b7a8d7f25145c1a5d1e96e7596838c5530ab7a7ca6ae3bc07a471a0b248fa1f7db2994bb4752ed5bc5a9f5897ab65e41ccbab7388b0d72";
 const APPROVER_PUB: &str = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
@@ -56,7 +56,7 @@ fn envelope_vector() {
     assert_eq!(hex_of(&sealed[..28]), ENVELOPE_HEADER);
     assert_eq!(content_hash(&sealed).to_string(), ENVELOPE_SHA256);
     let opened = open(&[7u8; 32], Kind::DataBlob, vault, blob, &sealed).unwrap();
-    assert_eq!(opened.plaintext, b"note text");
+    assert_eq!(opened.plaintext.as_slice(), b"note text");
 
     let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
     let empty = seal(
@@ -123,18 +123,27 @@ fn slot_vector_at_creation_params() {
     let slot = seal_slot(&mut rng, vault, 1, &recovery, &vk).unwrap();
     assert_eq!(slot.len(), 104);
     assert_eq!(hex_of(&slot), SLOT_HEX);
-    let (epoch, opened) = open_slot(vault, &recovery, &slot).unwrap();
+    let (epoch, opened, _wrapping) = open_slot(vault, &recovery, &slot).unwrap();
     assert_eq!((epoch, opened), (1, vk));
 }
 
 #[test]
 fn enrolment_vector() {
-    let vk = VaultKey::from_bytes([3; 32]);
+    // Enrolment authority derives from the recovery key (review slice2 I1),
+    // never from the vault key: salt 0..16, cheap Argon2 params for the vector.
+    let cheap = delu_crypt::SlotParams {
+        memory_kib: 16 * 1024,
+        iterations: 1,
+        lanes: 1,
+    };
+    let recovery = RecoveryKey::from_bytes([9; 16]);
+    let salt: Vec<u8> = (0u8..16).collect();
+    let wrapping = delu_crypt::recovery_wrapping_key(&recovery, &salt, cheap).unwrap();
     let vault = VaultId::from_bytes([5; 16]);
     let (challenge, ed, x) = ([9u8; 32], [0xA1u8; 32], [0xB2u8; 32]);
-    let public = enrol_public_bytes(&vk).unwrap();
+    let public = enrol_public_bytes(&wrapping, vault).unwrap();
     assert_eq!(hex_of(&public), ENROL_PUB);
-    let signature = sign_enrolment(&vk, vault, &challenge, &ed, &x).unwrap();
+    let signature = sign_enrolment(&wrapping, vault, &challenge, &ed, &x).unwrap();
     assert_eq!(hex_of(&signature), ENROL_SIG);
     assert_eq!(
         verify_enrolment(vault, &public, &challenge, &ed, &x, &signature),
@@ -193,6 +202,7 @@ fn pairing_join_and_wrap_vectors() {
     let opened = open_wrap(
         &recipient,
         &recipient_eph,
+        &joiner.ed_public,
         &key,
         ctx,
         fingerprint,
