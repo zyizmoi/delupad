@@ -48,6 +48,7 @@ mod cache;
 mod confirm;
 mod engine;
 mod error;
+mod excerpt;
 mod extract;
 mod graph;
 mod ids;
@@ -79,6 +80,7 @@ pub use engine::{
     PathStep, QuoteView, SimilarHit, Tension, TensionQuery,
 };
 pub use error::GraphError;
+pub use excerpt::{EXCERPT_CHARS, excerpt};
 pub(crate) use extract::extract_find;
 pub use extract::{
     ExtractConfig, LinkResolver, NoteSource, ParsedNote, Passage, Question, StemResolver,
