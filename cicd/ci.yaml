@@ -87,6 +87,19 @@ steps:
     description: no host outside cicd/network-allowlist.txt in the shipped sources (cargo xtask guard network)
     run: 'scripts/xtask.sh guard network'
 
+  # vendor/gpui/crates is upstream at vendor/gpui/upstream.toml's rev plus vendor/gpui/patches, and nothing else:
+  # an edit there that was not saved as a patch fails here. It reads the upstream clone in ~/.cache/delu-pad/gpui
+  # (DELU_GPUI_DIR) and fetches the pinned rev only when the cache lacks it.
+  - name: vendor-check
+    depends: xtask-build
+    description: vendor/gpui/crates matches upstream plus the patch series (cargo xtask vendor check)
+    run: 'scripts/xtask.sh vendor check'
+
+  - name: patches
+    depends: xtask-build
+    description: every [patch.crates-io] entry of the root Cargo.toml is used, so a vendored fix is what the build links (cargo xtask guard patches)
+    run: 'scripts/xtask.sh guard patches'
+
   - name: big-files
     depends: xtask-build
     description: no new tracked file over 1 MB unless cicd/budgets.json lists it (cargo xtask guard size)
@@ -152,7 +165,7 @@ steps:
         expected: "full"
     continue_on:
       skipped: true
-    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, demo-seed, check-shell, proxy-port, deny]
+    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, vendor-check, patches, big-files, secrets, check-screenshots, check-links, demo-seed, check-shell, proxy-port, deny]
     run: 'cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings'
 
   # Everything below depends only on the gates. max_active_steps caps how many run at once; the file order is the order
