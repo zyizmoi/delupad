@@ -90,8 +90,13 @@ log "display $WAYLAND_DISPLAY sway $SWAY_PID sock $SWAY_SOCK"
 
 ydotoold -s "$WORK/yd.sock" > "$OUT/ydotoold.log" 2>&1 &
 export YDOTOOL_SOCKET="$WORK/yd.sock"
-click() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --absolute --x "$1" --y "$2" >/dev/null 2>&1; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 1; }
-dblclick() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --absolute --x "$1" --y "$2" >/dev/null 2>&1; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 0.2; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 2; }
+# Tracked-relative moves: ydotool --absolute takes normalized coordinates in
+# this build (clicks landed in a corner); relative deltas from tracked
+# position are exact, starting from the pointer's (0,0) sway start.
+MPX=0; MPY=0
+moveto() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --x $(($1 - MPX)) --y $(($2 - MPY)) >/dev/null 2>&1; MPX=$1; MPY=$2; }
+click() { moveto "$1" "$2"; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 1; }
+dblclick() { moveto "$1" "$2"; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 0.2; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 2; }
 shot() { grim "$OUT/$1" 2>> "$OUT/grim.log" && log "shot $1"; }
 wtype_key() { wtype "$@" 2>/dev/null; }
 
@@ -245,7 +250,7 @@ fi
 wtype " Flatpak VM sentence marker-9917 settles." 2>/dev/null
 sleep 9
 shot shot-04-typed.png
-find /home -name 'Start here.md' 2>/dev/null > "$OUT/demo-note-path.txt" || true
+find / -maxdepth 6 -name 'Start here.md' 2>/dev/null | head -3 > "$OUT/demo-note-path.txt" || true
 ls -la ~/.var/app/app.delu.pad/ >> "$OUT/demo-note-path.txt" 2>&1 || true
 if grep -q "marker-9917" "$LIB/Probe note.md" 2>/dev/null; then
   step typing-saving 1 "marker reached the real probe file on disk"
