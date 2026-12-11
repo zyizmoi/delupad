@@ -434,6 +434,8 @@ struct ProbeStore {
     fail_at: AtomicUsize,
     puts: AtomicUsize,
     bytes: AtomicUsize,
+    gets: AtomicUsize,
+    get_bytes: AtomicUsize,
 }
 
 impl ProbeStore {
@@ -443,6 +445,8 @@ impl ProbeStore {
     fn reset_counters(&self) {
         self.puts.store(0, Ordering::SeqCst);
         self.bytes.store(0, Ordering::SeqCst);
+        self.gets.store(0, Ordering::SeqCst);
+        self.get_bytes.store(0, Ordering::SeqCst);
     }
     fn total_puts(&self) -> usize {
         self.puts.load(Ordering::SeqCst)
@@ -450,11 +454,24 @@ impl ProbeStore {
     fn total_bytes(&self) -> usize {
         self.bytes.load(Ordering::SeqCst)
     }
+    fn total_gets(&self) -> usize {
+        self.gets.load(Ordering::SeqCst)
+    }
+    fn total_get_bytes(&self) -> usize {
+        self.get_bytes.load(Ordering::SeqCst)
+    }
 }
 
 impl SyncStateStore for ProbeStore {
     fn get<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
-        self.inner.get(key)
+        Box::pin(async move {
+            let out = self.inner.get(key).await?;
+            self.gets.fetch_add(1, Ordering::SeqCst);
+            if let Some(bytes) = &out {
+                self.get_bytes.fetch_add(bytes.len(), Ordering::SeqCst);
+            }
+            Ok(out)
+        })
     }
     fn put<'a>(&'a self, key: &'a str, bytes: &'a [u8]) -> PortFuture<'a, Result<(), PortError>> {
         if key.starts_with("state/") && self.fail_next_state_put.swap(false, Ordering::SeqCst) {
@@ -760,6 +777,141 @@ impl Vault for KillVault {
             }
             self.inner.remove_if_unchanged(path, expected_hash).await
         })
+    }
+}
+
+/// A vault wrapper counting reads, optionally reporting clock mtimes
+/// and refusing named paths/budgeted conditional writes (FI2/FI5/FM12).
+struct CountingVault {
+    inner: MemoryVault,
+    reads: AtomicUsize,
+    read_bytes: AtomicUsize,
+    mtimes: Mutex<std::collections::HashMap<String, i64>>,
+    clock: Option<Arc<Mutex<i64>>>,
+    cond_writes_allowed: AtomicUsize,
+    refuse: Mutex<Option<String>>,
+}
+
+impl CountingVault {
+    fn new(clock: Option<Arc<Mutex<i64>>>) -> Self {
+        Self {
+            inner: MemoryVault::new(),
+            reads: AtomicUsize::new(0),
+            read_bytes: AtomicUsize::new(0),
+            mtimes: Mutex::new(std::collections::HashMap::new()),
+            clock,
+            cond_writes_allowed: AtomicUsize::new(usize::MAX),
+            refuse: Mutex::new(None),
+        }
+    }
+    fn stamp(&self, path: &str) {
+        if let Some(clock) = &self.clock {
+            let t = *clock.lock().unwrap();
+            self.mtimes.lock().unwrap().insert(path.to_string(), t);
+        }
+    }
+    fn seed(&self, path: &str, bytes: &[u8]) {
+        seed(&self.inner, path, bytes);
+        self.stamp(path);
+    }
+    fn take(&self) -> (usize, usize) {
+        (
+            self.reads.swap(0, Ordering::SeqCst),
+            self.read_bytes.swap(0, Ordering::SeqCst),
+        )
+    }
+}
+
+impl Vault for CountingVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        self.inner.list(prefix)
+    }
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        Box::pin(async move {
+            let bytes = self.inner.read(path).await?;
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            self.read_bytes.fetch_add(bytes.len(), Ordering::SeqCst);
+            Ok(bytes)
+        })
+    }
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async move {
+            self.inner.write(path, bytes).await?;
+            self.stamp(path.as_str());
+            Ok(())
+        })
+    }
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.append(path, bytes)
+    }
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove(path)
+    }
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.rename(from, to)
+    }
+    fn stat<'a>(
+        &'a self,
+        path: &'a VaultPath,
+    ) -> PortFuture<'a, Result<delu_ports::Meta, PortError>> {
+        Box::pin(async move {
+            let mut meta = self.inner.stat(path).await?;
+            if self.clock.is_some() {
+                meta.modified_ms = self
+                    .mtimes
+                    .lock()
+                    .unwrap()
+                    .get(path.as_str())
+                    .copied()
+                    .unwrap_or(0);
+            }
+            Ok(meta)
+        })
+    }
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async move {
+            if self.refuse.lock().unwrap().as_deref() == Some(path.as_str()) {
+                return Err(PortError::Io(
+                    "the file system refuses this file name".into(),
+                ));
+            }
+            let left = self.cond_writes_allowed.load(Ordering::SeqCst);
+            if left == 0 {
+                return Err(PortError::Io("simulated full disk".into()));
+            }
+            if left != usize::MAX {
+                self.cond_writes_allowed.store(left - 1, Ordering::SeqCst);
+            }
+            self.inner
+                .write_if_unchanged(path, expected_hash, bytes)
+                .await?;
+            self.stamp(path.as_str());
+            Ok(())
+        })
+    }
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove_if_unchanged(path, expected_hash)
     }
 }
 
@@ -2519,7 +2671,8 @@ fn n8_state_write_budget_first_sync_and_idle() {
         let h = Harness::with_limits(limits);
         let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
         let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
-        let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+        let vault_a = MemoryVault::new();
+        let vault_b = CountingVault::new(None);
         let mut rng_a = LcgRandom::new(11);
         let mut rng_b = LcgRandom::new(22);
         for i in 0..count {
@@ -2566,13 +2719,28 @@ fn n8_state_write_budget_first_sync_and_idle() {
         state_b.reset_counters();
         round(&mut eb);
         let pull_bytes = state_b.total_bytes();
+        // Settle round (racy pulled files may rehash once), then the
+        // measured idle round (FI2): no vault reads, constant gets.
+        tick(&h, 10_000);
+        round(&mut eb);
         state_b.reset_counters();
+        let _ = vault_b.take();
         tick(&h, 10_000);
         round(&mut eb);
         let idle_bytes = state_b.total_bytes();
         let idle_puts = state_b.total_puts();
+        let idle_gets = state_b.total_gets();
+        let (idle_reads, idle_read_bytes) = vault_b.take();
         eprintln!(
-            "N8 {count} notes: first push {push_bytes} B, first pull {pull_bytes} B, idle {idle_bytes} B in {idle_puts} puts"
+            "N8 {count} notes: first push {push_bytes} B, first pull {pull_bytes} B, idle {idle_bytes} B in {idle_puts} puts, {idle_reads} vault reads ({idle_read_bytes} B), {idle_gets} store gets"
+        );
+        assert_eq!(
+            idle_reads, 0,
+            "idle round reads no vault files (got {idle_reads})"
+        );
+        assert!(
+            idle_gets <= 16,
+            "idle round store gets are constant (got {idle_gets})"
         );
         assert!(
             idle_puts <= 2 || count == 250,

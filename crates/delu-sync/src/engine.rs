@@ -2173,6 +2173,16 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 if file.hash != entry.h {
                     continue;
                 }
+                // FI2: a base entry enters the base together with its
+                // text, so an already-equal entry needs neither the
+                // vault read nor the base-text compare — idle rounds
+                // read nothing for equal paths.
+                if working
+                    .get(path)
+                    .is_some_and(|old| old.h == entry.h && old.sz == entry.sz && old.b == entry.b)
+                {
+                    continue;
+                }
                 if let Some(old) = working.get(path)
                     && old.h != entry.h
                 {
