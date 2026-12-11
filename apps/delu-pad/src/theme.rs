@@ -747,9 +747,6 @@ impl Theme {
     pub fn sidebar_drop() -> Hsla {
         ca(craft::N1000, 0.05)
     }
-    pub fn sidebar_drop_slot() -> Hsla {
-        ca(craft::N1000, 0.08)
-    }
     /// Section headers on the sidebar; dark: `sidebar-foreground`.
     pub fn sidebar_section() -> Hsla {
         delu::color(Token::Ink3)

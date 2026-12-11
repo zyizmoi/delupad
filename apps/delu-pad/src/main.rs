@@ -149,12 +149,24 @@ mod delu_settings;
 mod delu_shell;
 mod delu_sync;
 mod delu_theme;
-#[allow(dead_code, unused_imports)]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "compat re-export shim for editor/; some re-exports are used only by some targets"
+)]
 mod editor_theme;
-#[allow(dead_code, unused_imports)]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "compat re-export shim for editor/; some re-exports are used only by some targets"
+)]
 mod editor_ui;
 mod entries;
-#[allow(dead_code, unused_imports)]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "compat re-export shim for editor/; some re-exports are used only by some targets"
+)]
 mod feishu_theme;
 mod file_history;
 mod folder_card;
@@ -169,7 +181,6 @@ mod joyride;
 mod loading;
 mod local_files;
 mod local_folders;
-mod pin_drag;
 mod script_fonts;
 mod seed;
 mod settings;
@@ -451,7 +462,12 @@ fn main() {
         std::process::exit(code)
     }
     logging::init();
-    // the design system's 组件库 panel alone: no library, no main window (src/gallery)
+    // A crashed print run's page holds the whole note: sweep it at startup
+    // instead of at the next print, which may never come (A14-05).
+    #[cfg(target_os = "windows")]
+    printing::sweep_leftovers();
+    // the design system's 组件库 panel alone: no library, no main window (src/gallery;
+    // dev builds only, A15-11)
     if gallery::wanted() {
         return gallery::run();
     }
@@ -483,7 +499,8 @@ fn main() {
     if first {
         root = store::Store::demo_dir();
     }
-    logging::write(&format!("library {}", root.display()));
+    // No path in the log (X05-04): a library folder can be named for private things.
+    logging::write("opening library");
     // A first launch goes straight in: its Demo library gets the bundled notes and becomes a
     // top-level folder; the window opens on its first note (`open_start`). That and opening
     // the top-level folders run beside GPUI's own start-up, which takes longer; `start` waits
