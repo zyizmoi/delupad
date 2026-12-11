@@ -11,6 +11,77 @@ use delu_sync_server::http_axum::{AxumState, router};
 use delu_sync_server::{CreationGate, Limits, ServerConfig};
 use tower::ServiceExt;
 
+use base64::Engine as _;
+use delu_crypt::{
+    canonical_request, device_fingerprint_text, generate_signing_key, generate_wrap_secret,
+    nonce_text, sign_request, signing_public_bytes, wrap_public_bytes,
+};
+use delu_ports::SequenceRandomSource;
+use ed25519_dalek::SigningKey;
+
+fn b64url(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Minimal signing client for adapter tests that need a real vault.
+struct TestClient {
+    signing: SigningKey,
+    ed_pub: [u8; 32],
+    x_pub: [u8; 32],
+    counter: u128,
+}
+
+impl TestClient {
+    fn new(seed: u8) -> Self {
+        let mut rng = SequenceRandomSource::new(vec![seed; 64]);
+        let signing = generate_signing_key(&mut rng).unwrap();
+        let x_secret = generate_wrap_secret(&mut rng).unwrap();
+        Self {
+            ed_pub: signing_public_bytes(&signing),
+            x_pub: wrap_public_bytes(&x_secret),
+            signing,
+            counter: 0,
+        }
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test signer: wall clock is the input, mirroring the adapter"
+    )]
+    fn signed(&mut self, method: &str, path: &str, body: &[u8]) -> Request<Body> {
+        self.counter += 1;
+        let nonce = self.counter.to_be_bytes();
+        let fingerprint = device_fingerprint_text(&self.ed_pub);
+        // The adapter stamps requests with the wall clock (the handler
+        // rejects skew beyond 5 minutes), unlike the injected-time
+        // conformance harness.
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        let canonical = canonical_request(
+            method,
+            "http://127.0.0.1:8787",
+            path,
+            body,
+            now_ms,
+            &nonce,
+            &fingerprint,
+        )
+        .unwrap();
+        let signature = sign_request(&self.signing, &canonical);
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("x-delu-device", fingerprint)
+            .header("x-delu-timestamp", now_ms.to_string())
+            .header("x-delu-nonce", nonce_text(&nonce))
+            .header("x-delu-signature", b64url(&signature));
+        if method != "GET" {
+            builder = builder.header("content-type", "application/json");
+        }
+        builder.body(Body::from(body.to_vec())).unwrap()
+    }
+}
 fn app() -> axum::Router {
     router(AxumState::new(ServerConfig {
         origin: "http://127.0.0.1:8787".into(),
@@ -345,4 +416,213 @@ async fn forwarded_for_counts_only_behind_the_trusted_proxy() {
         StatusCode::TOO_MANY_REQUESTS
     );
     assert_eq!(slot(&app, "198.51.100.2").await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn unsigned_signed_route_calls_do_not_spend_the_vault_budget() {
+    // N2b: entry-refused unsigned calls are charged to their source
+    // only; the vault's unauthenticated budget stays intact for slot,
+    // recovery and pairing from other sources.
+    let app = app();
+    let attacker: std::net::SocketAddr = "198.51.100.1:4000".parse().unwrap();
+    for _ in 0..118 {
+        let (status, _) = call_with_ip(
+            &app,
+            Request::builder()
+                .method("GET")
+                .uri(format!("/v1/vaults/{}/changes?since=0", vault_text()))
+                .body(Body::empty())
+                .unwrap(),
+            attacker,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let other: std::net::SocketAddr = "198.51.100.2:4000".parse().unwrap();
+    let (status, _) = call_with_ip(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/v1/vaults/{}/slot", vault_text()))
+            .body(Body::empty())
+            .unwrap(),
+        other,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "slot must not be vault-throttled"
+    );
+}
+
+#[tokio::test]
+async fn bad_signatures_do_not_lock_the_owner_out() {
+    // N2a: 65 well-formed bad signatures from one source charge that
+    // source; the owner's valid poll still passes (the per-vault
+    // figure is only a 600/min backstop).
+    let app = app();
+    let vault = vault_text();
+    let mut owner = TestClient::new(1);
+    let body = create_body(&owner, &vault);
+    let (status, _) = call(&app, owner.signed("POST", "/v1/vaults", &body)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let attacker: std::net::SocketAddr = "198.51.100.50:4000".parse().unwrap();
+    let mut forged = TestClient::new(2);
+    for _ in 0..65 {
+        let path = format!("/v1/vaults/{vault}/changes?since=0");
+        let mut req = forged.signed("GET", &path, b"");
+        // Corrupt the signature (shape stays well-formed).
+        let bad_sig = b64url(&[9u8; 64]);
+        req.headers_mut()
+            .insert("x-delu-signature", bad_sig.parse().unwrap());
+        let (status, _) = call_with_ip(&app, req, attacker).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let owner_ip: std::net::SocketAddr = "198.51.100.99:4000".parse().unwrap();
+    let path = format!("/v1/vaults/{vault}/changes?since=0");
+    let (status, _) = call_with_ip(&app, owner.signed("GET", &path, b""), owner_ip).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "owner must not be locked out by bad signatures"
+    );
+}
+
+#[tokio::test]
+async fn junk_segment_flood_does_not_lock_new_sources_out() {
+    // N3: an unsigned flood with ever-new path segments comes from one
+    // source; a new source's slot fetch still works afterwards.
+    let app = app();
+    let attacker: std::net::SocketAddr = "198.51.100.1:4000".parse().unwrap();
+    for i in 0..300 {
+        let (status, _) = call_with_ip(
+            &app,
+            Request::builder()
+                .method("GET")
+                .uri(format!("/v1/vaults/junkseg{i}/changes?since=0"))
+                .body(Body::empty())
+                .unwrap(),
+            attacker,
+        )
+        .await;
+        assert!(
+            status == StatusCode::UNAUTHORIZED || status == StatusCode::TOO_MANY_REQUESTS,
+            "flood request {i}: {status}"
+        );
+    }
+    let fresh: std::net::SocketAddr = "203.0.113.7:4000".parse().unwrap();
+    let (status, _) = call_with_ip(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/v1/vaults/{}/slot", vault_text()))
+            .body(Body::empty())
+            .unwrap(),
+        fresh,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "new source must not be refused"
+    );
+}
+
+#[tokio::test]
+async fn ipv4_mapped_sources_get_separate_buckets() {
+    // m1: ::ffff:a.b.c.d folds to a.b.c.d, not to the shared "::" /64.
+    let app = app();
+    let first: std::net::SocketAddr = "[::ffff:198.51.100.1]:4000".parse().unwrap();
+    for _ in 0..60 {
+        let (status, _) = call_with_ip(
+            &app,
+            Request::builder()
+                .method("GET")
+                .uri(format!("/v1/vaults/{}/slot", vault_text()))
+                .body(Body::empty())
+                .unwrap(),
+            first,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let second: std::net::SocketAddr = "[::ffff:203.0.113.9]:4000".parse().unwrap();
+    let (status, _) = call_with_ip(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/v1/vaults/{}/slot", vault_text()))
+            .body(Body::empty())
+            .unwrap(),
+        second,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "mapped peer must have its own bucket"
+    );
+}
+
+#[tokio::test]
+async fn trusted_proxy_matches_ipv4_mapped_peer() {
+    // m1: on a dual-stack listener the peer is ::ffff:127.0.0.1; a
+    // configured 127.0.0.1 trusted proxy must still match.
+    let app = router(AxumState::with_trusted_proxy(
+        ServerConfig {
+            origin: "http://127.0.0.1:8787".into(),
+            creation_gate: CreationGate::Open,
+            limits: Limits::default(),
+            challenge_secret: [7u8; 32],
+        },
+        Some("127.0.0.1".parse().unwrap()),
+    ));
+    let peer: std::net::SocketAddr = "[::ffff:127.0.0.1]:4000".parse().unwrap();
+    for _ in 0..60 {
+        let (status, _) = call_with_ip(
+            &app,
+            Request::builder()
+                .method("GET")
+                .uri(format!("/v1/vaults/{}/slot", vault_text()))
+                .header("x-forwarded-for", "198.51.100.7")
+                .body(Body::empty())
+                .unwrap(),
+            peer,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (status, _) = call_with_ip(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/v1/vaults/{}/slot", vault_text()))
+            .header("x-forwarded-for", "198.51.100.7")
+            .body(Body::empty())
+            .unwrap(),
+        peer,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "forwarded source must throttle"
+    );
+    let (status, _) = call_with_ip(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/v1/vaults/{}/slot", vault_text()))
+            .header("x-forwarded-for", "198.51.100.8")
+            .body(Body::empty())
+            .unwrap(),
+        peer,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a different forwarded source passes"
+    );
 }
