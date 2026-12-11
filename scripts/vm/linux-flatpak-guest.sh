@@ -17,7 +17,7 @@ DIST=/mnt/delu/dist
 OUT=/mnt/delu/out
 WORK=/tmp/delu-flatpak-vm
 XDG="$WORK/xdg"
-LIB=/tmp/delu-lib
+LIB="$HOME/delu-lib"
 mkdir -p "$OUT" "$WORK" "$XDG"
 chmod 700 "$XDG"
 RESULTS="$OUT/results.txt"
@@ -35,7 +35,7 @@ SUDO=(); [ "$(id -u)" -ne 0 ] && SUDO=(sudo -n)
 # --------------------------------------------------------------- prereqs
 log "installing flatpak, portals and keyring in the guest clone"
 "${SUDO[@]}" dnf install -y -q flatpak xdg-desktop-portal xdg-desktop-portal-gtk \
-  gnome-keyring grim wtype ydotool seatd dbus-daemon \
+  gnome-keyring grim wtype ydotool seatd dbus-daemon tesseract \
   || { step install-prereqs 0 "dnf failed"; cat "$RESULTS"; exit 1; }
 step install-prereqs 1 ""
 
@@ -88,6 +88,7 @@ log "display $WAYLAND_DISPLAY sway $SWAY_PID sock $SWAY_SOCK"
 ydotoold -s "$WORK/yd.sock" > "$OUT/ydotoold.log" 2>&1 &
 export YDOTOOL_SOCKET="$WORK/yd.sock"
 click() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --x "$1" --y "$2" >/dev/null 2>&1; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 1; }
+dblclick() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --x "$1" --y "$2" >/dev/null 2>&1; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 0.2; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 2; }
 shot() { grim "$OUT/$1" 2>> "$OUT/grim.log" && log "shot $1"; }
 wtype_key() { wtype "$@" 2>/dev/null; }
 
@@ -115,7 +116,7 @@ no_panic() { ! grep -qiE 'panicked at|PANIC ' "$1" 2>/dev/null; }
 # --------------------------------------------------------------- first run
 # No DELU_HOME: a true first launch. The Demo library seeds into the app's
 # private home; the window opens on its first note.
-rm -rf /tmp/delu-lib
+rm -rf "$LIB"
 mkdir -p "$LIB"
 printf '# Probe note\n\nSeed sentence for the flatpak VM test.\n' > "$LIB/Probe note.md"
 
@@ -123,10 +124,8 @@ if launch app-first-run.log; then sleep 5; shot shot-01-first-run.png; step firs
 no_panic "$OUT/app-first-run.log" && step first-run-log 1 "" || step first-run-log 0 "panic in app-first-run.log"
 
 # --------------------------------------------------------------- portal open
-# The first-run tour traps keys until dismissed (Escape ends it, joyride.rs);
-# without this the shortcut below never reaches the app. Then Add Folder is
-# Ctrl+Shift+O (OpenFolder). The GTK file chooser is a portal window:
-# Ctrl+L types a path, Enter confirms. The grant then persists.
+# Escape first (ends the tour when it holds focus). Add Folder is
+# Ctrl+Shift+O (OpenFolder); the grant then persists across launches.
 wtype_key -k Escape
 sleep 2
 shot shot-02-tour-dismissed.png
@@ -140,17 +139,44 @@ for _ in $(seq 1 15); do
   swaymsg -t get_tree 2>/dev/null | grep -qiE 'open folder|add to sidebar' && break
 done
 shot shot-03-portal-dialog.png
-wtype_key -M ctrl -k l -m ctrl
-sleep 1
-wtype "$LIB" 2>/dev/null
-sleep 1
-wtype_key -k Return
+sleep 2
+# The chooser opens maximized on Recent and typing a path goes to its search
+# (observed: "No Results Found"), so drive it like a user: Home place, open
+# delu-lib, Add to Sidebar. Targets are fractions of the dialog rect
+# measured from shot-03 of the previous run; the folder row is found by OCR.
+dlg=$(swaymsg -t get_tree 2>/dev/null | python3 -c '
+import json, sys
+def walk(n):
+    if "Open Folder" in (n.get("name") or ""):
+        r = n["rect"]; print(r["x"], r["y"], r["width"], r["height"]); sys.exit(0)
+    for c in n.get("nodes", []) + n.get("floating_nodes", []):
+        walk(c)
+walk(json.load(sys.stdin))' 2>/dev/null || true)
+set -- $dlg
+dx=${1:-30}; dy=${2:-3}; dw=${3:-1202}; dh=${4:-795}
+log "dialog rect $dx $dy $dw $dh"
+click $((dx + dw * 79 / 1000)) $((dy + dh * 135 / 1000))
+sleep 2
+shot shot-04-home-list.png
+tesseract "$OUT/shot-04-home-list.png" stdout tsv 2>/dev/null \
+  | awk -F '\t' '$12 ~ /delu/ { printf "%d %d\n", $7 + $9 / 2, $8 + $10 / 2; exit }' \
+  > "$WORK/ocr-xy.txt" || true
+read -r ox oy < "$WORK/ocr-xy.txt" || true
+if [ -n "${ox:-}" ] && [ -n "${oy:-}" ]; then
+  log "delu-lib row at $ox $oy"
+  dblclick "$ox" "$oy"
+  sleep 1
+  shot shot-05-in-folder.png
+  click $((dx + dw * 928 / 1000)) $((dy + dh * 28 / 1000))
+else
+  warn "OCR found no delu-lib row (see shot-04-home-list.png)"
+fi
 sleep 5
-shot shot-04-portal-opened.png
+shot shot-06-portal-opened.png
 if [ -d "$LIB/.delu" ] || swaymsg -t get_tree 2>/dev/null | grep -qi 'Probe'; then
   step portal-open 1 "$LIB opened through the file-chooser portal"
 else
-  step portal-open 0 "folder not opened (see shot-03/shot-04)"
+  step portal-open 0 "folder not opened (see shot-03..06)"
 fi
 cleanup_app
 
