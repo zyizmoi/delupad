@@ -780,6 +780,77 @@ impl Vault for KillVault {
     }
 }
 
+/// A vault that deletes `x.md` on the first armed read and reports
+/// NotFound: a file removed between the scan and a later read (FM10).
+struct VanishVault {
+    inner: MemoryVault,
+    armed: Arc<AtomicBool>,
+    reads_x: AtomicUsize,
+}
+
+impl Vault for VanishVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        self.inner.list(prefix)
+    }
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        Box::pin(async move {
+            if path.as_str() == "x.md" && self.armed.load(Ordering::SeqCst) {
+                let n = self.reads_x.fetch_add(1, Ordering::SeqCst);
+                if n >= 1 {
+                    let _ = self.inner.remove(path).await;
+                    return Err(PortError::NotFound(path.as_str().to_string()));
+                }
+            }
+            self.inner.read(path).await
+        })
+    }
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write(path, bytes)
+    }
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.append(path, bytes)
+    }
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove(path)
+    }
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.rename(from, to)
+    }
+    fn stat<'a>(
+        &'a self,
+        path: &'a VaultPath,
+    ) -> PortFuture<'a, Result<delu_ports::Meta, PortError>> {
+        self.inner.stat(path)
+    }
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write_if_unchanged(path, expected_hash, bytes)
+    }
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove_if_unchanged(path, expected_hash)
+    }
+}
+
 /// A vault wrapper counting reads, optionally reporting clock mtimes
 /// and refusing named paths/budgeted conditional writes (FI2/FI5/FM12).
 struct CountingVault {
@@ -4007,6 +4078,72 @@ fn rm7_hook_not_called_when_guard_refuses_write() {
         "v1\n",
         "file untouched by the refused write"
     );
+}
+
+/// FM10: a file removed between the scan and a later read skips the
+/// path dirty instead of failing the round.
+#[test]
+fn fm10_vanished_file_skips_path_dirty() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let vault_a = MemoryVault::new();
+    let armed = Arc::new(AtomicBool::new(false));
+    let vault_b = VanishVault {
+        inner: MemoryVault::new(),
+        armed: armed.clone(),
+        reads_x: AtomicUsize::new(0),
+    };
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "x.md", b"shared\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    // B joins with an identical local x.md: the scan reads it (first
+    // armed read), then it vanishes before the equal-paths read.
+    seed(&vault_b.inner, "x.md", b"shared\n");
+    armed.store(true, Ordering::SeqCst);
+    let report = try_round(&mut eb).expect("vanished file skips dirty, round continues");
+    assert!(
+        report
+            .skip_reasons
+            .iter()
+            .any(|r| r.path == "x.md"
+                && r.reason == delu_sync::engine::SkipReason::ChangedDuringRound),
+        "x.md skipped dirty with reason: {report:?}"
+    );
+    assert!(report.published.is_none(), "{report:?}");
 }
 
 /// A hook that always refuses (the version store cannot save).
