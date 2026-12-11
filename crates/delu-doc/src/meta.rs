@@ -402,18 +402,42 @@ pub(super) fn refresh(
         .and_then(|was| changed_shards(root, was, &now))
     {
         Some(shards) => {
-            merged.items.retain(|id, _| !shards.contains(&shard_of(id)));
+            // Shards whose re-read failed (a transient error, a placeholder): their
+            // items stay as they were. Dropping them first would lose their fields
+            // for good — the stamps below then say the files were read.
+            let mut dropped: Vec<(String, BTreeMap<String, Won>)> = Vec::new();
+            merged.items.retain(|id, f| {
+                if shards.contains(&shard_of(id)) {
+                    dropped.push((id.clone(), f.clone()));
+                    false
+                } else {
+                    true
+                }
+            });
             merged
                 .held
                 .retain(|(id, _)| !shards.contains(&shard_of(id)));
             merged.last.retain(
                 |rel, _| !matches!(kind_of(rel), Kind::Shard(Some(n)) if shards.contains(&n)),
             );
+            let mut failed: BTreeSet<u8> = BTreeSet::new();
             for (rel, ..) in &now {
                 if let Kind::Shard(Some(n)) = kind_of(rel)
                     && shards.contains(&n)
                 {
+                    let warned = warnings.len();
                     read_shard(root, me, rel, merged, warnings);
+                    if warnings.len() > warned {
+                        failed.insert(n);
+                    }
+                }
+            }
+            for (id, fields) in dropped {
+                if failed.contains(&shard_of(&id)) {
+                    merged.max = merged
+                        .max
+                        .max(fields.values().map(|w| w.ts).max().unwrap_or(0));
+                    merged.items.insert(id, fields);
                 }
             }
         }
