@@ -34,9 +34,9 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod adapter_support;
 mod handler;
 mod store;
-pub mod adapter_support;
 
 #[cfg(feature = "axum")]
 pub mod http_axum;
