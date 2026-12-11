@@ -98,6 +98,11 @@ Exact strings:
 - **What is sent value:** `The paragraphs Delu reads. When it looks for contradictions, up to five short passages (800 characters each) from earlier notes.`
   - Do not add "never your key" here; the key line already says where the key goes. Do not claim "no file names": the earlier-note payload carries a note or block identifier (`crates/delu-reader/src/retrieve.rs:34-44`, `crates/delu-ai/src/prompt.rs:279-288`).
   - **Optional voice row, only when Settings › Voice has "Ask your model which note" on:** label `Voice`, value `When you file a voice note with Ask your model which note on, it sends the words and up to eight note titles.`
+  - **Every other path that sends text after this one consent gets a row too** (repo review A09-06; the sheet is built from the paths that are on, `apps/delu-pad/src/delu_consent.rs`):
+    - **Relation checks**, shown when the Graph can check relations: label `Relation checks`, value `When you check relations in the Graph, short passages from the two notes of each pair it checks.` (`apps/delu-pad/src/delu_graph/checks.rs`)
+    - **Voice titles**, shown when Settings › Voice has a title suggested: label `Voice titles`, value `When it suggests a title for a voice note, it sends the whole transcript.` (`apps/delu-pad/src/voice/assist.rs`)
+    - **Decision step**, shown with the reader: the first value above gains `Before it reads, it may send the paragraph and the titles of the notes it would look in.` (the decision gate, `apps/delu-pad/src/delu_reader/glue.rs`)
+    - The sheet must not say "only": a path that sends text and is not listed here is a bug in the sheet.
 - **Your key label:** `Your key`
   - macOS: `Lives in the macOS Keychain. It goes only to <host>.`
   - Windows: `Lives in Windows Credential Manager. It goes only to <host>.`
