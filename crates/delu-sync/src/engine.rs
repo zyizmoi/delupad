@@ -1019,7 +1019,11 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             if !is_synced(&text) {
                 continue;
             }
-            let meta = self.vault.stat(&path).await?;
+            let meta = match self.vault.stat(&path).await {
+                Ok(meta) => meta,
+                Err(PortError::NotFound(_)) => continue,
+                Err(e) => return Err(e.into()),
+            };
             let indexed = index.get(&text);
             // Stat-skip only with a safely-old mtime: a file modified
             // within the filesystem granularity of the last scan is
@@ -1032,12 +1036,14 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 {
                     ix.hash.clone()
                 }
-                _ => {
+                _ => match self.vault.read(&path).await {
                     // Read only to hash; the bytes are dropped at once
-                    // (RC6: the scan never retains file contents).
-                    let bytes = self.vault.read(&path).await?;
-                    content_hash(&bytes).to_string()
-                }
+                    // (RC6: the scan never retains file contents). A
+                    // file removed between listing and read is absent.
+                    Ok(bytes) => content_hash(&bytes).to_string(),
+                    Err(PortError::NotFound(_)) => continue,
+                    Err(e) => return Err(e.into()),
+                },
             };
             new_index.insert(
                 text.clone(),
@@ -1886,8 +1892,23 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                             self.save_state_and_compact(&state, &mut journal).await?;
                             report.published = existing.parse().ok();
                         }
-                        Err(_) => {
-                            report.pending_push = true;
+                        Err(error) => {
+                            // FM7: transient refusals (429/5xx/transport)
+                            // stay pending; permanent ones (403/413/…)
+                            // surface instead of looping pending forever.
+                            match &error {
+                                EngineError::Client(ClientError::Rejected { status, .. })
+                                    if *status == 429 || (500..=599).contains(status) =>
+                                {
+                                    report.pending_push = true;
+                                }
+                                EngineError::Client(ClientError::Rejected { .. }) => {
+                                    return Err(error);
+                                }
+                                _ => {
+                                    report.pending_push = true;
+                                }
+                            }
                         }
                     }
                 } else {
@@ -2445,6 +2466,27 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 {
                     continue;
                 }
+                // FM10: a file removed between scan and this read skips
+                // the path dirty instead of failing the round.
+                let note_bytes = if crate::strategy::classify(path)
+                    == crate::strategy::MergeStrategy::Markdown3Way
+                {
+                    match self.local_bytes(path).await {
+                        Ok(bytes) => Some(bytes),
+                        Err(EngineError::Port(PortError::NotFound(_))) => {
+                            record_skip(
+                                &mut report.skipped_dirty,
+                                &mut report.skip_reasons,
+                                path,
+                                SkipReason::ChangedDuringRound,
+                            );
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    None
+                };
                 if let Some(old) = working.get(path)
                     && old.h != entry.h
                 {
@@ -2453,17 +2495,15 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         .await?;
                 }
                 working.insert(path.clone(), entry.clone());
-                // Notes-only base copies (RC6); evict the path's blobs.
-                if crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way {
-                    let bytes = self.local_bytes(path).await?;
-                    self.store_base_text(&entry.h, &bytes).await?;
+                if let Some(bytes) = &note_bytes {
+                    self.store_base_text(&entry.h, bytes).await?;
                 }
                 self.evict_entry(entry);
             }
         }
         let (post_local, post_index, scan2_ms) = self.scan_local(&new_index, scan1_ms).await?;
         let pull_snapshot = working;
-        let skipped: BTreeSet<&str> = report.skipped_dirty.iter().map(String::as_str).collect();
+        let skipped: BTreeSet<String> = report.skipped_dirty.iter().cloned().collect();
         // Prune sealed manifests behind the newest snapshot every head
         // descends from (bounded fold, §7.4 revision 3).
         {
@@ -2514,6 +2554,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         self.save_state_and_compact(&state, &mut journal).await?;
         if stopped || report.stopped_unknown_version || report.pending_push || self.read_only {
             report.head = state.head.as_ref().and_then(|h| h.parse().ok());
+            self.blob_cache.clear();
             return Ok(report);
         }
         // Push (RC5): the delta is always the diff between the snapshot
@@ -2529,6 +2570,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())
             .collect();
         let mut intended = reader_base.clone();
+        let mut push_skips: Vec<String> = Vec::new();
         for (path, entry) in &remote.files {
             intended.insert(path.clone(), entry.clone());
         }
@@ -2543,7 +2585,20 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             if already {
                 continue;
             }
-            let bytes = self.local_bytes(path).await?;
+            let bytes = match self.local_bytes(path).await {
+                Ok(bytes) => bytes,
+                Err(EngineError::Port(PortError::NotFound(_))) => {
+                    record_skip(
+                        &mut report.skipped_dirty,
+                        &mut report.skip_reasons,
+                        path,
+                        SkipReason::ChangedDuringRound,
+                    );
+                    push_skips.push(path.clone());
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let entry = self.upload_file(path, &bytes, &mut journal).await?;
             // No base text yet (RC2): it is stored only at the push
             // commit, after the manifest PUT succeeds.
@@ -2552,7 +2607,11 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         }
         let deleted: Vec<String> = intended
             .keys()
-            .filter(|p| !post_local.contains_key(*p) && !skipped.contains(p.as_str()))
+            .filter(|p| {
+                !post_local.contains_key(*p)
+                    && !skipped.contains(p.as_str())
+                    && !push_skips.iter().any(|s| s == *p)
+            })
             .cloned()
             .collect();
         for path in &deleted {
@@ -2564,8 +2623,12 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         // keep their previous base entry instead.
         let mut reader_intended = intended.clone();
         let mut pushed_snapshot = intended;
-        for path in &skipped {
-            let path = *path;
+        let skipped_paths: Vec<&str> = skipped
+            .iter()
+            .map(String::as_str)
+            .chain(push_skips.iter().map(String::as_str))
+            .collect();
+        for path in skipped_paths {
             match reader_base.get(path) {
                 Some(entry) => {
                     reader_intended.insert(path.to_string(), entry.clone());
@@ -2661,6 +2724,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         state.local_index = post_index;
         self.save_state_and_compact(&state, &mut journal).await?;
         report.head = state.head.as_ref().and_then(|h| h.parse().ok());
+        self.blob_cache.clear();
         Ok(report)
     }
 }
