@@ -733,7 +733,7 @@ pub struct Workspace {
     note_arrive: Option<(String, Instant)>,
     /// Title travels: where the last row open came from, set by the row's handler
     /// just before `open` and consumed when the note lands; `None` at rest.
-    title_seed: Option<crate::design::title_travel::TitleSeed>,
+    pub(crate) title_seed: Option<crate::design::title_travel::TitleSeed>,
     /// A title travel in progress (240 ms), cleared when it lands or is cancelled.
     title_travel: Option<crate::design::title_travel::TitleTravel>,
     /// Row label boxes by note id, recorded by each visible row's prepaint canvas
@@ -4332,12 +4332,19 @@ impl Workspace {
             .as_ref()
             .is_none_or(|e| e.read(cx).core.doc.title.text != travel.title);
         let land = travel.land.get();
-        let moved = match (land, travel.last_land) {
-            (Some(p), Some(last)) => {
-                (p.x - last.x).abs() > px(0.5) || (p.y - last.y).abs() > px(0.5)
-            }
-            _ => false,
-        };
+        // The first frames may still be laying out (a view switch's first frame
+        // measures from the last pane, and its room lands a few frames in): a
+        // landing that moves in the first six frames is settling, not a resize
+        // or scroll. After that, only a jump (a resize's new column, a scroll's
+        // notch) ends the travel; a continuous glide of a few px a frame (the
+        // sidebar room landing) is tracked.
+        let moved = travel.frames >= 6
+            && match (land, travel.last_land) {
+                (Some(p), Some(last)) => {
+                    (p.x - last.x).abs() > px(8.) || (p.y - last.y).abs() > px(8.)
+                }
+                _ => false,
+            };
         if travel.done()
             || self.current.as_deref() != Some(travel.note.as_str())
             || title_moved

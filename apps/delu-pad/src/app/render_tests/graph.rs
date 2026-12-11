@@ -2970,3 +2970,74 @@ fn excerpt_text_is_not_written_to_the_graph_folder(cx: &mut TestAppContext) {
         "excerpt text on disk under .delu/graph: {hits:?}"
     );
 }
+/// Title travels slice 3: Open from the Graph seeds from the note's label on
+/// the canvas, as last painted.
+#[gpui::test]
+fn a_graph_open_carries_the_title(cx: &mut TestAppContext) {
+    use super::title_travel::{playful, title_glyphs, travelling, unfreeze};
+    let files: Vec<(String, String)> = (0..6)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!("# Note {i}\n\nSee [[Note {}]].\n", (i + 1) % 6),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let here = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("a note is open");
+    // Select the other note first: the declutter paints the selected note's
+    // label (and drops most others), so its label is there to seed from.
+    let (other, rel, key) = ws.read_with(cx, |w, _| {
+        let e = w
+            .entries
+            .iter()
+            .find(|e| e.id != here)
+            .expect("another note");
+        let key = w.gx.scene.as_ref().and_then(|s| {
+            s.nodes
+                .iter()
+                .find(|n| n.key.as_str() == e.meta.rel || n.key.as_str().contains(&e.title))
+                .map(|n| n.key.as_str().to_owned())
+        });
+        (e.id.clone(), e.meta.rel.clone(), key)
+    });
+    let key = key.expect("a node for the other note");
+    ws.update(cx, |w, cx| {
+        w.gx.selected = Some(key);
+        w.gx.picked = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    playful(cx);
+    ws.update_in(cx, |w, window, cx| w.gx_open_note(&rel, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(other.clone()),
+        "the graph open landed"
+    );
+    assert_eq!(
+        travelling(&ws, cx),
+        Some(other),
+        "the travel runs from the canvas label"
+    );
+    assert!(
+        title_glyphs(&ws, cx).is_empty(),
+        "the editor hides the travelling title at t=0"
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+    assert!(
+        title_glyphs(&ws, cx).len() >= 4,
+        "at 240 ms the editor paints its own title"
+    );
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(travelling(&ws, cx), None, "the travel ended at landing");
+    unfreeze();
+}
