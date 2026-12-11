@@ -598,23 +598,19 @@ pub fn cjk_punct_font() -> Option<&'static str> {
     crate::fonts::cjk_punct_installed().then_some(CJK_PUNCT_FONT)
 }
 
-/// Single-line UI text that keeps full-width punctuation at full width,
-/// with an optional colored range (search hits). Inherits the parent text
-/// style; honours `text_ellipsis()` against the final width (StyledText
-/// caches its first, unconstrained measurement when nowrap).
+/// Single-line UI text that keeps full-width punctuation at full width.
+/// Inherits the parent text style; honours `text_ellipsis()` against the
+/// final width (StyledText caches its first, unconstrained measurement
+/// when nowrap).
 pub struct UiText {
     text: SharedString,
-    hit: Option<(std::ops::Range<usize>, Hsla)>,
     optical: bool,
-    strut: bool,
 }
 
 pub fn ui_text(text: impl Into<SharedString>) -> UiText {
     UiText {
         text: text.into(),
-        hit: None,
         optical: false,
-        strut: false,
     }
 }
 
@@ -624,7 +620,6 @@ pub struct UiTextLayout {
     line_height: Pixels,
     ellipsis: Option<SharedString>,
     full: Rc<RefCell<Option<ShapedLine>>>,
-    font: Font,
 }
 
 impl UiText {
@@ -638,10 +633,7 @@ impl UiText {
     }
 
     fn runs(&self, style: &TextStyle) -> Vec<TextRun> {
-        match &self.hit {
-            Some((r, c)) => ui_runs(&self.text, style, std::slice::from_ref(r), *c),
-            None => ui_runs(&self.text, style, &[], style.color),
-        }
+        ui_runs(&self.text, style, &[], style.color)
     }
 }
 
@@ -653,14 +645,30 @@ pub fn ui_runs(
     hits: &[std::ops::Range<usize>],
     hit_color: Hsla,
 ) -> Vec<TextRun> {
+    // Hit ranges are clamped to char boundaries (A14-10): a range starting
+    // or ending inside a character must never become a slice cut.
+    let snapped: Vec<std::ops::Range<usize>> = hits
+        .iter()
+        .map(|r| {
+            let mut s = r.start.min(text.len());
+            while s > 0 && !text.is_char_boundary(s) {
+                s -= 1;
+            }
+            let mut e = r.end.min(text.len());
+            while e < text.len() && !text.is_char_boundary(e) {
+                e += 1;
+            }
+            s..e
+        })
+        .collect();
     let mut cuts = vec![0, text.len()];
     for (i, ch) in text.char_indices() {
         if is_cjk_punct(ch) {
             cuts.extend([i, i + ch.len_utf8()]);
         }
     }
-    for r in hits {
-        cuts.extend([r.start.min(text.len()), r.end.min(text.len())]);
+    for r in &snapped {
+        cuts.extend([r.start, r.end]);
     }
     cuts.sort();
     cuts.dedup();
@@ -673,7 +681,7 @@ pub fn ui_runs(
             {
                 run.font.family = f.into();
             }
-            if hits.iter().any(|r| r.start <= w[0] && w[1] <= r.end) {
+            if snapped.iter().any(|r| r.start <= w[0] && w[1] <= r.end) {
                 run.color = hit_color;
             }
             run
@@ -812,7 +820,6 @@ impl Element for UiText {
                 line_height,
                 ellipsis,
                 full,
-                font: style.font(),
             },
         )
     }
@@ -864,16 +871,6 @@ impl Element for UiText {
                 let sf = window.scale_factor();
                 origin.y -=
                     px((f32::from(line.ascent - line.descent - cap) / 2. * sf).round() / sf);
-            }
-            if self.strut {
-                let ts = window.text_system().clone();
-                let id = ts.resolve_font(&layout.font);
-                let (a, d) = (
-                    ts.ascent(id, layout.font_size),
-                    px(f32::from(ts.descent(id, layout.font_size)).abs()),
-                );
-                // GPUI's baseline is (lh - ascent - descent) / 2 + ascent of the line's; moved to the font's
-                origin.y += ((a - d) - (line.ascent - line.descent)) / 2.;
             }
             let _ = line.paint(
                 origin,

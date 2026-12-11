@@ -82,16 +82,22 @@ pub fn to_html(doc: &Document, opts: &Options) -> String {
     crate::theme::light(|| page(doc, opts))
 }
 
+/// Total base64 bytes inlined into one export (A14-01): past this, images
+/// fall back to the unavailable placeholder instead of growing the page
+/// without bound (each source already has its own 20 MiB read cap).
+const IMAGE_BUDGET: usize = 32 * 1024 * 1024;
+
 fn page(doc: &Document, opts: &Options) -> String {
     let title = crate::settings::display_title(&doc.title.text);
     let mut out = String::new();
     let _ = write!(
         out,
-        "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; object-src 'none'; base-uri 'none'\"><title>{}</title><style>{CSS}</style></head><body>",
+        "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: https:; style-src 'unsafe-inline'\"><title>{}</title><style>{CSS}</style></head><body>",
         esc(&title)
     );
+    let budget = std::cell::Cell::new(IMAGE_BUDGET);
     if let Some(c) = &doc.cover
-        && let Some(uri) = data_uri(&c.src)
+        && let Some(uri) = data_uri(&c.src, &budget)
     {
         let _ = write!(
             out,
@@ -105,6 +111,7 @@ fn page(doc: &Document, opts: &Options) -> String {
     let w = Writer {
         opts,
         headings: crate::editor::core::heading_orders(&doc.blocks),
+        budget,
     };
     w.blocks(&doc.blocks, 0, &mut out);
     out.push_str("</body></html>\n");
@@ -114,6 +121,8 @@ fn page(doc: &Document, opts: &Options) -> String {
 struct Writer<'a> {
     opts: &'a Options<'a>,
     headings: rustc_hash::FxHashMap<BlockId, String>,
+    /// Remaining inlined-image bytes for this page (see [`IMAGE_BUDGET`]).
+    budget: std::cell::Cell<usize>,
 }
 
 impl Writer<'_> {
@@ -280,7 +289,7 @@ impl Writer<'_> {
                 ..
             } => {
                 let _ = write!(out, "<div class=\"img\"{align}>");
-                match data_uri(src) {
+                match data_uri(src, &self.budget) {
                     Some(uri) => out.push_str(&image(&uri, *width, *height, *crop)),
                     None => {
                         let _ = write!(
@@ -472,9 +481,43 @@ fn image(uri: &str, width: Option<f32>, height: Option<f32>, crop: Option<[f32; 
     }
 }
 
+/// Percent-encodes the characters that could break out of a CSS `url('…')`
+/// or a double-quoted attribute: quotes, parens, backslash, whitespace and
+/// controls (A14-04). Other URL bytes (already-encoded `%XX` included) pass.
+fn css_url_escape(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    for ch in src.chars() {
+        let b = ch as u32;
+        if ch.is_ascii() && (matches!(ch, '"' | '\'' | '(' | ')' | '\\') || b <= 0x20 || b == 0x7f)
+        {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Whether `s` is well-formed base64 (alphabet, padding, length): a syntax
+/// check only, no decode, so validating a large inlined image costs no
+/// second copy of it (A14-01).
+fn valid_base64(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return false;
+    }
+    let pad = bytes.iter().rev().take_while(|&&b| b == b'=').count();
+    pad <= 2
+        && bytes[..bytes.len() - pad]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'+' || *b == b'/')
+}
+
 /// An image source as a data URI: local files, and remote images already
-/// downloaded for display. Other remote images stay links.
-fn data_uri(src: &str) -> Option<String> {
+/// downloaded for display. Other remote images stay links (escaped for the
+/// CSS/attribute contexts they land in). `budget` is the page's remaining
+/// inlined bytes: past it, `None` (the caller shows the placeholder).
+fn data_uri(src: &str, budget: &std::cell::Cell<usize>) -> Option<String> {
     use base64::Engine;
     if src.starts_with("data:") {
         let encoded = [
@@ -487,11 +530,9 @@ fn data_uri(src: &str) -> Option<String> {
         ]
         .iter()
         .find_map(|prefix| src.strip_prefix(prefix))?;
-        return (encoded.len() <= 28 * 1024 * 1024
-            && base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .is_ok())
-        .then(|| src.to_string());
+        return (encoded.len() <= 28 * 1024 * 1024 && valid_base64(encoded))
+            .then(|| src.to_string())
+            .filter(|uri| take_budget(budget, uri.len()));
     }
     let remote = src.starts_with("http://") || src.starts_with("https://");
     let path = if remote {
@@ -501,17 +542,28 @@ fn data_uri(src: &str) -> Option<String> {
     };
     let Some(bytes) = path.and_then(|p| crate::store::read_bounded(&p, 20 * 1024 * 1024).ok())
     else {
-        return remote.then(|| src.replace('"', "%22"));
+        return remote.then(|| css_url_escape(src));
     };
     let mime = match image::guess_format(&bytes) {
         Ok(f) => f.to_mime_type(),
         Err(_) if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") => "image/svg+xml",
         Err(_) => "image/png",
     };
-    Some(format!(
+    let uri = format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
+    );
+    take_budget(budget, uri.len()).then_some(uri)
+}
+
+/// Charges `cost` bytes against the page budget; false when it does not fit.
+fn take_budget(budget: &std::cell::Cell<usize>, cost: usize) -> bool {
+    let left = budget.get();
+    if cost > left {
+        return false;
+    }
+    budget.set(left - cost);
+    true
 }
 
 fn code(lang: &str, text: &str) -> String {
@@ -650,10 +702,13 @@ mod tests {
 
     #[test]
     fn exports_reject_active_data_and_unsafe_links() {
-        assert!(data_uri("data:text/html;base64,PHNjcmlwdD4=").is_none());
-        assert!(data_uri("data:image/svg+xml;base64,PHN2Zz4=").is_none());
-        assert!(data_uri("data:image/png;base64,\" onerror=\"alert(1)").is_none());
-        assert!(data_uri("data:image/png;base64,aGVsbG8=").is_some());
+        let budget = || std::cell::Cell::new(IMAGE_BUDGET);
+        assert!(data_uri("data:text/html;base64,PHNjcmlwdD4=", &budget()).is_none());
+        assert!(data_uri("data:image/svg+xml;base64,PHN2Zz4=", &budget()).is_none());
+        assert!(data_uri("data:image/png;base64,\" onerror=\"alert(1)", &budget()).is_none());
+        assert!(data_uri("data:image/png;base64,aGVsbG8=", &budget()).is_some());
+        // A exhausted page budget leaves the image out (A14-01).
+        assert!(data_uri("data:image/png;base64,aGVsbG8=", &std::cell::Cell::new(4)).is_none());
         let mut text = RichText::default();
         text.push(
             "click",
@@ -664,6 +719,26 @@ mod tests {
         );
         assert_eq!(inline(&text), "click");
         assert_eq!(esc("'`\"<>"), "&#39;&#96;&quot;&lt;&gt;");
+    }
+
+    /// A crafted remote cover URL cannot break out of `url('…')` (A14-04).
+    #[test]
+    fn remote_cover_url_cannot_break_out_of_url() {
+        let doc = Document {
+            title: RichText::plain("T"),
+            cover: Some(Cover {
+                src: "https://e.x/a');background:url(https://evil.x/b.png".into(),
+                x: 0.,
+                y: 0.,
+            }),
+            ..Default::default()
+        };
+        let h = to_html(&doc, &Options { sub_pages: &[] });
+        assert!(
+            h.contains("url('https://e.x/a%27%29;background:url%28https://evil.x/b.png')"),
+            "{h}"
+        );
+        assert!(!h.contains("a');background"), "{h}");
     }
 
     /// No script runs in an export (the page says so), and a cell's 垂直对齐 is one of
@@ -693,7 +768,9 @@ mod tests {
             ..Default::default()
         };
         let h = to_html(&doc, &Options { sub_pages: &[] });
-        assert!(h.contains("<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; object-src 'none'; base-uri 'none'\">"));
+        assert!(h.contains(
+            "content=\"default-src 'none'; img-src data: https:; style-src 'unsafe-inline'\""
+        ));
         assert!(h.contains("vertical-align:middle;"));
         assert!(
             !h.contains("onerror") && !h.contains("vertical-align:top"),

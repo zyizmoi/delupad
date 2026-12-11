@@ -20,6 +20,12 @@ pub const LANG: &str = "Mermaid";
 const VERSION: &str = "pele-rs 0.6.0 06674734";
 /// Cached diagrams before the oldest half is dropped.
 const MEMORY: usize = 256;
+/// Cached diagrams' total SVG bytes before the oldest are dropped (A14-03):
+/// 256 large diagrams alone could hold unbounded memory.
+const MEMORY_BYTES: usize = 16 * 1024 * 1024;
+/// Per-block last diagrams kept (A14-03): the rest are dropped oldest-first
+/// even if the editor never calls [`forget_blocks`].
+const LAST_MEMORY: usize = 256;
 /// Label size in points (Pele's own default is 16; the old renderer drew 14).
 const FONT_SIZE: f64 = 14.;
 /// The text column's width is rounded down to this step before it reaches
@@ -118,7 +124,9 @@ pub fn key(source: &str, style: &Style, frame: Frame) -> u64 {
         h.update(part);
         h.update([0]);
     }
-    u64::from_le_bytes(h.finalize()[..8].try_into().unwrap())
+    let mut key_bytes = [0u8; 8];
+    key_bytes.copy_from_slice(&h.finalize()[..8]);
+    u64::from_le_bytes(key_bytes)
 }
 
 /// Pixels a diagram is rasterized at, at most (64 MB of RGBA).
@@ -213,7 +221,40 @@ fn mono() -> String {
     format!("{own}, monospace")
 }
 
+/// The current look's colours and fonts, cached until the look changes
+/// (A14-06): `look` runs per diagram per frame, and building ~30 strings
+/// plus the config each time was the visible cost. The key is the inputs
+/// the palette and fonts are read from.
 pub fn style() -> Style {
+    use crate::theme::Theme;
+    let page = Theme::code_bg();
+    let key = (
+        crate::theme::dark(),
+        crate::settings::feishu(),
+        font(),
+        hex(page, page),
+        hex(Theme::primary(), page),
+        hex(Theme::text(), page),
+    );
+    thread_local! {
+        static STYLE_CACHE: RefCell<Option<(StyleKey, Style)>> = const { RefCell::new(None) };
+    }
+    STYLE_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((k, s)) = c.as_ref()
+            && *k == key
+        {
+            return s.clone();
+        }
+        let s = style_uncached();
+        *c = Some((key, s.clone()));
+        s
+    })
+}
+
+type StyleKey = (bool, bool, String, String, String, String);
+
+fn style_uncached() -> Style {
     use crate::theme::Theme;
     let page = Theme::code_bg();
     let x = |c: Hsla| hex(c, page);
@@ -287,13 +328,26 @@ enum Done {
     Failed(String),
 }
 
+/// What a cached result retains: a ready diagram's SVG bytes (its raster is
+/// GPUI's cache, not ours), a failure's message.
+fn done_cost(d: &Done) -> usize {
+    match d {
+        Done::Ready(diagram) => diagram.image.bytes.len(),
+        Done::Failed(msg) => msg.len(),
+    }
+}
+
 #[derive(Default)]
 struct State {
     done: FxHashMap<u64, Done>,
     /// Insertion order of `done`, to drop the oldest.
     order: VecDeque<u64>,
+    /// Total [`done_cost`] of `done`.
+    done_bytes: usize,
     /// The last diagram each block drew, kept while a new one draws or fails.
     last: FxHashMap<u64, Diagram>,
+    /// Insertion order of `last`, to drop the oldest past [`LAST_MEMORY`].
+    last_order: VecDeque<u64>,
     /// The key each block is drawing now: typing asks again per keystroke,
     /// a newer source only starts once the one in flight is back.
     drawing: FxHashMap<u64, u64>,
@@ -309,14 +363,69 @@ pub fn generation() -> u64 {
     GENERATION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Drops the per-block state of `blocks` (diagrams deleted or notes closed),
+/// so browsing many notes does not retain one diagram per block forever
+/// (A14-03). The editor calls this with the blocks that went away.
+#[allow(
+    dead_code,
+    reason = "editor/render.rs pruning hook lands with B04 (A14-03)"
+)]
+pub fn forget_blocks(blocks: &[u64]) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        for b in blocks {
+            s.last.remove(b);
+            s.drawing.remove(b);
+        }
+        s.last_order.retain(|b| !blocks.contains(b));
+    });
+}
+
+/// Drops the per-block state of every block not in `live` (A14-03): the
+/// editor's pruning hook, called when the open note's block set changes.
+#[allow(
+    dead_code,
+    reason = "editor/render.rs pruning hook lands with B04 (A14-03)"
+)]
+pub fn retain_blocks(live: &std::collections::HashSet<u64>) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.last.retain(|b, _| live.contains(b));
+        s.drawing.retain(|b, _| live.contains(b));
+        s.last_order.retain(|b| live.contains(b));
+    });
+}
+
 impl State {
     fn insert(&mut self, key: u64, d: Done) {
-        if self.done.insert(key, d).is_none() {
-            self.order.push_back(key);
+        let cost = done_cost(&d);
+        match self.done.insert(key, d) {
+            Some(old) => self.done_bytes = self.done_bytes.saturating_sub(done_cost(&old)),
+            None => self.order.push_back(key),
         }
-        while self.order.len() > MEMORY {
-            for k in self.order.drain(..MEMORY / 2) {
-                self.done.remove(&k);
+        self.done_bytes += cost;
+        while self.order.len() > MEMORY || self.done_bytes > MEMORY_BYTES {
+            let Some(k) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(old) = self.done.remove(&k) {
+                self.done_bytes = self.done_bytes.saturating_sub(done_cost(&old));
+            }
+        }
+    }
+
+    /// Remembers `block`'s diagram, dropping the oldest blocks past the cap.
+    fn put_last(&mut self, block: u64, d: Diagram) {
+        if !self.last.contains_key(&block) {
+            self.last_order.push_back(block);
+        }
+        self.last.insert(block, d);
+        while self.last.len() > LAST_MEMORY {
+            let Some(old) = self.last_order.pop_front() else {
+                break;
+            };
+            if old != block {
+                self.last.remove(&old);
             }
         }
     }
@@ -335,7 +444,7 @@ pub fn look(block: u64, source: &str, width: f32, cx: &mut App) -> Look {
         match s.done.get(&key) {
             Some(Done::Ready(d)) => {
                 let d = d.clone();
-                s.last.insert(block, d.clone());
+                s.put_last(block, d.clone());
                 return Err(Look::Ready(d));
             }
             Some(Done::Failed(m)) => return Err(Look::Failed(m.clone(), last)),
@@ -364,7 +473,7 @@ pub fn look(block: u64, source: &str, width: f32, cx: &mut App) -> Look {
                     let mut s = s.borrow_mut();
                     s.drawing.remove(&block);
                     if let Done::Ready(d) = &done {
-                        s.last.insert(block, d.clone());
+                        s.put_last(block, d.clone());
                     }
                     s.insert(key, done);
                 });
@@ -675,6 +784,43 @@ mod tests {
             width: 680.,
             today: 1_780_000_000_000.,
         }
+    }
+
+    fn diagram(bytes: usize) -> super::Diagram {
+        super::Diagram {
+            image: std::sync::Arc::new(gpui::Image {
+                format: gpui::ImageFormat::Svg,
+                bytes: vec![b'x'; bytes],
+                id: 0,
+            }),
+            size: (10., 10.),
+        }
+    }
+
+    /// A14-03: the result cache is bounded by total SVG bytes, not just count.
+    #[test]
+    fn done_cache_evicts_by_bytes() {
+        let mut s = super::State::default();
+        let mib = 1024 * 1024;
+        for k in 0..20u64 {
+            s.insert(k, super::Done::Ready(diagram(2 * mib)));
+        }
+        assert!(s.done_bytes <= super::MEMORY_BYTES, "{}", s.done_bytes);
+        assert!(s.done.len() < 20, "oldest evicted: {}", s.done.len());
+        assert!(s.done.contains_key(&19), "newest kept");
+    }
+
+    /// A14-03: per-block last diagrams are capped and forgettable.
+    #[test]
+    fn last_diagrams_are_capped_and_forgettable() {
+        let mut s = super::State::default();
+        for b in 0..(super::LAST_MEMORY as u64 + 10) {
+            s.put_last(b, diagram(8));
+        }
+        assert_eq!(s.last.len(), super::LAST_MEMORY);
+        assert!(!s.last.contains_key(&0), "oldest dropped");
+        s.last.remove(&(super::LAST_MEMORY as u64 + 9));
+        assert_eq!(s.last.len(), super::LAST_MEMORY - 1);
     }
 
     #[test]
