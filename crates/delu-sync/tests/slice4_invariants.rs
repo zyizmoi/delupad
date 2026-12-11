@@ -3490,6 +3490,136 @@ fn kill_between_hook_and_write_records_version_and_converges() {
     );
 }
 
+/// FI3 deterministic hook coverage: a clean merged overwrite calls
+/// the hook with the exact local (pre-merge) bytes.
+#[test]
+fn hook_on_merged_overwrite_gets_local_bytes() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"one\n\ntwo\n\nthree\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let hist_b = RecordingHistory::default();
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        hist_b.clone(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    seed(&vault_a, "a.md", b"ONE laptop\n\ntwo\n\nthree\n");
+    round(&mut ea);
+    seed(&vault_b, "a.md", b"one\n\ntwo\n\nTHREE phone\n");
+    let report = round(&mut eb);
+    assert!(
+        report.conflicts.is_empty(),
+        "disjoint edits merge clean: {report:?}"
+    );
+    assert_eq!(
+        hist_b.for_path("overwrite", "a.md"),
+        vec![b"one\n\ntwo\n\nTHREE phone\n".to_vec()],
+        "merged overwrite hook got the exact local bytes"
+    );
+    let text = read_text(&vault_b, "a.md");
+    assert!(
+        text.contains("ONE laptop") && text.contains("THREE phone"),
+        "both edits kept: {text:?}"
+    );
+    assert!(copy_paths(&vault_b).is_empty(), "clean merge needs no copy");
+}
+
+/// FI3 deterministic hook coverage: a conflict-callout overwrite
+/// calls the hook with the exact local bytes.
+#[test]
+fn hook_on_conflict_overwrite_gets_local_bytes() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"line\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let hist_b = RecordingHistory::default();
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        hist_b.clone(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    seed(&vault_a, "a.md", b"from laptop\n");
+    round(&mut ea);
+    seed(&vault_b, "a.md", b"from phone\n");
+    let report = round(&mut eb);
+    assert!(
+        !report.conflicts.is_empty(),
+        "same-line edits conflict: {report:?}"
+    );
+    assert_eq!(
+        hist_b.for_path("overwrite", "a.md"),
+        vec![b"from phone\n".to_vec()],
+        "conflict overwrite hook got the exact local bytes"
+    );
+    assert_eq!(callout_count(&read_text(&vault_b, "a.md")), 1);
+    assert_eq!(copy_paths(&vault_b).len(), 1);
+}
+
 /// RM8: merge parents are taken in id order by every reader, whatever
 /// order the writer listed them in.
 #[test]
@@ -4239,24 +4369,18 @@ fn xor_next(state: &mut u64) -> u64 {
 /// token ever written is in a final file or a history-hook recording,
 /// unless the person themselves deleted or overwrote the file holding
 /// it), and no self-conflicts (no callout whose two versions agree).
-#[test]
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
-    let _g = serial();
+/// One property run over `seed_count` seeds (FI3): with `tight`, a
+/// person overwrite/delete exempts a token only when no other
+/// device's vault holds it at that moment; with `with_history=false`
+/// the oracle's history clause is removed (self-check leg).
+#[allow(clippy::too_many_lines)]
+fn prop_run(seed_count: u64, tight: bool, with_history: bool) -> Result<(), String> {
     let limits = Limits {
         get_blob_per_min: 1_000_000,
         put_per_min: 1_000_000,
         changes_per_min: 1_000_000,
         ..Limits::default()
     };
-    // Seed count (RC6): each seed runs the full 90-step scenario below
-    // with its own op sequence. Default stays small for CI; run locally
-    // with DELU_SYNC_PROPERTY_SEEDS=2000 (or more) for the full sweep.
-    let seed_count: u64 = std::env::var("DELU_SYNC_PROPERTY_SEEDS")
-        .ok()
-        .and_then(|value| value.trim().parse().ok())
-        .unwrap_or(4)
-        .max(1);
     for seed_idx in 0..seed_count {
         let h = Harness::with_limits(limits.clone());
         let mut op_rng: u64 =
@@ -4335,6 +4459,19 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
         for _step in 0..90 {
             let dev_idx = next(3);
             let op = next(100);
+            // Tight oracle (FI3): snapshot what the other devices hold
+            // before this step, for exemption decisions below.
+            let mut others_blob: Vec<u8> = Vec::new();
+            for (oi, od) in devices.iter().enumerate() {
+                if oi != dev_idx {
+                    for p in ls(&od.vault.inner) {
+                        others_blob
+                            .extend_from_slice(&read(&od.vault.inner, &p).unwrap_or_default());
+                        others_blob.push(b'\n');
+                    }
+                }
+            }
+            let others_hold = |t: &str| others_blob.windows(t.len()).any(|w| w == t.as_bytes());
             let d = &mut devices[dev_idx];
             if op < 55 {
                 // Person edit: append a unique token, or rewrite the first line.
@@ -4353,7 +4490,10 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
                 // own new content no longer holds were destroyed by the
                 // person, not by sync — exempt exactly those.
                 for t in &tokens {
-                    if cur.contains(t.as_str()) && !new_text.contains(t.as_str()) {
+                    if cur.contains(t.as_str())
+                        && !new_text.contains(t.as_str())
+                        && (!tight || !others_hold(t.as_str()))
+                    {
                         person_deleted.insert(t.clone());
                     }
                 }
@@ -4382,7 +4522,10 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
                 // were destroyed by the person — exempt exactly those.
                 let old = read_text(&d.vault.inner, file);
                 for t in &tokens {
-                    if old.contains(t.as_str()) && !fresh.contains(t.as_str()) {
+                    if old.contains(t.as_str())
+                        && !fresh.contains(t.as_str())
+                        && (!tight || !others_hold(t.as_str()))
+                    {
                         person_deleted.insert(t.clone());
                     }
                 }
@@ -4433,7 +4576,9 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
                 tick(&h, 2_000);
                 match prop_sync(&h, d) {
                     Ok(r) => last_reports.push(r),
-                    Err(e) => panic!("seed {seed_idx}: convergence round failed: {e}"),
+                    Err(e) => {
+                        return Err(format!("seed {seed_idx}: convergence round failed: {e}"));
+                    }
                 }
             }
         }
@@ -4441,13 +4586,25 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
         for d in &mut devices {
             tick(&h, 2_000);
             let r = prop_sync(&h, d).expect("settled round");
-            assert!(
-                r.conflicts.is_empty(),
-                "seed {seed_idx}: settled round reports no conflicts: {r:?}"
-            );
+            if !r.conflicts.is_empty() {
+                return Err(format!(
+                    "seed {seed_idx}: settled round reports no conflicts: {r:?}"
+                ));
+            }
         }
         let vaults: Vec<&MemoryVault> = devices.iter().map(|d| &d.vault.inner).collect();
-        assert_converged(&vaults);
+        {
+            let want_files = ls(vaults[0]);
+            for vault in &vaults[1..] {
+                if ls(vault) != want_files
+                    || want_files
+                        .iter()
+                        .any(|p| read(vault, p) != read(vaults[0], p))
+                {
+                    return Err(format!("seed {seed_idx}: devices did not converge"));
+                }
+            }
+        }
         // No self-conflicts anywhere.
         for v in &vaults {
             for p in ls(v) {
@@ -4456,10 +4613,9 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
                 {
                     let t = read_text(v, &p);
-                    assert!(
-                        !has_self_conflict(&t),
-                        "seed {seed_idx}: self-conflict callout in {p}"
-                    );
+                    if has_self_conflict(&t) {
+                        return Err(format!("seed {seed_idx}: self-conflict callout in {p}"));
+                    }
                 }
             }
         }
@@ -4470,17 +4626,49 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
                 haystack.extend_from_slice(&read(v, &p).unwrap_or_default());
             }
         }
-        for d in &devices {
-            haystack.extend_from_slice(&d.history.all_bytes());
+        if with_history {
+            for d in &devices {
+                haystack.extend_from_slice(&d.history.all_bytes());
+            }
         }
         for token in &tokens {
             if person_deleted.contains(token) {
                 continue;
             }
-            assert!(
-                haystack.windows(token.len()).any(|w| w == token.as_bytes()),
-                "seed {seed_idx}: lost text: {token} is in no final file and no history recording"
-            );
+            if !haystack.windows(token.len()).any(|w| w == token.as_bytes()) {
+                return Err(format!(
+                    "seed {seed_idx}: lost text: {token} is in no final file and no history recording"
+                ));
+            }
         }
     }
+    Ok(())
+}
+
+/// Property test (§7.4 acceptance) with the tightened oracle (FI3).
+#[test]
+fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
+    let _g = serial();
+    let seed_count: u64 = std::env::var("DELU_SYNC_PROPERTY_SEEDS")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(4)
+        .max(1);
+    if let Err(error) = prop_run(seed_count, true, true) {
+        panic!("{error}");
+    }
+}
+
+/// FI3 self-check: the same tightened oracle without history
+/// recordings must fail — it keeps the history clause alive if the
+/// oracle changes again (probe X13: tight + ignored failed at seed 11).
+#[test]
+fn property_oracle_self_check_history_clause_bites() {
+    let _g = serial();
+    let error =
+        prop_run(24, true, false).expect_err("tight oracle without hook recordings must fail");
+    assert!(
+        error.contains("lost text"),
+        "self-check fails on lost text, got: {error}"
+    );
 }
