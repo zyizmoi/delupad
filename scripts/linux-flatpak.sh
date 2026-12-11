@@ -101,13 +101,22 @@ if (( reuse )); then
   tarball=$(ls -t "$out"/*-"$arch".tar.gz 2>/dev/null | while read -r f; do
     b=$(basename "$f")
     case "$mode" in
-      personal) case "$b" in *personal*) echo "$f" ;; esac ;;
+      personal)
+        case "$b" in
+          *personal*) echo "$f" ;;
+        esac
+        ;;
       release)
         case "$b" in
           *personal* | *-test-*) ;;
           *) echo "$f" ;;
-        esac ;;
-      test) case "$b" in *-test-*) echo "$f" ;; esac ;;
+        esac
+        ;;
+      test)
+        case "$b" in
+          *-test-*) echo "$f" ;;
+        esac
+        ;;
     esac
   done | head -1 || true)
   [ -n "$tarball" ] && [ -f "$tarball" ] || die "no reusable $arch tarball under $out (run without --reuse-binary)"
