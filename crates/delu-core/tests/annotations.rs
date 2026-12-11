@@ -519,3 +519,72 @@ fn reattaching_a_dismissed_annotation_keeps_it_dismissed() {
         State::Accepted
     );
 }
+
+#[test]
+fn an_append_after_a_torn_last_line_keeps_the_new_event() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    let ann_id = annotate(&mut ws);
+    let id = note_id(&ws);
+    // A crash left half a line at the end of the log, with no newline.
+    let path = format!(".delu/annotations/{id}.jsonl");
+    let torn = format!(
+        "{}{{\"type\":\"created\",\"event_id\":\"half",
+        log(&vault, &id)
+    );
+    vault.put(&path, &torn).unwrap();
+
+    block_on(ws.set_state(&p(ESSAY_PATH), &ann_id, State::Dismissed)).unwrap();
+
+    let anns = block_on(ws.annotations(&p(ESSAY_PATH))).unwrap();
+    assert_eq!(anns.len(), 1);
+    assert_eq!(anns[0].state, State::Dismissed, "the new event survived");
+    let errors = block_on(ws.annotation_log_errors(&p(ESSAY_PATH))).unwrap();
+    assert_eq!(
+        errors.len(),
+        1,
+        "only the torn line is unreadable, and it is reported"
+    );
+}
+
+#[test]
+fn a_user_id_that_is_not_file_safe_is_kept_and_its_annotations_stay() {
+    let vault = MemoryVault::new();
+    let text = "---\nid: my.note\n---\nSome text worth a highlight.\n";
+    vault.put("Dotted.md", text).unwrap();
+    let mut ws = open(vault.clone());
+    let path = p("Dotted.md");
+    let (s, e) = span(text, "worth a highlight");
+    let n = NewAnnotation::new(Kind::Highlight, Author::User, s, e);
+    block_on(ws.add_annotation(&path, n)).unwrap();
+    assert_eq!(
+        vault.get_string("Dotted.md").unwrap(),
+        text,
+        "the user's id is never overwritten"
+    );
+    // Reading the note again (an external change) keeps the same derived id.
+    block_on(ws.external_change(&path, text.as_bytes())).unwrap();
+    assert_eq!(block_on(ws.annotations(&path)).unwrap().len(), 1);
+}
+
+#[test]
+fn two_notes_with_one_id_are_reported_and_not_reanchored_over_each_other() {
+    let vault = fixture();
+    let mut ws = open(vault.clone());
+    annotate(&mut ws);
+    let id = note_id(&ws);
+    let copy = vault.get_string(ESSAY_PATH).unwrap();
+    vault.put("Essays/Parking Essay copy.md", &copy).unwrap();
+    let copy_path = p("Essays/Parking Essay copy.md");
+    block_on(ws.external_change(&copy_path, copy.as_bytes())).unwrap();
+    let dups = ws.duplicate_note_ids();
+    assert_eq!(dups.len(), 1);
+    assert_eq!(dups[0].0.as_str(), id);
+    assert_eq!(dups[0].1.len(), 2);
+    // Editing the copy away from the quote must not detach the original's annotation.
+    let edited = copy.replace(QUOTE, "nothing like it at all");
+    let events = block_on(ws.external_change(&copy_path, edited.as_bytes())).unwrap();
+    assert_eq!(events.len(), 0, "{events:?}");
+    let anns = block_on(ws.annotations(&p(ESSAY_PATH))).unwrap();
+    assert_eq!(anns[0].state, State::Open);
+}

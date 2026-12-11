@@ -102,6 +102,20 @@ def measure(usage, pid, duration, tick):
                 samples_cpu_mib=samples)
 
 
+def stop_app(p, grace=10):
+    """Stop the app this probe started (`p`, a Popen): terminate, then kill if it lingers.
+
+    Only that pid is touched. Waits for it either way, so no zombie or stray window is left."""
+    if p.poll() is not None:
+        return
+    p.terminate()
+    try:
+        p.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+
+
 def wait_for(check, timeout, description):
     start = time.monotonic()
     while not check():
@@ -195,9 +209,7 @@ def run(args, scene, work, helper, usage):
                 hidden_settle = settle('hidden', 3)
                 report('hidden', args.hidden_seconds, lambda _: None, hidden_settle)
         finally:
-            if p.poll() is None:
-                p.terminate()
-                p.wait(timeout=10)
+            stop_app(p)
             # The app's own output went to a temp file; put it in the step log (stderr) so nothing hides there.
             log.flush()
             tail = (work / 'app.log').read_text(errors='replace')[-2000:]

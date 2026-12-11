@@ -26,16 +26,19 @@ fn evals(args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+/// Every `*.json` under `dir`. A folder that cannot be read fails the test instead of reading
+/// as empty.
 fn json_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                out.extend(json_files(&p));
-            } else if p.extension().is_some_and(|x| x == "json") {
-                out.push(p);
-            }
+    let rd = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    for e in rd {
+        let p = e
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .path();
+        if p.is_dir() {
+            out.extend(json_files(&p));
+        } else if p.extension().is_some_and(|x| x == "json") {
+            out.push(p);
         }
     }
     out
@@ -44,7 +47,13 @@ fn json_files(dir: &Path) -> Vec<PathBuf> {
 /// No cassette may name a credential header or look like a key. Also checks the folder the project
 /// commits its recordings to (`evals/cassettes`), when there is one.
 fn assert_no_secrets(dir: &Path) {
-    for path in json_files(dir) {
+    let files = json_files(dir);
+    assert!(
+        !files.is_empty(),
+        "{}: no cassettes to scan, so the check would pass vacuously",
+        dir.display()
+    );
+    for path in files {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             find_secret_marker(&text),

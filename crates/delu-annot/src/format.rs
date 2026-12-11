@@ -245,6 +245,26 @@ impl Support {
         }
     }
 
+    /// Like [`Support::access`], from the outcome of reading `format.json`: `Ok(None)` is a missing
+    /// file (epoch 1), and a read that failed (`Err`) is read-only, never taken for a missing file, so
+    /// a briefly unreadable file is not stamped over.
+    ///
+    /// ```
+    /// use delu_annot::Support;
+    /// let s = Support::CURRENT;
+    /// assert!(!s.access_from::<()>(&Ok(None)).is_read_only());
+    /// assert!(s.access_from(&Err("permission denied")).is_read_only());
+    /// ```
+    pub fn access_from<E>(&self, read: &Result<Option<&str>, E>) -> Access {
+        match read {
+            Ok(text) => self.access(*text),
+            Err(_) => Access::ReadOnly {
+                found: None,
+                supported: self.reads_up_to,
+            },
+        }
+    }
+
     /// The text to create `format.json` with, or `None` to leave it alone.
     ///
     /// It only fills in a missing file. An existing file is never rewritten here, even when it holds a
