@@ -235,17 +235,24 @@ fn compute_snapshots(
                 extra: snapshot.extra.clone(),
             }
         } else if let Some(delta) = &node.delta {
-            let mut base = match node.parents.len() {
-                1 => memo.get(&node.parents[0]).cloned().unwrap_or_default(),
+            // Parents are taken in id order, never as listed (RC5/RM8):
+            // the entry-merge folds pairwise in that order against the
+            // one common ancestor of all parents, and a path both sides
+            // changed differently carries the first parent's entry.
+            let mut parents_sorted = node.parents.clone();
+            parents_sorted.sort();
+            parents_sorted.dedup();
+            let mut base = match parents_sorted.len() {
+                1 => memo.get(&parents_sorted[0]).cloned().unwrap_or_default(),
                 n if n > 1 => {
-                    let anc = common_ancestor(graph, &node.parents);
+                    let anc = common_ancestor(graph, &parents_sorted);
                     let base_files = anc
                         .as_ref()
                         .and_then(|a| memo.get(a))
                         .map_or_else(BTreeMap::new, |s| s.files.clone());
-                    let first = memo.get(&node.parents[0]).cloned().unwrap_or_default();
+                    let first = memo.get(&parents_sorted[0]).cloned().unwrap_or_default();
                     let mut acc = first.files.clone();
-                    for parent in &node.parents[1..] {
+                    for parent in &parents_sorted[1..] {
                         if let Some(parent_snap) = memo.get(parent) {
                             acc = merge_head_entries(&base_files, &acc, &parent_snap.files).files;
                         }
@@ -324,9 +331,17 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
     let first = snaps.get(first_head).cloned().unwrap_or_default();
     let mut files = first.files.clone();
     if heads.len() > 1 {
+        // Entry-merge against the heads' common ancestor, pairwise in
+        // id order (heads come from the sorted map keys) — the same
+        // pre-delta snapshot a merge manifest's readers compute (RC5).
+        let anc = common_ancestor(graph, &heads);
+        let base_files = anc
+            .as_ref()
+            .and_then(|a| snaps.get(a))
+            .map_or_else(BTreeMap::new, |s| s.files.clone());
         for head in &heads[1..] {
             if let Some(head_snap) = snaps.get(head) {
-                files = merge_head_entries(&BTreeMap::new(), &files, &head_snap.files).files;
+                files = merge_head_entries(&base_files, &files, &head_snap.files).files;
             }
         }
     }
@@ -434,6 +449,56 @@ pub fn entries_equal(
     b: &BTreeMap<String, ManifestEntry>,
 ) -> bool {
     entry_map_eq(a, b)
+}
+
+/// Whether two entry maps carry the same content per path (same keys,
+/// same content hash per path; chunk lists may differ when two writers
+/// uploaded identical bytes under different blob ids). This is the
+/// settled-heads equality of §7.4 (RC5/RM3).
+#[must_use]
+pub fn entries_content_equal(
+    a: &BTreeMap<String, ManifestEntry>,
+    b: &BTreeMap<String, ManifestEntry>,
+) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .all(|(path, entry)| b.get(path).is_some_and(|other| entry.h == other.h))
+}
+
+/// The snapshot a reader computes without a manifest naming `parents`:
+/// for one parent that parent's snapshot; for several, the entry-merge
+/// of their snapshots — parents in id order, folded pairwise against
+/// the one common ancestor of all of them (§7.4, RC5). A writer diffs
+/// its delta against exactly this map, so one code path builds every
+/// delta.
+///
+/// # Errors
+/// [`GraphError::MissingParent`] or [`GraphError::Cycle`] from the
+/// underlying snapshot computation.
+pub fn entry_merge_snapshot(
+    graph: &BTreeMap<String, GraphManifest>,
+    parents: &[String],
+) -> Result<BTreeMap<String, ManifestEntry>, GraphError> {
+    let mut sorted = parents.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    match sorted.len() {
+        0 => Ok(BTreeMap::new()),
+        1 => snapshot_at(graph, &sorted[0]),
+        _ => {
+            let anc = common_ancestor(graph, &sorted);
+            let base_files = match &anc {
+                Some(id) => snapshot_at(graph, id)?,
+                None => BTreeMap::new(),
+            };
+            let mut acc = snapshot_at(graph, &sorted[0])?;
+            for parent in &sorted[1..] {
+                let parent_files = snapshot_at(graph, parent)?;
+                acc = merge_head_entries(&base_files, &acc, &parent_files).files;
+            }
+            Ok(acc)
+        }
+    }
 }
 
 #[cfg(test)]

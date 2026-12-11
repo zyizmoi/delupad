@@ -1395,7 +1395,6 @@ fn p4_fork(tag: &str, del_id: [u8; 16], expect_survives: bool) {
 
 /// P4a (I1 remainder): the deleting head sorts first.
 #[test]
-#[ignore = "slice4-rc: RC5"]
 fn p4a_fork_edit_vs_delete_delete_head_first() {
     let _g = serial();
     p4_fork("a", [0; 16], true);
@@ -2203,7 +2202,6 @@ fn n5_head_conflict(tag: &str, foreign_id: [u8; 16]) {
 
 /// N5a (I1 remainder): head-conflict copies from the other head survive.
 #[test]
-#[ignore = "slice4-rc: RC5"]
 fn n5a_head_conflict_copies_survive_foreign_first() {
     let _g = serial();
     n5_head_conflict("a", [0; 16]);
@@ -2211,7 +2209,6 @@ fn n5a_head_conflict_copies_survive_foreign_first() {
 
 /// N5b: same, other head order.
 #[test]
-#[ignore = "slice4-rc: RC5"]
 fn n5b_head_conflict_copies_survive_foreign_last() {
     let _g = serial();
     n5_head_conflict("b", [255; 16]);
@@ -2740,7 +2737,6 @@ fn n10_first_pull_memory_budget_and_no_binary_base_copies() {
 /// parent set. Invariant: settled devices publish nothing on idle rounds;
 /// empty merges are not traded forever, and both versions survive.
 #[test]
-#[ignore = "slice4-rc: RC5"]
 #[allow(clippy::too_many_lines)]
 fn rm3_two_devices_merge_same_fork_no_empty_merge_trade() {
     let _g = serial();
@@ -3215,7 +3211,6 @@ fn rm7_hook_not_called_when_guard_refuses_write() {
 /// RM8: merge parents are taken in id order by every reader, whatever
 /// order the writer listed them in.
 #[test]
-#[ignore = "slice4-rc: RC5"]
 fn rm8_merge_parents_taken_in_id_order() {
     use delu_sync::graph::{GraphManifest, fold};
     use delu_sync::manifest::{DeltaManifest, ManifestEntry, SnapshotManifest};
