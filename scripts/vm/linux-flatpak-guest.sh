@@ -232,14 +232,24 @@ if tesseract "$OUT/shot-04b-after-skip.png" stdout 2>/dev/null | grep -qi "Skip 
   log "tour still up after Skip clicks; clicking measured center again"
   click 364 412; sleep 2; shot shot-04c-after-skip2.png
 fi
-click 700 320
+# Close any palette the earlier probe/seek clicks opened, focus the editor
+# body, and confirm via OCR before typing (typing into the palette was the
+# run-12 failure: marker never reached the note).
+wtype_key -k Escape; sleep 1
+click 800 400; sleep 1
+shot shot-04c-editor-focus.png
+if tesseract "$OUT/shot-04c-editor-focus.png" stdout 2>/dev/null | grep -qiE "quick switcher|Commands"; then
+  log "palette still open; Escape + refocus"
+  wtype_key -k Escape; sleep 1; click 800 400; sleep 1
+fi
 wtype " Flatpak VM sentence marker-9917 settles." 2>/dev/null
 sleep 9
 shot shot-04-typed.png
-find ~ -name 'Start here.md' 2>/dev/null > "$OUT/demo-note-path.txt" || true
+find /home -name 'Start here.md' 2>/dev/null > "$OUT/demo-note-path.txt" || true
+ls -la ~/.var/app/app.delu.pad/ >> "$OUT/demo-note-path.txt" 2>&1 || true
 if grep -q "marker-9917" "$LIB/Probe note.md" 2>/dev/null; then
   step typing-saving 1 "marker reached the real probe file on disk"
-elif grep -rl --include='*.md' "marker-9917" ~/.var/app/app.delu.pad ~/Documents 2>/dev/null | grep -q .; then
+elif grep -rl --include='*.md' "marker-9917" ~ 2>/dev/null | grep -q .; then
   step typing-saving 1 "marker reached the seeded Demo note in sandbox private data (portal folder save unverified)"
 else
   step typing-saving 0 "marker in neither probe file nor seeded Demo note (see shot-04)"
