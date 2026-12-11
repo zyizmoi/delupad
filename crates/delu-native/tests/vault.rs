@@ -98,6 +98,29 @@ fn append_creates_the_file_and_its_folders_and_keeps_order() {
 }
 
 #[test]
+fn an_append_after_a_torn_line_starts_a_line_of_its_own() {
+    let (dir, vault) = setup();
+    let log = path(".delu/annotations/torn.jsonl");
+    let abs = dir.path().join(".delu/annotations/torn.jsonl");
+    fs::create_dir_all(abs.parent().expect("folder")).expect("mkdir");
+    // A crash cut the last record half-way.
+    fs::write(&abs, "{\"n\":1}\n{\"n\":2").expect("seed");
+    block_on(vault.append(&log, b"{\"n\":3}\n")).expect("append");
+    assert_eq!(
+        fs::read_to_string(&abs).expect("read"),
+        "{\"n\":1}\n{\"n\":2\n{\"n\":3}\n"
+    );
+    // A note is appended to as it is: no newline is added.
+    let note = path("a.md");
+    block_on(vault.append(&note, b"one")).expect("a");
+    block_on(vault.append(&note, b" two")).expect("b");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.md")).expect("read"),
+        "one two"
+    );
+}
+
+#[test]
 fn appends_from_several_threads_never_interleave() {
     let (dir, vault) = setup();
     let log = path("log.jsonl");

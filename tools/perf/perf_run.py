@@ -295,6 +295,32 @@ def metrics(idle_j, bench_j):
     return m
 
 
+# Every metric metrics() can produce. A measured or stated budget among these that the run did
+# not produce is reported missing and fails the report, so a lost bench.json cannot pass silently.
+PRODUCED = {
+    "idle.cpu_pct.2k", "idle.cpu_pct.15k", "idle.footprint_mib.2k", "idle.footprint_mib.15k",
+    "idle.settle_seconds.2k", "idle.settle_seconds.15k", "idle.cpu_pct.hidden", "idle.wakeups_per_s",
+    "external_change.added_seconds", "external_change.renamed_seconds",
+    "latency.typing_p95_ms", "latency.typing_step_p95_ms", "latency.scroll_p95_ms",
+    "latency.autosave_main_ms", "latency.note_scroll_p95_ms", "shell.idle_draws", "graph.idle_draws",
+    "shell.idle_after_typing_draws", "graph.pan_frame_p95_ms", "shell.hover_frame_p95_ms",
+    "latency.open_note_ms", "latency.search_keystroke_ms",
+}
+
+
+def verdict(value, budget):
+    """ok, OVER (above max), UNDER (below min) or "no budget"."""
+    lo = budget.get("min") if budget else None
+    hi = budget.get("max") if budget else None
+    if lo is None and hi is None:
+        return "no budget"
+    if hi is not None and value > hi:
+        return "OVER"
+    if lo is not None and value < lo:
+        return "UNDER"
+    return "ok"
+
+
 def load(name):
     p = os.path.join(out_dir(False), name)
     return json.load(open(p)) if os.path.exists(p) else None
@@ -306,14 +332,17 @@ def report(_a):
     rows, failed = [], False
     for key, value in sorted(m.items()):
         b = budgets.get(key)
-        limit = b.get("max") if b else None
-        verdict = "no budget" if limit is None else ("OVER" if value > limit else "ok")
-        failed |= verdict == "OVER"
-        rows.append({"metric": key, "value": value, "max": limit, "status": b["status"] if b else None, "verdict": verdict})
+        v = verdict(value, b)
+        failed |= v in ("OVER", "UNDER")
+        rows.append({"metric": key, "value": value, "max": b.get("max") if b else None,
+                     "min": b.get("min") if b else None, "status": b["status"] if b else None, "verdict": v})
     required = [k for k in _a.required.split(",") if k] if _a.required else \
         ["idle.cpu_pct.2k", "idle.cpu_pct.15k", "idle.settle_seconds.2k", "idle.settle_seconds.15k",
          "latency.typing_p95_ms", "latency.typing_step_p95_ms", "latency.open_note_ms", "latency.search_keystroke_ms"]
-    missing = [k for k in required if k not in m]
+    # A budget this report could measure, binding (measured or stated), with no value: missing too.
+    binding = [k for k, b in budgets.items()
+               if k in PRODUCED and isinstance(b, dict) and b.get("status") in ("measured", "stated")]
+    missing = sorted({k for k in required + binding if k not in m})
     failed |= bool(missing)
     graph_j, web_j = load("graph.json"), load("web.json")
     # Diff against the last run (perf-results/latest.json), then make this run the latest.
@@ -328,7 +357,7 @@ def report(_a):
     body = {"when": datetime.datetime.now().isoformat(timespec="seconds"), "metrics": m, "verdicts": rows,
             "missing": missing, "graph": graph_j, "web": web_j, "failed": failed, "previous_run": previous.get("when") if previous else None}
     save("report.json", body)
-    text = "\n".join("%-30s %12s  max %-8s %-9s %s" % (r["metric"], r["value"], r["max"], r["status"], r["verdict"]) for r in rows)
+    text = "\n".join("%-30s %12s  max %-8s min %-8s %-9s %s" % (r["metric"], r["value"], r["max"], r["min"], r["status"], r["verdict"]) for r in rows)
     print(text)
     if missing:
         print("missing metrics:", ", ".join(missing))
@@ -338,7 +367,7 @@ def report(_a):
     os.makedirs(os.path.dirname(latest), exist_ok=True)
     shutil.copy(os.path.join(out_dir(), "report.json"), latest)
     if failed:
-        sys.exit("perf: a budget is over or a metric is missing")
+        sys.exit("perf: a budget is over (or under its min) or a metric is missing")
 
 
 def counts_table(_a):
