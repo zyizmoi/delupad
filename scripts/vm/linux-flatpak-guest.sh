@@ -87,8 +87,8 @@ log "display $WAYLAND_DISPLAY sway $SWAY_PID sock $SWAY_SOCK"
 
 ydotoold -s "$WORK/yd.sock" > "$OUT/ydotoold.log" 2>&1 &
 export YDOTOOL_SOCKET="$WORK/yd.sock"
-click() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --x "$1" --y "$2" >/dev/null 2>&1; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 1; }
-dblclick() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --x "$1" --y "$2" >/dev/null 2>&1; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 0.2; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 2; }
+click() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --absolute --x "$1" --y "$2" >/dev/null 2>&1; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 1; }
+dblclick() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --absolute --x "$1" --y "$2" >/dev/null 2>&1; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 0.2; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 2; }
 shot() { grim "$OUT/$1" 2>> "$OUT/grim.log" && log "shot $1"; }
 wtype_key() { wtype "$@" 2>/dev/null; }
 
@@ -133,13 +133,20 @@ gdbus call --session --dest org.freedesktop.portal.Desktop \
   --object-path /org/freedesktop/portal/desktop \
   --method org.freedesktop.DBus.Properties.GetAll org.freedesktop.portal.FileChooser \
   > "$OUT/portal-probe.log" 2>&1 || true
-wtype_key -M ctrl -M shift -k o -m shift -m ctrl
-for _ in $(seq 1 15); do
-  sleep 1
-  swaymsg -t get_tree 2>/dev/null | grep -qiE 'open folder|add to sidebar' && break
+dlg_seen=0
+for attempt in 1 2; do
+  [ "$attempt" = 1 ] || wtype_key -M ctrl -M shift -k o -m shift -m ctrl
+  for _ in $(seq 1 45); do
+    sleep 1
+    if swaymsg -t get_tree 2>/dev/null | grep -qiE 'open folder|add to sidebar'; then dlg_seen=1; break; fi
+  done
+  [ "$dlg_seen" = 1 ] && break
+  warn "portal dialog not seen (attempt $attempt)"
 done
+log "portal dialog seen=$dlg_seen"
 shot shot-03-portal-dialog.png
-sleep 2
+sleep 3
+if [ "$dlg_seen" = 1 ]; then
 # The chooser opens maximized on Recent and typing a path goes to its search
 # (observed: "No Results Found"), so drive it like a user: Home place, open
 # delu-lib, Add to Sidebar. Targets are fractions of the dialog rect
@@ -170,6 +177,7 @@ if [ -n "${ox:-}" ] && [ -n "${oy:-}" ]; then
   click $((dx + dw * 928 / 1000)) $((dy + dh * 28 / 1000))
 else
   warn "OCR found no delu-lib row (see shot-04-home-list.png)"
+fi
 fi
 sleep 5
 shot shot-06-portal-opened.png
