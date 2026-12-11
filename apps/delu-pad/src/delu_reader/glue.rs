@@ -814,8 +814,6 @@ impl Workspace {
 
     /// The Delu page changed: the running session follows it (settings, cap, provider).
     pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
-        // A key save, a sign-in or a provider pick: every window reads the key store once more.
-        bump_choice_epoch(cx);
         let prefs = crate::settings::prefs().reader;
         if let Some(b) = &mut self.reader.bridge {
             b.apply_settings(prefs.to_settings());
@@ -833,7 +831,6 @@ impl Workspace {
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
     pub(crate) fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
         let choice = crate::delu_settings::reader_choice(cx);
-        self.reader.choice_epoch = choice_epoch(cx);
         let prefs = crate::settings::prefs().reader;
         // The consent sheet's answer is part of the settings, not the client: it changes while the
         // choice stays the same.
@@ -896,36 +893,6 @@ impl Workspace {
         self.reader.choice = Some(choice);
     }
 
-    /// The consent hold from the cached choice, for the evaluate path: it runs on every wake, edit and
-    /// focus change, and the key store (the OS keychain, a JSON and JWT parse for ChatGPT) is read only
-    /// when the choice may have changed (a key save, a sign-in, a provider or model pick).
-    fn reader_sync_held(
-        &mut self,
-        prefs: &crate::delu_settings::ReaderPrefs,
-        cx: &mut Context<Self>,
-    ) {
-        let fresh = self.reader.choice_epoch == choice_epoch(cx)
-            && self
-                .reader
-                .choice
-                .as_ref()
-                .is_some_and(|c| c.provider == prefs.provider && c.model == prefs.model());
-        if !fresh {
-            self.reader_sync_client(cx);
-            return;
-        }
-        let held = crate::delu_settings::consent_held(prefs, self.reader.choice.as_ref());
-        if let Some(hold) = &self.reader.hold {
-            hold.set(held);
-        }
-        if self.reader.consent_held != held {
-            self.reader.consent_held = held;
-            self.graph
-                .update(cx, |g, cx| g.set_disclosure_held(held, cx));
-            cx.notify();
-        }
-    }
-
     /// What the machine says right now: window focus, battery, low power.
     pub(crate) fn reader_sense(&self) -> Sensed {
         let (on_battery, low_power) = super::env::power();
@@ -961,7 +928,8 @@ impl Workspace {
         let now = super::clock::now_ms();
         let sensed = self.reader_sense();
         let prefs = crate::settings::prefs().reader;
-        self.reader_sync_held(&prefs, cx);
+        // Cheap: Secrets caches every keychain read (delu_settings::Cached).
+        self.reader_sync_client(cx);
         let held = if !sensed.focused {
             "window not focused"
         } else if sensed.low_power == Some(true) {
@@ -2051,16 +2019,19 @@ impl Workspace {
             // The answer is a setting, not a session state (A09-14): the Delu page shows the kind
             // off, every window's bridge follows (set_pref -> reader_apply_prefs), and a later
             // settings change or a relaunch keeps it off.
-            match crate::delu_settings::KINDS
+            if crate::delu_settings::KINDS
                 .iter()
-                .position(|(kind, _)| *kind == k)
+                .any(|(kind, _)| *kind == k)
             {
-                Some(i) => self.set_pref(|p| p.reader.kinds[i] = false, cx),
-                None => {
-                    if let Some(b) = self.reader.bridge.as_mut() {
-                        b.disable_kind(k);
-                    }
-                }
+                self.set_pref(
+                    |p| {
+                        p.reader.turn_off(k);
+                    },
+                    cx,
+                );
+            } else if let Some(b) = self.reader.bridge.as_mut() {
+                // a kind the Delu page does not list has no setting to keep
+                b.disable_kind(k);
             }
         }
         self.reader.fewer = None;
@@ -3207,22 +3178,6 @@ impl Workspace {
     pub(crate) fn reader_kind_label(kind: Kind) -> &'static str {
         kinds::style(kind).label
     }
-}
-
-/// Counts the changes that can change the reader's provider choice (key saves, sign-ins, provider
-/// picks), across every window of the app. A window whose cached choice is older reads the key store
-/// again; otherwise the evaluate path reuses it.
-#[derive(Default)]
-struct ChoiceEpoch(u64);
-
-impl gpui::Global for ChoiceEpoch {}
-
-fn choice_epoch(cx: &gpui::App) -> u64 {
-    cx.try_global::<ChoiceEpoch>().map_or(0, |e| e.0)
-}
-
-fn bump_choice_epoch(cx: &mut gpui::App) {
-    cx.default_global::<ChoiceEpoch>().0 += 1;
 }
 
 /// When the reader looks at the engine again, given why automatic runs are held (`held`), the

@@ -698,10 +698,6 @@ impl ReaderPrefs {
     /// Turns `kind` off for good (the Fewer like this answer, A09-14): saved with the
     /// preferences, so the Delu page, every bridge and the next launch agree. Returns whether it
     /// was on.
-    #[allow(
-        dead_code,
-        reason = "reader_fewer (delu_reader/glue.rs, batch B03) is its caller once that side lands"
-    )]
     pub fn turn_off(&mut self, kind: Kind) -> bool {
         let Some(i) = KINDS.iter().position(|(k, _)| *k == kind) else {
             return false;
@@ -805,7 +801,8 @@ pub(crate) fn consent_held(
     prefs: &ReaderPrefs,
     choice: Option<&crate::delu_reader::provider::Choice>,
 ) -> bool {
-    let p = prefs.provider;
+    // the provider the reader really runs on: a dev-only pick without the dev options is the mock
+    let p = effective_provider(prefs);
     p.is_remote()
         && !prefs.is_confirmed()
         && choice.is_some_and(|c| c.key.is_some() || c.chatgpt || p.is_dev_proxy())
