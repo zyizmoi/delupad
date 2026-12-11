@@ -27,7 +27,7 @@ use delu_crypt::{
     Spake2Pake, Spake2Responder, VaultId, VaultKey, WrapPayload, canonical_request,
     device_fingerprint, device_fingerprint_text, generate_manual_code, generate_pairing_secret,
     generate_signing_key, generate_wrap_secret, nonce_text, normalize_manual_code, open_join,
-    open_slot, open_wrap, open_wrap_manual, pair_key, seal, seal_join, seal_wrap, seal_wrap_manual,
+    open_slot, open_wrap, open_wrap_manual, pair_key, seal_join, seal_wrap, seal_wrap_manual,
     sign_enrolment, sign_request, signing_public_bytes, wrap_public_bytes, x25519_shared,
 };
 use delu_ports::{
@@ -39,7 +39,7 @@ use sha2::Sha256;
 use x25519_dalek::StaticSecret;
 use zeroize::Zeroizing;
 
-use crate::manifest::{ManifestEntry, ManifestError, SnapshotManifest};
+use crate::manifest::{ManifestError, SnapshotManifest};
 use crate::qr::{PairingInvite, QrError};
 
 /// Why a ceremony failed. Server error codes pass through in `Rejected` so
@@ -615,6 +615,7 @@ impl<'a, R: RandomSource> Client<'a, R> {
         identity: &DeviceIdentity,
         vault_key: &VaultKey,
         epoch: u16,
+        anchor: Option<BlobId>,
     ) -> Result<(), ClientError> {
         identity.save_seeds(self.secrets, vault_id).await?;
         let wrapped = wrap_vault_key_self(self.rng, vault_id, epoch, vault_key, &identity.x_pub())?;
@@ -624,6 +625,23 @@ impl<'a, R: RandomSource> Client<'a, R> {
                 SecretValue::new(b64_encode(&wrapped)),
             )
             .await?;
+        // The rollback anchor is persisted with the device record at
+        // enrolment (RC8, §7.4): the creation snapshot for the creator,
+        // the head signed into the wrap for a joiner. No anchor clears
+        // any stale one (recovery enrols with none).
+        match anchor {
+            Some(id) => {
+                self.secrets
+                    .set(
+                        &secret_key(vault_id, "head"),
+                        SecretValue::new(id.to_string()),
+                    )
+                    .await?;
+            }
+            None => {
+                self.secrets.delete(&secret_key(vault_id, "head")).await?;
+            }
+        }
         Ok(())
     }
 
@@ -685,12 +703,21 @@ impl<'a, R: RandomSource> Client<'a, R> {
             }
             None => vec![own_roster_entry(&identity, &self.config.device_name)],
         };
+        let head_manifest_id = match self.secrets.get(&secret_key(vault_id, "head")).await? {
+            Some(value) => Some(
+                value
+                    .expose()
+                    .parse::<BlobId>()
+                    .map_err(|_| ClientError::BadResponse)?,
+            ),
+            None => None,
+        };
         let (epoch, vault_key) =
             unwrap_vault_key_self(&identity.x_secret, vault_id, &b64_decode(wrapped.expose())?)?;
         Ok(Some(VaultSession {
             vault_id,
             epoch,
-            head_manifest_id: None,
+            head_manifest_id,
             roster,
             identity,
             vault_key,
@@ -702,7 +729,7 @@ impl<'a, R: RandomSource> Client<'a, R> {
     /// # Errors
     /// [`ClientError::Transport`] on storage failure.
     pub async fn discard_prepared(&mut self, vault_id: VaultId) -> Result<(), ClientError> {
-        for part in ["pending", "identity", "vault-key", "roster"] {
+        for part in ["pending", "identity", "vault-key", "roster", "head"] {
             self.secrets.delete(&secret_key(vault_id, part)).await?;
         }
         Ok(())
@@ -755,12 +782,17 @@ impl<'a, R: RandomSource> Client<'a, R> {
         let vault_id = VaultId::generate(self.rng)?;
         let vault_key = VaultKey::generate(self.rng)?;
         let recovery_key = RecoveryKey::generate(self.rng)?;
+        // The creation snapshot id is the creator's rollback anchor
+        // (RC8): generated here so save_device persists it with the
+        // device record at enrolment, before any round can run.
+        let snapshot_blob_id = BlobId::generate(self.rng)?;
         // Pending marker first (verification N1): until commit clears it,
         // load_session reports no session for this vault.
         self.secrets
             .set(&secret_key(vault_id, "pending"), SecretValue::new("1"))
             .await?;
-        self.save_device(vault_id, &identity, &vault_key, 1).await?;
+        self.save_device(vault_id, &identity, &vault_key, 1, Some(snapshot_blob_id))
+            .await?;
         let session = VaultSession {
             vault_id,
             epoch: 1,
@@ -781,7 +813,6 @@ impl<'a, R: RandomSource> Client<'a, R> {
             roster: session.roster.clone(),
             extra: serde_json::Map::new(),
         };
-        let snapshot_blob_id = BlobId::generate(self.rng)?;
         let snapshot_sealed = delu_crypt::seal(
             self.rng,
             session.vault_key.as_bytes(),
@@ -802,9 +833,10 @@ impl<'a, R: RandomSource> Client<'a, R> {
     /// Step two of creating a vault: posts the vault (treating a
     /// `409 vault_exists` for this device's own signed request as already
     /// created, so a lost response resumes cleanly) and publishes the first
-    /// roster snapshot. Repeatable after any later failure: the snapshot
-    /// publish is a separate step the caller can retry on its own via
-    /// [`Client::publish_roster_snapshot`].
+    /// roster snapshot. Repeatable after any later failure: every attempt
+    /// resends the prepare-time sealed snapshot byte-for-byte. No other
+    /// snapshot is published by a ceremony (RC8): the engine owns every
+    /// later snapshot.
     ///
     /// # Errors
     /// [`ClientError`] on transport failure, a server refusal, or a malformed response.
@@ -854,6 +886,14 @@ impl<'a, R: RandomSource> Client<'a, R> {
         .await?;
         self.secrets
             .delete(&secret_key(vault_id, "pending"))
+            .await?;
+        // Persist the creator anchor with the device record (RC8); the
+        // session field alone would not survive a restart.
+        self.secrets
+            .set(
+                &secret_key(vault_id, "head"),
+                SecretValue::new(prepared.snapshot_blob_id.to_string()),
+            )
             .await?;
         prepared.session.head_manifest_id = Some(prepared.snapshot_blob_id);
         Ok(prepared.snapshot_blob_id)
@@ -923,7 +963,7 @@ impl<'a, R: RandomSource> Client<'a, R> {
             }) if code == "device_exists" => {}
             Err(e) => return Err(e),
         }
-        self.save_device(vault_id, &identity, &vault_key, epoch)
+        self.save_device(vault_id, &identity, &vault_key, epoch, None)
             .await?;
         Ok(VaultSession {
             vault_id,
@@ -933,59 +973,6 @@ impl<'a, R: RandomSource> Client<'a, R> {
             identity,
             vault_key,
         })
-    }
-    /// Publishes a snapshot manifest naming `files` and this session's
-    /// locally verified roster (review I4: never the server's device list,
-    /// which a hostile server could extend). This device's own entry is
-    /// upserted from its identity and configured name; other entries are
-    /// what the session collected from verified wraps and manifests.
-    /// Returns the manifest blob id.
-    ///
-    /// # Errors
-    /// [`ClientError`] on transport failure, a server refusal, or a malformed response.
-    pub async fn publish_roster_snapshot(
-        &mut self,
-        session: &VaultSession,
-        files: &BTreeMap<String, ManifestEntry>,
-    ) -> Result<BlobId, ClientError> {
-        if files.is_empty() {
-            return Err(ClientError::WrongState(
-                "only the engine writes snapshots after creation; pass the folded files",
-            ));
-        }
-        let mut roster = session.roster.clone();
-        let own = own_roster_entry(&session.identity, &self.config.device_name);
-        match roster.iter_mut().find(|r| r.fingerprint == own.fingerprint) {
-            Some(existing) => *existing = own,
-            None => roster.push(own),
-        }
-        let manifest = SnapshotManifest {
-            v: crate::manifest::MANIFEST_VERSION,
-            key_epoch: session.epoch,
-            at: self.clock.now_ms(),
-            device: device_fingerprint_text(&session.identity.ed_pub()),
-            device_name: self.config.device_name.clone(),
-            parents: session
-                .head_manifest_id
-                .map_or_else(Vec::new, |h| vec![h.to_string()]),
-            files: files.clone(),
-            roster,
-            extra: serde_json::Map::new(),
-        };
-        let blob_id = BlobId::generate(self.rng)?;
-        let envelope = seal(
-            self.rng,
-            session.vault_key.as_bytes(),
-            Kind::SnapshotManifest,
-            session.epoch,
-            session.vault_id,
-            blob_id,
-            &manifest.encode(),
-        )?;
-        let path = format!("/v1/vaults/{}/blobs/{blob_id}", session.vault_id);
-        self.call("PUT", &path, &envelope, Some(&session.identity), false)
-            .await?;
-        Ok(blob_id)
     }
 
     /// Opens a pairing session on the server and returns everything the QR
@@ -1120,6 +1107,7 @@ impl<'a, R: RandomSource> Client<'a, R> {
             identity,
             &opened.payload.vault_key,
             opened.payload.epoch,
+            Some(opened.payload.head_manifest_id),
         )
         .await?;
         self.ack_wrap(progress.ctx).await;
@@ -1441,6 +1429,7 @@ impl<'a, R: RandomSource> Client<'a, R> {
             identity,
             &opened.payload.vault_key,
             opened.payload.epoch,
+            Some(opened.payload.head_manifest_id),
         )
         .await?;
         self.ack_wrap(progress.ctx).await;

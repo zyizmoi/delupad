@@ -1706,11 +1706,20 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let fingerprint = device_fingerprint_text(&self.session.identity.ed_pub());
         let snapshot_needed = folded.since_snapshot >= SNAPSHOT_AFTER_DELTAS;
         let (sealed, roster, since) = if snapshot_needed {
+            // Roster changes ride engine snapshots (RC8): the folded
+            // roster plus every entry this session itself verified
+            // (approvals append joiners there), own entry upserted last.
+            // Only the engine writes snapshots after creation.
             let mut roster = remote.roster.clone();
             let own = own_roster_entry(&self.session.identity, &self.config.device_name);
-            match roster.iter_mut().find(|r| r.fingerprint == own.fingerprint) {
-                Some(existing) => *existing = own,
-                None => roster.push(own),
+            for entry in self.session.roster.iter().chain(std::iter::once(&own)) {
+                match roster
+                    .iter_mut()
+                    .find(|r| r.fingerprint == entry.fingerprint)
+                {
+                    Some(existing) => *existing = entry.clone(),
+                    None => roster.push(entry.clone()),
+                }
             }
             let snapshot = SnapshotManifest {
                 v: crate::manifest::MANIFEST_VERSION,

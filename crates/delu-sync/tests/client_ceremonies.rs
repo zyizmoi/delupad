@@ -9,10 +9,12 @@ use delu_crypt::{
     sign_request,
 };
 use delu_ports::{
-    Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, MemorySecretStore, PortFuture,
-    SecretStore, SequenceRandomSource,
+    Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, MemorySecretStore,
+    MemorySyncStateStore, MemoryVault, PortFuture, RandomSource, SecretStore, SequenceRandomSource,
+    Vault, VaultPath,
 };
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity};
+use delu_sync::engine::{NoopHistory, SyncEngine};
 use delu_sync::manifest::SnapshotManifest;
 use delu_sync::qr::PairingInvite;
 use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
@@ -32,6 +34,30 @@ fn b64(bytes: &[u8]) -> String {
 impl Clock for FakeClock {
     fn now_ms(&self) -> i64 {
         *self.now.lock().unwrap()
+    }
+}
+
+/// Xorshift RNG for engine rounds (the ceremony `SequenceRandomSource`
+/// repeats blob ids over 100+ rounds).
+struct XorShift(u64);
+
+impl XorShift {
+    fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+}
+
+impl RandomSource for XorShift {
+    fn fill(&mut self, dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
+        for slot in dest.iter_mut() {
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            *slot = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 56) as u8;
+        }
+        Ok(())
     }
 }
 
@@ -228,48 +254,105 @@ fn qr_pair_converges() {
     assert_eq!(session_b.head_manifest_id, Some(head));
     assert_eq!(h.device_count(&vault_id), 2);
 
-    // B publishes a snapshot with only its own verified roster entry (I4:
-    // never copied from the server device list).
-    let blob = futures::executor::block_on(b.publish_roster_snapshot(&session_b, &dummy_files()))
-        .expect("publish roster");
-    let bytes = h.stored_blob(&vault_id, &blob);
-    let opened = open(
-        created.session.vault_key.as_bytes(),
-        Kind::SnapshotManifest,
-        vault_id,
-        blob,
-        &bytes,
-    )
-    .expect("open snapshot");
-    let manifest = SnapshotManifest::decode(&opened.plaintext).expect("snapshot");
-    assert_eq!(manifest.roster.len(), 1);
-    assert!(manifest.roster.iter().any(|r| r.name == "Phone"));
-    // approve_pairing already appended the joiner to the approver roster.
-    let blob_a =
-        futures::executor::block_on(a.publish_roster_snapshot(&created.session, &dummy_files()))
-            .expect("publish approver roster");
-    let bytes_a = h.stored_blob(&vault_id, &blob_a);
-    let opened_a = open(
-        created.session.vault_key.as_bytes(),
-        Kind::SnapshotManifest,
-        vault_id,
-        blob_a,
-        &bytes_a,
-    )
-    .expect("open approver snapshot");
-    let manifest_a = SnapshotManifest::decode(&opened_a.plaintext).expect("snapshot a");
-    assert_eq!(manifest_a.roster.len(), 2, "roster={:?}", manifest_a.roster);
-    assert!(manifest_a.roster.iter().any(|r| r.name == "Phone"));
-    assert!(manifest_a.roster.iter().any(|r| r.name == "Laptop"));
+    // RC8: no ceremony publishes a snapshot after creation; the engine
+    // owns them. Verified rosters (I4: from wraps, never the server
+    // device list): B knows only itself; approve_pairing appended
+    // Phone to A's session roster.
+    assert_eq!(session_b.roster.len(), 1);
+    assert!(session_b.roster.iter().any(|r| r.name == "Phone"));
+    assert_eq!(created.session.roster.len(), 2);
+    assert!(created.session.roster.iter().any(|r| r.name == "Phone"));
+    assert!(created.session.roster.iter().any(|r| r.name == "Laptop"));
+    let vault_key = created.session.vault_key.as_bytes().to_vec();
+    let key32: &[u8; 32] = vault_key.as_slice().try_into().unwrap();
+    let vault_a = MemoryVault::new();
+    let state_a = MemorySyncStateStore::new();
+    let mut rng_ea = XorShift::new(0xA11C_E5);
+    let mut ea = SyncEngine::new(
+        &h.http,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &h.clock,
+        &mut rng_ea,
+        NoopHistory,
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Laptop".into(),
+            creation_secret: None,
+        },
+        created.session,
+        false,
+    );
+    // Deltas until the engine snapshot trigger, then a few more rounds.
+    let mut snapshot_roster = None;
+    for i in 0..110 {
+        *h.clock.now.lock().unwrap() += 5_000;
+        futures::executor::block_on(vault_a.write(
+            &VaultPath::new("note.md").unwrap(),
+            format!("edit {i}\n").as_bytes(),
+        ))
+        .unwrap();
+        let report = futures::executor::block_on(ea.sync_round()).expect("engine round");
+        if let Some(blob) = report.published
+            && snapshot_roster.is_none()
+        {
+            let bytes = h.stored_blob(&vault_id, &blob);
+            if let Ok(opened) = open(key32, Kind::SnapshotManifest, vault_id, blob, &bytes) {
+                let manifest = SnapshotManifest::decode(&opened.plaintext).expect("snapshot");
+                assert!(
+                    manifest.files.contains_key("note.md"),
+                    "engine snapshot carries the full folded map"
+                );
+                snapshot_roster = Some(manifest.roster);
+            }
+        }
+    }
+    let roster = snapshot_roster.expect("engine published a snapshot");
+    assert_eq!(roster.len(), 2, "roster={roster:?}");
+    assert!(roster.iter().any(|r| r.name == "Phone"));
+    assert!(roster.iter().any(|r| r.name == "Laptop"));
+    // B's first engine round pulls the full map and publishes nothing:
+    // no partial snapshot can delete note.md.
+    let vault_b = MemoryVault::new();
+    let state_b = MemorySyncStateStore::new();
+    let mut rng_eb = XorShift::new(0xB0B5);
+    let mut eb = SyncEngine::new(
+        &h.http,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &h.clock,
+        &mut rng_eb,
+        NoopHistory,
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Phone".into(),
+            creation_secret: None,
+        },
+        session_b,
+        false,
+    );
+    let report_b = futures::executor::block_on(eb.sync_round()).expect("b engine round");
+    assert!(
+        report_b.published.is_none(),
+        "B publishes no partial snapshot: {report_b:?}"
+    );
+    assert_eq!(
+        futures::executor::block_on(vault_b.read(&VaultPath::new("note.md").unwrap())).unwrap(),
+        b"edit 109\n".to_vec()
+    );
 
     // B's persisted session reloads with the same vault key (self-wrap).
     let mut b2 = h.client(&secrets_b, &mut rng_b, "Phone");
     let loaded = futures::executor::block_on(b2.load_session(vault_id))
         .expect("load")
         .expect("stored session");
+    assert_eq!(loaded.vault_key.as_bytes(), key32.as_slice());
     assert_eq!(
-        loaded.vault_key.as_bytes(),
-        created.session.vault_key.as_bytes()
+        loaded.head_manifest_id,
+        Some(head),
+        "joiner anchor persisted at enrolment (RC8)"
     );
 }
 
@@ -524,13 +607,6 @@ fn ticking_clock_signed_requests_verify() {
     let invite = futures::executor::block_on(client.open_pairing(&prepared.session))
         .expect("signed call under ticking clock");
     assert_eq!(invite.vault_id, prepared.session.vault_id);
-}
-
-fn dummy_files() -> std::collections::BTreeMap<String, delu_sync::manifest::ManifestEntry> {
-    std::collections::BTreeMap::from([(
-        "note.md".to_string(),
-        delu_sync::manifest::ManifestEntry::from_chunks(&[], b""),
-    )])
 }
 
 #[test]
