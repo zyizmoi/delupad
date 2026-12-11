@@ -77,6 +77,7 @@ pub mod menu;
 pub mod motion;
 pub mod paper;
 pub mod scroll;
+pub mod scrubber;
 #[cfg_attr(
     all(target_arch = "wasm32", not(feature = "dev-seed")),
     expect(
@@ -115,6 +116,7 @@ pub use menu::{
 };
 #[allow(unused_imports)]
 pub use scroll::ScrollBar;
+pub use scrubber::{SCRUBBER_H, ScrubTick, Scrubber, fraction_for_index, nearest_tick};
 #[allow(unused_imports)]
 pub use toast::{Toast, ToastTone};
 #[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
