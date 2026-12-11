@@ -128,7 +128,7 @@ index 8ad0ecf56a8e0b511421a779381c0f71bbb63d4d..163e608c60567e52735c2cd4a3f7482e
          self.0.show_soft_keyboard()
      }
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index 55cd3d1c625c1d2d7d42c91af897b2834998d3f7..d928e602301f457c7f71a0269f9fa5d5cd2324da 100644
+index 55cd3d1c625c1d2d7d42c91af897b2834998d3f7..a1a83533a73c2446796855d99d46643e291ab809 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
 @@ -157,6 +157,9 @@ struct WindowState {
@@ -149,25 +149,50 @@ index 55cd3d1c625c1d2d7d42c91af897b2834998d3f7..d928e602301f457c7f71a0269f9fa5d5
                  visibility: WindowVisibility::Hidden,
                  pending_editor_info: None,
              }),
-@@ -603,7 +607,17 @@ impl AndroidWindow {
+@@ -601,9 +605,22 @@ impl AndroidWindow {
+         if events.is_empty() {
+             return;
          }
++        let mut progress_changed = false;
          for event in events {
              match event {
 +                // delu 0154: progress is level-triggered — the latest value
-+                // wins and a frame (demanded below) renders it.
++                // wins and a forced frame (demanded below) renders it.
 +                super::back_dispatch::BackEvent::Started(progress)
 +                | super::back_dispatch::BackEvent::Progressed(progress) => {
 +                    self.state.borrow_mut().back_progress = Some(progress.clamp(0., 1.));
++                    progress_changed = true;
 +                }
 +                super::back_dispatch::BackEvent::Cancelled => {
 +                    self.state.borrow_mut().back_progress = None;
++                    progress_changed = true;
 +                }
                  super::back_dispatch::BackEvent::Invoked => {
 +                    self.state.borrow_mut().back_progress = None;
                      invoke_callback(self, |callbacks| {
                          if let Some(back) = callbacks.back.as_mut() {
                              back();
-@@ -1660,6 +1674,10 @@ impl PlatformWindow for AndroidWindow {
+@@ -612,6 +629,19 @@ impl AndroidWindow {
+                 }
+             }
+         }
++        if progress_changed {
++            // GPUI only draws when its invalidator is dirty; a progress
++            // change lives in platform state it cannot see, so force the
++            // frame (delu 0154): bounded to gestures in flight.
++            invoke_callback(self, |callbacks| {
++                if let Some(request_frame) = callbacks.request_frame.as_mut() {
++                    request_frame(RequestFrameOptions {
++                        force_render: true,
++                        ..Default::default()
++                    });
++                }
++            });
++        }
+         self.frame_demand.store(true, Ordering::Release);
+         if let Some(waker) = &self.waker {
+             waker.wake();
+@@ -1660,6 +1690,10 @@ impl PlatformWindow for AndroidWindow {
          self.callbacks.borrow_mut().back_sync = Some(callback);
      }
  

@@ -605,16 +605,19 @@ impl AndroidWindow {
         if events.is_empty() {
             return;
         }
+        let mut progress_changed = false;
         for event in events {
             match event {
                 // delu 0154: progress is level-triggered — the latest value
-                // wins and a frame (demanded below) renders it.
+                // wins and a forced frame (demanded below) renders it.
                 super::back_dispatch::BackEvent::Started(progress)
                 | super::back_dispatch::BackEvent::Progressed(progress) => {
                     self.state.borrow_mut().back_progress = Some(progress.clamp(0., 1.));
+                    progress_changed = true;
                 }
                 super::back_dispatch::BackEvent::Cancelled => {
                     self.state.borrow_mut().back_progress = None;
+                    progress_changed = true;
                 }
                 super::back_dispatch::BackEvent::Invoked => {
                     self.state.borrow_mut().back_progress = None;
@@ -625,6 +628,19 @@ impl AndroidWindow {
                     });
                 }
             }
+        }
+        if progress_changed {
+            // GPUI only draws when its invalidator is dirty; a progress
+            // change lives in platform state it cannot see, so force the
+            // frame (delu 0154): bounded to gestures in flight.
+            invoke_callback(self, |callbacks| {
+                if let Some(request_frame) = callbacks.request_frame.as_mut() {
+                    request_frame(RequestFrameOptions {
+                        force_render: true,
+                        ..Default::default()
+                    });
+                }
+            });
         }
         self.frame_demand.store(true, Ordering::Release);
         if let Some(waker) = &self.waker {
