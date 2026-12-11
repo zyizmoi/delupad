@@ -21,7 +21,7 @@
 use std::collections::HashSet;
 
 use chacha20poly1305::XChaCha20Poly1305;
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::aead::{AeadInOut, KeyInit};
 use delu_ports::RandomSource;
 use zeroize::Zeroizing;
 
@@ -46,7 +46,9 @@ pub const SHARE_LABEL: &[u8] = b"delu-share-blob-v1";
 
 /// The kind registry (§7.3): one registry covering vault and share objects so
 /// the two can never be confused. New kinds are added here by extension;
-/// unknown kind bytes are refused with [`Error::KindMismatch`], never guessed.
+/// a kind byte outside the registry is refused with [`Error::UnknownKind`]
+/// and a registered byte other than the expected one with
+/// [`Error::KindMismatch`], never guessed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Kind {
@@ -157,7 +159,10 @@ pub fn parse_header(envelope: &[u8]) -> Result<EnvelopeHeader, Error> {
 }
 
 /// An opened envelope: its kind, epoch and unpadded plaintext.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` prints the plaintext's length, never its bytes (note text or
+/// synced secrets).
+#[derive(Clone, PartialEq, Eq)]
 pub struct OpenedEnvelope {
     /// The object's kind.
     pub kind: Kind,
@@ -165,6 +170,16 @@ pub struct OpenedEnvelope {
     pub epoch: u16,
     /// The original content (padding and length prefix removed), wiped on drop.
     pub plaintext: Zeroizing<Vec<u8>>,
+}
+
+impl core::fmt::Debug for OpenedEnvelope {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("OpenedEnvelope")
+            .field("kind", &self.kind)
+            .field("epoch", &self.epoch)
+            .field("plaintext_len", &self.plaintext.len())
+            .finish()
+    }
 }
 
 fn subkey(master_key: &[u8; 32], kind: Kind, epoch: u16) -> Result<Zeroizing<[u8; 32]>, Error> {
@@ -204,30 +219,36 @@ fn seal_with_nonce(
 ) -> Result<Vec<u8>, Error> {
     let key = subkey(master_key, kind, epoch)?;
     let cipher = cipher(&key)?;
+    drop(key);
     let orig_len = u64::try_from(plaintext.len()).map_err(|_| Error::LengthOutOfRange)?;
     let padded = padded_len(plaintext.len()).ok_or(Error::LengthOutOfRange)?;
-    let mut body = Zeroizing::new(vec![0u8; padded]);
-    body[..8].copy_from_slice(&orig_len.to_le_bytes());
-    body[8..8 + plaintext.len()].copy_from_slice(plaintext);
-    drop(key);
-    let mut header = Vec::with_capacity(HEADER_LEN);
-    header.push(ENVELOPE_VERSION);
-    header.push(kind.byte());
-    header.extend_from_slice(&epoch.to_be_bytes());
-    header.extend_from_slice(&nonce);
-    let aad = aad(kind, vault_id, blob_id, &header[..4]);
-    let ciphertext = cipher
-        .encrypt(
-            &x_nonce(&nonce)?,
-            Payload {
-                msg: &body,
-                aad: &aad,
-            },
-        )
+    let total = HEADER_LEN
+        .checked_add(padded)
+        .and_then(|n| n.checked_add(TAG_LEN))
+        .ok_or(Error::LengthOutOfRange)?;
+    // One buffer: header, then the padded body encrypted in place, then the
+    // tag. It holds plaintext until the encryption below, so it is wiped on
+    // every early return.
+    let mut out = Zeroizing::new(Vec::with_capacity(total));
+    out.push(ENVELOPE_VERSION);
+    out.push(kind.byte());
+    out.extend_from_slice(&epoch.to_be_bytes());
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&orig_len.to_le_bytes());
+    out.extend_from_slice(plaintext);
+    out.resize(HEADER_LEN + padded, 0);
+    let (header, body) = out.split_at_mut(HEADER_LEN);
+    let aad = aad(
+        kind,
+        vault_id,
+        blob_id,
+        header.get(..4).ok_or(Error::TooShort)?,
+    );
+    let tag = cipher
+        .encrypt_inout_detached(&x_nonce(&nonce)?, &aad, body.into())
         .map_err(|_| Error::Authentication)?;
-    let mut out = header;
-    out.extend_from_slice(&ciphertext);
-    Ok(out)
+    out.extend_from_slice(&tag);
+    Ok(core::mem::take(&mut *out))
 }
 
 /// Seals `plaintext` into one envelope. The nonce is drawn from `rng` inside
@@ -280,8 +301,10 @@ pub fn seal<R: RandomSource>(
 ///
 /// # Errors
 /// [`Error::TooShort`] for a truncated envelope, [`Error::UnknownVersion`]
-/// for a version this build does not know, [`Error::KindMismatch`] when the
-/// header kind byte is not `expected`'s, [`Error::Authentication`] for a
+/// for a version this build does not know, [`Error::UnknownKind`] for a
+/// kind byte outside `expected`'s domain registry (a newer client's kind:
+/// keep the bytes, stop pushing), [`Error::KindMismatch`] when the header
+/// kind byte is another registered kind, [`Error::Authentication`] for a
 /// wrong key or any tampered byte (header, ids, nonce or ciphertext),
 /// [`Error::BadPadding`] for non-canonical padding inside an authenticated
 /// plaintext.
@@ -297,6 +320,9 @@ pub fn open(
         return Err(Error::TooShort);
     }
     if header.kind_byte != expected.byte() {
+        if Kind::from_domain_byte(expected.is_share(), header.kind_byte).is_none() {
+            return Err(Error::UnknownKind(header.kind_byte));
+        }
         return Err(Error::KindMismatch {
             expected: expected.byte(),
             found: header.kind_byte,
@@ -315,25 +341,37 @@ fn open_as(
 ) -> Result<OpenedEnvelope, Error> {
     let key = subkey(master_key, kind, header.epoch)?;
     let cipher = cipher(&key)?;
-    let aad = aad(kind, vault_id, blob_id, &envelope[..4]);
-    let ciphertext = &envelope[HEADER_LEN..];
-    let body = Zeroizing::new(
-        cipher
-            .decrypt(
-                &x_nonce(&header.nonce)?,
-                Payload {
-                    msg: ciphertext,
-                    aad: &aad,
-                },
-            )
-            .map_err(|_| Error::Authentication)?,
-    );
     drop(key);
+    let aad = aad(
+        kind,
+        vault_id,
+        blob_id,
+        envelope.get(..4).ok_or(Error::TooShort)?,
+    );
+    let tag_start = envelope
+        .len()
+        .checked_sub(TAG_LEN)
+        .filter(|&n| n >= HEADER_LEN)
+        .ok_or(Error::TooShort)?;
+    let ciphertext = envelope.get(HEADER_LEN..tag_start).ok_or(Error::TooShort)?;
+    let tag = chacha20poly1305::Tag::try_from(envelope.get(tag_start..).ok_or(Error::TooShort)?)
+        .map_err(|_| Error::TooShort)?;
+    // The one copy: the ciphertext, decrypted in place, then trimmed to the
+    // content in place.
+    let mut body = Zeroizing::new(ciphertext.to_vec());
+    cipher
+        .decrypt_inout_detached(
+            &x_nonce(&header.nonce)?,
+            &aad,
+            body.as_mut_slice().into(),
+            &tag,
+        )
+        .map_err(|_| Error::Authentication)?;
     if body.len() < PAD_BUCKET_LEN || body.len() % PAD_BUCKET_LEN != 0 {
         return Err(Error::BadPadding);
     }
     let mut len_bytes = [0u8; 8];
-    len_bytes.copy_from_slice(&body[..8]);
+    len_bytes.copy_from_slice(body.get(..8).ok_or(Error::BadPadding)?);
     let orig_len =
         usize::try_from(u64::from_le_bytes(len_bytes)).map_err(|_| Error::LengthOutOfRange)?;
     let content_end = 8usize
@@ -345,13 +383,18 @@ fn open_as(
     if padded_len(orig_len) != Some(body.len()) {
         return Err(Error::BadPadding);
     }
-    if body[content_end..].iter().any(|&b| b != 0) {
+    if body
+        .get(content_end..)
+        .is_none_or(|pad| pad.iter().any(|&b| b != 0))
+    {
         return Err(Error::BadPadding);
     }
+    body.truncate(content_end);
+    body.drain(..8);
     Ok(OpenedEnvelope {
         kind,
         epoch: header.epoch,
-        plaintext: Zeroizing::new(body[8..content_end].to_vec()),
+        plaintext: body,
     })
 }
 
@@ -501,8 +544,8 @@ mod tests {
                 .kind,
             Kind::Manifest
         );
-        // A sync-only kind byte (3) opened as a share kind is a mismatch,
-        // decided before any key work.
+        // A sync-only kind byte (3) is outside the share registry: unknown
+        // there, decided before any key work.
         let mut rng = SequenceRandomSource::repeated(5);
         let snapshot = seal(
             &mut rng,
@@ -516,9 +559,16 @@ mod tests {
         .expect("seal");
         assert_eq!(
             open(&key, Kind::ShareManifest, vault, blob, &snapshot),
+            Err(Error::UnknownKind(3))
+        );
+        // A registered share kind other than the expected one is a mismatch.
+        let mut rng = SequenceRandomSource::repeated(6);
+        let data = seal(&mut rng, &key, Kind::ShareData, 1, vault, blob, b"d").expect("seal");
+        assert_eq!(
+            open(&key, Kind::ShareManifest, vault, blob, &data),
             Err(Error::KindMismatch {
                 expected: 2,
-                found: 3
+                found: 1
             })
         );
     }
@@ -540,10 +590,7 @@ mod tests {
         k[1] = 9;
         assert_eq!(
             open(&key, Kind::DataBlob, vault, blob, &k),
-            Err(Error::KindMismatch {
-                expected: 1,
-                found: 9
-            })
+            Err(Error::UnknownKind(9))
         );
         let mut k3 = sealed.clone();
         k3[1] = 3;
@@ -609,6 +656,75 @@ mod tests {
             );
         }
         assert!(open(&key, Kind::DataBlob, vault, blob, &sealed).is_ok());
+    }
+
+    /// Seals a hand-built padded body (length prefix included) the way
+    /// `seal` would, so the checks after a successful AEAD open are reached.
+    fn seal_raw_body(body: &[u8]) -> Vec<u8> {
+        use chacha20poly1305::aead::{Aead, Payload};
+        let (key, vault, blob) = setup();
+        let nonce = [5u8; NONCE_LEN];
+        let mut out = vec![ENVELOPE_VERSION, Kind::DataBlob.byte()];
+        out.extend_from_slice(&1u16.to_be_bytes());
+        out.extend_from_slice(&nonce);
+        let aad = aad(Kind::DataBlob, vault, blob, &out[..4]);
+        let cipher = cipher(&subkey(&key, Kind::DataBlob, 1).expect("subkey")).expect("cipher");
+        let ct = cipher
+            .encrypt(
+                &x_nonce(&nonce).expect("nonce"),
+                Payload {
+                    msg: body,
+                    aad: &aad,
+                },
+            )
+            .expect("encrypt");
+        out.extend_from_slice(&ct);
+        out
+    }
+
+    fn body_with(len_prefix: u64, content: &[u8], padded: usize) -> Vec<u8> {
+        let mut body = vec![0u8; padded];
+        body[..8].copy_from_slice(&len_prefix.to_le_bytes());
+        body[8..8 + content.len()].copy_from_slice(content);
+        body
+    }
+
+    #[test]
+    fn authenticated_bodies_with_bad_padding_or_length_are_refused() {
+        let (key, vault, blob) = setup();
+        let open_raw = |body: &[u8]| open(&key, Kind::DataBlob, vault, blob, &seal_raw_body(body));
+        // The canonical body opens: the helper matches `seal`.
+        let good = body_with(3, b"abc", PAD_BUCKET_LEN);
+        assert_eq!(open_raw(&good).expect("open").plaintext.as_slice(), b"abc");
+        // A non-zero byte in the padding.
+        let mut dirty = good.clone();
+        dirty[PAD_BUCKET_LEN - 1] = 1;
+        assert_eq!(open_raw(&dirty), Err(Error::BadPadding));
+        // A length prefix past the end of the body.
+        let oversized = body_with(PAD_BUCKET_LEN as u64, b"abc", PAD_BUCKET_LEN);
+        assert_eq!(open_raw(&oversized), Err(Error::LengthOutOfRange));
+        let huge = body_with(u64::MAX, b"abc", PAD_BUCKET_LEN);
+        assert!(matches!(open_raw(&huge), Err(Error::LengthOutOfRange)));
+        // Two buckets for three bytes: not the minimal bucket.
+        let wide = body_with(3, b"abc", 2 * PAD_BUCKET_LEN);
+        assert_eq!(open_raw(&wide), Err(Error::BadPadding));
+        // Not a multiple of the bucket, and shorter than one bucket.
+        let ragged = body_with(3, b"abc", PAD_BUCKET_LEN + 1);
+        assert_eq!(open_raw(&ragged), Err(Error::BadPadding));
+        let short = body_with(3, b"abc", 64);
+        assert_eq!(open_raw(&short), Err(Error::BadPadding));
+    }
+
+    #[test]
+    fn opened_envelope_debug_hides_plaintext() {
+        let (key, vault, blob) = setup();
+        let opened = open(&key, Kind::DataBlob, vault, blob, &sealed_note()).expect("open");
+        let shown = format!("{opened:?}");
+        assert!(!shown.contains("note"), "{shown}");
+        // "note text" as bytes would print as 110, 111, ...
+        assert!(!shown.contains("110"), "{shown}");
+        assert!(shown.contains("plaintext_len: 9"), "{shown}");
+        assert!(shown.contains("DataBlob"), "{shown}");
     }
 
     #[test]
