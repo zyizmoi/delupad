@@ -2,7 +2,7 @@ Android: sleep in the looper when idle
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android/dispatcher.rs b/crates/gpui_platform_android/src/android/dispatcher.rs
-index 5616bb66b35294f12809bead8f9aa93b53ab65f8..d97bb7660598a32db862bade3e39aa5b83e273e9 100644
+index 2462446ec83bdb369401e7c841786e59a27ab458..d7ea2d13d30073f49a614454b08ecc86523b5b27 100644
 --- a/crates/gpui_platform_android/src/android/dispatcher.rs
 +++ b/crates/gpui_platform_android/src/android/dispatcher.rs
 @@ -7,6 +7,7 @@ use std::{
@@ -13,7 +13,7 @@ index 5616bb66b35294f12809bead8f9aa93b53ab65f8..d97bb7660598a32db862bade3e39aa5b
  use gpui::{
      PlatformDispatcher, Priority, PriorityQueueReceiver, PriorityQueueSender, RunnableVariant,
      profiler,
-@@ -46,6 +47,11 @@ pub(crate) struct MainThreadMailbox {
+@@ -32,6 +33,11 @@ pub(crate) struct MainThreadMailbox {
      cv_mutex: Mutex<()>,
      /// Set to `true` to ask the main loop to exit.
      stop: AtomicBool,
@@ -25,7 +25,7 @@ index 5616bb66b35294f12809bead8f9aa93b53ab65f8..d97bb7660598a32db862bade3e39aa5b
  }
  
  impl MainThreadMailbox {
-@@ -57,14 +63,25 @@ impl MainThreadMailbox {
+@@ -43,14 +49,25 @@ impl MainThreadMailbox {
              cv: Condvar::new(),
              cv_mutex: Mutex::new(()),
              stop: AtomicBool::new(false),
@@ -51,7 +51,7 @@ index 5616bb66b35294f12809bead8f9aa93b53ab65f8..d97bb7660598a32db862bade3e39aa5b
      }
  
      fn notify(&self) {
-@@ -113,6 +130,11 @@ impl MainThreadMailbox {
+@@ -99,6 +116,11 @@ impl MainThreadMailbox {
      pub(crate) fn signal_stop(&self) {
          self.stop.store(true, Ordering::Release);
          self.notify();
@@ -64,10 +64,10 @@ index 5616bb66b35294f12809bead8f9aa93b53ab65f8..d97bb7660598a32db862bade3e39aa5b
  
      pub(crate) fn is_stopped(&self) -> bool {
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index aebcb364f0d611500cf1c2993d0468aab83d0093..411f97f9c1b49b4ebe4a38380356320ae9b0d3ac 100644
+index 3f74ab38691e2eddd2069a4d7513fad9d4c12638..3b1515fb8bc83a908e0103c81a9a33caec6e37bc 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
-@@ -298,13 +298,16 @@ impl Platform for AndroidPlatform {
+@@ -301,13 +301,16 @@ impl Platform for AndroidPlatform {
              Some(on_finish_launching);
          let mut launched = false;
  
@@ -88,7 +88,7 @@ index aebcb364f0d611500cf1c2993d0468aab83d0093..411f97f9c1b49b4ebe4a38380356320a
          let mut next_frame: Option<Instant> = None;
  
          loop {
-@@ -313,6 +316,15 @@ impl Platform for AndroidPlatform {
+@@ -316,6 +319,15 @@ impl Platform for AndroidPlatform {
              // `cx.spawn(...)` makes progress promptly.
              self.main_mailbox.drain();
  
@@ -104,7 +104,7 @@ index aebcb364f0d611500cf1c2993d0468aab83d0093..411f97f9c1b49b4ebe4a38380356320a
              // A window in the background follows GPUI's 33 ms inactive cap, not the panel's
              // rate: it must not hold 120 wake-ups a second while the user is elsewhere.
              let window_active = self
-@@ -336,15 +348,17 @@ impl Platform for AndroidPlatform {
+@@ -339,15 +351,17 @@ impl Platform for AndroidPlatform {
                  .as_ref()
                  .is_some_and(|window| window.has_frame_demand());
              // The display grid owns the wait while a run is under way; a demand that arrived
@@ -127,7 +127,7 @@ index aebcb364f0d611500cf1c2993d0468aab83d0093..411f97f9c1b49b4ebe4a38380356320a
                  PollEvent::Wake => {}
                  PollEvent::Timeout => {}
                  PollEvent::Main(main_event) => {
-@@ -359,18 +373,10 @@ impl Platform for AndroidPlatform {
+@@ -362,18 +376,10 @@ impl Platform for AndroidPlatform {
                  _ => {}
              });
  
@@ -148,7 +148,7 @@ index aebcb364f0d611500cf1c2993d0468aab83d0093..411f97f9c1b49b4ebe4a38380356320a
                  if let Some(window) = self.window.borrow().as_ref() {
                      let now = Instant::now();
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index 11812013c17519c603140ae5c3a87cb269427607..9babb55cebca4e665e06389fe1dffec6fb941db6 100644
+index 7638851a0b3bf82b0cd3555c0f06830c189e9193..be950b2f6117a313ca2adfb03a0772fe46b22def 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
 @@ -6,6 +6,7 @@ use std::{
@@ -159,7 +159,7 @@ index 11812013c17519c603140ae5c3a87cb269427607..9babb55cebca4e665e06389fe1dffec6
  use android_activity::input::{ImeOptions, TextInputState, TextSpan};
  use anyhow::{Context as _, Result};
  use gpui::{
-@@ -225,6 +226,9 @@ pub(crate) struct AndroidWindow {
+@@ -229,6 +230,9 @@ pub(crate) struct AndroidWindow {
      /// Set by `schedule_frame` when GPUI has another frame to draw. The platform loop reads it
      /// to pace at the display's interval; idle windows never set it.
      frame_demand: Arc<AtomicBool>,
@@ -169,7 +169,7 @@ index 11812013c17519c603140ae5c3a87cb269427607..9babb55cebca4e665e06389fe1dffec6
  }
  
  impl AndroidWindow {
-@@ -280,6 +284,7 @@ impl AndroidWindow {
+@@ -284,6 +288,7 @@ impl AndroidWindow {
              surface: Mutex::new(None),
              surface_alive: Cell::new(false),
              frame_demand: Arc::new(AtomicBool::new(false)),
@@ -177,7 +177,7 @@ index 11812013c17519c603140ae5c3a87cb269427607..9babb55cebca4e665e06389fe1dffec6
              touches: RefCell::new(super::input::TouchTracker::default()),
          }
      }
-@@ -1103,11 +1108,18 @@ impl PlatformWindow for AndroidWindow {
+@@ -1107,11 +1112,18 @@ impl PlatformWindow for AndroidWindow {
  
      fn schedule_frame(&self) {
          // delu 0107: GPUI has another frame to draw (an animation, next-frame callbacks or a

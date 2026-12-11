@@ -2,7 +2,7 @@ GPUI touch recognizer: two fingers become a pinch (PinchEvent, same as the Mac t
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/gestures.rs b/crates/gpui/src/gestures.rs
-index 665da3dd0e51ba3edef60e1ec0e22f5645c4fafc..a982adc21255c785e0eb54226126a4b8057a3d73 100644
+index 24062d21fea49e549ce41c0fa316b38206cb89ac..a1bd1b2af9e545ce5e9260b9c7750a58eaf041df 100644
 --- a/crates/gpui/src/gestures.rs
 +++ b/crates/gpui/src/gestures.rs
 @@ -15,7 +15,7 @@ use smallvec::SmallVec;
@@ -235,10 +235,10 @@ index 665da3dd0e51ba3edef60e1ec0e22f5645c4fafc..a982adc21255c785e0eb54226126a4b8
 +    }
  }
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index b9e394682fd20ae05dabd337e97fee4af8643c4b..e1fcc2cd96155235662117cd9a7e109cc1223795 100644
+index 7fcccb4e684d8cdaba9a551cad5302e53113932c..978140f353147b61224bdcbc45e0df0adff4098f 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -6403,6 +6403,11 @@ impl Window {
+@@ -6948,6 +6948,11 @@ impl Window {
                          .resolve_touch_drag(self.default_prevented);
                  }
              }

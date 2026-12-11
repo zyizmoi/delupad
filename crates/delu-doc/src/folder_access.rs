@@ -7,6 +7,9 @@
 //! installed on other platforms or in tools beside the app, so every function here is then a
 //! no-op and `folders.json` is read and written as before.
 
+// Library code never panics on bad input (AGENTS.md); tests may.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use crate::top_folders::TopFolderEntry;
 use base64::Engine as _;
 use std::path::{Path, PathBuf};
@@ -23,6 +26,7 @@ pub struct Resolved {
 
 /// Why a bookmark could not be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AccessError {
     /// The data is not a bookmark, or the folder it names is gone.
     Invalid,
@@ -69,6 +73,7 @@ pub fn remember(access: &dyn FolderAccess, dir: &Path) -> Option<String> {
 
 /// How an entry came out of `restore`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Restored {
     /// Nothing to do: no bookmark, or the same folder at the same place.
     Same,
