@@ -32,8 +32,9 @@ use delu_ports::RandomSource;
 use futures::StreamExt as _;
 
 use crate::adapter_support::{
-    AUTH_FAIL_PER_MIN, SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for, is_creation,
-    signature_shape_ok, signed_route, source_key, unauth_class, vault_segment,
+    AUTH_FAIL_BACKSTOP_PER_MIN, SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for,
+    canonical_vault_id, is_creation, signature_shape_ok, signed_route, source_key, unauth_class,
+    vault_segment,
 };
 use crate::{MemoryStore, Request, Response, ServerConfig, handle};
 
@@ -74,7 +75,6 @@ pub struct AxumState {
     throttle: Arc<std::sync::Mutex<Throttle>>,
     trusted_proxy: Option<IpAddr>,
 }
-
 impl AxumState {
     /// Builds state from a server config (the store starts empty, no
     /// trusted proxy).
@@ -94,7 +94,10 @@ impl AxumState {
             store: Arc::new(std::sync::Mutex::new(MemoryStore::new())),
             rng: Arc::new(std::sync::Mutex::new(OsRandomSource::new())),
             throttle: Arc::new(std::sync::Mutex::new(Throttle::default())),
-            trusted_proxy,
+            trusted_proxy: trusted_proxy.map(|ip| match ip {
+                IpAddr::V6(v6) => v6.to_canonical(),
+                v4 @ IpAddr::V4(_) => v4,
+            }),
         }
     }
 }
@@ -178,7 +181,17 @@ fn throttle_allow(state: &AxumState, key: &ThrottleKey, limit: u32, now: i64) ->
         throttle.swept_window = window;
     }
     if !throttle.map.contains_key(key) && throttle.map.len() >= MAX_THROTTLE_ENTRIES {
-        return false;
+        // Evict an entry from the oldest window instead of refusing
+        // new sources: one flooding source must not lock every other
+        // source out of the table (N3). The bound still holds.
+        if let Some(oldest) = throttle
+            .map
+            .iter()
+            .min_by_key(|(_, (w, _))| *w)
+            .map(|(k, _)| k.clone())
+        {
+            throttle.map.remove(&oldest);
+        }
     }
     let entry = throttle.map.entry(key.clone()).or_insert((window, 0));
     if entry.0 != window {
@@ -305,12 +318,12 @@ async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) ->
             "Missing connection info; refusing the request.",
         );
     };
-    let mut source_ip = peer.0.ip();
-    if state.trusted_proxy == Some(peer.0.ip())
+    let mut source_ip = peer.0.ip().to_canonical();
+    if state.trusted_proxy == Some(source_ip)
         && let Some(xff) = crate::adapter_support::header_value(&headers, "X-Forwarded-For")
         && let Ok(forwarded) = xff.split(',').next().unwrap_or("").trim().parse::<IpAddr>()
     {
-        source_ip = forwarded;
+        source_ip = forwarded.to_canonical();
     }
     let source = source_key(&source_ip.to_string());
     let now = now_ms();
@@ -386,8 +399,11 @@ async fn dispatch_signed(
     cap: usize,
     now: i64,
 ) -> HttpResponse {
-    let vault_text = vault_segment(&path).unwrap_or_default().to_owned();
-    let auth_fail_key = ThrottleKey::VaultAuthFail(vault_text.clone());
+    // Backstop key: canonical ids only (junk segments key to "").
+    let vault_key = vault_segment(&path)
+        .and_then(canonical_vault_id)
+        .map(|id| id.to_string());
+    let auth_fail_key = ThrottleKey::VaultAuthFail(vault_key.clone().unwrap_or_default());
     if declared_too_large(req, cap) {
         return json_error(
             413,
@@ -395,23 +411,18 @@ async fn dispatch_signed(
             "Request body exceeds the adapter cap.",
         );
     }
-    if throttle_count(state, &auth_fail_key, now) >= AUTH_FAIL_PER_MIN {
+    if throttle_count(state, &auth_fail_key, now) >= AUTH_FAIL_BACKSTOP_PER_MIN {
         return rate_limited();
     }
     if !signature_shape_ok(&headers) {
-        let source_ok = throttle_allow(
+        // Charged to the source only (N2b): the entry refuses this
+        // call itself, so no vault budget is spent on it.
+        if !throttle_allow(
             state,
             &ThrottleKey::Source(source.to_owned(), SourceClass::Signed),
             SourceClass::Signed.limit(),
             now,
-        );
-        let vault_ok = throttle_allow(
-            state,
-            &ThrottleKey::VaultBudget(vault_text),
-            VAULT_BUDGET_PER_MIN,
-            now,
-        );
-        if !source_ok || !vault_ok {
+        ) {
             return rate_limited();
         }
         return json_error(
@@ -426,7 +437,14 @@ async fn dispatch_signed(
     };
     let response = run_core_inner(state, method, path, headers, body, now);
     if response.status == 401 && is_bad_signature(&response.body) {
-        let _ = throttle_allow(state, &auth_fail_key, AUTH_FAIL_PER_MIN, now);
+        // Charge the source (N2a), plus the high per-vault backstop.
+        let _ = throttle_allow(
+            state,
+            &ThrottleKey::Source(source.to_owned(), SourceClass::Signed),
+            SourceClass::Signed.limit(),
+            now,
+        );
+        let _ = throttle_allow(state, &auth_fail_key, AUTH_FAIL_BACKSTOP_PER_MIN, now);
     }
     to_http(response)
 }
@@ -445,7 +463,9 @@ async fn dispatch_other(
     cap: usize,
     now: i64,
 ) -> HttpResponse {
-    let vault_text = vault_segment(&path).unwrap_or_default().to_owned();
+    let vault_key = vault_segment(&path)
+        .and_then(canonical_vault_id)
+        .map(|id| id.to_string());
     if let Some(class) = unauth_class(&method, &path) {
         if !throttle_allow(
             state,
@@ -455,10 +475,10 @@ async fn dispatch_other(
         ) {
             return rate_limited();
         }
-        if !vault_text.is_empty()
+        if let Some(vault_key) = vault_key
             && !throttle_allow(
                 state,
-                &ThrottleKey::VaultBudget(vault_text),
+                &ThrottleKey::VaultBudget(vault_key),
                 VAULT_BUDGET_PER_MIN,
                 now,
             )
@@ -546,18 +566,23 @@ mod tests {
     }
 
     #[test]
-    fn throttle_table_is_bounded_new_sources_refused_at_the_cap() {
+    fn throttle_table_is_bounded_and_evicts_oldest_instead_of_refusing_new_sources() {
         let state = test_state();
         let now = 60_000 * 10;
         for i in 0..(MAX_THROTTLE_ENTRIES + 200) {
             let key = ThrottleKey::Source(format!("src-{i}"), SourceClass::SlotChallenge);
-            throttle_allow(&state, &key, 60, now);
+            // Past the cap, new sources are admitted by evicting an
+            // oldest-window entry, never refused outright (N3).
+            assert!(throttle_allow(&state, &key, 60, now), "src-{i} refused");
         }
         let len = state.throttle.lock().unwrap().map.len();
         assert!(len <= MAX_THROTTLE_ENTRIES, "table grew to {len}");
-        // A known source still counts correctly at the bound.
-        let known = ThrottleKey::Source("src-0".into(), SourceClass::SlotChallenge);
-        assert!(throttle_allow(&state, &known, 60, now));
+        // The newest source is in and counts correctly.
+        let newest = ThrottleKey::Source(
+            format!("src-{}", MAX_THROTTLE_ENTRIES + 199),
+            SourceClass::SlotChallenge,
+        );
+        assert!(throttle_allow(&state, &newest, 60, now));
     }
 
     #[test]

@@ -20,8 +20,9 @@
 //! eviction is fine. SQL failures record [`Store::has_error`] instead of
 //! masquerading as protocol answers (M1).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use delu_crypt::{BlobId, PairingId, VaultId, content_hash};
 
@@ -137,6 +138,13 @@ pub struct StagedBlob {
     /// Envelope kind byte.
     pub kind: u8,
 }
+/// Shared per-vault rate counters: `(class, minute bucket) -> count`.
+/// Owned by the Durable Object (one instance per vault) and lent to
+/// each request's store, so windows survive across requests (N1);
+/// they reset when the object is evicted/hibernates.
+pub type RateCounters = Rc<RefCell<HashMap<(RateClass, i64), u32>>>;
+/// Shared per-pairing poll counters: `(pairing id, minute bucket) -> count`.
+pub type PollCounters = Rc<RefCell<HashMap<(PairingId, i64), u32>>>;
 
 /// [`Store`] over any [`SqlExec`], plus the per-request staging maps.
 pub struct SqlStore<E: SqlExec> {
@@ -147,8 +155,8 @@ pub struct SqlStore<E: SqlExec> {
     local_bytes: HashMap<BlobId, Vec<u8>>,
     purge_requested: Cell<bool>,
     defer_purge: bool,
-    rate: HashMap<(RateClass, i64), u32>,
-    pairing_polls: HashMap<(PairingId, i64), u32>,
+    rate: RateCounters,
+    pairing_polls: PollCounters,
 }
 
 impl<E: SqlExec> SqlStore<E> {
@@ -174,11 +182,21 @@ impl<E: SqlExec> SqlStore<E> {
             local_bytes: HashMap::new(),
             purge_requested: Cell::new(false),
             defer_purge: false,
-            rate: HashMap::new(),
-            pairing_polls: HashMap::new(),
+            rate: Rc::new(RefCell::new(HashMap::new())),
+            pairing_polls: Rc::new(RefCell::new(HashMap::new())),
         }
     }
 
+    /// Opens the store over shared rate/poll counters owned by the
+    /// caller (the Durable Object), so per-vault windows persist
+    /// across requests (N1). A fresh pair is an empty window.
+    #[must_use]
+    pub fn with_shared_counters(exec: E, rate: RateCounters, pairing_polls: PollCounters) -> Self {
+        let mut store = Self::new(exec);
+        store.rate = rate;
+        store.pairing_polls = pairing_polls;
+        store
+    }
     /// Defers `purge_vault` row deletions (records the request instead)
     /// until the adapter has removed the vault's external bytes (I1).
     pub fn set_defer_purge(&mut self, defer: bool) {
@@ -374,8 +392,8 @@ impl<E: SqlExec> Store for SqlStore<E> {
         }
         self.staged.clear();
         self.local_bytes.clear();
-        self.rate.clear();
-        self.pairing_polls.clear();
+        self.rate.borrow_mut().clear();
+        self.pairing_polls.borrow_mut().clear();
     }
 
     fn device(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<DeviceRecord> {
@@ -708,8 +726,9 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return false;
         }
         let bucket = now_ms.div_euclid(MINUTE_MS);
-        self.pairing_polls.retain(|(_, b), _| *b + 1 >= bucket);
-        let count = self.pairing_polls.entry((*pairing_id, bucket)).or_insert(0);
+        let mut polls = self.pairing_polls.borrow_mut();
+        polls.retain(|(_, b), _| *b + 1 >= bucket);
+        let count = polls.entry((*pairing_id, bucket)).or_insert(0);
         if *count >= limit {
             return false;
         }
@@ -782,8 +801,9 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return false;
         }
         let bucket = now_ms.div_euclid(MINUTE_MS);
-        self.rate.retain(|(_, b), _| *b + 1 >= bucket);
-        let count = self.rate.entry((class, bucket)).or_insert(0);
+        let mut rate = self.rate.borrow_mut();
+        rate.retain(|(_, b), _| *b + 1 >= bucket);
+        let count = rate.entry((class, bucket)).or_insert(0);
         if *count >= limit {
             return false;
         }

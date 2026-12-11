@@ -58,6 +58,17 @@ fn vault_text() -> String {
     delu_crypt::VaultId::from_bytes([1; 16]).to_string()
 }
 
+fn create_body(client: &TestClient, vault_id: &str) -> Vec<u8> {
+    serde_json::json!({
+        "vault_id": vault_id,
+        "ed_pub": b64url(&client.ed_pub),
+        "x25519_pub": b64url(&client.x_pub),
+        "slot": b64url(&[7u8; 104]),
+        "enrol_pub": b64url(&[3u8; 32]),
+    })
+    .to_string()
+    .into_bytes()
+}
 #[tokio::test]
 async fn unknown_vault_slot_answers_core_404() {
     let (status, body) = call(
