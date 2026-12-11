@@ -789,6 +789,52 @@ fn entries_match(a: Option<&ManifestEntry>, b: Option<&ManifestEntry>) -> bool {
     }
 }
 
+/// The change a resent manifest itself carries (FI4): for a delta its
+/// upserts/deletes; for a snapshot, its difference from the
+/// entry-merge of its parents' snapshots. Applying only this to the
+/// current base never regresses pull-committed intervening changes.
+fn resent_delta(
+    graph: &BTreeMap<String, GraphManifest>,
+    node: &GraphManifest,
+) -> Result<(BTreeMap<String, ManifestEntry>, Vec<String>), EngineError> {
+    if let Some(snapshot) = &node.snapshot {
+        let parent_map = crate::graph::entry_merge_snapshot(graph, &node.parents)?;
+        let mut upserts = BTreeMap::new();
+        for (path, entry) in &snapshot.files {
+            let same = parent_map
+                .get(path)
+                .is_some_and(|old| old.b == entry.b && old.sz == entry.sz && old.h == entry.h);
+            if !same {
+                upserts.insert(path.clone(), entry.clone());
+            }
+        }
+        let deletes = parent_map
+            .keys()
+            .filter(|path| !snapshot.files.contains_key(*path))
+            .cloned()
+            .collect();
+        Ok((upserts, deletes))
+    } else if let Some(delta) = &node.delta {
+        Ok((delta.upserts.clone(), delta.deletes.clone()))
+    } else {
+        Ok((BTreeMap::new(), Vec::new()))
+    }
+}
+
+/// Applies a resent manifest's delta to a base map (FI4).
+fn apply_resent_delta(
+    base: &mut BTreeMap<String, ManifestEntry>,
+    upserts: &BTreeMap<String, ManifestEntry>,
+    deletes: &[String],
+) {
+    for (path, entry) in upserts {
+        base.insert(path.clone(), entry.clone());
+    }
+    for path in deletes {
+        base.remove(path);
+    }
+}
+
 /// `YYYY-MM-DD` for a Unix-ms timestamp (civil-from-days, no clock reads).
 fn today_from_ms(ms: i64) -> String {
     let days = ms.div_euclid(86_400_000);
@@ -1002,12 +1048,15 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
     }
 
     /// Pulls the change feed from `cursor`, fetching new manifest blobs.
-    /// Returns (graph, `cursor_to_save`, `stopped_unknown_version`, `pulled`).
+    /// Returns (graph, `cursor_to_save`, `stopped_unknown_version`, `pulled`,
+    /// `sealed_acked`): the last reports whether the feed carried the
+    /// journaled sealed manifest's row (FI4 lost-ack acknowledgement).
     async fn pull_feed(
         &mut self,
         state: &mut SyncState,
         cursor: &str,
-    ) -> Result<(BTreeMap<String, GraphManifest>, String, bool, usize), EngineError> {
+        sealed_pending: Option<&str>,
+    ) -> Result<(BTreeMap<String, GraphManifest>, String, bool, usize, bool), EngineError> {
         let (mut graph, reset) = match self.load_graph(state).await? {
             Some(graph) => (graph, false),
             None => (BTreeMap::new(), true),
@@ -1022,6 +1071,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         };
         let mut good_cursor = start_cursor.clone();
         let mut stopped = false;
+        let mut sealed_acked = false;
         let mut pulled = 0usize;
         let mut next_cursor = start_cursor;
         // Feed guard (RC7/RM11): a page whose next_cursor revisits any
@@ -1058,6 +1108,9 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     .as_str()
                     .ok_or(EngineError::BadState)?
                     .to_string();
+                if sealed_pending == Some(blob_text.as_str()) {
+                    sealed_acked = true;
+                }
                 if kind_byte == 2 || kind_byte == 3 {
                     let blob_id: BlobId = blob_text.parse().map_err(|_| EngineError::BadState)?;
                     if !graph.contains_key(&blob_text) {
@@ -1099,7 +1152,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 break;
             }
         }
-        Ok((graph, good_cursor, stopped, pulled))
+        Ok((graph, good_cursor, stopped, pulled, sealed_acked))
     }
 
     /// Merges divergent heads at entry level, resolving content conflicts
@@ -1587,7 +1640,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let mut report = RoundReport::default();
         self.blob_cache.clear();
         let mut state = self.load_state().await?;
-        let old_snapshot = state.snapshot.clone();
+        let mut old_snapshot = state.snapshot.clone();
         let mut journal = self.load_journal().await?;
         // Resend a sealed-but-unpublished manifest before anything else.
         if let Some(existing) = journal.sealed_manifest.clone() {
@@ -1605,40 +1658,25 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 2
             };
             // Decode our own sealed bytes first (RC2 resend commit): the
-            // commit snapshot is this manifest's snapshot by parentage.
+            // commit applies only this manifest's own delta to the
+            // current base (FI4), never a whole-snapshot replacement.
             let node = self.decode_manifest(blob_id, kind_byte, &bytes)?;
             let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
             resend_graph.insert(existing.clone(), node.clone());
-            let resent_files = if let Ok(files) = snapshot_at(&resend_graph, &existing) {
-                files
-            } else {
-                // Stored parents unavailable: a snapshot carries its
-                // map; a delta applies to the base it was sealed
-                // against (the pull-committed snapshot still stored).
-                let mut files = state.snapshot.clone();
-                if let Some(snapshot) = &node.snapshot {
-                    files = snapshot.files.clone();
-                } else if let Some(delta) = &node.delta {
-                    for (path, entry) in &delta.upserts {
-                        files.insert(path.clone(), entry.clone());
-                    }
-                    for path in &delta.deletes {
-                        files.remove(path);
-                    }
-                }
-                files
-            };
+            let (resent_upserts, resent_deletes) = resent_delta(&resend_graph, &node)?;
             let resent_fold = fold(&resend_graph).ok();
             let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
             match self.signed_put(&path, &bytes).await {
                 Ok(()) => {
                     journal.sealed_manifest = None;
-                    // Resend commit (RC2): pin, base snapshot, roster/epoch and
-                    // the snapshot counter advance exactly as if the first PUT
-                    // had succeeded. Base texts are refetched by blob id when a
-                    // later merge needs them (loader fill), not stored here.
+                    // Resend commit (RC2/FI4): pin moves; only this
+                    // manifest's own delta is applied to the current
+                    // base (which may have pull-committed intervening
+                    // changes since the manifest was sealed). Base texts
+                    // are refetched by blob id when a later merge needs
+                    // them (loader fill), not stored here.
                     state.head = Some(existing.clone());
-                    state.snapshot = resent_files;
+                    apply_resent_delta(&mut state.snapshot, &resent_upserts, &resent_deletes);
                     if !state.manifest_ids.contains(&existing) {
                         state.manifest_ids.push(existing.clone());
                     }
@@ -1674,10 +1712,39 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             state.head = Some(anchor.to_string());
         }
         let cursor0 = state.cursor.clone();
-        let (graph, last_good_cursor, stopped, pulled) =
-            self.pull_feed(&mut state, &cursor0).await?;
+        let (graph, last_good_cursor, stopped, pulled, sealed_acked) = self
+            .pull_feed(&mut state, &cursor0, journal.sealed_manifest.as_deref())
+            .await?;
         report.pulled = pulled;
         report.stopped_unknown_version = stopped;
+        // FI4 lost-ack: the feed carried our sealed manifest, so its PUT
+        // landed despite the refused/failed resend reply. Commit it now
+        // (delta applied to the current base) before planning, so our
+        // own manifest is never replanned as a foreign version.
+        if sealed_acked && let Some(existing) = journal.sealed_manifest.clone() {
+            let key = sealed_key(self.session.vault_id, &existing);
+            if let Ok(Some(bytes)) = self.state_store.get(&key).await
+                && let Ok(blob_id) = existing.parse::<BlobId>()
+            {
+                let kind_byte = if matches!(
+                    delu_crypt::parse_header(&bytes),
+                    Ok(h) if h.kind_byte == 3
+                ) {
+                    3
+                } else {
+                    2
+                };
+                if let Ok(node) = self.decode_manifest(blob_id, kind_byte, &bytes)
+                    && let Ok((upserts, deletes)) = resent_delta(&graph, &node)
+                {
+                    apply_resent_delta(&mut state.snapshot, &upserts, &deletes);
+                    state.head = Some(existing.clone());
+                    journal.sealed_manifest = None;
+                    report.published = existing.parse().ok();
+                    old_snapshot = state.snapshot.clone();
+                }
+            }
+        }
         let folded = fold(&graph)?;
         // RC1: when the pin falls behind a pruned snapshot it moves to
         // that snapshot instead of reporting rollback forever.

@@ -3403,6 +3403,200 @@ fn rm6_failed_resend_still_pulls() {
     assert_eq!(read_text(&vault_b, "a.md"), read_text(&vault_a, "a.md"));
 }
 
+/// FI4/X5: a refused resend lets the pull commit a remote change; a
+/// later successful resend applies only its own delta to the current
+/// base — no false conflict over a plain edit of the synced version.
+#[test]
+fn x5_resend_commit_after_intervening_pull_commit() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"one\n\ntwo\n\nthree\n");
+    seed(&vault_a, "x.md", b"x line, version 1\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    seed(&vault_a, "a.md", b"one\n\nLAPTOP PARA\n\ntwo\n\nthree\n");
+    h.arm_manifest_failure();
+    assert!(
+        try_round(&mut ea).is_err(),
+        "first publish fails, manifest pending"
+    );
+    seed(&vault_b, "x.md", b"x line, version 2 from the phone\n");
+    round(&mut eb);
+    h.arm_manifest_failure();
+    tick(&h, 5_000);
+    let refused = try_round(&mut ea).expect("refused resend still pulls");
+    assert!(
+        refused.pending_push && refused.published.is_none(),
+        "{refused:?}"
+    );
+    assert_eq!(
+        read_text(&vault_a, "x.md"),
+        "x line, version 2 from the phone\n"
+    );
+    seed(
+        &vault_a,
+        "x.md",
+        b"x line, version 2 from the phone, then tweaked on the laptop\n",
+    );
+    for _ in 0..3 {
+        tick(&h, 5_000);
+        let report = round(&mut ea);
+        assert!(
+            report.conflicts.is_empty(),
+            "no false conflict after resend commit: {report:?}"
+        );
+        assert_eq!(
+            read_text(&vault_a, "x.md"),
+            "x line, version 2 from the phone, then tweaked on the laptop\n"
+        );
+        assert!(
+            copy_paths(&vault_a).is_empty(),
+            "no conflict copy: {:?}",
+            ls(&vault_a)
+        );
+        assert!(read_text(&vault_a, "a.md").contains("LAPTOP PARA"));
+    }
+    tick(&h, 5_000);
+    round(&mut eb);
+    assert_eq!(
+        read_text(&vault_b, "x.md"),
+        "x line, version 2 from the phone, then tweaked on the laptop\n"
+    );
+    assert!(copy_paths(&vault_b).is_empty());
+}
+
+/// An HTTP wrapper that lets a manifest PUT land and loses the reply.
+struct LossyHttp<'a> {
+    inner: &'a FakeHttp,
+    drop_manifest_ack: AtomicBool,
+}
+
+impl HttpClient for LossyHttp<'_> {
+    fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        let is_manifest_put = request.method == HttpMethod::Put
+            && matches!(delu_crypt::parse_header(&request.body), Ok(h) if h.kind_byte == 2 || h.kind_byte == 3);
+        Box::pin(async move {
+            let response = self.inner.send(request).await?;
+            if is_manifest_put && self.drop_manifest_ack.swap(false, Ordering::SeqCst) {
+                return Ok(internal_error());
+            }
+            Ok(response)
+        })
+    }
+}
+
+/// FI4/X6: the manifest PUT lands but the reply is lost; the resend is
+/// then refused once. The feed row for our own sealed manifest is the
+/// acknowledgement — no self-conflict over the person's second edit.
+#[test]
+fn x6_lost_ack_then_refused_resend_no_self_conflict() {
+    let _g = serial();
+    let h = Harness::new();
+    let secrets_a = MemorySecretStore::new();
+    let state_a = ProbeStore::default();
+    let vault_a = MemoryVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    seed(&vault_a, "a.md", b"line one\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut client_a);
+    let lossy = LossyHttp {
+        inner: &h.http,
+        drop_manifest_ack: AtomicBool::new(false),
+    };
+    let mut ea = SyncEngine::new(
+        &lossy,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &h.clock,
+        &mut rng_a,
+        RecordingHistory::default(),
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Laptop".into(),
+            creation_secret: None,
+        },
+        created.session,
+        false,
+    );
+    round(&mut ea);
+    seed(&vault_a, "a.md", b"line one, first edit\n");
+    lossy.drop_manifest_ack.store(true, Ordering::SeqCst);
+    tick(&h, 5_000);
+    assert!(try_round(&mut ea).is_err(), "publish lands, reply lost");
+    seed(&vault_a, "a.md", b"line one, first edit, second edit\n");
+    h.arm_manifest_failure();
+    tick(&h, 5_000);
+    let report = try_round(&mut ea).expect("refused resend still pulls and acks via feed");
+    assert!(
+        report.pending_push,
+        "push blocked while resend refused: {report:?}"
+    );
+    assert!(
+        report.published.is_some(),
+        "feed ack commits the resent manifest: {report:?}"
+    );
+    assert!(
+        report.conflicts.is_empty(),
+        "no self-conflict over the second edit: {report:?}"
+    );
+    assert_eq!(
+        read_text(&vault_a, "a.md"),
+        "line one, first edit, second edit\n"
+    );
+    assert!(
+        copy_paths(&vault_a).is_empty(),
+        "no conflict copy: {:?}",
+        ls(&vault_a)
+    );
+    for _ in 0..2 {
+        tick(&h, 5_000);
+        let report = round(&mut ea);
+        assert!(report.conflicts.is_empty(), "{report:?}");
+        assert_eq!(
+            read_text(&vault_a, "a.md"),
+            "line one, first edit, second edit\n"
+        );
+        assert!(copy_paths(&vault_a).is_empty());
+    }
+}
+
 /// RM7 (M1 remainder, FI1 order): the engine hash-checks the current
 /// bytes before the history hook, so a change landing between the
 /// scan and apply refuses at the check and records no version. (A
