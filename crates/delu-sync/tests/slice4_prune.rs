@@ -3475,7 +3475,6 @@ fn x10_pending_resend_parent_pruned() {
 /// dominates everything stored, so the prune resumes (D1/P2/K gone on
 /// both devices) and idle rounds are free.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x11_prune_resumes_after_the_fork_is_merged() {
     let _g = serial();
