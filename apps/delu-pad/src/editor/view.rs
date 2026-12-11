@@ -4612,6 +4612,13 @@ impl Editor {
         self.reflow.borrow().debug()
     }
 
+    /// Test-only: stop the re-wrap and forget its change timing (benches alternate widths
+    /// under a frozen clock, where every step would read as one stream and snap).
+    #[cfg(test)]
+    pub(crate) fn reflow_cancel_debug(&self) {
+        self.reflow.borrow_mut().cancel();
+    }
+
     /// Tests: (units, legs waiting for a start, frame() calls, calls that said moving).
     #[cfg(test)]
     pub(crate) fn reflow_legs_debug(&self) -> (u32, u32, u32, u32) {
