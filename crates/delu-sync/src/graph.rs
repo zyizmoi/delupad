@@ -92,8 +92,17 @@ fn entry_map_eq(a: &BTreeMap<String, ManifestEntry>, b: &BTreeMap<String, Manife
 }
 
 /// Manifest ids in parent-before-child order (deterministic: by `at`, then id).
+///
+/// A snapshot is a fold base (§7.4, RC1): its parents decide heads and
+/// reachability, not replay order, so a snapshot whose parents were
+/// pruned locally is satisfied by the snapshot itself and never fails
+/// the fold for a missing parent. A delta naming an absent parent is
+/// still [`GraphError::MissingParent`].
 fn topo_order(graph: &BTreeMap<String, GraphManifest>) -> Result<Vec<String>, GraphError> {
     for node in graph.values() {
+        if node.snapshot.is_some() {
+            continue;
+        }
         for parent in &node.parents {
             if !graph.contains_key(parent) {
                 return Err(GraphError::MissingParent(parent.clone()));
@@ -103,8 +112,15 @@ fn topo_order(graph: &BTreeMap<String, GraphManifest>) -> Result<Vec<String>, Gr
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut indegree: HashMap<&str, usize> = HashMap::new();
     for (id, node) in graph {
-        indegree.insert(id.as_str(), node.parents.len());
-        for parent in &node.parents {
+        // Only parents present in the graph schedule this node; a
+        // snapshot's pruned parents are satisfied by the snapshot.
+        let present: Vec<&String> = node
+            .parents
+            .iter()
+            .filter(|parent| graph.contains_key(parent.as_str()))
+            .collect();
+        indegree.insert(id.as_str(), present.len());
+        for parent in present {
             children
                 .entry(parent.as_str())
                 .or_default()

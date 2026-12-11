@@ -1188,7 +1188,6 @@ fn skipped_path_then_unrelated_remote_change() {
 /// P3 extended (RC1): sync must keep working for rounds after the first
 /// snapshot, on two devices, with edits after the snapshot propagating.
 #[test]
-#[ignore = "slice4-rc: RC1"]
 #[allow(clippy::too_many_lines)]
 fn p3_sync_continues_after_first_snapshot_on_two_devices() {
     let _g = serial();
@@ -3474,7 +3473,6 @@ fn rm11_cycling_cursor_stops_round() {
 /// RM12 (M6 remainder): a stored sealed manifest that no longer decodes
 /// is refetched by id; the round recovers instead of failing forever.
 #[test]
-#[ignore = "slice4-rc: RC1"]
 fn rm12_undecodable_stored_manifest_is_refetched() {
     let _g = serial();
     let h = Harness::new();
