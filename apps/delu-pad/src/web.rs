@@ -343,9 +343,20 @@ pub fn main() {
 fn run() {
     // Single-threaded: no cross-origin isolation needed on the site. CJK
     // text borrows the browser's fonts through canvas.
+    // delu: `?webgl` (dev-seed only) forces the WebGL2 backend, so the WebGL2
+    // shaders can be exercised next to WebGPU (title-travels slice 0); a
+    // release build always takes Auto.
+    #[cfg(feature = "dev-seed")]
+    let backend = if query_flag("webgl") {
+        gpui_platform_web::WebBackendPreference::WebGl
+    } else {
+        gpui_platform_web::WebBackendPreference::Auto
+    };
+    #[cfg(not(feature = "dev-seed"))]
+    let backend = gpui_platform_web::WebBackendPreference::Auto;
     let platform = gpui_platform_web::WebPlatform::new_with_system_font(
         false,
-        gpui_platform_web::WebBackendPreference::Auto,
+        backend,
         gpui_platform_web::CanvasFontFallback::EmojiAndCjk,
         theme::SYSTEM_FONT,
     );
@@ -361,6 +372,26 @@ fn run() {
             .and_then(|w| w.location().search().ok())
             .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok())
             .and_then(|p| p.get("demo"));
+        #[cfg(feature = "dev-seed")]
+        let gallery_demo = demo.as_deref() == Some("gallery");
+        #[cfg(feature = "dev-seed")]
+        if gallery_demo {
+            // delu: the glyph-transform sample on the web (dev-seed only; the
+            // components panel itself is native-only), so the same scaled line
+            // can be screenshotted under WebGPU and WebGL2 alike.
+            open_glyph_demo(cx);
+        } else if demo.as_deref() == Some("mobile") {
+            delu_mobile::demo::open(cx);
+        } else {
+            start(
+                true,
+                false,
+                delu_doc::top_folders::TopFolders::load,
+                local_files::Incoming::default(),
+                cx,
+            );
+        }
+        #[cfg(not(feature = "dev-seed"))]
         if demo.as_deref() == Some("mobile") {
             delu_mobile::demo::open(cx);
         } else {
@@ -386,4 +417,84 @@ fn run() {
         })
         .detach();
     });
+}
+
+/// delu: `?demo=gallery` (dev-seed only) — the vendor patch 0153 sample: one
+/// 38 px line painted with a 0.5 scale matrix over the plain paint, so the two
+/// backends can be compared by screenshot (title-travels slice 0).
+#[cfg(feature = "dev-seed")]
+struct GlyphDemo;
+
+#[cfg(feature = "dev-seed")]
+fn open_glyph_demo(cx: &mut App) {
+    cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| GlyphDemo))
+        .detach();
+}
+
+#[cfg(feature = "dev-seed")]
+fn paint_glyph_line(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, scale: Option<f32>) {
+    let text = "Title travels";
+    let mut style = window.text_style();
+    style.font_family = theme::ui_family().into();
+    style.font_size = px(38.).into();
+    style.color = crate::design::color::foreground();
+    let run = style.to_run(text.len());
+    let line = window
+        .text_system()
+        .shape_line(text.into(), px(38.), &[run], None);
+    let origin = bounds.origin + point(px(8.), px(4.));
+    match scale {
+        Some(scale) => {
+            let device = origin.scale(window.scale_factor());
+            let matrix = TransformationMatrix::unit()
+                .translate(device)
+                .scale(Size {
+                    width: scale,
+                    height: scale,
+                })
+                .translate(origin.scale(-window.scale_factor()));
+            let _ = line.paint_transformed(origin, px(46.), matrix, window, cx);
+        }
+        None => {
+            let _ = line.paint(origin, px(46.), TextAlign::Left, None, window, cx);
+        }
+    }
+}
+
+#[cfg(feature = "dev-seed")]
+impl Render for GlyphDemo {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let scaled = canvas(
+            |_, _, _| (),
+            |bounds, _, window, cx| paint_glyph_line(bounds, window, cx, Some(0.5)),
+        );
+        let plain = canvas(
+            |_, _, _| (),
+            |bounds, _, window, cx| paint_glyph_line(bounds, window, cx, None),
+        );
+        div()
+            .size_full()
+            .p(px(24.))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .bg(crate::design::color::background())
+            .text_color(crate::design::color::foreground())
+            .child(div().child("paint_transformed, scale 0.5 (0153)"))
+            .child(
+                scaled
+                    .w(px(460.))
+                    .h(px(56.))
+                    .border_1()
+                    .border_color(crate::design::color::border()),
+            )
+            .child(div().child("plain paint, 38 px"))
+            .child(
+                plain
+                    .w(px(460.))
+                    .h(px(56.))
+                    .border_1()
+                    .border_color(crate::design::color::border()),
+            )
+    }
 }

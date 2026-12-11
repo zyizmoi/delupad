@@ -2308,3 +2308,72 @@ pub fn mobile(_g: &mut Gallery, _w: &mut Window, _cx: &mut Cx) -> Div {
     }
     r
 }
+
+/// delu: vendor patch 0153 — one line of title-size text painted with a scale
+/// matrix, scaled by the slider (the toggles page's `("sld", 0)` tenths:
+/// scale 0.4 at 0, 1.0 at 6, 1.4 at 10). The stills are the same line at scale
+/// 1.0 and at a real 15 px shaping, so a screenshot can tell a matrix scale
+/// from a smaller font.
+pub fn glyph_transform(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
+    let scale = 0.4 + g.at(("sld", 0)) as f32 * 0.1;
+    let sample = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let text = "Title travels";
+            let mut style = window.text_style();
+            style.font_family = crate::theme::ui_family().into();
+            style.font_size = px(38.).into();
+            let run = style.to_run(text.len());
+            let line = window
+                .text_system()
+                .shape_line(text.into(), px(38.), &[run], None);
+            let origin = bounds.origin + point(px(8.), px(4.));
+            let device = origin.scale(window.scale_factor());
+            let matrix = TransformationMatrix::unit()
+                .translate(device)
+                .scale(Size {
+                    width: scale,
+                    height: scale,
+                })
+                .translate(origin.scale(-window.scale_factor()));
+            let _ = line.paint_transformed(origin, px(46.), matrix, window, cx);
+        },
+    );
+    let live = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(
+            div()
+                .border_1()
+                .border_color(color::border())
+                .child(sample.w(px(460.)).h(px(56.))),
+        )
+        .child(slider(g, cx));
+    let plain = canvas(
+        |_, _, _| (),
+        |bounds, _, window, cx| {
+            let text = "Title travels";
+            let mut style = window.text_style();
+            style.font_family = crate::theme::ui_family().into();
+            style.font_size = px(38.).into();
+            let run = style.to_run(text.len());
+            let line = window
+                .text_system()
+                .shape_line(text.into(), px(38.), &[run], None);
+            let origin = bounds.origin + point(px(8.), px(4.));
+            let _ = line.paint(origin, px(46.), TextAlign::Left, None, window, cx);
+        },
+    );
+    let still = item(
+        "38 px 普通绘制（scale 1.0 对照）",
+        div()
+            .border_1()
+            .border_color(color::border())
+            .child(plain.w(px(460.)).h(px(56.))),
+    );
+    two(
+        item("Glyph transform (0153) — slider 0.4×–1.4×", live),
+        still,
+    )
+}
