@@ -334,6 +334,7 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 | Undo | The edge goes back to dashed at once; the toast leaves | `--dur-exit` | Same |
 | Zoom buttons, Focus, Tidy | The camera eases: a spring (ζ 0.65, 420 ms) at Playful, `--ease-move` 160 ms at Gentle. Tidy runs the layout once, capped at 3 s on battery. A wheel, pinch or pan stays direct and cancels the move | spring 420 ms / `--ease-move` | Jump |
 | Pan and pinch | Follow the fingers. Momentum is the platform's | | Same |
+| Excerpts at close zoom | Fade with the zoom over the stage band; a late one fades over `--dur-short` | `--dur-short` | Off: no fade (appear and go at the threshold) |
 
 ### Focus mode
 

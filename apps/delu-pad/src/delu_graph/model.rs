@@ -200,6 +200,9 @@ pub(crate) struct GraphModel {
     /// A layout runs that the screen waits for: the scene on screen stays until it is done (a tidy shows its way).
     layout_holds_scene: bool,
     error: Option<String>,
+    /// Note paths whose cached Graph excerpt is stale (saved, changed, moved): drained
+    /// by the canvas input on its next draw and dropped there. Bounded by edits.
+    excerpt_drops: Vec<String>,
 }
 
 impl EventEmitter<GraphEvent> for GraphModel {}
@@ -314,6 +317,7 @@ impl GraphModel {
             layout_shape: None,
             kept: None,
             layout_unsaved: false,
+            excerpt_drops: Vec::new(),
             layout_holds_scene: false,
             error: None,
         }
@@ -504,6 +508,10 @@ impl GraphModel {
         rescan: bool,
         cx: &mut Context<Self>,
     ) {
+        // Excerpts first, whatever the graph build decides: a saved note's cached
+        // excerpt is stale even when the build needs no update for it.
+        self.excerpt_drops
+            .extend(changed.iter().chain(removed.iter()).cloned());
         let Some(core) = &self.core else { return };
         if !rescan && !core.needs_update(&changed, &removed) {
             return;
@@ -1317,6 +1325,12 @@ impl GraphModel {
         self.core
             .as_ref()
             .map_or_else(std::collections::HashMap::new, |c| c.texts(keys))
+    }
+
+    /// The note paths whose cached excerpt went stale since the last drain (graph-zoom
+    /// slice 1). The canvas drops them on its next draw.
+    pub(crate) fn take_excerpt_drops(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.excerpt_drops)
     }
 
     /// Connections of a note, grouped by relation (backs up, expands on, pulls against, same question, ...).

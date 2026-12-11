@@ -747,6 +747,19 @@ pub(crate) fn paint_frame_cached(
                 true,
                 false,
             ),
+            LabelStyle::Excerpt => text(
+                window,
+                cx,
+                o,
+                l.p,
+                &l.text,
+                12.,
+                400.,
+                false,
+                tok(Token::Ink3),
+                false,
+                true,
+            ),
         });
     }
     stats

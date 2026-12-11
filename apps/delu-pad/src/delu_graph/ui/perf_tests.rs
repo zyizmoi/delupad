@@ -96,6 +96,7 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         draw: None,
         depth: Default::default(),
         card: None,
+        excerpts: None,
     }
 }
 
@@ -210,6 +211,9 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
             animate: false,
             hold: false,
             onboarding: false,
+            excerpts: false,
+            root: None,
+            excerpt_drops: Vec::new(),
         });
     });
     let host = canvas.clone();
@@ -564,6 +568,9 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             animate: false,
             hold: false,
             onboarding: false,
+            excerpts: false,
+            root: None,
+            excerpt_drops: Vec::new(),
         });
     });
     let side = cx.new(|_| Side);

@@ -48,6 +48,7 @@ mod cache;
 mod confirm;
 mod engine;
 mod error;
+mod excerpt;
 mod extract;
 mod graph;
 mod ids;

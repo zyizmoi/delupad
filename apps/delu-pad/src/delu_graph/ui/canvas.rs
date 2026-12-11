@@ -10,7 +10,8 @@
 //! Idle stays at 0 fps: a frame is asked for only while a layout settles or a hover fades.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use delu_graph::EdgeId;
@@ -18,6 +19,7 @@ use gpui::*;
 
 use super::HoverFade;
 use super::atoms::{c, mono};
+use super::excerpts::{self, Entry, Excerpts};
 use super::paint::{self, Detail, PaintStats, PathCache, View};
 use super::scene::{Camera, Depth, Frame, Params, PathMark, Scene, hit_area, hit_edge, hit_node};
 use crate::app::Workspace;
@@ -44,6 +46,18 @@ pub(crate) type Sink = Rc<dyn Fn(Out, &mut App)>;
 /// How long after the last drag step, wheel or pinch the view counts as moving. Then one more frame draws the whole
 /// picture (dashed lines, tiles, every label).
 pub(crate) const SETTLE: std::time::Duration = std::time::Duration::from_millis(160);
+
+/// The first `max_bytes` of `s`, cut on a char boundary (the live head of a note).
+fn head_text(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_owned();
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) && end > 0 {
+        end -= 1;
+    }
+    s[..end].to_owned()
+}
 
 // Tests: make camera moves land at once, as Off does (the OS reduced-motion setting), without touching the
 // thread-global level a parallel test may read.
@@ -93,6 +107,13 @@ pub(crate) struct Input {
     pub(crate) hold: bool,
     /// The first-open card stands over the canvas' top-left: a fit keeps clear of it (F03).
     pub(crate) onboarding: bool,
+    /// "First lines when zoomed in" (graph-zoom slice 1): excerpt boxes past the close
+    /// zoom, read on this device only.
+    pub(crate) excerpts: bool,
+    /// The library folder excerpt reads come from; `None` reads nothing.
+    pub(crate) root: Option<PathBuf>,
+    /// Note paths whose cached excerpt went stale since the last draw.
+    pub(crate) excerpt_drops: Vec<String>,
 }
 
 /// Everything a frame depends on. Equal keys draw the same frame.
@@ -116,6 +137,8 @@ struct Key {
     planes: Depth,
     /// The first-open card stands over the canvas: labels declutter around it (F03).
     card: bool,
+    /// Excerpts (slice 1): the cache version and the late-fade bucket.
+    excerpts: (u64, u32),
 }
 
 impl Key {
@@ -217,6 +240,15 @@ impl GraphCanvas {
             last: None,
             focus: None,
             near: None,
+            excerpts: Excerpts::default(),
+            excerpt_tasks: Vec::new(),
+            excerpt_seq: 0,
+            #[cfg(any(test, feature = "dev-seed"))]
+            spike_cache: None,
+            #[cfg(any(test, feature = "dev-seed"))]
+            spike_started: None,
+            #[cfg(test)]
+            spike_static: None,
             #[cfg(test)]
             uncached: false,
         }
@@ -539,7 +571,7 @@ impl GraphCanvas {
             let f = self.cells.frame.borrow();
             let Some(f) = f.as_ref() else { return };
             Out::Click {
-                node: hit_node(f, l, slop),
+                node: hit_node(f, l, slop).or_else(|| hit_excerpt(f, l)),
                 area: hit_area(f, l),
                 edge: hit_edge(f, l, 6.),
             }
@@ -563,6 +595,12 @@ impl GraphCanvas {
         let Some(inp) = self.input.clone() else {
             return;
         };
+        if !inp.excerpt_drops.is_empty() {
+            self.excerpts.apply_drops(&inp.excerpt_drops);
+        }
+        // Wrap arrivals now, with this window to measure with, before the frame key
+        // is read: the version bump from the arrival already distinguishes the frame.
+        self.excerpts.wrap_pending(window);
         let size = [f32::from(b.size.width), f32::from(b.size.height)];
         self.cells.size.set(size);
         let origin = [f32::from(b.origin.x), f32::from(b.origin.y)];
@@ -632,6 +670,7 @@ impl GraphCanvas {
             settle: scene.settle_bits(),
             planes,
             card: inp.onboarding,
+            excerpts: (self.excerpts.version(), self.excerpts.fade_bucket()),
         };
         let frame = match &self.last {
             Some((k, f)) if *k == key => f.clone(),
@@ -658,6 +697,42 @@ impl GraphCanvas {
                         }
                     }
                 });
+                let (ready_map, unavail) = if inp.excerpts {
+                    let mut ready_map: HashMap<u32, ExcerptReady> = HashMap::new();
+                    let mut unavail: HashSet<u32> = HashSet::new();
+                    for (key, entry) in self.excerpts.entries() {
+                        let Some(node) = scene.by_path.get(key.as_str()) else {
+                            continue;
+                        };
+                        match entry {
+                            Entry::Ready {
+                                lines: Some(lines),
+                                at,
+                                ..
+                            } => {
+                                ready_map.insert(
+                                    *node,
+                                    ExcerptReady {
+                                        lines: Rc::new(lines.clone()),
+                                        fade: excerpts::fade_of(*at),
+                                    },
+                                );
+                            }
+                            Entry::None => {
+                                unavail.insert(*node);
+                            }
+                            _ => {}
+                        }
+                    }
+                    (ready_map, unavail)
+                } else {
+                    (HashMap::new(), HashSet::new())
+                };
+                let ex_params = inp.excerpts.then_some(ExcerptParams {
+                    ready: &ready_map,
+                    unavailable: &unavail,
+                    hover: hover_node,
+                });
                 let p = Params {
                     line_margin: PathCache::MARGIN,
                     cam,
@@ -674,12 +749,29 @@ impl GraphCanvas {
                     depth: planes,
                     // the card: left 20 + 320 wide, top 16 (52 under the notice), ~170 tall
                     card: inp.onboarding.then_some([0., 0., 352., 232.]),
+                    excerpts: ex_params,
                 };
                 let f = Rc::new(scene.frame(&p));
                 self.last = Some((key.clone(), f.clone()));
                 f
             }
         };
+        // Reads only for nodes whose box passed the declutter (the frame's wants);
+        // `ask` makes each one once per settled view.
+        if inp.excerpts && !frame.excerpt_wants.is_empty() {
+            let wants: Vec<(String, String)> = frame
+                .excerpt_wants
+                .iter()
+                .filter_map(|&node| {
+                    scene
+                        .nodes
+                        .get(node as usize)
+                        .map(|n| (n.key.as_str().to_owned(), n.title.clone()))
+                })
+                .collect();
+            let root = inp.root.clone();
+            self.ask_excerpts(&wants, root, cx);
+        }
         // the lines are stroked again when their geometry (not their place) changed
         let epoch = key.epoch();
         if self.epoch.as_ref() != Some(&epoch) || self.guard != frame.guard {
@@ -712,6 +804,8 @@ impl GraphCanvas {
         self.zoom_bits = cam.zoom.to_bits();
         self.stats =
             paint::paint_frame_cached(&frame, b.origin, view, &mut self.paths, detail, window, cx);
+        #[cfg(any(test, feature = "dev-seed"))]
+        self.paint_spike(b, cam.zoom, window, cx);
         *self.cells.frame.borrow_mut() = Some(frame);
         #[cfg(test)]
         COUNTS.with(|k| k.set((k.get().0, k.get().1 + 1, k.get().2)));
@@ -733,6 +827,8 @@ impl Render for GraphCanvas {
             .is_some_and(|i| i.animate || i.scene.settling())
             || self.hover.moving()
             || self.cam_move.is_some()
+            || self.excerpts.fading()
+            || self.spike_sweeping()
         {
             window.request_animation_frame();
         }

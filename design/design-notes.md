@@ -438,8 +438,10 @@ Tiles are 16 px squares, radius 5, filled with the canvas colour so the line app
 | Note label | Bricolage 12/500, `--ink-2`; the current note 12/650 `--ink` |
 | Area label | Bricolage 13/650, `--ink-2`, under the hub note or the disc |
 | Area keywords | Geist Mono 11, `--ink-3`, at most three, lifted from the notes |
+| Note excerpt (close zoom) | Sans 12/400, `--ink-3`, line height 16; box at most 220 × 36 px, 4 px under the label; at most 12 on screen |
 
 Labels carry a 4 px canvas-coloured stroke so a line never runs through a letter. An area is named after the folder most of its notes sit in, else its most connected note, in the app's sans because it is a name the writer typed; the mono keywords are words that occur in those notes. Neither is generated text.
+Excerpts are the note's own first lines, read on this device and kept in memory only. The same declutter that places labels places their boxes, so an excerpt never covers a label, tile or another excerpt.
 
 ### 12.4 The compass
 

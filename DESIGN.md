@@ -850,8 +850,11 @@ Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc
 | Far (areas under 160 px wide) | Area discs, area labels, aggregated links, tension lines between areas |
 | Mid | Note dots; labels for large or well-connected notes, one per 120 × 32 px cell; the focused neighbourhood always labelled |
 | Near | All labels that fit, edge tiles, arrowheads |
+| Close (zoom over 1.6) | Near, plus the first two lines of each note that has room, at most 12 |
 
 At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 3,000, the Graph shows area links only and the status strip says so: "Showing area links only · Show all". Similar lines are drawn only around a focused note.
+
+Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with the same paper halo labels carry; the label itself stays sans 12/500 `--ink-2`.
 
 **Chrome.** Top bar 44 (scope, find, the layout switch "Links · Meaning · Table", then "Proposed n" and "Tensions n") plus a 36 px chip row. Side panel 340. Zoom control: three stacked 32 px buttons (48 on touch). The Table layout shows the same graph as rows; it is the keyboard and screen-reader path. Pinch zooms the Graph and the local graph, and nothing else in the app.
 
@@ -867,7 +870,7 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 <a href="design/ideas/desktop-connections-proposed.png"><img src="design/ideas/desktop-connections-proposed.png" width="460" alt="A proposed relation in the Connections panel"></a>
 <a href="design/ideas/desktop-connections-confirmed.png"><img src="design/ideas/desktop-connections-confirmed.png" width="460" alt="After Confirm: the frontmatter and the undo toast"></a>
 
-**Still at rest.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy.
+**Still at rest.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy. One addition: an excerpt whose text arrives late after a zoom fades in over 160 ms, then the Graph is at rest again.
 
 ---
 
