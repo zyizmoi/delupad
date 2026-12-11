@@ -29,7 +29,7 @@
 // (constructor glue) that warn at this module's lint level.
 #![allow(missing_docs)]
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use delu_crypt::{BlobId, VaultId};
@@ -42,8 +42,8 @@ use worker::{
 };
 
 use crate::adapter_support::{
-    AUTH_FAIL_BACKSTOP_PER_MIN, SourceClass, body_cap_for, canonical_vault_id, is_creation,
-    known_route, parse_challenge_secret, signature_shape_ok, signed_route, source_key,
+    BAD_SIG_PER_SOURCE_PER_MIN, SourceClass, body_cap_for, canonical_vault_id, header_value,
+    is_creation, known_route, parse_challenge_secret, signature_shape_ok, signed_route, source_key,
     unauth_class, vault_segment,
 };
 use crate::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue, StagedBlob};
@@ -236,8 +236,8 @@ fn declared_too_large(req: &Request, cap: usize) -> bool {
 
 /// Entry fetch. Every refusal here happens before any Durable Object is
 /// named: unroutable paths and non-canonical vault ids answer 404,
-/// unsigned traffic on signed routes answers 401 after the source +
-/// vault limiters, and unauthenticated classes answer 429 over their
+/// unsigned traffic on signed routes answers 401 after the per-source
+/// limiter, and unauthenticated classes answer 429 over their
 /// per-source or per-vault limit. Only then is the object called.
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
@@ -374,11 +374,9 @@ async fn dispatch_creation(
 }
 
 /// Forwards the (measured) request to the vault object named by the
-/// canonical vault id. A `401 bad_signature` answer is charged to the
-/// CALLER's per-source limiter (N2a): further bad signatures are
-/// refused at the entry, and one vault-id holder cannot lock the
-/// vault out — the object's own per-vault counter is only a 600/min
-/// backstop.
+/// canonical vault id, stamping the caller's source key into an
+/// internal header (overwriting any client copy) so the object can
+/// charge bad signatures to that source alone (V1).
 async fn forward(
     req: &Request,
     env: &Env,
@@ -386,25 +384,11 @@ async fn forward(
     body: &[u8],
     source: &str,
 ) -> Result<Response> {
-    let rebuilt = rebuild_request(req, body)?;
+    let mut rebuilt = rebuild_request(req, body)?;
+    rebuilt.headers_mut()?.set("x-delu-source", source)?;
     let namespace = env.durable_object(VAULTS_OBJECT)?;
     let stub = namespace.id_from_name(vault_text)?.get_stub()?;
-    let mut response = stub.fetch_with_request(rebuilt).await?;
-    if response.status_code() == 401
-        && let Ok(bytes) = response.bytes().await
-    {
-        if is_error_code(&bytes, "bad_signature") {
-            let _ = limiter_allow(env, SIGNED_LIMITER, &format!("signed:{source}")).await;
-        }
-        let headers = Headers::new();
-        for (name, value) in response.headers().entries() {
-            let _ = headers.set(&name, &value);
-        }
-        return Ok(Response::from_bytes(bytes)?
-            .with_status(401)
-            .with_headers(headers));
-    }
-    Ok(response)
+    stub.fetch_with_request(rebuilt).await
 }
 /// Rebuilds the (already measured) request for the stub fetch. GET and
 /// HEAD never carry a body — the runtime refuses one (C1).
@@ -479,14 +463,14 @@ type SharedStore = Rc<RefCell<SqlStore<WorkerdExec>>>;
 pub struct VaultObject {
     state: State,
     env: Env,
-    auth_fail_window: Cell<i64>,
-    auth_fail_count: Cell<u32>,
+    // Bad signatures per source this minute, keyed by the entry-set
+    // `x-delu-source` header (V1): only the offending source is
+    // refused, never the vault. Bounded (4096 sources, window-pruned).
+    bad_sig: RefCell<std::collections::HashMap<String, (i64, u32)>>,
     // Per-vault rate windows, owned by this instance and lent to each
-    // request's store (N1: rebuilding them per request enforced no
-    // limit at all). They reset when the object is evicted after
-    // ~10s idle, so a client that pauses gets a fresh window.
-    rate_counters: crate::sql_store::RateCounters,
-    poll_counters: crate::sql_store::PollCounters,
+    // request's store (N1); past half their limits they persist
+    // lazily to SQL and reload on wake (V2).
+    counters: crate::sql_store::SharedCounters,
 }
 
 impl VaultObject {
@@ -504,8 +488,7 @@ impl VaultObject {
     fn make_store(&self) -> SharedStore {
         Rc::new(RefCell::new(SqlStore::with_shared_counters(
             WorkerdExec(self.state.storage().sql()),
-            self.rate_counters.clone(),
-            self.poll_counters.clone(),
+            self.counters.clone(),
         )))
     }
 
@@ -555,18 +538,32 @@ impl VaultObject {
         Some(storage.unchecked_into())
     }
 
-    fn auth_fail_exceeded(&self, now: i64) -> bool {
-        self.auth_fail_window.get() == now.div_euclid(60_000)
-            && self.auth_fail_count.get() >= AUTH_FAIL_BACKSTOP_PER_MIN
+    fn bad_sig_exceeded(&self, source: &str, now: i64) -> bool {
+        let window = now.div_euclid(60_000);
+        self.bad_sig
+            .borrow()
+            .get(source)
+            .is_some_and(|(w, count)| *w == window && *count >= BAD_SIG_PER_SOURCE_PER_MIN)
     }
 
-    fn note_auth_fail(&self, now: i64) {
+    fn note_bad_sig(&self, source: &str, now: i64) {
         let window = now.div_euclid(60_000);
-        if self.auth_fail_window.get() != window {
-            self.auth_fail_window.set(window);
-            self.auth_fail_count.set(0);
+        let mut map = self.bad_sig.borrow_mut();
+        map.retain(|_, (w, _)| *w + 1 >= window);
+        if !map.contains_key(source)
+            && map.len() >= 4096
+            && let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, (w, _))| *w)
+                .map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest);
         }
-        self.auth_fail_count.set(self.auth_fail_count.get() + 1);
+        let entry = map.entry(source.to_owned()).or_insert((window, 0));
+        if entry.0 != window {
+            *entry = (window, 0);
+        }
+        entry.1 += 1;
     }
 
     /// Places staged blob bytes in R2 (conditional put + `sha256` over
@@ -676,10 +673,8 @@ impl DurableObject for VaultObject {
         Self {
             state,
             env,
-            auth_fail_window: Cell::new(-1),
-            auth_fail_count: Cell::new(0),
-            rate_counters: Rc::new(RefCell::new(std::collections::HashMap::new())),
-            poll_counters: Rc::new(RefCell::new(std::collections::HashMap::new())),
+            bad_sig: RefCell::new(std::collections::HashMap::new()),
+            counters: crate::sql_store::SharedCounters::new(),
         }
     }
 
@@ -732,9 +727,13 @@ impl VaultObject {
             Some(query) if !query.is_empty() => format!("{path}?{query}"),
             _ => path.clone(),
         };
-        // Per-object budget for well-formed-but-invalid signatures:
-        // past it, signed routes are refused before the handler runs.
-        if signed_route(&method, &path) && self.auth_fail_exceeded(now_ms()) {
+        // Per-source bad-signature budget (V1): past it, THIS source's
+        // signed calls are refused before the handler runs; other
+        // sources (the owner) are unaffected.
+        let source = header_value(&headers, "x-delu-source")
+            .unwrap_or("unknown")
+            .to_owned();
+        if signed_route(&method, &path) && self.bad_sig_exceeded(&source, now_ms()) {
             return Ok(rate_limited_response());
         }
         let is_blob_get = method == "GET" && blob_id_from_path(&path).is_some();
@@ -762,7 +761,7 @@ impl VaultObject {
             ));
         };
         if response.status == 401 && is_bad_signature(&response.body) {
-            self.note_auth_fail(now_ms());
+            self.note_bad_sig(&source, now_ms());
         }
         // Blob GET, authorised by phase one above (every refusal —
         // bad signature, rate limit, unknown blob — already answered

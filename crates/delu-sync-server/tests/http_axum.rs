@@ -458,9 +458,9 @@ async fn unsigned_signed_route_calls_do_not_spend_the_vault_budget() {
 
 #[tokio::test]
 async fn bad_signatures_do_not_lock_the_owner_out() {
-    // N2a: 65 well-formed bad signatures from one source charge that
-    // source; the owner's valid poll still passes (the per-vault
-    // figure is only a 600/min backstop).
+    // V1: 600 well-formed bad signatures from one source: the first
+    // 60 answer 401, the source is then refused 429 before the
+    // handler runs, and the owner's valid poll still passes.
     let app = app();
     let vault = vault_text();
     let mut owner = TestClient::new(1);
@@ -469,7 +469,9 @@ async fn bad_signatures_do_not_lock_the_owner_out() {
     assert_eq!(status, StatusCode::CREATED);
     let attacker: std::net::SocketAddr = "198.51.100.50:4000".parse().unwrap();
     let mut forged = TestClient::new(2);
-    for _ in 0..65 {
+    let mut unauthorized = 0;
+    let mut throttled = 0;
+    for _ in 0..600 {
         let path = format!("/v1/vaults/{vault}/changes?since=0");
         let mut req = forged.signed("GET", &path, b"");
         // Corrupt the signature (shape stays well-formed).
@@ -477,8 +479,14 @@ async fn bad_signatures_do_not_lock_the_owner_out() {
         req.headers_mut()
             .insert("x-delu-signature", bad_sig.parse().unwrap());
         let (status, _) = call_with_ip(&app, req, attacker).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        match status {
+            StatusCode::UNAUTHORIZED => unauthorized += 1,
+            StatusCode::TOO_MANY_REQUESTS => throttled += 1,
+            other => panic!("unexpected status {other}"),
+        }
     }
+    assert_eq!(unauthorized, 60, "source refused after 60 bad signatures");
+    assert_eq!(throttled, 540);
     let owner_ip: std::net::SocketAddr = "198.51.100.99:4000".parse().unwrap();
     let path = format!("/v1/vaults/{vault}/changes?since=0");
     let (status, _) = call_with_ip(&app, owner.signed("GET", &path, b""), owner_ip).await;
@@ -624,5 +632,51 @@ async fn trusted_proxy_matches_ipv4_mapped_peer() {
         status,
         StatusCode::NOT_FOUND,
         "a different forwarded source passes"
+    );
+}
+
+#[tokio::test]
+async fn forwarded_for_last_entry_is_the_source() {
+    // v2: a client behind an appending proxy cannot spoof the first
+    // entry; the last entry (appended by the trusted proxy) keys.
+    let app = router(AxumState::with_trusted_proxy(
+        ServerConfig {
+            origin: "http://127.0.0.1:8787".into(),
+            creation_gate: CreationGate::Open,
+            limits: Limits::default(),
+            challenge_secret: [7u8; 32],
+        },
+        Some("127.0.0.1".parse().unwrap()),
+    ));
+    let peer: std::net::SocketAddr = "127.0.0.1:4000".parse().unwrap();
+    for i in 0..60 {
+        let (status, _) = call_with_ip(
+            &app,
+            Request::builder()
+                .method("GET")
+                .uri(format!("/v1/vaults/{}/slot", vault_text()))
+                .header("x-forwarded-for", format!("198.51.100.{i}, 198.51.100.7"))
+                .body(Body::empty())
+                .unwrap(),
+            peer,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (status, _) = call_with_ip(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/v1/vaults/{}/slot", vault_text()))
+            .header("x-forwarded-for", "203.0.113.1, 198.51.100.7")
+            .body(Body::empty())
+            .unwrap(),
+        peer,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "last entry must key the bucket"
     );
 }
