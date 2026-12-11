@@ -4037,6 +4037,10 @@ impl Render for Workspace {
         // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
         // when the dock draws)
         self.mobile.check_dock.set(None);
+        // Android system Back enablement follows the UI state (delu 0151): the platform
+        // callback is enabled exactly while Back has in-app work and the IME is down.
+        #[cfg(target_os = "android")]
+        self.sync_android_back_enabled(window, cx);
         crate::hot::call(|| self.render_root(window, cx).into_any_element())
     }
 }

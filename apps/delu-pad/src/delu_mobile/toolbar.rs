@@ -9,8 +9,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
+    AnyElement, App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
+    StatefulInteractiveElement, Styled, Window, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, prelude::FluentBuilder, px, size,
 };
 
 use super::CheckUi;
@@ -189,15 +190,66 @@ pub(crate) struct CheckKey {
     pub(crate) bounds: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
 }
 
+/// Which edges of the scrolling part still have keys beyond them (design-notes 11.8): `offset`
+/// is how far the content is scrolled from its start in px, `max` the most it can scroll.
+/// Past 1 px counts (the Graph chips row's threshold); a part that fits without scrolling
+/// (`max` 0) fades neither edge.
+pub(crate) fn fade_sides(offset: f32, max: f32) -> (bool, bool) {
+    (offset > 1., max - offset > 1.)
+}
+
+/// The fades at the edges of the scrolling keys: from the toolbar's colour to nothing, over
+/// the keys, where more of them lie beyond. Read at paint, after the scroller has laid out,
+/// so the first frame is right too (the Graph chips row's pattern).
+fn edge_fades(scroll: ScrollHandle) -> impl IntoElement {
+    const W: f32 = 24.;
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            let off = -f32::from(scroll.offset().x);
+            let (left, right) = fade_sides(off, f32::from(scroll.max_offset().x));
+            if !left && !right {
+                return;
+            }
+            let (from, to) = (
+                delu::color(Token::Paper2),
+                delu::color(Token::Paper2).opacity(0.),
+            );
+            let strip = |x: Pixels| Bounds::new(point(x, b.origin.y), size(px(W), b.size.height));
+            if left {
+                window.paint_quad(fill(
+                    strip(b.origin.x),
+                    linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)),
+                ));
+            }
+            if right {
+                window.paint_quad(fill(
+                    strip(b.right() - px(W)),
+                    linear_gradient(90., linear_color_stop(to, 0.), linear_color_stop(from, 1.)),
+                ));
+            }
+        },
+    )
+    // Pinned to all four edges: a canvas with `size_full` takes no size from its parent as an
+    // absolute child and paints nothing.
+    .absolute()
+    .top_0()
+    .left_0()
+    .right_0()
+    .bottom_0()
+}
+
 /// The toolbar for `mode`. `dim` lists keys that cannot act right now (redo with nothing to
-/// redo); `check` is the Check me key's state; `press` runs a key.
+/// redo); `check` is the Check me key's state; `press` runs a key; `scroll_handle` tracks
+/// the scrolling part so its edges can fade where keys remain beyond them (11.8).
 pub(crate) fn toolbar(
     mode: ToolbarMode,
     dim: &[ToolKey],
     check: CheckKey,
     press: Rc<dyn Fn(ToolKey, &mut Window, &mut App)>,
+    scroll_handle: ScrollHandle,
 ) -> impl IntoElement {
-    let scroll = scrolling(mode).into_iter().map(|s| match s {
+    let scroll_keys = scrolling(mode).into_iter().map(|s| match s {
         Slot::Key(k) => key_button(k, dim.contains(&k), &press),
         Slot::Sep => div()
             .flex_none()
@@ -312,14 +364,23 @@ pub(crate) fn toolbar(
         .border_color(delu::color(Token::Rule))
         .child(
             div()
-                .id("kb-toolbar-scroll")
-                .flex()
-                .items_center()
+                .relative()
                 .flex_1()
                 .min_w_0()
-                .overflow_x_scroll()
-                .pl(px(2.))
-                .children(scroll),
+                .h_full()
+                .child(
+                    div()
+                        .id("kb-toolbar-scroll")
+                        .flex()
+                        .items_center()
+                        .h_full()
+                        .w_full()
+                        .overflow_x_scroll()
+                        .track_scroll(&scroll_handle)
+                        .pl(px(2.))
+                        .children(scroll_keys),
+                )
+                .child(edge_fades(scroll_handle)),
         )
         .child(
             div()
@@ -380,5 +441,24 @@ mod tests {
     #[test]
     fn sits_on_the_visible_bottom() {
         assert_eq!(top_for(844. - 291.), 553. - 48.);
+    }
+
+    #[test]
+    fn fade_sides_follow_what_lies_beyond_each_edge() {
+        // (offset, max) -> (left, right): fits without scrolling fades nothing; at the
+        // start only the right edge hides keys; in the middle both do; at the end only
+        // the left (design-notes 11.8).
+        let table = [
+            ((0., 0.), (false, false)),
+            ((0., 50.), (false, true)),
+            ((25., 50.), (true, true)),
+            ((50., 50.), (true, false)),
+            // 1 px is the threshold: a sliver either way shows no fade.
+            ((1., 2.), (false, false)),
+            ((2., 3.), (true, false)),
+        ];
+        for ((off, max), want) in table {
+            assert_eq!(fade_sides(off, max), want, "offset={off} max={max}");
+        }
     }
 }

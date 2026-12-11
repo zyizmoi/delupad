@@ -3,6 +3,7 @@
 // them under `crate::android::*` so the `Platform` impl in `platform.rs` can
 // say `super::AndroidWindow` etc.
 mod app;
+mod back_dispatch;
 #[cfg(feature = "trace-slices")]
 mod atrace;
 mod bell;

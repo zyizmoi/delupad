@@ -735,6 +735,17 @@ pub fn back_step(
     }
 }
 
+/// Whether Android's system Back is the app's to handle right now (delu 0151): there is
+/// in-app work for Back to do (any step but `Unhandled`, or a held text drag for Back to
+/// cancel) **and** the on-screen keyboard is down. While the IME is up it keeps Back for
+/// itself — it hides, and the next Back re-evaluates — and at the root the disabled
+/// callback leaves Back to the system (predictive back-to-home). Derived from UI state,
+/// never decided inside the handler.
+#[cfg(any(target_os = "android", test))]
+pub fn back_callback_enabled(step: BackStep, drag_held: bool, ime_visible: bool) -> bool {
+    (step != BackStep::Unhandled || drag_held) && !ime_visible
+}
+
 /// ⌘[ / ⌘] (Ctrl+[ / Ctrl+] on Windows and Linux, where Alt+← / Alt+→ work
 /// too, kept as written by `shortcuts::pc_binding`). In a board ⌘[ / ⌘] stay
 /// 下移一层 / 上移一层: its context is deeper.
@@ -1029,6 +1040,18 @@ impl Workspace {
             .map(|p| self.place_title(&p))
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| "Notes".into())
+    }
+
+    #[cfg_attr(
+        not(any(target_os = "android", test)),
+        allow(dead_code, reason = "the Android Back enablement sync reads it")
+    )]
+    /// Whether a text drag is held (the read-only half of `cancel_held_text_drag`): the
+    /// Android Back enablement reads it without ending anything.
+    fn text_drag_held(&self, cx: &App) -> bool {
+        self.editor
+            .clone()
+            .is_some_and(|ed| ed.read(cx).text_drag_active())
     }
 
     /// End a held text drag, if there is one; true when there was. Every
@@ -1590,11 +1613,13 @@ impl Workspace {
                 let _ = me.update(cx, |w, cx| w.android_back(window, cx));
             });
         });
-        // Every press is the app's, the last one included: `BackStep::Unhandled` sends the task to
-        // the background itself. Reporting it unhandled is not enough on Android 13+: the window's
-        // input method keeps an `OnBackInvoked` callback registered, so the unhandled press goes
-        // to it and the app stays (found on emulator-5554, API 36).
-        window.set_back_enabled(true);
+        // Enablement is state, synced every render (`sync_android_back_enabled`): enabled
+        // while Back has in-app work and the IME is down, disabled at the root and under
+        // the keyboard, where the system owns Back (IME hide, predictive back-to-home).
+        // The always-enabled handler this replaced existed because an unhandled legacy
+        // Back key died in the IME's callback on Android 13+ (emulator-5554, API 36);
+        // the dispatcher's disabled state is the proper way to hand Back over.
+        self.sync_android_back_enabled(window, cx);
     }
 
     /// The phone's settings page, as opposed to its list of pages (back goes to the list).
@@ -1624,6 +1649,34 @@ impl Workspace {
             self.nav_can_go_back(),
             self.view == crate::app::View::Doc,
         )
+    }
+
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(
+            dead_code,
+            reason = "the Android render sync calls it; tests cover the decision table"
+        )
+    )]
+    /// Push the current Back enablement to the platform when it changed (delu 0151): one
+    /// pure decision (`back_callback_enabled`) over the step, a held drag and the IME's
+    /// inset, so the system is only ever offered Back the app would not handle. Called
+    /// from install and every render; the cached value keeps the JNI call to real changes.
+    pub(crate) fn sync_android_back_enabled(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ime_visible = f32::from(window.insets().ime.bottom) > 0.;
+        let want = back_callback_enabled(
+            self.android_back_step(window, cx),
+            self.text_drag_held(cx),
+            ime_visible,
+        );
+        if self.mobile.back_enabled != Some(want) {
+            self.mobile.back_enabled = Some(want);
+            window.set_back_enabled(want);
+        }
     }
 
     pub(crate) fn android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2185,6 +2238,36 @@ mod tests {
         ];
         for ((l, s, b, o), want) in table {
             assert_eq!(back_step(l, s, b, o), want);
+        }
+    }
+
+    #[test]
+    fn back_callback_enabled_only_with_in_app_work_and_the_ime_down() {
+        use super::back_callback_enabled;
+        use BackStep::*;
+        // (step, drag held, IME visible) -> the callback is enabled (delu 0151). The IME
+        // always wins Back for itself; at the root nothing is enabled, so the system runs
+        // predictive back-to-home instead of the app trapping the press.
+        let table = [
+            ((CloseLayer, false, false), true),
+            ((CloseLayer, false, true), false),
+            ((CloseLayer, true, true), false),
+            ((SettingsList, false, false), true),
+            ((History, false, false), true),
+            ((History, false, true), false),
+            ((Library, false, false), true),
+            ((Library, true, false), true),
+            ((Unhandled, false, false), false),
+            ((Unhandled, true, false), true),
+            ((Unhandled, true, true), false),
+            ((Unhandled, false, true), false),
+        ];
+        for ((step, drag, ime), want) in table {
+            assert_eq!(
+                back_callback_enabled(step, drag, ime),
+                want,
+                "{step:?} drag={drag} ime={ime}"
+            );
         }
     }
 

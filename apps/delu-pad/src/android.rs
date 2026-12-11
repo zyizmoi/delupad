@@ -47,10 +47,14 @@ fn seed_library(app: &AndroidApp, root: &Path) {
 /// Leave the app with the system Back at the library (navigation spec 6.3 case 6): send the task
 /// to the background with `Activity.moveTaskToBack`, as Android does for Back at the root of a
 /// task. The activity stays alive: the reader keeps running, undo and the Forward stack survive,
-/// and coming back resumes where the writer left. The app cannot leave the job to the system:
-/// Android 13+ routes a Back the app reports unhandled to the window's `OnBackInvoked` callback,
-/// and the focused input method keeps one registered, so the press is dropped and the app stays
-/// (emulator-5554, API 36). The pause before this flushes the open note.
+/// and coming back resumes where the writer left. This is only the race fallback now (delu
+/// 0151): normally the Back callback is disabled at the root and the system moves the task
+/// back itself, with the predictive animation — the pause before this flushes the open note
+/// either way. It runs only if a commit still arrives after the state changed to `Unhandled`
+/// between the last enablement sync and the gesture. (The always-on path that needed it
+/// first existed because Android 13+ routed a legacy Back the app reported unhandled to
+/// the window's `OnBackInvoked` callback, and the focused input method keeps one registered,
+/// so the press was dropped and the app stayed — emulator-5554, API 36.)
 ///
 /// `moveTaskToBack` returns false when it cannot move the task; the activity is finished then, so
 /// Back still leaves.
