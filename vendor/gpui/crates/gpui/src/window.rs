@@ -8875,6 +8875,14 @@ impl Window {
         self.platform_window.set_back_enabled(enabled);
     }
 
+    /// Registers the callback the platform invokes when the window insets
+    /// change (Android; other platforms never call it). delu 0152: see
+    /// [`Self::set_back_enabled`] — re-evaluating Back enablement on IME
+    /// edges must not wait for a render.
+    pub fn set_back_sync_handler(&self, callback: impl FnMut() + 'static) {
+        self.platform_window.set_back_sync_handler(Box::new(callback));
+    }
+
     /// Perform titlebar double-click action.
     /// This is macOS specific.
     pub fn titlebar_double_click(&self) {

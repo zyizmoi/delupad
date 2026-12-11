@@ -165,7 +165,14 @@ impl AndroidPlatform {
             MainEvent::InitWindow { .. } => self.sync_surface(app, true),
             MainEvent::WindowResized { .. }
             | MainEvent::ContentRectChanged { .. }
-            | MainEvent::InsetsChanged { .. } => self.sync_surface(app, false),
+            | MainEvent::InsetsChanged { .. } => {
+                self.sync_surface(app, false);
+                // delu 0152: the insets were just re-read; let the app re-evaluate
+                // Back enablement now, not at its next frame.
+                if let Some(window) = self.window.borrow().as_ref() {
+                    window.invoke_back_sync();
+                }
+            }
             MainEvent::TerminateWindow { .. } => {
                 if let Some(window) = self.window.borrow().as_ref() {
                     window.detach_surface();
@@ -178,6 +185,10 @@ impl AndroidPlatform {
                 // A resume after a system-bar change may produce no inset event of its own.
                 if matches!(event, MainEvent::Resume { .. }) {
                     self.sync_surface(app, false);
+                    // delu 0152: a resume re-reads the insets; re-evaluate with them.
+                    if let Some(window) = self.window.borrow().as_ref() {
+                        window.invoke_back_sync();
+                    }
                 }
                 self.lifecycle(if matches!(event, MainEvent::Resume { .. }) {
                     AppLifecyclePhase::Foreground
@@ -204,6 +215,8 @@ impl AndroidPlatform {
                 self.sync_surface(app, false);
                 if let Some(window) = self.window.borrow().as_ref() {
                     window.set_appearance(appearance_from_app(app));
+                    // delu 0152: config changes can move the insets too.
+                    window.invoke_back_sync();
                 }
             }
             MainEvent::RedrawNeeded { .. } => {
@@ -1007,6 +1020,9 @@ impl PlatformWindow for AndroidWindowHandle {
     }
     fn set_back_enabled(&self, enabled: bool) {
         self.0.set_back_enabled(enabled)
+    }
+    fn set_back_sync_handler(&self, callback: Box<dyn FnMut()>) {
+        self.0.set_back_sync_handler(callback)
     }
     fn show_soft_keyboard(&self) {
         self.0.show_soft_keyboard()
