@@ -1694,9 +1694,11 @@ impl Workspace {
                     .iter()
                     .any(|s| s.contains(&q))
         };
-        let show_global = cfg!(target_os = "macos")
-            && (matches("快速新建笔记", "Quick note", &pretty(&global))
-                || matches("打开上次使用的文档", "Open last used note", &pretty(&last)));
+        // F12 (desktop audit): the global rows show on every platform. Where the system
+        // cannot register them (Wayland), the row carries the reason in one short line
+        // instead of the feature vanishing silently.
+        let show_global = matches("快速新建笔记", "Quick note", &pretty(&global))
+            || matches("打开上次使用的文档", "Open last used note", &pretty(&last));
         let empty = empty && !show_global;
         let global_row = |id: &'static str,
                           n: u32,
@@ -1773,6 +1775,7 @@ impl Workspace {
                 .when(recording, |d| d.child(self.shortcut_recorder(cx)))
                 .children(error.map(|e| {
                     div()
+                        .debug_selector(move || format!("shortcut-error-{id}"))
                         .text_size(px(12.))
                         .line_height(px(17.))
                         .text_color(Theme::danger())

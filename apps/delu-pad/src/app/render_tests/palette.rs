@@ -1276,3 +1276,35 @@ fn prose_and_search_declare_their_keyboard_assistance(cx: &mut TestAppContext) {
         assert_eq!(c.autocapitalize, gpui::Autocapitalize::None);
     });
 }
+/// F09 (desktop audit): with no matches the footer must not advertise move/run — there is
+/// nothing to move between or run. The hints return with the first result.
+#[gpui::test]
+fn the_empty_palette_hides_the_move_and_run_hints(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("pal-foot-move").is_some(),
+        "results show the move hint"
+    );
+    ws.update(cx, |w, cx| {
+        w.search.update(cx, |f, cx| f.set_text("zzznomatch", cx));
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, cx| w.palette_rows(cx).is_empty()),
+        "the query matches nothing"
+    );
+    assert!(
+        cx.debug_bounds("pal-foot-move").is_none(),
+        "no move hint with nothing to move between"
+    );
+    assert!(
+        cx.debug_bounds("pal-foot-run").is_none(),
+        "no run hint with nothing to run"
+    );
+    assert!(
+        cx.debug_bounds("pal-footer").is_some(),
+        "the footer itself (esc close) still draws"
+    );
+}
