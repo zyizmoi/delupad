@@ -3663,6 +3663,44 @@ fn x12_unparseable_journal_record_is_dropped() {
     );
 }
 
+/// FM9: a state record from a newer build (version > current) is
+/// refused, never overwritten by this older build.
+#[test]
+fn fm9_future_state_version_is_refused() {
+    let _g = serial();
+    let h = Harness::new();
+    let secrets_a = MemorySecretStore::new();
+    let state_a = ProbeStore::default();
+    let vault_a = MemoryVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    seed(&vault_a, "a.md", b"a\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let future = delu_sync::engine::SyncState {
+        version: delu_sync::engine::STATE_VERSION + 1,
+        ..Default::default()
+    };
+    let bytes = serde_json::to_vec(&future).unwrap();
+    futures::executor::block_on(state_a.put(&format!("state/{vault_id}"), &bytes)).unwrap();
+    assert!(try_round(&mut ea).is_err(), "future state version refused");
+    let stored = futures::executor::block_on(state_a.get(&format!("state/{vault_id}")))
+        .unwrap()
+        .expect("state record still present");
+    assert_eq!(stored, bytes, "newer build's state left untouched");
+}
+
 /// FM2: missing sealed bytes for a pending manifest drop the pending
 /// reference and republish fresh instead of failing every round.
 #[test]
