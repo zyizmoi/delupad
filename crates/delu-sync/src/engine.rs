@@ -537,7 +537,11 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
                     serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState)?;
                 // Older layout (RC2 decision 4): treated as absent, a
                 // fresh first sync. Nothing has shipped; no migration.
-                if state.version == STATE_VERSION {
+                // A NEWER build's state (FM9) is refused, never
+                // overwritten by this older build.
+                if state.version > STATE_VERSION {
+                    Err(EngineError::BadState)
+                } else if state.version == STATE_VERSION {
                     Ok(state)
                 } else {
                     Ok(SyncState::default())
