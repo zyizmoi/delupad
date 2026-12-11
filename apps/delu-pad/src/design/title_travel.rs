@@ -14,7 +14,9 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui::{Bounds, Pixels, Point, ShapedLine, TransformationMatrix, Window, point, px, size};
+#[cfg(test)]
+use gpui::px;
+use gpui::{Bounds, Pixels, Point, ShapedLine, TransformationMatrix, Window, point, size};
 use web_time::Instant;
 
 use super::motion::{self, Level};
