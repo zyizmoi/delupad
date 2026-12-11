@@ -20,10 +20,11 @@ serde_json.workspace = true
 thiserror.workspace = true
 axum = { version = "0.8", optional = true }
 tokio = { version = "1", optional = true, features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
+futures = { workspace = true, optional = true }
 
 [features]
 default = []
-axum = ["dep:axum", "dep:tokio"]
+axum = ["dep:axum", "dep:tokio", "dep:futures"]
 worker = ["dep:worker", "dep:js-sys", "dep:wasm-bindgen"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -48,6 +49,8 @@ x25519-dalek.workspace = true
 axum = { version = "0.8" }
 tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+bytes = "1"
+futures.workspace = true
 
 [lints]
 workspace = true

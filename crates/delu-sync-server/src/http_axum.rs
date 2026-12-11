@@ -7,14 +7,19 @@
 //! A durable SQLite store replaces the memory store later without protocol
 //! change.
 //!
-//! Adapter duties from the slice-5 requirements: a request body cap
-//! ([`ADAPTER_BODY_CAP`]), per-source throttling of every unauthenticated
-//! route before the store is touched (in-memory fixed windows here), and
-//! the operator-supplied `challenge_secret` (see
-//! [`adapter_support::parse_challenge_secret`]).
+//! Adapter duties from the slice-5 requirements, all before the store is
+//! touched: a per-route body cap read through a counted stream (never a
+//! buffered-then-measured body, never an empty body on stream failure);
+//! per-source throttling of every unauthenticated route (in-memory fixed
+//! windows, IPv6 aggregated by /64, table bounded); a shape check on
+//! signed routes so unsigned traffic is refused `401` here instead of
+//! reaching the store; a per-vault budget for unauthenticated traffic and
+//! creation attempts; and a per-vault bad-signature budget counted after
+//! the core refuses. The operator-supplied `challenge_secret` is parsed
+//! by [`crate::adapter_support::parse_challenge_secret`].
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -24,59 +29,88 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{Request as HttpRequest, StatusCode};
 use axum::response::Response as HttpResponse;
 use delu_ports::RandomSource;
+use futures::StreamExt as _;
 
-use crate::adapter_support::{ADAPTER_BODY_CAP, SourceClass, unauth_class};
+use crate::adapter_support::{
+    AUTH_FAIL_PER_MIN, SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for, is_creation,
+    signature_shape_ok, signed_route, source_key, unauth_class, vault_segment,
+};
 use crate::{MemoryStore, Request, Response, ServerConfig, handle};
-/// Per-source throttle windows: (source, class) -> (window, count).
-type ThrottleMap = HashMap<(String, SourceClass), (u64, u32)>;
+
+/// Hard bound on throttle-table entries (live sources + vaults in the
+/// current window). A new key at the bound is refused, never inserted:
+/// the table cannot become the way to slow or OOM the server.
+const MAX_THROTTLE_ENTRIES: usize = 10_000;
+
+/// What a throttle window counts.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ThrottleKey {
+    /// Per-source admission for one unauthenticated class.
+    Source(String, SourceClass),
+    /// Per-vault admission for unauthenticated traffic + creation.
+    VaultBudget(String),
+    /// Per-vault count of core `bad_signature` answers.
+    VaultAuthFail(String),
+}
+
+/// Throttle windows: key -> (window, count). Swept only when the minute
+/// changes (never a whole-map scan per request); entries for the current
+/// and previous minute survive a sweep, older ones drop.
+#[derive(Default)]
+struct Throttle {
+    map: HashMap<ThrottleKey, (u64, u32)>,
+    swept_window: u64,
+}
 
 /// Shared adapter state: config, the in-memory store, the OS-random source
-/// the core draws pairing ids from, and the per-source throttle windows.
+/// the core draws pairing ids from, the throttle windows, and the
+/// optional single trusted reverse proxy whose `X-Forwarded-For` is
+/// honoured for the source key.
 #[derive(Clone)]
 pub struct AxumState {
-    config: std::sync::Arc<ServerConfig>,
+    config: Arc<ServerConfig>,
     store: Arc<std::sync::Mutex<MemoryStore>>,
     rng: Arc<std::sync::Mutex<OsRandomSource>>,
-    throttle: Arc<std::sync::Mutex<ThrottleMap>>,
+    throttle: Arc<std::sync::Mutex<Throttle>>,
+    trusted_proxy: Option<IpAddr>,
 }
 
 impl AxumState {
-    /// Builds state from a server config (the store starts empty).
+    /// Builds state from a server config (the store starts empty, no
+    /// trusted proxy).
     #[must_use]
     pub fn new(config: ServerConfig) -> Self {
+        Self::with_trusted_proxy(config, None)
+    }
+
+    /// Builds state honouring `X-Forwarded-For` only when the direct
+    /// peer is exactly `trusted_proxy`. Default (and recommended unless
+    /// a proxy really fronts the binary): `None` — forwarded headers
+    /// are ignored, so they cannot be spoofed to dodge the throttle.
+    #[must_use]
+    pub fn with_trusted_proxy(config: ServerConfig, trusted_proxy: Option<IpAddr>) -> Self {
         Self {
             config: Arc::new(config),
             store: Arc::new(std::sync::Mutex::new(MemoryStore::new())),
             rng: Arc::new(std::sync::Mutex::new(OsRandomSource::new())),
-            throttle: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            throttle: Arc::new(std::sync::Mutex::new(Throttle::default())),
+            trusted_proxy,
         }
     }
 }
 
 /// OS randomness for the rare core draws (pairing ids, delivery batches).
-/// Unix reads `/dev/urandom`; other platforms fall back to a counter mixed
-/// with time and pid — self-host grade only, documented here rather than
-/// hidden. Never used for keys (clients own all key material).
-pub struct OsRandomSource {
-    counter: u64,
-    state: u64,
-}
+/// Unix reads `/dev/urandom` and **errors** when it cannot — there is no
+/// seeded fallback (slice-5 review M5: pairing ids name sessions that
+/// unauthenticated routes act on). Never used for keys (clients own all
+/// key material).
+pub struct OsRandomSource;
 
 impl OsRandomSource {
-    /// Seeds the fallback mixer from time and pid.
+    /// An empty source (no seed state; every draw reads the OS).
     #[must_use]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "native adapter: wall clock is the input source"
-    )]
-    pub fn new() -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
-        Self {
-            counter: 0,
-            state: nanos ^ (u64::from(std::process::id()) << 32) | 1,
-        }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
@@ -90,30 +124,29 @@ impl RandomSource for OsRandomSource {
     fn fill(&mut self, dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
         #[cfg(unix)]
         {
-            use std::io::Read;
-            if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
-                file.read_exact(dest)
-                    .map_err(|e| delu_ports::PortError::Io(e.to_string()))?;
-                return Ok(());
-            }
+            fill_from_urandom(dest)
         }
-        self.counter = self.counter.wrapping_add(1);
-        for chunk in dest.chunks_mut(8) {
-            // xorshift64 star
-            let mut x = self.state ^ self.counter.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-            x ^= x >> 12;
-            x ^= x << 25;
-            x ^= x >> 27;
-            self.state = x | 1;
-            let bytes = x.wrapping_mul(0x2545_F491_4F6C_DD1D).to_le_bytes();
-            chunk.copy_from_slice(&bytes[..chunk.len()]);
+        #[cfg(not(unix))]
+        {
+            let _ = dest;
+            Err(delu_ports::PortError::Io(
+                "no OS randomness source on this platform".into(),
+            ))
         }
-        Ok(())
     }
 }
 
+#[cfg(unix)]
+fn fill_from_urandom(dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
+    use std::io::Read;
+    let mut file = std::fs::File::open("/dev/urandom")
+        .map_err(|e| delu_ports::PortError::Io(e.to_string()))?;
+    file.read_exact(dest)
+        .map_err(|e| delu_ports::PortError::Io(e.to_string()))
+}
+
 /// Builds the router: one fallback handler for the whole route table (the
-/// core owns routing), plus a 413 guard ahead of the body read.
+/// core owns routing).
 pub fn router(state: AxumState) -> Router {
     Router::new().fallback(dispatch).with_state(state)
 }
@@ -128,72 +161,131 @@ fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// Fixed-window per-source throttle: keyed by (source, class), window =
-/// unix minute. Returns true when allowed. Windows map stays bounded by
-/// live sources in the current and previous minute (stale keys dropped on
-/// insert).
-fn throttle_allow(state: &AxumState, source: &str, class: SourceClass, now: i64) -> bool {
-    let window = u64::try_from(now.div_euclid(60_000)).unwrap_or(0);
-    let mut windows = state
+fn window_of(now: i64) -> u64 {
+    u64::try_from(now.div_euclid(60_000)).unwrap_or(0)
+}
+
+/// Counts one hit and returns true when allowed. Sweeps stale windows
+/// only on a minute change; refuses new keys once the table is full.
+fn throttle_allow(state: &AxumState, key: &ThrottleKey, limit: u32, now: i64) -> bool {
+    let window = window_of(now);
+    let mut throttle = state
         .throttle
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    windows.retain(|_, (w, _)| *w + 1 >= window);
-    let entry = windows
-        .entry((source.to_owned(), class))
-        .or_insert((window, 0));
+    if window != throttle.swept_window {
+        throttle.map.retain(|_, (w, _)| *w + 1 >= window);
+        throttle.swept_window = window;
+    }
+    if !throttle.map.contains_key(key) && throttle.map.len() >= MAX_THROTTLE_ENTRIES {
+        return false;
+    }
+    let entry = throttle.map.entry(key.clone()).or_insert((window, 0));
     if entry.0 != window {
         *entry = (window, 0);
     }
     entry.1 += 1;
-    entry.1 <= class.limit()
+    entry.1 <= limit
 }
 
+/// Current count for a key without counting (auth-failure pre-check).
+fn throttle_count(state: &AxumState, key: &ThrottleKey, now: i64) -> u32 {
+    let window = window_of(now);
+    let throttle = state
+        .throttle
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    throttle
+        .map
+        .get(key)
+        .filter(|(w, _)| *w == window)
+        .map_or(0, |(_, count)| *count)
+}
+
+fn json_error(status: u16, code: &str, message: &str) -> HttpResponse {
+    to_http(Response::json(
+        status,
+        serde_json::json!({"error": {"code": code, "message": message}}),
+    ))
+}
+
+fn rate_limited() -> HttpResponse {
+    let mut response = json_error(
+        429,
+        "rate_limited",
+        "Too many unauthenticated requests from this source.",
+    );
+    response.headers_mut().insert(
+        axum::http::header::RETRY_AFTER,
+        axum::http::HeaderValue::from_static("60"),
+    );
+    response
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyReadError {
+    TooLarge,
+    Broken,
+}
+
+/// Reads the request body through a counted stream: stops at the cap
+/// (413) and surfaces a mid-stream failure as its own error (400) —
+/// never an empty body handed to the core.
+async fn read_body_capped(
+    req: &mut HttpRequest<Body>,
+    cap: usize,
+) -> Result<Vec<u8>, BodyReadError> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut stream = std::mem::take(req.body_mut()).into_data_stream();
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(data) => {
+                if buf.len() + data.len() > cap {
+                    return Err(BodyReadError::TooLarge);
+                }
+                buf.extend_from_slice(&data);
+            }
+            Err(_) => return Err(BodyReadError::Broken),
+        }
+    }
+    Ok(buf)
+}
+
+fn declared_too_large(req: &HttpRequest<Body>, cap: usize) -> bool {
+    req.headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_some_and(|n| n > cap)
+}
+
+/// Declared-length pre-check plus counted read (413 over the route cap,
+/// 400 on a broken stream — see [`body_error_response`]).
+async fn read_capped(req: &mut HttpRequest<Body>, cap: usize) -> Result<Vec<u8>, BodyReadError> {
+    if declared_too_large(req, cap) {
+        return Err(BodyReadError::TooLarge);
+    }
+    read_body_capped(req, cap).await
+}
+
+fn body_error_response(error: BodyReadError) -> HttpResponse {
+    match error {
+        BodyReadError::TooLarge => json_error(
+            413,
+            "body_too_large",
+            "Request body exceeds the adapter cap.",
+        ),
+        BodyReadError::Broken => {
+            json_error(400, "bad_request", "The request body could not be read.")
+        }
+    }
+}
 async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) -> HttpResponse {
     let method = req.method().as_str().to_owned();
     let path = req
         .uri()
         .path_and_query()
         .map_or_else(|| req.uri().path().to_owned(), |pq| pq.as_str().to_owned());
-    // Body cap before buffering: declared length first, actual length after.
-    let declared = req
-        .headers()
-        .get(axum::http::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<usize>().ok());
-    if declared.is_some_and(|n| n > ADAPTER_BODY_CAP) {
-        return to_http(Response::json(
-            413,
-            serde_json::json!({"error": {"code": "body_too_large", "message": "Request body exceeds the adapter cap."}}),
-        ));
-    }
-    let source = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map_or_else(|| "unknown".to_owned(), |c| c.0.ip().to_string());
-    let now = now_ms();
-    if let Some(class) = unauth_class(&method, &path)
-        && !throttle_allow(&state, &source, class, now)
-    {
-        let mut response = to_http(Response::json(
-            429,
-            serde_json::json!({"error": {"code": "rate_limited", "message": "Too many unauthenticated requests from this source."}}),
-        ));
-        response.headers_mut().insert(
-            axum::http::header::RETRY_AFTER,
-            axum::http::HeaderValue::from_static("60"),
-        );
-        return response;
-    }
-    let body = axum::body::to_bytes(std::mem::take(req.body_mut()), ADAPTER_BODY_CAP * 2)
-        .await
-        .unwrap_or_default();
-    if body.len() > ADAPTER_BODY_CAP {
-        return to_http(Response::json(
-            413,
-            serde_json::json!({"error": {"code": "body_too_large", "message": "Request body exceeds the adapter cap."}}),
-        ));
-    }
     let headers: Vec<(String, String)> = req
         .headers()
         .iter()
@@ -204,24 +296,222 @@ async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) ->
                 .map(|v| (name.as_str().to_owned(), v.to_owned()))
         })
         .collect();
+    // Source identity: the socket peer. No ConnectInfo is a wiring bug
+    // (bare oneshot) — refuse rather than share one "unknown" bucket.
+    let Some(peer) = req.extensions().get::<ConnectInfo<SocketAddr>>() else {
+        return json_error(
+            503,
+            "internal_error",
+            "Missing connection info; refusing the request.",
+        );
+    };
+    let mut source_ip = peer.0.ip();
+    if state.trusted_proxy == Some(peer.0.ip())
+        && let Some(xff) = crate::adapter_support::header_value(&headers, "X-Forwarded-For")
+        && let Ok(forwarded) = xff.split(',').next().unwrap_or("").trim().parse::<IpAddr>()
+    {
+        source_ip = forwarded;
+    }
+    let source = source_key(&source_ip.to_string());
+    let now = now_ms();
+    let cap = body_cap_for(&method, &path);
+    if is_creation(&method, &path) {
+        return dispatch_creation(&state, &mut req, method, path, headers, &source, cap, now).await;
+    }
+    if signed_route(&method, &path) {
+        return dispatch_signed(&state, &mut req, method, path, headers, &source, cap, now).await;
+    }
+    dispatch_other(&state, &mut req, method, path, headers, source, cap, now).await
+}
+
+/// Vault creation: rare and gated in the core, but attempted floods
+/// (gate-secret guessing) are throttled per source and per vault id
+/// before the store, and the body cap is the small one.
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_creation(
+    state: &AxumState,
+    req: &mut HttpRequest<Body>,
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    source: &str,
+    cap: usize,
+    now: i64,
+) -> HttpResponse {
+    if !throttle_allow(
+        state,
+        &ThrottleKey::Source(source.to_owned(), SourceClass::Signed),
+        SourceClass::Signed.limit(),
+        now,
+    ) {
+        return rate_limited();
+    }
+    let body = match read_capped(req, cap).await {
+        Ok(body) => body,
+        Err(error) => return body_error_response(error),
+    };
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body)
+        && let Some(id) = value.get("vault_id").and_then(serde_json::Value::as_str)
+        && crate::adapter_support::canonical_vault_id(id).is_some()
+        && !throttle_allow(
+            state,
+            &ThrottleKey::VaultBudget(id.to_owned()),
+            VAULT_BUDGET_PER_MIN,
+            now,
+        )
+    {
+        return rate_limited();
+    }
+    if !signature_shape_ok(&headers) {
+        return json_error(
+            401,
+            "bad_signature",
+            "The request signature did not verify.",
+        );
+    }
+    run_core(state, method, path, headers, body, now)
+}
+
+/// Signed routes: refuse unsigned traffic here (401, store untouched)
+/// and throttle it per source + per vault; well-formed traffic goes to
+/// the core under the per-vault bad-signature budget.
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_signed(
+    state: &AxumState,
+    req: &mut HttpRequest<Body>,
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    source: &str,
+    cap: usize,
+    now: i64,
+) -> HttpResponse {
+    let vault_text = vault_segment(&path).unwrap_or_default().to_owned();
+    let auth_fail_key = ThrottleKey::VaultAuthFail(vault_text.clone());
+    if declared_too_large(req, cap) {
+        return json_error(
+            413,
+            "body_too_large",
+            "Request body exceeds the adapter cap.",
+        );
+    }
+    if throttle_count(state, &auth_fail_key, now) >= AUTH_FAIL_PER_MIN {
+        return rate_limited();
+    }
+    if !signature_shape_ok(&headers) {
+        let source_ok = throttle_allow(
+            state,
+            &ThrottleKey::Source(source.to_owned(), SourceClass::Signed),
+            SourceClass::Signed.limit(),
+            now,
+        );
+        let vault_ok = throttle_allow(
+            state,
+            &ThrottleKey::VaultBudget(vault_text),
+            VAULT_BUDGET_PER_MIN,
+            now,
+        );
+        if !source_ok || !vault_ok {
+            return rate_limited();
+        }
+        return json_error(
+            401,
+            "bad_signature",
+            "The request signature did not verify.",
+        );
+    }
+    let body = match read_capped(req, cap).await {
+        Ok(body) => body,
+        Err(error) => return body_error_response(error),
+    };
+    let response = run_core_inner(state, method, path, headers, body, now);
+    if response.status == 401 && is_bad_signature(&response.body) {
+        let _ = throttle_allow(state, &auth_fail_key, AUTH_FAIL_PER_MIN, now);
+    }
+    to_http(response)
+}
+
+/// Everything else: unauthenticated classes get the per-source throttle
+/// plus the per-vault budget before the body is read; unknown routes
+/// fall through to the core's 404.
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_other(
+    state: &AxumState,
+    req: &mut HttpRequest<Body>,
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    source: String,
+    cap: usize,
+    now: i64,
+) -> HttpResponse {
+    let vault_text = vault_segment(&path).unwrap_or_default().to_owned();
+    if let Some(class) = unauth_class(&method, &path) {
+        if !throttle_allow(
+            state,
+            &ThrottleKey::Source(source, class),
+            class.limit(),
+            now,
+        ) {
+            return rate_limited();
+        }
+        if !vault_text.is_empty()
+            && !throttle_allow(
+                state,
+                &ThrottleKey::VaultBudget(vault_text),
+                VAULT_BUDGET_PER_MIN,
+                now,
+            )
+        {
+            return rate_limited();
+        }
+    }
+    let body = match read_capped(req, cap).await {
+        Ok(body) => body,
+        Err(error) => return body_error_response(error),
+    };
+    run_core(state, method, path, headers, body, now)
+}
+
+fn is_bad_signature(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .is_ok_and(|value| value["error"]["code"].as_str() == Some("bad_signature"))
+}
+
+fn run_core(
+    state: &AxumState,
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    now: i64,
+) -> HttpResponse {
+    to_http(run_core_inner(state, method, path, headers, body, now))
+}
+
+fn run_core_inner(
+    state: &AxumState,
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    now: i64,
+) -> Response {
     let core_request = Request {
         method,
         path,
         headers,
-        body: body.to_vec(),
+        body,
     };
-    let response = {
-        let mut store = state
-            .store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut rng = state
-            .rng
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        handle(&mut *store, &state.config, &core_request, now, &mut *rng)
-    };
-    to_http(response)
+    let mut store = state
+        .store
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut rng = state
+        .rng
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    handle(&mut *store, &state.config, &core_request, now, &mut *rng)
 }
 
 // No background purge sweep here: the Store trait offers no vault
@@ -240,4 +530,58 @@ fn to_http(response: Response) -> HttpResponse {
             Response::json(500, serde_json::json!({"error": {"code": "internal", "message": "Response build failed."}})).body,
         ))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_state() -> AxumState {
+        AxumState::new(ServerConfig {
+            origin: "http://127.0.0.1:8787".into(),
+            creation_gate: crate::CreationGate::Closed,
+            limits: crate::Limits::default(),
+            challenge_secret: [7u8; 32],
+        })
+    }
+
+    #[test]
+    fn throttle_table_is_bounded_new_sources_refused_at_the_cap() {
+        let state = test_state();
+        let now = 60_000 * 10;
+        for i in 0..(MAX_THROTTLE_ENTRIES + 200) {
+            let key = ThrottleKey::Source(format!("src-{i}"), SourceClass::SlotChallenge);
+            throttle_allow(&state, &key, 60, now);
+        }
+        let len = state.throttle.lock().unwrap().map.len();
+        assert!(len <= MAX_THROTTLE_ENTRIES, "table grew to {len}");
+        // A known source still counts correctly at the bound.
+        let known = ThrottleKey::Source("src-0".into(), SourceClass::SlotChallenge);
+        assert!(throttle_allow(&state, &known, 60, now));
+    }
+
+    #[test]
+    fn throttle_sweeps_stale_windows_when_the_minute_changes() {
+        let state = test_state();
+        let t0 = 60_000 * 10;
+        for i in 0..100 {
+            let key = ThrottleKey::Source(format!("old-{i}"), SourceClass::Pairing);
+            assert!(throttle_allow(&state, &key, 120, t0));
+        }
+        // Five minutes later the first call sweeps the old windows out.
+        let fresh = ThrottleKey::Source("fresh".into(), SourceClass::Pairing);
+        assert!(throttle_allow(&state, &fresh, 120, t0 + 5 * 60_000));
+        let len = state.throttle.lock().unwrap().map.len();
+        assert!(len <= 2, "stale windows survived the sweep: {len}");
+    }
+
+    #[test]
+    fn os_random_source_fills_on_unix() {
+        #[cfg(unix)]
+        {
+            let mut source = OsRandomSource::new();
+            let mut buf = [0u8; 16];
+            source.fill(&mut buf).unwrap();
+        }
+    }
 }
