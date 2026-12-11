@@ -490,15 +490,29 @@ pub(crate) struct TagIndex {
 
 /// Indexes the tags of these notes' texts (front matter included), by entry. A tag is one name
 /// whatever its case; the first spelling met is shown.
+#[cfg(test)]
 pub(crate) fn tag_index(texts: impl Iterator<Item = (usize, String)>) -> TagIndex {
+    build_tag_index(texts.map(|(ix, text)| {
+        (
+            ix,
+            delu_md::tags(&text)
+                .into_iter()
+                .map(|t| t.name)
+                .collect::<Vec<String>>(),
+        )
+    }))
+}
+
+/// The tag index from per-note tag names (display spellings, in entry order).
+fn build_tag_index(parsed: impl Iterator<Item = (usize, Vec<String>)>) -> TagIndex {
     let mut counts: std::collections::HashMap<String, (String, usize)> = Default::default();
     let mut notes = Vec::new();
-    for (ix, text) in texts {
+    for (ix, names) in parsed {
         let mut seen: Vec<String> = Vec::new();
-        for t in delu_md::tags(&text) {
-            let key = t.name.to_lowercase();
+        for name in names {
+            let key = name.to_lowercase();
             if !seen.contains(&key) {
-                counts.entry(key.clone()).or_insert((t.name, 0)).1 += 1;
+                counts.entry(key.clone()).or_insert((name, 0)).1 += 1;
                 seen.push(key);
             }
         }
@@ -512,6 +526,15 @@ pub(crate) fn tag_index(texts: impl Iterator<Item = (usize, String)>) -> TagInde
             .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
     });
     TagIndex { counts, notes }
+}
+
+/// The palette tag cache (A13-08): per-entry tag names keyed by
+/// (modified, body allocation, body length), so a library change re-parses
+/// only the entries that changed instead of every note's body.
+pub(crate) struct TagCache {
+    generation: u64,
+    per_entry: std::collections::HashMap<String, ((u64, usize, usize), Vec<String>)>,
+    index: std::rc::Rc<TagIndex>,
 }
 
 /// Which child of the list holds row `ix`: group titles and the spacer closing each group count too.
@@ -698,20 +721,27 @@ pub(crate) fn frequent_commands(ctx: CmdCtx) -> Vec<usize> {
         .collect()
 }
 
-/// Where `q` (lowercase) occurs in `text`, ignoring case.
+/// Where `q` (lowercase) occurs in `text`, ignoring case: search's one
+/// folding helper, so a highlight never disagrees with the hit list.
 pub(crate) fn hits(text: &str, q: &str) -> Vec<Range<usize>> {
-    if q.is_empty() {
-        return vec![];
+    crate::search::find_all_ci(text, q)
+}
+
+/// The snippet a note row shows under its title: the first block of the
+/// body's match, cut at 56 chars. None when the title itself matched (the
+/// row shows the folder instead) or the body does not.
+fn note_snippet(e: &crate::store::Entry, q: &str) -> Option<String> {
+    if !hits(&display_title(&e.title), q).is_empty() {
+        return None;
     }
-    let lower = text.to_lowercase();
-    // Lowercasing can change byte lengths; fall back to no highlight rather than slice wrongly.
-    if lower.len() != text.len() {
-        return vec![];
+    let (t, _) = crate::search::snippet(&e.body, q, Default::default())?;
+    let first = t.split('\u{a0}').next().unwrap_or("").trim().to_owned();
+    let cut = first.char_indices().nth(56).map_or(first.len(), |(b, _)| b);
+    if cut < first.len() {
+        Some(format!("{}\u{2026}", &first[..cut]))
+    } else {
+        Some(first)
     }
-    lower
-        .match_indices(q)
-        .map(|(i, m)| i..i + m.len())
-        .collect()
 }
 
 /// The soft shadow of transient layers (design notes: one shadow recipe): 0 16 40 -16 on ink.
@@ -791,6 +821,15 @@ fn marked(
     StyledText::new(text).with_runs(runs)
 }
 
+/// What a note row shows under its title, computed once with the rows
+/// (A13-06): the snippet text (lowercasing the body per frame is the cost)
+/// and the folder's name (one map lookup, not a scan per row per frame).
+#[derive(Clone, Default)]
+pub(crate) struct RowSub {
+    snippet: Option<String>,
+    folder: Option<String>,
+}
+
 /// The palette's rows with what they were computed from: the query as typed, the library
 /// generation and the case option. Same key, same rows.
 pub(crate) struct RowsMemo {
@@ -800,6 +839,8 @@ pub(crate) struct RowsMemo {
     /// The place's context (B3-49): the same query on the Graph offers other commands than on a note.
     ctx: u8,
     rows: std::rc::Rc<Vec<Row>>,
+    /// [`RowSub`] per row of `rows`, same order.
+    subs: std::rc::Rc<Vec<RowSub>>,
 }
 
 impl Workspace {
@@ -823,14 +864,49 @@ impl Workspace {
             return m.rows.clone();
         }
         let rows = std::rc::Rc::new(self.compute_palette_rows(ctx, cx));
+        let subs = std::rc::Rc::new(self.palette_subs(&rows, text));
         *self.palette_memo.borrow_mut() = Some(RowsMemo {
             raw: text.clone(),
             generation,
             case,
             ctx: ctx as u8,
             rows: rows.clone(),
+            subs,
         });
         rows
+    }
+
+    /// Each row's [`RowSub`]: for a note, the snippet `palette_row` shows
+    /// under its title (when the title itself did not match) and its folder's
+    /// name, looked up in one id map built here, not per row per frame.
+    fn palette_subs(&self, rows: &[Row], raw: &str) -> Vec<RowSub> {
+        let raw = raw.trim();
+        let q = if raw.starts_with('#') {
+            String::new()
+        } else {
+            raw.trim_start_matches('>').trim().to_lowercase()
+        };
+        let by_id: std::collections::HashMap<&str, &crate::store::Entry> =
+            self.entries.iter().map(|e| (e.id.as_str(), e)).collect();
+        rows.iter()
+            .map(|r| {
+                let Row::Note(i) = r else {
+                    return RowSub::default();
+                };
+                let Some(e) = self.entries.get(*i) else {
+                    return RowSub::default();
+                };
+                RowSub {
+                    snippet: note_snippet(e, &q),
+                    folder: e
+                        .meta
+                        .parent
+                        .as_ref()
+                        .and_then(|pid| by_id.get(pid.as_str()))
+                        .map(|x| display_title(&x.title).to_string()),
+                }
+            })
+            .collect()
     }
 
     /// Where the palette is: a note's commands need the note (B3-49).
@@ -936,30 +1012,51 @@ impl Workspace {
         rows
     }
 
-    /// The library's tags, read again only when the library changed (the first "#" of a session reads
-    /// every note's front matter once; their text is plain, with no front matter, in `entries`).
+    /// The library's tags for this entries generation. Only entries whose
+    /// (modified, body) changed since the cached generation are re-parsed;
+    /// the counts are rebuilt from every entry's cached names (A13-08).
+    /// Their text is plain, with no front matter, in `entries`: the front
+    /// matter comes from the store per entry, as before.
     pub(crate) fn palette_tags(&self) -> std::rc::Rc<TagIndex> {
         let generation = self.entries.generation();
-        if let Some((g, t)) = self.palette_tags.borrow().as_ref()
-            && *g == generation
         {
-            return t.clone();
+            let cache = self.palette_tags.borrow();
+            if let Some(c) = cache.as_ref()
+                && c.generation == generation
+            {
+                return c.index.clone();
+            }
         }
-        let index = std::rc::Rc::new(tag_index(
-            (0..self.entries.len())
-                .filter(|&i| {
-                    let e = &self.entries[i];
-                    e.note.is_none() && !e.meta.attachment()
-                })
-                .map(|i| {
-                    let e = &self.entries[i];
-                    (
-                        i,
-                        format!("{}{}", self.store.front_matter_of(&e.id), e.body),
-                    )
-                }),
-        ));
-        *self.palette_tags.borrow_mut() = Some((generation, index.clone()));
+        let mut old = self
+            .palette_tags
+            .borrow_mut()
+            .take()
+            .map_or_else(Default::default, |c| c.per_entry);
+        let mut per_entry = std::collections::HashMap::with_capacity(self.entries.len());
+        let mut parsed: Vec<(usize, Vec<String>)> = Vec::new();
+        for (i, e) in self.entries.iter().enumerate() {
+            if e.note.is_some() || e.meta.attachment() {
+                continue;
+            }
+            // The body Arc's identity: an unchanged entry keeps its Arc when
+            // the list is rebuilt around it, a changed one gets a new one.
+            let key = (e.meta.modified, e.body.as_ptr() as usize, e.body.len());
+            let names = match old.remove(&e.id) {
+                Some((k, names)) if k == key => names,
+                _ => {
+                    let text = format!("{}{}", self.store.front_matter_of(&e.id), e.body);
+                    delu_md::tags(&text).into_iter().map(|t| t.name).collect()
+                }
+            };
+            per_entry.insert(e.id.clone(), (key, names.clone()));
+            parsed.push((i, names));
+        }
+        let index = std::rc::Rc::new(build_tag_index(parsed.into_iter()));
+        *self.palette_tags.borrow_mut() = Some(TagCache {
+            generation,
+            per_entry,
+            index: index.clone(),
+        });
         index
     }
 
@@ -1633,25 +1730,24 @@ impl Workspace {
                 };
                 let title = display_title(&e.title);
                 let title_hits = hits(&title, q);
-                let folder = e
-                    .meta
-                    .parent
+                // Memoized with the rows (A13-06); computed here only if a
+                // caller built the row without the memo.
+                let sub_memo = self
+                    .palette_memo
+                    .borrow()
                     .as_ref()
-                    .and_then(|pid| self.entries.iter().find(|x| &x.id == pid))
-                    .map(|x| display_title(&x.title).to_string());
-                let snippet = title_hits
-                    .is_empty()
-                    .then(|| crate::search::snippet(&e.body, q, Default::default()))
-                    .flatten()
-                    .map(|(t, _)| {
-                        let first = t.split('\u{a0}').next().unwrap_or("").trim().to_owned();
-                        let cut = first.char_indices().nth(56).map_or(first.len(), |(b, _)| b);
-                        if cut < first.len() {
-                            format!("{}\u{2026}", &first[..cut])
-                        } else {
-                            first
-                        }
-                    });
+                    .and_then(|m| m.subs.get(ix).cloned());
+                let (snippet, folder) = match sub_memo {
+                    Some(s) => (s.snippet, s.folder),
+                    None => (
+                        note_snippet(e, q),
+                        e.meta
+                            .parent
+                            .as_ref()
+                            .and_then(|pid| self.entries.iter().find(|x| &x.id == pid))
+                            .map(|x| display_title(&x.title).to_string()),
+                    ),
+                };
                 let sub: Option<AnyElement> = match (snippet, folder) {
                     (Some(s), _) => {
                         let h = hits(&s, q);

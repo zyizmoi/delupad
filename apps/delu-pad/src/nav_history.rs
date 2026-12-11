@@ -775,20 +775,25 @@ pub fn menu() -> Menu {
     }
 }
 
+/// Whether `p` is still in `entries` to open: a note that is a note, a
+/// folder that is a folder. The one existence test behind `nav_exists`,
+/// `step` and the arrow tooltips (A13-11).
+fn place_exists(entries: &[crate::store::Entry], p: &Place) -> bool {
+    match p {
+        Place::Note(id) => entries
+            .iter()
+            .any(|e| e.id == *id && e.meta.folder.is_none()),
+        Place::Folder(id) => entries
+            .iter()
+            .any(|e| e.id == *id && e.meta.folder.is_some()),
+        _ => true,
+    }
+}
+
 impl Workspace {
-    /// Whether `p` is still there to open: a note that is a note, a folder that is a folder.
+    /// Whether `p` is still there to open (see [`place_exists`]).
     pub(crate) fn nav_exists(&self, p: &Place) -> bool {
-        match p {
-            Place::Note(id) => self
-                .entries
-                .iter()
-                .any(|e| e.id == *id && e.meta.folder.is_none()),
-            Place::Folder(id) => self
-                .entries
-                .iter()
-                .any(|e| e.id == *id && e.meta.folder.is_some()),
-            _ => true,
-        }
+        place_exists(&self.entries, p)
     }
 
     /// What the main pane shows now.
@@ -1100,16 +1105,7 @@ impl Workspace {
     fn step(&mut self, dir: Dir, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.nav_menu = None;
         let entries = &self.entries;
-        let exists = |p: &Place| match p {
-            Place::Note(id) => entries
-                .iter()
-                .any(|e| e.id == *id && e.meta.folder.is_none()),
-            Place::Folder(id) => entries
-                .iter()
-                .any(|e| e.id == *id && e.meta.folder.is_some()),
-            _ => true,
-        };
-        let target = self.nav.target(dir, n, exists);
+        let target = self.nav.target(dir, n, |p| place_exists(entries, p));
         // the browser's history is the stack on the web: it steps, popstate tells the app. With no
         // entry of ours before it, the step is the default page, an in-app move: a browser step
         // would leave the app (QA 54 B: a fresh note's Back did nothing).

@@ -39,8 +39,9 @@ const NARROW: f32 = 9.;
 const LINES: usize = 3;
 const LIFE: f32 = 4.;
 const LIFE_ACTION: f32 = 8.;
-/// A toast leaves in about 75 % of `--dur-short` (design-notes section 6), on `--ease-in`.
-const FADE: f32 = 0.12;
+/// A toast leaves over `--dur-short` (design/motion.md, "Toasts": the
+/// time-out fade), on `--ease-in` (A15-02).
+const FADE: f32 = 0.16;
 /// Above the window's bottom edge (DESIGN.md, Toasts: bottom centre).
 const BOTTOM: f32 = 40.;
 
@@ -265,6 +266,16 @@ fn line_w(s: &str, size: f32, window: &Window) -> f32 {
 /// `s` as at most `LINES` lines of the toast's text `width` wide, ending in "…" when cut (GPUI's
 /// `line_clamp` cuts at `LINES` widths, not at where the lines wrap).
 fn clamped(s: &str, width: f32, window: &Window) -> SharedString {
+    // Cached per (width, text) (A15-10): toaster() re-renders every frame
+    // while a toast lives, and shaping is the expensive part.
+    thread_local! {
+        static CLAMPED: std::cell::RefCell<std::collections::HashMap<(u32, String), SharedString>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    let key = (width.to_bits(), s.to_owned());
+    if let Some(hit) = CLAMPED.with(|c| c.borrow().get(&key).cloned()) {
+        return hit;
+    }
     let lines = |s: &str| {
         let run = style(13., window).to_run(s.len());
         window
@@ -277,20 +288,29 @@ fn clamped(s: &str, width: f32, window: &Window) -> SharedString {
             })
             .unwrap_or(1)
     };
-    if lines(s) <= LINES {
-        return s.to_string().into();
-    }
-    let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
-    let (mut lo, mut hi) = (0, ends.len());
-    while lo + 1 < hi {
-        let mid = (lo + hi) / 2;
-        if lines(&format!("{}…", &s[..ends[mid]])) <= LINES {
-            lo = mid
-        } else {
-            hi = mid
+    let out: SharedString = if lines(s) <= LINES {
+        s.to_string().into()
+    } else {
+        let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+        let (mut lo, mut hi) = (0, ends.len());
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2;
+            if lines(&format!("{}…", &s[..ends[mid]])) <= LINES {
+                lo = mid
+            } else {
+                hi = mid
+            }
         }
-    }
-    format!("{}…", s[..ends[lo]].trim_end()).into()
+        format!("{}…", s[..ends[lo]].trim_end()).into()
+    };
+    CLAMPED.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= 64 {
+            c.clear();
+        }
+        c.insert(key, out.clone());
+    });
+    out
 }
 
 /// A toast's clock: what has run, and since when it runs again (None: stopped).
@@ -312,13 +332,20 @@ impl Clock {
         self.elapsed() >= self.life
     }
     fn opacity(&self) -> f32 {
+        // Off (reduced motion) has no fade: fully shown, gone at once (A15-01).
+        if !super::motion::animating() {
+            return 1.;
+        }
         1. - super::motion::ease_in(1. - ((self.life - self.elapsed()) / FADE).clamp(0., 1.))
     }
     fn fading(&self) -> bool {
-        self.since.is_some() && self.elapsed() > self.life - FADE
+        super::motion::animating() && self.since.is_some() && self.elapsed() > self.life - FADE
     }
-    /// How long until the fade starts; None while stopped.
+    /// How long until the fade starts; None while stopped or at Off.
     fn until_fade(&self) -> Option<Duration> {
+        if !super::motion::animating() {
+            return None;
+        }
         self.since
             .map(|_| Duration::from_secs_f32((self.life - FADE - self.elapsed()).max(0.)))
     }
@@ -332,9 +359,13 @@ impl Clock {
             self.since = Some(Instant::now());
         }
     }
-    /// Fade out now, whatever the pointer does.
+    /// Fade out now, whatever the pointer does. At Off it is over at once.
     fn close(&mut self) {
-        self.ran = Duration::from_secs_f32((self.life - FADE).max(self.elapsed().min(self.life)));
+        self.ran = if super::motion::animating() {
+            Duration::from_secs_f32((self.life - FADE).max(self.elapsed().min(self.life)))
+        } else {
+            Duration::from_secs_f32(self.life)
+        };
         self.since = Some(Instant::now());
         self.closing = true;
         self.started = true;
@@ -355,6 +386,9 @@ struct Stack {
     over: bool,
     focus: Option<FocusHandle>,
     prev: Option<FocusHandle>,
+    /// The window this stack belongs to, so `show` can give focus back
+    /// through it when the stack is dropped from another window (A15-08).
+    handle: Option<AnyWindowHandle>,
 }
 
 impl Stack {
@@ -398,14 +432,40 @@ const KEPT: usize = 10;
 
 /// Puts `t` in front of `window`'s stack.
 pub fn show(window: AnyWindowHandle, t: Toast, cx: &mut App) {
+    let id = {
+        let toaster = cx.default_global::<Toaster>();
+        toaster.next += 1;
+        toaster.next
+    };
+    // A window closed with its toasts up is never drawn again: let its stack
+    // go once they are over — but give any focus it holds back first
+    // (A15-08), instead of dropping it silently from this window's show.
+    let dead: Vec<(AnyWindowHandle, Stack)> = {
+        let toaster = cx.default_global::<Toaster>();
+        let ids: Vec<WindowId> = toaster
+            .stacks
+            .iter()
+            .filter(|(_, s)| s.live.iter().all(|l| l.clock.over()))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.into_iter()
+            .filter_map(|wid| {
+                toaster
+                    .stacks
+                    .remove(&wid)
+                    .and_then(|s| s.handle.map(|h| (h, s)))
+            })
+            .collect()
+    };
+    for (handle, mut s) in dead {
+        let _ = handle.update(cx, |_, window, cx| {
+            let to = s.release(window);
+            window.defer(cx, move |window, cx| give_back(to, window, cx));
+        });
+    }
     let toaster = cx.default_global::<Toaster>();
-    toaster.next += 1;
-    let id = toaster.next;
-    // a window closed with its toasts up is never drawn again: let its stack go once they are over
-    toaster
-        .stacks
-        .retain(|_, s| s.live.iter().any(|l| !l.clock.over()));
     let s = toaster.stacks.entry(window.window_id()).or_default();
+    s.handle = Some(window);
     let mut clock = Clock {
         life: t.life(),
         ran: Duration::ZERO,
@@ -598,16 +658,19 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     }
     let s = cx.default_global::<Toaster>().stacks.get_mut(&id)?;
     let (over, focus) = (s.over, s.focus.clone()?);
-    // Delu's hop in a glad toast: frames only while it plays (120 ms wait, then one beat); the
-    // worried mouth turning, the same (its wait, then --dur-medium)
+    // Frames only while something moves: the exit fade (never at Off), or
+    // Delu's hop/worry (Playful only) (A15-01).
     let worry = crate::delu_face::WORRY_WAIT + super::motion::MEDIUM;
-    if s.live.iter().any(|l| l.clock.fading())
-        || s.live
-            .iter()
-            .any(|l| l.toast.glad && l.toast.born.elapsed() < Duration::from_millis(600))
-        || s.live
-            .iter()
-            .any(|l| l.toast.worried && l.toast.born.elapsed() < worry)
+    let playful = super::motion::playful();
+    if super::motion::animating() && s.live.iter().any(|l| l.clock.fading())
+        || playful
+            && (s
+                .live
+                .iter()
+                .any(|l| l.toast.glad && l.toast.born.elapsed() < Duration::from_millis(600))
+                || s.live
+                    .iter()
+                    .any(|l| l.toast.worried && l.toast.born.elapsed() < worry))
     {
         window.request_animation_frame();
     }

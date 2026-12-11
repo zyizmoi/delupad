@@ -284,28 +284,6 @@ impl Workspace {
         token
     }
 
-    /// A step that only places things (`Places`): undone and redone at once, without the libraries' file history.
-    pub(crate) fn remember_places(&mut self, places: Places, label: &'static str) {
-        if places.pins.is_empty() && places.tops.is_none() {
-            return;
-        }
-        self.file_history.next += 1;
-        let token = self.file_history.next;
-        self.file_history.undo.push(Record {
-            token,
-            label,
-            changes: vec![],
-            entries: vec![],
-            across: vec![],
-            tops: vec![],
-            places,
-        });
-        if self.file_history.undo.len() > 100 {
-            self.file_history.undo.remove(0);
-        }
-        self.file_history.redo.clear();
-    }
-
     /// `Places` back (undo) or again (redo): a pin no longer pinned stays as it is.
     fn apply_places(
         &mut self,
