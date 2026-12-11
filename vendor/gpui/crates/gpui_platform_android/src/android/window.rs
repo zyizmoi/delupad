@@ -157,7 +157,7 @@ struct WindowState {
     ime_resynced_at: Option<Instant>,
     /// Whether the app would handle the system Back action (navigation depth > 0).
     back_enabled: bool,
-    /// Predictive Back gesture progress while one is in flight (delu 0153):
+    /// Predictive Back gesture progress while one is in flight (delu 0154):
     /// `Some(0..=1)` between started and committed/cancelled, else `None`.
     back_progress: Option<f32>,
     /// Whether frames drawn now are shown (a surface is alive).
@@ -607,7 +607,7 @@ impl AndroidWindow {
         }
         for event in events {
             match event {
-                // delu 0153: progress is level-triggered — the latest value
+                // delu 0154: progress is level-triggered — the latest value
                 // wins and a frame (demanded below) renders it.
                 super::back_dispatch::BackEvent::Started(progress)
                 | super::back_dispatch::BackEvent::Progressed(progress) => {

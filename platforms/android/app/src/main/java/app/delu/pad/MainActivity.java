@@ -51,7 +51,7 @@ public class MainActivity extends GameActivity {
                 NativeBridge.onBackPressed();
             }
 
-            // Predictive progress (delu 0153, AndroidX Activity 1.8+): forwarded verbatim;
+            // Predictive progress (delu 0154, AndroidX Activity 1.8+): forwarded verbatim;
             // the app decides what follows the finger. Pre-33 these never fire.
             @Override
             public void handleOnBackStarted(androidx.activity.BackEventCompat backEvent) {
