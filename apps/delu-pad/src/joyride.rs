@@ -179,6 +179,9 @@ pub(crate) struct Tour {
     /// Stop 3 borrowed this selection (desktop); restored on exit.
     sel_active: bool,
     saved_sel: Option<delu_doc::editor::core::Selection>,
+    /// The editor `saved_sel` was borrowed from: restored only into that
+    /// same editor, never into a note opened while the tour was up (A13-07).
+    saved_editor: Option<EntityId>,
     /// The first body block, measured at start for the editor anchors.
     first_block: Option<delu_doc::model::BlockId>,
     /// The last drawn card (stop, step ix, step len, x, y, width), for the exit fade.
@@ -197,6 +200,7 @@ impl Tour {
         self.open = true;
         self.sel_active = false;
         self.saved_sel = None;
+        self.saved_editor = None;
         self.last_card = None;
     }
 
@@ -314,6 +318,9 @@ impl Workspace {
                 .or_else(|| units.get(1).or_else(|| units.first()))
                 .map(|u| u.id)
         });
+        // A previous run's borrowed selection goes back first: `start`
+        // clears the saved copy, and discarding it would strand the caret.
+        self.joyride_restore_selection(cx);
         self.joyride.start(deck(opts));
         self.joyride.first_block = first_block;
         cx.notify();
@@ -382,6 +389,7 @@ impl Workspace {
                 return;
             };
             self.joyride.saved_sel = Some(saved);
+            self.joyride.saved_editor = Some(ed.entity_id());
             self.joyride.sel_active = true;
             ed.update(cx, |e, cx| {
                 e.core.sel = Selection {
@@ -395,13 +403,20 @@ impl Workspace {
         }
     }
 
-    /// Gives the borrowed selection back, exactly as it was found.
+    /// Gives the borrowed selection back, exactly as it was found — only
+    /// into the editor it was borrowed from. If the user opened another
+    /// note meanwhile, the saved selection is dropped, not restored into
+    /// the wrong note (A13-07).
     fn joyride_restore_selection(&mut self, cx: &mut Context<Self>) {
         if !self.joyride.sel_active {
             return;
         }
         self.joyride.sel_active = false;
-        if let (Some(ed), Some(saved)) = (self.editor.clone(), self.joyride.saved_sel.take()) {
+        let saved = self.joyride.saved_sel.take();
+        let from = self.joyride.saved_editor.take();
+        if let (Some(ed), Some(saved)) = (self.editor.clone(), saved)
+            && from == Some(ed.entity_id())
+        {
             ed.update(cx, |e, cx| {
                 e.core.sel = saved;
                 cx.notify();

@@ -173,7 +173,7 @@ fn increment_integer(x: &[u8], digits: &[u8]) -> Result<Option<Vec<u8>>, String>
 fn decrement_integer(x: &[u8], digits: &[u8]) -> Result<Option<Vec<u8>>, String> {
     validate_integer(x)?;
     let head = x[0];
-    let last = *digits.last().unwrap();
+    let last = *digits.last().ok_or("empty digits")?;
     let mut digs = x[1..].to_vec();
     let mut borrow = true;
     for i in (0..digs.len()).rev() {

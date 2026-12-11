@@ -288,7 +288,6 @@ fn add_below_row(open: bool, cx: &Context<Editor>) -> MenuItem {
                     && !matches!(sub, Some(BlockSub::Add(_)))
                 {
                     *sub = Some(BlockSub::Add(usize::MAX));
-                    e.size_pick = (0, 0);
                     e.slash_scroll.set_offset(Point::default());
                     cx.notify();
                 }
@@ -532,6 +531,7 @@ impl Editor {
             self.menu_last = None;
             self.slash = None;
             self.dragging = false;
+            self.drop_reminder_panel();
         }
         cx.notify();
     }
@@ -1756,6 +1756,7 @@ impl Editor {
         if !self.page.viewport_bounds().contains(&pos) {
             self.toolbar_hidden = true;
             self.menu = None;
+            self.drop_reminder_panel();
             cx.notify();
         }
     }

@@ -90,7 +90,7 @@ Code asks `motion::level()` and never reads the setting itself: `motion::animati
 2. **Triggered.** A user action or an app event starts it: a key, a click, a note arriving, a file event. A clock never does.
 3. **Input first.** Change state, then animate. Hit areas are at their final place from the first frame. A second action during an animation retargets from the current position; nothing queues.
 4. **Enter is slower than exit.** Arrive in `--dur-short` or `--dur-medium` on `--ease-out`, leave in `--dur-exit` on `--ease-in`.
-5. **Opacity plus one axis.** A surface fades and moves along the axis it came from. No scale on surfaces, no rotation. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page glides by a prepaint x offset and the room is laid out once, when the move lands (motion v2 §2.3). An opening card still pushes neighbours at once.
+5. **Opacity plus one axis.** A surface fades and moves along the axis it came from. No scale on surfaces, no rotation. One exception: the title of a note opened from a row (section 4) moves on both axes and scales as text, never as a surface. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page glides by a prepaint x offset and the room is laid out once, when the move lands (motion v2 §2.3). An opening card still pushes neighbours at once.
 6. **Bounce is for small things.** `--spring-soft` lands things the user was dragging. `--spring-pop` is for marks no bigger than a button. `--spring-hop` belongs to Delu and the pear button. Panels, pages and text never overshoot.
 7. **Focus rings are instant, and so is the caret under a key.** At Playful only, a caret moved by a pointer or a named jump (the palette, a margin note, the outline) glides when the move is more than about a line (§4, "Typing and the caret"); it never lags a typed key.
 8. **One at a time.** At most one decorative animation per surface. A new one replaces the old one.
@@ -117,6 +117,7 @@ The last column is what Gentle plays; Off draws every surface at its end state a
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
 | Open a note | The new note is drawn at once and typable. Its title, chips and body fade from 0 over the first frames; no slide | `--dur-short`, `--ease-out` | Instant |
+| Open a note from a row | The page is drawn at once and typable. A copy of the title travels from the row to the title's place and grows to the title size. The body and chips fade as in Open a note | `--dur-medium`, `ease_move` | Off and Gentle: as Open a note |
 | Switch from the sidebar | Selected row fill moves at once; the page fades as above | | Instant |
 | Back and forward | Same fade. No sideways slide: notes are not pages in a stack on desktop. The rest is under Navigation, below | | Instant |
 | Phone: library to note | The note screen rises 16 px and fades in; back reverses it | `--dur-medium`, `--shift-l` | Fade |
@@ -335,6 +336,7 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 | Undo | The edge goes back to dashed at once; the toast leaves | `--dur-exit` | Same |
 | Zoom buttons, Focus, Tidy | The camera eases: a spring (ζ 0.65, 420 ms) at Playful, `--ease-move` 160 ms at Gentle. Tidy runs the layout once, capped at 3 s on battery. A wheel, pinch or pan stays direct and cancels the move | spring 420 ms / `--ease-move` | Jump |
 | Pan and pinch | Follow the fingers. Momentum is the platform's | | Same |
+| Excerpts at close zoom | Fade with the zoom over the stage band; a late one fades over `--dur-short` | `--dur-short` | Off: no fade (appear and go at the threshold) |
 
 ### Focus mode
 
@@ -563,6 +565,7 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | Margin note arrival and card opening | Built, on the card spring (ζ 0.70, 280 ms). Dismiss fades the card out over the strip, and the strip fades out over its last `--dur-exit` before the 8 s undo window ends (one extra callback). Closing an open card fades its surface out. Pin has Delu's reaction but no card exit |
 | Switch thumb pop | Built |
 | Note open fade, settings page arrival | Built. The settings page's fade is reversible (`motion::Fade`): it arrives 16 px up over `--dur-medium`, and on the way out it stays drawn where it is over `--dur-exit` while the place it returns to is drawn under it |
+| Title travels from a row (§4) | Built: Playful only, behind the Titles travel switch in Appearance. The copy is the editor's own first title line painted transformed (vendor patches 0153, 0155); it fades in over the first quarter while the row keeps its label, the rest of the title fades in over the last 40 %, and Back and Forward never travel |
 | Desktop and tablet sidebar, every screen | Built (motion v2 step 3): the room changes in one layout at the end of the move, the page glides by a prepaint offset (Home, Note, Graph, Settings, Trash and a quick page), a second ⌘\\ turns the move around, Playful glides it (300 ms, no overshoot) with T3's bent edge, Gentle eases it straight, Off is instant. The breadcrumb, the pair and the status bar's path glide by the pane's own edge and land with the page; the toggle is handed over in place |
 | Focus mode | The desktop top bar fades out as the focus strip fades in; the margin notes fade back on leaving. Not built: the margin notes fading out on entering |
 | Graph empty state, node settle, camera, hover | Built. Nodes settle on their spring (ζ 0.60, 520 ms, 9.5 % overshoot) and the camera eases to a pick, Focus and the zoom buttons (ζ 0.65, 420 ms; a wheel, pinch or one-finger pan cancels it). A finger's pan arrives as GPUI's touch-recognized scroll steps and follows it 1:1 on both axes at once (the canvas opts out of the recognizer's dominant-axis lock, which lists keep), and the platform's fling carries the pan on in the same direction after the finger lifts; a tap is a click. Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |

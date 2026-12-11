@@ -282,6 +282,18 @@ impl DrawerFlow {
         self.flinging = false;
     }
 
+    /// delu 0154: a predictive Back gesture owns the drawer — `p` follows the
+    /// gesture progress (open at 0, shut at commit). Motion Off never follows.
+    /// Cancel/commit hand back to the ordinary `show` settle next frame.
+    pub(crate) fn apply_back_progress(&mut self, progress: f32) {
+        if self.level_here() == motion::Level::Off {
+            return;
+        }
+        self.p = super::sheet::back_p(progress);
+        self.run = None;
+        self.drag = None;
+    }
+
     /// Starts (or retargets) the settle toward `open`. Off lands at once; a settle already going
     /// the same way is left alone.
     pub(crate) fn show(&mut self, open: bool, over: std::time::Duration) {
@@ -629,6 +641,15 @@ impl Workspace {
         let ringed = self.tree_lit.as_deref() == Some(id);
         // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
         let hover = super::env(cx).input.hover();
+        // Title travels: this row's label box, recorded at prepaint for the seed.
+        let label_box = (!is_refused && (key == "doc" || key.ends_with("-note"))).then(|| {
+            (
+                self.title_labels.clone(),
+                id.to_string(),
+                label.clone(),
+                px(m.font),
+            )
+        });
         let sel_name = format!("tr-{key}-{id}");
         div()
             .relative()
@@ -690,6 +711,7 @@ impl Workspace {
                     .child(
                         div()
                             .overflow_hidden()
+                            .relative()
                             .text_ellipsis()
                             // the path is a file, so it is mono where the row has no sentence under it
                             .when(is_refused && !two, |d| {
@@ -701,7 +723,23 @@ impl Workspace {
                             .when(cfg!(test) && is_refused, |d| {
                                 d.debug_selector(|| "refused-row".into())
                             })
-                            .child(label),
+                            .child(label)
+                            .when_some(label_box, |d, (labels, key, text, size)| {
+                                d.child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            let mut m = labels.borrow_mut();
+                                            if m.len() > 512 {
+                                                m.clear();
+                                            }
+                                            m.insert(key.clone(), (bounds, text.clone(), size));
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                            }),
                     )
                     .children(sub.map(|s| {
                         div()
@@ -772,7 +810,7 @@ impl Workspace {
                     w.mobile.drawer = false;
                     w.mobile.notify_layer(cx);
                     if open_id == "all-connections" {
-                        w.gx_show_connections(cx);
+                        w.gx_show_connections(window, cx);
                     } else {
                         w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
                     }
@@ -810,6 +848,7 @@ impl Workspace {
                     let from_drawer = w.mobile.drawer;
                     w.mobile.drawer = false;
                     w.mobile.notify_layer(cx);
+                    w.seed_title(&open_id, &open_id, window);
                     if from_drawer {
                         w.open_from_drawer(&open_id, window, cx);
                     } else {
@@ -821,188 +860,65 @@ impl Workspace {
     }
 
     /// The rows the pinned touch sidebar lists: the Today and Inbox sections, Pinned and
-    /// Graph, then the sidebar model's rows under "Notes". (The drawer and the phone
-    /// library virtualise the same rows through `touch_item_row`.)
+    /// Graph, then the sidebar model's rows under "Notes" (the caller draws the label between
+    /// the two halves). Every row is built by `touch_item_row`, as the drawer and the phone
+    /// library build theirs, so the three surfaces cannot drift apart (A12-12).
     fn touch_list(
         &mut self,
         m: Rows,
         phone: bool,
         cx: &mut Context<Self>,
     ) -> (AnyElement, AnyElement) {
-        let ink3 = c(Token::Ink3);
         let now_notes = if phone { self.reader.live().count() } else { 0 };
         let current = if self.view == View::Doc {
             self.current.clone()
         } else {
             None
         };
-        let ic = |name: &'static str| icon(name, 18., ink3).into_any_element();
-        // Today and Inbox: capped sections in place, as on the desktop; Inbox absent at 0.
-        // `head` counts the rows above the "Notes" label, for the active row's scroll offset.
-        let mut q = div().flex_none().flex().flex_col().px(px(8.));
-        let mut head: usize = 0;
-        for kind in [
-            crate::delu_shell::Quick::Today,
-            crate::delu_shell::Quick::Inbox,
-        ] {
-            let n = self.sidebar_model.quick[kind.index()].len();
-            if !kind.present(n) {
-                continue;
-            }
-            head += 1;
-            q = q.child(self.touch_quick_header(kind, m, cx));
-            let (shown, show_all) = self.quick_section_rows(kind, n);
-            for k in 0..shown {
-                head += 1;
-                q = q.child(self.touch_quick_note(kind, k, m, phone, current.as_deref(), cx));
-            }
-            if show_all {
-                head += 1;
-                q = q.child(self.touch_quick_show_all(kind, m, cx));
-            }
-        }
-        head += 1;
-        q = q.child(self.touch_row(
-            "quick",
-            "Pinned",
-            "Pinned".to_string(),
-            None,
-            Some(ic("pin-tack")),
-            None,
-            false,
-            self.view == View::Pinned,
-            false,
-            None,
-            m,
-            cx,
-        ));
-        let graph_on = self.view == View::Graph;
-        head += 1;
-        q = q.child(self.touch_row(
-            "graph",
-            "graph",
-            "Graph".to_string(),
-            None,
-            Some(ic("dl-graph")),
-            None,
-            false,
-            graph_on,
-            false,
-            None,
-            m,
-            cx,
-        ));
         let rows = self.sidebar_model.rows.clone();
+        let layout = self.touch_layout(rows.len(), self.refused.len());
+        let mut q = div().flex_none().flex().flex_col();
+        let mut notes = div().flex_none().flex().flex_col();
+        // `head` counts the rows above the "Notes" label, for the active row's scroll offset
+        let mut head: usize = 0;
+        let mut row_y = 0.;
         let mut active_y = None;
-        // the section rows, Pinned, Graph and the "Notes" label sit in the same scroller above the tree
-        let mut row_y = head as f32 * m.height + NOTE_LABEL_H;
-        let mut notes = div().flex_none().flex().flex_col().px(px(8.));
-        for r in rows.iter() {
-            if let Some(n) = r.hidden {
-                // "Show all n": the notes a `Folder/*` line hides, revealed for the session, as the
-                // desktop sidebar's row does (B2-23). Not a library row: no menu, no count.
-                let folder = r.id.trim_start_matches("more:").to_string();
-                let name = format!("tr-show-all-{}", folder);
-                notes = notes.child(
-                    div()
-                        .id(gpui::SharedString::from(r.id.clone()))
-                        .when(cfg!(test), |d| d.debug_selector(move || name.clone()))
-                        .w_full()
-                        .h(px(m.height))
-                        .flex()
-                        .items_center()
-                        .pl(px(m.lv2))
-                        .pr(px(m.pad))
-                        .rounded(px(m.radius))
-                        .cursor_pointer()
-                        .text_size(px(m.font))
-                        .text_color(ink3)
-                        .hover(|d| d.bg(c(Token::Paper3)))
-                        .child(format!("Show all {n}"))
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            cx.stop_propagation();
-                            w.show_all_folders.insert(folder.clone());
-                            cx.notify();
-                        })),
-                );
-                row_y += m.height;
-                continue;
-            }
-            if r.folder {
-                let fold_id = r.id.clone();
-                let lead = div()
-                    .id(gpui::SharedString::from(format!("fold-{}", r.id)))
-                    .when(cfg!(test), |d| d.debug_selector(|| "folder-fold".into()))
-                    .flex()
-                    .items_center()
-                    .child(icon(
-                        if r.open { "dl-chev-d" } else { "dl-chev-r" },
-                        18.,
-                        c(Token::Ink3),
-                    ))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        cx.stop_propagation();
-                        if !w.expanded.remove(&fold_id) {
-                            w.expanded.insert(fold_id.clone());
-                        }
-                        window.focus(&w.focus, cx);
-                        cx.notify();
-                    }))
-                    .into_any_element();
-                notes = notes.child(self.touch_row(
-                    "doc",
-                    &r.id,
-                    r.title.to_string(),
-                    None,
-                    Some(lead),
-                    r.count,
-                    false,
-                    false,
-                    true,
-                    None,
-                    m,
-                    cx,
-                ));
-            } else {
-                let active = current.as_deref() == Some(r.id.as_str());
-                if active {
-                    active_y = Some(row_y);
+        let mut in_notes = false;
+        for ix in 0..layout.len() {
+            let item = layout.item(ix);
+            match item {
+                TouchItem::Label => {
+                    // the section rows, Pinned, Graph and the label sit in the same scroller
+                    in_notes = true;
+                    row_y = head as f32 * m.height + NOTE_LABEL_H;
+                    continue;
                 }
-                notes = notes.child(self.touch_row(
-                    "doc",
-                    &r.id,
-                    r.title.to_string(),
-                    phone.then(|| note_meta(r, active, if active { now_notes } else { 0 })),
-                    None,
-                    None,
-                    true,
-                    active,
-                    false,
-                    None,
-                    m,
-                    cx,
-                ));
+                TouchItem::Tree(k) => {
+                    let active = rows.get(k).is_some_and(|r| {
+                        r.hidden.is_none() && !r.folder && current.as_deref() == Some(r.id.as_str())
+                    });
+                    if active {
+                        active_y = Some(row_y);
+                    }
+                    row_y += m.height;
+                }
+                _ if !in_notes => head += 1,
+                _ => {}
             }
-            row_y += m.height;
-        }
-        // Files the library could not read: a group of their own after the notes
-        if !self.refused.is_empty() {
-            notes = notes.child(Self::touch_refused_label(self.refused.len(), m));
-            for f in &self.refused {
-                notes = notes.child(self.touch_row(
-                    "refused",
-                    &crate::tree_keys::refused_key(f),
-                    f.rel.clone(),
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    false,
-                    Some(f),
-                    m,
-                    cx,
-                ));
+            let row = self.touch_item_row(
+                item,
+                m,
+                phone,
+                false,
+                &rows,
+                current.as_deref(),
+                now_notes,
+                cx,
+            );
+            if in_notes {
+                notes = notes.child(row);
+            } else {
+                q = q.child(row);
             }
         }
         self.mobile.active_y = active_y;
@@ -1964,6 +1880,20 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// A note-page button was pressed: take the soft keyboard down when one
+    /// is up, so the tap's result (a sheet, a menu, the margin) has the room
+    /// the keyboard was covering. Typing-flow controls (the keyboard toolbar,
+    /// the selection bar, the slash menu, text fields) never call this: they
+    /// keep the IME. No-op with a hardware keyboard or on desktop.
+    pub(crate) fn dismiss_soft_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if super::hide_soft_keyboard(window, cx) {
+            #[cfg(test)]
+            {
+                self.mobile.keyboard_hides = self.mobile.keyboard_hides.wrapping_add(1);
+            }
+        }
+    }
+
     /// Once a frame, whatever the layout: notes the drawer opening or closing. Opening unfolds
     /// the current note's folders and takes the keys from the note: the editor blurs and the
     /// platform hides the soft keyboard, while the caret and selection stay in the document.
@@ -2020,6 +1950,15 @@ impl Workspace {
         {
             ed.update(cx, |e, cx| {
                 e.core.sel = sel;
+                // the note may have been reloaded under the drawer (an outside edit), and a
+                // reload gives every block a new id: a kept place in a block the note no longer
+                // has is brought inside it (A12-14). A place whose blocks are all still there
+                // comes back exactly.
+                if e.core.block(sel.anchor.block).is_none()
+                    || e.core.block(sel.head.block).is_none()
+                {
+                    e.core.fix_selection();
+                }
                 cx.notify();
             });
             // The caret and selection are back in the document, but the keyboard is not: it
@@ -2093,6 +2032,11 @@ impl Workspace {
         self.mobile.drawer_flow.show(open, over);
         if self.mobile.drawer_flow.tick() {
             window.request_animation_frame();
+        }
+        // delu 0154: a predictive Back gesture in flight owns the drawer this
+        // frame; commit/cancel hand it back to the settle above next frame.
+        if let Some(progress) = window.back_progress() {
+            self.mobile.drawer_flow.apply_back_progress(progress);
         }
         let p = self.mobile.drawer_flow.p();
         // Frames-rootcause: the one-shot idle prewarm builds this same tree
@@ -2469,7 +2413,11 @@ impl Workspace {
                                     .child(crate::joyride::anchor_marker(
                                         self.joyride.anchor_cell(crate::joyride::Anchor::Links),
                                     ))
-                                    .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+                                    .on_click(
+                                        cx.listener(|w, _, window, cx| {
+                                            w.gx_toggle_panel(window, cx)
+                                        }),
+                                    )
                             }),
                     )
                     .children(
@@ -2531,15 +2479,17 @@ impl Workspace {
                             // dismissal leaves a press on this button to it (`Popover::dismiss`)
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
-                                cx.listener(move |w, _, _, cx| {
+                                cx.listener(move |w, _, window, cx| {
                                     cx.stop_propagation();
+                                    w.dismiss_soft_keyboard(window, cx);
                                     w.doc_menu = !w.doc_menu;
                                     w.doc_sub = None;
                                     cx.notify();
                                 }),
                             )
                             .on_click(crate::design::focus::keyboard_click(cx.listener(
-                                move |w, _, _, cx| {
+                                move |w, _, window, cx| {
+                                    w.dismiss_soft_keyboard(window, cx);
                                     w.doc_menu = !w.doc_menu;
                                     w.doc_sub = None;
                                     cx.notify();
@@ -2572,8 +2522,11 @@ impl Workspace {
             notes: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w2.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
             }),
-            check: Rc::new(move |_: &mut Window, cx: &mut App| {
-                let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));
+            check: Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = w3.update(cx, |w, cx| {
+                    w.dismiss_soft_keyboard(window, cx);
+                    w.reader_check_me(cx)
+                });
             }),
             speak: Rc::new(move |pos, window: &mut Window, cx: &mut App| {
                 let _ = w4.update(cx, |w, cx| w.voice_press(pos, window, cx));

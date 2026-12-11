@@ -96,6 +96,7 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         draw: None,
         depth: Default::default(),
         card: None,
+        excerpts: None,
     }
 }
 
@@ -146,6 +147,38 @@ fn frame_cost_for_500_notes_and_1000_lines() {
         links.len(),
     );
     assert!(frame_us < 200_000. && tess_us < 400_000.);
+}
+
+/// The structural gate behind the ignored wall-clock benches: at a close zoom
+/// over a 2,000-note scene the frame keeps only the visible subset (a small
+/// fraction of the nodes and lines), so a culling regression fails a normal
+/// test run instead of only showing up in a hand-run bench.
+#[test]
+fn a_close_zoom_frame_keeps_only_the_visible_subset() {
+    let s = grid_scene(2000);
+    let fit = s.fit([1200., 800.], 72.);
+    let near = s.frame(&params(Camera {
+        x: fit.x,
+        y: fit.y,
+        zoom: 8.,
+    }));
+    assert!(
+        near.nodes.len() < 100,
+        "zoomed frame keeps {} of {} nodes",
+        near.nodes.len(),
+        s.nodes.len()
+    );
+    assert!(
+        near.edges.len() < 200,
+        "zoomed frame keeps {} of {} lines",
+        near.edges.len(),
+        s.edges.len()
+    );
+    assert!(
+        near.labels.len() < 100,
+        "zoomed frame keeps {} labels",
+        near.labels.len()
+    );
 }
 
 use super::canvas::{COUNTS, Cells, GraphCanvas, Input, Out, PAINT_NS, PAINT_SAMPLES, Sink};
@@ -210,6 +243,9 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
             animate: false,
             hold: false,
             onboarding: false,
+            excerpts: false,
+            root: None,
+            excerpt_drops: Vec::new(),
         });
     });
     let host = canvas.clone();
@@ -338,6 +374,114 @@ fn the_rest_picture_returns_when_a_move_settles(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_idle_canvas_draws_no_frames(cx: &mut TestAppContext) {
     let (_rig, vcx) = rig(cx, 500);
+    COUNTS.with(|k| k.set((0, 0, 0)));
+    vcx.run_until_parked();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert_eq!(COUNTS.with(Cell::get), (0, 0, 0));
+}
+
+/// Idle with excerpts on screen (slice 1 budget): past the close zoom, a settled canvas
+/// with excerpt lines painted asks for no frames.
+#[gpui::test]
+fn an_idle_canvas_at_close_zoom_draws_no_frames_with_excerpts(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 100);
+    rig.canvas.update(vcx, |c, _| {
+        for i in 0..100 {
+            c.put_excerpt_for_test(
+                &format!("n{i}.md"),
+                [
+                    "the first line of the note".to_owned(),
+                    "and the second line".to_owned(),
+                ],
+            );
+        }
+        if let Some(inp) = &mut c.input {
+            inp.excerpts = true;
+        }
+    });
+    let cam = rig.cells.cam.get().expect("fitted");
+    rig.cells.cam.set(Some(Camera { zoom: 2., ..cam }));
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    let shown = rig.canvas.read_with(vcx, |c, _| c.painted_excerpts());
+    assert!(
+        !shown.is_empty(),
+        "excerpts are on screen before the idle check"
+    );
+    COUNTS.with(|k| k.set((0, 0, 0)));
+    vcx.run_until_parked();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert_eq!(COUNTS.with(Cell::get), (0, 0, 0));
+}
+
+/// Slice 1 budget: excerpts add at most 0.3 ms to a frame's preparation. Manual bench.
+#[test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn frame_cost_with_excerpts() {
+    use super::scene::{ExcerptParams, ExcerptReady};
+    use std::collections::{HashMap, HashSet};
+    use std::rc::Rc;
+    let s = grid_scene(500);
+    let fit = s.fit([1200., 800.], 72.);
+    let cam = Camera { zoom: 2., ..fit };
+    let ready: HashMap<u32, ExcerptReady> = (0..500)
+        .map(|n| {
+            (
+                n,
+                ExcerptReady {
+                    lines: Rc::new([
+                        "the first line of the note body".to_owned(),
+                        "and the second line of it".to_owned(),
+                    ]),
+                    fade: 1.,
+                },
+            )
+        })
+        .collect();
+    let unavail: HashSet<u32> = HashSet::new();
+    let p_without = params(cam);
+    let p_with = Params {
+        excerpts: Some(ExcerptParams {
+            ready: &ready,
+            unavailable: &unavail,
+            hover: None,
+        }),
+        ..params(cam)
+    };
+    let f = s.frame(&p_with);
+    let placed = f.labels.iter().filter(|l| l.excerpt.is_some()).count();
+    let without_us = avg_us(50, || {
+        std::hint::black_box(s.frame(&p_without));
+    });
+    let with_us = avg_us(50, || {
+        std::hint::black_box(s.frame(&p_with));
+    });
+    println!(
+        "graph frame with excerpts ({placed} placed): {with_us:.0} us vs {without_us:.0} us without (delta {:.0} us)",
+        with_us - without_us
+    );
+    assert!(placed > 0, "the bench must actually place excerpts");
+    assert!(
+        with_us <= without_us + 300.,
+        "excerpts add at most 0.3 ms in this dev-profile bench: {with_us} vs {without_us} us"
+    );
+}
+
+/// Gate row 6 (slice 2): a settled canvas with the spike card on screen (static scale,
+/// no sweep) asks for no frames.
+#[gpui::test]
+fn an_idle_canvas_with_a_card_draws_no_frames(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 100);
+    rig.canvas
+        .update(vcx, |c, _| c.set_spike_static(Some(0.71)));
+    let cam = rig.cells.cam.get().expect("fitted");
+    rig.cells.cam.set(Some(Camera { zoom: 8., ..cam }));
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
     COUNTS.with(|k| k.set((0, 0, 0)));
     vcx.run_until_parked();
     vcx.executor()
@@ -564,6 +708,9 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             animate: false,
             hold: false,
             onboarding: false,
+            excerpts: false,
+            root: None,
+            excerpt_drops: Vec::new(),
         });
     });
     let side = cx.new(|_| Side);

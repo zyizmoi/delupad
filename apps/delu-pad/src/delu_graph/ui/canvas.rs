@@ -10,7 +10,8 @@
 //! Idle stays at 0 fps: a frame is asked for only while a layout settles or a hover fades.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use delu_graph::EdgeId;
@@ -18,8 +19,12 @@ use gpui::*;
 
 use super::HoverFade;
 use super::atoms::{c, mono};
+use super::excerpts::{self, Entry, Excerpts};
 use super::paint::{self, Detail, PaintStats, PathCache, View};
-use super::scene::{Camera, Depth, Frame, Params, PathMark, Scene, hit_area, hit_edge, hit_node};
+use super::scene::{
+    Camera, Depth, ExcerptParams, ExcerptReady, Frame, Params, PathMark, Scene, hit_area, hit_edge,
+    hit_excerpt, hit_node,
+};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::motion;
@@ -44,6 +49,18 @@ pub(crate) type Sink = Rc<dyn Fn(Out, &mut App)>;
 /// How long after the last drag step, wheel or pinch the view counts as moving. Then one more frame draws the whole
 /// picture (dashed lines, tiles, every label).
 pub(crate) const SETTLE: std::time::Duration = std::time::Duration::from_millis(160);
+
+/// The first `max_bytes` of `s`, cut on a char boundary (the live head of a note).
+fn head_text(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_owned();
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) && end > 0 {
+        end -= 1;
+    }
+    s[..end].to_owned()
+}
 
 // Tests: make camera moves land at once, as Off does (the OS reduced-motion setting), without touching the
 // thread-global level a parallel test may read.
@@ -93,6 +110,13 @@ pub(crate) struct Input {
     pub(crate) hold: bool,
     /// The first-open card stands over the canvas' top-left: a fit keeps clear of it (F03).
     pub(crate) onboarding: bool,
+    /// "First lines when zoomed in" (graph-zoom slice 1): excerpt boxes past the close
+    /// zoom, read on this device only.
+    pub(crate) excerpts: bool,
+    /// The library folder excerpt reads come from; `None` reads nothing.
+    pub(crate) root: Option<PathBuf>,
+    /// Note paths whose cached excerpt went stale since the last draw.
+    pub(crate) excerpt_drops: Vec<String>,
 }
 
 /// Everything a frame depends on. Equal keys draw the same frame.
@@ -116,6 +140,8 @@ struct Key {
     planes: Depth,
     /// The first-open card stands over the canvas: labels declutter around it (F03).
     card: bool,
+    /// Excerpts (slice 1): the cache version and the late-fade bucket.
+    excerpts: (u64, u32),
 }
 
 impl Key {
@@ -188,6 +214,22 @@ pub(crate) struct GraphCanvas {
     last: Option<(Key, Rc<Frame>)>,
     focus: Option<((u64, u32, u8, u16), Rc<HashSet<u32>>)>,
     near: Option<((u64, u32, u16), Rc<HashSet<u32>>)>,
+    /// Close-zoom excerpts (slice 1): the cache and its in-flight reads. Dropped when
+    /// the Graph closes; saves and moves drop single entries through the input.
+    excerpts: Excerpts,
+    excerpt_tasks: Vec<(u64, Task<()>)>,
+    excerpt_seq: u64,
+    /// THROWAWAY spike (slice 2 gate): shaped card text + sweep start. Dev-seed/test only.
+    #[cfg(any(test, feature = "dev-seed"))]
+    spike_cache: Option<(
+        super::card_spike::SpikeText,
+        super::card_spike::SpikeText,
+        bool,
+    )>,
+    #[cfg(any(test, feature = "dev-seed"))]
+    spike_started: Option<web_time::Instant>,
+    #[cfg(test)]
+    spike_static: Option<f32>,
     /// Tests: stroke the lines again on every paint, as before the cache.
     #[cfg(test)]
     pub(crate) uncached: bool,
@@ -217,6 +259,15 @@ impl GraphCanvas {
             last: None,
             focus: None,
             near: None,
+            excerpts: Excerpts::default(),
+            excerpt_tasks: Vec::new(),
+            excerpt_seq: 0,
+            #[cfg(any(test, feature = "dev-seed"))]
+            spike_cache: None,
+            #[cfg(any(test, feature = "dev-seed"))]
+            spike_started: None,
+            #[cfg(test)]
+            spike_static: None,
             #[cfg(test)]
             uncached: false,
         }
@@ -237,6 +288,204 @@ impl GraphCanvas {
             .as_ref()
             .map(|(_, f)| f.labels.iter().map(|l| l.text.clone()).collect())
             .unwrap_or_default()
+    }
+
+    /// Tests and the web QA probe: the excerpt lines of the frame this canvas last
+    /// painted (empty before the first paint, or when none were placed).
+    #[cfg(any(test, all(target_family = "wasm", feature = "debug-api")))]
+    pub(crate) fn painted_excerpts(&self) -> Vec<String> {
+        self.last
+            .as_ref()
+            .map(|(_, f)| {
+                f.labels
+                    .iter()
+                    .filter(|l| l.style == super::scene::LabelStyle::Excerpt)
+                    .map(|l| l.text.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Drops every cached excerpt (the Graph closed): nothing is held after it.
+    pub(crate) fn clear_excerpts(&mut self) {
+        self.excerpts.clear();
+    }
+
+    /// THROWAWAY (slice 2 gate): whether the card spike sweeps its scale by itself
+    /// (web `?cardspike`, Android dev-seed). Never in release builds.
+    #[cfg(any(test, feature = "dev-seed"))]
+    fn spike_auto(&self) -> bool {
+        #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
+        {
+            if super::card_spike::static_query_scale().is_some() {
+                return false;
+            }
+            if crate::web::query_flag("cardspike") {
+                return true;
+            }
+        }
+        #[cfg(all(feature = "dev-seed", target_os = "android"))]
+        {
+            return true;
+        }
+        false
+    }
+
+    /// THROWAWAY: the spike's scale this frame, if it is showing. Only when a test
+    /// pins it, the web `?cardspike` query asks, or an Android dev-seed build runs:
+    /// zoom alone never shows it (a canvas test or dev-seed run at close zoom used
+    /// to paint the spike unasked). `None` in release builds, which do not compile
+    /// this at all.
+    #[cfg(any(test, feature = "dev-seed"))]
+    fn spike_scale(&mut self, _zoom: f32) -> Option<f32> {
+        #[cfg(test)]
+        if let Some(s) = self.spike_static {
+            return Some(s);
+        }
+        #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
+        if let Some(s) = super::card_spike::static_query_scale() {
+            return Some(s);
+        }
+        if self.spike_auto() {
+            let start = *self
+                .spike_started
+                .get_or_insert_with(web_time::Instant::now);
+            let t = (crate::design::motion::since(start).as_secs_f32() % 12.) / 12.;
+            return Some(0.35 + 0.65 * t);
+        }
+        None
+    }
+
+    /// THROWAWAY: tests pin the spike at one scale (frame/atlas/idle measures).
+    #[cfg(test)]
+    pub(crate) fn set_spike_static(&mut self, scale: Option<f32>) {
+        self.spike_static = scale;
+    }
+
+    /// THROWAWAY: paints the spike card over the graph frame (Latin, or CJK under
+    /// `?cjk` on the web), clipped to the canvas.
+    #[cfg(any(test, feature = "dev-seed"))]
+    fn paint_spike(
+        &mut self,
+        b: Bounds<Pixels>,
+        zoom: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(scale) = self.spike_scale(zoom) else {
+            return;
+        };
+        let dark = crate::theme::dark();
+        if self
+            .spike_cache
+            .as_ref()
+            .is_none_or(|(_, _, prepared_dark)| *prepared_dark != dark)
+        {
+            let (latin, cjk) = super::card_spike::prepare(window);
+            self.spike_cache = Some((latin, cjk, dark));
+        }
+        let cjk = {
+            #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
+            {
+                crate::web::query_flag("cjk")
+            }
+            #[cfg(not(all(feature = "dev-seed", target_family = "wasm")))]
+            {
+                false
+            }
+        };
+        let (latin, cjk_text, _) = self.spike_cache.as_ref().expect("prepared above");
+        let shown = if cjk { cjk_text } else { latin };
+        let origin = point(
+            (b.right() - px(664.)).max(b.origin.x + px(24.)),
+            b.origin.y + px(24.),
+        );
+        super::card_spike::paint_card(shown, origin, scale, b, window, cx);
+    }
+
+    /// THROWAWAY: frames are requested only while the spike sweeps (measurement mode).
+    fn spike_sweeping(&self) -> bool {
+        #[cfg(any(test, feature = "dev-seed"))]
+        {
+            self.spike_auto()
+        }
+        #[cfg(not(any(test, feature = "dev-seed")))]
+        {
+            false
+        }
+    }
+
+    /// Tests: seed a ready excerpt with its lines already wrapped.
+    #[cfg(test)]
+    pub(crate) fn put_excerpt_for_test(&mut self, key: &str, lines: [String; 2]) {
+        let text = lines.join(" ");
+        self.excerpts.insert_read(
+            key,
+            Some(text),
+            web_time::Instant::now() - std::time::Duration::from_secs(1),
+        );
+        if let Some(Entry::Ready { lines: slot, .. }) = self.excerpts.get_mut_entry(key) {
+            *slot = Some(lines);
+        }
+    }
+
+    /// Asks once for each wanted note not yet held: live text first when the note is
+    /// open in the editor (its unsaved text, as `Workspace::reader_note` reads it),
+    /// else the head of its file. The read and the excerpt run off the UI thread; the
+    /// result lands on this entity and notifies once, and its fade is the only frame
+    /// drawn without input.
+    fn ask_excerpts(
+        &mut self,
+        wants: &[(String, String)],
+        root: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        for (rel, title) in wants {
+            if !self.excerpts.ask(rel) {
+                continue;
+            }
+            let live = self.live_excerpt_text(rel, cx);
+            let seq = self.excerpt_seq;
+            self.excerpt_seq = self.excerpt_seq.wrapping_add(1);
+            let rel_read = rel.clone();
+            let title_read = title.clone();
+            let root = root.clone();
+            let task = cx.spawn(async move |this, cx| {
+                let rel_bg = rel_read.clone();
+                let text = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let md = match live {
+                            Some(md) => Some(md),
+                            None => root.and_then(|r| {
+                                super::super::library::read_note_head(&r, &rel_bg, 4096)
+                            }),
+                        };
+                        md.and_then(|md| {
+                            delu_graph::excerpt(&md, &title_read, delu_graph::EXCERPT_CHARS)
+                        })
+                    })
+                    .await;
+                let _ = this.update(cx, |t, cx| {
+                    t.excerpt_tasks.retain(|(id, _)| *id != seq);
+                    t.excerpts
+                        .insert_read(&rel_read, text, web_time::Instant::now());
+                    cx.notify();
+                });
+            });
+            self.excerpt_tasks.push((seq, task));
+        }
+    }
+
+    /// The open note's live Markdown head, when `rel` is the note in the editor.
+    fn live_excerpt_text(&self, rel: &str, cx: &mut Context<Self>) -> Option<String> {
+        let ws = self.ws.as_ref().and_then(WeakEntity::upgrade)?;
+        let w = ws.read(cx);
+        if w.reader.path.as_deref() != Some(rel) {
+            return None;
+        }
+        let (_, md) = w.reader_note(cx)?;
+        Some(head_text(&md, 4096))
     }
 
     /// The web QA probe: the node indexes the last painted frame drew (folded areas are
@@ -402,6 +651,9 @@ impl GraphCanvas {
 
     /// Zooms by `f` about the canvas point `at` (the centre when None).
     pub(crate) fn zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
+        if !f.is_finite() || f <= 0. {
+            return;
+        }
         let Some(cam) = self.cells.cam.get() else {
             return;
         };
@@ -426,6 +678,9 @@ impl GraphCanvas {
     /// `ScrollSource::Touch` steps, and the platform's fling after the finger lifts:
     /// vendor/zed/crates/gpui/src/gestures.rs). Idea-visualisation §7.2: one-finger drag pans the canvas.
     pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
         if dx == 0. && dy == 0. {
             // the stream's own bookkeeping steps (a fling caught, a pinch taking over) move nothing
             return;
@@ -539,7 +794,7 @@ impl GraphCanvas {
             let f = self.cells.frame.borrow();
             let Some(f) = f.as_ref() else { return };
             Out::Click {
-                node: hit_node(f, l, slop),
+                node: hit_node(f, l, slop).or_else(|| hit_excerpt(f, l)),
                 area: hit_area(f, l),
                 edge: hit_edge(f, l, 6.),
             }
@@ -563,6 +818,12 @@ impl GraphCanvas {
         let Some(inp) = self.input.clone() else {
             return;
         };
+        if !inp.excerpt_drops.is_empty() {
+            self.excerpts.apply_drops(&inp.excerpt_drops);
+        }
+        // Wrap arrivals now, with this window to measure with, before the frame key
+        // is read: the version bump from the arrival already distinguishes the frame.
+        self.excerpts.wrap_pending(window);
         let size = [f32::from(b.size.width), f32::from(b.size.height)];
         self.cells.size.set(size);
         let origin = [f32::from(b.origin.x), f32::from(b.origin.y)];
@@ -632,6 +893,7 @@ impl GraphCanvas {
             settle: scene.settle_bits(),
             planes,
             card: inp.onboarding,
+            excerpts: (self.excerpts.version(), self.excerpts.fade_bucket()),
         };
         let frame = match &self.last {
             Some((k, f)) if *k == key => f.clone(),
@@ -658,6 +920,42 @@ impl GraphCanvas {
                         }
                     }
                 });
+                let (ready_map, unavail) = if inp.excerpts {
+                    let mut ready_map: HashMap<u32, ExcerptReady> = HashMap::new();
+                    let mut unavail: HashSet<u32> = HashSet::new();
+                    for (key, entry) in self.excerpts.entries() {
+                        let Some(node) = scene.by_path.get(key.as_str()) else {
+                            continue;
+                        };
+                        match entry {
+                            Entry::Ready {
+                                lines: Some(lines),
+                                at,
+                                ..
+                            } => {
+                                ready_map.insert(
+                                    *node,
+                                    ExcerptReady {
+                                        lines: Rc::new(lines.clone()),
+                                        fade: excerpts::fade_of(*at),
+                                    },
+                                );
+                            }
+                            Entry::None => {
+                                unavail.insert(*node);
+                            }
+                            _ => {}
+                        }
+                    }
+                    (ready_map, unavail)
+                } else {
+                    (HashMap::new(), HashSet::new())
+                };
+                let ex_params = inp.excerpts.then_some(ExcerptParams {
+                    ready: &ready_map,
+                    unavailable: &unavail,
+                    hover: hover_node,
+                });
                 let p = Params {
                     line_margin: PathCache::MARGIN,
                     cam,
@@ -674,12 +972,29 @@ impl GraphCanvas {
                     depth: planes,
                     // the card: left 20 + 320 wide, top 16 (52 under the notice), ~170 tall
                     card: inp.onboarding.then_some([0., 0., 352., 232.]),
+                    excerpts: ex_params,
                 };
                 let f = Rc::new(scene.frame(&p));
                 self.last = Some((key.clone(), f.clone()));
                 f
             }
         };
+        // Reads only for nodes whose box passed the declutter (the frame's wants);
+        // `ask` makes each one once per settled view.
+        if inp.excerpts && !frame.excerpt_wants.is_empty() {
+            let wants: Vec<(String, String)> = frame
+                .excerpt_wants
+                .iter()
+                .filter_map(|&node| {
+                    scene
+                        .nodes
+                        .get(node as usize)
+                        .map(|n| (n.key.as_str().to_owned(), n.title.clone()))
+                })
+                .collect();
+            let root = inp.root.clone();
+            self.ask_excerpts(&wants, root, cx);
+        }
         // the lines are stroked again when their geometry (not their place) changed
         let epoch = key.epoch();
         if self.epoch.as_ref() != Some(&epoch) || self.guard != frame.guard {
@@ -712,6 +1027,8 @@ impl GraphCanvas {
         self.zoom_bits = cam.zoom.to_bits();
         self.stats =
             paint::paint_frame_cached(&frame, b.origin, view, &mut self.paths, detail, window, cx);
+        #[cfg(any(test, feature = "dev-seed"))]
+        self.paint_spike(b, cam.zoom, window, cx);
         *self.cells.frame.borrow_mut() = Some(frame);
         #[cfg(test)]
         COUNTS.with(|k| k.set((k.get().0, k.get().1 + 1, k.get().2)));
@@ -733,6 +1050,8 @@ impl Render for GraphCanvas {
             .is_some_and(|i| i.animate || i.scene.settling())
             || self.hover.moving()
             || self.cam_move.is_some()
+            || self.excerpts.fading()
+            || self.spike_sweeping()
         {
             window.request_animation_frame();
         }

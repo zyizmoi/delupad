@@ -165,7 +165,14 @@ impl AndroidPlatform {
             MainEvent::InitWindow { .. } => self.sync_surface(app, true),
             MainEvent::WindowResized { .. }
             | MainEvent::ContentRectChanged { .. }
-            | MainEvent::InsetsChanged { .. } => self.sync_surface(app, false),
+            | MainEvent::InsetsChanged { .. } => {
+                self.sync_surface(app, false);
+                // delu 0152: the insets were just re-read; let the app re-evaluate
+                // Back enablement now, not at its next frame.
+                if let Some(window) = self.window.borrow().as_ref() {
+                    window.invoke_back_sync();
+                }
+            }
             MainEvent::TerminateWindow { .. } => {
                 if let Some(window) = self.window.borrow().as_ref() {
                     window.detach_surface();
@@ -178,6 +185,10 @@ impl AndroidPlatform {
                 // A resume after a system-bar change may produce no inset event of its own.
                 if matches!(event, MainEvent::Resume { .. }) {
                     self.sync_surface(app, false);
+                    // delu 0152: a resume re-reads the insets; re-evaluate with them.
+                    if let Some(window) = self.window.borrow().as_ref() {
+                        window.invoke_back_sync();
+                    }
                 }
                 self.lifecycle(if matches!(event, MainEvent::Resume { .. }) {
                     AppLifecyclePhase::Foreground
@@ -204,6 +215,8 @@ impl AndroidPlatform {
                 self.sync_surface(app, false);
                 if let Some(window) = self.window.borrow().as_ref() {
                     window.set_appearance(appearance_from_app(app));
+                    // delu 0152: config changes can move the insets too.
+                    window.invoke_back_sync();
                 }
             }
             MainEvent::RedrawNeeded { .. } => {
@@ -400,7 +413,8 @@ impl Platform for AndroidPlatform {
             // While a top-rate request is in force, wake once when it expires to release it; at
             // rest afterwards the loop blocks with no timeout again (one wake-up per release, no
             // heartbeat).
-            let mut timeout = if due { Some(Duration::ZERO) } else { None };
+            // A degraded clock (no Choreographer) paces itself: block until its next frame.
+            let mut timeout = if due { Some(Duration::ZERO) } else { vsync.degraded_wait() };
             if let Some(until) = fast_until {
                 let wait = until
                     .saturating_duration_since(Instant::now())
@@ -473,6 +487,12 @@ impl Platform for AndroidPlatform {
                     fast_until = None;
                 }
                 if fast {
+                    // The display's period now, not at loop start: a fold or an external display
+                    // can change the rate mid-run (repo review V02-08). An atomic load.
+                    let display_interval = self
+                        .active_display
+                        .refresh_interval()
+                        .unwrap_or(display_interval);
                     if hint.is_none() {
                         hint = super::performance_hint::PerformanceHint::start(
                             &frame_threads,
@@ -1007,6 +1027,12 @@ impl PlatformWindow for AndroidWindowHandle {
     }
     fn set_back_enabled(&self, enabled: bool) {
         self.0.set_back_enabled(enabled)
+    }
+    fn set_back_sync_handler(&self, callback: Box<dyn FnMut()>) {
+        self.0.set_back_sync_handler(callback)
+    }
+    fn back_progress(&self) -> Option<f32> {
+        self.0.back_progress()
     }
     fn show_soft_keyboard(&self) {
         self.0.show_soft_keyboard()

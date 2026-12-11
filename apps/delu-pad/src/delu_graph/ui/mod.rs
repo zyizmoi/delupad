@@ -5,8 +5,11 @@
 
 pub(crate) mod atoms;
 pub(crate) mod canvas;
+#[cfg(any(test, feature = "dev-seed"))]
+pub(crate) mod card_spike;
 pub(crate) mod compare;
 pub(crate) mod compass;
+pub(crate) mod excerpts;
 pub(crate) mod graph_view;
 pub(crate) mod lists;
 pub(crate) mod loose;
@@ -233,8 +236,9 @@ pub(crate) struct Memo {
     neighbours: Option<(String, Rc<Vec<delu_graph::Hop>>)>,
     /// A note's proposals.
     proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
-    /// The panel's Linked here for one note at one entries generation: @mentions plus
-    /// [[wiki]] lines, the linking notes parsed once (panel.rs `gx_linked_lines`).
+    /// The panel's Linked here for one note, keyed by its linkers' modified stamps:
+    /// @mentions plus [[wiki]] lines, the linking notes parsed once
+    /// (panel.rs `gx_linked_lines`).
     linked: Option<(String, u64, Rc<Vec<crate::editor::links::Backlink>>)>,
     /// The loose notes, newest first, for the scene (by address) and the library listing (by length).
     pub(crate) loose: Option<((u64, usize, u64), Rc<Vec<loose::LooseRow>>)>,
@@ -242,6 +246,14 @@ pub(crate) struct Memo {
     why: HashMap<delu_graph::EdgeId, Rc<Vec<delu_graph::QuoteView>>>,
     /// The sorted Table rows, keyed by scene, chip mask and sort.
     table: Option<(u64, u16, (usize, bool), Rc<Vec<lists::TableRow>>)>,
+    /// The resolved path mark, keyed by scene, endpoints, route and avoid list:
+    /// `gx_input` runs on every canvas render (every pan step), and resolving the
+    /// path is a graph search. The reveal truncation is applied per call on a
+    /// clone, so the cached mark stays whole. Reset with the model (`gx_changed`).
+    path_mark: Option<((u64, String, String, usize, Vec<String>), Option<PathMark>)>,
+    /// The resolved Show-in-graph edge mark, keyed by scene and edge id (the
+    /// resolution is a linear scan of the scene's lines).
+    edge_mark: Option<((u64, delu_graph::EdgeId), Option<PathMark>)>,
 }
 
 /// One armed live-similarity query (connections slice D): the caret paragraph it is
@@ -274,6 +286,11 @@ pub(crate) struct LiveHit {
     pub(crate) score: f32,
     pub(crate) quote: String,
     pub(crate) hit_text: String,
+    /// The note and paragraph hash that produced this hit, captured when the hits
+    /// were built. "Not related" must log against these, not against whatever text
+    /// is armed now (the caret may have moved to another paragraph since).
+    pub(crate) query_note: delu_graph::NoteKey,
+    pub(crate) query_hash: u64,
     /// True when `quote` is the capped start of `hit_text` (an excerpt).
     pub(crate) cut: bool,
 }
@@ -332,6 +349,9 @@ pub(crate) struct GraphUi {
     /// A path is being drawn: the canvas asks for frames until it is whole.
     pub(crate) revealing: std::cell::Cell<bool>,
     pub(crate) toast: Option<UndoToast>,
+    /// The pending clear of the current toast. Stored (and replaced by each new
+    /// toast) so an earlier toast's timer cannot clear a newer toast early.
+    pub(crate) toast_task: Option<gpui::Task<()>>,
     /// The relation just confirmed and when: its line is drawn in over `--dur-medium`.
     pub(crate) drawn: Option<(delu_graph::EdgeId, web_time::Instant)>,
     /// The "Find a note" field in the top bar, made on first draw, and its subscription and focus marks.
@@ -417,6 +437,7 @@ impl Default for GraphUi {
             peek_close: None,
             revealing: std::cell::Cell::new(false),
             toast: None,
+            toast_task: None,
             drawn: None,
             find_field: None,
             find_subs: Vec::new(),
@@ -522,6 +543,10 @@ impl Workspace {
         // a step between the Graph's own views leaves its place with where it was
         if self.view == View::Graph {
             self.nav_capture(cx);
+        } else if let Some(canvas) = self.gx.canvas.clone() {
+            // A fresh visit starts with no excerpts held (slice 1: the cache lives on
+            // the canvas and is empty while the Graph is closed).
+            canvas.update(cx, |c, _| c.clear_excerpts());
         }
         self.gx.mode = mode;
         self.gx.compare = None;
@@ -626,8 +651,16 @@ impl Workspace {
     /// Back to the note that was open.
     pub(crate) fn gx_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.gx_onboarding_done(cx);
+        self.gx_drop_excerpts(cx);
         // leaves through the history, to the exact place (navigation spec 9.3)
         self.go(crate::nav_history::Dir::Back, window, cx);
+    }
+
+    /// Drops the canvas's cached excerpts (slice 1: memory only, gone on close).
+    pub(crate) fn gx_drop_excerpts(&mut self, cx: &mut Context<Self>) {
+        if let Some(canvas) = self.gx.canvas.clone() {
+            canvas.update(cx, |c, _| c.clear_excerpts());
+        }
     }
 
     /// The world bounds of the drawn layout (nothing before the first scene).
@@ -709,6 +742,11 @@ impl Workspace {
     pub(crate) fn gx_changed(&mut self, cx: &mut Context<Self>) {
         self.gx.dirty = true;
         *self.gx.memo.borrow_mut() = Memo::default();
+        // The peek card indexes the scene by position; a rebuilt scene may have
+        // reordered or shrunk since the click that set it, so it does not survive
+        // a model change (the bounds checks in `gx_peek`/`gx_click` are the second line).
+        self.gx.peek = None;
+        self.gx.peek_close = None;
         if !self.gx.touched.get() {
             self.gx.cam.set(None);
         }
@@ -717,6 +755,13 @@ impl Workspace {
         // redraw it, or it shows the old counts until something else repaints. One redraw per change of the graph.
         if matches!(self.view, View::Graph | View::Doc) || self.gx.note_connections {
             cx.notify();
+        }
+        // Readiness is a trigger the edit clock cannot give: when a build lands
+        // the similarity index (the model arrived while the sheet was shut, or
+        // while the writer sat still), arm the caret paragraph again so its
+        // hits appear in place — and light the Links dot — with no more typing.
+        if self.graph.read(cx).similar_ready() {
+            self.gx_live_arm(cx);
         }
     }
 
@@ -745,27 +790,28 @@ impl Workspace {
     pub(crate) fn gx_path_mark(&self, scene: &Scene, cx: &gpui::App) -> Option<PathMark> {
         let ps = self.gx.path.as_ref()?;
         let (from, to) = (ps.from.as_deref()?, ps.to.as_deref()?);
-        let p = self.graph.read(cx).path_avoiding(from, to, &ps.avoid)?;
-        let mut m = PathMark::default();
-        let push = |n: &delu_graph::Endpoint, m: &mut PathMark| {
-            if let Some(ix) = n.note().and_then(|k| scene.by_path.get(k.as_str())) {
-                m.nodes.push(*ix);
+        let key = (
+            scene.id,
+            from.to_owned(),
+            to.to_owned(),
+            ps.route,
+            ps.avoid.clone(),
+        );
+        let full: Option<Option<PathMark>> = {
+            let memo = self.gx.memo.borrow();
+            match &memo.path_mark {
+                Some((k, m)) if *k == key => Some(m.clone()),
+                _ => None,
             }
         };
-        if let Some(s) = p.steps.first() {
-            push(&s.from, &mut m);
-        }
-        for s in &p.steps {
-            push(&s.to, &mut m);
-        }
-        for w in m.nodes.windows(2) {
-            if let Some(e) = scene.adj[w[0] as usize].iter().find(|e| {
-                let e = &scene.edges[**e as usize];
-                (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0])
-            }) {
-                m.edges.push(*e);
+        let mut m = match full {
+            Some(m) => m?,
+            None => {
+                let resolved = self.resolve_path_mark(scene, cx, from, to);
+                self.gx.memo.borrow_mut().path_mark = Some((key, resolved.clone()));
+                resolved?
             }
-        }
+        };
         // drawn from the start note to the end note, one line after another, 600 ms at most
         // (design/motion.md, "Graph": path reveal); every line at once at the Reduced level
         if crate::design::motion::playful() && !m.edges.is_empty() {
@@ -792,26 +838,76 @@ impl Workspace {
         Some(m)
     }
 
+    /// The whole path mark before the reveal truncation (memoised by the caller).
+    fn resolve_path_mark(
+        &self,
+        scene: &Scene,
+        cx: &gpui::App,
+        from: &str,
+        to: &str,
+    ) -> Option<PathMark> {
+        let ps = self.gx.path.as_ref()?;
+        let p = self.graph.read(cx).path_avoiding(from, to, &ps.avoid)?;
+        let mut m = PathMark::default();
+        let push = |n: &delu_graph::Endpoint, m: &mut PathMark| {
+            if let Some(ix) = n.note().and_then(|k| scene.by_path.get(k.as_str())) {
+                m.nodes.push(*ix);
+            }
+        };
+        if let Some(s) = p.steps.first() {
+            push(&s.from, &mut m);
+        }
+        for s in &p.steps {
+            push(&s.to, &mut m);
+        }
+        for w in m.nodes.windows(2) {
+            if let Some(e) = scene.adj[w[0] as usize].iter().find(|e| {
+                let e = &scene.edges[**e as usize];
+                (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0])
+            }) {
+                m.edges.push(*e);
+            }
+        }
+        Some(m)
+    }
+
     /// The mark of one edge on the canvas: its two notes and the scene line between
     /// them, resolved through the scene's merged lines (the relations each line
     /// carries) the way `gx_path_mark` resolves a path's endpoints and lines.
+    /// Memoised by scene and edge id (see `Memo::edge_mark`).
     pub(crate) fn gx_edge_mark(
         &self,
         scene: &Scene,
         edge: &delu_graph::EdgeId,
     ) -> Option<PathMark> {
-        let ix = scene
-            .edges
-            .iter()
-            .position(|e| e.rels.iter().any(|(_, id, _)| id == edge))? as u32;
-        let line = &scene.edges[ix as usize];
-        if !scene.adj[line.a as usize].contains(&ix) || !scene.adj[line.b as usize].contains(&ix) {
-            return None;
+        let key = (scene.id, edge.clone());
+        {
+            let memo = self.gx.memo.borrow();
+            if let Some((k, m)) = &memo.edge_mark
+                && *k == key
+            {
+                return m.clone();
+            }
         }
-        Some(PathMark {
-            nodes: vec![line.a, line.b],
-            edges: vec![ix],
-        })
+        let resolved = (|| {
+            let ix = scene
+                .edges
+                .iter()
+                .position(|e| e.rels.iter().any(|(_, id, _)| id == edge))?
+                as u32;
+            let line = scene.edges.get(ix as usize)?;
+            if !scene.adj[line.a as usize].contains(&ix)
+                || !scene.adj[line.b as usize].contains(&ix)
+            {
+                return None;
+            }
+            Some(PathMark {
+                nodes: vec![line.a, line.b],
+                edges: vec![ix],
+            })
+        })();
+        self.gx.memo.borrow_mut().edge_mark = Some((key, resolved.clone()));
+        resolved
     }
 
     /// Proposals and tensions in the library (top bar counts), asked once per model change.
@@ -1144,7 +1240,7 @@ impl Workspace {
                 if key == "a" {
                     self.gx_confirm(&card, scope.as_deref(), window, cx);
                 } else {
-                    self.gx_dismiss(&card.edge, cx);
+                    self.gx_dismiss(&card.edge, window, cx);
                 }
             }
             "enter" if matches!(self.gx.mode, Mode::Tensions | Mode::Proposed) => {
@@ -1250,9 +1346,11 @@ impl Workspace {
 
     /// Cmd+Shift+C.
     /// Shows the Connections of the open note: the panel beside it, or the Graph centred on it when no note is open.
-    pub(crate) fn gx_show_connections(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn gx_show_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.current.is_some() {
             self.gx.note_connections = true;
+            self.dismiss_soft_keyboard(window, cx);
+            self.gx_live_arm(cx);
             cx.notify();
         } else {
             self.gx_open(Mode::Graph, cx);
@@ -1261,9 +1359,16 @@ impl Workspace {
 
     /// The note's chip and ⌘⇧C toggle its panel, from any view, whenever a note is open;
     /// with no note open the same command opens the Graph the panel leads to.
-    pub(crate) fn gx_toggle_panel(&mut self, cx: &mut Context<Self>) {
+    /// Opening takes the soft keyboard down (the sheet needs the room) and
+    /// re-arms the live query, so a readiness that landed while the sheet was
+    /// shut is compared by the time the hits are read.
+    pub(crate) fn gx_toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.current.is_some() {
             self.gx.note_connections = !self.gx.note_connections;
+            if self.gx.note_connections {
+                self.dismiss_soft_keyboard(window, cx);
+                self.gx_live_arm(cx);
+            }
             cx.notify();
         } else {
             self.gx_open(Mode::Graph, cx);
@@ -1378,68 +1483,169 @@ mod live_panel_tests {
     #[test]
     fn live_state_covers_every_group_state() {
         let off = EmbedPhase::Off;
+        let state = |cap: MeaningSearch,
+                     pref: bool,
+                     consent: bool,
+                     phase: &EmbedPhase,
+                     pct: Option<u8>,
+                     verifying: bool,
+                     ready: bool,
+                     hits: usize| {
+            live_state(cap, pref, consent, phase, pct, verifying, ready, hits)
+        };
         assert_eq!(
-            live_state(MeaningSearch::DesktopOnly, true, false, &off, true, 3),
+            state(
+                MeaningSearch::DesktopOnly,
+                true,
+                false,
+                &off,
+                None,
+                false,
+                true,
+                3
+            ),
             LiveState::DesktopOnly
         );
         assert_eq!(
-            live_state(MeaningSearch::NeedsDownload, false, false, &off, false, 0),
+            state(
+                MeaningSearch::NeedsDownload,
+                false,
+                false,
+                &off,
+                None,
+                false,
+                false,
+                0
+            ),
             LiveState::Off
         );
         assert_eq!(
-            live_state(MeaningSearch::NeedsDownload, false, true, &off, false, 0),
+            state(
+                MeaningSearch::NeedsDownload,
+                false,
+                true,
+                &off,
+                None,
+                false,
+                false,
+                0
+            ),
             LiveState::Consent
         );
         assert_eq!(
-            live_state(
+            state(
                 MeaningSearch::NeedsDownload,
                 true,
                 false,
                 &EmbedPhase::Downloading,
+                None,
+                false,
                 false,
                 0
             ),
-            LiveState::Downloading
+            LiveState::Downloading(None)
         );
         assert_eq!(
-            live_state(
+            state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &EmbedPhase::Downloading,
+                Some(42),
+                false,
+                false,
+                0
+            ),
+            LiveState::Downloading(Some(42))
+        );
+        assert_eq!(
+            state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &EmbedPhase::Downloading,
+                Some(100),
+                true,
+                false,
+                0
+            ),
+            LiveState::Verifying,
+            "the check after the last byte is verifying, not downloading"
+        );
+        assert_eq!(
+            state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &EmbedPhase::Verifying,
+                None,
+                false,
+                false,
+                0
+            ),
+            LiveState::Verifying
+        );
+        assert_eq!(
+            state(
+                MeaningSearch::Ready,
+                true,
+                false,
+                &EmbedPhase::Loading,
+                None,
+                false,
+                true,
+                2
+            ),
+            LiveState::Loading,
+            "loading the model is its own state, never indexing"
+        );
+        assert_eq!(
+            state(
                 MeaningSearch::NeedsDownload,
                 true,
                 false,
                 &EmbedPhase::Failed("offline".into()),
+                None,
+                false,
                 false,
                 0
             ),
             LiveState::Failed("offline".into())
         );
         assert_eq!(
-            live_state(
+            state(
                 MeaningSearch::Ready,
                 true,
                 false,
                 &EmbedPhase::Ready,
+                None,
+                false,
                 false,
                 0
             ),
             LiveState::Indexing
         );
         assert_eq!(
-            live_state(
+            state(
                 MeaningSearch::Ready,
                 true,
                 false,
                 &EmbedPhase::Ready,
+                None,
+                false,
                 true,
                 0
             ),
             LiveState::Empty
         );
         assert_eq!(
-            live_state(
+            state(
                 MeaningSearch::Ready,
                 true,
                 false,
                 &EmbedPhase::Ready,
+                None,
+                false,
                 true,
                 2
             ),

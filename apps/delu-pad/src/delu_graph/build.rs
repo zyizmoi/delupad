@@ -124,11 +124,28 @@ pub(crate) struct BuildJob {
     /// Each note's path, `id` and text hash, to find the notes that moved.
     seen: Vec<(String, Option<String>, u64)>,
     places: Places,
+    /// Notes that could not be read this build (a cloud placeholder, a locked
+    /// file): they keep their previous hash and vectors instead of being built
+    /// as empty notes whose edges and dismissals lapse for a read failure.
+    unreadable: std::collections::HashSet<NoteKey>,
 }
 
 /// The basis a proposal or dismissal was made from, for two content hashes, in either order.
 pub(crate) fn basis(a: u64, b: u64) -> String {
     format!("{a:016x}{b:016x}")
+}
+
+/// The basis of a live-passage dismissal: the two passage hashes under a `p:`
+/// prefix, marking it as a passage basis rather than a whole-note one. The prefix
+/// is what lets `live_decisions` tell the kinds apart (their hashes can never
+/// equal whole-note hashes), so a passage dismissal is never lapsed by a build.
+pub(crate) fn passage_basis(a: u64, b: u64) -> String {
+    format!("p:{}", basis(a, b))
+}
+
+/// True for a basis minted by [`passage_basis`].
+pub(crate) fn is_passage_basis(b: &str) -> bool {
+    b.starts_with("p:")
 }
 
 /// Drops the decisions whose passages have changed since: a proposal made from text that is gone
@@ -157,6 +174,7 @@ pub(crate) fn live_decisions(
         };
         if let Some(b) = made_from
             && !b.is_empty()
+            && !is_passage_basis(&b)
             && !basis_now.contains(&b)
         {
             lapsed.insert(d.edge.clone());
@@ -247,6 +265,7 @@ impl BuildJob {
             areas: None,
             seen: Vec::new(),
             places: Places::default(),
+            unreadable: std::collections::HashSet::new(),
         }
     }
 
@@ -275,7 +294,13 @@ impl BuildJob {
             Stage::Nodes => {
                 let end = (self.cursor + budget).min(self.keys.len());
                 for key in self.keys.get(self.cursor..end).unwrap_or_default() {
-                    let text = read_note(&self.spec.root, key.as_str()).unwrap_or_default();
+                    let text = match read_note(&self.spec.root, key.as_str()) {
+                        Some(t) => t,
+                        None => {
+                            self.unreadable.insert(key.clone());
+                            String::new()
+                        }
+                    };
                     let is_source = delu_md::frontmatter_get(&text, "type")
                         .is_some_and(|t| t == "source")
                         || self
@@ -285,7 +310,14 @@ impl BuildJob {
                             .source_folders
                             .iter()
                             .any(|f| key.path().is_within(f));
-                    let hash = content_hash(&text);
+                    let hash = if self.unreadable.contains(key) {
+                        self.spec
+                            .previous
+                            .get(key)
+                            .map_or_else(|| content_hash(&text), |e| e.hash)
+                    } else {
+                        content_hash(&text)
+                    };
                     self.seen.push((
                         key.as_str().to_owned(),
                         delu_md::frontmatter_get(&text, "id").filter(|i| !i.is_empty()),
@@ -337,6 +369,20 @@ impl BuildJob {
                         self.dim_checked = true;
                     }
                     let vectors = embed_notes(&*emb, &parsed, Some(&self.spec.previous));
+                    // An unreadable note keeps its previous vectors: embedding its
+                    // empty stand-in would needlessly churn its similar edges.
+                    let vectors: Vec<EmbeddedNote> = vectors
+                        .into_iter()
+                        .map(|v| {
+                            if self.unreadable.contains(&v.key)
+                                && let Some(old) = self.spec.previous.get(&v.key)
+                            {
+                                old.clone()
+                            } else {
+                                v
+                            }
+                        })
+                        .collect();
                     self.fresh += vectors
                         .iter()
                         .filter(|v| {
@@ -1410,5 +1456,45 @@ pub(crate) mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A live-passage dismissal (passage basis) survives the lapse pass a build
+    /// runs, while a whole-note dismissal made from hashes that no longer match
+    /// still lapses (A10-01).
+    #[test]
+    fn a_passage_dismissal_is_not_lapsed_by_a_build() {
+        use delu_graph::Actor;
+        let k = |p: &str| NoteKey::new(p).unwrap();
+        let (a, b) = (k("A.md"), k("B.md"));
+        let edge = EdgeId::derive(EdgeType::SimilarTo, a.as_str(), b.as_str(), "");
+        let dismissed = |eid: &str, basis: String| RelationEvent::Dismissed {
+            eid: eid.into(),
+            edge: edge.clone(),
+            ty: EdgeType::SimilarTo,
+            a: a.clone(),
+            b: b.clone(),
+            basis,
+            by: Actor::User,
+            at: 1,
+        };
+        // Whole-note hashes now are 111/222; the passage basis was made from other hashes.
+        let hash_of = |key: &NoteKey| match key.as_str() {
+            "A.md" => Some(111),
+            _ => Some(222),
+        };
+        let passage = Decisions::fold(&[dismissed("e1", passage_basis(999, 888))]);
+        let kept = live_decisions(&passage, &hash_of);
+        assert_eq!(
+            kept.get(&edge).map(|d| d.status),
+            Some(Status::Dismissed),
+            "the passage dismissal stands"
+        );
+        let whole = Decisions::fold(&[dismissed("e2", basis(999, 888))]);
+        let lapsed = live_decisions(&whole, &hash_of);
+        assert_eq!(
+            lapsed.get(&edge).map(|d| d.status),
+            None,
+            "a stale whole-note dismissal lapses as before"
+        );
     }
 }

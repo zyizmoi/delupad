@@ -32,6 +32,10 @@ pub struct GraphPrefs {
     pub checks_per_hour: u8,
     /// The first-open card of the Graph was dismissed; it is not shown again.
     pub onboarded: bool,
+    /// The first lines of a note under its label at close zoom (graph-zoom slice 1). On by
+    /// default; old saved prefs without the key take this default (`#[serde(default)]` on
+    /// the struct fills missing fields from `Default`).
+    pub excerpts: bool,
 }
 
 impl Default for GraphPrefs {
@@ -46,6 +50,7 @@ impl Default for GraphPrefs {
             ai_relations: false,
             checks_per_hour: delu_graph::DEFAULT_HOURLY_CAP as u8,
             onboarded: false,
+            excerpts: true,
         }
     }
 }
@@ -118,7 +123,7 @@ mod tests {
     #[test]
     fn defaults_follow_the_spec() {
         let p = GraphPrefs::default();
-        assert!(p.show_count && p.similar && p.same_question);
+        assert!(p.show_count && p.similar && p.same_question && p.excerpts);
         assert_eq!(p.ignore_folders, ["Journal"]);
         assert_eq!((p.per_note(), p.hourly_cap()), (5, 6));
         assert!(

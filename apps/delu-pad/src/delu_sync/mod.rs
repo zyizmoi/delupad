@@ -2,8 +2,9 @@
 //! (BRIEF 4.4, docs/spec/sync-protocol.md, docs/architecture/embeddings.md).
 //!
 //! * `model`, `prefs`, `embed`: pure and shared with the web build. Settings are saved in their own file.
-//!   `embed`'s fetch-and-check loop is one code path; only where the files live differs
-//!   (the app cache natively, the browser's private storage on the web).
+//!   `embed` holds the model pins and checks both builds use; the fetch-and-check loop is
+//!   synchronous natively (`embed::ensure_in_progress`) and asynchronous on the web
+//!   (`stub::load_web_model`, over the browser's private storage).
 //! * `engine`, `scan`, `watch`, `native`: native only. On the web the same entry points
 //!   exist (`stub`) and Settings says git sync is not available in the browser.
 //! * `ui`: the Settings section, the status line, the conflict banner and the merge view.
@@ -34,6 +35,16 @@ mod stub;
 mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod watch;
+
+// The Android shared-folder mirror's pure rules build only for Android with their module; the
+// host test run includes the file here so they are tested on every machine.
+#[cfg(all(test, not(target_os = "android"), not(target_family = "wasm")))]
+#[path = "../android/mirror.rs"]
+mod android_mirror;
+// The same for the web storage's decisions (the web module builds only for wasm32).
+#[cfg(all(test, not(target_family = "wasm")))]
+#[path = "../web/policy.rs"]
+mod web_policy;
 
 use model::{Item, Status};
 
@@ -66,7 +77,10 @@ pub(crate) enum EmbedPhase {
     #[default]
     Off,
     Downloading,
-    /// The files are on disk; checking and loading them on a background thread.
+    /// The files are being checked against their pins (size and SHA-256)
+    /// before use or after a download.
+    Verifying,
+    /// The files are on disk and verified; loading them into memory on a background thread.
     Loading,
     Ready,
     Failed(String),
@@ -82,6 +96,15 @@ pub(crate) struct SyncState {
     pub(crate) banner_hidden: bool,
     pub(crate) merge: Option<MergeView>,
     pub(crate) embed: EmbedPhase,
+    /// The model download's progress as last reported to the UI: bytes in of
+    /// the pinned total, and whether the checker holds the files right now.
+    /// Only meaningful while `embed` is Downloading or Verifying.
+    pub(crate) embed_received: u64,
+    pub(crate) embed_total: Option<u64>,
+    pub(crate) embed_verifying: bool,
+    /// Bumped on every download start and stop, so a progress ticker from an
+    /// older download never writes into a newer one.
+    pub(crate) embed_gen: u64,
     /// The web build's model embedder, once the OPFS load lands (slice E). Dropped
     /// with the switch, so the model costs 0 MB while off, as on desktop.
     #[cfg(target_family = "wasm")]

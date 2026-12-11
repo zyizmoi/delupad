@@ -296,6 +296,7 @@ impl TouchLayer {
         match spot {
             super::CheckSpot::Toolbar => self.press(ToolKey::CheckMe, window, cx),
             super::CheckSpot::Dock => {
+                self.hide_keyboard(window, cx);
                 let ws = self.ws.clone();
                 cx.defer(move |cx| {
                     let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
@@ -353,6 +354,7 @@ impl TouchLayer {
             ToolKey::Undo => window.dispatch_action(Box::new(k::Undo), cx),
             ToolKey::Redo => window.dispatch_action(Box::new(k::Redo), cx),
             ToolKey::CheckMe => {
+                self.hide_keyboard(window, cx);
                 let ws = self.ws.clone();
                 cx.defer(move |cx| {
                     let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
@@ -605,6 +607,13 @@ pub(crate) fn bar(items: Vec<AnyElement>, x: f32, y: f32) -> impl IntoElement {
 }
 
 /// A bar's items for a demo or still (no live press handler).
+#[cfg_attr(
+    all(target_family = "wasm", not(feature = "dev-seed"), not(test)),
+    expect(
+        dead_code,
+        reason = "web-only: a demo or still's bar items; the demo ships only in dev-seed web builds (A12-10)"
+    )
+)]
 pub(crate) fn bar_items(
     slots: &[BarSlot],
     press: Rc<dyn Fn(BarItem, &mut Window, &mut App)>,

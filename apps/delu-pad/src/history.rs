@@ -172,19 +172,30 @@ fn compact_banner_h(show_track: bool) -> f32 {
     COMPACT_BANNER_H + if show_track { SCRUBBER_H } else { 0. }
 }
 
+/// Each version's line delta against the next older one, by version name: the one
+/// loop the drawer and its refresh share (A12-07).
+fn version_line_deltas(
+    store: &crate::shared_store::SharedStore,
+    id: &str,
+    versions: &[Version],
+) -> HashMap<String, (usize, usize)> {
+    let mut delta = HashMap::new();
+    for (i, v) in versions.iter().enumerate() {
+        let Some(older) = versions.get(i + 1) else {
+            continue;
+        };
+        if let Ok(lines) = store.version_diff(id, &v.name, Some(&older.name)) {
+            delta.insert(v.name.clone(), delu_doc::diff::counts(&lines));
+        }
+    }
+    delta
+}
+
 impl Workspace {
     pub fn open_history(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.flush(cx);
         let versions = self.store.versions(id);
-        let mut delta = HashMap::new();
-        for (i, v) in versions.iter().enumerate() {
-            let Some(older) = versions.get(i + 1) else {
-                continue;
-            };
-            if let Ok(lines) = self.store.version_diff(id, &v.name, Some(&older.name)) {
-                delta.insert(v.name.clone(), delu_doc::diff::counts(&lines));
-            }
-        }
+        let delta = version_line_deltas(&self.store, id, &versions);
         // One parse per version marks the ticks that cannot be chosen.
         let unreadable: HashSet<String> = versions
             .iter()
@@ -446,15 +457,7 @@ impl Workspace {
         let id = h.id.clone();
         let keep = h.selected.clone();
         let versions = self.store.versions(&id);
-        let mut delta = HashMap::new();
-        for (i, v) in versions.iter().enumerate() {
-            let Some(older) = versions.get(i + 1) else {
-                continue;
-            };
-            if let Ok(lines) = self.store.version_diff(&id, &v.name, Some(&older.name)) {
-                delta.insert(v.name.clone(), delu_doc::diff::counts(&lines));
-            }
-        }
+        let delta = version_line_deltas(&self.store, &id, &versions);
         let unreadable: HashSet<String> = versions
             .iter()
             .filter(|v| self.store.version_document(&id, &v.name).is_err())
@@ -504,6 +507,19 @@ impl Workspace {
             Ok(d) => d,
             Err(e) => return self.set_history_error(e.to_string(), cx),
         };
+        // The preview holds the live editor state from before it began: its
+        // unsaved tail (a flush that failed before the drawer opened never
+        // reached disk or 版本历史) is kept there before the restore replaces
+        // it, never silently dropped (A07-02).
+        if self.unsaved
+            && let Some(p) = &self.preview
+        {
+            let live = p.core.doc.clone();
+            let _ = self.store.with(Some(&id), |s| {
+                s.keep_unsaved(&id, &live);
+                Ok(())
+            });
+        }
         // Leave the preview first: from here on the editor holds the live
         // document again, and `flush` must work.
         self.exit_preview(cx);

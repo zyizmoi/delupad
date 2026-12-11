@@ -17,6 +17,10 @@
 //! * [`word_diff`] lines two texts up token by token, for history scrubbing and picking edits.
 //! * [`hunks`], [`compose`] and [`render`] pick single changes between two texts, as byte
 //!   ranges copied whole from one side or the other (the History picker and, later, conflicts).
+//! * [`manifest`]: the §7.4 snapshot/delta manifest formats (unknown fields preserved).
+//! * [`qr`]: the frozen pairing QR payload (§7.2 step 1).
+//! * [`client`]: Delu Sync client ceremonies over ports — create a vault, recover with
+//!   the recovery key, pair by QR or manual code, publish roster snapshots (§7.2, §7.6).
 //!
 //! # The conflict callout
 //! When both sides changed the same text in different ways, the merge keeps both versions in
@@ -45,13 +49,15 @@
 //! assert_eq!(out.text, "# Plan\n\nFirst, edited.\n\nSecond, edited.\n");
 //! assert!(out.conflicts.is_empty());
 //! ```
-
+pub mod client;
 mod detect;
 mod diff3;
 mod error;
 mod frontmatter;
+pub mod manifest;
 mod markdown;
 mod pick;
+pub mod qr;
 mod resolve;
 pub mod shared;
 mod strategy;

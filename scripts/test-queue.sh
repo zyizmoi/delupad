@@ -126,6 +126,10 @@ expect_lane "cargo test -p delu-pad --release <filter>" plain "$qg_heavy" \
   cargo test -p delu-pad --release some_filter
 expect_lane "cargo test -p delu-md (small crate, full)" plain "$qg_light" cargo test -p delu-md
 expect_lane "cargo test --workspace" plain "$qg_heavy" cargo test --workspace
+expect_lane "cargo test --workspace --exclude foo (the value is no filter)" plain "$qg_heavy" \
+  cargo test --workspace --exclude foo
+expect_lane "cargo test -p delu-pad -F devtools (the value is no filter)" plain "$qg_heavy" \
+  cargo test -p delu-pad -F devtools
 expect_lane "cargo test in crates/delu-md (package from the path)" plain/crates/delu-md "$qg_light" cargo test
 expect_lane "cargo clippy -p delu-pad --all-targets" plain "$qg_heavy" cargo clippy -p delu-pad --all-targets
 expect_lane "cargo clippy --all-targets (no package)" plain "$qg_heavy" cargo clippy --all-targets
@@ -321,6 +325,37 @@ sys.exit(0 if second[1] >= first[2] else 1)
 '
 overlap_rc=$?
 check "the separate command did not start before the outer task ended" "$overlap_rc"
+
+# An interrupted client removes its task while it still waits for a slot (I02-04): the group's one slot
+# is busy, a second command queues behind it, and a TERM to that client (a stopped agent; a background
+# sh ignores INT) must leave no task of it behind to run later.
+scripts/queue.sh sh -c 'sleep 4' > /dev/null 2>&1 &
+blocker=$!
+sleep 1
+scripts/queue.sh sh -c 'echo interrupted-marker' > /dev/null 2>&1 &
+waiter=$!
+marker_tasks() {
+  pueue status --json | python3 -c '
+import json
+import sys
+group = sys.argv[1]
+print(len([t for t in json.load(sys.stdin)["tasks"].values()
+           if t.get("group") == group and "interrupted-marker" in t.get("command", "")]))
+' "$group"
+}
+i=0
+while [ "$(marker_tasks)" = 0 ] && [ "$i" -lt 20 ]; do
+  sleep 0.5
+  i=$((i + 1))
+done
+# The client and its pueue follow get the signal together, as a terminal's process group does: sh
+# runs a trap only once its foreground child has returned.
+kill -TERM "$waiter" $(pgrep -P "$waiter") 2> /dev/null
+wait "$waiter" 2> /dev/null
+left=$(marker_tasks)
+if [ "$left" = 0 ]; then left_rc=0; else left_rc=1; fi
+check "an interrupted waiting client leaves no queued task (got $left)" "$left_rc"
+wait "$blocker" 2> /dev/null
 
 # A group that does not exist yet is created the way a new machine gets it. The first call goes through
 # queue.sh's own creation path, and a custom group must get one slot; the worker lanes get theirs by

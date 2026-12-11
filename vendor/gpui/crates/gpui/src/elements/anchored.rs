@@ -90,6 +90,14 @@ impl Anchored {
         self
     }
 
+    /// Do not fit at all: place the element exactly at its anchor, even if
+    /// that overflows the window (delu 0157). For elements that are meant
+    /// to travel partly off-screen (a sheet following a Back gesture).
+    pub fn fit_none(mut self) -> Self {
+        self.fit_mode = AnchoredFitMode::None;
+        self
+    }
+
     /// Snap to window edge instead of switching anchor corner when an overflow would occur.
     pub fn snap_to_window(mut self) -> Self {
         self.fit_mode = AnchoredFitMode::SnapToWindow;
@@ -265,19 +273,19 @@ impl Element for Anchored {
 
         // Snap the horizontal edges of the anchored element to the horizontal edges of the window if
         // its horizontal bounds overflow, aligning to the left if it is wider than the limits.
-        if desired.right() > limits.right() {
+        if self.fit_mode != AnchoredFitMode::None && desired.right() > limits.right() {
             desired.origin.x -= desired.right() - limits.right() + edges.right;
         }
-        if desired.left() < limits.left() {
+        if self.fit_mode != AnchoredFitMode::None && desired.left() < limits.left() {
             desired.origin.x = limits.origin.x + edges.left;
         }
 
         // Snap the vertical edges of the anchored element to the vertical edges of the window if
         // its vertical bounds overflow, aligning to the top if it is taller than the limits.
-        if desired.bottom() > limits.bottom() {
+        if self.fit_mode != AnchoredFitMode::None && desired.bottom() > limits.bottom() {
             desired.origin.y -= desired.bottom() - limits.bottom() + edges.bottom;
         }
-        if desired.top() < limits.top() {
+        if self.fit_mode != AnchoredFitMode::None && desired.top() < limits.top() {
             desired.origin.y = limits.origin.y + edges.top;
         }
 
@@ -333,6 +341,8 @@ pub enum AnchoredFitMode {
     SnapToWindowWithMargin(Edges<Pixels>),
     /// Switch which corner anchor this anchored element is attached to.
     SwitchAnchor,
+    /// Place at the anchor exactly, overflowing the window if need be (delu 0157).
+    None,
 }
 
 /// Which algorithm to use when positioning the anchored element.

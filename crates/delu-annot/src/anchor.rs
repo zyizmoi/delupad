@@ -86,6 +86,12 @@ pub fn locate(text: &str, anchor: &Anchor) -> Located {
 #[must_use]
 pub fn locate_with(text: &str, anchor: &Anchor, min_score: f64) -> Located {
     let hay: Vec<char> = text.chars().collect();
+    locate_in(&hay, anchor, Some(min_score))
+}
+
+/// [`locate_with`] over text already split into chars. `None` for `min_score` skips the fuzzy
+/// step (d), the costly one.
+fn locate_in(hay: &[char], anchor: &Anchor, min_score: Option<f64>) -> Located {
     let exact: Vec<char> = anchor.exact.chars().collect();
     if exact.is_empty() {
         return Located::NotFound;
@@ -98,11 +104,11 @@ pub fn locate_with(text: &str, anchor: &Anchor, min_score: f64) -> Located {
         };
     }
     // (b) exact search
-    let cands: Vec<(usize, usize)> = find_all(&hay, &exact)
+    let cands: Vec<(usize, usize)> = find_all(hay, &exact)
         .into_iter()
         .map(|s| (s, s + exact.len()))
         .collect();
-    if let Some((start, end, tied)) = pick_best(&cands, &hay, anchor) {
+    if let Some((start, end, tied)) = pick_best(&cands, hay, anchor) {
         return if tied {
             Located::Uncertain {
                 start,
@@ -114,8 +120,8 @@ pub fn locate_with(text: &str, anchor: &Anchor, min_score: f64) -> Located {
         };
     }
     // (c) normalised search
-    let cands = find_normalized(&hay, &exact);
-    if let Some((start, end, tied)) = pick_best(&cands, &hay, anchor) {
+    let cands = find_normalized(hay, &exact);
+    if let Some((start, end, tied)) = pick_best(&cands, hay, anchor) {
         return if tied {
             Located::Uncertain {
                 start,
@@ -131,7 +137,10 @@ pub fn locate_with(text: &str, anchor: &Anchor, min_score: f64) -> Located {
         };
     }
     // (d) fuzzy
-    fuzzy(&hay, &exact, anchor, min_score)
+    match min_score {
+        Some(min) => fuzzy(hay, &exact, anchor, min),
+        None => Located::NotFound,
+    }
 }
 
 /// Similarity (0..=1) of the text around `s..e` with the anchor's stored context.
@@ -224,7 +233,11 @@ fn fuzzy(hay: &[char], exact: &[char], anchor: &Anchor, min_score: f64) -> Locat
         let lo = anchor.start.saturating_sub(FUZZY_REGION).min(folded.len());
         (
             lo,
-            (anchor.start + FUZZY_REGION + pat.len()).min(folded.len()),
+            anchor
+                .start
+                .saturating_add(FUZZY_REGION)
+                .saturating_add(pat.len())
+                .min(folded.len()),
         )
     } else {
         (0, folded.len())
@@ -287,8 +300,13 @@ fn map_pos(ops: &[DiffOp], p: usize, is_end: bool, new_len: usize) -> usize {
 
 fn remap_range(anchor: &Anchor, old: &[char], new: &[char]) -> Option<(usize, usize)> {
     let ops = capture_diff_slices(Algorithm::Myers, old, new);
-    let s = map_pos(&ops, anchor.start, false, new.len());
-    let e = map_pos(&ops, anchor.end, true, new.len());
+    remap_with(&ops, anchor, new.len())
+}
+
+/// Maps an anchor's offsets through diff `ops` already computed for the whole note.
+fn remap_with(ops: &[DiffOp], anchor: &Anchor, new_len: usize) -> Option<(usize, usize)> {
+    let s = map_pos(ops, anchor.start, false, new_len);
+    let e = map_pos(ops, anchor.end, true, new_len);
     (e > s).then_some((s, e))
 }
 
@@ -332,6 +350,10 @@ pub fn remap(anchor: &Anchor, old_text: &str, new_text: &str) -> Option<Anchor> 
 /// Only Open, Stale and Detached notes change state; Accepted, Dismissed and Pinned keep theirs
 /// (their anchors still move when found).
 ///
+/// The note is diffed once for all annotations. An annotation that is already Detached is
+/// looked for by exact and normalised search only, not the costly fuzzy search, so a sync does
+/// not rerun it for every lost quote; it comes back when its quote does (or by reattaching).
+///
 /// ```
 /// use delu_annot::{Anchor, Annotation, Author, Kind, State, reanchor_all};
 /// let old = "Keep this. Lose that.";
@@ -346,12 +368,13 @@ pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) 
     }
     let old: Vec<char> = old_text.chars().collect();
     let new: Vec<char> = new_text.chars().collect();
+    let ops = capture_diff_slices(Algorithm::Myers, &old, &new);
     annotations
         .iter()
         .map(|ann| {
             let mut out = ann.clone();
             let mut hint = ann.anchor.clone();
-            if let Some((s, e)) = remap_range(&ann.anchor, &old, &new) {
+            if let Some((s, e)) = remap_with(&ops, &ann.anchor, new.len()) {
                 hint.start = s;
                 hint.end = e;
             }
@@ -361,7 +384,8 @@ pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) 
                     out.state = st;
                 }
             };
-            match locate(new_text, &hint) {
+            let min_score = (ann.state != State::Detached).then_some(DEFAULT_MIN_SCORE);
+            match locate_in(&new, &hint, min_score) {
                 Located::Exact { start, end } | Located::Fuzzy { start, end, .. } => {
                     let mut found = Anchor::from_range(new_text, start, end);
                     let mut stale = false;
@@ -417,4 +441,53 @@ pub fn reanchor_events(
         }
     }
     events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Author, Kind};
+
+    #[test]
+    fn a_huge_stored_offset_does_not_overflow_the_fuzzy_window() {
+        // Text x pattern is over the fuzzy cell limit, so the window is taken around the stored
+        // start, which a sidecar can hold at any value.
+        let text = "a".repeat(400_001);
+        let mut anchor = Anchor::from_range("bbbbbbbbbb", 0, 10);
+        anchor.exact = "b".repeat(101);
+        anchor.start = usize::MAX;
+        anchor.end = usize::MAX;
+        assert_eq!(locate(&text, &anchor), Located::NotFound);
+    }
+
+    fn detached(text: &str, s: usize, e: usize) -> Annotation {
+        let mut a = Annotation::new(
+            "a",
+            "n",
+            Kind::Highlight,
+            Author::User,
+            Anchor::from_range(text, s, e),
+            0,
+        );
+        a.state = State::Detached;
+        a
+    }
+
+    #[test]
+    fn a_detached_note_comes_back_when_its_quote_does() {
+        let old = "Intro. The quoted sentence here. End.";
+        let a = detached(old, 7, 32);
+        let out = reanchor_all(&[a], "Intro. End.", "Intro. The quoted sentence here. End.");
+        assert_eq!(out[0].state, State::Open);
+        assert_eq!(out[0].anchor.exact, "The quoted sentence here.");
+    }
+
+    #[test]
+    fn a_detached_note_is_not_fuzzy_matched_again() {
+        let old = "Intro. The quoted sentence here. End.";
+        let a = detached(old, 7, 32);
+        // Close enough for the fuzzy step, but the note stays detached until it is reattached.
+        let out = reanchor_all(&[a], "Intro. End.", "Intro. The quoted sentense here. End.");
+        assert_eq!(out[0].state, State::Detached);
+    }
 }

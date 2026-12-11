@@ -322,7 +322,10 @@ pub(crate) fn bar_plan(
 /// [`bar_plan`] with the wide desktop's order: there Speak outranks the
 /// Links button (design/voice/desktop-entry.png, 1440 with the library open, shows Speak and
 /// no Links button). Elsewhere Links comes first, as the owner asked for narrow bars.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each bar input is a measured layout fact"
+)]
 fn bar_plan_for(
     room: f32,
     title_slack: f32,
@@ -632,7 +635,10 @@ impl Workspace {
     /// One sidebar row: 28 px, 6 radius, the mockup's gaps. `refused` is the file the row
     /// stands for when it is one the library refused (`NotUtf8File`): its title is the
     /// path in mono, its badge says why, and its click explains rather than opens.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per row fact (id, label, pad, lead, count, state)"
+    )]
     pub(crate) fn shell_row(
         &self,
         key: &str,
@@ -669,6 +675,9 @@ impl Workspace {
         let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
             .then(|| self.shell_row_buttons(group.clone(), id, key, folder, cx));
+        // Title travels: this row's label box, recorded at prepaint for the seed.
+        let label_box = (!is_refused && !special)
+            .then(|| (self.title_labels.clone(), id.to_string(), label.to_string()));
         div()
             .relative()
             .group(group.clone())
@@ -741,10 +750,27 @@ impl Workspace {
                     .child(
                         div()
                             .min_w_0()
+                            .relative()
                             .when(cfg!(test) && ringed, |d| {
                                 d.debug_selector(|| "sidebar-label-focused".into())
                             })
-                            .child(label),
+                            .child(label)
+                            .when_some(label_box, |d, (labels, key, text)| {
+                                d.child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            let mut m = labels.borrow_mut();
+                                            if m.len() > 512 {
+                                                m.clear();
+                                            }
+                                            m.insert(key.clone(), (bounds, text.clone(), px(UI)));
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                            }),
                     ),
             })
             .children(match refused {
@@ -804,6 +830,7 @@ impl Workspace {
                     // fold (sidebar_drag::sidebar_click, navigation spec §14 Q1).
                     w.sidebar_click(&open_id, window, cx);
                 } else if !special {
+                    w.seed_title(&open_id, &open_id, window);
                     w.open(&open_id, window, cx);
                 }
             }))
@@ -2369,7 +2396,7 @@ impl Workspace {
                 .child(crate::joyride::anchor_marker(
                     self.joyride.anchor_cell(crate::joyride::Anchor::Links),
                 ))
-                .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+                .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)))
         });
         div()
             .id("top-bar")
@@ -2428,6 +2455,7 @@ impl Workspace {
                                     .when_some(folder_page, |d, page| {
                                         d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
                                             cx.listener(move |w, _, window, cx| {
+                                                w.dismiss_soft_keyboard(window, cx);
                                                 w.open(&page, window, cx)
                                             }),
                                         )
@@ -2493,8 +2521,9 @@ impl Workspace {
                                 })),
                         )
                         .when(!wide, |d| {
-                            d.cursor_pointer()
-                                .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
+                            d.cursor_pointer().on_click(
+                                cx.listener(|w, _, window, cx| w.reader_toggle_margin(window, cx)),
+                            )
                         }),
                 )
                 // the design's order: status, Links, Check me, more (the schedule lives in
@@ -2528,7 +2557,10 @@ impl Workspace {
                         .cursor_pointer()
                         .opacity(if reading { 0.6 } else { 1. })
                         .hover(|s| s.bg(c(Token::HlEdge)))
-                        .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.dismiss_soft_keyboard(window, cx);
+                            w.reader_check_me(cx)
+                        }))
                         .child("Check me")
                         .children(
                             (!touch || env.layout.docked() || env.input.hardware_keyboard()).then(
@@ -2559,15 +2591,17 @@ impl Workspace {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |w, _, _, cx| {
+                            cx.listener(move |w, _, window, cx| {
                                 cx.stop_propagation();
+                                w.dismiss_soft_keyboard(window, cx);
                                 w.doc_menu = !w.doc_menu;
                                 w.doc_sub = None;
                                 cx.notify();
                             }),
                         )
                         .on_click(crate::design::focus::keyboard_click(cx.listener(
-                            move |w, _, _, cx| {
+                            move |w, _, window, cx| {
+                                w.dismiss_soft_keyboard(window, cx);
                                 w.doc_menu = !w.doc_menu;
                                 w.doc_sub = None;
                                 cx.notify();
@@ -2736,38 +2770,27 @@ pub(crate) struct Props {
 }
 
 /// The status and tags of a Markdown front matter block, as chips ("draft", "#cities").
+/// Read with delu_md's frontmatter helpers (X03-10) so comments, quotes and
+/// flow lists parse the same way they do everywhere else.
 pub(crate) fn chips(front: &str) -> Vec<String> {
-    let clean = |s: &str| s.trim().trim_matches(['"', '\'']).trim().to_string();
-    let tag = |out: &mut Vec<String>, s: &str| {
-        let t = clean(s);
-        let t = t.trim_start_matches('#');
+    let wrapped;
+    let front = if front.trim_start().starts_with("---") {
+        front
+    } else {
+        wrapped = format!("---\n{front}\n---\n");
+        &wrapped
+    };
+    let mut out = vec![];
+    if let Some(status) = delu_md::frontmatter_get(front, "status") {
+        let status = status.trim().to_string();
+        if !status.is_empty() {
+            out.push(status);
+        }
+    }
+    for tag in delu_md::frontmatter_get_list(front, "tags").unwrap_or_default() {
+        let t = tag.trim().trim_start_matches('#');
         if !t.is_empty() {
             out.push(format!("#{t}"));
-        }
-    };
-    let (mut out, mut in_tags) = (vec![], false);
-    for line in front.lines() {
-        let t = line.trim();
-        if t.is_empty() || t == "---" {
-            continue;
-        }
-        if let Some(v) = t.strip_prefix("status:") {
-            in_tags = false;
-            let v = clean(v);
-            if !v.is_empty() {
-                out.push(v);
-            }
-        } else if let Some(v) = t.strip_prefix("tags:") {
-            let v = v.trim();
-            in_tags = v.is_empty();
-            for p in v.trim_start_matches('[').trim_end_matches(']').split(',') {
-                tag(&mut out, p);
-            }
-        } else if in_tags {
-            match t.strip_prefix('-') {
-                Some(v) => tag(&mut out, v),
-                None => in_tags = false,
-            }
         }
     }
     out
@@ -2929,6 +2952,20 @@ mod tests {
         );
         assert_eq!(chips("tags:\n  - a\n  - \"#b\"\nother: x\n"), ["#a", "#b"]);
         assert!(chips("title: x\n").is_empty());
+    }
+
+    /// X03-10: trailing comments and quoted commas are delu_md's business,
+    /// not a hand-rolled line split's.
+    #[test]
+    fn chips_ignore_comments_and_respect_quotes() {
+        assert_eq!(
+            chips("---\nstatus: draft #wip\ntags: [a, b] # note\n---\n"),
+            ["draft", "#a", "#b"]
+        );
+        assert_eq!(
+            chips("---\ntags:\n  - \"cities, old\" # gone\n  - housing\n---\n"),
+            ["#cities, old", "#housing"]
+        );
     }
 
     /// The plan against the widths measured in design/navigation (a headless render of

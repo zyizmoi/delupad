@@ -170,6 +170,23 @@ fn scan_links(text: &str, out: &mut Vec<String>) {
     }
 }
 
+/// The whole inside of every `[[…]]` in `text` (target, heading, block id and alias), comments
+/// skipped, so a rewrite can keep each link exactly as it was written.
+fn scan_link_inners(text: &str, out: &mut Vec<String>) {
+    for line in text.lines() {
+        let mut rest = strip_comment(line);
+        while let Some(open) = rest.find("[[") {
+            let after = rest.get(open + 2..).unwrap_or("");
+            let Some(close) = after.find("]]") else { break };
+            let inner = after.get(..close).unwrap_or("");
+            if !inner.contains('[') && !inner.trim().is_empty() {
+                out.push(inner.trim().to_owned());
+            }
+            rest = after.get(close + 2..).unwrap_or("");
+        }
+    }
+}
+
 fn key_text<'a>(src: &'a str, k: &KeyLine) -> &'a str {
     src.get(k.value.start..k.cont_end).unwrap_or("")
 }
@@ -299,7 +316,9 @@ fn add_inner(
     if raw.is_empty() {
         block_append(src, &k, key, &item, layout).map(Some)
     } else if raw.starts_with("[[") {
-        Ok(Some(relist(src, &k, &existing, &item, layout)))
+        let mut whole = Vec::new();
+        scan_link_inners(key_text(src, &k), &mut whole);
+        Ok(Some(relist(src, &k, &whole, &item, layout)))
     } else if raw.starts_with('[') {
         flow_append(src, &k, key, &item).map(Some)
     } else if raw.starts_with(['|', '>', '{', '&', '*', '!']) {
@@ -363,7 +382,8 @@ fn flow_append(src: &str, k: &KeyLine, key: &str, item: &str) -> Result<Frontmat
     Ok(FrontmatterEdit::insertion(at, text))
 }
 
-/// Replaces a value that is not a list by a block list of its links plus the new one.
+/// Replaces a value that is not a list by a block list of its links plus the new one. `links`
+/// are the whole insides of the existing links, so headings, block ids and aliases survive.
 fn relist(
     src: &str,
     k: &KeyLine,
@@ -381,6 +401,8 @@ fn relist(
     let mut text = String::from(comment);
     text.push_str(eol);
     for t in links {
+        // Inside a double-quoted YAML scalar, a backslash and a double quote must be escaped.
+        let t = t.replace('\\', "\\\\").replace('"', "\\\"");
         let _ = write!(text, "  - \"[[{t}]]\"{eol}");
     }
     let _ = write!(text, "  - {item}{eol}");
@@ -653,6 +675,19 @@ mod tests {
         frontmatter_link_add(src, key, target)
             .unwrap()
             .map_or_else(|| src.to_owned(), |e| e.apply(src).unwrap())
+    }
+
+    #[test]
+    fn relisting_keeps_headings_block_ids_and_aliases() {
+        let out = add(
+            "---\nsupports: [[A#Goals|goals]] [[C^b1]]\n---\nBody\n",
+            "supports",
+            "B",
+        );
+        assert_eq!(
+            out,
+            "---\nsupports: \n  - \"[[A#Goals|goals]]\"\n  - \"[[C^b1]]\"\n  - \"[[B]]\"\n---\nBody\n"
+        );
     }
 
     #[test]

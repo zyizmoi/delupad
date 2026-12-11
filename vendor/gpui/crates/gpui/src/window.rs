@@ -4331,6 +4331,16 @@ impl Window {
         self.last_input_modality == InputModality::Touch
     }
 
+    /// Returns whether the last input event came from a mouse or trackpad pointer.
+    ///
+    /// delu: 0158 linux-touch. Keyboard input leaves the previous modality's
+    /// answer in place only via [`Self::last_input_was_keyboard`], so after a
+    /// key press both this and [`Self::last_input_was_touch`] are false; the
+    /// app uses that to keep touch density while typing.
+    pub fn last_input_was_mouse(&self) -> bool {
+        self.last_input_modality == InputModality::Mouse
+    }
+
     /// The current state of the keyboard's capslock
     pub fn capslock(&self) -> Capslock {
         self.capslock
@@ -4779,7 +4789,9 @@ impl Window {
         self.paint_inspector_hitbox(cx);
 
         // delu: this frame's view records become the partial-redraw source.
-        self.prev_view_records = mem::take(&mut self.cur_view_records);
+        // Swap, not take: the next frame clears and refills the old map, keeping its capacity
+        // instead of growing a fresh one every frame (repo review V02-09).
+        mem::swap(&mut self.prev_view_records, &mut self.cur_view_records);
         self.prev_viewport_size = self.viewport_size;
         self.prev_scale_factor = self.scale_factor();
         self.prev_deferred_draws = self.next_frame.deferred_draws.len();
@@ -5617,7 +5629,9 @@ impl Window {
         if let Some(record) = self.cur_view_records.get_mut(&leaf_id) {
             record.paint_range = Some(fresh_start..fresh_end);
         }
-        self.prev_view_records = mem::take(&mut self.cur_view_records);
+        // Swap, not take: the next frame clears and refills the old map, keeping its capacity
+        // instead of growing a fresh one every frame (repo review V02-09).
+        mem::swap(&mut self.prev_view_records, &mut self.cur_view_records);
         self.prev_viewport_size = self.viewport_size;
         self.prev_scale_factor = self.scale_factor();
         self.prev_deferred_draws = self.next_frame.deferred_draws.len();
@@ -8873,6 +8887,20 @@ impl Window {
     /// sends the app to the background. delu: see [`Self::set_back_handler`].
     pub fn set_back_enabled(&self, enabled: bool) {
         self.platform_window.set_back_enabled(enabled);
+    }
+
+    /// Registers the callback the platform invokes when the window insets
+    /// change (Android; other platforms never call it). delu 0152: see
+    /// [`Self::set_back_enabled`] — re-evaluating Back enablement on IME
+    /// edges must not wait for a render.
+    pub fn set_back_sync_handler(&self, callback: impl FnMut() + 'static) {
+        self.platform_window.set_back_sync_handler(Box::new(callback));
+    }
+
+    /// The in-flight predictive Back gesture's progress (0..=1), if any
+    /// (delu 0154; Android only, `None` elsewhere and at rest).
+    pub fn back_progress(&self) -> Option<f32> {
+        self.platform_window.back_progress()
     }
 
     /// Perform titlebar double-click action.

@@ -301,7 +301,7 @@ fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppCo
         Some(crate::delu_consent::Action::CheckMe)
     );
 
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
     cx.run_until_parked();
     assert!(!consent_open(&ws, cx));
     assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
@@ -321,7 +321,7 @@ fn consent_is_asked_once_even_after_a_provider_switch(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     assert!(consent_open(&ws, cx), "the first live check asks");
     assert_eq!(mock.calls(), 0, "the hold sent nothing");
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
     cx.run_until_parked();
     assert!(!consent_open(&ws, cx));
     assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
@@ -462,7 +462,7 @@ fn a_jev_route_waits_for_consent(cx: &mut TestAppContext) {
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
     ws.update(cx, |w, cx| w.voice_route_ai(cx));
     assert_eq!(http.seen().len(), 0, "Jev sent before Turn on Delu");
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
     cx.run_until_parked();
     let seen = http.seen();
     assert_eq!(seen.len(), 1, "Turn on Delu sends the held route once");
@@ -537,7 +537,7 @@ fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
         Some(crate::delu_consent::Action::VoiceTitle)
     );
     assert_eq!(mock.calls(), 0);
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
     cx.run_until_parked();
     assert_eq!(mock.calls(), 1, "Turn on Delu runs the held title once");
 }
@@ -626,7 +626,7 @@ fn the_sheet_confirms_once_for_whichever_provider_follows(cx: &mut TestAppContex
             cx,
         )
     });
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
     assert!(
         ws.read_with(cx, |_, _| crate::settings::prefs().reader.is_confirmed()),
         "the once-ever answer covers the provider the sheet named and the one behind it"
@@ -1053,7 +1053,7 @@ fn argue_back_opens_with_a_pointer_and_a_held_reply_opens_the_sheet(cx: &mut Tes
             })
         );
         assert_eq!(mock.calls(), before, "{w}: nothing sent while held");
-        ws.update(cx, |w, cx| w.consent_confirm(cx));
+        ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
         cx.run_until_parked();
         assert_eq!(mock.calls(), before + 1, "{w}: Turn on Delu sends it once");
         // a fresh sheet for the next width; the card is opened again after its resize
@@ -1179,7 +1179,7 @@ fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut 
         b.bottom() <= n.origin.y,
         "Not now sits under Turn on Delu: {b:?} {n:?}"
     );
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
     draw(cx, &ws, (390., 844.));
     assert!(!consent_open(&ws, cx), "the choice closed the sheet");
     assert!(
@@ -1381,8 +1381,9 @@ fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestApp
 }
 
 /// The keyboard toolbar's Delu mark is the check while the keyboard is up (the dock is under it).
-/// It shows the press on touch down, thinks (the held Ponder pose, still) while the mock reads,
-/// and a second tap while the read is out stops it, as the design's Check me does.
+/// Check me takes the keyboard down for the read (owner, 11 Dec 2026: the margin needs the
+/// room), so the key goes with the toolbar; once the keyboard is down the dock's own check
+/// key is back, and a second tap there stops the read, as the design's Check me does.
 #[gpui::test]
 fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut TestAppContext) {
     use delu_doc::editor::core::{Pos, Selection};
@@ -1420,11 +1421,17 @@ fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut Test
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| assert!(w.reader.reading()));
     assert!(
-        cx.debug_bounds("tb-check-thinking").is_some(),
-        "the Delu key thinks while the read is out (the design's Ponder, still)"
+        cx.debug_bounds("kb-toolbar").is_none(),
+        "Check me took the keyboard down: the toolbar (and its key) went with it"
     );
-    // a second tap stops the read, as the dimmed Check me does on the desktop
-    let again = cx.debug_bounds("tb-check").expect("still drawn").center();
+    // The IME is down now: the dock returns, its check key where the tap lands.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    let again = cx
+        .debug_bounds("bb-check")
+        .expect("the dock's check key is back once the keyboard is down")
+        .center();
     assert!(finger(cx, gpui::TouchPhase::Started, again, again));
     finger(cx, gpui::TouchPhase::Ended, again, again);
     draw(cx, &ws, (390., 844.));
@@ -1432,10 +1439,10 @@ fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut Test
         assert!(!w.reader.reading(), "the second tap stopped it");
         assert_eq!(w.reader.error(), Some("stopped"));
     });
-    assert!(
-        cx.debug_bounds("tb-check-thinking").is_none(),
-        "the thinking face is gone once the read is over"
-    );
+    // The IME comes back: the dismissed toolbar returns with its key.
+    crate::delu_mobile::set_keyboard(320.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
     // hiding the keyboard takes the key away: its last box must not run a check from the text
     // under it (the layer clears the box when the toolbar is not drawn)
     let old = cx
@@ -1718,7 +1725,7 @@ and that is the point of a typical note.\n";
     );
     let (calls_before, http_before) = (mock.calls(), http.seen().len());
 
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
     for _ in 0..12 {
         cx.run_until_parked();
         cx.executor()
@@ -1926,14 +1933,21 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     assert_still_held(cx, "held hint Review, dismissed");
 
-    // Every provider row: a keyed remote keeps the hold; a local or keyless one has nothing to
-    // send, so the hold does not apply (the QA 54 state); returning to the keyed remote re-holds.
-    for p in Provider::ALL {
+    // Every listed provider row: a keyed remote keeps the hold; a local or keyless one has
+    // nothing to send, so the hold does not apply (the QA 54 state); returning to the keyed
+    // remote re-holds. The rows are the ones this build lists (`listed`, as the settings page
+    // renders them: the dev fake server and the proxies are hidden here), and `click` panics
+    // on a missing row, so a row that moves or renames fails here instead of passing with
+    // zero checks (A16-02).
+    let listed: Vec<Provider> = Provider::listed(crate::delu_settings::dev_options(
+        &crate::settings::prefs().reader,
+    ))
+    .collect();
+    let mut clicked = 0usize;
+    for p in listed.iter().copied() {
         let at = format!("provider {}", p.name());
-        let Some(b) = cx.debug_bounds(p.name()) else {
-            continue;
-        };
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        click(cx, p.name(), &at);
+        clicked += 1;
         draw(cx, &ws, (1360., 900.));
         assert_eq!(mock.calls(), 0, "{at}: nothing sent");
         assert!(http.seen().is_empty(), "{at}: nothing sent");
@@ -1958,6 +1972,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         }
         assert_eq!(crate::settings::prefs().reader.provider, p, "{at}: picked");
     }
+    assert_eq!(
+        clicked,
+        listed.len(),
+        "every listed provider row was exercised"
+    );
     // back to the keyed remote: held again, with its sheet if a key save opened it
     let b = cx
         .debug_bounds(Provider::Anthropic.name())
@@ -2056,7 +2075,7 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
             .contains("held until you choose")),
         "the bar still describes the hold"
     );
-    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
     draw(cx, &ws, (1360., 900.));
     assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
     assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));

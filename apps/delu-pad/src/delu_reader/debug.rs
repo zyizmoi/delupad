@@ -276,7 +276,7 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
                     }))
                 })
                 .collect();
-            let (labels, canvas_scope) =
+            let (labels, excerpts, canvas_scope) =
                 w.gx.canvas
                     .as_ref()
                     .map(|c| {
@@ -285,7 +285,7 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
                             .input
                             .as_ref()
                             .map(|i| i.scope.as_ref().map_or(0, |s| s.1.len()));
-                        (c.painted_labels(), scope)
+                        (c.painted_labels(), c.painted_excerpts(), scope)
                     })
                     .unwrap_or_default();
             let cam = w.gx.canvas.as_ref().and_then(|c| c.read(cx).camera());
@@ -297,6 +297,7 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
                 "titles": titles,
                 "nodes": scene.nodes.len(),
                 "labels": labels,
+                "excerpts": excerpts,
                 "canvasScope": canvas_scope,
                 "scoped": scoped,
                 "zoom": cam.map(|c| c.zoom),
@@ -444,8 +445,6 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     set("rewrap", rewrap.as_ref().clone());
     rewrap.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
-    // Focus, blur, visibility and charging events feed the reader's gates.
-    super::env::install_web(|| {
-        with_ws(|w, cx| w.reader_env_changed(cx));
-    });
+    // Focus, blur, visibility and charging events are installed for every web build in
+    // `DeluReader::new` (env::install_web_for), not here.
 }

@@ -11,7 +11,10 @@ pub struct BlockId(pub u64);
 
 impl BlockId {
     /// A fresh id; deliberately not `Default`, which would read as a fixed value.
-    #[allow(clippy::new_without_default)]
+    #[allow(
+        clippy::new_without_default,
+        reason = "each call is a fresh id; a Default would read as one fixed value"
+    )]
     pub fn new() -> Self {
         BlockId(NEXT_ID.fetch_add(1, Ordering::Relaxed))
     }
@@ -376,6 +379,31 @@ impl RichText {
         *self = out;
     }
 
+    /// Several `replace`s at once, the text rebuilt a single time: `edits` are sorted by start
+    /// and do not overlap, their ranges offsets into the text as it is now. Edits that are out of
+    /// order, overlapping or out of range are skipped.
+    ///
+    /// ```
+    /// use delu_doc::model::RichText;
+    /// let mut t = RichText::plain("one two three");
+    /// t.replace_many(&[(0..3, RichText::plain("1")), (8..13, RichText::plain("3"))]);
+    /// assert_eq!(t.text, "1 two 3");
+    /// ```
+    pub fn replace_many(&mut self, edits: &[(Range<usize>, RichText)]) {
+        let mut out = RichText::default();
+        let mut at = 0;
+        for (r, insert) in edits {
+            if r.start < at || r.start > r.end || r.end > self.len() {
+                continue;
+            }
+            out.append(&self.slice(at..r.start));
+            out.append(insert);
+            at = r.end;
+        }
+        out.append(&self.slice(at..self.len()));
+        *self = out;
+    }
+
     pub fn insert_plain(&mut self, offset: usize, s: &str, marks: Marks) {
         let mut ins = RichText::default();
         ins.push(s, marks);
@@ -490,6 +518,26 @@ pub struct Table {
 impl Table {
     pub const DEFAULT_WIDTH: f32 = 100.;
     pub const MIN_WIDTH: f32 = 50.;
+    /// Most columns a table read from a file or a paste keeps: a span is cut to fit, and cells
+    /// past the last column are left out (a hostile `colspan` would otherwise size the grid).
+    pub const MAX_COLS: usize = 1_000;
+    /// Most slots (cells and the slots spans cover) a table read from a file or a paste keeps:
+    /// staircase `rowspan`s and one wide row over many short ones would otherwise grow the grid
+    /// with the square of the input.
+    pub const MAX_CELLS: usize = 250_000;
+
+    /// The columns a table read with `rows` rows may use: `MAX_COLS`, fewer when its rows are
+    /// many, so that rows × columns stays within `MAX_CELLS`.
+    ///
+    /// ```
+    /// use delu_doc::model::Table;
+    /// assert_eq!(Table::col_budget(3), Table::MAX_COLS);
+    /// assert_eq!(Table::col_budget(10_000), 25);
+    /// assert_eq!(Table::col_budget(Table::MAX_CELLS * 2), 1);
+    /// ```
+    pub fn col_budget(rows: usize) -> usize {
+        (Self::MAX_CELLS / rows.max(1)).clamp(1, Self::MAX_COLS)
+    }
 
     pub fn ncols(&self) -> usize {
         self.col_widths.len()

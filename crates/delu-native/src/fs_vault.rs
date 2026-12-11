@@ -113,6 +113,16 @@ impl FsVault {
         let mut file = options
             .open(&abs)
             .map_err(|e| port_error(path.as_str(), &e))?;
+        // A line log (`.jsonl`) whose last write was torn by a crash ends mid-line: start the new
+        // record on a line of its own, so it is not glued to the torn one and lost with it.
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+            && ends_mid_line(&abs)
+        {
+            file.write_all(b"\n")
+                .map_err(|e| port_error(path.as_str(), &e))?;
+        }
         file.write_all(bytes)
             .map_err(|e| port_error(path.as_str(), &e))
     }
@@ -169,6 +179,16 @@ fn create_parents(abs: &Path, shown: &str, access: Access) -> Result<(), PortErr
 /// sidecars, caches) are the app's own and hold derived text, so they are owner-only. The
 /// user's note files keep the default umask, so other tools (sync clients, editors, backups
 /// run by another account in a shared group) keep working.
+/// True when the file at `abs` exists, is not empty, and its last byte is not a newline.
+fn ends_mid_line(abs: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(abs) else {
+        return false;
+    };
+    let mut last = [0u8; 1];
+    f.seek(SeekFrom::End(-1)).is_ok() && f.read_exact(&mut last).is_ok() && last != *b"\n"
+}
+
 fn access_for(path: &VaultPath) -> Access {
     if path.components().next() == Some(".delu") {
         Access::Private

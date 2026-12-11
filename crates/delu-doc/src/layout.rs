@@ -430,12 +430,14 @@ pub(super) fn scan_observing(
 
 /// Ask iCloud to download a placeholder, once per run.
 pub(super) fn download(path: &Path) {
-    static ASKED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-    let mut asked = ASKED.lock().unwrap();
-    if asked.iter().any(|p| p == path) {
+    static ASKED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::LazyLock::new(Default::default);
+    // (a panic elsewhere while it was held leaves the set as it was: still usable)
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    if !asked.insert(path.to_path_buf()) {
         return;
     }
-    asked.push(path.to_path_buf());
+    drop(asked);
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("/usr/bin/brctl")
         .arg("download")
@@ -497,10 +499,38 @@ pub(super) fn hide_assets_xml(text: &str) -> String {
 }
 
 /// The same for a Markdown file: `](assets/…` and `src="assets/…"`.
+/// Fenced code is left as written: a note about Markdown may quote such a link (C06-10).
 pub(super) fn hide_assets_md(text: &str) -> String {
-    text.replace("](assets/", "](.assets/")
-        .replace("src=\"assets/", "src=\".assets/")
-        .replace("](<assets/", "](<.assets/")
+    let mut out = String::with_capacity(text.len());
+    // The open fence: its character and length.
+    let mut fence: Option<(char, usize)> = None;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim_start();
+        let mark = t
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '`' | '~'))
+            .map(|c| (c, t.chars().take_while(|&x| x == c).count()))
+            .filter(|(_, n)| *n >= 3);
+        match (fence, mark) {
+            (None, Some(m)) => fence = Some(m),
+            (Some((c, n)), Some((c2, n2))) if c == c2 && n2 >= n && t[n2..].trim().is_empty() => {
+                fence = None
+            }
+            _ => {}
+        }
+        if fence.is_some() || mark.is_some() {
+            out.push_str(line);
+        } else {
+            out.push_str(
+                &line
+                    .replace("](assets/", "](.assets/")
+                    .replace("src=\"assets/", "src=\".assets/")
+                    .replace("](<assets/", "](<.assets/"),
+            );
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -581,6 +611,15 @@ mod tests {
         assert_eq!(
             hide_assets_xml(x),
             "<title cover=\".assets/c.png\">T</title>\n<p>=\"assets/x\"</p>\n<img src=\".assets/i.png\"/>"
+        );
+    }
+
+    #[test]
+    fn hide_assets_md_leaves_fenced_code() {
+        let md = "![a](assets/a.png)\n```md\n![b](assets/b.png)\n```\n<img src=\"assets/c.png\">\n~~~~\n](assets/d\n~~~\n~~~~\n[e](<assets/e.pdf>)\n";
+        assert_eq!(
+            hide_assets_md(md),
+            "![a](.assets/a.png)\n```md\n![b](assets/b.png)\n```\n<img src=\".assets/c.png\">\n~~~~\n](assets/d\n~~~\n~~~~\n[e](<.assets/e.pdf>)\n"
         );
     }
 }

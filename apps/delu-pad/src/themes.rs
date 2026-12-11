@@ -611,7 +611,7 @@ fn canon_sel(s: &str) -> String {
 
 // ---- a parsed theme
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Style {
     pub feishu: bool,
     pub tokens: Vec<Option<Hsla>>,
@@ -620,7 +620,7 @@ pub struct Style {
     palette: HashMap<String, Hsla>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Val {
     N(f32),
     C(Hsla),
@@ -872,7 +872,14 @@ pub fn active() -> &'static Style {
     #[cfg(not(test))]
     {
         let p = ACTIVE.load(Ordering::Relaxed);
-        if p.is_null() { &PLAIN } else { unsafe { &*p } }
+        if p.is_null() {
+            &PLAIN
+        } else {
+            // SAFETY: `select` is the only writer of ACTIVE and stores only `Theme::style`, a
+            // `&'static Style` from `intern_style` (leaked, never freed or mutated), so a non-null
+            // pointer always points at a live, immutable Style for the rest of the process.
+            unsafe { &*p }
+        }
     }
 }
 #[cfg(test)]
@@ -1316,6 +1323,10 @@ pub fn parse_color(v: &str) -> Option<Hsla> {
         _ => {}
     }
     if let Some(h) = v.strip_prefix('#') {
+        // Byte slicing below needs ASCII; a theme file may hold anything (A06-01).
+        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         let x = |s: &str| u8::from_str_radix(s, 16).ok().map(f32::from);
         let c: Vec<char> = h.chars().collect();
         let d = |c: char| x(&c.to_string()).map(|n| n * 17.);
@@ -1418,6 +1429,39 @@ fn parse_weight(v: &str) -> Option<f32> {
     }
 }
 
+/// A family name with a `'static` life, leaked once per distinct name: every reload of a theme
+/// asks again, and a name already seen is handed back rather than leaked anew (A06-03).
+fn intern_font(f: String) -> &'static str {
+    static NAMES: LazyLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> =
+        LazyLock::new(Default::default);
+    let mut names = NAMES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(n) = names.get(f.as_str()) {
+        return n;
+    }
+    let n: &'static str = Box::leak(f.into_boxed_str());
+    names.insert(n);
+    n
+}
+
+/// A parsed style with a `'static` life. `active()` hands out `&'static Style`, so one is never
+/// freed; instead a style equal to one already made is reused, so the file watcher reloading
+/// an unchanged theme (or every theme, on a rescan) leaks nothing new (A06-03).
+fn intern_style(st: Style) -> &'static Style {
+    static STYLES: LazyLock<std::sync::Mutex<Vec<&'static Style>>> =
+        LazyLock::new(Default::default);
+    let mut styles = STYLES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(s) = styles.iter().find(|s| ***s == st) {
+        return s;
+    }
+    let s: &'static Style = Box::leak(Box::new(st));
+    styles.push(s);
+    s
+}
+
 /// The first usable family of a `font-family` list.
 fn parse_font<'a>(v: &str, fonts: &mut dyn FnMut() -> &'a [String]) -> Option<&'static str> {
     for f in v.split(',').map(unquote) {
@@ -1432,11 +1476,11 @@ fn parse_font<'a>(v: &str, fonts: &mut dyn FnMut() -> &'a [String]) -> Option<&'
             return Some(a);
         }
         if f.starts_with('.') {
-            return Some(Box::leak(f.into_boxed_str()));
+            return Some(intern_font(f));
         }
         let fonts = fonts();
         if fonts.is_empty() || fonts.iter().any(|x| x.eq_ignore_ascii_case(&f)) {
-            return Some(Box::leak(f.into_boxed_str()));
+            return Some(intern_font(f));
         }
     }
     None
@@ -1628,14 +1672,18 @@ fn parse_with_fonts<'a>(
                     }
                     "background" => set("background-color", v),
                     "padding" => {
+                        // An undefined `var()` leaves nothing: skip the declaration (A06-01).
                         let p: Vec<&str> = v.split_whitespace().collect();
-                        let (top, left) = match p.len() {
-                            1 => (p[0], p[0]),
-                            2 | 3 => (p[0], p[1]),
-                            _ => (p[0], p[3]),
+                        let sides = match p.as_slice() {
+                            [] => None,
+                            [a] => Some((*a, *a)),
+                            [a, b] | [a, b, _] => Some((*a, *b)),
+                            [a, _, _, d, ..] => Some((*a, *d)),
                         };
-                        set("padding-top", top.into());
-                        set("padding-left", left.into());
+                        if let Some((top, left)) = sides {
+                            set("padding-top", top.into());
+                            set("padding-left", left.into());
+                        }
                     }
                     "height" if sel == ".task" => set("width", v),
                     "text-decoration" | "text-decoration-line" => {
@@ -1775,7 +1823,7 @@ fn theme_of(
         description: m.description,
         path,
         bundled,
-        style: Box::leak(Box::new(st)),
+        style: intern_style(st),
         warnings: w,
         edited,
     }
@@ -2124,6 +2172,47 @@ const FEISHU_DESCRIPTION: &str = "Delu Pad's default page: Newsreader prose at 2
 
 #[cfg(test)]
 mod tests {
+    // A06-01: library-supplied theme CSS must never panic the parser.
+    #[test]
+    fn non_ascii_hex_colour_is_rejected_not_a_panic() {
+        use super::parse_color;
+        assert_eq!(parse_color("#aé1234"), None);
+        assert_eq!(parse_color("#éééééé"), None);
+        assert_eq!(parse_color("#ééé"), None);
+        assert_eq!(parse_color("#aé123456"), None);
+        assert!(parse_color("#aa1234").is_some());
+        let css = ":root { --token-bg: #aé1234; }\np { color: #aé1234; }";
+        assert!(super::parse(css, &[]).is_ok());
+    }
+
+    /// A06-03: reloading an unchanged theme reuses its style instead of leaking a new one.
+    #[test]
+    fn reloading_a_theme_reuses_its_style() {
+        let css = ":root { --theme-name: t; }\nh1 { font-weight: 600; font-family: Foo; }";
+        let a = super::theme_of("t".into(), css, None, None, super::parse(css, &[]).unwrap());
+        let b = super::theme_of("t".into(), css, None, None, super::parse(css, &[]).unwrap());
+        assert!(std::ptr::eq(a.style, b.style));
+        let other = ":root { --theme-name: t; }\nh1 { font-weight: 700; }";
+        let c = super::theme_of(
+            "t".into(),
+            other,
+            None,
+            None,
+            super::parse(other, &[]).unwrap(),
+        );
+        assert!(!std::ptr::eq(a.style, c.style));
+        assert!(std::ptr::eq(
+            super::intern_font("Foo".into()),
+            super::intern_font("Foo".into())
+        ));
+    }
+
+    #[test]
+    fn padding_with_an_undefined_var_is_skipped_not_a_panic() {
+        let css = "p { padding: var(--gap); }\nh1 { padding: ; }";
+        assert!(super::parse(css, &[]).is_ok());
+    }
+
     #[test]
     fn doc_zoom_steps() {
         use super::{doc_pref_for, doc_zoom_step as z};

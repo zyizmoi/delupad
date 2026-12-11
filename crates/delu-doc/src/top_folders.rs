@@ -415,7 +415,9 @@ impl TopFolders {
                 .collect(),
         };
         let path = Self::list_file();
-        crate::vfs::create_dir_all(path.parent().unwrap())?;
+        if let Some(dir) = path.parent() {
+            crate::vfs::create_dir_all(dir)?;
+        }
         crate::store::write_atomic(&path, &serde_json::to_vec_pretty(&f)?)?;
         // Older builds look for one library: the first that opens.
         if let Some(r) = self.folders.iter().find(|r| r.store.is_some()) {

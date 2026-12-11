@@ -14,8 +14,12 @@
 //!    builds them in app-web and web-release: target/wasm32-unknown-unknown/{release,web}/delu-pad.wasm) and
 //!    only the scan runs.
 //! 5. `--no-build` skips steps 1 and 2 and only scans the files given (the release DAGs run it on the
-//!    packaged artifacts: dist/delu-web, the APK, the .app binary). `--debug-api` also fails on the web
-//!    page's `window.__delu` debug API (audit F3: it is still in the web build, so no DAG passes this yet).
+//!    packaged artifacts: dist/delu-web, the APK, the .app binary, the Linux tarball's binaries). With
+//!    no file given (and no `--web`) it fails: a scan of nothing proves nothing. `--debug-api` also
+//!    fails on the web page's `window.__delu` debug API (cicd/release-web.yaml passes it on dist/delu-web).
+//!
+//! The personal markers have no positive control here: proving them present needs a personal build,
+//! which bakes the owner's key and is never built by a gate.
 
 use crate::util::{self, Report, cargo};
 use anyhow::{Context, Result};
@@ -52,6 +56,12 @@ pub fn run(args: &[String]) -> Result<()> {
     // The CI already built both wasm files (app-web: release profile with dev-proxy; web-release: the web profile).
     let web_built = args.iter().any(|a| a == "--web-built");
     let mut report = Report::new("guard no-dev-keys");
+    let files = args.iter().filter(|a| !a.starts_with("--")).count();
+    if no_build && !web && files == 0 {
+        anyhow::bail!(
+            "--no-build with no file to scan checks nothing (a glob that matched nothing?); name the artefacts"
+        );
+    }
     let meta = util::output(cargo().args(["metadata", "--format-version", "1", "--no-deps"]))?;
     let meta: serde_json::Value = serde_json::from_str(&meta)?;
     let target = std::path::PathBuf::from(
@@ -168,6 +178,12 @@ pub fn run(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_build_with_no_file_fails() {
+        let err = run(&["--no-build".to_string()]).unwrap_err();
+        assert!(err.to_string().contains("checks nothing"), "{err}");
+    }
 
     #[test]
     fn proxy_needles_cover_the_dev_surface_not_a_particular_port() {

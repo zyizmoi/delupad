@@ -257,12 +257,13 @@ pub(crate) fn count_open_points(cards: &[Card]) -> usize {
         .count()
 }
 
-/// "just now", "2 min ago", "3 h ago", "5 d ago".
+/// "just now", "2 min ago", "3 h ago", "5 d ago". "just now" lasts a minute, as on every other
+/// screen (`ui::when_at`, X03-02).
 pub(crate) fn ago(now_ms: i64, at_ms: i64) -> String {
     let s = (now_ms - at_ms).max(0) / 1000;
     match s {
-        0..=44 => "just now".into(),
-        45..=3599 => format!("{} min ago", (s / 60).max(1)),
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", s / 60),
         3600..=86_399 => format!("{} h ago", s / 3600),
         _ => format!("{} d ago", s / 86_400),
     }
@@ -489,6 +490,8 @@ impl DeluReader {
     pub(crate) fn new(cx: &mut Context<Workspace>) -> Self {
         #[cfg(all(target_family = "wasm", feature = "debug-api"))]
         super::debug::register(cx.entity().downgrade(), cx.to_async());
+        #[cfg(target_family = "wasm")]
+        super::env::install_web_for(cx.entity().downgrade(), cx.to_async());
         Self {
             bridge: None,
             parked: Vec::new(),
@@ -1034,6 +1037,9 @@ mod tests {
         assert_eq!(ago(3 * 3_600_000, 0), "3 h ago");
         assert_eq!(ago(5 * 86_400_000, 0), "5 d ago");
         assert_eq!(ago(0, 5_000), "just now");
+        // the same minute as ui::when_at
+        assert_eq!(ago(50_000, 0), "just now");
+        assert_eq!(ago(60_000, 0), "1 min ago");
     }
 
     #[test]

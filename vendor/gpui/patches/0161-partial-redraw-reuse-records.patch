@@ -1,0 +1,28 @@
+Partial redraw's per-view frame records swap between frames instead of being taken, so each frame refills the previous map and keeps its capacity rather than growing a new one (repo review V02-09).
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index e4b4be8a124cbad04f88e1e2203454ba9cee3bf2..57df40a5fb15f816f223523c01cccc38db80b84b 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -4789,7 +4789,9 @@ impl Window {
+         self.paint_inspector_hitbox(cx);
+ 
+         // delu: this frame's view records become the partial-redraw source.
+-        self.prev_view_records = mem::take(&mut self.cur_view_records);
++        // Swap, not take: the next frame clears and refills the old map, keeping its capacity
++        // instead of growing a fresh one every frame (repo review V02-09).
++        mem::swap(&mut self.prev_view_records, &mut self.cur_view_records);
+         self.prev_viewport_size = self.viewport_size;
+         self.prev_scale_factor = self.scale_factor();
+         self.prev_deferred_draws = self.next_frame.deferred_draws.len();
+@@ -5627,7 +5629,9 @@ impl Window {
+         if let Some(record) = self.cur_view_records.get_mut(&leaf_id) {
+             record.paint_range = Some(fresh_start..fresh_end);
+         }
+-        self.prev_view_records = mem::take(&mut self.cur_view_records);
++        // Swap, not take: the next frame clears and refills the old map, keeping its capacity
++        // instead of growing a fresh one every frame (repo review V02-09).
++        mem::swap(&mut self.prev_view_records, &mut self.cur_view_records);
+         self.prev_viewport_size = self.viewport_size;
+         self.prev_scale_factor = self.scale_factor();
+         self.prev_deferred_draws = self.next_frame.deferred_draws.len();

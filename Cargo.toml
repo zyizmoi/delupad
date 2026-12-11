@@ -22,8 +22,11 @@ publish = false
 authors = ["Delu Pad contributors"]
 
 [workspace.metadata.delu]
-# Crates that must build and lint for wasm32-unknown-unknown (cargo xtask core-wasm).
-core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-embed", "delu-llm", "delu-voice"]
+# Crates that must build and lint for wasm32-unknown-unknown (cargo xtask core-wasm). They take time and ids as
+# inputs (AGENTS.md), with one exception: delu-doc, the document store, reads the clock, makes random ids, reads
+# the environment and touches files through its own shims (vfs.rs, time.rs), which the wasm build swaps in.
+# delu-sync-server is the Delu Sync handler the Cloudflare Worker will run, so it stays pure here too.
+core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-sync-server", "delu-embed", "delu-llm", "delu-voice", "delu-crypt"]
 
 # Lints. [workspace.lints] is the strict library tier. Cargo cannot merge a member's own table with
 # it, so delu-pad, delu-doc and delu-cli write their own (unsafe_code deny or forbid plus a relaxed
@@ -39,6 +42,7 @@ pedantic = { level = "warn", priority = -1 }
 # Delu crates
 delu-ai = { path = "crates/delu-ai" }
 delu-annot = { path = "crates/delu-annot" }
+delu-crypt = { path = "crates/delu-crypt" }
 delu-core = { path = "crates/delu-core" }
 delu-doc = { path = "crates/delu-doc" }
 delu-embed = { path = "crates/delu-embed" }
@@ -50,10 +54,18 @@ delu-native = { path = "crates/delu-native" }
 delu-ports = { path = "crates/delu-ports" }
 delu-reader = { path = "crates/delu-reader" }
 delu-sync = { path = "crates/delu-sync" }
+delu-sync-server = { path = "crates/delu-sync-server" }
 delu-voice = { path = "crates/delu-voice" }
 # Shared third-party versions (one place per version).
 anyhow = "1.0.104"
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+hkdf = { version = "0.12", default-features = false }
+hmac = { version = "0.12", default-features = false }
+ed25519-dalek = { version = "2", default-features = false, features = ["alloc", "zeroize"] }
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
+spake2 = { version = "0.4", default-features = false }
 dirs = "7.0.0"
 futures = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 getrandom = { version = "0.3", default-features = false }
@@ -72,6 +84,7 @@ serde_json = "1"
 sha1_smol = "1.0"
 sha2 = { version = "0.10", default-features = false }
 similar = "2"
+rand_core = { version = "0.6", default-features = false }
 strsim = "0.11"
 tempfile = { version = "3", default-features = false }
 thiserror = "2"
@@ -87,9 +100,10 @@ zeroize = { version = "1", default-features = false, features = ["alloc", "serde
 #
 # zed-xim (GPUI's X11 input method client) crashed on any compound text but UTF-8 and JIS, such as
 # Rime's GB2312 through IBus (#465): our copy decodes all of it and never fails
-# (vendor/xim-ctext/README.md).
+# (vendor/xim-ctext/README.md). zed-xim 0.3.0 links `zed-xim-ctext`, so that is the name patched;
+# vendor/xim-ctext/tests/linked.rs fails when the patch no longer replaces what zed-xim links.
 [patch.crates-io]
-xim-ctext = { path = "vendor/xim-ctext" }
+zed-xim-ctext = { path = "vendor/xim-ctext" }
 # notify 9.0.0 starts its first FSEvents stream from a concrete event id, which makes macOS slow to
 # report the first changes and can leave the stream silent (notify-rs/notify#1120, merged as
 # ba202f05 after 9.0.0). vendor/notify carries that change; see vendor/notify/PATCHES.md.

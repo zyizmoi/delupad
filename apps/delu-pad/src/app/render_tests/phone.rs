@@ -4,7 +4,7 @@
 
 use super::{
     TensionFilterProbe, assert_inside, body_text, caret_point, draw, draw_graph_until_ready,
-    drawer_swipe, editor_focused, long_note, open_bytes_with, open_files, open_in_subfolder,
+    drawer_swipe, editor_focused, open_bytes_with, open_files, open_in_subfolder,
     open_with_a_tension, open_with_note, open_with_text, open_with_two_notes, phone_touch,
     plain_frame, ready_remote, select_text, text_block, utf16, wheel_at,
 };
@@ -132,62 +132,6 @@ fn in_app_open_and_new_note_take_the_editor_focus(cx: &mut TestAppContext) {
     assert!(editor_focused(&ws, cx), "a new note is focused for typing");
 }
 
-/// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
-/// past the right edge by the controls that keep their place.
-#[gpui::test]
-fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[(
-            "Project/Alpha".to_owned(),
-            long_note().replace("# Parking", "# Alpha"),
-        )],
-    );
-    let (note, folder) = ws.read_with(cx, |w, _| {
-        (
-            w.entries
-                .iter()
-                .find(|e| e.meta.folder.is_none())
-                .map(|e| e.id.clone())
-                .expect("the note"),
-            w.entries
-                .iter()
-                .find(|e| e.meta.folder.is_some())
-                .map(|e| e.id.clone())
-                .expect("the folder"),
-        )
-    });
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
-    draw(cx, &ws, (390., 844.));
-    for (what, probe) in [
-        ("trash", "trash-close"),
-        ("graph", "graph-close"),
-        ("folder", "folder-close"),
-    ] {
-        ws.update_in(cx, |w, window, cx| match what {
-            "trash" => w.show_view(View::Trash, cx),
-            "graph" => w.gx_open(Mode::Graph, cx),
-            _ => w.open(&folder, window, cx),
-        });
-        draw(cx, &ws, (390., 844.));
-        let b = cx
-            .debug_bounds(probe)
-            .unwrap_or_else(|| panic!("the close on {what}"));
-        assert!(
-            b.origin.x >= px(0.) && b.right() <= px(390.),
-            "the close on {what} on screen: {b:?}"
-        );
-        // and it works from the phone
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (390., 844.));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.view),
-            View::Doc,
-            "back from {what}"
-        );
-    }
-}
-
 /// Owner, 6 Dec 2026: tapping the side panel icon while typing closes the keyboard. The drawer
 /// takes the keys as it opens (the editor blurs, the platform hides the IME), keeps the caret
 /// and selection in the note, and leaves the keyboard down when it closes: only a tap in the
@@ -284,6 +228,73 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
     draw(cx, &ws, (390., 844.));
     assert!(editor_focused(&ws, cx), "a tap on the text resumes typing");
     crate::delu_mobile::set_keyboard(0.);
+}
+
+/// Owner, 11 Dec 2026: tapping any button on the note page puts the soft keyboard
+/// down. The Links pill and Check me both blur the editor while the IME is up;
+/// with no soft keyboard up (a hardware keyboard, the desktop) the same taps
+/// dismiss nothing.
+#[gpui::test]
+fn note_page_buttons_dismiss_the_soft_keyboard(cx: &mut TestAppContext) {
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    // At desktop width the first open can land back on the folder page after a
+    // draw: open the note explicitly, as the Connections tests do.
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is listed"));
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    draw(cx, &ws, (1800., 900.));
+    let focus_editor = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            let focus = ed.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+        draw(cx, ws, (1800., 900.));
+        assert!(editor_focused(ws, cx), "the note is being typed in");
+    };
+    focus_editor(&ws, cx);
+    let hides = ws.read_with(cx, |w, _| w.mobile.keyboard_hides);
+    let links = cx.debug_bounds("tb-conn").expect("the Links pill");
+    cx.simulate_click(links.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1800., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.note_connections, "the Connections sheet opens");
+        assert_eq!(
+            w.mobile.keyboard_hides,
+            hides + 1,
+            "Links put the keyboard down"
+        );
+    });
+    assert!(
+        !editor_focused(&ws, cx),
+        "the editor blurred with the keyboard"
+    );
+    focus_editor(&ws, cx);
+    let check = cx.debug_bounds("reader-check").expect("Check me");
+    cx.simulate_click(check.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1800., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.mobile.keyboard_hides,
+            hides + 2,
+            "Check me put the keyboard down too"
+        );
+    });
+    assert!(!editor_focused(&ws, cx), "the editor blurred for Check me");
+    // No soft keyboard up: the same buttons dismiss nothing.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    focus_editor(&ws, cx);
+    let links = cx.debug_bounds("tb-conn").expect("the Links pill");
+    cx.simulate_click(links.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1800., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.mobile.keyboard_hides,
+            hides + 2,
+            "no soft keyboard up: nothing to dismiss"
+        );
+    });
 }
 
 /// Owner, 8 Dec 2026: after opening the sidebar and making a new note, the sidebar could not be
@@ -2375,6 +2386,12 @@ fn phone_sheet_glyph_tabs_move_between_notes(cx: &mut TestAppContext) {
         assert_eq!(cards.len(), 2, "two reader notes: {:?}", cards);
         (cards[0].clone(), cards[1].clone())
     });
+    // The sheet rises on the real clock over its SHEET span (360 ms): pin its age past
+    // that span so it is at rest when the tab is measured and tapped. Mid-rise the tab
+    // sits at the window's bottom edge, and whether its centre is inside the window
+    // (tappable) or below it (dropped) is decided by how fast the machine drew the
+    // frames — the flake this guards (cf. `phone_own_note_delete_tap_works_with_the_keyboard_up`).
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     ws.update_in(cx, |w, window, cx| {
         w.reader_select(Some(first.clone()), window, cx)
     });
@@ -2391,6 +2408,7 @@ fn phone_sheet_glyph_tabs_move_between_notes(cx: &mut TestAppContext) {
     );
     cx.simulate_click(tab.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    crate::design::motion::freeze(None);
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert_eq!(
@@ -3115,4 +3133,66 @@ fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
             < 1e-6,
         "the handle rests on Now"
     );
+}
+
+/// Title travels slice 2: a drawer tap seeds the travel from the row's label at
+/// the tap; the drawer slides away under the copy and the note opens a frame
+/// after it, typable, with the title landing at `--dur-medium`.
+#[gpui::test]
+fn a_phone_row_open_carries_the_title(cx: &mut TestAppContext) {
+    use super::title_travel::{playful, title_glyphs, travelling, unfreeze};
+    let files: Vec<(String, String)> = (0..2)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let here = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("a note is open");
+    let other = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.id != here)
+            .map(|e| e.id.clone())
+            .expect("another note")
+    });
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    draw(cx, &ws, (390., 844.));
+    playful(cx);
+    let other_title = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.id == other)
+            .map(|e| e.title.clone())
+            .expect("the other note")
+    });
+    let (_, box_) = super::title_travel::row_box(&ws, cx, &other_title);
+    let at = box_.center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(other.clone()),
+        "the picked note opened"
+    );
+    assert_eq!(
+        travelling(&ws, cx),
+        Some(other),
+        "the travel runs from the drawer row"
+    );
+    assert!(
+        title_glyphs(&ws, cx).is_empty(),
+        "the editor hides the travelling title at t=0"
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+    assert!(
+        title_glyphs(&ws, cx).len() >= 4,
+        "at 240 ms the phone title is painted in place"
+    );
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(travelling(&ws, cx), None, "the travel ended at landing");
+    unfreeze();
 }

@@ -7,7 +7,7 @@ use crate::engine::{
 };
 use crate::{
     Areas, Decisions, Edge, EdgeId, EdgeType, Evidence, GraphData, GraphError, NodeData, NodeId,
-    NoteKey, NoteTexts, Origin, RelationEvent, SimilarPassage, SimilarityIndex, Status,
+    NoteKey, NoteTexts, Origin, RelationEvent, SimilarPassage, SimilarityIndex, Status, Weight,
     passage_evidence, shared_keywords,
 };
 use delu_embed::Embedder;
@@ -167,9 +167,7 @@ impl PetGraphEngine {
 
     /// Takes one more decision into account: folds it into the log and updates the edges.
     pub fn apply_event(&mut self, event: RelationEvent) {
-        let mut events = self.decisions.events().to_vec();
-        events.push(event);
-        self.decisions = Decisions::fold(&events);
+        self.decisions.apply_event(event);
         self.decisions.apply(&mut self.data);
         self.reindex();
     }
@@ -314,13 +312,19 @@ impl GraphEngine for PetGraphEngine {
                 _ => {}
             }
         }
+        // Counted in place: `loose_notes` clones every loose key to build its list.
+        let loose = self
+            .data
+            .note_nodes()
+            .filter(|(id, _)| self.degree.get(id.index()).copied().unwrap_or(0) == 0)
+            .count();
         GraphStats {
             notes: self.data.note_count(),
             tags,
             sources,
             edges,
             areas: self.areas.areas.len(),
-            loose: self.loose_notes().len(),
+            loose,
             proposed,
         }
     }
@@ -389,7 +393,10 @@ impl GraphEngine for PetGraphEngine {
         let depth = q.depth.clamp(1, 4);
         let mut visited: HashSet<NodeId> = HashSet::from([start]);
         let mut frontier = vec![start];
-        let mut hops: Vec<Hop> = Vec::new();
+        // Lightweight first: (depth, other node, edge index). The full Hop (endpoint
+        // strings, edge view with quotes) is built only for the hops the limit keeps,
+        // so a depth-3 walk in a dense vault does not clone the whole neighbourhood.
+        let mut found: Vec<(u8, NodeId, u32)> = Vec::new();
         for d in 1..=depth {
             let mut next = Vec::new();
             for &n in &frontier {
@@ -413,11 +420,7 @@ impl GraphEngine for PetGraphEngine {
                     };
                     let first = visited.insert(other);
                     if d == 1 || first {
-                        hops.push(Hop {
-                            depth: d,
-                            other: self.endpoint(other),
-                            edge: self.view(e),
-                        });
+                        found.push((d, other, *er.weight()));
                     }
                     if first && self.data.note(other).is_some() {
                         next.push(other);
@@ -426,14 +429,36 @@ impl GraphEngine for PetGraphEngine {
             }
             frontier = next;
         }
-        hops.sort_by(|a, b| {
-            a.depth
-                .cmp(&b.depth)
-                .then(Self::type_order(a.edge.ty).cmp(&Self::type_order(b.edge.ty)))
-                .then(b.edge.weight.total_cmp(&a.edge.weight))
-                .then_with(|| a.edge.id.cmp(&b.edge.id))
+        let key = |ix: u32| self.edge_at(ix);
+        found.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| {
+                    key(a.2)
+                        .map(|e| Self::type_order(e.ty))
+                        .cmp(&key(b.2).map(|e| Self::type_order(e.ty)))
+                })
+                .then_with(|| {
+                    key(b.2)
+                        .map_or(Weight::ZERO, |e| e.weight)
+                        .cmp(&key(a.2).map_or(Weight::ZERO, |e| e.weight))
+                })
+                .then_with(|| {
+                    key(a.2)
+                        .map_or("", |e| e.id.as_str())
+                        .cmp(key(b.2).map_or("", |e| e.id.as_str()))
+                })
         });
-        hops.truncate(q.limit);
+        found.truncate(q.limit);
+        let hops = found
+            .into_iter()
+            .filter_map(|(depth, other, ix)| {
+                self.edge_at(ix).map(|e| Hop {
+                    depth,
+                    other: self.endpoint(other),
+                    edge: self.view(e),
+                })
+            })
+            .collect();
         Ok(hops)
     }
 

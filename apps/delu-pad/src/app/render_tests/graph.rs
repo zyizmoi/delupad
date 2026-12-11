@@ -1140,19 +1140,19 @@ fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestApp
 fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert!(
         ws.read_with(cx, |w, _| w.gx.note_connections),
         "on, from the note"
     );
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert!(
         !ws.read_with(cx, |w, _| w.gx.note_connections),
         "off again, from the note"
     );
     ws.update(cx, |w, cx| w.show_view(View::Pinned, cx));
     draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert!(
         ws.read_with(cx, |w, _| w.gx.note_connections),
         "on, from the Pinned page (the note is still open underneath)"
@@ -1162,7 +1162,7 @@ fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
         View::Pinned,
         "the Pinned page did not become the Graph"
     );
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert!(
         !ws.read_with(cx, |w, _| w.gx.note_connections),
         "off, from the Pinned page"
@@ -1174,7 +1174,7 @@ fn toggle_connections_toggles_the_panel_from_any_view(cx: &mut TestAppContext) {
 fn toggle_connections_without_a_note_opens_the_graph(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| w.gx_toggle_panel(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_toggle_panel(window, cx));
     assert_eq!(
         ws.read_with(cx, |w, _| w.view),
         View::Graph,
@@ -1251,6 +1251,31 @@ fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
     );
     // The test window reports inactive on attach; the run's focus gate reads this.
     ws.update(cx, |w, _cx| w.reader.window_active = true);
+    // The index must exist for a query to run (and count): seed the stand-in
+    // embedder the graph tests use and let its build land.
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| {
+            g.set_embedder(
+                Some((
+                    std::sync::Arc::new(delu_embed::HashingEmbedder::new(64))
+                        as std::sync::Arc<dyn delu_embed::Embedder>,
+                    "test-hashing".to_owned(),
+                )),
+                cx,
+            );
+        });
+    });
+    for _ in 0..1000 {
+        draw(cx, &ws, (1440., 900.));
+        if ws.read_with(cx, |w, cx| w.graph.read(cx).similar_ready()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(
+        ws.read_with(cx, |w, cx| w.graph.read(cx).similar_ready()),
+        "the similarity index is built"
+    );
     let note = ws.read_with(cx, |w, _| w.reader.path.clone().expect("a note is open"));
     let text = "Minimum lot sizes make housing cost more for everyone here.";
     let armed = ws.update(cx, |w, cx| {
@@ -1534,6 +1559,8 @@ fn live_group_states(cx: &mut TestAppContext) {
             score: 0.9,
             quote: "Cities copy the same parking quota.".to_owned(),
             hit_text: "Cities copy the same parking quota.".to_owned(),
+            query_note: delu_graph::NoteKey::new(&note).expect("a note key"),
+            query_hash: delu_graph::content_hash(query),
             cut: false,
         }];
         cx.notify();
@@ -1643,6 +1670,8 @@ fn live_not_related_removes_the_hit(cx: &mut TestAppContext) {
             score: 0.9,
             quote: hit_text.to_owned(),
             hit_text: hit_text.to_owned(),
+            query_note: delu_graph::NoteKey::new(&note).expect("a note key"),
+            query_hash: delu_graph::content_hash(query),
             cut: false,
         }];
         cx.notify();
@@ -1657,6 +1686,218 @@ fn live_not_related_removes_the_hit(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("tb-conn-live-dot").is_none(),
         "dot goes with last hit"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Owner, 11 Dec 2026: while the model downloads, verifies or loads, the sheet
+/// says so (with the percent while downloading); when the hits land while the
+/// sheet is open they appear in place, no close-and-reopen needed.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn live_group_shows_the_download_and_arrives_in_place(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::{LiveHit, LiveQuery};
+    use crate::delu_sync::EmbedPhase;
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        w.sync.embed = EmbedPhase::Downloading;
+        w.sync.embed_received = 15_000_000;
+        w.sync.embed_total = Some(30_000_000);
+        w.sync.embed_verifying = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-downloading").is_some(),
+        "the downloading state heads the list, percent and all"
+    );
+    ws.update(cx, |w, cx| {
+        w.sync.embed_verifying = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-verifying").is_some(),
+        "the check after the bytes is verifying"
+    );
+    assert!(
+        cx.debug_bounds("gx-live-downloading").is_none(),
+        "downloading leaves with the bytes"
+    );
+    ws.update(cx, |w, cx| {
+        w.sync.embed = EmbedPhase::Loading;
+        w.sync.embed_verifying = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-loading").is_some(),
+        "loading the model is its own state"
+    );
+    // The arrival itself, sheet still open: hits land and paint in place.
+    let (note, other) = ws.read_with(cx, |w, _| {
+        let note = w.reader.path.clone().expect("a note is open");
+        let other = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel != note)
+            .map(|e| e.meta.rel.clone())
+            .expect("a second note");
+        (note, other)
+    });
+    let query = "Cities copy the same parking quota everywhere.";
+    ws.update(cx, |w, cx| {
+        w.sync.embed = EmbedPhase::Ready;
+        w.gx.live_for = Some(LiveQuery {
+            note_rel: note.clone(),
+            block: 0,
+            hash: delu_graph::content_hash(query),
+            text: query.to_owned(),
+            due_ms: 0,
+            done: true,
+            finished: false,
+        });
+        w.gx.live_hits = vec![LiveHit {
+            key: delu_graph::NoteKey::new(&other).expect("a note key"),
+            block: 1,
+            bytes: 0..10,
+            score: 0.9,
+            quote: "Cities copy the same parking quota.".to_owned(),
+            hit_text: "Cities copy the same parking quota.".to_owned(),
+            query_note: delu_graph::NoteKey::new(&note).expect("a note key"),
+            query_hash: delu_graph::content_hash(query),
+            cut: false,
+        }];
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the sheet was never shut"
+    );
+    assert!(
+        cx.debug_bounds("gx-live-hit-0").is_some(),
+        "the hits arrive in place, no reopen"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Readiness re-arms the live query: when a build lands the similarity index,
+/// the caret paragraph is armed with no edit, so its query runs on the pause
+/// timer and the dot lights without more typing.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn graph_ready_rearms_the_live_query(cx: &mut TestAppContext) {
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    use delu_doc::editor::core::{Pos, Selection};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::NeedsDownload));
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        w.reader.window_active = true;
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+        w.gx.live_wake = None;
+        w.gx.live_for = None;
+        w.gx.live_queried = None;
+        w.gx.live_hits.clear();
+    });
+    draw(cx, &ws, (1440., 900.));
+    // While the model is still arriving the edit clock arms nothing: the
+    // capability gate holds, exactly as it did for the owner mid-download.
+    ws.update(cx, |w, cx| w.gx_live_arm(cx));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.live_wake.is_none()
+            && w.gx.live_for.is_none()),
+        "mid-download, no arm"
+    );
+    // The model lands: capability ready, embedder into the graph; the build
+    // landing (its Changed event) is the trigger that re-arms.
+    set_for_test(Some(MeaningSearch::Ready));
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| {
+            g.set_embedder(
+                Some((
+                    std::sync::Arc::new(delu_embed::HashingEmbedder::new(64))
+                        as std::sync::Arc<dyn delu_embed::Embedder>,
+                    "test-hashing".to_owned(),
+                )),
+                cx,
+            );
+        });
+    });
+    let mut armed = false;
+    for _ in 0..1000 {
+        draw(cx, &ws, (1440., 900.));
+        armed = ws.read_with(cx, |w, cx| {
+            w.graph.read(cx).similar_ready() && w.gx.live_for.is_some()
+        });
+        if armed {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(armed, "readiness armed the caret paragraph with no edit");
+    // Returning to the caret arms again too (a build that landed while Settings
+    // was up fired its change there, where the Doc gate fails).
+    ws.update_in(cx, |w, window, cx| {
+        w.gx.live_wake = None;
+        w.gx.live_for = None;
+        assert!(w.focus_editor(window, cx), "the caret takes focus");
+        assert!(w.gx.live_for.is_some(), "returning to the caret re-arms");
+    });
+    let due = ws
+        .read_with(cx, |w, _| w.gx.live_for.as_ref().map(|f| f.due_ms))
+        .expect("armed");
+    ws.update(cx, |w, cx| w.gx_live_evaluate(due, cx));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.live_queries_run),
+        1,
+        "the re-armed paragraph queries once"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
+}
+
+/// Owner: a model that fails after the person turned it on says so once,
+/// wherever they are: one toast with the sheet's copy, and the Failed phase
+/// the sheet and Settings already render.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_failed_model_arrival_toasts_once(cx: &mut TestAppContext) {
+    use crate::delu_sync::EmbedPhase;
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, _window, cx| {
+        w.sync_embed_failed(crate::delu_sync::embed::LOAD_FAILED_COPY.to_owned(), cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("toaster").is_some(),
+        "the failure toasts where the writer is"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.sync.embed.clone()),
+        EmbedPhase::Failed(crate::delu_sync::embed::LOAD_FAILED_COPY.to_owned()),
+        "the phase the sheet reads"
     );
     crate::delu_sync::prefs::set_meaning_for_test(None);
     set_for_test(None);
@@ -2716,6 +2957,8 @@ the valley does differently at all.";
             score: 0.9,
             quote: quote.clone(),
             hit_text: full.to_owned(),
+            query_note: delu_graph::NoteKey::new(&note).expect("a note key"),
+            query_hash: delu_graph::content_hash("Cities copy the same parking quota."),
             cut: true,
         }];
         cx.notify();
@@ -2761,4 +3004,298 @@ the valley does differently at all.";
     });
     crate::delu_sync::prefs::set_meaning_for_test(None);
     set_for_test(None);
+}
+
+// ---- close-zoom excerpts (graph-zoom slice 1) ----
+
+fn excerpt_files(first_line: &str) -> Vec<(String, String)> {
+    (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\n{first_line} for note {i}. See [[Note {}]].\n",
+                    (i + 1) % 8
+                ),
+            )
+        })
+        .collect()
+}
+
+fn painted_excerpts(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    let canvas = ws.read_with(cx, |w, _| w.gx.canvas.clone());
+    match canvas {
+        Some(c) => c.read_with(cx, |c, _| c.painted_excerpts()),
+        None => Vec::new(),
+    }
+}
+
+/// Centres the camera on `rel` at `zoom` (a direct set, as the canvas's own zoom leaves it).
+fn zoom_graph_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str, zoom: f32) {
+    use crate::delu_graph::ui::scene::Camera;
+    ws.update(cx, |w, cx| {
+        let scene = w.gx.scene.clone().expect("a scene");
+        let ix = scene.by_path.get(rel).copied().expect("the note is drawn");
+        let p = scene.nodes[ix as usize].p;
+        w.gx.selected = Some(rel.to_owned());
+        w.gx.touched.set(true);
+        w.gx.cam.set(Some(Camera {
+            x: p[0],
+            y: p[1],
+            zoom,
+        }));
+        cx.notify();
+    });
+}
+
+/// Draws until an excerpt line containing `needle` is painted (the read is background).
+fn poll_excerpt(ws: &Entity<Workspace>, cx: &mut VisualTestContext, needle: &str) -> Vec<String> {
+    for _ in 0..200 {
+        draw(cx, ws, (1440., 900.));
+        cx.run_until_parked();
+        let shown = painted_excerpts(ws, cx);
+        if shown.iter().any(|l| l.contains(needle)) {
+            return shown;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    painted_excerpts(ws, cx)
+}
+
+#[gpui::test]
+fn zooming_in_shows_two_lines_under_a_label(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Note 0.md", 1.);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        painted_excerpts(&ws, cx).is_empty(),
+        "no excerpts under the close zoom"
+    );
+    zoom_graph_on(&ws, cx, "Note 0.md", 2.2);
+    let shown = poll_excerpt(&ws, cx, "Quarrylights shine for note 0");
+    assert!(
+        shown
+            .iter()
+            .any(|l| l.contains("Quarrylights shine for note 0")),
+        "the selected note's first line under its label: {shown:?}"
+    );
+    assert!(shown.len() >= 2, "excerpt lines are drawn: {shown:?}");
+}
+
+#[gpui::test]
+fn an_excerpt_follows_a_saved_edit(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Amberharbours glow"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    // Note 1 is not the open note, so its excerpt comes from its file.
+    zoom_graph_on(&ws, cx, "Note 1.md", 2.2);
+    let shown = poll_excerpt(&ws, cx, "Amberharbours glow for note 1");
+    assert!(
+        shown.iter().any(|l| l.contains("Amberharbours")),
+        "{shown:?}"
+    );
+    let root = ws.read_with(cx, |w, cx| {
+        w.graph.read(cx).library().expect("a library").to_path_buf()
+    });
+    std::fs::write(
+        root.join("Note 1.md"),
+        "# Note 1\n\nZebra crossings stripe the avenue. See [[Note 2]].\n",
+    )
+    .expect("rewrite the note");
+    ws.update(cx, |w, cx| {
+        w.graph
+            .update(cx, |g, cx| g.note_saved("Note 1.md".into(), cx))
+    });
+    let shown = poll_excerpt(&ws, cx, "Zebra crossings stripe");
+    assert!(
+        shown.iter().any(|l| l.contains("Zebra crossings stripe")),
+        "the excerpt is re-read after the save: {shown:?}"
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|l| l.contains("Amberharbours glow for note 1")),
+        "the stale excerpt is gone: {shown:?}"
+    );
+}
+
+#[gpui::test]
+fn motion_off_shows_the_excerpt_with_no_fade(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    // After `open_files`: opening a library resets the thread's motion switches.
+    crate::design::motion::set_level(crate::design::motion::Level::Off);
+    zoom_graph_on(&ws, cx, "Note 0.md", 2.2);
+    let shown = poll_excerpt(&ws, cx, "Quarrylights shine for note 0");
+    let alphas: Vec<f32> = ws.read_with(cx, |w, _| {
+        let frame = w.gx.frame.borrow();
+        frame
+            .as_ref()
+            .map(|f| {
+                f.labels
+                    .iter()
+                    .filter(|l| l.style == crate::delu_graph::ui::scene::LabelStyle::Excerpt)
+                    .map(|l| l.alpha)
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    crate::design::motion::set_level(crate::design::motion::Level::Playful);
+    assert!(
+        shown
+            .iter()
+            .any(|l| l.contains("Quarrylights shine for note 0")),
+        "{shown:?}"
+    );
+    assert!(
+        !alphas.is_empty() && alphas.iter().all(|a| *a == 1.),
+        "Off: no fade, excerpts at full alpha: {alphas:?}"
+    );
+}
+
+#[gpui::test]
+fn the_excerpt_switch_turns_them_off(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.excerpts = false, cx);
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Note 0.md", 2.2);
+    for _ in 0..10 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+    }
+    assert!(
+        painted_excerpts(&ws, cx).is_empty(),
+        "the switch off draws no excerpt lines"
+    );
+}
+
+#[gpui::test]
+fn excerpt_text_is_not_written_to_the_graph_folder(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Note 0.md", 2.2);
+    let shown = poll_excerpt(&ws, cx, "Quarrylights shine");
+    assert!(
+        shown.iter().any(|l| l.contains("Quarrylights")),
+        "{shown:?}"
+    );
+    let root = ws.read_with(cx, |w, cx| {
+        w.graph.read(cx).library().expect("a library").to_path_buf()
+    });
+    fn walk(
+        dir: &std::path::Path,
+        needle: &str,
+        hits: &mut Vec<std::path::PathBuf>,
+        walked: &mut usize,
+    ) {
+        // A missing folder or an unreadable file fails here (A16-03): a walk that
+        // silently reached nothing would pass with the excerpt unchecked.
+        let entries = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("the graph folder {} is walked: {e}", dir.display()));
+        for e in entries {
+            let p = e.expect("a directory entry").path();
+            if p.is_dir() {
+                walk(&p, needle, hits, walked);
+            } else {
+                *walked += 1;
+                let bytes =
+                    std::fs::read(&p).unwrap_or_else(|e| panic!("{} is read: {e}", p.display()));
+                if String::from_utf8_lossy(&bytes).contains(needle) {
+                    hits.push(p);
+                }
+            }
+        }
+    }
+    let mut hits = Vec::new();
+    let mut walked = 0usize;
+    walk(
+        &root.join(".delu/graph"),
+        "Quarrylights",
+        &mut hits,
+        &mut walked,
+    );
+    assert!(walked > 0, "the walk read files under .delu/graph");
+    assert!(
+        hits.is_empty(),
+        "excerpt text on disk under .delu/graph: {hits:?}"
+    );
+}
+/// Title travels slice 3: Open from the Graph seeds from the note's label on
+/// the canvas, as last painted.
+#[gpui::test]
+fn a_graph_open_carries_the_title(cx: &mut TestAppContext) {
+    use super::title_travel::{playful, title_glyphs, travelling, unfreeze};
+    let files: Vec<(String, String)> = (0..6)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!("# Note {i}\n\nSee [[Note {}]].\n", (i + 1) % 6),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let here = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("a note is open");
+    // Select the other note first: the declutter paints the selected note's
+    // label (and drops most others), so its label is there to seed from.
+    let (other, rel, key) = ws.read_with(cx, |w, _| {
+        let e = w
+            .entries
+            .iter()
+            .find(|e| e.id != here)
+            .expect("another note");
+        let key = w.gx.scene.as_ref().and_then(|s| {
+            s.nodes
+                .iter()
+                .find(|n| n.key.as_str() == e.meta.rel || n.key.as_str().contains(&e.title))
+                .map(|n| n.key.as_str().to_owned())
+        });
+        (e.id.clone(), e.meta.rel.clone(), key)
+    });
+    let key = key.expect("a node for the other note");
+    ws.update(cx, |w, cx| {
+        w.gx.selected = Some(key);
+        w.gx.picked = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    playful(cx);
+    ws.update_in(cx, |w, window, cx| w.gx_open_note(&rel, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(other.clone()),
+        "the graph open landed"
+    );
+    assert_eq!(
+        travelling(&ws, cx),
+        Some(other),
+        "the travel runs from the canvas label"
+    );
+    assert!(
+        title_glyphs(&ws, cx).is_empty(),
+        "the editor hides the travelling title at t=0"
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+    assert!(
+        title_glyphs(&ws, cx).len() >= 4,
+        "at 240 ms the editor paints its own title"
+    );
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(travelling(&ws, cx), None, "the travel ended at landing");
+    unfreeze();
 }

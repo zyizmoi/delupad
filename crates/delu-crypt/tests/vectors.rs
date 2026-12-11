@@ -1,0 +1,364 @@
+//! Known-answer test vectors for `delu-crypt` (§7.3: "test vectors committed").
+//!
+//! Every format is pinned byte-for-byte here. The hex below was produced by
+//! sealing with fixed keys and a fixed `SequenceRandomSource` stream, then
+//! frozen: if a format changes, these tests must change with a spec revision
+//! (§7), never silently. Reproduce by re-running the same fixed inputs.
+
+use delu_crypt::{
+    BlobId, JoinPayload, Kind, ManualPake, PairContext, PairingId, RecoveryKey, Spake2Pake,
+    VaultId, VaultKey, WrapPayload, adopt_rotated_key, canonical_request, content_hash,
+    device_fingerprint, device_fingerprint_text, enrol_public_bytes, generate_signing_key,
+    generate_wrap_secret, manual_pair_key, nonce_text, open, open_join, open_slot,
+    open_vault_key_at_epoch, open_wrap, pair_key, seal, seal_join, seal_key_chain_link, seal_slot,
+    seal_wrap, sign_enrolment, sign_request, signing_public_bytes, verify_enrolment,
+    verify_request, wrap_public_bytes, wrap_vault_key,
+};
+use delu_ports::SequenceRandomSource;
+
+const ENVELOPE_HEADER: &str = "01010001090909090909090909090909090909090909090909090909";
+const ENVELOPE_SHA256: &str = "8da76240d823d8f31d51ba2277c1855b8a14b3cd7fc5ca45c7710cd94394fc41";
+const ENVELOPE_EMPTY_SHA256: &str =
+    "09e91451da072381bccb1e37f66bb61682e5b1a003fe7e6bcfb1b777d9932ab8";
+const SLOT_HEX: &str = "0100010000000000030000000110000102030405060708090a0b0c0d0e0f0001101112131415161718191a1b1c1d1e1f2021222324252627cc471c506059543bd0eff92762b48207e799be3c2cd685ddb7473dff812e48d1adb0901b8eb1aaadcc594a0fb1e4597e";
+const ENROL_PUB: &str = "9efc516a3ea27c8bf1a9f6e1ccd6b6590cc68f299e702917588feff002baa86d";
+const ENROL_SIG: &str = "bda93ad46370351c8425bbaa4e27f72237c8fb787b2a677f9a373f190e6cf0dbb31f127359837a74c8fb3da3f6f2df86845921ec76f4aacbef2be4b65a512f03";
+const PAIR_KEY: &str = "4b4515942208e5ceb833be52bd44a6ed7fee94bed02df2dbbb4cddc5cc3ddb72";
+const JOIN_HEX: &str = "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f167948af3209f5fe5fce022c2dab8487bc42eaef26e821114219c01610f0049d37767f64f7b6fb267e82ca7898d5abb91de45a06bfa5bf32a6f8ccfa55f8959c81b7a8d7f25145c1a5d1e96e7596838c5530ab7a7ca6ae3bc07a471a0b248fa1f7db2994bb4752ed5bc5a9f5897ab65e41ccbab7388b0d72";
+const APPROVER_PUB: &str = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
+const WRAP_HEX: &str = "0103a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b87d9c24316539825c1896e57f28197746793ce60cbee3ad47da9d07b85fa55e2aa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1db48257e1237976a74ad8cfedca00213408fe89ac6251f1b930245f242b5c31abfda3768f927db529fe9f0f6ee4ba469e432c93bb6fbb8ed5d04e87ed0a45d7b8485868788898a8b8c8d8e8f909192939495969798999a9b471661ec839b246fba5ac00ef64c69bb6b165e93d2bfbf746d5a16c57bbec7a5ad2f3f6119bcddc46a4dce9f10d7fb1fa3f1268d39fe56a71bc6e40ceca723b5a57c2b7f88dc4601a22a419480009bab3a087a203d36ce4c0b8245eee338218f24106fd1d9e3d19ebe39f724518037dd1ba3839ba07f7ee751c849259e9897df857f89fb9135b0a247d0003373c64c7504ffb2a7e70c917f60c4b12c1656a4823d09";
+const WRAP_FP: &str = "56475aa75463474c0285df5dbf2bcab7";
+const MANUAL_KEY: &str = "2a20cbb61c2a7da0e6e0d58a59eeb03d6d92cd59ad52bc5f5ef7f56e68f9c6c0";
+const LINK_HEX: &str = "01000308080808080808080808080808080808080808080808080860ba3260742a0c0ff2c2e2557986006b20e8ba96b6e5dd9fa0e020081966e23fc34db03d2ed22fc7d9d2738a8edc0b0e";
+const ROTATE_WRAP_HEX: &str = "01e72c28fe718e3a30afc47438da779d508d2dad5a265fafeb4f377e1d57fb098c358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254404142434445464748494a4b4c4d4e4f5051525354555657e24cf6f8c56f6639667d1e224e638d7c49a3982605672ae50d1a1316c77bf54d34ab0cbd38f082e9c3499437492617cd7525685abe91dc80abb231fde8289e5e21aeae3985da8d7b2dd5cf563f6f1bc2914fe74ecb1a257be67e7663dde8a1f1bd0736ef95728989e5d337ad1523e7c71f06";
+const PAKE_MSG_A: &str = "41d7e252ddf92c8dddf4ee130cb21d25bfe785f86a5562b36b91327808bfc448a3";
+const PAKE_MSG_B: &str = "42e7033029558ec8b3868e51155af4d3a8608867e6ed4db9dc179d870590108864";
+const PAKE_KEY: &str = "def0f3f3aa4cbd08b45f1429cede877bc465d2881b91952861e5703552ce8cd2";
+const CANONICAL: &str = "delu-sync-v1\nPUT\nhttps://sync.example\n/v1/vaults/v/blobs/b?x=1\n230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5\n1700000000000\nCQkJCQkJCQkJCQkJCQkJCQ\nxblA7T9lw5GWXegpX8XSXw";
+const REQ_SIG: &str = "d77f09a4660605d1ac5525eb140f220fd6195d90ff4942daea5da0cc43ff3819fc7f06b3028c7f6c5352196e71b3c6b01a89a0865a33993555fc729ab4f0a005";
+const REQ_PUB: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
+
+#[test]
+fn envelope_vector() {
+    let (vault, blob) = (VaultId::from_bytes([1; 16]), BlobId::from_bytes([2; 16]));
+    let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
+    let sealed = seal(
+        &mut rng,
+        &[7u8; 32],
+        Kind::DataBlob,
+        1,
+        vault,
+        blob,
+        b"note text",
+    )
+    .unwrap();
+    assert_eq!(sealed.len(), 16428);
+    assert_eq!(hex_of(&sealed[..28]), ENVELOPE_HEADER);
+    assert_eq!(content_hash(&sealed).to_string(), ENVELOPE_SHA256);
+    let opened = open(&[7u8; 32], Kind::DataBlob, vault, blob, &sealed).unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"note text");
+
+    let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
+    let empty = seal(
+        &mut rng,
+        &[7u8; 32],
+        Kind::SnapshotManifest,
+        2,
+        vault,
+        blob,
+        b"",
+    )
+    .unwrap();
+    assert_eq!(content_hash(&empty).to_string(), ENVELOPE_EMPTY_SHA256);
+}
+
+fn hex_of(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        if let Some(&hi) = HEX.get(usize::from(b >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(b & 0x0f)) {
+            out.push(char::from(lo));
+        }
+    }
+    out
+}
+
+#[test]
+fn recovery_key_vectors() {
+    assert_eq!(
+        RecoveryKey::from_bytes([0; 16]).to_code(),
+        "0000000000000000000000000088"
+    );
+    assert_eq!(
+        RecoveryKey::from_bytes([0xff; 16]).to_code(),
+        "7ZZZZZZZZZZZZZZZZZZZZZZZZZ7G"
+    );
+    assert_eq!(
+        RecoveryKey::from_bytes([9; 16]).to_code(),
+        "09144GJ289144GJ289144GJ28924"
+    );
+    assert_eq!(
+        RecoveryKey::from_bytes([9; 16]).to_string(),
+        "0914-4GJ2-8914-4GJ2-8914-4GJ2-8924"
+    );
+    assert_eq!(
+        *RecoveryKey::parse("7ZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZ7G")
+            .unwrap()
+            .as_bytes(),
+        [0xff; 16]
+    );
+}
+
+#[test]
+fn slot_vector_at_creation_params() {
+    // One full-cost Argon2id run (64 MiB, 3 passes) per direction: this is the
+    // creation-params vector, run rarely by design.
+    let vault = VaultId::from_bytes([5; 16]);
+    let recovery = RecoveryKey::from_bytes([9; 16]);
+    let vk = VaultKey::from_bytes([3; 32]);
+    let mut rng = SequenceRandomSource::new((0u8..=255).collect());
+    let slot = seal_slot(&mut rng, vault, 1, &recovery, &vk).unwrap();
+    assert_eq!(slot.len(), 104);
+    assert_eq!(hex_of(&slot), SLOT_HEX);
+    let (epoch, opened, _wrapping) = open_slot(vault, &recovery, &slot).unwrap();
+    assert_eq!((epoch, opened), (1, vk));
+}
+
+#[test]
+fn enrolment_vector() {
+    // Enrolment authority derives from the recovery key (review slice2 I1),
+    // never from the vault key: salt 0..16, cheap Argon2 params for the vector.
+    let cheap = delu_crypt::SlotParams {
+        memory_kib: 16 * 1024,
+        iterations: 1,
+        lanes: 1,
+    };
+    let recovery = RecoveryKey::from_bytes([9; 16]);
+    let salt: Vec<u8> = (0u8..16).collect();
+    let wrapping = delu_crypt::recovery_wrapping_key(&recovery, &salt, cheap).unwrap();
+    let vault = VaultId::from_bytes([5; 16]);
+    let (challenge, ed, x) = ([9u8; 32], [0xA1u8; 32], [0xB2u8; 32]);
+    let public = enrol_public_bytes(&wrapping, vault).unwrap();
+    assert_eq!(hex_of(&public), ENROL_PUB);
+    let signature = sign_enrolment(&wrapping, vault, &challenge, &ed, &x).unwrap();
+    assert_eq!(hex_of(&signature), ENROL_SIG);
+    assert_eq!(
+        verify_enrolment(vault, &public, &challenge, &ed, &x, &signature),
+        Ok(())
+    );
+}
+
+fn pair_ctx() -> PairContext {
+    PairContext {
+        vault_id: VaultId::from_bytes([1; 16]),
+        pairing_id: PairingId::from_bytes([2; 16]),
+    }
+}
+
+#[test]
+fn pairing_join_and_wrap_vectors() {
+    let ctx = pair_ctx();
+    let key = pair_key(&[11u8; 32], ctx).unwrap();
+    assert_eq!(hex_of(&key[..]), PAIR_KEY);
+    let joiner = JoinPayload {
+        ed_public: [0xA1; 32],
+        x25519_public: [0xB2; 32],
+        ephemeral_public: [0xC3; 32],
+        device_name: "Phone".into(),
+    };
+    let mut rng = SequenceRandomSource::new(vec![31u8; 24]);
+    let sealed_join = seal_join(&mut rng, &key, ctx, &joiner).unwrap();
+    assert_eq!(hex_of(&sealed_join), JOIN_HEX);
+    assert_eq!(open_join(&key, ctx, &sealed_join), Ok(joiner.clone()));
+
+    let mut rng = SequenceRandomSource::new((0u8..=255).collect());
+    let approver = generate_signing_key(&mut rng).unwrap();
+    assert_eq!(hex_of(&signing_public_bytes(&approver)), APPROVER_PUB);
+    let payload = WrapPayload {
+        vault_key: VaultKey::from_bytes([9; 32]),
+        epoch: 4,
+        head_manifest_id: BlobId::from_bytes([8; 16]),
+    };
+    // The recipient secrets are fixed-source draws (0xB2 static, 0xC3 ephemeral),
+    // so the test reconstructs them exactly as the generator did.
+    let mut rcpt_rng = SequenceRandomSource::new(vec![0xB2u8; 32]);
+    let recipient = generate_wrap_secret(&mut rcpt_rng).unwrap();
+    let mut eph_rng = SequenceRandomSource::new(vec![0xC3u8; 32]);
+    let recipient_eph = generate_wrap_secret(&mut eph_rng).unwrap();
+    let wrap_joiner = JoinPayload {
+        ed_public: [0xA1; 32],
+        x25519_public: wrap_public_bytes(&recipient),
+        ephemeral_public: wrap_public_bytes(&recipient_eph),
+        device_name: "Phone".into(),
+    };
+    let mut rng = SequenceRandomSource::new((100u8..=255).cycle().take(128).collect::<Vec<u8>>());
+    let sealed_wrap = seal_wrap(&mut rng, &key, ctx, &approver, &wrap_joiner, &payload).unwrap();
+    assert_eq!(hex_of(&sealed_wrap), WRAP_HEX);
+    let fingerprint = device_fingerprint(&signing_public_bytes(&approver));
+    assert_eq!(hex_of(&fingerprint), WRAP_FP);
+    let opened = open_wrap(
+        &recipient,
+        &recipient_eph,
+        &joiner.ed_public,
+        &key,
+        ctx,
+        fingerprint,
+        &sealed_wrap,
+    )
+    .unwrap();
+    assert_eq!(opened.payload, payload);
+    assert_eq!(hex_of(&opened.approver_public), APPROVER_PUB);
+
+    let manual = manual_pair_key(
+        &key,
+        ctx,
+        payload.head_manifest_id,
+        &joiner.ed_public,
+        &joiner.x25519_public,
+        &signing_public_bytes(&approver),
+        &[6u8; 32],
+    )
+    .unwrap();
+    assert_eq!(hex_of(&manual[..]), MANUAL_KEY);
+}
+
+#[test]
+fn keychain_and_rotation_wrap_vectors() {
+    let vault = VaultId::from_bytes([4; 16]);
+    let mut rng = SequenceRandomSource::new(vec![8u8; 24]);
+    let link = seal_key_chain_link(
+        &mut rng,
+        &VaultKey::from_bytes([3; 32]),
+        3,
+        &VaultKey::from_bytes([2; 32]),
+        vault,
+    )
+    .unwrap();
+    assert_eq!(hex_of(link.as_bytes()), LINK_HEX);
+    assert_eq!(
+        open_vault_key_at_epoch(
+            &VaultKey::from_bytes([3; 32]),
+            3,
+            std::slice::from_ref(&link),
+            vault,
+            2
+        ),
+        Ok(VaultKey::from_bytes([2; 32]))
+    );
+
+    let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(256).collect::<Vec<u8>>());
+    let device_secret = generate_wrap_secret(&mut rng).unwrap();
+    let mut rotator_rng = SequenceRandomSource::new(vec![0xD0u8; 32]);
+    let rotator = generate_signing_key(&mut rotator_rng).unwrap();
+    let wrapped = wrap_vault_key(
+        &mut rng,
+        &rotator,
+        &wrap_public_bytes(&device_secret),
+        &VaultKey::from_bytes([6; 32]),
+        5,
+        vault,
+    )
+    .unwrap();
+    assert_eq!(hex_of(&wrapped), ROTATE_WRAP_HEX);
+    let mut link_rng = SequenceRandomSource::new(vec![8u8; 24]);
+    let link5 = seal_key_chain_link(
+        &mut link_rng,
+        &VaultKey::from_bytes([6; 32]),
+        5,
+        &VaultKey::from_bytes([5; 32]),
+        vault,
+    )
+    .unwrap();
+    assert_eq!(
+        adopt_rotated_key(
+            &device_secret,
+            vault,
+            5,
+            &[signing_public_bytes(&rotator)],
+            &VaultKey::from_bytes([5; 32]),
+            &link5,
+            &wrapped,
+        ),
+        Ok(VaultKey::from_bytes([6; 32]))
+    );
+}
+
+#[test]
+fn pake_vector() {
+    let ctx = pair_ctx();
+    let mut rng_a = SequenceRandomSource::new((0u8..=255).cycle().take(128).collect::<Vec<u8>>());
+    let mut rng_b = SequenceRandomSource::new((0..128u8).map(|i| 255 - i).collect::<Vec<u8>>());
+    let (state_a, msg_a) = Spake2Pake::start_initiator(&mut rng_a, b"12345678", ctx).unwrap();
+    let (state_b, msg_b) = Spake2Pake::start_responder(&mut rng_b, b"12345678", ctx).unwrap();
+    assert_eq!(hex_of(&msg_a), PAKE_MSG_A);
+    assert_eq!(hex_of(&msg_b), PAKE_MSG_B);
+    assert_eq!(
+        hex_of(&Spake2Pake::finish_initiator(state_a, &msg_b).unwrap()[..]),
+        PAKE_KEY
+    );
+    assert_eq!(
+        hex_of(&Spake2Pake::finish_responder(state_b, &msg_a).unwrap()[..]),
+        PAKE_KEY
+    );
+}
+
+#[test]
+fn manual_hello_vector() {
+    // Layout pinned against the PAKE responder message above: version ||
+    // approver_ed || approver_x || head || pake_len BE || pake_msg_b.
+    let hello = delu_crypt::ApproverHello {
+        approver_ed_public: [3u8; 32],
+        approver_x25519_public: [6u8; 32],
+        head_manifest_id: BlobId::from_bytes([8; 16]),
+        pake_message: (0..PAKE_MSG_B.len() / 2)
+            .map(|i| u8::from_str_radix(&PAKE_MSG_B[2 * i..2 * i + 2], 16).unwrap())
+            .collect(),
+    };
+    let expected = format!(
+        "01{}{}{}{}{}",
+        "03".repeat(32),
+        "06".repeat(32),
+        "08".repeat(16),
+        "0021",
+        PAKE_MSG_B
+    );
+    assert_eq!(hex_of(&hello.encode()), expected);
+    assert_eq!(
+        delu_crypt::ApproverHello::decode(&hello.encode()),
+        Ok(hello.clone())
+    );
+    let mut tampered = hello.encode();
+    tampered[0] = 9;
+    assert!(matches!(
+        delu_crypt::ApproverHello::decode(&tampered),
+        Err(delu_crypt::Error::UnknownVersion(9))
+    ));
+}
+
+#[test]
+fn request_signing_vector() {
+    let mut rng = SequenceRandomSource::repeated(4);
+    let key = generate_signing_key(&mut rng).unwrap();
+    let public = signing_public_bytes(&key);
+    assert_eq!(hex_of(&public), REQ_PUB);
+    let fingerprint = device_fingerprint_text(&public);
+    assert_eq!(fingerprint, "xblA7T9lw5GWXegpX8XSXw");
+    assert_eq!(nonce_text(&[9u8; 16]), "CQkJCQkJCQkJCQkJCQkJCQ");
+    let canonical = canonical_request(
+        "PUT",
+        "https://sync.example",
+        "/v1/vaults/v/blobs/b?x=1",
+        b"body",
+        1_700_000_000_000,
+        &[9u8; 16],
+        &fingerprint,
+    )
+    .unwrap();
+    assert_eq!(canonical, CANONICAL);
+    let signature = sign_request(&key, &canonical);
+    assert_eq!(hex_of(&signature), REQ_SIG);
+    assert_eq!(verify_request(&public, &canonical, &signature), Ok(()));
+}
