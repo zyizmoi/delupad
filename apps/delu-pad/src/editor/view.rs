@@ -304,6 +304,9 @@ pub struct Editor {
     /// Last-frame layout lookups the overlays were positioned from.
     pub probes: RefCell<Vec<(super::overlays::Probe, Option<Bounds<Pixels>>)>>,
     pub marked: Option<(BlockId, Range<usize>)>,
+    /// Title travels: the travelling prefix the header hides while its copy
+    /// travels (set by the workspace at the open, cleared when it lands).
+    pub title_travel: Option<super::text::TitleTravelPaint>,
     pub dragging: bool,
     /// A run lifted by a pointer press inside the selection (`text_drag`).
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
@@ -742,6 +745,7 @@ impl Editor {
             content_origin: Rc::new(Cell::new(Point::default())),
             probes: RefCell::new(vec![]),
             marked: None,
+            title_travel: None,
             dragging: false,
             text_drag: None,
             pending_move: None,
@@ -881,6 +885,24 @@ impl Editor {
     }
 
     // ---- bookkeeping
+
+    /// Title travels: hide the travelling prefix in the header (the workspace
+    /// overlay paints the copy) and report the landing from prepaint.
+    pub fn set_title_travel(&mut self, travel: super::text::TitleTravelPaint) {
+        self.title_travel = Some(travel);
+    }
+
+    /// The late fade for the rest of the title this frame (no-op without a travel).
+    pub fn set_title_travel_late(&mut self, late: f32) {
+        if let Some(t) = &mut self.title_travel {
+            t.late = late;
+        }
+    }
+
+    /// The travel landed or was cancelled: the header paints the whole title again.
+    pub fn clear_title_travel(&mut self) {
+        self.title_travel = None;
+    }
 
     /// 阅读位置: the top row and how far into it the page sits. `None` at the
     /// very top, so a document that was never scrolled keeps no entry.

@@ -176,6 +176,12 @@
     "source": "History scrub spec section 5: scrub frame p95 at most 6 ms native (16 ms web, 33.3 ms Android), 3,000-word note with 10 changed paragraphs; measured by the scrub render test and the Pixel frames probe when slices 2-3 land",
     "measured": null
   },
+  "title_travel_frame_ms": {
+    "max": 6,
+    "status": "proposed",
+    "source": "Title travels spec section 5: travel frame p95 at most 6 ms native (16 ms web, 33.3 ms Android); measured by frame_cost_of_a_title_travel and the Pixel frames probe (slice 2)",
+    "measured": null
+  },
   "latency.pick_save_ms": {
     "max": 100,
     "status": "proposed",

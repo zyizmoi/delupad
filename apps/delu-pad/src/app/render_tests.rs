@@ -54,6 +54,8 @@ mod sidebar;
 
 mod surfaces;
 
+mod title_travel;
+
 use super::{OpenSettings, SaveStatus, View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::settings::Page;

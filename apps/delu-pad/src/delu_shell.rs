@@ -669,6 +669,9 @@ impl Workspace {
         let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
             .then(|| self.shell_row_buttons(group.clone(), id, key, folder, cx));
+        // Title travels: this row's label box, recorded at prepaint for the seed.
+        let label_box = (!is_refused && !special)
+            .then(|| (self.title_labels.clone(), id.to_string(), label.to_string()));
         div()
             .relative()
             .group(group.clone())
@@ -741,10 +744,27 @@ impl Workspace {
                     .child(
                         div()
                             .min_w_0()
+                            .relative()
                             .when(cfg!(test) && ringed, |d| {
                                 d.debug_selector(|| "sidebar-label-focused".into())
                             })
-                            .child(label),
+                            .child(label)
+                            .when_some(label_box, |d, (labels, key, text)| {
+                                d.child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            let mut m = labels.borrow_mut();
+                                            if m.len() > 512 {
+                                                m.clear();
+                                            }
+                                            m.insert(key.clone(), (bounds, text.clone(), px(UI)));
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                            }),
                     ),
             })
             .children(match refused {
@@ -804,6 +824,7 @@ impl Workspace {
                     // fold (sidebar_drag::sidebar_click, navigation spec §14 Q1).
                     w.sidebar_click(&open_id, window, cx);
                 } else if !special {
+                    w.seed_title(&open_id, &open_id, window);
                     w.open(&open_id, window, cx);
                 }
             }))
