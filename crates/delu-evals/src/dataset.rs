@@ -271,6 +271,15 @@ impl Dataset {
         }
     }
 
+    /// A dataset of `cases` (taken from this one), keeping this one's split.
+    #[must_use]
+    pub(crate) fn with_cases(&self, cases: Vec<Case>) -> Self {
+        Self {
+            cases,
+            split: self.split,
+        }
+    }
+
     /// The cases, in file order.
     #[must_use]
     pub fn cases(&self) -> &[Case] {
