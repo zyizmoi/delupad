@@ -55,12 +55,12 @@ delu-voice = { path = "crates/delu-voice" }
 # Shared third-party versions (one place per version).
 anyhow = "1.0.104"
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
-chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
-argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 hkdf = { version = "0.12", default-features = false }
 hmac = { version = "0.12", default-features = false }
-ed25519-dalek = { version = "2", default-features = false, features = ["alloc"] }
-x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["alloc", "zeroize"] }
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
 spake2 = { version = "0.4", default-features = false }
 dirs = "7.0.0"
 futures = { version = "0.3", default-features = false, features = ["std", "alloc"] }

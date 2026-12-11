@@ -44,9 +44,9 @@ impl VaultKey {
     /// # Errors
     /// [`Error::Random`] if the entropy source fails.
     pub fn generate<R: RandomSource>(rng: &mut R) -> Result<Self, Error> {
-        let mut bytes = [0u8; 32];
-        rng.fill(&mut bytes)?;
-        Ok(Self::from_bytes(bytes))
+        let mut bytes = Zeroizing::new([0u8; 32]);
+        rng.fill(&mut *bytes)?;
+        Ok(Self(bytes))
     }
 
     /// Derives a named 32-byte subkey: `HKDF-SHA256(VK, info)`.
@@ -87,7 +87,7 @@ impl Eq for VaultKey {}
 /// # Errors
 /// [`Error::Random`] if the entropy source fails.
 pub fn generate_signing_key<R: RandomSource>(rng: &mut R) -> Result<SigningKey, Error> {
-    let seed = Zeroizing::new(draw32(rng)?);
+    let seed = draw32(rng)?;
     Ok(SigningKey::from_bytes(&seed))
 }
 
@@ -96,12 +96,12 @@ pub fn generate_signing_key<R: RandomSource>(rng: &mut R) -> Result<SigningKey, 
 /// # Errors
 /// [`Error::Random`] if the entropy source fails.
 pub fn generate_wrap_secret<R: RandomSource>(rng: &mut R) -> Result<StaticSecret, Error> {
-    Ok(StaticSecret::from(draw32(rng)?))
+    Ok(StaticSecret::from(*draw32(rng)?))
 }
 
-fn draw32<R: RandomSource>(rng: &mut R) -> Result<[u8; 32], Error> {
-    let mut bytes = [0u8; 32];
-    rng.fill(&mut bytes)?;
+fn draw32<R: RandomSource>(rng: &mut R) -> Result<Zeroizing<[u8; 32]>, Error> {
+    let mut bytes = Zeroizing::new([0u8; 32]);
+    rng.fill(&mut *bytes)?;
     Ok(bytes)
 }
 
@@ -135,14 +135,18 @@ pub fn wrap_public_bytes(secret: &StaticSecret) -> [u8; 32] {
     XPublicKey::from(secret).to_bytes()
 }
 
-/// X25519 between `secret` and a peer's public bytes.
+/// X25519 between `secret` and a peer's public bytes. The result is wiped
+/// on drop; callers derive from it immediately and do not persist it.
 ///
 /// # Errors
 /// [`Error::BadSharedSecret`] if the shared secret is all zeroes (the peer
 /// sent a low-order point).
-pub fn x25519_shared(secret: &StaticSecret, peer_public: &[u8; 32]) -> Result<[u8; 32], Error> {
+pub fn x25519_shared(
+    secret: &StaticSecret,
+    peer_public: &[u8; 32],
+) -> Result<Zeroizing<[u8; 32]>, Error> {
     let shared = secret.diffie_hellman(&XPublicKey::from(*peer_public));
-    let bytes = shared.to_bytes();
+    let bytes = Zeroizing::new(shared.to_bytes());
     if bytes.iter().all(|&b| b == 0) {
         return Err(Error::BadSharedSecret);
     }

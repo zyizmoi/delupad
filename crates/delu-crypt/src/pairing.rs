@@ -85,9 +85,9 @@ impl PairContext {
 ///
 /// # Errors
 /// [`Error::Random`] if the entropy source fails.
-pub fn generate_pairing_secret<R: RandomSource>(rng: &mut R) -> Result<[u8; 32], Error> {
-    let mut secret = [0u8; 32];
-    rng.fill(&mut secret)?;
+pub fn generate_pairing_secret<R: RandomSource>(rng: &mut R) -> Result<Zeroizing<[u8; 32]>, Error> {
+    let mut secret = Zeroizing::new([0u8; 32]);
+    rng.fill(&mut *secret)?;
     Ok(secret)
 }
 
@@ -112,8 +112,8 @@ pub fn generate_pairing_secret<R: RandomSource>(rng: &mut R) -> Result<[u8; 32],
 ///
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails (an internal-lengths error).
-pub fn pair_key(secret: &[u8; 32], ctx: PairContext) -> Result<[u8; 32], Error> {
-    hkdf32(secret, &ctx.info())
+pub fn pair_key(secret: &[u8; 32], ctx: PairContext) -> Result<Zeroizing<[u8; 32]>, Error> {
+    Ok(Zeroizing::new(hkdf32(secret, &ctx.info())?))
 }
 
 /// The transcript-bound key for manual entry (§7.2 step 6): HKDF over the
@@ -131,7 +131,7 @@ pub fn manual_pair_key(
     joiner_x25519: &[u8; 32],
     approver_ed: &[u8; 32],
     approver_x25519: &[u8; 32],
-) -> Result<[u8; 32], Error> {
+) -> Result<Zeroizing<[u8; 32]>, Error> {
     let mut info = Vec::with_capacity(PAIR_LABEL.len() + 16 * 2 + 32 * 4);
     info.extend_from_slice(PAIR_LABEL);
     info.extend_from_slice(&ctx.vault_id.as_bytes());
@@ -141,7 +141,7 @@ pub fn manual_pair_key(
     info.extend_from_slice(joiner_x25519);
     info.extend_from_slice(approver_ed);
     info.extend_from_slice(approver_x25519);
-    hkdf32(early_pair_key, &info)
+    Ok(Zeroizing::new(hkdf32(early_pair_key, &info)?))
 }
 
 fn validate_device_name(name: &str) -> Result<(), Error> {
@@ -286,12 +286,12 @@ pub struct WrapPayload {
 }
 
 impl WrapPayload {
-    fn to_plaintext(&self) -> Vec<u8> {
+    fn to_plaintext(&self) -> Zeroizing<Vec<u8>> {
         let mut out = Vec::with_capacity(50);
         out.extend_from_slice(self.vault_key.as_bytes().as_slice());
         out.extend_from_slice(&self.epoch.to_be_bytes());
         out.extend_from_slice(&self.head_manifest_id.as_bytes());
-        out
+        Zeroizing::new(out)
     }
 
     fn from_plaintext(plaintext: &[u8]) -> Result<Self, Error> {
@@ -329,7 +329,7 @@ fn wrap_info(ctx: PairContext) -> Vec<u8> {
     info
 }
 
-fn wrap_mac(pair_key: &[u8; 32], ctx: PairContext, prefix: &[u8]) -> [u8; 32] {
+fn wrap_mac(pair_key: &[u8; 32], ctx: PairContext, prefix: &[u8]) -> Result<[u8; 32], Error> {
     hmac32(
         pair_key,
         &[
@@ -366,7 +366,7 @@ pub fn seal_wrap<R: RandomSource>(
 ) -> Result<Vec<u8>, Error> {
     let ephemeral = generate_wrap_secret(rng)?;
     let shared = x25519_shared(&ephemeral, joiner_x25519_public)?;
-    let wrap_key = Zeroizing::new(hkdf32(&shared, &wrap_info(ctx))?);
+    let wrap_key = Zeroizing::new(hkdf32(&*shared, &wrap_info(ctx))?);
     let eph_pub = wrap_public_bytes(&ephemeral);
     let approver_public = crate::keys::signing_public_bytes(approver);
     let mut nonce = [0u8; 24];
@@ -389,7 +389,7 @@ pub fn seal_wrap<R: RandomSource>(
     prefix.extend_from_slice(&eph_pub);
     prefix.extend_from_slice(&nonce);
     prefix.extend_from_slice(&ciphertext);
-    let mac = wrap_mac(pair_key, ctx, &prefix);
+    let mac = wrap_mac(pair_key, ctx, &prefix)?;
     let signature = sign_bytes(approver, &wrap_signature_message(ctx, &prefix, &mac));
     let mut out = prefix;
     out.extend_from_slice(&mac);
@@ -427,7 +427,7 @@ pub fn open_wrap(
     let prefix = sealed.get(..155).ok_or(Error::TooShort)?;
     let mac_stored = sealed.get(155..187).ok_or(Error::TooShort)?;
     let sig_stored = sealed.get(187..).ok_or(Error::TooShort)?;
-    if !ct_eq(&wrap_mac(pair_key, ctx, prefix), mac_stored) {
+    if !ct_eq(&wrap_mac(pair_key, ctx, prefix)?, mac_stored) {
         return Err(Error::Authentication);
     }
     let mut approver_public = [0u8; 32];
@@ -447,19 +447,21 @@ pub fn open_wrap(
     let mut eph_pub = [0u8; 32];
     eph_pub.copy_from_slice(prefix.get(33..65).ok_or(Error::TooShort)?);
     let shared = x25519_shared(recipient_secret, &eph_pub)?;
-    let wrap_key = Zeroizing::new(hkdf32(&shared, &wrap_info(ctx))?);
+    let wrap_key = Zeroizing::new(hkdf32(&*shared, &wrap_info(ctx))?);
     let cipher = XChaCha20Poly1305::new_from_slice(wrap_key.as_slice()).map_err(|_| Error::Kdf)?;
     let mut aad = wrap_info(ctx);
     aad.push(0x02);
-    let plaintext = cipher
-        .decrypt(
-            &x_nonce(prefix.get(65..89).ok_or(Error::TooShort)?)?,
-            Payload {
-                msg: prefix.get(89..).ok_or(Error::TooShort)?,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Authentication)?;
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt(
+                &x_nonce(prefix.get(65..89).ok_or(Error::TooShort)?)?,
+                Payload {
+                    msg: prefix.get(89..).ok_or(Error::TooShort)?,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| Error::Authentication)?,
+    );
     Ok(OpenedWrap {
         payload: WrapPayload::from_plaintext(&plaintext)?,
         approver_public,
@@ -489,7 +491,7 @@ mod tests {
             pairing_id: PairingId::from_bytes([2; 16]),
         };
         let secret = [11u8; 32];
-        let key = pair_key(&secret, ctx).expect("pair key");
+        let key = *pair_key(&secret, ctx).expect("pair key");
         let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(256).collect());
         let approver = generate_signing_key(&mut rng).expect("approver");
         let joiner_secret = generate_wrap_secret(&mut rng).expect("joiner x");
