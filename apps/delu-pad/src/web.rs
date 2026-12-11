@@ -341,6 +341,17 @@ pub fn main() {
 }
 
 fn run() {
+    // `?demo=components` shows the design-system gallery instead of the app
+    // (the panel's own launch mode; like `?demo=mobile` below).
+    let demo = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok())
+        .and_then(|p| p.get("demo"));
+    #[cfg(feature = "dev-seed")]
+    if demo.as_deref() == Some("components") {
+        crate::gallery::run();
+        return;
+    }
     // Single-threaded: no cross-origin isolation needed on the site. CJK
     // text borrows the browser's fonts through canvas.
     // delu: `?webgl` (dev-seed only) forces the WebGL2 backend, so the WebGL2
@@ -377,7 +388,7 @@ fn run() {
         #[cfg(feature = "dev-seed")]
         if gallery_demo {
             // delu: the glyph-transform sample on the web (dev-seed only; the
-            // components panel itself is native-only), so the same scaled line
+            // full components panel is on `?demo=components` above), so the same scaled line
             // can be screenshotted under WebGPU and WebGL2 alike.
             open_glyph_demo(cx);
         } else if demo.as_deref() == Some("mobile") {

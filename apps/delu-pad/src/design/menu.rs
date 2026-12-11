@@ -1286,10 +1286,10 @@ impl MenuItem {
     }
     /// Keeps a glyph's room before the label though there is none (`data-inset`).
     #[cfg_attr(
-        target_family = "wasm",
+        all(target_family = "wasm", not(feature = "dev-seed")),
         expect(
             dead_code,
-            reason = "native-only: the 组件库 panel (its only caller) is not compiled in the browser"
+            reason = "native-only: the 组件库 panel (its only caller) is not compiled in the release browser build"
         )
     )]
     pub fn inset(mut self) -> Self {

@@ -160,10 +160,10 @@ pub fn kind_icon(k: &BlockKind) -> &'static str {
 
 /// Handle icon tint, same per-family colours as the slash menu.
 #[cfg_attr(
-    target_family = "wasm",
+    all(target_family = "wasm", not(feature = "dev-seed")),
     expect(
         dead_code,
-        reason = "native-only: the gallery draws these block tints; the web build has no gallery"
+        reason = "native-only: the gallery draws these block tints; the release web build has no gallery"
     )
 )]
 pub fn kind_color(k: &BlockKind) -> Hsla {
