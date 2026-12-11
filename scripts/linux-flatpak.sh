@@ -172,13 +172,14 @@ docker run --rm --platform "$platform" --privileged \
     flatpak build-init /stage/appdir app.delu.pad org.freedesktop.Platform org.freedesktop.Sdk
     mkdir -p /tmp/src
     tar -xzf /stage/build/delu-pad-src.tar.gz -C /tmp/src --strip-components=1
-    install -Dm755 /tmp/src/bin/delu-pad /stage/appdir/bin/delu-pad
-    install -Dm755 /tmp/src/bin/delu /stage/appdir/bin/delu
-    install -Dm644 /tmp/src/share/applications/app.delu.pad.desktop /stage/appdir/share/applications/app.delu.pad.desktop
-    mkdir -p /stage/appdir/share/icons
-    cp -a /tmp/src/share/icons/hicolor /stage/appdir/share/icons/
-    install -Dm644 /tmp/src/LICENSE /tmp/src/THIRD_PARTY_NOTICES.md /tmp/src/THIRD_PARTY.md /stage/appdir/share/doc/delu-pad/
-    install -Dm644 /stage/build/app.delu.pad.metainfo.xml /stage/appdir/share/metainfo/app.delu.pad.metainfo.xml
+    # build-init layout: payload lives under files/ (the /app of the manifest)
+    install -Dm755 /tmp/src/bin/delu-pad /stage/appdir/files/bin/delu-pad
+    install -Dm755 /tmp/src/bin/delu /stage/appdir/files/bin/delu
+    install -Dm644 /tmp/src/share/applications/app.delu.pad.desktop /stage/appdir/files/share/applications/app.delu.pad.desktop
+    mkdir -p /stage/appdir/files/share/icons /stage/appdir/files/share/doc/delu-pad
+    cp -a /tmp/src/share/icons/hicolor /stage/appdir/files/share/icons/
+    install -Dm644 /tmp/src/LICENSE /tmp/src/THIRD_PARTY_NOTICES.md /tmp/src/THIRD_PARTY.md /stage/appdir/files/share/doc/delu-pad/
+    install -Dm644 /stage/build/app.delu.pad.metainfo.xml /stage/appdir/files/share/metainfo/app.delu.pad.metainfo.xml
     flatpak build-finish --command=delu-pad \
       --share=ipc --share=network \
       --socket=wayland --socket=fallback-x11 --socket=pulseaudio \
