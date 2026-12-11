@@ -217,10 +217,19 @@ else
   if launch app-relaunch.log; then sleep 6; step folder-access-fallback 1 "relaunched into seeded Demo library (sandbox private data, NOT portal folder)"; else step folder-access-fallback 0 "fallback launch failed"; fi
   wtype_key -k Escape; sleep 1
 fi
+# The tour traps plain keys while visible (Escape only works when it holds
+# focus); click Skip tour by OCR so typing reaches the editor.
+shot shot-04a-before-type.png
+tesseract "$OUT/shot-04a-before-type.png" stdout tsv 2>/dev/null \
+  | awk -F '\t' '$12 ~ /Skip/ { printf "%d %d\n", $7 + $9 / 2, $8 + $10 / 2; exit }' \
+  > "$WORK/skip-xy.txt" || true
+read -r sx sy < "$WORK/skip-xy.txt" || true
+if [ -n "${sx:-}" ] && [ -n "${sy:-}" ]; then log "Skip tour at $sx $sy"; click "$sx" "$sy"; sleep 2; fi
 click 700 320
 wtype " Flatpak VM sentence marker-9917 settles." 2>/dev/null
-sleep 4
+sleep 9
 shot shot-04-typed.png
+find ~/.var/app/app.delu.pad -name 'Start here.md' 2>/dev/null > "$OUT/demo-note-path.txt" || true
 if grep -q "marker-9917" "$LIB/Probe note.md" 2>/dev/null; then
   step typing-saving 1 "marker reached the real probe file on disk"
 elif find ~/.var/app/app.delu.pad -name 'Start here.md' -exec grep -lq "marker-9917" {} + 2>/dev/null | grep -q .; then
