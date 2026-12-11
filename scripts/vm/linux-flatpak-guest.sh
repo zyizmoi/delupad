@@ -76,7 +76,6 @@ export SWAYSOCK="$SWAY_SOCK"
 log "display $WAYLAND_DISPLAY sway $SWAY_PID"
 
 ydotoold -s "$WORK/yd.sock" > "$OUT/ydotoold.log" 2>&1 &
-YD_PID=$!
 export YDOTOOL_SOCKET="$WORK/yd.sock"
 click() { YDOTOOL_SOCKET="$WORK/yd.sock" ydotool mousemove --x "$1" --y "$2" >/dev/null 2>&1; YDOTOOL_SOCKET="$WORK/yd.sock" ydotool click 0xC0 >/dev/null 2>&1; sleep 1; }
 shot() { grim "$OUT/$1" 2>> "$OUT/grim.log" && log "shot $1"; }

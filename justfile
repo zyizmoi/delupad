@@ -92,7 +92,7 @@ perf-startup:
 linux *args:
     scripts/linux-build.sh "$@"
 
-# Flatpak package from the newest release tarball (scripts/linux-flatpak.sh; --arch aarch64 for arm64).
+# Flatpak bundle (scripts/linux-flatpak.sh: personal x86_64 by default; --release for a non-personal dist bundle, --test-arm64 for the VM test bundle).
 linux-flatpak *args:
     scripts/linux-flatpak.sh "$@"
 
