@@ -184,11 +184,6 @@ pub struct Changed {
 }
 impl gpui::Global for Changed {}
 
-/// Was set every 250 ms while a font downloaded. Nothing downloads now, so it is never set;
-/// app.rs still observes it (its owner can drop that observer and this type).
-pub struct Tick;
-impl gpui::Global for Tick {}
-
 /// Read font `id`'s files from the cache unless they are here or on their way. Nothing is
 /// downloaded (the catalog is empty, see the module doc). Main thread only (elsewhere a no-op).
 pub fn want(id: &str) {

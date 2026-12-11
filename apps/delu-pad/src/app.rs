@@ -855,6 +855,9 @@ pub struct Workspace {
     /// built for: unchanged, the vault walk is skipped (X04-09). The editor
     /// is in the key because reopening a note makes a new editor entity.
     pub(crate) links_key: Option<(u64, String, String, EntityId)>,
+    /// The `sync_links` list shared with the editor (B04's set_links_shared):
+    /// one Rc for the workspace list and the editor's title map (X04-09).
+    pub(crate) links_docs: std::rc::Rc<Vec<crate::editor::links::DocRef>>,
     pub list_scroll: ScrollHandle,
     pub search_scroll: ScrollHandle,
     /// The Pinned page's list scroll (the page starts at its top again when it opens).
@@ -1474,6 +1477,7 @@ impl Workspace {
             version_rename: None,
             synced_note_generation: 0,
             links_key: None,
+            links_docs: Default::default(),
             list_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
             pinned_scroll: UniformListScrollHandle::new(),
@@ -4108,7 +4112,7 @@ impl Workspace {
         self.links_key = Some(key);
         // A file in two nested top-level folders is offered once, as the open document's top-level folder has it.
         let twins = self.store.twins(&self.entries, &top);
-        let docs = self
+        let docs: Vec<crate::editor::links::DocRef> = self
             .entries
             .iter()
             .zip(&twins)
@@ -4124,7 +4128,9 @@ impl Workspace {
                 opened: e.meta.opened,
             })
             .collect();
-        ed.update(cx, |e, cx| e.set_links(id, docs, cx));
+        let docs = std::rc::Rc::new(docs);
+        self.links_docs = docs.clone();
+        ed.update(cx, |e, cx| e.set_links_shared(id, docs, cx));
         self.shell_sync_props(cx);
     }
 
