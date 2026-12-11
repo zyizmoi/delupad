@@ -11,10 +11,11 @@
 //! slice-3 [`Client`] signed-call path), keys through `SecretStore` (via
 //! the session), time through [`Clock`], randomness through
 //! [`RandomSource`]. History snapshots are delegated to a
-//! [`HistoryHook`] that returns `Result`: the hook runs after the local
-//! hash guard passes and before the write; on hook error the path is
-//! skipped dirty untouched. Triggers, debounce and background flush are
-//! app glue (later slices).
+//! [`HistoryHook`] that returns `Result`: the hook runs only after the
+//! local hash guard passes, with the exact bytes the guard hashed
+//! (read at apply time); on hook error the write is rolled back
+//! best-effort and the path is skipped dirty. Triggers, debounce and
+//! background flush are app glue (later slices).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -71,21 +72,25 @@ pub enum EngineError {
     BadState,
 }
 
-/// Hooks the engine calls before overwriting or deleting a local file, so
-/// the previous content can become a local version-history snapshot. The
-/// app wires this to `delu-doc`'s versions store (the one owner of stamps
-/// and pruning — "another device wrote it" forces a snapshot); tests use a
-/// recording double. Returning `Err` skips the path dirty, untouched.
+/// Hooks the engine calls when a local overwrite or delete has passed
+/// its hash guard, so the previous content can become a local
+/// version-history snapshot. `old_bytes` are the exact on-disk bytes
+/// the guard hashed, read at apply time — implementations must use
+/// them, not re-read the file. The app wires this to `delu-doc`'s
+/// versions store (the one owner of stamps and pruning — "another
+/// device wrote it" forces a snapshot); tests use a recording double.
+/// Returning `Err` rolls the write back best-effort and skips the
+/// path dirty, untouched.
 pub trait HistoryHook {
-    /// Called before `path`'s current content is replaced.
+    /// Called after `path`'s conditional overwrite succeeded, with the bytes it replaced.
     ///
     /// # Errors
-    /// Returning `Err` skips the path dirty, untouched.
+    /// Returning `Err` rolls the overwrite back best-effort and skips the path dirty.
     fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String>;
-    /// Called before `path` is deleted.
+    /// Called after `path`'s conditional delete succeeded, with the bytes it removed.
     ///
     /// # Errors
-    /// Returning `Err` skips the path dirty, untouched.
+    /// Returning `Err` restores the file best-effort and skips the path dirty.
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String>;
 }
 
@@ -1070,30 +1075,82 @@ struct ResolvedRemote {
 }
 
 impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
-    /// One conditional local write; false when the file changed since
-    /// plan or the history hook refused (path skipped dirty, untouched).
+    /// One conditional local write (RC4). For an existing file the
+    /// current on-disk bytes are read at apply time and hashed by the
+    /// guard — never taken from the stat-skip/scan cache. The history
+    /// hook runs only after the conditional write's guard passes (a
+    /// refused write records no version, RM7), with exactly the bytes
+    /// the guard hashed; a refused hook restores the pre-write bytes
+    /// best-effort and skips the path untouched. False = skipped dirty.
     async fn write_path(
         &mut self,
         path: &str,
         new_bytes: &[u8],
         expected_hash: &str,
-        old_bytes: Option<&[u8]>,
+        had_old: bool,
     ) -> Result<bool, EngineError> {
-        if let Some(old) = old_bytes
-            && self.history.before_overwrite(path, old).is_err()
-        {
-            return Ok(false);
-        }
         let vault_path = VaultPath::new(path).map_err(|_| EngineError::BadState)?;
+        let old_bytes = if had_old {
+            match self.vault.read(&vault_path).await {
+                Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => Some(bytes),
+                Ok(_) => return Ok(false),
+                Err(PortError::NotFound(_)) => return Ok(false),
+                Err(e) => return Err(e.into()),
+            }
+        } else {
+            None
+        };
         match self
             .vault
             .write_if_unchanged(&vault_path, expected_hash, new_bytes)
             .await
         {
-            Ok(()) => Ok(true),
-            Err(PortError::Changed(_)) => Ok(false),
-            Err(e) => Err(e.into()),
+            Ok(()) => {}
+            Err(PortError::Changed(_)) => return Ok(false),
+            Err(e) => return Err(e.into()),
         }
+        if let Some(old) = &old_bytes
+            && self.history.before_overwrite(path, old).is_err()
+        {
+            let written_hash = content_hash(new_bytes).to_string();
+            let _ = self
+                .vault
+                .write_if_unchanged(&vault_path, &written_hash, old)
+                .await;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// One conditional local delete (RC4), same ordering as
+    /// [`Self::write_path`]: apply-time bytes, guard, then the hook
+    /// with those bytes; a refused hook restores the file best-effort.
+    /// An already-absent file is the goal state (true, no hook).
+    async fn remove_path(&mut self, path: &str, expected_hash: &str) -> Result<bool, EngineError> {
+        let vault_path = VaultPath::new(path).map_err(|_| EngineError::BadState)?;
+        let old_bytes = match self.vault.read(&vault_path).await {
+            Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
+            Ok(_) => return Ok(false),
+            Err(PortError::NotFound(_)) => return Ok(true),
+            Err(e) => return Err(e.into()),
+        };
+        match self
+            .vault
+            .remove_if_unchanged(&vault_path, expected_hash)
+            .await
+        {
+            Ok(()) => {}
+            Err(PortError::Changed(_)) => return Ok(false),
+            Err(e) => return Err(e.into()),
+        }
+        if self.history.before_remove(path, &old_bytes).is_err() {
+            let _ = self
+                .vault
+                .write_if_unchanged(&vault_path, "", &old_bytes)
+                .await;
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     /// Bytes for a remote entry: merged text when head merge produced
@@ -1146,10 +1203,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let path = plan.path.as_str();
         let old_file = local.get(path);
         let expected = old_file.map_or_else(String::new, |f| f.hash.clone());
-        let old_bytes = match old_file {
-            Some(f) => f.bytes.clone(),
-            None => None,
-        };
+        let had_old = old_file.is_some();
         match &plan.action {
             PlannedAction::KeepOurs => Ok(()),
             PlannedAction::TakeTheirs => {
@@ -1162,30 +1216,17 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         }
                         Err(e) => return Err(e),
                     };
-                    if !self
-                        .write_path(path, &bytes, &expected, old_bytes.as_deref())
-                        .await?
-                    {
+                    if !self.write_path(path, &bytes, &expected, had_old).await? {
                         skipped_dirty.push(path.to_string());
                     }
-                } else if old_file.is_some() {
-                    let vault_path = VaultPath::new(path).map_err(|_| EngineError::BadState)?;
-                    let old_slice = old_bytes.as_deref().unwrap_or(&[]);
-                    if self.history.before_remove(path, old_slice).is_err() {
-                        skipped_dirty.push(path.to_string());
-                        return Ok(());
-                    }
-                    match self.vault.remove_if_unchanged(&vault_path, &expected).await {
-                        Ok(()) => {}
-                        Err(PortError::Changed(_)) => skipped_dirty.push(path.to_string()),
-                        Err(e) => return Err(e.into()),
-                    }
+                } else if old_file.is_some() && !self.remove_path(path, &expected).await? {
+                    skipped_dirty.push(path.to_string());
                 }
                 Ok(())
             }
             PlannedAction::Merged(text) => {
                 if !self
-                    .write_path(path, text.as_bytes(), &expected, old_bytes.as_deref())
+                    .write_path(path, text.as_bytes(), &expected, had_old)
                     .await?
                 {
                     skipped_dirty.push(path.to_string());
@@ -1205,14 +1246,14 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         }
                         Err(e) => return Err(e),
                     };
-                    if !self.write_path(copy_path, &copy_bytes, "", None).await? {
+                    if !self.write_path(copy_path, &copy_bytes, "", false).await? {
                         skipped_dirty.push(copy_path.clone());
                         return Ok(());
                     }
                 }
                 if let Some(text) = merged_text
                     && !self
-                        .write_path(path, text.as_bytes(), &expected, old_bytes.as_deref())
+                        .write_path(path, text.as_bytes(), &expected, had_old)
                         .await?
                 {
                     skipped_dirty.push(path.to_string());

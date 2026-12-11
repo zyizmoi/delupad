@@ -1761,7 +1761,6 @@ fn p9_bad_sz_skips_one_path_not_the_round() {
 /// on-disk bytes for an overwrite and a delete of files this device did
 /// not touch (stat-skipped files).
 #[test]
-#[ignore = "slice4-rc: RC4"]
 fn n1_history_hook_receives_current_bytes_on_unchanged_files() {
     let _g = serial();
     let h = Harness::new();
