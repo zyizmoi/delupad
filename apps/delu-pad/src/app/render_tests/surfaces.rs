@@ -302,6 +302,14 @@ fn bar_controls_answer_where_they_paint_after_a_move(cx: &mut TestAppContext) {
     // the Appearance switch QA could not hit: its box is a hit target, and a click flips the pref
     ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
     draw(cx, &ws, (1440., 900.));
+    // The Appearance column grew (Paper mode, Titles travel rows): the fog
+    // switch now paints below a 900 px fold, so give the window height for
+    // this segment (the next draw at 900 restores it).
+    if let Some(fog0) = cx.debug_bounds("pref-fog")
+        && fog0.origin.y > px(820.)
+    {
+        draw(cx, &ws, (1440., 1100.));
+    }
     if let Some(fog) = cx.debug_bounds("pref-fog") {
         let hits = cx.update(|window, _| window.debug_hit(fog.center()));
         assert!(
