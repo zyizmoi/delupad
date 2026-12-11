@@ -374,70 +374,24 @@ fn is_link(s: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case(&format!("{}://", delu_doc::app_url::SCHEME)))
 }
 
-/// Opening it would run something (an app, a script, an installer): a link
-/// in a note someone sent must not, so it only shows in the Finder.
+/// Opening it with the system would run something (an app, a script, an
+/// installer, a help file, a disc image): a link in a note someone sent must
+/// not, so only known document types open with the system and everything
+/// else only shows in the Finder (A07-08). A deny list kept missing the next
+/// Windows handler type (`.chm`, `.msc`, `.appx`, `.iso`, …).
 pub(crate) fn runs_program(p: &std::path::Path) -> bool {
-    const RUN: &[&str] = &[
-        "app",
-        "command",
-        "tool",
-        "terminal",
-        "sh",
-        "bash",
-        "zsh",
-        "csh",
-        "fish",
-        "py",
-        "pyw",
-        "pl",
-        "rb",
-        "php",
-        "js",
-        "jse",
-        "scpt",
-        "applescript",
-        "workflow",
-        "action",
-        "pkg",
-        "mpkg",
-        "dmg",
-        "jar",
-        "exe",
-        "com",
-        "bat",
-        "cmd",
-        "msi",
-        "msix",
-        "ps1",
-        "vbs",
-        "vbe",
-        "wsf",
-        "wsh",
-        "scr",
-        "pif",
-        "hta",
-        "cpl",
-        "reg",
-        "lnk",
-        "desktop",
-        "appimage",
-        "run",
-        "url",
-        "webloc",
-        "inetloc",
-        "fileloc",
-        "prefpane",
-        "mobileconfig",
-        "msp",
-        "psm1",
-        "appref-ms",
-        "jnlp",
+    const DOC: &[&str] = &[
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "txt",
+        "md", "markdown", "html", "htm", "xhtml", "xml", "csv", "tsv", "json", "yaml", "yml",
+        "toml", "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "heic",
+        "heif", "avif", "mp3", "wav", "flac", "ogg", "m4a", "mp4", "mov", "mkv", "avi", "webm",
+        "mpeg", "mpg", "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "epub", "mobi",
     ];
-    // No extension: it may be a program.
-    if p.extension()
+    let document = p
+        .extension()
         .and_then(|e| e.to_str())
-        .is_none_or(|e| RUN.contains(&e.to_ascii_lowercase().as_str()))
-    {
+        .is_some_and(|e| DOC.contains(&e.to_ascii_lowercase().as_str()));
+    if !document {
         return true;
     }
     // Linux runs a file marked executable whatever its name.
@@ -628,7 +582,15 @@ mod tests {
 
     #[test]
     fn programs_only_show() {
-        for p in ["a/报告.pdf", "幻灯片.PPTX", "页.html", "表.xlsx"] {
+        for p in [
+            "a/报告.pdf",
+            "幻灯片.PPTX",
+            "页.html",
+            "表.xlsx",
+            "图.png",
+            "歌.mp3",
+            "包.zip",
+        ] {
             assert!(!super::runs_program(std::path::Path::new(p)), "{p}");
         }
         for p in [
@@ -638,6 +600,24 @@ mod tests {
             "a.app",
             "setup.exe",
             "无扩展名",
+            // Handler types a deny list kept missing (A07-08).
+            "payload.chm",
+            "tool.msc",
+            "x.application",
+            "x.gadget",
+            "x.settingcontent-ms",
+            "x.library-ms",
+            "x.scf",
+            "x.ws",
+            "x.xll",
+            "x.appx",
+            "x.appxbundle",
+            "x.iso",
+            "x.img",
+            "x.vhd",
+            "x.vhdx",
+            "x.ps1",
+            "x.py",
         ] {
             assert!(super::runs_program(std::path::Path::new(p)), "{p}");
         }
