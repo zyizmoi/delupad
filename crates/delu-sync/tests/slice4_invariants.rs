@@ -881,7 +881,13 @@ fn state_json(store: &dyn SyncStateStore, key: &str) -> serde_json::Value {
     }
 }
 fn base_text_of(store: &dyn SyncStateStore, vault_id: &VaultId, path: &str) -> Vec<u8> {
-    let key = format!("base/{vault_id}/{}", content_hash(path.as_bytes()));
+    // RC2 keying: base texts live under their entry's content hash, so
+    // read the path's current base entry hash from the stored state.
+    let state = state_json(store, &format!("state/{vault_id}"));
+    let Some(hash) = state["snapshot"][path]["h"].as_str() else {
+        return Vec::new();
+    };
+    let key = format!("base/{vault_id}/{hash}");
     futures::executor::block_on(store.get(&key))
         .unwrap()
         .unwrap_or_default()
@@ -1545,7 +1551,6 @@ fn p6_conflict_then_failed_manifest_put_no_double_copy() {
 /// Invariant: the retry does not repeat the conflict (the merged result
 /// was committed as the base at the pull commit).
 #[test]
-#[ignore = "slice4-rc: RC2"]
 fn p6b_conflict_then_failed_data_put_no_double_copy() {
     let _g = serial();
     let h = Harness::new();
@@ -1830,7 +1835,6 @@ fn n1_history_hook_receives_current_bytes_on_unchanged_files() {
 /// edits that file. Invariant: the unpushed text never becomes the merge
 /// base; both paragraphs survive on both devices.
 #[test]
-#[ignore = "slice4-rc: RC2"]
 fn n2_failed_data_put_never_stores_unpushed_base_text() {
     let _g = serial();
     let h = Harness::new();
@@ -2008,7 +2012,6 @@ fn n3_stale_apply_intent_never_honoured_against_new_remote() {
 /// Invariant: a path equal on both sides gets the remote entry as its
 /// base even though the planner emits no plan for it.
 #[test]
-#[ignore = "slice4-rc: RC2"]
 fn n4_identical_files_enter_base_before_edit() {
     let _g = serial();
     let h = Harness::new();

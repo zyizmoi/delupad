@@ -117,6 +117,12 @@ pub struct LocalIndex {
 /// Persisted per-vault engine state (`state/<vault>` in the state store).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncState {
+    /// State layout version (RC2, decision 4): base texts are keyed by
+    /// content hash from version 2 on. An older/absent version is
+    /// treated as absent state (a fresh first sync); nothing shipped,
+    /// so there is no migration.
+    #[serde(default)]
+    pub version: u32,
     /// Change-feed cursor, stored verbatim (§7.4: opaque to clients).
     pub cursor: String,
     /// Pinned head manifest id (rollback detection, §7.4).
@@ -142,6 +148,7 @@ pub struct SyncState {
 impl Default for SyncState {
     fn default() -> Self {
         Self {
+            version: STATE_VERSION,
             cursor: "0".into(),
             head: None,
             snapshot: BTreeMap::new(),
@@ -283,8 +290,10 @@ fn sealed_key(vault: delu_crypt::VaultId, blob: &str) -> String {
     format!("sealed/{vault}/{blob}")
 }
 
-fn base_key(vault: delu_crypt::VaultId, path: &str) -> String {
-    format!("base/{vault}/{}", content_hash(path.as_bytes()))
+/// Base-text store key, by content hash (RC2): a base text cannot sit
+/// under the wrong entry, and reads verify the hash before use.
+fn base_key(vault: delu_crypt::VaultId, entry_hash: &str) -> String {
+    format!("base/{vault}/{entry_hash}")
 }
 
 /// Largest file the engine will materialize from manifest chunks (1 GiB).
@@ -293,6 +302,9 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 const CHUNK_BYTES: usize = 1024 * 1024;
 /// Snapshot trigger: deltas since the last snapshot (§7.4).
 const SNAPSHOT_AFTER_DELTAS: usize = 100;
+
+/// Current persisted-state layout version (see [`SyncState::version`]).
+pub const STATE_VERSION: u32 = 2;
 
 /// The sync engine: one device's round trips against one vault.
 pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> {
@@ -363,7 +375,17 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
             .get(&state_key(self.session.vault_id))
             .await?
         {
-            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState),
+            Some(bytes) => {
+                let state: SyncState =
+                    serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState)?;
+                // Older layout (RC2 decision 4): treated as absent, a
+                // fresh first sync. Nothing has shipped; no migration.
+                if state.version == STATE_VERSION {
+                    Ok(state)
+                } else {
+                    Ok(SyncState::default())
+                }
+            }
             None => Ok(SyncState::default()),
         }
     }
@@ -480,11 +502,43 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
         Ok(plain)
     }
 
-    async fn base_text(&self, path: &str) -> Result<Option<Vec<u8>>, EngineError> {
-        Ok(self
+    /// Stored base text for one entry hash, verified against that hash.
+    /// A mismatch is a lost base (`None`), never invented text (RC2).
+    async fn base_text(&self, entry_hash: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        match self
             .state_store
-            .get(&base_key(self.session.vault_id, path))
-            .await?)
+            .get(&base_key(self.session.vault_id, entry_hash))
+            .await?
+        {
+            Some(bytes) if content_hash(&bytes).to_string() == entry_hash => Ok(Some(bytes)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Stores a base text inside a commit (RC2): only bytes hashing to
+    /// `entry_hash` are stored, keyed by that hash; an unchanged copy is
+    /// not rewritten. Callers pass bytes from a published/applied entry.
+    async fn store_base_text(&self, entry_hash: &str, bytes: &[u8]) -> Result<(), EngineError> {
+        if content_hash(bytes).to_string() != entry_hash {
+            return Ok(());
+        }
+        if let Ok(Some(existing)) = self.base_text(entry_hash).await
+            && existing == bytes
+        {
+            return Ok(());
+        }
+        self.state_store
+            .put(&base_key(self.session.vault_id, entry_hash), bytes)
+            .await?;
+        Ok(())
+    }
+
+    /// Drops a base text whose entry left the base (RC2 commit cleanup).
+    async fn delete_base_text(&self, entry_hash: &str) -> Result<(), EngineError> {
+        self.state_store
+            .delete(&base_key(self.session.vault_id, entry_hash))
+            .await?;
+        Ok(())
     }
 }
 
@@ -1038,6 +1092,28 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         self.fetch_entry_text(path, entry).await
     }
 
+    /// Pull-commit base advance for one path (RC2): the base becomes
+    /// `entry` with `entry`'s own bytes as its base text, stored keyed
+    /// by the entry hash. The previous entry's base text is dropped.
+    async fn commit_remote_base(
+        &mut self,
+        working: &mut BTreeMap<String, ManifestEntry>,
+        path: &str,
+        entry: &ManifestEntry,
+        remote: &ResolvedRemote,
+    ) -> Result<(), EngineError> {
+        if let Some(old) = working.get(path)
+            && old.h != entry.h
+        {
+            let old_hash = old.h.clone();
+            self.delete_base_text(&old_hash).await?;
+        }
+        working.insert(path.to_string(), entry.clone());
+        let bytes = self.remote_bytes(path, entry, remote).await?;
+        self.store_base_text(&entry.h, &bytes).await?;
+        Ok(())
+    }
+
     /// Applies one planner decision. Skipped paths are recorded and keep
     /// their previous base entry (round transaction, §7.4 revision).
     #[allow(clippy::too_many_arguments)]
@@ -1250,12 +1326,65 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 .get(&key)
                 .await?
                 .ok_or(EngineError::BadState)?;
+            let blob_id: BlobId = existing.parse().map_err(|_| EngineError::BadState)?;
+            let kind_byte = if matches!(delu_crypt::parse_header(&bytes), Ok(h) if h.kind_byte == 3)
+            {
+                3
+            } else {
+                2
+            };
+            // Decode our own sealed bytes first (RC2 resend commit): the
+            // commit snapshot is this manifest's snapshot by parentage.
+            let node = self.decode_manifest(blob_id, kind_byte, &bytes)?;
+            let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
+            resend_graph.insert(existing.clone(), node.clone());
+            let resent_files = match snapshot_at(&resend_graph, &existing) {
+                Ok(files) => files,
+                Err(_) => {
+                    // Stored parents unavailable: a snapshot carries its
+                    // map; a delta applies to the base it was sealed
+                    // against (the pull-committed snapshot still stored).
+                    let mut files = state.snapshot.clone();
+                    if let Some(snapshot) = &node.snapshot {
+                        files = snapshot.files.clone();
+                    } else if let Some(delta) = &node.delta {
+                        for (path, entry) in &delta.upserts {
+                            files.insert(path.clone(), entry.clone());
+                        }
+                        for path in &delta.deletes {
+                            files.remove(path);
+                        }
+                    }
+                    files
+                }
+            };
+            let resent_fold = fold(&resend_graph).ok();
             let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
             self.signed_put(&path, &bytes).await?;
             journal.sealed_manifest = None;
             self.save_journal(&journal).await?;
-            // Resend is a push commit for the pin (revision point 1/5).
+            // Resend commit (RC2): pin, base snapshot, roster/epoch and
+            // the snapshot counter advance exactly as if the first PUT
+            // had succeeded. Base texts are refetched by blob id when a
+            // later merge needs them (loader fill), not stored here.
             state.head = Some(existing.clone());
+            state.snapshot = resent_files;
+            if !state.manifest_ids.contains(&existing) {
+                state.manifest_ids.push(existing.clone());
+            }
+            match (&node.snapshot, resent_fold.as_ref()) {
+                (Some(snapshot), _) => {
+                    state.roster = snapshot.roster.clone();
+                    state.since_snapshot = 0;
+                    state.epoch = state.epoch.max(node.epoch);
+                }
+                (None, Some(folded)) if folded.heads.len() == 1 => {
+                    state.roster = folded.roster.clone();
+                    state.since_snapshot = folded.since_snapshot;
+                    state.epoch = state.epoch.max(folded.epoch);
+                }
+                _ => {}
+            }
             self.save_state(&state).await?;
             report.published = existing.parse().ok();
         }
@@ -1364,11 +1493,32 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             if let Ok(text) = String::from_utf8(ours_bytes) {
                 loader.insert(Side::Ours, path, text);
             }
-            if let Some(bytes) = self.base_text(path).await? {
-                if let Ok(text) = String::from_utf8(bytes) {
-                    loader.insert(Side::Base, path, text);
+            // Base text (RC2): stored copy checked against its entry
+            // hash; a missing/mismatched copy is refetched by blob id
+            // (hash-verified) — never invented text.
+            let base_entry = state.snapshot.get(path).cloned();
+            let mut have_base = false;
+            if let Some(entry) = &base_entry {
+                if let Some(bytes) = self.base_text(&entry.h).await? {
+                    if let Ok(text) = String::from_utf8(bytes) {
+                        loader.insert(Side::Base, path, text);
+                        have_base = true;
+                    }
+                } else {
+                    match self.fetch_entry_text(path, entry).await {
+                        Ok(bytes) => {
+                            if let Ok(text) = String::from_utf8(bytes) {
+                                loader.insert(Side::Base, path, text);
+                                have_base = true;
+                            }
+                        }
+                        Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
+                        Err(e) => return Err(e),
+                    }
                 }
-            } else if state.snapshot.contains_key(path)
+            }
+            if !have_base
+                && base_entry.is_some()
                 && crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
             {
                 // Lost base text: never merge against invented text — drop
@@ -1520,45 +1670,77 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     continue;
                 }
             }
-            // Per-path commit: base entry + hash-checked base text, then
-            // state saved and intent cleared (round transaction revision 2).
+            // Per-path pull commit (RC2): base advances only here, only
+            // to a published/applied entry's own bytes.
             match &plan.action {
                 PlannedAction::TakeTheirs => {
-                    if let Some(entry) = remote.files.get(&plan.path) {
-                        working.insert(plan.path.clone(), entry.clone());
+                    if let Some(entry) = remote.files.get(&plan.path).cloned() {
+                        self.commit_remote_base(&mut working, &plan.path, &entry, &remote)
+                            .await?;
                     } else {
-                        working.remove(&plan.path);
-                        self.state_store
-                            .delete(&base_key(self.session.vault_id, &plan.path))
+                        if let Some(old) = working.remove(&plan.path) {
+                            self.delete_base_text(&old.h).await?;
+                        }
+                    }
+                }
+                PlannedAction::Merged(_) | PlannedAction::ConflictCopy { .. } => {
+                    // Merged/conflicted note: remote entry and remote
+                    // text become the base, so the applied result reads
+                    // as a local change next round (never re-conflicts).
+                    if let Some(entry) = remote.files.get(&plan.path).cloned() {
+                        self.commit_remote_base(&mut working, &plan.path, &entry, &remote)
                             .await?;
                     }
-                }
-                PlannedAction::ConflictCopy { copy_path, .. } => {
-                    if let Some(entry) = remote
-                        .files
-                        .get(copy_path)
-                        .or_else(|| remote.files.get(&plan.path))
+                    if let PlannedAction::ConflictCopy { copy_path, .. } = &plan.action
+                        && let Some(old) = working.remove(copy_path)
                     {
-                        working.insert(copy_path.clone(), entry.clone());
+                        // No base entry for a conflict copy until a
+                        // manifest carries it.
+                        self.delete_base_text(&old.h).await?;
                     }
                 }
-                _ => {}
-            }
-            for key_path in std::iter::once(&plan.path).chain(copy_path.iter()) {
-                if let Some(entry) = working.get(key_path).cloned()
-                    && let Ok(vault_path) = VaultPath::new(key_path)
-                    && let Ok(bytes) = self.vault.read(&vault_path).await
-                    && content_hash(&bytes).to_string() == entry.h
-                {
-                    self.state_store
-                        .put(&base_key(self.session.vault_id, key_path), &bytes)
-                        .await?;
-                }
+                PlannedAction::KeepOurs => {}
             }
             journal.apply_intents.retain(|i| i.path != plan.path);
             state.snapshot = working.clone();
             self.save_state(&state).await?;
             self.save_journal(&journal).await?;
+        }
+        // RC2/RI1: a path whose local hash equals the remote entry gets
+        // the remote entry as its base, plan or no plan (the planner
+        // emits nothing for ours == theirs, e.g. a joining device whose
+        // files already match). Base text from the local bytes, which
+        // hash to the entry by construction here.
+        {
+            let mut entered = false;
+            for (path, entry) in &remote.files {
+                if report.skipped_dirty.iter().any(|p| p == path) {
+                    continue;
+                }
+                let Some(file) = local.get(path) else {
+                    continue;
+                };
+                if file.hash != entry.h {
+                    continue;
+                }
+                let already = working
+                    .get(path)
+                    .is_some_and(|old| old.h == entry.h && old.sz == entry.sz && old.b == entry.b);
+                if let Some(old) = working.get(path)
+                    && old.h != entry.h
+                {
+                    let old_hash = old.h.clone();
+                    self.delete_base_text(&old_hash).await?;
+                }
+                working.insert(path.clone(), entry.clone());
+                let bytes = self.local_bytes(path, &local).await?;
+                self.store_base_text(&entry.h, &bytes).await?;
+                entered = entered || !already;
+            }
+            if entered {
+                state.snapshot = working.clone();
+                self.save_state(&state).await?;
+            }
         }
         let (post_local, post_index, scan2_ms) = self.scan_local(&new_index, scan1_ms).await?;
         let pull_snapshot = working;
@@ -1631,9 +1813,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             }
             let bytes = self.local_bytes(path, &post_local).await?;
             let entry = self.upload_file(path, &bytes, &mut journal).await?;
-            self.state_store
-                .put(&base_key(self.session.vault_id, path), &bytes)
-                .await?;
+            // No base text yet (RC2): it is stored only at the push
+            // commit, after the manifest PUT succeeds.
             new_snapshot.insert(path.clone(), entry.clone());
             changed.insert(path.clone(), entry);
         }
@@ -1644,9 +1825,6 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             .collect();
         for path in &deleted {
             new_snapshot.remove(path);
-            self.state_store
-                .delete(&base_key(self.session.vault_id, path))
-                .await?;
         }
         let heads_converged = folded.heads.len() > 1
             && folded.heads.iter().all(|head| {
@@ -1671,6 +1849,25 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 )
                 .await?;
             report.published = Some(published);
+            // Push commit (RC2): only now, after the manifest PUT
+            // succeeded, do base texts advance to the published
+            // entries' bytes (re-read and hash-verified on store).
+            for (path, entry) in &changed {
+                if let Some(old) = pull_snapshot.get(path)
+                    && old.h != entry.h
+                {
+                    let old_hash = old.h.clone();
+                    self.delete_base_text(&old_hash).await?;
+                }
+                let bytes = self.local_bytes(path, &post_local).await?;
+                self.store_base_text(&entry.h, &bytes).await?;
+            }
+            for path in &deleted {
+                if let Some(old) = pull_snapshot.get(path) {
+                    let old_hash = old.h.clone();
+                    self.delete_base_text(&old_hash).await?;
+                }
+            }
             state.snapshot = new_snapshot;
             state.head = Some(published.to_string());
             state.roster = roster;
