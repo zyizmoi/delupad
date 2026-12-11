@@ -330,22 +330,6 @@ const rateCtx = {};
   check("slot not vault-throttled after unsigned flood", slot.status === 200, JSON.stringify(slot.status));
 }
 
-// N2a: well-formed bad signatures charge their source; the owner's
-// valid poll still passes afterwards (no vault lockout at 60).
-{
-  let all401 = true;
-  for (let i = 0; i < 65; i++) {
-    const headers = device.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
-    headers["X-Delu-Signature"] = b64url(Buffer.alloc(64, 9));
-    const resp = await call("GET", vpath("/changes?since=0"), { headers });
-    if (resp.status !== 401) all401 = false;
-  }
-  check("65 bad signatures all 401", all401);
-  const headers = creator.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
-  const resp = await call("GET", vpath("/changes?since=0"), { headers });
-  check("owner poll passes after bad signatures", resp.status === 200, JSON.stringify(resp.status));
-}
-
 // Devices: enrol a second device, replay its enrolment request, list,
 // revoke, and confirm the revoked device stops working.
 const device2 = new Client();
@@ -445,6 +429,11 @@ const device2 = new Client();
   // a fresh window, so the count is "at least the limit", not exact).
   let pollCount = 0;
   let limited = null;
+  // Align to a fresh minute so the pause below stays in-window.
+  {
+    const sec = new Date().getSeconds();
+    if (sec > 35) await new Promise((r) => setTimeout(r, (61 - sec) * 1000));
+  }
   for (let i = 0; i < 130 && !limited; i++) {
     const headers = creator2.signed("GET", v2("/changes?since=0"), Buffer.alloc(0));
     const resp = await call("GET", v2("/changes?since=0"), { headers });
@@ -453,9 +442,21 @@ const device2 = new Client();
   }
   check(
     "change polls limited at 60/min",
-    pollCount >= 60 && limited?.headers?.get("retry-after") !== null,
+    pollCount >= 60 && limited !== null && limited.headers.get("retry-after") !== null,
     `accepted=${pollCount} status=${limited?.status}`,
   );
+  // V2: pause past hibernation (~11s) inside the same minute; the
+  // persisted window reloads, so the next poll is still refused.
+  await new Promise((r) => setTimeout(r, 12000));
+  {
+    const headers = creator2.signed("GET", v2("/changes?since=0"), Buffer.alloc(0));
+    const resp = await call("GET", v2("/changes?since=0"), { headers });
+    check("poll still refused after hibernation pause", resp.status === 429, `status=${resp.status}`);
+  }
+  {
+    const sec = new Date().getSeconds();
+    if (sec > 20) await new Promise((r) => setTimeout(r, (61 - sec) * 1000));
+  }
   let putCount = 0;
   let putLimited = null;
   for (let i = 0; i < 260 && !putLimited; i++) {
@@ -467,6 +468,14 @@ const device2 = new Client();
     else if (resp.status === 201) putCount += 1;
   }
   check("PUTs limited at 120/min", putCount >= 120 && putLimited !== null, `accepted=${putCount} status=${putLimited?.status}`);
+  await new Promise((r) => setTimeout(r, 12000));
+  {
+    const body = envelope("after-pause");
+    const path = v2(`/blobs/${encode128(randomBytes(16))}`);
+    const headers = creator2.signed("PUT", path, body);
+    const resp = await call("PUT", path, { headers, body });
+    check("PUT still refused after hibernation pause", resp.status === 429, `status=${resp.status}`);
+  }
 }
 
 // Vault delete grace: DELETE -> slot 410 -> cancel -> slot 200.
@@ -489,5 +498,66 @@ const device2 = new Client();
   check("slot after cancel 200", resp.status === 200, JSON.stringify(resp.status));
 }
 
+const rawGet = (path, headers) =>
+  new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: "127.0.0.1", port: PORT, path, method: "GET", headers },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+
+// N2a: well-formed bad signatures charge their source; once that
+// source passes 60 in a minute it is refused 429 before the handler,
+// and the owner's valid poll from another source still passes.
+{
+  let unauthorized = 0;
+  let throttled = 0;
+  for (let i = 0; i < 65; i++) {
+    const headers = device.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
+    headers["X-Delu-Signature"] = b64url(Buffer.alloc(64, 9));
+    const resp = await call("GET", vpath("/changes?since=0"), { headers });
+    if (resp.status === 401) unauthorized += 1;
+    else if (resp.status === 429) throttled += 1;
+  }
+  check(
+    "bad signatures refused per source after ~60",
+    unauthorized >= 58 && unauthorized + throttled === 65,
+    `401=${unauthorized} 429=${throttled}`,
+  );
+  const headers = creator.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
+  headers["CF-Connecting-IP"] = "198.51.100.99";
+  const ownerStatus = await rawGet(vpath("/changes?since=0"), headers);
+  check("owner poll passes after bad signatures", ownerStatus === 200, `status=${ownerStatus}`);
+}
+
+// V1: 600 well-formed bad signatures from ONE source (spoofed
+// CF-Connecting-IP, which local workerd accepts) refuse only that
+// source; the owner's poll from another source still passes. The
+// loop is aligned to a fresh minute so the bucket cannot roll over
+// mid-run (which would legitimately allow another 60).
+{
+  const sec0 = new Date().getSeconds();
+  if (sec0 > 40) await new Promise((r) => setTimeout(r, (61 - sec0) * 1000));
+  let unauthorized = 0;
+  let throttled = 0;
+  for (let i = 0; i < 600; i++) {
+    const headers = device.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
+    headers["X-Delu-Signature"] = b64url(Buffer.alloc(64, 9));
+    headers["CF-Connecting-IP"] = "198.51.100.50";
+    const status = await rawGet(vpath("/changes?since=0"), headers);
+    if (status === 401) unauthorized += 1;
+    else if (status === 429) throttled += 1;
+  }
+  check("600 bad sigs: source refused after 60", unauthorized === 60 && throttled === 540, `401=${unauthorized} 429=${throttled}`);
+  const headers = creator.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
+  headers["CF-Connecting-IP"] = "198.51.100.99";
+  const ownerStatus = await rawGet(vpath("/changes?since=0"), headers);
+  check("owner passes after 600 bad sigs from one source", ownerStatus === 200, `status=${ownerStatus}`);
+}
 console.log(`\nworkerd conformance: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
