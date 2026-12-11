@@ -256,6 +256,18 @@ fn git_try(dir: &Path, args: &[&str]) -> Result<(bool, String)> {
     ))
 }
 
+/// Identity and settings for every git step `vendor` runs, in the throwaway
+/// scratch tree and in the upstream cache alike.
+///
+/// `gc.auto=0` and `maintenance.auto=false` matter: a commit in the scratch
+/// tree otherwise spawns a detached auto-gc/maintenance that repacks the
+/// object store while the next `git apply --index` + `git commit` is still
+/// referring to it by hash, and the commit then fails with "invalid object
+/// ... Error building trees" for a blob a repack is in the middle of
+/// replacing (seen in the merge gate on patch 0028; reproduced with a
+/// bare commit loop under this git). The tree is deleted and recreated by
+/// every `build`, so maintenance there is pure risk; the cache is a
+/// blobless clone whose packs come from fetch, not from gc.
 const GIT_ID: &[&str] = &[
     "-c",
     "user.name=vendor-sync",
@@ -265,6 +277,10 @@ const GIT_ID: &[&str] = &[
     "commit.gpgsign=false",
     "-c",
     "core.autocrlf=false",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
 ];
 
 /// A blobless clone of the GPUI repository, checked out sparsely at `rev`
@@ -274,6 +290,7 @@ fn ensure_cache(p: &Paths, cfg: &Config, rev: &str) -> Result<()> {
         fs::create_dir_all(p.cache.parent().unwrap())?;
         println!("cloning {} (blobless) into {}", cfg.repo, p.cache.display());
         let st = git_cmd()
+            .args(GIT_ID)
             .args([
                 "clone",
                 "--filter=blob:none",

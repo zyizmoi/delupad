@@ -6,7 +6,7 @@ could navigate the Delu tab (privacy audit F13). It now calls
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_web/src/platform.rs b/crates/gpui_platform_web/src/platform.rs
-index 3aaf65c8a6b4e89c5fbb0049525a945dfc698168..c0963403d61e4ddc5f9b34c24e91351f89e2d789 100644
+index ce8e27d6783dfda267dda4e9a06ba40f028ccfca..ba4286641327f617e1d6d59cf82058d136ae943d 100644
 --- a/crates/gpui_platform_web/src/platform.rs
 +++ b/crates/gpui_platform_web/src/platform.rs
 @@ -473,7 +473,10 @@ impl Platform for WebPlatform {
