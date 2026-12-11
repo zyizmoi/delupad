@@ -1,4 +1,4 @@
-//! The panel's pages: each one's live pieces (可操作), then still states to compare (状态对照).
+//! The panel's pages: each one's live pieces (Live), then still states to compare (Still states).
 
 use super::*;
 use crate::design::focus::{Focusable, Roving, focusable};
@@ -11,12 +11,12 @@ use crate::design::{
 type Cx<'a> = Context<'a, Gallery>;
 
 const TYPES: [(&str, &str); 6] = [
-    ("ft-text", "文本"),
-    ("ft-select", "单选"),
-    ("ft-multi", "多选"),
-    ("ft-number", "数字"),
-    ("ft-date", "日期"),
-    ("ft-check", "复选框"),
+    ("ft-text", "Text"),
+    ("ft-select", "Single select"),
+    ("ft-multi", "Multi select"),
+    ("ft-number", "Number"),
+    ("ft-date", "Date"),
+    ("ft-check", "Checkbox"),
 ];
 const OPTIONS: [(&str, u8); 5] = [
     ("Next", 9),
@@ -25,7 +25,14 @@ const OPTIONS: [(&str, u8); 5] = [
     ("Set aside", 3),
     ("Abandoned", 4),
 ];
-const OPS: [&str; 6] = ["是", "不是", "包含", "不包含", "为空", "不为空"];
+const OPS: [&str; 6] = [
+    "Is",
+    "Is not",
+    "Contains",
+    "Does not contain",
+    "Is empty",
+    "Is not empty",
+];
 const FIELDS: [(&str, &str); 5] = [
     ("ft-text", "Title"),
     ("ft-text", "Author"),
@@ -204,7 +211,7 @@ fn two(live: Div, still: Div) -> Div {
         .child(group("Still states", still))
 }
 
-// ---- 按钮 ----
+// ---- Buttons ----
 
 pub fn buttons(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     let gg = geo();
@@ -217,39 +224,39 @@ pub fn buttons(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             .child(
                 Button::primary((tag, 0usize))
                     .sized(sz)
-                    .label("确定")
-                    .on_click(says(cx, "确定")),
+                    .label("OK")
+                    .on_click(says(cx, "OK")),
             )
             .child(
                 Button::outline((tag, 1usize))
                     .sized(sz)
-                    .label("取消")
-                    .on_click(says(cx, "取消")),
+                    .label("Cancel")
+                    .on_click(says(cx, "Cancel")),
             )
             .child(
                 Button::secondary((tag, 2usize))
                     .sized(sz)
-                    .label("次要")
-                    .on_click(says(cx, "次要")),
+                    .label("Secondary")
+                    .on_click(says(cx, "Secondary")),
             )
             .child(
                 Button::ghost((tag, 3usize))
                     .sized(sz)
                     .icon("plus")
-                    .label("添加")
-                    .on_click(says(cx, "添加")),
+                    .label("Add")
+                    .on_click(says(cx, "Add")),
             )
             .child(
                 Button::destructive((tag, 4usize))
                     .sized(sz)
-                    .label("删除")
-                    .on_click(says(cx, "删除")),
+                    .label("Delete")
+                    .on_click(says(cx, "Delete")),
             )
             .child(
                 Button::link((tag, 5usize))
                     .sized(sz)
-                    .label("了解更多")
-                    .on_click(says(cx, "了解更多")),
+                    .label("Learn more")
+                    .on_click(says(cx, "Learn more")),
             )
     };
     let live = div()
@@ -257,23 +264,23 @@ pub fn buttons(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         .flex_col()
         .gap(px(20.))
         .child(item(
-            "Lg 40 高（主要 / 描边 / 次要 / 文字 / 危险 / 链接）",
+            "Lg 40 high (primary / outline / secondary / text / destructive / link)",
             variants(ButtonSize::Lg, "bl", cx),
         ))
         .child(item(
-            &format!("默认 {} 高", gg.button_h),
+            &format!("Default {} high", gg.button_h),
             variants(ButtonSize::Default, "bd", cx),
         ))
         .child(item(
-            &format!("Sm {} 高", gg.button_sm_h),
+            &format!("Sm {} high", gg.button_sm_h),
             variants(ButtonSize::Sm, "bs", cx),
         ))
         .child(item(
-            "Xs 24 高（text-xs，图标 12）",
+            "Xs 24 high (text-xs, icon 12)",
             variants(ButtonSize::Xs, "bxs", cx),
         ))
         .child(item(
-            "图标按钮 · icon-lg 40 / icon 36 / icon-sm 32 / 工具栏 28 / icon-xs 24",
+            "Icon buttons · icon-lg 40 / icon 36 / icon-sm 32 / toolbar 28 / icon-xs 24",
             div().flex().items_center().gap(px(8.)).children(
                 [
                     ButtonSize::Lg,
@@ -288,32 +295,32 @@ pub fn buttons(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                     Button::outline(("bis", i))
                         .sized(sz)
                         .icon("plus")
-                        .on_click(says(cx, "图标按钮"))
+                        .on_click(says(cx, "Icon button"))
                 }),
             ),
         ))
         .child(
             row()
                 .child(item(
-                    &format!("图标按钮 · 工具栏 {} 高", gg.tool_h),
+                    &format!("Icon buttons · toolbar {} high", gg.tool_h),
                     div()
                         .flex()
                         .gap(px(4.))
-                        .child(Button::ghost("bi0").icon("undo").on_click(says(cx, "撤销")))
-                        .child(Button::ghost("bi1").icon("redo").on_click(says(cx, "重做")))
+                        .child(Button::ghost("bi0").icon("undo").on_click(says(cx, "Undo")))
+                        .child(Button::ghost("bi1").icon("redo").on_click(says(cx, "Redo")))
                         .child(
                             Button::ghost("bi2")
                                 .icon("search")
-                                .on_click(says(cx, "搜索")),
+                                .on_click(says(cx, "Search")),
                         )
                         .child(
                             Button::ghost("bi3")
                                 .icon("ellipsis")
-                                .on_click(says(cx, "更多")),
+                                .on_click(says(cx, "More")),
                         ),
                 ))
                 .child(item(
-                    "小图标按钮 24（翻页、✕）",
+                    "Small icon buttons 24 (paging, ✕)",
                     div()
                         .flex()
                         .gap(px(4.))
@@ -321,38 +328,38 @@ pub fn buttons(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                             Button::ghost("bx-p")
                                 .icon("chevron-left")
                                 .sized(ButtonSize::Xs)
-                                .on_click(says(cx, "上一个")),
+                                .on_click(says(cx, "Previous")),
                         )
                         .child(
                             Button::ghost("bx-n")
                                 .icon("chevron-right")
                                 .sized(ButtonSize::Xs)
-                                .on_click(says(cx, "下一个")),
+                                .on_click(says(cx, "Next")),
                         )
-                        .child(close_btn("bx-x").on_click(says(cx, "关闭"))),
+                        .child(close_btn("bx-x").on_click(says(cx, "Close"))),
                 ))
                 .child(item(
-                    "工具按钮（点一下加一）",
+                    "Tool buttons (click to add one)",
                     tool_btn("b-t", "text-search", n).on_click(tap(cx, |g, _, _| {
                         let n = g.at(("tool", 0));
                         g.pick.insert(("tool", 0), (n + 1) % 4);
                     })),
                 ))
                 .child(item(
-                    "在用 / 不在用（点一下切换）",
+                    "On / off (click to toggle)",
                     Button::ghost("b-sel")
                         .icon("view-settings")
-                        .label("字段配置")
+                        .label("Field config")
                         .selected(g.is(("bsel", 0)))
                         .on_click(tap(cx, |g, _, _| g.flip(("bsel", 0)))),
                 ))
                 .child(item(
-                    "带下拉",
+                    "With dropdown",
                     Button::outline("bdd")
-                        .label("排序")
+                        .label("Sort")
                         .icon_end("chevron-down")
                         .has_popup()
-                        .on_click(says(cx, "排序")),
+                        .on_click(says(cx, "Sort")),
                 )),
         );
     let ghost_hover = if crate::theme::dark() {
@@ -362,18 +369,18 @@ pub fn buttons(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     };
     let still = row()
         .child(item(
-            "悬停（主要 / 描边 / 次要 / 文字 / 危险）",
+            "Hovered (primary / outline / secondary / text / destructive)",
             div()
                 .flex()
                 .gap(px(8.))
                 .child(
                     Button::primary("bh0")
-                        .label("确定")
+                        .label("OK")
                         .bg(color::primary_hover()),
                 )
                 .child(
                     Button::outline("bh1")
-                        .label("取消")
+                        .label("Cancel")
                         .bg(if crate::theme::dark() {
                             color::field_hover()
                         } else {
@@ -382,84 +389,87 @@ pub fn buttons(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 )
                 .child(
                     Button::secondary("bh6")
-                        .label("次要")
+                        .label("Secondary")
                         .bg(color::secondary_hover()),
                 )
                 .child(
                     Button::ghost("bh2")
                         .icon("plus")
-                        .label("添加")
+                        .label("Add")
                         .bg(ghost_hover),
                 )
                 .child(
                     Button::destructive("bh7")
-                        .label("删除")
+                        .label("Delete")
                         .bg(color::destructive_hover()),
                 ),
         ))
         .child(item(
-            "文字按钮 · 悬停 / 在用（Toggle 按下、菜单展开）",
+            "Text buttons · hovered / on (Toggle pressed, menu open)",
             div()
                 .flex()
                 .gap(px(8.))
                 .child(
                     Button::ghost("bh4")
                         .icon("view-settings")
-                        .label("字段配置")
+                        .label("Field config")
                         .bg(ghost_hover),
                 )
                 .child(
                     Button::ghost("bh5")
                         .icon("view-settings")
-                        .label("字段配置")
+                        .label("Field config")
                         .selected(true),
                 )
                 .child(
                     Button::outline("bh8")
-                        .label("排序")
+                        .label("Sort")
                         .icon_end("chevron-down")
                         .has_popup()
                         .selected(true),
                 ),
         ))
         .child(item(
-            "弹层上的文字按钮 · 悬停 / 在用（深色提一档）",
+            "Text buttons on overlays · hovered / on (one shade up in dark)",
             Popover::new("bpop")
                 .padded()
                 .flex_row()
-                .child(Button::ghost("bp0").icon("view-settings").label("悬停").bg(
-                    if crate::theme::dark() {
-                        color::accent_hover()
-                    } else {
-                        color::muted()
-                    },
-                ))
+                .child(
+                    Button::ghost("bp0")
+                        .icon("view-settings")
+                        .label("Hovered")
+                        .bg(if crate::theme::dark() {
+                            color::accent_hover()
+                        } else {
+                            color::muted()
+                        }),
+                )
                 .child(
                     Button::ghost("bp1")
                         .icon("view-settings")
-                        .label("在用")
+                        .label("On")
                         .selected(true),
                 ),
         ))
         .child(item(
-            "不可用",
+            "Disabled",
             div()
                 .flex()
                 .gap(px(8.))
-                .child(Button::primary("bx0").label("确定").disabled(true))
-                .child(Button::outline("bx1").label("取消").disabled(true))
+                .child(Button::primary("bx0").label("OK").disabled(true))
+                .child(Button::outline("bx1").label("Cancel").disabled(true))
                 .child(
                     Button::ghost("bx2")
                         .icon("plus")
-                        .label("添加")
+                        .label("Add")
                         .disabled(true),
                 ),
         ))
-        .child(item("工具按钮 · 在用", tool_btn("s-t", "sort-down", 2)));
+        .child(item("Tool button · on", tool_btn("s-t", "sort-down", 2)));
     two(live, still)
 }
 
-// ---- 输入 ----
+// ---- Fields ----
 
 pub fn fields(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
     let gg = geo();
@@ -489,42 +499,42 @@ pub fn fields(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
     };
     let live = row()
         .child(item(
-            &format!("Field（{typed} 个字）"),
+            &format!("Field ({typed} chars)"),
             field_in(&g.inputs.name, w, cx).w(px(220.)),
         ))
         .child(item(
-            &format!("Field · Sm {} 高（搜索框）", gg.field_sm_h),
+            &format!("Field · Sm {} high (search box)", gg.field_sm_h),
             small_in(&g.inputs.search, "search", w, cx).w(px(220.)),
         ))
         .child(item("Select", drop(g, k, trigger, menu, cx)))
         .child(item(
-            "小选择框（字段）",
+            "Small select (field)",
             field_select(g, ("fld", 0), 148., cx),
         ))
         .child(item(
-            "小选择框（值）",
+            "Small select (value)",
             small_select(g, ("op", 0), &OPS, 108., cx),
         ))
-        .child(item("Textarea（公式）", area))
+        .child(item("Textarea (formula)", area))
         .child(item(
             "Label + Field",
             lab(
-                "文档标题",
+                "Document title",
                 field_in(&g.inputs.rename, w, cx).into_any_element(),
             )
             .w(px(220.)),
         ));
     let still = row()
         .child(item(
-            "空",
-            Field::new("f0").w(px(220.)).child(faint("请输入标题")),
+            "Empty",
+            Field::new("f0").w(px(220.)).child(faint("Enter a title")),
         ))
         .child(item(
-            "有值",
+            "Filled",
             Field::new("f1").w(px(220.)).child(t("Reading log")),
         ))
         .child(item(
-            "输入中",
+            "Typing",
             Field::new("f2")
                 .focused(true)
                 .w(px(220.))
@@ -532,28 +542,28 @@ pub fn fields(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
                 .child(div().w(px(1.)).h(px(16.)).bg(color::foreground())),
         ))
         .child(item(
-            "不可用",
+            "Disabled",
             Field::new("f3")
                 .disabled(true)
                 .w(px(220.))
                 .child("Reading log"),
         ))
         .child(item(
-            "出错（aria-invalid）",
+            "Invalid (aria-invalid)",
             Field::new("f4")
                 .invalid(true)
                 .w(px(220.))
                 .child(t("Reading log")),
         ))
         .child(item(
-            "Select · 不可用",
+            "Select · disabled",
             Field::select("f7")
                 .disabled(true)
                 .w(px(220.))
-                .child(t("文本")),
+                .child(t("Text")),
         ))
         .child(item(
-            "Textarea · 输入中 / 不可用",
+            "Textarea · typing / disabled",
             div()
                 .flex()
                 .gap(px(8.))
@@ -571,25 +581,25 @@ pub fn fields(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
                 ),
         ))
         .child(item(
-            "Label · 说明文字",
+            "Label · helper text",
             div()
                 .flex()
                 .flex_col()
                 .gap(px(gg.label_gap))
-                .child(Label::new("文档标题"))
-                .child(Field::new("f8").w(px(220.)).child(t("周报")))
-                .child(Label::new("在侧栏和标签页里显示").muted()),
+                .child(Label::new("Document title"))
+                .child(Field::new("f8").w(px(220.)).child(t("Weekly report")))
+                .child(Label::new("Shown in the sidebar and tabs").muted()),
         ))
         .child(item(
-            "Select · 展开",
+            "Select · open",
             Field::select("f6")
                 .open(true)
                 .w(px(220.))
                 .child(icon("ft-text", 16., color::muted_foreground()))
-                .child(t("文本")),
+                .child(t("Text")),
         ))
         .child(item(
-            "小选择框（选项）",
+            "Small select (option)",
             pick_box(
                 "s-pt",
                 div()
@@ -604,7 +614,7 @@ pub fn fields(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
     two(live, still)
 }
 
-// ---- 选择控件 ----
+// ---- Choice controls ----
 
 pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     let live = row()
@@ -617,7 +627,7 @@ pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(check(("chk", 1), cx, g.is(("chk", 1)))),
         ))
         .child(item(
-            "带文字",
+            "With text",
             focusable(
                 div()
                     .id("chk-l")
@@ -626,7 +636,7 @@ pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                     .gap(px(8.))
                     .cursor_default()
                     .child(checkbox(g.is(("chk", 2))))
-                    .child(t("允许多选")),
+                    .child(t("Allow multiple")),
                 6.,
             )
             .on_click(tap(cx, |g, _, _| g.flip(("chk", 2)))),
@@ -640,15 +650,15 @@ pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(toggle(("sw", 1), cx, g.is(("sw", 1)), true)),
         ))
         .child(item(
-            "Segmented（两段）",
+            "Segmented (two parts)",
             segs(g, ("seg", 0), &["A → Z", "Z → A"], cx).w(px(200.)),
         ))
         .child(item(
-            "Segmented（四段）",
-            segs(g, ("seg", 1), &["低", "中等", "高", "超高"], cx).w(px(260.)),
+            "Segmented (four parts)",
+            segs(g, ("seg", 1), &["Low", "Medium", "High", "Very high"], cx).w(px(260.)),
         ))
         .child(item(
-            "Segmented（图标）",
+            "Segmented (icons)",
             Segmented::new()
                 .named("seg-ic")
                 .child(
@@ -681,7 +691,7 @@ pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                             .gap(px(8.))
                             .cursor_default()
                             .child(Radio::new(g.at(("rd", 0)) == i))
-                            .child(t(["仅文本", "所有内容"][i])),
+                            .child(t(["Text only", "All content"][i])),
                         6.,
                     )
                     .picked(g.at(("rd", 0)) == i)
@@ -693,13 +703,13 @@ pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             .picks(),
         ))
         .child(item(
-            "Swatch（选项、填色、画板颜色）",
+            "Swatch (options, fill, board colours)",
             swatches(g, ("sw-c", 0), 10, 22., cx).w(px(200.)),
         ))
-        .child(item("Slider（按下、拖动）", slider(g, cx)));
+        .child(item("Slider (press and drag)", slider(g, cx)));
     let still = row()
         .child(item(
-            "Checkbox · 关 / 开 / 部分 / 不可用",
+            "Checkbox · off / on / partial / disabled",
             div()
                 .flex()
                 .gap(px(16.))
@@ -709,7 +719,7 @@ pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(checkbox(true).disabled(true)),
         ))
         .child(item(
-            "Radio · 关 / 开 / 不可用",
+            "Radio · off / on / disabled",
             div()
                 .flex()
                 .gap(px(16.))
@@ -718,7 +728,7 @@ pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(Radio::new(true).disabled(true)),
         ))
         .child(item(
-            "Switch · 关 / 开 / 不可用",
+            "Switch · off / on / disabled",
             div()
                 .flex()
                 .gap(px(16.))
@@ -727,7 +737,7 @@ pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(switch(true, false)),
         ))
         .child(item(
-            "Slider · 0 / 40% / 混合 / 不可用",
+            "Slider · 0 / 40% / mixed / disabled",
             div()
                 .w(px(200.))
                 .flex()
@@ -739,24 +749,26 @@ pub fn toggles(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(Slider::new("sld3", 0.6).disabled(true)),
         ))
         .child(item(
-            "Segmented · 一段不可用",
+            "Segmented · one part disabled",
             Segmented::new()
                 .named("sgd")
                 .w(px(260.))
-                .child(Segment::new("sgd0", "低").selected(true))
-                .child(Segment::new("sgd1", "中等"))
-                .child(Segment::new("sgd2", "高").disabled(true)),
+                .child(Segment::new("sgd0", "Low").selected(true))
+                .child(Segment::new("sgd1", "Medium"))
+                .child(Segment::new("sgd2", "High").disabled(true)),
         ));
     two(live, still)
 }
 
-// ---- 标签 ----
+// ---- Badges ----
 
 pub fn badges(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     let mut tags = div().flex().flex_wrap().gap(px(6.)).w(px(320.));
-    for (slot, name) in ["蓝", "绿", "黄", "橙", "红", "粉", "紫", "青", "天蓝", "灰"]
-        .iter()
-        .enumerate()
+    for (slot, name) in [
+        "Blue", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Teal", "Sky", "Grey",
+    ]
+    .iter()
+    .enumerate()
     {
         let k = ("tag", slot);
         let s = (slot + g.at(k)) % 20;
@@ -771,7 +783,7 @@ pub fn badges(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 })),
         );
     }
-    const CHIPS: [&str; 3] = ["Status 是 Reading", "Pages > 300", "Author 不为空"];
+    const CHIPS: [&str; 3] = ["Status is Reading", "Pages > 300", "Author is not empty"];
     let mut chips = div().flex().flex_wrap().gap(px(6.)).w(px(360.));
     for &i in g.rows["chips"].iter() {
         chips = chips.child(
@@ -781,33 +793,37 @@ pub fn badges(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(Badge::new(CHIPS[i]).closable())
                 .on_click(tap(cx, move |g, _, cx| {
                     g.rows.get_mut("chips").unwrap().retain(|&c| c != i);
-                    g.say("去掉了一个筛选条件", cx);
+                    g.say("Removed a filter condition", cx);
                 })),
         );
     }
     if g.rows["chips"].is_empty() {
-        chips = chips.child(
-            ghost_btn("cx-reset", "undo", "恢复").on_click(tap(cx, |g, _, _| {
+        chips = chips.child(ghost_btn("cx-reset", "undo", "Restore").on_click(tap(
+            cx,
+            |g, _, _| {
                 g.rows.insert("chips", vec![0, 1, 2]);
-            })),
-        );
+            },
+        )));
     }
     let live = row()
-        .child(item("Badge · 选项颜色（点一下换成深一档）", tags))
-        .child(item("Badge · 可删除（点一下去掉）", chips));
+        .child(item(
+            "Badge · option colours (click for one shade darker)",
+            tags,
+        ))
+        .child(item("Badge · removable (click to remove)", chips));
     let still = row()
         .child(item(
             "Badge · secondary / default / outline / destructive",
             div()
                 .flex()
                 .gap(px(8.))
-                .child(Badge::new("草稿"))
-                .child(Badge::primary("新"))
-                .child(Badge::outline("只读"))
-                .child(Badge::destructive("过期")),
+                .child(Badge::new("Draft"))
+                .child(Badge::primary("New"))
+                .child(Badge::outline("Read-only"))
+                .child(Badge::destructive("Expired")),
         ))
         .child(item(
-            "关联 / 人员",
+            "Related / people",
             div()
                 .flex()
                 .gap(px(8.))
@@ -825,7 +841,7 @@ pub fn badges(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(Kbd::new("F")),
         ))
         .child(item(
-            "KbdGroup · 连按",
+            "KbdGroup · chord",
             crate::design::KbdGroup::new(vec![
                 vec!["⌘".into(), "K".into()],
                 vec!["⌘".into(), "S".into()],
@@ -839,21 +855,21 @@ pub fn badges(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         .child(group("Read-only", still))
 }
 
-// ---- 菜单 ----
+// ---- Menus ----
 
-/// The 字段菜单's lines: glyph, label, danger; "" a rule.
+/// The field menu's lines: glyph, label, danger; "" a rule.
 const FIELD_MENU: [(&str, &str, bool); 11] = [
-    ("pen-line", "修改字段/列", false),
-    ("copy", "复制字段/列", false),
-    ("indent-decrease", "向左插入字段/列", false),
-    ("indent-increase", "向右插入字段/列", false),
+    ("pen-line", "Edit field/column", false),
+    ("copy", "Copy field/column", false),
+    ("indent-decrease", "Insert field/column left", false),
+    ("indent-increase", "Insert field/column right", false),
     ("", "", false),
-    ("sort-down", "按 A 到 Z 排序", false),
-    ("text-search", "按此字段筛选", false),
-    ("view-list", "按此字段分组", false),
+    ("sort-down", "Sort A to Z", false),
+    ("text-search", "Filter by this field", false),
+    ("view-list", "Group by this field", false),
     ("", "", false),
-    ("eye", "隐藏字段", false),
-    ("bin", "删除字段", true),
+    ("eye", "Hide field", false),
+    ("bin", "Delete field", true),
 ];
 
 /// A menu line that says what it was and closes its menu.
@@ -883,7 +899,7 @@ fn field_menu(id: &'static str, hovered: Option<usize>, cx: &mut Cx) -> Popover 
     m
 }
 
-/// The 单选's option list: a search that narrows it, the options, 新建选项 with what was typed.
+/// The single-select's option list: a search that narrows it, the options, New option with what was typed.
 fn option_list(g: &Gallery, k: K, w: &Window, cx: &mut Cx) -> Popover {
     let q = g.inputs.menu_search.read(cx).text.clone();
     let mut m = Popover::new(("opts", k.1))
@@ -921,12 +937,12 @@ fn option_list(g: &Gallery, k: K, w: &Window, cx: &mut Cx) -> Popover {
                 .child(
                     div()
                         .text_color(color::muted_foreground())
-                        .child("新建选项"),
+                        .child("New option"),
                 )
                 .child(tag(&q, 4))
                 .on_click(tap(cx, move |g, _, cx| {
                     g.open = None;
-                    g.say("新建了一个选项", cx);
+                    g.say("Created a new option", cx);
                 })),
         );
     }
@@ -944,43 +960,50 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .menu()
         .occlude()
         .w(px(220.))
-        .child(act("d1", "页面宽度", cx).icon("page-width").submenu(true))
-        .child(act("d2", "查找和替换", cx).icon("search").shortcut("⌘F"))
+        .child(act("d1", "Page width", cx).icon("page-width").submenu(true))
+        .child(
+            act("d2", "Find and replace", cx)
+                .icon("search")
+                .shortcut("⌘F"),
+        )
         .child(MenuSeparator::new())
         .child(
             MenuItem::new("d3")
                 .icon("pin")
-                .label("置顶")
+                .label("Pin")
                 .checked(g.is(("pin", 0)))
                 .on_click(tap(cx, |g, _, _| {
                     g.flip(("pin", 0));
                     g.open = None;
                 })),
         )
-        .child(act("d5", "创建副本", cx).icon("copy").shortcut("⌘D"))
+        .child(act("d5", "Duplicate", cx).icon("copy").shortcut("⌘D"))
         .child(MenuSeparator::new())
-        .child(act("d6", "下载为", cx).icon("download").submenu(true))
+        .child(act("d6", "Download as", cx).icon("download").submenu(true))
         .child(
             MenuItem::new("d7")
                 .icon("info")
-                .label("文档信息")
+                .label("Document info")
                 .disabled(true),
         )
         .child(MenuSeparator::new())
-        .child(act("d8", "删除", cx).icon("bin").destructive(true));
+        .child(act("d8", "Delete", cx).icon("bin").destructive(true));
     let new = Popover::new("am-new")
         .menu()
         .occlude()
         .w(px(200.))
-        .child(act("n1", "文档", cx).leading(kind("doc")))
+        .child(act("n1", "Document", cx).leading(kind("doc")))
         .child(MenuSeparator::new())
-        .child(act("n4", "文件夹", cx).icon("folder"));
+        .child(act("n4", "Folder", cx).icon("folder"));
     let mut sort = Popover::new("am-sort")
         .menu()
         .occlude()
         .w(px(200.))
-        .child(MenuLabel::new("排序方式"));
-    for (i, s) in ["最近查看", "最近修改", "名称"].into_iter().enumerate() {
+        .child(MenuLabel::new("Sort by"));
+    for (i, s) in ["Recently viewed", "Recently modified", "Name"]
+        .into_iter()
+        .enumerate()
+    {
         sort = sort.child(
             MenuItem::new(("s", i))
                 .label(s)
@@ -992,14 +1015,14 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
     }
     let sort = sort.child(MenuSeparator::new()).child(
         MenuItem::new("s4")
-            .label("文件夹优先")
+            .label("Folders first")
             .checked(g.is(("sort", 3)))
             .on_click(tap(cx, |g, _, _| g.flip(("sort", 3)))),
     );
     let mut modes = Popover::new("am-modes").menu().occlude().w(px(260.));
     for (i, (glyph, s, d)) in [
-        ("pen-line", "编辑", "随时修改文档内容"),
-        ("eye", "阅读", "只看，不会误改"),
+        ("pen-line", "Edit", "Change the document any time"),
+        ("eye", "Read", "Look only, cannot mistype"),
     ]
     .into_iter()
     .enumerate()
@@ -1016,10 +1039,10 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
                 })),
         );
     }
-    let mode = ["编辑", "阅读"][g.at(("mode", 0))];
+    let mode = ["Edit", "Read"][g.at(("mode", 0))];
     let app = row()
         .child(item(
-            "「…」菜单（子菜单、快捷键、勾选、不可用、危险）",
+            "The … menu (submenu, shortcuts, checks, disabled, destructive)",
             drop(
                 g,
                 ("doc", 0),
@@ -1029,13 +1052,13 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
             ),
         ))
         .child(item(
-            "新建菜单（插画图标）",
+            "New menu (illustration icons)",
             drop(
                 g,
                 ("new", 0),
                 Button::outline("new-b")
                     .icon("plus")
-                    .label("新建")
+                    .label("New")
                     .icon_end("chevron-down")
                     .has_popup(),
                 new,
@@ -1043,20 +1066,20 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
             ),
         ))
         .child(item(
-            "排序菜单（标题、勾选，选了不收起）",
+            "Sort menu (title, checks, stays open when picked)",
             drop(
                 g,
                 ("sortm", 0),
                 Button::ghost("sort-b")
                     .icon("sort-down")
-                    .label("排序")
+                    .label("Sort")
                     .has_popup(),
                 sort,
                 cx,
             ),
         ))
         .child(item(
-            "模式菜单（两行）",
+            "Mode menu (two lines)",
             drop(
                 g,
                 ("modem", 0),
@@ -1077,17 +1100,17 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .menu()
         .occlude()
         .w(px(220.))
-        .child(menu_title("视图"))
-        .child(act("mm1", "导出为 CSV", cx).icon("export"))
-        .child(act("mm2", "复制为 Markdown 表格", cx).icon("copy"));
+        .child(menu_title("View"))
+        .child(act("mm1", "Export as CSV", cx).icon("export"))
+        .child(act("mm2", "Copy as Markdown table", cx).icon("copy"));
     let table = row()
         .child(item(
-            "字段菜单",
+            "Field menu",
             drop(
                 g,
                 ("fm", 0),
                 Button::outline("fm-b")
-                    .label("字段菜单")
+                    .label("Field menu")
                     .icon_end("chevron-down")
                     .has_popup(),
                 fm,
@@ -1095,7 +1118,7 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
             ),
         ))
         .child(item(
-            "单选的选项列表（可以搜）",
+            "Single-select option list (searchable)",
             drop(
                 g,
                 k,
@@ -1106,9 +1129,12 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
                 cx,
             ),
         ))
-        .child(item("下拉选择", small_select(g, ("op", 1), &OPS, 140., cx)))
         .child(item(
-            "「…」菜单",
+            "Dropdown select",
+            small_select(g, ("op", 1), &OPS, 140., cx),
+        ))
+        .child(item(
+            "The … menu",
             drop(
                 g,
                 ("more", 0),
@@ -1135,7 +1161,7 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
     let sub_k = ("sub", 0);
     let sub_open = g.is(sub_k);
     let mut sub = Popover::new("s-sub").menu().submenu().w(px(160.));
-    for (i, s) in ["标准", "较宽", "全宽"].into_iter().enumerate() {
+    for (i, s) in ["Standard", "Wider", "Full width"].into_iter().enumerate() {
         sub = sub.child(
             MenuItem::new(("sw", i))
                 .label(s)
@@ -1143,7 +1169,7 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
                 .on_click(tap(cx, move |g, _, cx| {
                     g.pick.insert(("width", 0), i);
                     g.on.remove(&("sub", 0));
-                    g.say(format!("页面宽度：{s}"), cx);
+                    g.say(format!("Page width: {s}"), cx);
                 })),
         );
     }
@@ -1153,7 +1179,7 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .child(
             MenuItem::new("sd1")
                 .icon("page-width")
-                .label("页面宽度")
+                .label("Page width")
                 .submenu(true)
                 .open(sub_open)
                 .on_hover(crate::design::sub_hover(cx.listener(
@@ -1188,52 +1214,52 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .child(
             MenuItem::new("sd2")
                 .icon("search")
-                .label("查找和替换")
+                .label("Find and replace")
                 .shortcut("⌘F")
                 .on_hover(shut(cx))
-                .on_click(says(cx, "查找和替换")),
+                .on_click(says(cx, "Find and replace")),
         )
         .child(
             MenuItem::new("sd5")
                 .icon("copy")
-                .label("创建副本")
+                .label("Duplicate")
                 .shortcut("⌘D")
                 .on_hover(shut(cx))
-                .on_click(says(cx, "创建副本")),
+                .on_click(says(cx, "Duplicate")),
         )
         .child(
             MenuItem::new("sd7")
                 .icon("info")
-                .label("文档信息")
+                .label("Document info")
                 .disabled(true)
                 .on_hover(shut(cx)),
         )
         .child(
             MenuItem::new("sd8")
                 .icon("bin")
-                .label("删除")
+                .label("Delete")
                 .destructive(true)
                 .on_hover(shut(cx))
-                .on_click(says(cx, "删除")),
+                .on_click(says(cx, "Delete")),
         );
     let lit = Popover::new("s-lit")
         .menu()
         .w(px(220.))
-        .child(MenuLabel::new("我的账户"))
+        .child(MenuLabel::new("My account"))
         .child(
             MenuItem::new("sl1")
                 .icon("pen-line")
-                .label("重命名")
+                .label("Rename")
                 .shortcut("⌘R")
                 .selected(true),
         )
-        .child(MenuItem::new("sl2").inset().label("缩进的一项"))
-        .child(MenuItem::new("sl3").label("显示网格").checked(true))
+        .child(MenuItem::new("sl2").inset().label("An indented item"))
+        .child(MenuItem::new("sl3").label("Show grid").checked(true))
         .child(MenuSeparator::new())
         .child(
             MenuItem::new("sl4")
                 .icon("bin")
-                .label("删除")
+                .label("Delete")
                 .destructive(true)
                 .selected(false),
         );
@@ -1243,18 +1269,18 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .child(
             MenuItem::new("sd-1")
                 .icon("copy")
-                .label("创建副本")
+                .label("Duplicate")
                 .shortcut("⌘D"),
         )
         .child(
             MenuItem::new("sd-2")
                 .icon("bin")
-                .label("删除")
+                .label("Delete")
                 .shortcut("⌫")
                 .destructive(true)
                 .selected(true),
         );
-    let still = row().child(item("键盘行亮着（标题、快捷键、缩进、勾选）", lit)).child(item("危险项亮着", lit_d)).child(item("子菜单（悬停「页面宽度」打开，点一下收起）：开着时父行一直亮着；指针移到兄弟行上子菜单收起（Radix）", doc_live).max_w(px(300.))).child(item("字段菜单 · 第二项悬停", field_menu("sfm", Some(1), cx))).child(item("下拉选择 · 第五项悬停", dropl));
+    let still = row().child(item("Keyboard row lit (title, shortcut, indent, check)", lit)).child(item("Destructive item lit", lit_d)).child(item("Submenu (hover \"Page width\" to open, click to close): the parent row stays lit while open; the submenu shuts when the pointer moves to a sibling row (Radix)", doc_live).max_w(px(300.))).child(item("Field menu · second item hovered", field_menu("sfm", Some(1), cx))).child(item("Dropdown select · fifth item hovered", dropl));
     div()
         .flex()
         .flex_col()
@@ -1264,9 +1290,9 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .child(group("Submenus and still states", still))
 }
 
-// ---- 对话框 ----
+// ---- Dialogs ----
 
-/// The field form's body: title, type (its list unfolds in place), options, 允许多选.
+/// The field form's body: title, type (its list unfolds in place), options, allow multiple.
 fn form_body(g: &Gallery, w: &Window, cx: &mut Cx) -> Div {
     let gg = geo();
     let lab = |s: &str, el: AnyElement| {
@@ -1280,7 +1306,7 @@ fn form_body(g: &Gallery, w: &Window, cx: &mut Cx) -> Div {
     let k = ("type", 1);
     let unfolded = g.is(("types-open", 0));
     let (glyph, name) = TYPES[g.at(k)];
-    let mut types = inset_list("ft-list").child(menu_title("基础"));
+    let mut types = inset_list("ft-list").child(menu_title("Basics"));
     for (i, (glyph, name)) in TYPES.iter().enumerate() {
         types = types.child(
             menu_row(("ftl", i))
@@ -1303,7 +1329,7 @@ fn form_body(g: &Gallery, w: &Window, cx: &mut Cx) -> Div {
         let label = OPTIONS
             .iter()
             .find(|o| o.1 as usize == slot)
-            .map_or("新选项", |o| o.0);
+            .map_or("New option", |o| o.0);
         opts = opts.child(
             div()
                 .flex()
@@ -1325,24 +1351,26 @@ fn form_body(g: &Gallery, w: &Window, cx: &mut Cx) -> Div {
         );
     }
     let opts = opts.child(
-        div().flex().child(
-            ghost_btn("fo-add", "plus", "添加选项").on_click(tap(cx, |g, _, _| {
-                let v = g.rows.get_mut("opts").unwrap();
-                let next = (v.last().copied().unwrap_or(0) + 1) % 10;
-                v.push(next);
-            })),
-        ),
+        div()
+            .flex()
+            .child(
+                ghost_btn("fo-add", "plus", "Add option").on_click(tap(cx, |g, _, _| {
+                    let v = g.rows.get_mut("opts").unwrap();
+                    let next = (v.last().copied().unwrap_or(0) + 1) % 10;
+                    v.push(next);
+                })),
+            ),
     );
     div()
         .flex()
         .flex_col()
         .gap(px(gg.popover_gap))
         .child(lab(
-            "标题",
+            "Title",
             field_in(&g.inputs.title, w, cx).into_any_element(),
         ))
         .child(lab(
-            "字段类型",
+            "Field type",
             div()
                 .flex()
                 .flex_col()
@@ -1352,14 +1380,14 @@ fn form_body(g: &Gallery, w: &Window, cx: &mut Cx) -> Div {
                 .into_any_element(),
         ))
         .when(matches!(g.at(k), 1 | 2), |d| {
-            d.child(lab("选项内容", opts.into_any_element()))
+            d.child(lab("Options", opts.into_any_element()))
         })
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(t("允许多选"))
+                .child(t("Allow multiple"))
                 .child(toggle(("multi", 0), cx, g.is(("multi", 0)), true)),
         )
 }
@@ -1368,18 +1396,18 @@ fn form_footer(cx: &mut Cx) -> Div {
         .flex()
         .justify_end()
         .gap(px(8.))
-        .child(plain_btn("fo-c", "取消").on_click(tap(cx, |g, _, cx| {
+        .child(plain_btn("fo-c", "Cancel").on_click(tap(cx, |g, _, cx| {
             g.dialog = None;
-            g.say("取消了", cx);
+            g.say("Cancelled", cx);
         })))
-        .child(primary_btn("fo-o", "确定").on_click(tap(cx, |g, _, cx| {
+        .child(primary_btn("fo-o", "OK").on_click(tap(cx, |g, _, cx| {
             g.dialog = None;
             let s = g.inputs.title.read(cx).text.clone();
-            g.say(format!("保存了字段「{s}」"), cx);
+            g.say(format!("Saved field \"{s}\""), cx);
         })))
 }
 
-/// The open dialog over a scrim: a click on the scrim, 取消, 确定 or Esc closes it.
+/// The open dialog over a scrim: a click on the scrim, Cancel, OK or Esc closes it.
 pub fn dialog(g: &mut Gallery, which: &'static str, w: &mut Window, cx: &mut Cx) -> Div {
     let close = |id: &'static str, label: &'static str, cx: &mut Cx| {
         Button::outline(id)
@@ -1389,25 +1417,25 @@ pub fn dialog(g: &mut Gallery, which: &'static str, w: &mut Window, cx: &mut Cx)
     let card = match which {
         "delete" => Dialog::alert("dg1")
             .occlude()
-            .title("删除「周报」？")
-            .description("文档会移到回收站，30 天内可以恢复。")
+            .title("Delete \"Weekly report\"?")
+            .description("The document moves to the trash; it can be restored for 30 days.")
             .footer(
                 div()
                     .flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(close("dg1-n", "取消", cx))
-                    .child(Button::destructive("dg1-y").label("删除").on_click(tap(
+                    .child(close("dg1-n", "Cancel", cx))
+                    .child(Button::destructive("dg1-y").label("Delete").on_click(tap(
                         cx,
                         |g, _, cx| {
                             g.dialog = None;
-                            g.say("删了（假的）", cx);
+                            g.say("Deleted (not really)", cx);
                         },
                     ))),
             ),
         "rename" => Dialog::new("dg2")
             .occlude()
-            .title("重命名")
+            .title("Rename")
             .closable(tap(cx, |g, _, _| g.dialog = None))
             .child(field_in(&g.inputs.rename, w, cx))
             .footer(
@@ -1415,21 +1443,21 @@ pub fn dialog(g: &mut Gallery, which: &'static str, w: &mut Window, cx: &mut Cx)
                     .flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(close("dg2-n", "取消", cx))
+                    .child(close("dg2-n", "Cancel", cx))
                     .child(
                         Button::primary("dg2-y")
-                            .label("确定")
+                            .label("OK")
                             .on_click(tap(cx, |g, _, cx| {
                                 g.dialog = None;
                                 let s = g.inputs.rename.read(cx).text.clone();
-                                g.say(format!("改名为「{s}」"), cx);
+                                g.say(format!("Renamed to \"{s}\""), cx);
                             })),
                     ),
             ),
         _ => Dialog::new("dg3")
             .occlude()
             .w(px(400.))
-            .title("新增字段")
+            .title("New field")
             .closable(tap(cx, |g, _, _| g.dialog = None))
             .child(form_body(g, w, cx))
             .footer(form_footer(cx)),
@@ -1458,22 +1486,26 @@ pub fn dialogs(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
     };
     let live = row()
         .child(item(
-            "确认（危险）",
-            open(Button::destructive("o1").label("删除文档…"), "delete", cx),
+            "Confirm (destructive)",
+            open(
+                Button::destructive("o1").label("Delete document…"),
+                "delete",
+                cx,
+            ),
         ))
         .child(item(
-            "表单（重命名）",
-            open(Button::outline("o2").label("重命名…"), "rename", cx),
+            "Form (rename)",
+            open(Button::outline("o2").label("Rename…"), "rename", cx),
         ))
         .child(item(
-            "表单 · 新增字段",
-            open(Button::primary("o3").label("新增字段…"), "field", cx),
+            "Form · new field",
+            open(Button::primary("o3").label("New field…"), "field", cx),
         ))
         // one input draws in one place: while a dialog holds the form, it is not drawn here too
         .child(item(
-            "表单弹窗本身（类型能展开、选项能加减、色块点一下换）",
+            "The form dialog itself (type unfolds, options add/remove, swatches cycle)",
             if g.dialog.is_some() {
-                small("（在弹窗里）").into_any_element()
+                small("(in the dialog)").into_any_element()
             } else {
                 Popover::new("form")
                     .padded()
@@ -1485,43 +1517,43 @@ pub fn dialogs(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         ));
     let still = row()
         .child(item(
-            "AlertDialog · 确认（不带 ×）",
+            "AlertDialog · confirm (no ×)",
             Dialog::alert("s-dg1")
-                .title("删除「周报」？")
-                .description("文档会移到回收站，30 天内可以恢复。")
+                .title("Delete \"Weekly report\"?")
+                .description("The document moves to the trash; it can be restored for 30 days.")
                 .footer(
                     div()
                         .flex()
                         .justify_end()
                         .gap(px(8.))
-                        .child(Button::outline("s-dg1-n").label("取消"))
-                        .child(Button::destructive("s-dg1-y").label("删除")),
+                        .child(Button::outline("s-dg1-n").label("Cancel"))
+                        .child(Button::destructive("s-dg1-y").label("Delete")),
                 ),
         ))
         .child(item(
-            "Dialog · 表单（输入中，带 ×）",
+            "Dialog · form (typing, with ×)",
             Dialog::new("s-dg2")
                 .w(px(420.))
-                .title("重命名")
+                .title("Rename")
                 .closable(|_, _, _| {})
                 .child(
                     Field::new("s-dg2-f")
                         .focused(true)
-                        .child(t("周报 · 第 47 周")),
+                        .child(t("Weekly report · week 47")),
                 )
                 .footer(
                     div()
                         .flex()
                         .justify_end()
                         .gap(px(8.))
-                        .child(Button::outline("s-dg2-n").label("取消"))
-                        .child(Button::primary("s-dg2-y").label("确定")),
+                        .child(Button::outline("s-dg2-n").label("Cancel"))
+                        .child(Button::primary("s-dg2-y").label("OK")),
                 ),
         ));
     two(live, still)
 }
 
-// ---- 卡片 ----
+// ---- Cards ----
 
 pub fn cards(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     let line = |k: K, title: &'static str, about: &'static str, cx: &mut Cx| {
@@ -1537,15 +1569,15 @@ pub fn cards(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         .w(px(420.))
         .child(line(
             ("card-sw", 0),
-            "拼写检查",
-            "输入时在拼错的词下画波浪线",
+            "Spell check",
+            "Wavy underline under misspelled words while typing",
             cx,
         ))
         .child(Separator::new())
         .child(line(
             ("card-sw", 1),
-            "自动配对括号",
-            "输入左括号时补上右括号",
+            "Auto-close brackets",
+            "Completes the closing bracket when you type an opening one",
             cx,
         ));
     // ScrollArea: a menu capped by `Popover::fit` and a square box, each under the shared scrollbar
@@ -1555,8 +1587,8 @@ pub fn cards(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             d.child(
                 MenuItem::new(("sa-item", i))
                     .icon("doc")
-                    .label(format!("第 {} 项", i + 1))
-                    .on_click(says(cx, "滚动菜单")),
+                    .label(format!("Item {}", i + 1))
+                    .on_click(says(cx, "Scroll menu")),
             )
         },
     );
@@ -1575,51 +1607,57 @@ pub fn cards(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .children((0..16usize).map(|i| t(&format!("第 {} 行正文", i + 1))))
+            .children((0..16usize).map(|i| t(&format!("Body line {}", i + 1))))
             .child(crate::design::scroll::bar("gallery-sa-box", &h, 0.))
     };
     let live = row()
-        .child(item("Card + Item（设置分组，开关能点）", card))
-        .child(item("ScrollArea · 菜单限高（悬停、滚动显示，可拖）", long))
-        .child(item("ScrollArea · 方框", boxed));
+        .child(item(
+            "Card + Item (settings group, switches clickable)",
+            card,
+        ))
+        .child(item(
+            "ScrollArea · height-capped menu (hover to show scroll, draggable)",
+            long,
+        ))
+        .child(item("ScrollArea · boxed", boxed));
     let still = row().child(item(
-        "Separator · 横 / 竖",
+        "Separator · horizontal / vertical",
         div()
             .w(px(200.))
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(t("上"))
+            .child(t("Top"))
             .child(Separator::new())
             .child(
                 div()
                     .h(px(20.))
                     .flex()
                     .gap(px(12.))
-                    .child(t("左"))
+                    .child(t("Left"))
                     .child(Separator::new().vertical())
-                    .child(t("右")),
+                    .child(t("Right")),
             ),
     ));
     two(live, still)
 }
 
-// ---- 提示 ----
+// ---- Toasts ----
 
-const LONG: &str = "已原位打开「我的 Obsidian 笔记库（2019—2026 年的读书笔记、工作日志和旅行计划都在这里）」，以后在 Obsidian 里改的内容会直接显示在这里，在这里改的也会写回原来的文件";
+const LONG: &str = "Opened \"My Obsidian vault (reading notes, work logs and travel plans from 2019—2026 are all here)\" in place; edits made in Obsidian will show here directly, and edits made here are written back to the original files";
 
-/// The toasts the 提示 page's buttons and samples show.
+/// The toasts the Toasts page's buttons and samples show.
 fn sample(which: usize) -> Toast {
     match which {
-        0 => Toast::new(ToastTone::Success, "已复制为 Markdown"),
-        1 => Toast::new(ToastTone::Error, "导出失败，请重试"),
-        2 => Toast::new(ToastTone::Info, "正在导入…"),
-        3 => Toast::new(ToastTone::Success, "已复制「周报」到「工作」")
-            .description("原文件夹保持原样"),
-        4 => Toast::new(ToastTone::Success, "已删除「周报」").action("撤销", |_, _| {}),
+        0 => Toast::new(ToastTone::Success, "Copied as Markdown"),
+        1 => Toast::new(ToastTone::Error, "Export failed, please retry"),
+        2 => Toast::new(ToastTone::Info, "Importing…"),
+        3 => Toast::new(ToastTone::Success, "Copied \"Weekly report\" to \"Work\"")
+            .description("The original folder is unchanged"),
+        4 => Toast::new(ToastTone::Success, "Deleted \"Weekly report\"").action("Undo", |_, _| {}),
         5 => Toast::new(ToastTone::Info, LONG),
-        _ => Toast::new(ToastTone::Info, "正在同步 3 个文件")
-            .description("点左上角的 × 可以先关掉")
+        _ => Toast::new(ToastTone::Info, "Syncing 3 files")
+            .description("Click the × at the top left to dismiss it for now")
             .close_button(),
     }
 }
@@ -1633,8 +1671,10 @@ pub fn toasts(_g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                     // the action says it ran, here at the panel's foot
                     let t = if i == 4 {
                         let me = cx.entity().downgrade();
-                        t.action("撤销", move |_, cx| {
-                            let _ = me.update(cx, |g, cx| g.say("撤销了「已删除「周报」」", cx));
+                        t.action("Undo", move |_, cx| {
+                            let _ = me.update(cx, |g, cx| {
+                                g.say("Undid \"Deleted \\\"Weekly report\\\"\"", cx)
+                            });
                         })
                     } else {
                         t
@@ -1645,20 +1685,20 @@ pub fn toasts(_g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         ))
     };
     let live = row().child(item(
-        "弹出到窗口顶部（悬停暂停并展开，Esc 关掉最前面一条）",
+        "Pops up at the top of the window (hover pauses and expands, Esc closes the frontmost one)",
         div()
             .flex()
             .flex_wrap()
             .gap(px(8.))
             .w(px(560.))
-            .child(push("tp-ok", "成功", &[0], cx))
-            .child(push("tp-err", "出错", &[1], cx))
-            .child(push("tp-info", "提示", &[2], cx))
-            .child(push("tp-desc", "带描述", &[3], cx))
-            .child(push("tp-act", "带撤销（6 秒）", &[4], cx))
-            .child(push("tp-long", "长文案", &[5], cx))
-            .child(push("tp-close", "带关闭按钮", &[6], cx))
-            .child(push("tp-stack", "连出三条（堆叠）", &[0, 3, 4], cx)),
+            .child(push("tp-ok", "Success", &[0], cx))
+            .child(push("tp-err", "Error", &[1], cx))
+            .child(push("tp-info", "Info", &[2], cx))
+            .child(push("tp-desc", "With description", &[3], cx))
+            .child(push("tp-act", "With undo (6 s)", &[4], cx))
+            .child(push("tp-long", "Long text", &[5], cx))
+            .child(push("tp-close", "With close button", &[6], cx))
+            .child(push("tp-stack", "Three at once (stacking)", &[0, 3, 4], cx)),
     ));
     let col = |v: &[usize]| {
         v.iter()
@@ -1667,13 +1707,19 @@ pub fn toasts(_g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             })
     };
     let still = row()
-        .child(item("Toast · 成功 / 出错 / 提示", col(&[0, 1, 2])))
-        .child(item("带描述 / 带操作 / 带关闭按钮", col(&[3, 4, 6])))
-        .child(item("长文案：换行，三行后加省略号", col(&[5])));
+        .child(item("Toast · success / error / info", col(&[0, 1, 2])))
+        .child(item(
+            "With description / action / close button",
+            col(&[3, 4, 6]),
+        ))
+        .child(item(
+            "Long text: wraps, ellipsis after three lines",
+            col(&[5]),
+        ));
     two(live, still)
 }
 
-// ---- 面板 ----
+// ---- Panels ----
 
 pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
     let gg = geo();
@@ -1681,7 +1727,7 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .padded()
         .gap(px(gg.panel_gap))
         .w(px(560.))
-        .child(panel_title("设置筛选条件"))
+        .child(panel_title("Set filter conditions"))
         .child(
             div()
                 .flex()
@@ -1689,9 +1735,9 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
                 .gap(px(8.))
                 .text_size(px(text_sm()))
                 .text_color(color::muted_foreground())
-                .child("符合以下")
-                .child(small_select(g, ("all", 0), &["所有", "任一"], 76., cx))
-                .child("条件"),
+                .child("Match")
+                .child(small_select(g, ("all", 0), &["All", "Any"], 76., cx))
+                .child("conditions"),
         );
     for (n, &c) in g.rows["filter"].clone().iter().enumerate() {
         let value = if n == 1 && c == 1 {
@@ -1724,7 +1770,7 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         );
     }
     let filter = filter.child(div().flex().child(
-        ghost_btn("pf-add", "plus", "添加条件").on_click(tap(cx, |g, _, _| {
+        ghost_btn("pf-add", "plus", "Add condition").on_click(tap(cx, |g, _, _| {
             let v = g.rows.get_mut("filter").unwrap();
             let n = v.iter().max().map_or(0, |m| m + 1);
             v.push(n);
@@ -1735,7 +1781,7 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .padded()
         .gap(px(gg.panel_gap))
         .w(px(400.))
-        .child(panel_title("设置排序条件"));
+        .child(panel_title("Set sort conditions"));
     for &c in g.rows["sort"].clone().iter() {
         sort = sort.child(
             div()
@@ -1751,7 +1797,7 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
     }
     let sort = sort.child(
         div().flex().child(
-            ghost_btn("ps-add", "plus", "添加排序").on_click(tap(cx, |g, _, _| {
+            ghost_btn("ps-add", "plus", "Add sort").on_click(tap(cx, |g, _, _| {
                 let v = g.rows.get_mut("sort").unwrap();
                 let n = v.iter().max().map_or(0, |m| m + 1);
                 v.push(n);
@@ -1769,7 +1815,7 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
             .border_b_1()
             .border_color(color::border())
             .child(icon("search", 14., color::placeholder()))
-            .child(faint("搜索字段")),
+            .child(faint("Search fields")),
     );
     for (i, (glyph, name)) in FIELDS.iter().enumerate() {
         let first = i == 0;
@@ -1814,14 +1860,14 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
                 .flex()
                 .gap(px(4.))
                 .child(
-                    ghost_btn("pl-a", "", "全部显示").on_click(tap(cx, |g, _, _| {
+                    ghost_btn("pl-a", "", "Show all").on_click(tap(cx, |g, _, _| {
                         for i in 1..5 {
                             g.on.insert(("fl", i));
                         }
                     })),
                 )
                 .child(
-                    ghost_btn("pl-n", "", "全部隐藏").on_click(tap(cx, |g, _, _| {
+                    ghost_btn("pl-n", "", "Hide all").on_click(tap(cx, |g, _, _| {
                         for i in 1..5 {
                             g.on.remove(&("fl", i));
                         }
@@ -1829,13 +1875,13 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
                 ),
         )
         .child(menu_rule())
-        .child(menu_item("pl-add", "plus", "新增字段", false).on_click(says(cx, "新增字段")));
+        .child(menu_item("pl-add", "plus", "New field", false).on_click(says(cx, "New field")));
     let pk = g.at(("pk", 0));
     let color_panel = Popover::new("p-color")
         .padded()
         .gap(px(gg.panel_gap))
         .w(px(560.))
-        .child(panel_title("设置填色条件"))
+        .child(panel_title("Set fill conditions"))
         .child(
             div()
                 .flex()
@@ -1845,22 +1891,20 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
                 .child(field_select(g, ("pk-f", 0), 120., cx))
                 .child(small_select(g, ("pk-o", 0), &OPS, 108., cx))
                 .child(pick_box("pk-v", div().flex().child(tag("Set aside", 3))).flex_1())
-                .child(close_btn("pk-x").on_click(says(cx, "删除条件"))),
+                .child(close_btn("pk-x").on_click(says(cx, "Delete condition"))),
         )
         .child(swatches(g, ("pk", 0), 10, 22., cx))
-        .child(
-            div()
-                .flex()
-                .child(ghost_btn("pk-add", "plus", "添加条件").on_click(says(cx, "添加条件"))),
-        );
+        .child(div().flex().child(
+            ghost_btn("pk-add", "plus", "Add condition").on_click(says(cx, "Add condition")),
+        ));
     let live = row()
         .child(item(
-            "筛选（条件能加能删，字段、运算符能选，值能打字）",
+            "Filter (conditions add/remove, field and operator pickable, values typeable)",
             filter,
         ))
-        .child(item("排序", sort))
-        .child(item("字段配置（开关显示隐藏）", list))
-        .child(item("填色（点色块换颜色）", color_panel));
+        .child(item("Sort", sort))
+        .child(item("Field config (toggle show/hide)", list))
+        .child(item("Fill (click a swatch to recolour)", color_panel));
     div()
         .flex()
         .flex_col()
@@ -1868,7 +1912,7 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .child(group("Live", live))
 }
 
-// ---- 工具栏 ----
+// ---- Toolbars ----
 
 pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     const TOOLS: [(&str, usize); 6] = [
@@ -1882,7 +1926,7 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     let mut tools = div().flex().items_center().gap(px(4.)).child(
         Button::ghost("tb-a")
             .icon("plus")
-            .on_click(says(cx, "添加记录")),
+            .on_click(says(cx, "Add record")),
     );
     for (i, (glyph, n)) in TOOLS.iter().enumerate() {
         let k = ("tb", i);
@@ -1909,12 +1953,12 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(
                     Button::ghost("tb-u")
                         .icon("undo")
-                        .on_click(says(cx, "撤销")),
+                        .on_click(says(cx, "Undo")),
                 )
                 .child(
                     Button::ghost("tb-r")
                         .icon("redo")
-                        .on_click(says(cx, "重做")),
+                        .on_click(says(cx, "Redo")),
                 )
                 .child(
                     Button::ghost("tb-f")
@@ -1926,11 +1970,11 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(
                     Button::ghost("tb-m")
                         .icon("ellipsis")
-                        .on_click(says(cx, "更多")),
+                        .on_click(says(cx, "More")),
                 ),
         );
     let selbar = if g.is(("sel-off", 0)) {
-        ghost_btn("sb-back", "undo", "再选 3 条")
+        ghost_btn("sb-back", "undo", "Select 3 again")
             .on_click(tap(cx, |g, _, _| {
                 g.on.remove(&("sel-off", 0));
             }))
@@ -1943,12 +1987,12 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             .flex_row()
             .items_center()
             .gap(px(8.))
-            .child(t("已选 3 条记录"))
+            .child(t("3 records selected"))
             .child(div().w(px(1.)).h(px(16.)).bg(color::border()))
-            .child(ghost_btn("sb-1", "copy", "创建副本").on_click(says(cx, "创建副本")))
-            .child(ghost_btn("sb-2", "bin", "删除").on_click(says(cx, "删除")))
+            .child(ghost_btn("sb-1", "copy", "Duplicate").on_click(says(cx, "Duplicate")))
+            .child(ghost_btn("sb-2", "bin", "Delete").on_click(says(cx, "Delete")))
             .child(
-                ghost_btn("sb-3", "x", "取消选择").on_click(tap(cx, |g, _, _| {
+                ghost_btn("sb-3", "x", "Clear selection").on_click(tap(cx, |g, _, _| {
                     g.on.insert(("sel-off", 0));
                 })),
             )
@@ -1956,7 +2000,7 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     };
     let at = g.at(("found", 0));
     let find = if g.is(("find-off", 0)) {
-        small("关掉了（点工具栏的搜索再打开）").into_any_element()
+        small("Closed (click the toolbar search to reopen)").into_any_element()
     } else {
         Popover::new("find")
             .h(px(40.))
@@ -2001,7 +2045,7 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             )
             .into_any_element()
     };
-    // 专注模式's header: empty until the pointer is on it (`focus::focus_bar`)
+    // The focus mode header: empty until the pointer is on it (`focus::focus_bar`)
     let lit = g.is(("focus-top", 0));
     let focus = div()
         .id("focus-top")
@@ -2017,13 +2061,13 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         .child(
             div()
                 .opacity(if lit { 1. } else { 0. })
-                .child(crate::focus::exit_button("focus-exit").on_click(says(cx, "退出"))),
+                .child(crate::focus::exit_button("focus-exit").on_click(says(cx, "Exit"))),
         );
     let live = row()
-        .child(item("工具栏（工具点一下切换在用）", bar))
-        .child(item("勾选记录后的操作条", selbar))
-        .child(item("表内搜索（能打字，上一个 / 下一个）", find))
-        .child(item("专注模式的顶栏（鼠标移上来出现）", focus));
+        .child(item("Toolbar (tools toggle on click)", bar))
+        .child(item("Action bar after selecting records", selbar))
+        .child(item("In-table search (typeable, previous / next)", find))
+        .child(item("Focus mode top bar (appears on hover)", focus));
     div()
         .flex()
         .flex_col()
@@ -2031,9 +2075,9 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         .child(group("Live", live))
 }
 
-// ---- 表格 ----
+// ---- Table ----
 
-/// A toolbar as the editor's selection toolbar lays it out: T▾ | ≡▾ | six marks, A▾ | 更多.
+/// A toolbar as the editor's selection toolbar lays it out: T▾ | ≡▾ | six marks, A▾ | More.
 fn text_toolbar(
     id: &'static str,
     pressed: [bool; 6],
@@ -2129,14 +2173,14 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                     .child(
                         MenuItem::new("tbl-m0")
                             .editor_icon("type")
-                            .label("正文")
+                            .label("Body")
                             .checked(true)
                             .on_click(tap(cx, |g, _, _| g.flip(("tb-turn", 0)))),
                     )
                     .child(
                         MenuItem::new("tbl-m1")
                             .editor_icon("heading-1")
-                            .label("一级标题")
+                            .label("Heading 1")
                             .checked(false)
                             .on_click(tap(cx, |g, _, _| g.flip(("tb-turn", 0)))),
                     ),
@@ -2180,17 +2224,17 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         );
     let live = row()
         .child(item(
-            "Toolbar（选中文字工具条的排法；T▾ 点一下展开，记号点一下切换）",
+            "Toolbar (selection toolbar layout; T▾ expands on click, marks toggle on click)",
             div()
                 .pb(px(if open.is_some() { 96. } else { 0. }))
                 .child(turn),
         ))
         .child(item("Toggle（sm）", toggles))
-        .child(item("块手柄（点一下 = 菜单开着）", handles));
+        .child(item("Block handle (click = menu open)", handles));
     let t = |id: &'static str| Toggle::new(id).editor_icon("bold");
     let still = row()
         .child(item(
-            "Toggle sm · 关 / 开 / 不可用 / 开且不可用",
+            "Toggle sm · off / on / disabled / on and disabled",
             div()
                 .flex()
                 .gap(px(8.))
@@ -2200,7 +2244,7 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(t("ts3").pressed(true).disabled(true)),
         ))
         .child(item(
-            "Toggle default / lg · 带文字",
+            "Toggle default / lg · with text",
             div()
                 .flex()
                 .items_center()
@@ -2210,12 +2254,12 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(
                     Toggle::new("tlb")
                         .editor_icon("italic")
-                        .label("斜体")
+                        .label("Italic")
                         .sized(ToggleSize::Default),
                 ),
         ))
         .child(item(
-            "Toggle outline · 关 / 开",
+            "Toggle outline · off / on",
             div()
                 .flex()
                 .gap(px(8.))
@@ -2223,13 +2267,13 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 .child(t("to1").outline().pressed(true)),
         ))
         .child(item(
-            "ButtonGroup · outline / ghost 分体按钮",
+            "ButtonGroup · outline / ghost split buttons",
             div()
                 .flex()
                 .gap(px(16.))
                 .child(
                     ButtonGroup::new()
-                        .child(Button::outline("bg0").sized(ButtonSize::Sm).label("合并"))
+                        .child(Button::outline("bg0").sized(ButtonSize::Sm).label("Merge"))
                         .child(
                             Button::outline("bg1")
                                 .sized(ButtonSize::Sm)
@@ -2239,7 +2283,7 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 )
                 .child(
                     ButtonGroup::new()
-                        .child(Button::ghost("bg2").sized(ButtonSize::Sm).label("应用"))
+                        .child(Button::ghost("bg2").sized(ButtonSize::Sm).label("Apply"))
                         .child(
                             Button::ghost("bg3")
                                 .sized(ButtonSize::Sm)
@@ -2250,7 +2294,7 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 ),
         ))
         .child(item(
-            "工具条 · 粗体开着",
+            "Toolbar · bold on",
             text_toolbar(
                 "tbs0",
                 [true, false, false, false, false, false],
@@ -2260,15 +2304,15 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             ),
         ))
         .child(item(
-            "工具条 · T▾ 展开",
+            "Toolbar · T▾ open",
             text_toolbar("tbs1", [false; 6], Some(0), None, cx),
         ))
         .child(item(
-            "工具条 · A▾ 展开",
+            "Toolbar · A▾ open",
             text_toolbar("tbs2", [false; 6], Some(2), None, cx),
         ))
         .child(item(
-            "块手柄 · 普通 / 菜单开着 / 空行 + / + 菜单开着",
+            "Block handle · plain / menu open / empty line + / + menu open",
             div()
                 .flex()
                 .items_center()
