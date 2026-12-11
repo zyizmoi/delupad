@@ -129,6 +129,16 @@ steps:
     description: the build-time dev proxy port reaches the page, the CSP and the scripts without binding (scripts/tests/proxy-port.test.sh)
     run: 'scripts/tests/proxy-port.test.sh'
 
+  # Off the build path: nothing depends on it, so the compile-heavy steps do not wait for it.
+  - name: script-tests
+    description: the script self-tests (just test-scripts) - the Python unit tests in scripts/tests (size-gate, token-report) and tools/perf (perf_run, idle_probe), the Pixel lock and clean-agents in throwaway repos; no phone, no build
+    run: |
+      python3 -m unittest discover -s scripts/tests -p '*_test.py'
+      python3 -m unittest discover -s tools/perf -p 'test_*.py'
+      zsh scripts/test-pixel-lock.sh
+      scripts/test-clean-agents.sh
+      scripts/test-clean-agents-auto.sh
+
   - name: deny
     description: licences, bans and sources of every dependency (cargo deny check bans licenses sources; deny.toml)
     run: 'cargo deny check bans licenses sources'
