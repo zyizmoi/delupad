@@ -60,7 +60,7 @@ fn envelope_roundtrip_and_single_byte_tamper_always_fails() {
         let epoch = case;
         let mut rng = SequenceRandomSource::new(lcg.bytes(24));
         let sealed = seal(&mut rng, &key_bytes, kind, epoch, vault, blob, &content).unwrap();
-        let opened = open(&key_bytes, vault, blob, &sealed).unwrap();
+        let opened = open(&key_bytes, kind, vault, blob, &sealed).unwrap();
         assert_eq!(opened.plaintext, content, "case {case}");
         assert_eq!((opened.kind, opened.epoch), (kind, epoch));
 
@@ -69,20 +69,27 @@ fn envelope_roundtrip_and_single_byte_tamper_always_fails() {
         let mut tampered = sealed.clone();
         tampered[pos] ^= 1 << lcg.below(8);
         assert!(
-            open(&key_bytes, vault, blob, &tampered).is_err(),
+            open(&key_bytes, kind, vault, blob, &tampered).is_err(),
             "case {case} pos {pos}"
         );
 
         // Truncations at the format seams refuse.
         for len in [0usize, 1, 27, 28, 43] {
             assert!(
-                open(&key_bytes, vault, blob, &sealed[..len.min(sealed.len())]).is_err(),
+                open(
+                    &key_bytes,
+                    kind,
+                    vault,
+                    blob,
+                    &sealed[..len.min(sealed.len())]
+                )
+                .is_err(),
                 "case {case} len {len}"
             );
         }
         let almost = sealed.len() - 1;
         assert!(
-            open(&key_bytes, vault, blob, &sealed[..almost]).is_err(),
+            open(&key_bytes, kind, vault, blob, &sealed[..almost]).is_err(),
             "case {case} almost-full"
         );
     }

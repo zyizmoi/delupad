@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::error::Error;
 use crate::hash::{hkdf32, sha256};
+use crate::ids::VaultId;
 
 /// HKDF info label for the enrolment key (§7.2).
 pub const ENROL_LABEL: &[u8] = b"delu-enrol-v1";
@@ -207,25 +208,61 @@ pub fn enrol_public_bytes(vault_key: &VaultKey) -> Result<[u8; 32], Error> {
     Ok(signing_public_bytes(&enrol_signing_key(vault_key)?))
 }
 
-/// Signs a recovery challenge with the enrolment key of `vault_key` (§7.2).
+/// The fixed recovery-enrolment message (§7.2, review M2):
+/// `"delu-enrol-v1" || vault_id || challenge || ed_pub || x25519_pub`.
+/// The challenge is exactly 32 bytes, issued by the server (§7.5).
+#[must_use]
+pub fn enrolment_message(
+    vault_id: VaultId,
+    challenge: &[u8; 32],
+    ed_pub: &[u8; 32],
+    x25519_pub: &[u8; 32],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(ENROL_LABEL.len() + 16 + 32 + 32 + 32);
+    out.extend_from_slice(ENROL_LABEL);
+    out.extend_from_slice(&vault_id.as_bytes());
+    out.extend_from_slice(challenge);
+    out.extend_from_slice(ed_pub);
+    out.extend_from_slice(x25519_pub);
+    out
+}
+
+/// Signs a recovery-enrolment message with the enrolment key of `vault_key`.
 ///
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails.
-pub fn sign_enrolment_challenge(vault_key: &VaultKey, challenge: &[u8]) -> Result<[u8; 64], Error> {
+pub fn sign_enrolment(
+    vault_key: &VaultKey,
+    vault_id: VaultId,
+    challenge: &[u8; 32],
+    ed_pub: &[u8; 32],
+    x25519_pub: &[u8; 32],
+) -> Result<[u8; 64], Error> {
     let key = enrol_signing_key(vault_key)?;
-    Ok(sign_bytes(&key, challenge))
+    Ok(sign_bytes(
+        &key,
+        &enrolment_message(vault_id, challenge, ed_pub, x25519_pub),
+    ))
 }
 
-/// Verifies an enrolment-challenge signature against `enrol_pub`.
+/// Verifies a recovery-enrolment signature against `enrol_pub`, rebuilding
+/// the fixed message internally so callers cannot concatenate their own way.
 ///
 /// # Errors
 /// [`Error::BadPublicKey`] or [`Error::BadSignature`].
-pub fn verify_enrolment_signature(
+pub fn verify_enrolment(
+    vault_id: VaultId,
     enrol_public: &[u8; 32],
-    challenge: &[u8],
+    challenge: &[u8; 32],
+    ed_pub: &[u8; 32],
+    x25519_pub: &[u8; 32],
     signature: &[u8; 64],
 ) -> Result<(), Error> {
-    verify_bytes(enrol_public, challenge, signature)
+    verify_bytes(
+        enrol_public,
+        &enrolment_message(vault_id, challenge, ed_pub, x25519_pub),
+        signature,
+    )
 }
 
 #[cfg(test)]
@@ -288,14 +325,33 @@ mod tests {
     #[test]
     fn enrolment_key_is_stable_and_vk_bound() {
         let vk = VaultKey::from_bytes([3; 32]);
+        let vault = VaultId::from_bytes([1; 16]);
+        let challenge = [9u8; 32];
+        let (ed, x) = ([0xA1u8; 32], [0xB2u8; 32]);
         let pubkey = enrol_public_bytes(&vk).expect("enrol pub");
-        let sig = sign_enrolment_challenge(&vk, b"challenge-1").expect("sign");
+        let sig = sign_enrolment(&vk, vault, &challenge, &ed, &x).expect("sign");
         assert_eq!(
-            verify_enrolment_signature(&pubkey, b"challenge-1", &sig),
+            verify_enrolment(vault, &pubkey, &challenge, &ed, &x, &sig),
             Ok(())
         );
+        // Wrong challenge, wrong vault, and swapped device keys all fail.
         assert_eq!(
-            verify_enrolment_signature(&pubkey, b"challenge-2", &sig),
+            verify_enrolment(vault, &pubkey, &[8u8; 32], &ed, &x, &sig),
+            Err(Error::BadSignature)
+        );
+        assert_eq!(
+            verify_enrolment(
+                VaultId::from_bytes([2; 16]),
+                &pubkey,
+                &challenge,
+                &ed,
+                &x,
+                &sig
+            ),
+            Err(Error::BadSignature)
+        );
+        assert_eq!(
+            verify_enrolment(vault, &pubkey, &challenge, &x, &ed, &sig),
             Err(Error::BadSignature)
         );
         let other = VaultKey::from_bytes([4; 32]);

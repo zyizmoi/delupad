@@ -15,10 +15,25 @@ pub enum Error {
     /// An envelope kind outside the registry. Keep the bytes; stop pushing (§7.3).
     #[error("unknown envelope kind {0}")]
     UnknownKind(u8),
+    /// An envelope whose kind byte is not the kind the caller expected:
+    /// the header is unauthenticated, so this is decided before any key
+    /// work and never falls through to another kind or domain (§7.3, I1).
+    #[error("kind mismatch: expected {expected}, found {found}")]
+    KindMismatch {
+        /// The expected kind byte.
+        expected: u8,
+        /// The kind byte in the header.
+        found: u8,
+    },
     /// AEAD or MAC authentication failed: wrong key, wrong ids, or tampered bytes.
     /// These cases are deliberately indistinguishable.
     #[error("authentication failed")]
     Authentication,
+    /// A request-signing field that cannot appear in a canonical string
+    /// (control bytes, a non-uppercase method, a malformed fingerprint, or
+    /// an origin that is not `scheme://host[:port]`) — see M1 in the review.
+    #[error("invalid canonical request field")]
+    InvalidCanonicalField,
     /// The padding after the content is not the zero padding the format requires,
     /// or the padded length is not the minimal bucket for the content length.
     #[error("bad padding")]
