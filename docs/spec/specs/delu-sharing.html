@@ -177,7 +177,7 @@
 <header>
   <p class="eyebrow">Delu sharing · spec summary · specified, not built</p>
   <h1>Sharing by link, encrypted end to end</h1>
-  <p class="lede">One note, one link. The note key rides in the part of the URL after <code>#</code>, which browsers never send to a server. Anyone with the link opens the note in the Delu web build and decrypts it there. No account, no install needed to read. The server stores ciphertext only. Recommendation: ship read and edit links on the current sync model A (sync rounds, three-way merge) now, and move to live co-editing under a CRDT later if the spike passes. Links survive that move unchanged.</p>
+  <p class="lede">One note, one link. The note key rides in the part of the URL after <code>#</code>, which browsers never send to a server. Anyone with the link opens the note in the Delu web build and decrypts it there. No account, no install needed to read. The server stores ciphertext only. Decided 11 Dec 2026: sharing ships on sync model A — <strong>read links first</strong>, and edit links only after the merge safeguards below (local signature check, 30-day copy, "Edited by" notice) are built. Live co-editing under a CRDT stays a later revision; links survive that move unchanged.</p>
 </header>
 
 <h2>One share, end to end</h2>
@@ -254,7 +254,7 @@
   <text class="b" x="340" y="488" font-size="15">2 · The link</text>
   <text class="s" x="340" y="510">Fragment carries CK, plus</text>
   <text class="s" x="340" y="530">the WK seed on edit links.</text>
-  <text class="s" x="340" y="550">Optional passphrase wraps it.</text>
+  <text class="s" x="340" y="550">No passphrase in v1 (Later).</text>
   <rect class="sub" x="600" y="464" width="252" height="106" rx="6"></rect>
   <text class="b" x="616" y="488" font-size="15">3 · Recipient browser</text>
   <text class="s" x="616" y="510">Key held in page memory only.</text>
@@ -320,7 +320,7 @@
       <li>Note text or file name</li>
       <li>The content key CK, or the write key seed WK</li>
       <li>Author labels (they live inside encrypted manifests)</li>
-      <li>A passphrase, if the link has one</li>
+      <li>The folder path (the file name only travels)</li>
     </ul>
   </div>
   <div>
@@ -346,11 +346,11 @@
 <tr>
 <td><strong>Can do</strong></td>
 <td>Decrypt and read. Save a local copy.</td>
-<td>All of that, plus upload signed edits that merge into the owner's copy</td>
+<td>All of that, plus upload signed edits. The owner's client verifies the signature inside each manifest locally, keeps a 30-day copy of the owner's file first, and shows "Edited by …" with undo — nothing lands silently</td>
 </tr>
 <tr>
 <td><strong>Cannot do</strong></td>
-<td>Write anything. CK cannot sign, and the server refuses unsigned writes.</td>
+<td>Write anything the owner will apply. CK cannot sign the manifest signature the owner's client checks locally, and the server refuses unsigned writes</td>
 <td>Revoke, rotate keys, delete the share, or read the owner's other notes</td>
 </tr>
 <tr>
@@ -360,23 +360,23 @@
 </tr>
 </table>
 </div>
-<p>The owner key OK never travels in any link. It signs revoke, rotate, expiry, and delete, and it stays in the owner's OS keychain. Losing it means losing control of that share, which is why the share sheet offers expiry as a backstop.</p>
+<p>The owner key OK never travels in any link. It signs revoke, rotate, expiry, and delete, and it stays in the owner's OS keychain (synced between the owner's devices inside the vault's encrypted secret bundle, when a vault exists). Losing it on every device means losing control of that share, which is why edit links expire after 30 days by default (read links never): expiry is the backstop.</p>
 
 <h2>How a recipient edit gets home</h2>
 <div class="steps">
   <div class="step"><span class="n">1</span>Recipient edits in the browser. Nothing uploads per keystroke.</div>
   <span class="arr" aria-hidden="true"></span>
-  <div class="step"><span class="n">2</span>On settle (about 2 minutes), quit, or manual sync: new encrypted blob plus manifest, signed by WK.</div>
+  <div class="step"><span class="n">2</span>On settle (about 2 minutes), tab hide, quit, or manual sync: new encrypted blob plus manifest, signed by WK inside and out.</div>
   <span class="arr" aria-hidden="true"></span>
-  <div class="step"><span class="n">3</span>Owner pulls on the next sync round and merges against the last shared version.</div>
+  <div class="step"><span class="n">3</span>Owner pulls on the next sync round, verifies the manifest signature locally, saves a 30-day copy of their file, then merges against the last shared version.</div>
   <span class="arr" aria-hidden="true"></span>
-  <div class="step"><span class="n">4</span>Clean edits land in the owner's .md file by block splice. Overlapping edits stay as a conflict callout with the other version beside the note.</div>
+  <div class="step"><span class="n">4</span>Clean edits land by block splice with an "Edited by {name}" notice and undo. Overlapping edits stay as a conflict callout. An unverifiable version is held as a conflict copy, never applied.</div>
 </div>
-<p>Recipient edits are human edits, typed in the editor. The AI has no write path here either: no API returns text for a note, and margin notes in a recipient session stay local and never enter the shared note or the owner's file. Attribution needs no account. Each edit carries a self-chosen label ("Sam's laptop", "Guest editor") inside the encrypted manifest, plus the edit link's fingerprint, so the owner can tell link edits apart even when labels collide. Readers stay anonymous to the owner. The owner sees last-opened times, never who opened.</p>
+<p>Recipient edits are human edits, typed in the editor. The AI has no write path here either: no API returns text for a note, and margin notes in a recipient session stay local and never enter the shared note or the owner's file. Attribution needs no account. Each edit carries a self-chosen label ("Sam's laptop", "Guest editor") inside the encrypted, signed manifest, plus the edit link's fingerprint, so the owner can tell link edits apart even when labels collide. Readers stay anonymous to the owner, and there is no "last opened" in v1.</p>
 
 <h2>Revoking, in plain words</h2>
 <blockquote><p>Revoking stops this link working from now on. It cannot take back copies anyone already made.</p></blockquote>
-<p>That sentence is the spec's commitment, and the share sheet shows it before anything is copied. Revoke edit access stops writes at once and leaves reading alone. Full revoke stops the server serving the share at once; bytes purge within 7 days, cancellable until then. Rotating the content key re-encrypts the note under a new key, so an old link fails on new versions. None of these reaches a copy someone already saved. Deleting the note on the owner's device does not stop a live link. The deletion sheet says so and offers to delete the share too. Deleting a Delu Sync vault does not delete shares either. The vault sheet lists live shares and offers to delete them all.</p>
+<p>That sentence is the spec's commitment, and the share sheet shows it before anything is copied. Revoke edit access stops writes at once and leaves reading alone. Full revoke stops the server serving the share at once; bytes purge within 7 days, cancellable until then. Rotating the content key re-encrypts the note under a new key and deletes the old versions in the same round, so an old link fails on new versions and finds nothing old left to fetch. None of these reaches a copy someone already saved. Deleting the note on the owner's device does not stop a live link. The deletion sheet says so and offers to delete the share too. Deleting a Delu Sync vault does not delete shares either. The vault sheet lists live shares and offers to delete them all.</p>
 
 <h2>Why model A first, live co-editing later</h2>
 <p>Model A (the current Delu Sync spec) moves whole encrypted notes in sync rounds and merges on devices with the existing three-way merge. Model C would move Loro CRDT operations instead, with sub-second co-editing and presence cursors. C is the larger build, its wasm size is unmeasured, and it handles the owner's own external edits (Obsidian, vim) by importing diffs that can interleave words, where A flags a conflict to resolve. Read-only links, most of the value here, need none of that. Shipping on A first spends nothing C would waste: the link format, the content key, and the write key carry over unchanged when C arrives.</p>
@@ -390,15 +390,15 @@
 <tr><td>100,000 shares</td><td class="num">about 0.04 cents</td><td class="num">about $35 to $45</td></tr>
 </table>
 </div>
-<p>A share moves about 40 PUTs and 300 GETs a month, against a reference vault's 3,900 PUTs. R2 PUT operations still dominate. Egress is $0 on Cloudflare at every scale. The free tier absorbs roughly the first 7,500 active shares before Worker request limits bind. Position: free to users within quota, creation throttled per IP, same as Delu Sync.</p>
+<p>A share moves about 40 PUTs and 300 GETs a month, against a reference vault's 3,900 PUTs. R2 PUT operations still dominate. Egress is $0 on Cloudflare at every scale. The free tier absorbs roughly the first 7,500 active shares before Worker request limits bind. Position: free on the owner's Free account in v1, creation secret-gated, same as Delu Sync.</p>
 
 <h2>Owner decisions</h2>
 <ol class="slices">
-<li><strong>Ship on model A, or wait for model C?</strong> <span class="rec">Recommendation: A now.</span> Read links need no CRDT, and existing links survive a later transport change.</li>
-<li><strong>One note in v1, or folders?</strong> <span class="rec">Recommendation: one note.</span> Folders need subset manifests and per-folder quotas. A reserved kind byte keeps the door open.</li>
-<li><strong>Passphrase on a link?</strong> <span class="rec">Recommendation: optional, off by default, nudged for edit links.</span> It wraps the whole bundle in the fragment. The link alone then opens nothing.</li>
-<li><strong>Default expiry?</strong> <span class="rec">Recommendation: never by default, picker in the sheet.</span> Revocation covers leaks. A one-year cap on edit links is the tighter variant if wanted.</li>
-<li><strong>Recipient edits auto-merge, or owner approves first?</strong> <span class="rec">Recommendation: auto-merge, with the conflict callout where choices matter.</span> An approval inbox is a second feature. It can come later as a propose-changes mode.</li>
+<li><strong>Ship on model A, or wait for model C?</strong> <span class="rec">Decided: A now, read links first.</span> Edit links only after the §4.1 safeguards land. Existing links survive a later transport change.</li>
+<li><strong>One note in v1, or folders?</strong> <span class="rec">Decided: one note.</span> Folders need subset manifests and per-folder quotas. A reserved kind byte keeps the door open.</li>
+<li><strong>Passphrase on a link?</strong> <span class="rec">Decided: none in v1.</span> The link is the credential; expiry and revocation bound it. A generated-passphrase design is kept in the spec for Later.</li>
+<li><strong>Default expiry?</strong> <span class="rec">Decided: read links never, edit links 30 days.</span> The picker offers 7 days, 30 days, or never, with a warning on never-for-edit. Revocation covers leaks at once.</li>
+<li><strong>Recipient edits auto-merge, or owner approves first?</strong> <span class="rec">Decided: auto-merge only through five gates</span> — local signature check, 30-day pre-image, merge, "Edited by" notice with undo, Delu-owned frontmatter keys ignored. Unverifiable versions are held as conflict copies, never applied. An approval inbox can come later as a propose-changes mode.</li>
 </ol>
 
 <footer>
