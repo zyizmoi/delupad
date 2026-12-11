@@ -418,6 +418,8 @@ fn user_messages_never_use_git_words() {
         Error::Busy,
         Error::Path("x".into()),
         Error::BadRemote("x".into()),
+        Error::Locked("x".into()),
+        Error::Unfinished("x".into()),
     ];
     for e in errors {
         let m = e.user_message().to_lowercase();
@@ -427,4 +429,112 @@ fn user_messages_never_use_git_words() {
             assert!(!m.contains(word), "{word} in {m:?}");
         }
     }
+}
+
+#[test]
+fn unencrypted_and_password_carrying_remotes_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+    for url in [
+        "http://git.example.org/me/notes.git",
+        "git://git.example.org/me/notes.git",
+        "https://me:ghp_abc@github.com/me/notes.git",
+    ] {
+        assert!(
+            matches!(v.set_remote(url), Err(Error::BadRemote(_))),
+            "{url}"
+        );
+    }
+    assert_eq!(v.remote_url(), None, "nothing was stored");
+    let config = fs::read_to_string(dir.path().join(".git/config")).unwrap();
+    assert!(!config.contains("ghp_abc"));
+    v.set_remote("https://github.com/me/notes.git").unwrap();
+    assert!(v.remote_differs("git@github.com:me/notes.git"));
+    assert!(!v.remote_differs("https://github.com/me/notes.git"));
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test ages a lock file on the real filesystem; native-only test"
+)]
+fn a_stale_lock_is_cleared_on_open_and_a_fresh_one_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Plan.md"), PLAN).unwrap();
+    let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+    v.commit_pending(1_796_000_000).unwrap();
+    drop(v);
+    let lock = dir.path().join(".git/index.lock");
+    let f = fs::File::create(&lock).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3_600))
+        .unwrap();
+    drop(f);
+    let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+    assert!(!lock.exists(), "a lock an hour old was left by a crash");
+    fs::write(dir.path().join("Plan.md"), "# Plan\n\nChanged.\n").unwrap();
+    assert!(v.commit_pending(1_796_000_060).unwrap().is_some());
+
+    fs::File::create(&lock).unwrap();
+    let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+    assert!(lock.exists(), "a fresh lock belongs to a program at work");
+    fs::write(dir.path().join("Plan.md"), "# Plan\n\nAgain.\n").unwrap();
+    let err = v.commit_pending(1_796_000_120).unwrap_err();
+    assert!(matches!(err, Error::Locked(_)), "{err:?}");
+    fs::remove_file(&lock).unwrap();
+}
+
+#[test]
+fn an_unfinished_merge_or_a_detached_head_stops_commit_and_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Plan.md"), PLAN).unwrap();
+    let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+    let first = v.commit_pending(1_796_000_000).unwrap().unwrap();
+    // A merge started by hand and left with conflict markers.
+    fs::write(dir.path().join(".git/MERGE_HEAD"), format!("{first}\n")).unwrap();
+    fs::write(
+        dir.path().join("Plan.md"),
+        "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        v.commit_pending(1_796_000_060),
+        Err(Error::Unfinished(_))
+    ));
+    assert!(matches!(
+        v.sync(&Credentials::none(), &ctx(60)),
+        Err(Error::Unfinished(_))
+    ));
+    fs::remove_file(dir.path().join(".git/MERGE_HEAD")).unwrap();
+    fs::write(dir.path().join("Plan.md"), PLAN).unwrap();
+
+    let repo = git2::Repository::open(dir.path()).unwrap();
+    repo.set_head_detached(git2::Oid::from_str(&first).unwrap())
+        .unwrap();
+    assert!(matches!(
+        v.commit_pending(1_796_000_120),
+        Err(Error::Unfinished(_))
+    ));
+}
+
+#[test]
+fn an_unreadable_attributes_file_is_never_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".gitattributes");
+    fs::write(&path, b"*.bin binary \xff\n").unwrap();
+    assert!(matches!(
+        GitVault::open_or_init(dir.path(), GitConfig::new("laptop")),
+        Err(Error::Busy)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"*.bin binary \xff\n");
+}
+
+#[test]
+fn links_are_never_checked_out_as_links() {
+    let dir = tempfile::tempdir().unwrap();
+    GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+    let repo = git2::Repository::open(dir.path()).unwrap();
+    assert_eq!(
+        repo.config().unwrap().get_bool("core.symlinks").ok(),
+        Some(false)
+    );
 }

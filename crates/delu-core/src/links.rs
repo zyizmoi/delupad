@@ -34,8 +34,8 @@ pub struct LinkIndex {
     stems: HashMap<String, BTreeSet<VaultPath>>,
     /// Lower-cased alias -> notes that list it.
     aliases: HashMap<String, BTreeSet<VaultPath>>,
-    /// Lower-cased path without ".md" -> note.
-    paths: HashMap<String, VaultPath>,
+    /// Lower-cased path without ".md" -> notes (`A.md` and `a.md` fold to one key).
+    paths: HashMap<String, BTreeSet<VaultPath>>,
 }
 
 fn strip_md(s: &str) -> &str {
@@ -92,7 +92,10 @@ impl LinkIndex {
             .entry(fold_case(path.stem()))
             .or_default()
             .insert(path.clone());
-        self.paths.insert(path_key(path), path.clone());
+        self.paths
+            .entry(path_key(path))
+            .or_default()
+            .insert(path.clone());
         for alias in aliases {
             let name = alias.trim();
             if !name.is_empty() {
@@ -106,7 +109,13 @@ impl LinkIndex {
 
     /// Removes `path` and its aliases, if it was there.
     pub fn remove(&mut self, path: &VaultPath) {
-        self.paths.remove(&path_key(path));
+        let key = path_key(path);
+        if let Some(set) = self.paths.get_mut(&key) {
+            set.remove(path);
+            if set.is_empty() {
+                self.paths.remove(&key);
+            }
+        }
         let stem = fold_case(path.stem());
         if let Some(set) = self.stems.get_mut(&stem) {
             set.remove(path);
@@ -128,7 +137,10 @@ impl LinkIndex {
     pub fn resolve(&self, from: &VaultPath, target: &str) -> Option<&VaultPath> {
         let target = target.trim();
         if target.is_empty() {
-            return self.paths.get(&path_key(from));
+            return self
+                .paths
+                .get(&path_key(from))
+                .and_then(|set| set.get(from));
         }
         let target = strip_md(target.trim_start_matches('/'));
         let by_name = if target.contains('/') {
@@ -143,7 +155,7 @@ impl LinkIndex {
         let relative = normalize(from.parent(), target);
         let rooted = normalize("", target);
         for key in [relative, rooted].into_iter().flatten() {
-            if let Some(p) = self.paths.get(&fold_case(&key)) {
+            if let Some(p) = self.paths.get(&fold_case(&key)).and_then(nearest) {
                 return Some(p);
             }
         }
@@ -151,7 +163,7 @@ impl LinkIndex {
         self.paths
             .iter()
             .filter(|(k, _)| k.ends_with(&tail))
-            .map(|(_, p)| p)
+            .flat_map(|(_, set)| set.iter())
             .min_by_key(|p| (p.depth(), p.as_str().len(), p.as_str()))
     }
 
@@ -176,6 +188,23 @@ mod tests {
             links.insert(&p(f), &[]);
         }
         links
+    }
+
+    #[test]
+    fn paths_that_differ_only_in_case_both_resolve_and_survive_a_removal() {
+        let mut links = index(&["A/Note.md", "a/note.md"]);
+        let from = p("x.md");
+        assert!(links.resolve(&from, "a/note").is_some());
+        links.remove(&p("a/note.md"));
+        assert_eq!(
+            links
+                .resolve(&from, "a/note")
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("A/Note.md"),
+            "the other one still resolves"
+        );
+        assert_eq!(links.resolve(&p("A/Note.md"), ""), Some(&p("A/Note.md")));
     }
 
     #[test]

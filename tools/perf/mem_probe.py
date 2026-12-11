@@ -21,12 +21,19 @@ label = sys.argv[4] if len(sys.argv) > 4 else os.path.basename(work)
 os.makedirs(work, exist_ok=True)
 log = os.path.join(work, 'log')
 if os.path.exists(log): os.remove(log)
-run = subprocess.Popen([sys.executable, os.path.join(here, '..', 'harness', 'run.py'), script, lib, work])
-binary = os.path.realpath(os.environ.get('FDL_BIN') or os.path.join(here, '..', '..', 'target', 'release', 'delu-pad'))
+# run.py writes the pid of the app it started here (FDL_PIDFILE), so only that process is measured,
+# never another delu-pad that happens to run from the same binary.
+pidfile = os.path.join(work, 'app.pid')
+if os.path.exists(pidfile): os.remove(pidfile)
+run = subprocess.Popen([sys.executable, os.path.join(here, '..', 'harness', 'run.py'), script, lib, work],
+                       env=dict(os.environ, FDL_PIDFILE=pidfile))
 
 def pid():
-    out = subprocess.run(['pgrep', '-f', '^' + re.escape(binary)], capture_output=True, text=True).stdout.split()
-    return out[0] if out else None
+    try:
+        p = open(pidfile).read().strip()
+    except OSError:
+        return None
+    return p if p.isdigit() else None
 
 def mb(v, unit):
     return float(v) * {'B': 1 / 1048576, 'KB': 1 / 1024, 'MB': 1, 'GB': 1024}[unit]
