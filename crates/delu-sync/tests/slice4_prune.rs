@@ -1897,7 +1897,6 @@ fn x3b_read_only_pin_behind_pruned_snapshot_never_rolls_back() {
 /// (never `MissingParent` for good), and both devices converge.
 /// A present-tense-only prune rule cannot pass this.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x4_late_sibling_delta_arrives_after_prune() {
     let _g = serial();
@@ -2053,7 +2052,6 @@ fn x4_late_sibling_delta_arrives_after_prune() {
 /// refetched by id (never substituted with an empty base), so the
 /// S2 edit stands and its delete stays deleted everywhere.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x5_future_snapshot_fork_merges_against_refetched_base() {
     let _g = serial();
@@ -3311,7 +3309,6 @@ fn x8_x9_run(late_is_snapshot: bool, label: &str) {
 /// id is ever named by the pruned fold, so no round errors today — the
 /// merge silently runs against the empty base.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x8_single_late_snapshot_forked_behind_the_horizon() {
     let _g = serial();
@@ -3320,7 +3317,6 @@ fn x8_single_late_snapshot_forked_behind_the_horizon() {
 
 /// S1d (G1): same deep fork, late manifest is a delta on D1.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x9_late_delta_forked_behind_the_horizon() {
     let _g = serial();
@@ -3331,7 +3327,6 @@ fn x9_late_delta_forked_behind_the_horizon() {
 /// D2+snapshot K over several rounds. The pending manifest counts as
 /// stored, so D1 must survive those pull-commit prunes.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x10_pending_resend_parent_pruned() {
     let _g = serial();
