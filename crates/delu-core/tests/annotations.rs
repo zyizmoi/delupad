@@ -584,7 +584,7 @@ fn two_notes_with_one_id_are_reported_and_not_reanchored_over_each_other() {
     // Editing the copy away from the quote must not detach the original's annotation.
     let edited = copy.replace(QUOTE, "nothing like it at all");
     let events = block_on(ws.external_change(&copy_path, edited.as_bytes())).unwrap();
-    assert!(events.is_empty());
+    assert_eq!(events.len(), 0, "{events:?}");
     let anns = block_on(ws.annotations(&p(ESSAY_PATH))).unwrap();
     assert_eq!(anns[0].state, State::Open);
 }

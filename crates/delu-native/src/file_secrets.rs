@@ -15,6 +15,7 @@ use std::sync::Mutex;
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use delu_crypt::{hex_decode, hex_encode};
 use delu_ports::{PortError, PortFuture, SecretStore, SecretValue};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -171,9 +172,9 @@ impl EncryptedFileStore {
         if doc.version != VERSION {
             return Err(Self::io(format!("unsupported version {}", doc.version)));
         }
-        let salt = from_hex(&doc.salt).ok_or_else(|| Self::io("damaged salt"))?;
-        let nonce = from_hex(&doc.nonce).ok_or_else(|| Self::io("damaged nonce"))?;
-        let ciphertext = from_hex(&doc.ciphertext).ok_or_else(|| Self::io("damaged data"))?;
+        let salt = hex_decode(&doc.salt).map_err(|_| Self::io("damaged salt"))?;
+        let nonce = hex_decode(&doc.nonce).map_err(|_| Self::io("damaged nonce"))?;
+        let ciphertext = hex_decode(&doc.ciphertext).map_err(|_| Self::io("damaged data"))?;
         let nonce = XNonce::try_from(nonce.as_slice()).map_err(|_| Self::io("damaged nonce"))?;
         let key = self.key_for(cache, &salt, doc.kdf)?;
         let plain = cipher(&key)?
@@ -213,9 +214,9 @@ impl EncryptedFileStore {
         let doc = FileDoc {
             version: VERSION,
             kdf: u.kdf,
-            salt: to_hex(&u.salt),
-            nonce: to_hex(&nonce),
-            ciphertext: to_hex(&ciphertext),
+            salt: hex_encode(&u.salt),
+            nonce: hex_encode(&nonce),
+            ciphertext: hex_encode(&ciphertext),
         };
         let json = serde_json::to_vec_pretty(&doc).map_err(Self::io)?;
         if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -302,24 +303,6 @@ fn owner_only(path: &Path) -> std::io::Result<()> {
 fn owner_only(_path: &Path) -> std::io::Result<()> {
     // The per-user profile folder is already private on Windows.
     Ok(())
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
-
-fn from_hex(s: &str) -> Option<Vec<u8>> {
-    if !s.is_ascii() || !s.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
-        .collect()
 }
 
 impl SecretStore for EncryptedFileStore {
@@ -466,17 +449,6 @@ mod tests {
         block_on(s.set("k", SecretValue::new("v"))).unwrap();
         let mode = fs::metadata(s.path()).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-    }
-
-    #[test]
-    fn hex_round_trips_and_rejects_bad_input() {
-        assert_eq!(
-            from_hex(&to_hex(&[0, 1, 254, 255])),
-            Some(vec![0, 1, 254, 255])
-        );
-        assert_eq!(from_hex("abc"), None);
-        assert_eq!(from_hex("zz"), None);
-        assert_eq!(from_hex("\u{e9}\u{e9}"), None);
     }
 
     #[test]
