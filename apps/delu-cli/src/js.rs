@@ -16,28 +16,35 @@ use crate::session::Session;
 
 const PRELUDE: &str = include_str!("prelude.js");
 
+/// The longest a script may run, in seconds, whatever `--timeout` asks (C13-04).
+pub const MAX_TIMEOUT: u64 = 600;
+
 fn engine(e: rquickjs::Error) -> Fail {
     fail("script_engine", e.to_string())
 }
 
-/// Run `code`; what it prints goes to `out`.
+/// Run `code`; what it prints goes to `out`. The session comes back with the script's
+/// result; `Err` only if the engine kept hold of the session, which then is lost unwritten.
 pub fn run(
     mut session: Session,
     code: &str,
     timeout_secs: u64,
     out: &mut String,
-) -> (Session, R<()>) {
+) -> R<(Session, R<()>)> {
     session.sandbox = true;
     let shared = Rc::new(RefCell::new(session));
     let printed = Rc::new(RefCell::new(String::new()));
-    let r = eval(&shared, &printed, code, timeout_secs);
-    let mut session = Rc::try_unwrap(shared)
-        .ok()
-        .expect("the script engine is gone")
-        .into_inner();
-    session.sandbox = false;
+    let r = eval(&shared, &printed, code, timeout_secs.clamp(1, MAX_TIMEOUT));
     out.push_str(&printed.borrow());
-    (session, r)
+    let Ok(cell) = Rc::try_unwrap(shared) else {
+        return Err(fail(
+            "script_engine",
+            "the script engine kept the library open; nothing was written",
+        ));
+    };
+    let mut session = cell.into_inner();
+    session.sandbox = false;
+    Ok((session, r))
 }
 
 fn eval(
@@ -49,7 +56,11 @@ fn eval(
     let rt = Runtime::new().map_err(engine)?;
     rt.set_memory_limit(512 << 20);
     rt.set_max_stack_size(4 << 20);
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    // `run` clamps the time; `checked_add` keeps a far deadline from panicking anyway.
+    let start = Instant::now();
+    let deadline = start
+        .checked_add(Duration::from_secs(timeout_secs))
+        .unwrap_or(start);
     let late = Rc::new(std::cell::Cell::new(false));
     let flag = late.clone();
     rt.set_interrupt_handler(Some(Box::new(move || {
