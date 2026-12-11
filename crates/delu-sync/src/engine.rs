@@ -2699,9 +2699,11 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     self.delete_base_text_unref(&old_hash, &pushed_snapshot, None)
                         .await?;
                 }
-                // Notes-only base copies (RC6).
-                if crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way {
-                    let bytes = self.local_bytes(path).await?;
+                // Notes-only base copies (RC6); a file that vanished
+                // since the upload simply keeps its lazy refetch (FM10).
+                if crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
+                    && let Ok(bytes) = self.local_bytes(path).await
+                {
                     self.store_base_text(&entry.h, &bytes).await?;
                 }
             }
