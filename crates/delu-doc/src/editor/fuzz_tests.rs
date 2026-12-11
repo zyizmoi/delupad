@@ -173,6 +173,9 @@ fn tables(doc: &Document) -> Vec<BlockId> {
 /// One editing command; returns its name for the failure report. `vim` lasts the run
 /// (its register and `.`), as the view's does.
 fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut Core) -> String {
+    // The view keeps secondary carets only through its keeps_carets commands;
+    // every other command starts from one caret.
+    c.clear_extras();
     if rng.chance(70) {
         random_selection(c, rng);
     }
@@ -476,7 +479,7 @@ fn objects(c: &Core, f: impl Fn(&InlineKind) -> bool) -> Vec<Pos> {
 fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
     let us = c.units();
     let any = |rng: &mut Rng| rng.pick(&us).id;
-    match rng.below(33) {
+    match rng.below(36) {
         0 => {
             c.delete_to_start();
             "delete_to_start".into()
@@ -1015,12 +1018,109 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             c.clear_block_sel();
             name
         }
+        32 => multi_caret_step(c, rng),
+        33 => line_step(c, rng),
+        34 => {
+            // A held drag across blocks (move_range_inline), or the drop of a stored frame,
+            // sometimes after an edit made while the button was down (A02-01).
+            let ids: Vec<BlockId> = c
+                .units()
+                .iter()
+                .filter(|u| u.text && u.id != TITLE)
+                .map(|u| u.id)
+                .collect();
+            if ids.len() < 2 {
+                return "move_range_inline(one unit)".into();
+            }
+            let a = random_pos(c, &ids, rng);
+            let b = random_pos(c, &ids, rng);
+            let to = random_pos(c, &ids, rng);
+            if rng.chance(50) {
+                let moved = c.move_range_inline((a, b), to);
+                return format!(
+                    "move_range_inline({a:?}, {b:?}, {to:?}) = {}",
+                    moved.is_some()
+                );
+            }
+            let Some(frame) = c.plan_move_frame((a, b), to) else {
+                return format!("plan_move_frame({a:?}, {b:?}, {to:?}) = None");
+            };
+            let typed = rng.chance(30);
+            if typed {
+                c.insert_text("x");
+            }
+            let moved = c.commit_move_frame(&frame);
+            format!(
+                "commit_move_frame({a:?}, {b:?}, {to:?}, typed: {typed}) = {}",
+                moved.is_some()
+            )
+        }
         _ => {
             // Tab in a table's last cell, or ⌘⏎ to leave a code block: the caret goes to the start.
             let id = any(rng);
             c.caret_to_end_of(id);
             "caret_to_end_of".into()
         }
+    }
+}
+
+/// Code mode's carets: add some (⌘⌥↑/↓, Alt+click, the occurrence commands), then
+/// edit at all of them, as the view's keeps_carets commands do.
+fn multi_caret_step(c: &mut Core, rng: &mut Rng) -> String {
+    let mut name = String::new();
+    for _ in 0..1 + rng.below(3) {
+        let (what, ok) = match rng.below(6) {
+            0 => ("add_caret_above", c.add_caret_above()),
+            1 => ("add_caret_below", c.add_caret_below()),
+            2 => {
+                let ids: Vec<BlockId> = c.units().iter().filter(|u| u.text).map(|u| u.id).collect();
+                let id = *rng.pick(&ids);
+                // Any byte, a character's middle included: add_caret floors it.
+                let len = c.text_of(id).map_or(0, |t| t.len());
+                ("add_caret", c.add_caret(Pos::new(id, rng.below(len + 2))))
+            }
+            3 => ("select_next_occurrence", c.select_next_occurrence()),
+            4 => ("select_all_occurrences", c.select_all_occurrences()),
+            _ => ("skip_occurrence", c.skip_occurrence()),
+        };
+        name.push_str(&format!("{what}={ok} "));
+    }
+    let edit = match rng.below(5) {
+        0 => {
+            let s = *rng.pick(TEXTS);
+            c.insert_text(s);
+            format!("insert_text({s:?})")
+        }
+        1 => {
+            c.backspace();
+            "backspace".into()
+        }
+        2 => {
+            c.delete_forward();
+            "delete_forward".into()
+        }
+        3 => {
+            let ok = c.toggle_case();
+            format!("toggle_case={ok}")
+        }
+        _ => "no edit".into(),
+    };
+    format!("carets[{name}] + {edit} ({} extras)", c.extras().len())
+}
+
+/// Code mode's line commands (⌥↑/↓, ⇧⌥↑/↓, ⌘⇧K, ⌘⏎, ⌃J, ⌘]/[) and ⌘⇧U.
+fn line_step(c: &mut Core, rng: &mut Rng) -> String {
+    let down = rng.chance(50);
+    match rng.below(9) {
+        0 => format!("move_lines({down}) = {}", c.move_lines(down)),
+        1 => format!("duplicate_lines({down}) = {}", c.duplicate_lines(down)),
+        2 => format!("delete_lines = {}", c.delete_lines()),
+        3 => format!("insert_line({down}) = {}", c.insert_line(down)),
+        4 => format!("join_lines = {}", c.join_lines()),
+        5 => format!("indent_lines = {}", c.indent_lines()),
+        6 => format!("outdent_lines = {}", c.outdent_lines()),
+        7 => format!("shrink_selection = {}", c.shrink_selection()),
+        _ => format!("toggle_case = {}", c.toggle_case()),
     }
 }
 
@@ -1714,6 +1814,26 @@ pub(super) fn check(c: &Core) -> Result<(), String> {
             _ => {}
         }
     }
+    // Secondary carets: each inside one text unit, on a character edge (C07-01, C07-02).
+    for s in c.extras() {
+        if s.anchor.block != s.head.block || s.anchor.block == TITLE {
+            return Err(format!(
+                "secondary selection {s:?} spans blocks or is in the title"
+            ));
+        }
+        for p in [s.anchor, s.head] {
+            match c.text_of(p.block) {
+                Some(t) if p.offset <= t.len() && t.text.is_char_boundary(p.offset) => {}
+                Some(t) => {
+                    return Err(format!(
+                        "secondary caret {p:?} is off the text {:?}",
+                        t.text
+                    ));
+                }
+                None => return Err(format!("secondary caret {p:?} is not in a text block")),
+            }
+        }
+    }
     let vis: HashSet<BlockId> = c.block_order(true).into_iter().collect();
     let mut hidden_mismatch = None;
     c.doc.for_each_block(|b| {
@@ -1798,13 +1918,13 @@ fn diff(a: &str, b: &str) -> String {
     )
 }
 
+/// Non-space characters in every block, folded or not: a move can change
+/// which blocks a fold hides, so counting visible units alone misleads.
 fn nonspace_chars(c: &Core) -> usize {
-    c.units()
-        .iter()
-        .filter(|u| u.text)
-        .filter_map(|u| c.text_of(u.id))
-        .map(|t| t.text.chars().filter(|c| !c.is_whitespace()).count())
-        .sum()
+    let count = |t: &RichText| t.text.chars().filter(|c| !c.is_whitespace()).count();
+    let mut n = count(&c.doc.title);
+    c.doc.for_each_block(|b| n += count(&b.text));
+    n
 }
 
 fn run(seed: u64, steps: usize) {
@@ -1831,7 +1951,52 @@ fn run(seed: u64, steps: usize) {
     };
     for i in 0..steps {
         let (before, generation) = (c.doc.clone(), c.generation);
+        let undo_before = c.undo_len();
         log.push(step(&mut c, &mut rng, &mut vim, &mut base));
+        // A step that opened exactly one undo step: that one undo brings back
+        // the document as it was before the step (C07-02, C07-04). A full
+        // history drops its oldest step, so its length does not grow.
+        // Only single-command steps: a compound one (typing, then the
+        // Markdown shortcut it triggers) may open its step after its first edit.
+        const SINGLE: &[&str] = &[
+            "enter",
+            "backspace(",
+            "delete_forward",
+            "delete_word_back",
+            "indent",
+            "outdent",
+            "turn_into(",
+            "toggle_mark",
+            "delete_selected_blocks(",
+            "move_range(",
+            "move_range_inline(",
+            "commit_move_frame(",
+            "carets[",
+            "move_lines(",
+            "duplicate_lines(",
+            "delete_lines",
+            "insert_line(",
+            "join_lines",
+            "indent_lines",
+            "outdent_lines",
+            "toggle_case",
+        ];
+        if SINGLE.iter().any(|s| log[i].starts_with(s))
+            && c.undo_len() == undo_before + 1
+            && c.doc != before
+        {
+            let mut undone = c.clone();
+            if !undone.undo() || unfolded(&undone.doc) != unfolded(&before) {
+                fail(
+                    &log,
+                    &c,
+                    format!(
+                        "one undo does not restore the document before the step, {}",
+                        diff(&unfolded(&before), &unfolded(&undone.doc))
+                    ),
+                );
+            }
+        }
         // The editor caches per-frame work against `generation`.
         if c.generation == generation && c.doc != before {
             fail(
@@ -1925,6 +2090,10 @@ pub(crate) fn run_seeds(
         seeds.for_each(&run);
         return vec![];
     }
+    // The panic hook is global: two parallel calls swapping it could leave
+    // the silent one installed. One call at a time holds it (C07-02).
+    static HOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _hook_lock = HOOK.lock().unwrap_or_else(|e| e.into_inner());
     let next = std::sync::atomic::AtomicU64::new(seeds.start);
     let fails = std::sync::Mutex::new(vec![]);
     let hook = std::panic::take_hook();
