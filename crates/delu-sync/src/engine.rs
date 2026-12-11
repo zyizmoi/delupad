@@ -1964,15 +1964,28 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             report.head = state.head.as_ref().and_then(|h| h.parse().ok());
             return Ok(report);
         }
-        // Push: upload local changes against the merged remote snapshot.
-        let mut new_snapshot = pull_snapshot.clone();
+        // Push (RC5): the delta is always the diff between the snapshot
+        // a reader computes without this manifest (the entry-merge of
+        // the folded heads, parents in id order) and the snapshot this
+        // round publishes (resolved remote plus local uploads) — one
+        // code path for one or many parents. Skipped paths are excluded
+        // from the delta: readers keep the entry-merge entry there,
+        // while this device's base keeps the previous entry (RC2).
+        let reader_base_all = crate::graph::entry_merge_snapshot(&graph, &folded.heads)?;
+        let reader_base: BTreeMap<String, ManifestEntry> = reader_base_all
+            .into_iter()
+            .filter(|(path, _)| is_synced(path))
+            .collect();
+        let mut intended = reader_base.clone();
+        for (path, entry) in &remote.files {
+            intended.insert(path.clone(), entry.clone());
+        }
         let mut changed: BTreeMap<String, ManifestEntry> = BTreeMap::new();
         for (path, file) in &post_local {
             if skipped.contains(path.as_str()) {
                 continue;
             }
-            let already = remote
-                .files
+            let already = intended
                 .get(path)
                 .is_some_and(|e| e.h == file.hash && !e.b.is_empty());
             if already {
@@ -1982,37 +1995,81 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             let entry = self.upload_file(path, &bytes, &mut journal).await?;
             // No base text yet (RC2): it is stored only at the push
             // commit, after the manifest PUT succeeds.
-            new_snapshot.insert(path.clone(), entry.clone());
+            intended.insert(path.clone(), entry.clone());
             changed.insert(path.clone(), entry);
         }
-        let deleted: Vec<String> = pull_snapshot
+        let deleted: Vec<String> = intended
             .keys()
             .filter(|p| !post_local.contains_key(*p) && !skipped.contains(p.as_str()))
             .cloned()
             .collect();
         for path in &deleted {
-            new_snapshot.remove(path);
+            intended.remove(path);
         }
-        let heads_converged = folded.heads.len() > 1
-            && folded.heads.iter().all(|head| {
-                graph.get(head).is_some_and(|node| {
-                    let mut parents = node.parents.clone();
-                    parents.sort();
-                    let mut heads_sorted = folded.heads.clone();
-                    heads_sorted.sort();
-                    parents == heads_sorted
-                })
-            });
-        let merge_needed = folded.heads.len() > 1 && !heads_converged;
-        if !changed.is_empty() || !deleted.is_empty() || merge_needed {
+        // Reader-intended snapshot (what the published manifest folds
+        // to): skipped paths keep the reader base. Pushed base snapshot
+        // (this device's new base after the push commit): skipped paths
+        // keep their previous base entry instead.
+        let mut reader_intended = intended.clone();
+        let mut pushed_snapshot = intended;
+        for path in &skipped {
+            let path = *path;
+            match reader_base.get(path) {
+                Some(entry) => {
+                    reader_intended.insert(path.to_string(), entry.clone());
+                }
+                None => {
+                    reader_intended.remove(path);
+                }
+            }
+            match pull_snapshot.get(path) {
+                Some(entry) => {
+                    pushed_snapshot.insert(path.to_string(), entry.clone());
+                }
+                None => {
+                    pushed_snapshot.remove(path);
+                }
+            }
+        }
+        let mut delta_upserts: BTreeMap<String, ManifestEntry> = BTreeMap::new();
+        for (path, entry) in &reader_intended {
+            let same = reader_base
+                .get(path)
+                .is_some_and(|base| base.b == entry.b && base.sz == entry.sz && base.h == entry.h);
+            if !same {
+                delta_upserts.insert(path.clone(), entry.clone());
+            }
+        }
+        let delta_deletes: Vec<String> = reader_base
+            .keys()
+            .filter(|p| !reader_intended.contains_key(*p))
+            .cloned()
+            .collect();
+        // Empty-merge rule (RC5/RM3): an empty merge is published only
+        // when the folded heads' snapshots are not all content-equal.
+        let heads_snapshots_equal = {
+            let mut heads_iter = folded.heads.iter();
+            match heads_iter.next() {
+                None => true,
+                Some(first_id) => {
+                    let first = snapshot_at(&graph, first_id)?;
+                    heads_iter.all(|head| {
+                        snapshot_at(&graph, head)
+                            .is_ok_and(|snap| crate::graph::entries_content_equal(&first, &snap))
+                    })
+                }
+            }
+        };
+        let merge_needed = folded.heads.len() > 1 && !heads_snapshots_equal;
+        if !delta_upserts.is_empty() || !delta_deletes.is_empty() || merge_needed {
             let (published, roster, since) = self
                 .publish_manifest(
                     &mut journal,
                     &folded,
                     &remote,
-                    &new_snapshot,
-                    &changed,
-                    &deleted,
+                    &reader_intended,
+                    &delta_upserts,
+                    &delta_deletes,
                 )
                 .await?;
             report.published = Some(published);
@@ -2035,7 +2092,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     self.delete_base_text(&old_hash).await?;
                 }
             }
-            state.snapshot = new_snapshot;
+            state.snapshot = pushed_snapshot;
             state.head = Some(published.to_string());
             state.roster = roster;
             state.since_snapshot = since;
