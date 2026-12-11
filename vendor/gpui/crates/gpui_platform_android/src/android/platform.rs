@@ -487,6 +487,12 @@ impl Platform for AndroidPlatform {
                     fast_until = None;
                 }
                 if fast {
+                    // The display's period now, not at loop start: a fold or an external display
+                    // can change the rate mid-run (repo review V02-08). An atomic load.
+                    let display_interval = self
+                        .active_display
+                        .refresh_interval()
+                        .unwrap_or(display_interval);
                     if hint.is_none() {
                         hint = super::performance_hint::PerformanceHint::start(
                             &frame_threads,
