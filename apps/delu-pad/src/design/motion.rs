@@ -506,6 +506,13 @@ pub fn set_os_reduced(on: bool) {
 /// Android's "Remove animations" switch, as the system reports it: the animator duration
 /// scale is 0 when animations are removed and 1 (or more) otherwise. Pure, so the mapping
 /// is a test; the JNI read lives in `android/power.rs`.
+#[cfg_attr(
+    not(any(test, target_os = "android")),
+    expect(
+        dead_code,
+        reason = "android/power.rs reads it; other targets only test it"
+    )
+)]
 pub fn os_reduced_for_scale(scale: i32) -> bool {
     scale == 0
 }
