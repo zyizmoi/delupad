@@ -102,7 +102,8 @@ thread_local! {
     /// box's room is a frame behind, and the popover around it skips this frame (`unsettled`).
     static UNSETTLED: Cell<bool> = const { Cell::new(false) };
     /// Whether a popover's box overflowed when last open, by the popover's id, so it opens with its
-    /// room already made.
+    /// room already made. Bounded (A15-09): popover ids are literals, and past
+    /// 64 entries the map is cleared rather than growing with the library.
     static ROOMY: std::cell::RefCell<std::collections::HashMap<ElementId, bool>> = Default::default();
 }
 
@@ -198,6 +199,11 @@ pub struct Tone {
 impl Tone {
     pub fn step(&self, target: f32, window: &mut Window, cx: &mut App) -> f32 {
         let now = Instant::now();
+        // Off: jump to the target, no wake (A15-01).
+        if !super::motion::animating() {
+            self.at.set(Some((target, now)));
+            return target;
+        }
         let (v, t) = self.at.get().unwrap_or((target, now));
         let d = now.duration_since(t).as_secs_f32() / FADE.as_secs_f32();
         let v = if target > v {
@@ -253,6 +259,11 @@ impl Fade {
         } else {
             0.
         };
+        // Off: jump to the target, no wake (A15-01).
+        if !super::motion::animating() {
+            self.at.set(Some((target, now)));
+            return target;
+        }
         let (a, t) = self.at.get().unwrap_or((0., now));
         let step = now.duration_since(t).as_secs_f32() / FADE.as_secs_f32();
         // at the target it stays: stepping down from 1 while shown dimmed it every frame, then the next
@@ -357,7 +368,13 @@ impl ScrollBar {
         }
         self.wide.set(yes);
         if let Some(id) = self.memo.borrow().clone() {
-            ROOMY.with(|m| m.borrow_mut().insert(id, yes));
+            ROOMY.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.len() >= 64 {
+                    m.clear();
+                }
+                m.insert(id, yes);
+            });
         }
         UNSETTLED.with(|u| u.set(true));
         window.request_animation_frame();
