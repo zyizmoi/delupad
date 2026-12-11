@@ -234,8 +234,8 @@ fn has_conflict_copy(vault: &MemoryVault) -> bool {
         .any(|p| p.as_str().contains("conflict"))
 }
 
-fn round<R: RandomSource>(
-    engine: &mut SyncEngine<'_, MemoryVault, R, RecordingHistory>,
+fn round<V: Vault + Sync, R: RandomSource>(
+    engine: &mut SyncEngine<'_, V, R, RecordingHistory>,
 ) -> delu_sync::engine::RoundReport {
     futures::executor::block_on(engine.sync_round()).expect("round")
 }
@@ -275,7 +275,7 @@ fn pair_b(
     secrets_b: &MemorySecretStore,
     rng_a: &mut LcgRandom,
     rng_b: &mut LcgRandom,
-    session_a: &VaultSession,
+    session_a: &mut VaultSession,
 ) -> VaultSession {
     let mut a = h.client(secrets_a, rng_a, "Laptop");
     let invite = futures::executor::block_on(a.open_pairing(session_a)).expect("open pairing");
@@ -312,14 +312,14 @@ fn offline_edits_converge_and_clean_merge() {
     let mut rng_b = LcgRandom::new(22);
     seed(&vault_a, "a.md", b"start\nmid\nend\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut client_a);
+    let mut created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
         &secrets_b,
         &mut rng_a,
         &mut rng_b,
-        &created.session,
+        &mut created.session,
     );
     let mut ea = engine(
         &h,
@@ -370,14 +370,14 @@ fn concurrent_same_line_conflict_copy() {
     let mut rng_b = LcgRandom::new(22);
     seed(&vault_a, "a.md", b"line\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut client_a);
+    let mut created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
         &secrets_b,
         &mut rng_a,
         &mut rng_b,
-        &created.session,
+        &mut created.session,
     );
     let mut ea = engine(
         &h,
@@ -430,14 +430,14 @@ fn edit_beats_delete() {
     let mut rng_b = LcgRandom::new(22);
     seed(&vault_a, "a.md", b"keep me\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut client_a);
+    let mut created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
         &secrets_b,
         &mut rng_a,
         &mut rng_b,
-        &created.session,
+        &mut created.session,
     );
     let mut ea = engine(
         &h,
@@ -491,14 +491,14 @@ fn jsonl_union_preserves_unknown_event() {
         b"{\"event_id\":\"a\",\"type\":\"created\",\"at\":1}\n",
     );
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut client_a);
+    let mut created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
         &secrets_b,
         &mut rng_a,
         &mut rng_b,
-        &created.session,
+        &mut created.session,
     );
     let mut ea = engine(
         &h,
@@ -618,14 +618,14 @@ fn typing_during_round_is_skipped_then_uploads() {
     let mut rng_b = LcgRandom::new(22);
     seed(&vault_a.inner, "a.md", b"v1\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut client_a);
+    let mut created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
         &secrets_b,
         &mut rng_a,
         &mut rng_b,
-        &created.session,
+        &mut created.session,
     );
     let mut ea = SyncEngine::new(
         &h.http,
@@ -707,7 +707,7 @@ fn unknown_manifest_version_stops_push_and_rollback_is_refused() {
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut client_a);
+    let mut created = create_sync(&mut client_a);
     let vault_id = created.session.vault_id;
     let session_b = pair_b(
         &h,
@@ -715,7 +715,7 @@ fn unknown_manifest_version_stops_push_and_rollback_is_refused() {
         &secrets_b,
         &mut rng_a,
         &mut rng_b,
-        &created.session,
+        &mut created.session,
     );
     let mut ea = engine(
         &h,
@@ -802,7 +802,7 @@ fn unknown_manifest_field_survives_next_publish() {
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut client_a);
+    let mut created = create_sync(&mut client_a);
     let vault_id = created.session.vault_id;
     let session_b = pair_b(
         &h,
@@ -810,7 +810,7 @@ fn unknown_manifest_field_survives_next_publish() {
         &secrets_b,
         &mut rng_a,
         &mut rng_b,
-        &created.session,
+        &mut created.session,
     );
     let mut ea = engine(
         &h,
@@ -961,14 +961,14 @@ fn rename_duplicate_id_and_epoch_max() {
     seed(&vault_a, "note.md", b"---\nid: abc\n---\nbody\n");
     seed(&vault_a, ".delu/format.json", b"{\"epoch\":5}\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut client_a);
+    let mut created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
         &secrets_b,
         &mut rng_a,
         &mut rng_b,
-        &created.session,
+        &mut created.session,
     );
     let mut ea = engine(
         &h,
@@ -1025,14 +1025,14 @@ fn both_added_identical_no_conflict_copy() {
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut client_a);
+    let mut created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
         &secrets_b,
         &mut rng_a,
         &mut rng_b,
-        &created.session,
+        &mut created.session,
     );
     let mut ea = engine(
         &h,
@@ -1062,4 +1062,592 @@ fn both_added_identical_no_conflict_copy() {
     assert!(!has_conflict_copy(&vault_a) && !has_conflict_copy(&vault_b));
     assert_eq!(read_text(&vault_a, "same.md"), "same bytes\n");
     assert_eq!(read_text(&vault_b, "same.md"), "same bytes\n");
+}
+
+#[test]
+// Reason: one harness scenario scripted start to finish.
+#[allow(clippy::too_many_lines)]
+fn bad_sz_skips_one_path_not_the_round() {
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let vault_id = created.session.vault_id;
+    let mut ea = engine(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    seed(&vault_a, "ok.md", b"ok\n");
+    seed(&vault_a, "big.md", b"small actually\n");
+    round(&mut ea);
+    // Rewrite big.md's entry on the server with an oversized sz (foreign delta).
+    let a_state: delu_sync::engine::SyncState = serde_json::from_slice(
+        &futures::executor::block_on(state_a.get(&format!("state/{vault_id}")))
+            .unwrap()
+            .expect("a state saved"),
+    )
+    .unwrap();
+    let head: BlobId = a_state.head.expect("a head").parse().unwrap();
+    let mut delta = delu_sync::manifest::DeltaManifest {
+        v: 1,
+        parents: vec![head.to_string()],
+        key_epoch: 1,
+        at: NOW,
+        device: delu_crypt::device_fingerprint_text(&ea.session().identity.ed_pub()),
+        device_name: "Laptop".into(),
+        upserts: std::collections::BTreeMap::new(),
+        deletes: vec![],
+        extra: serde_json::Map::new(),
+    };
+    let bad = delta
+        .upserts
+        .entry("big.md".to_string())
+        .or_insert_with(|| {
+            delu_sync::manifest::ManifestEntry::from_chunks(
+                &[BlobId::from_bytes([31; 16])],
+                b"small actually\n",
+            )
+        });
+    bad.sz = 2 * 1024 * 1024 * 1024;
+    let mut seal_rng = LcgRandom::new(5);
+    let small_blob = BlobId::from_bytes([31; 16]);
+    let small_sealed = delu_crypt::seal(
+        &mut seal_rng,
+        ea.session().vault_key.as_bytes(),
+        Kind::DataBlob,
+        1,
+        vault_id,
+        small_blob,
+        b"small actually\n",
+    )
+    .unwrap();
+    raw_put(
+        &h,
+        &ea.session().identity,
+        vault_id,
+        small_blob,
+        &small_sealed,
+        NOW,
+    );
+    let m_blob = BlobId::from_bytes([32; 16]);
+    let m_sealed = delu_crypt::seal(
+        &mut seal_rng,
+        ea.session().vault_key.as_bytes(),
+        Kind::Manifest,
+        1,
+        vault_id,
+        m_blob,
+        &delta.encode(),
+    )
+    .unwrap();
+    raw_put(&h, &ea.session().identity, vault_id, m_blob, &m_sealed, NOW);
+    let mut eb = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    assert_eq!(read_text(&vault_b, "ok.md"), "ok\n");
+    assert!(
+        read(&vault_b, "big.md").is_none(),
+        "oversized entry must not materialize"
+    );
+    let report = round(&mut eb);
+    assert!(
+        report.skipped_dirty.iter().any(|p| p == "big.md"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn unknown_data_version_skips_path_stops_push() {
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let vault_id = created.session.vault_id;
+    let mut ea = engine(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    // A uploads v.md normally, then a foreign delta repoints it at a
+    // version-99 envelope (header byte flipped; precheck must skip it).
+    seed(&vault_a, "v.md", b"versioned\n");
+    seed(&vault_a, "ok.md", b"ok\n");
+    round(&mut ea);
+    let a_state: delu_sync::engine::SyncState = serde_json::from_slice(
+        &futures::executor::block_on(state_a.get(&format!("state/{vault_id}")))
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    let head: BlobId = a_state.head.expect("a head").parse().unwrap();
+    let entry = a_state.snapshot.get("v.md").expect("v entry").clone();
+    let good_blob: BlobId = entry.b[0].parse().unwrap();
+    let mut sealed99 = h.stored_blob(&vault_id, &good_blob);
+    sealed99[0] = 99;
+    let bad_blob = BlobId::from_bytes([42; 16]);
+    raw_put(
+        &h,
+        &ea.session().identity,
+        vault_id,
+        bad_blob,
+        &sealed99,
+        NOW,
+    );
+    let mut bad_entry = entry.clone();
+    bad_entry.b = vec![bad_blob.to_string()];
+    let delta = delu_sync::manifest::DeltaManifest {
+        v: 1,
+        parents: vec![head.to_string()],
+        key_epoch: 1,
+        at: NOW,
+        device: delu_crypt::device_fingerprint_text(&ea.session().identity.ed_pub()),
+        device_name: "Laptop".into(),
+        upserts: std::collections::BTreeMap::from([("v.md".to_string(), bad_entry)]),
+        deletes: vec![],
+        extra: serde_json::Map::new(),
+    };
+    let mut seal_rng = LcgRandom::new(6);
+    let m_blob = BlobId::from_bytes([43; 16]);
+    let m_sealed = delu_crypt::seal(
+        &mut seal_rng,
+        ea.session().vault_key.as_bytes(),
+        Kind::Manifest,
+        1,
+        vault_id,
+        m_blob,
+        &delta.encode(),
+    )
+    .unwrap();
+    raw_put(&h, &ea.session().identity, vault_id, m_blob, &m_sealed, NOW);
+    let mut eb = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    let report = round(&mut eb);
+    assert!(report.stopped_unknown_version, "{report:?}");
+    assert!(report.published.is_none(), "push stopped: {report:?}");
+    assert!(
+        report.skipped_dirty.iter().any(|p| p == "v.md"),
+        "{report:?}"
+    );
+    assert_eq!(read_text(&vault_b, "ok.md"), "ok\n");
+    assert!(read(&vault_b, "v.md").is_none());
+}
+
+#[test]
+fn resend_then_local_edit_merges_without_self_conflict() {
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "n.md", b"top\nmid\nend\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let mut ea = engine(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    seed(&vault_a, "n.md", b"TOP-A\nmid\nend\n");
+    h.arm_manifest_failure();
+    assert!(futures::executor::block_on(ea.sync_round()).is_err());
+    // Edit again (disjoint line) before the retry round.
+    seed(&vault_a, "n.md", b"TOP-A\nmid\nEND-A2\n");
+    let report = round(&mut ea);
+    assert!(
+        report.conflicts.is_empty(),
+        "no self-conflict after resend: {report:?}"
+    );
+    assert_eq!(read_text(&vault_a, "n.md"), "TOP-A\nmid\nEND-A2\n");
+    round(&mut eb);
+    assert_eq!(read_text(&vault_b, "n.md"), "TOP-A\nmid\nEND-A2\n");
+    assert!(!has_conflict_copy(&vault_a) && !has_conflict_copy(&vault_b));
+}
+
+#[test]
+fn two_devices_merge_same_fork_converge() {
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "n.md", b"one\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let mut ea = engine(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let mut eb = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut ea);
+    round(&mut eb);
+    // Both fork from the same head in the same round window.
+    seed(&vault_a, "n.md", b"one\nA line\n");
+    seed(&vault_b, "n.md", b"one\nB line\n");
+    let ra = round(&mut ea);
+    let rb = round(&mut eb);
+    let _ = (ra, rb);
+    round(&mut ea);
+    round(&mut eb);
+    round(&mut ea);
+    assert_eq!(read_text(&vault_a, "n.md"), read_text(&vault_b, "n.md"));
+}
+
+/// A vault that fails one armed write with an IO error (kill mid-apply).
+struct FailOnceVault {
+    inner: MemoryVault,
+    armed: Arc<AtomicBool>,
+    target: String,
+}
+
+impl Vault for FailOnceVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        self.inner.list(prefix)
+    }
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        self.inner.read(path)
+    }
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write(path, bytes)
+    }
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.append(path, bytes)
+    }
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove(path)
+    }
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.rename(from, to)
+    }
+    fn stat<'a>(
+        &'a self,
+        path: &'a VaultPath,
+    ) -> PortFuture<'a, Result<delu_ports::Meta, PortError>> {
+        self.inner.stat(path)
+    }
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async move {
+            if path.as_str() == self.target && self.armed.swap(false, Ordering::SeqCst) {
+                return Err(PortError::Io("simulated kill mid-apply".into()));
+            }
+            self.inner
+                .write_if_unchanged(path, expected_hash, bytes)
+                .await
+        })
+    }
+}
+
+#[test]
+// Reason: one harness scenario scripted start to finish.
+#[allow(clippy::too_many_lines)]
+fn kill_mid_apply_never_doubles_conflict_copy() {
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let vault_b = MemoryVault::new();
+    let vault_a_inner = MemoryVault::new();
+    let armed = Arc::new(AtomicBool::new(false));
+    let vault_a = FailOnceVault {
+        inner: vault_a_inner,
+        armed: armed.clone(),
+        target: "a.md".into(),
+    };
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a.inner, "a.md", b"v1\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let mut ea = SyncEngine::new(
+        &h.http,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &h.clock,
+        &mut rng_a,
+        RecordingHistory::default(),
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Laptop".into(),
+            creation_secret: None,
+        },
+        created.session,
+        false,
+    );
+    futures::executor::block_on(ea.sync_round()).expect("round a1");
+    let mut eb = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    // Both edit the same line: B publishes, A rounds with a kill on the write.
+    seed(&vault_a.inner, "a.md", b"from laptop\n");
+    seed(&vault_b, "a.md", b"from phone\n");
+    round(&mut eb);
+    armed.store(true, Ordering::SeqCst);
+    assert!(
+        futures::executor::block_on(ea.sync_round()).is_err(),
+        "kill mid-apply aborts the round"
+    );
+    // Restart (fresh engine over the same stores/vault): the intent for
+    // a.md is still journaled; the retry must not double the conflict copy.
+    drop(ea);
+    let mut client_a2 = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let loaded = futures::executor::block_on(client_a2.load_session(vault_id))
+        .expect("load")
+        .expect("session survives kill");
+    let mut ea2 = SyncEngine::new(
+        &h.http,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &h.clock,
+        &mut rng_a,
+        RecordingHistory::default(),
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Laptop".into(),
+            creation_secret: None,
+        },
+        loaded,
+        false,
+    );
+    let report = round(&mut ea2);
+    assert!(report.published.is_some(), "{report:?}");
+    round(&mut eb);
+    let copies_a = futures::executor::block_on(vault_a.inner.list(""))
+        .unwrap()
+        .iter()
+        .filter(|p| p.as_str().contains("conflict"))
+        .count();
+    assert_eq!(
+        copies_a,
+        1,
+        "exactly one conflict copy after kill-resume; files={:?}",
+        futures::executor::block_on(vault_a.inner.list(""))
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().to_string())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        read_text(&vault_a.inner, "a.md"),
+        read_text(&vault_b, "a.md")
+    );
+}
+
+#[test]
+fn snapshot_publish_prunes_sealed_ancestors() {
+    let h = Harness::new();
+    let (secrets_a, _secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, _state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let vault_a = MemoryVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    seed(&vault_a, "a.md", b"v0\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let creator_head = created.session.head_manifest_id.expect("creator head");
+    let mut ea = engine(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut seal_rng = LcgRandom::new(77);
+    // Craft a 100-delta chain on the server so the next publish snapshots.
+    let mut parent: BlobId = {
+        let st: delu_sync::engine::SyncState = serde_json::from_slice(
+            &futures::executor::block_on(state_a.get(&format!("state/{vault_id}")))
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        st.head.expect("a head").parse().unwrap()
+    };
+    for i in 0..100u8 {
+        let delta = delu_sync::manifest::DeltaManifest {
+            v: 1,
+            parents: vec![parent.to_string()],
+            key_epoch: 1,
+            at: NOW + i64::from(i),
+            device: delu_crypt::device_fingerprint_text(&ea.session().identity.ed_pub()),
+            device_name: "Laptop".into(),
+            upserts: std::collections::BTreeMap::new(),
+            deletes: vec![],
+            extra: serde_json::Map::new(),
+        };
+        let m_blob = BlobId::from_bytes([60u8.wrapping_add(i); 16]);
+        let m_sealed = delu_crypt::seal(
+            &mut seal_rng,
+            ea.session().vault_key.as_bytes(),
+            Kind::Manifest,
+            1,
+            vault_id,
+            m_blob,
+            &delta.encode(),
+        )
+        .unwrap();
+        raw_put(&h, &ea.session().identity, vault_id, m_blob, &m_sealed, NOW);
+        parent = m_blob;
+    }
+    seed(&vault_a, "a.md", b"v1\n");
+    let report = round(&mut ea);
+    let published = report.published.expect("snapshot published");
+    let bytes = h.stored_blob(&vault_id, &published);
+    let opened = delu_crypt::open(
+        ea.session().vault_key.as_bytes(),
+        Kind::SnapshotManifest,
+        vault_id,
+        published,
+        &bytes,
+    )
+    .expect("snapshot opens");
+    let snap = delu_sync::manifest::SnapshotManifest::decode(&opened.plaintext).unwrap();
+    assert!(!snap.parents.is_empty(), "snapshot names its parents");
+    round(&mut ea);
+    // The creator snapshot's sealed bytes are pruned from local state.
+    assert!(
+        futures::executor::block_on(state_a.get(&format!("sealed/{vault_id}/{creator_head}")))
+            .unwrap()
+            .is_none()
+    );
 }

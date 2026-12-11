@@ -134,6 +134,9 @@ pub struct SyncState {
     /// Local file index for stat-skip scans.
     #[serde(default)]
     pub local_index: BTreeMap<String, LocalIndex>,
+    /// When the last local scan started (racy-timestamp guard, §7.4 revision).
+    #[serde(default)]
+    pub last_scan_ms: i64,
 }
 
 impl Default for SyncState {
@@ -147,6 +150,7 @@ impl Default for SyncState {
             since_snapshot: 0,
             manifest_ids: Vec::new(),
             local_index: BTreeMap::new(),
+            last_scan_ms: 0,
         }
     }
 }
@@ -172,6 +176,21 @@ pub struct UploadJournal {
     pub uploads: Vec<JournalUpload>,
     /// Sealed manifest blob id awaiting (re)send, when one is prepared.
     pub sealed_manifest: Option<String>,
+    /// Per-path apply intents (round transaction): recorded before
+    /// writing a path, committed per path, resumed after a crash.
+    #[serde(default)]
+    pub apply_intents: Vec<ApplyIntent>,
+}
+/// One in-flight apply intent: the resulting content hash the file will
+/// have (empty for a delete) and the conflict-copy path, when planned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyIntent {
+    /// The path being applied.
+    pub path: String,
+    /// Hash the file will have after the write (empty for a delete).
+    pub hash: String,
+    /// Conflict-copy path written beside it, when planned.
+    pub copy_path: Option<String>,
 }
 
 /// One conflict the round produced, for the status line / merge view.
@@ -530,7 +549,16 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
     async fn scan_local(
         &self,
         index: &BTreeMap<String, LocalIndex>,
-    ) -> Result<(BTreeMap<String, LocalFile>, BTreeMap<String, LocalIndex>), EngineError> {
+        last_scan_ms: i64,
+    ) -> Result<
+        (
+            BTreeMap<String, LocalFile>,
+            BTreeMap<String, LocalIndex>,
+            i64,
+        ),
+        EngineError,
+    > {
+        let started_ms = self.clock.now_ms();
         let mut files = BTreeMap::new();
         let mut new_index = BTreeMap::new();
         for path in self.vault.list("").await? {
@@ -540,8 +568,15 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             }
             let meta = self.vault.stat(&path).await?;
             let indexed = index.get(&text);
+            // Stat-skip only with a safely-old mtime: a file modified
+            // within the filesystem granularity of the last scan is
+            // always rehashed (racy timestamps, §7.4 revision).
             let (hash, bytes) = match indexed {
-                Some(ix) if ix.size == meta.len && ix.modified_ms == meta.modified_ms => {
+                Some(ix)
+                    if ix.size == meta.len
+                        && ix.modified_ms == meta.modified_ms
+                        && meta.modified_ms < last_scan_ms - 2000 =>
+                {
                     (ix.hash.clone(), None)
                 }
                 _ => {
@@ -559,7 +594,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             );
             files.insert(text, LocalFile { hash, bytes });
         }
-        Ok((files, new_index))
+        Ok((files, new_index, started_ms))
     }
 
     /// Reads one local file's bytes (stat-skipped files load on demand).
@@ -769,18 +804,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 conflicts,
             });
         }
-        let mut common: Option<BTreeSet<String>> = None;
-        for head in &folded.heads {
-            let reach = reachable_from(graph, std::slice::from_ref(head));
-            common = Some(match common {
-                None => reach,
-                Some(prev) => prev.intersection(&reach).cloned().collect(),
-            });
-        }
-        let ancestor = common
-            .unwrap_or_default()
-            .into_iter()
-            .max_by_key(|id| (graph.get(id).map_or(0, |n| n.at), id.clone()));
+        let ancestor = crate::graph::common_ancestor(graph, &folded.heads);
         let base_files = match &ancestor {
             Some(id) => snapshot_at(graph, id)?,
             None => BTreeMap::new(),
@@ -799,12 +823,14 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         .or_else(|| node.delta.as_ref().map(|d| d.device_name.clone()))
                 })
                 .unwrap_or_default();
+            let their_date = today_from_ms(graph.get(head).map_or(0, |node| node.at));
             for path in &merged.conflicts {
                 self.resolve_entry_conflict(
                     &base_files,
                     &head_files,
                     path,
                     &their_device,
+                    &their_date,
                     &mut acc,
                     &mut texts,
                     &mut conflicts,
@@ -828,6 +854,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         head_files: &BTreeMap<String, crate::manifest::ManifestEntry>,
         path: &str,
         their_device: &str,
+        their_date: &str,
         acc: &mut BTreeMap<String, crate::manifest::ManifestEntry>,
         texts: &mut BTreeMap<String, String>,
         conflicts: &mut Vec<ConflictRecord>,
@@ -843,11 +870,11 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             (Side::Ours, &ours_entry),
             (Side::Theirs, &theirs_entry),
         ] {
-            if let Some(entry) = entry {
-                let bytes = self.fetch_entry_text(path, entry).await?;
-                if let Ok(text) = String::from_utf8(bytes) {
-                    loader.insert(side, path, text);
-                }
+            if let Some(entry) = entry
+                && let Ok(bytes) = self.fetch_entry_text(path, entry).await
+                && let Ok(text) = String::from_utf8(bytes)
+            {
+                loader.insert(side, path, text);
             }
         }
         let state1 = |entry: &Option<crate::manifest::ManifestEntry>| -> FileStates {
@@ -862,7 +889,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             &state1(&theirs_entry),
             &PlannerNames {
                 their_device,
-                date: &self.today(),
+                date: their_date,
             },
             &loader,
         )?;
@@ -974,6 +1001,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         local: &BTreeMap<String, LocalFile>,
         remote: &ResolvedRemote,
         skipped_dirty: &mut Vec<String>,
+        skip_copy_write: bool,
     ) -> Result<(), EngineError> {
         let path = plan.path.as_str();
         let old_file = local.get(path);
@@ -986,7 +1014,14 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             PlannedAction::KeepOurs => Ok(()),
             PlannedAction::TakeTheirs => {
                 if let Some(entry) = remote.files.get(path) {
-                    let bytes = self.remote_bytes(path, entry, remote).await?;
+                    let bytes = match self.remote_bytes(path, entry, remote).await {
+                        Ok(bytes) => bytes,
+                        Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                            skipped_dirty.push(path.to_string());
+                            return Ok(());
+                        }
+                        Err(e) => return Err(e),
+                    };
                     if !self
                         .write_path(path, &bytes, &expected, old_bytes.as_deref())
                         .await?
@@ -1021,8 +1056,15 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 merged_text,
                 copy_path,
             } => {
-                if let Some(entry) = remote.files.get(path) {
-                    let copy_bytes = self.remote_bytes(path, entry, remote).await?;
+                if !skip_copy_write && let Some(entry) = remote.files.get(path) {
+                    let copy_bytes = match self.remote_bytes(path, entry, remote).await {
+                        Ok(bytes) => bytes,
+                        Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                            skipped_dirty.push(path.to_string());
+                            return Ok(());
+                        }
+                        Err(e) => return Err(e),
+                    };
                     if !self.write_path(copy_path, &copy_bytes, "", None).await? {
                         skipped_dirty.push(copy_path.clone());
                         return Ok(());
@@ -1166,6 +1208,9 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             self.signed_put(&path, &bytes).await?;
             journal.sealed_manifest = None;
             self.save_journal(&journal).await?;
+            // Resend is a push commit for the pin (revision point 1/5).
+            state.head = Some(existing.clone());
+            self.save_state(&state).await?;
             report.published = existing.parse().ok();
         }
         // Seed the rollback pin from the pairing anchor on first round.
@@ -1199,7 +1244,9 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             texts: remote.texts.clone(),
             conflicts: Vec::new(),
         };
-        let (local, new_index) = self.scan_local(&state.local_index).await?;
+        let (local, new_index, scan1_ms) = self
+            .scan_local(&state.local_index, state.last_scan_ms)
+            .await?;
         // Planner inputs are hash-only; texts load on demand for paths
         // both sides changed, through the loader map filled below.
         let mut base_states: FileStates = BTreeMap::new();
@@ -1280,8 +1327,10 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             date: &today,
         };
         let plans = plan_paths(&base_states, &ours_states, &theirs_states, &names, &loader)?;
-        // Header-version precheck for every blob the apply will fetch:
-        // an unknown version stops the round before any write.
+        // Header-version precheck for blobs the apply will fetch: an
+        // unknown version skips only its path (previous base kept) and
+        // stops the push; the rest of the pull still commits (§7.4 revision 7).
+        let mut version_skipped: BTreeSet<String> = BTreeSet::new();
         for plan in &plans {
             let needs_fetch = matches!(
                 plan.action,
@@ -1293,55 +1342,187 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     match self.precheck_blob(blob_id).await {
                         Ok(()) => {}
                         Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
+                            version_skipped.insert(plan.path.clone());
                             report.stopped_unknown_version = true;
-                            report.head = state.head.as_ref().and_then(|h| h.parse().ok());
-                            return Ok(report);
+                            break;
                         }
                         Err(e) => return Err(e),
                     }
                 }
             }
         }
+        let mut working = old_snapshot.clone();
+        for path in old_snapshot.keys() {
+            if !remote.files.contains_key(path) && !local.contains_key(path) {
+                working.remove(path);
+            }
+        }
         for plan in &plans {
-            self.apply_plan(plan, &local, &remote, &mut report.skipped_dirty)
-                .await?;
-            if let Some(kind) = plan.conflict {
-                let copy_path = match &plan.action {
-                    PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
-                    _ => None,
-                };
-                if !report
+            let copy_path = match &plan.action {
+                PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
+                _ => None,
+            };
+            if let Some(kind) = plan.conflict
+                && !report
                     .conflicts
                     .iter()
                     .any(|c| c.path == plan.path && c.kind == kind)
-                {
-                    report.conflicts.push(ConflictRecord {
-                        path: plan.path.clone(),
-                        kind,
-                        copy_path,
-                    });
-                }
-            }
-        }
-        // Pull commit: remote snapshot with skipped/placeholder paths
-        // restored to their previous base entries (or absence).
-        let skipped: BTreeSet<&str> = report.skipped_dirty.iter().map(String::as_str).collect();
-        let (post_local, post_index) = self.scan_local(&new_index).await?;
-        let mut pull_snapshot: BTreeMap<String, ManifestEntry> = BTreeMap::new();
-        for (path, entry) in &remote.files {
-            if skipped.contains(path.as_str()) || entry.b.is_empty() {
-                if let Some(prev) = old_snapshot.get(path) {
-                    pull_snapshot.insert(path.clone(), prev.clone());
-                }
-            } else {
-                pull_snapshot.insert(path.clone(), entry.clone());
-            }
-        }
-        for path in &skipped {
-            if !pull_snapshot.contains_key(*path)
-                && let Some(prev) = old_snapshot.get(*path)
             {
-                pull_snapshot.insert((*path).to_string(), prev.clone());
+                report.conflicts.push(ConflictRecord {
+                    path: plan.path.clone(),
+                    kind,
+                    copy_path: copy_path.clone(),
+                });
+            }
+            if version_skipped.contains(&plan.path) {
+                report.skipped_dirty.push(plan.path.clone());
+                continue;
+            }
+            let resulting_hash = match &plan.action {
+                PlannedAction::TakeTheirs => remote
+                    .files
+                    .get(&plan.path)
+                    .map_or_else(String::new, |e| e.h.clone()),
+                PlannedAction::Merged(text)
+                | PlannedAction::ConflictCopy {
+                    merged_text: Some(text),
+                    ..
+                } => content_hash(text.as_bytes()).to_string(),
+                _ => local
+                    .get(&plan.path)
+                    .map_or_else(String::new, |f| f.hash.clone()),
+            };
+            let existing_intent = journal
+                .apply_intents
+                .iter()
+                .find(|i| i.path == plan.path)
+                .cloned();
+            let path_done = existing_intent.as_ref().is_some_and(|intent| {
+                if intent.hash.is_empty() {
+                    !local.contains_key(&plan.path)
+                } else {
+                    local.get(&plan.path).is_some_and(|f| f.hash == intent.hash)
+                }
+            });
+            let copy_done =
+                existing_intent
+                    .as_ref()
+                    .is_some_and(|intent| match &intent.copy_path {
+                        None => true,
+                        Some(copy) => {
+                            let copy_entry = remote
+                                .files
+                                .get(copy)
+                                .or_else(|| remote.files.get(&plan.path));
+                            local.get(copy).is_some_and(|f| {
+                                copy_entry.is_some_and(|e| e.h == f.hash || e.b.is_empty())
+                            })
+                        }
+                    });
+            let resumed = path_done && copy_done;
+            // A copy already written pre-crash is reused as-is (revision 2):
+            // the planner's fresh copy name must not mint a second copy.
+            let copy_path = if copy_done {
+                existing_intent.and_then(|i| i.copy_path).or(copy_path)
+            } else {
+                copy_path
+            };
+            let writes = !matches!(plan.action, PlannedAction::KeepOurs);
+            if !resumed && writes {
+                journal.apply_intents.retain(|i| i.path != plan.path);
+                journal.apply_intents.push(ApplyIntent {
+                    path: plan.path.clone(),
+                    hash: resulting_hash.clone(),
+                    copy_path: copy_path.clone(),
+                });
+                self.save_journal(&journal).await?;
+                let skipped_before = report.skipped_dirty.len();
+                self.apply_plan(plan, &local, &remote, &mut report.skipped_dirty, copy_done)
+                    .await?;
+                if report.skipped_dirty.len() > skipped_before {
+                    journal.apply_intents.retain(|i| i.path != plan.path);
+                    self.save_journal(&journal).await?;
+                    continue;
+                }
+            }
+            // Per-path commit: base entry + hash-checked base text, then
+            // state saved and intent cleared (round transaction revision 2).
+            match &plan.action {
+                PlannedAction::TakeTheirs => {
+                    if let Some(entry) = remote.files.get(&plan.path) {
+                        working.insert(plan.path.clone(), entry.clone());
+                    } else {
+                        working.remove(&plan.path);
+                        self.state_store
+                            .delete(&base_key(self.session.vault_id, &plan.path))
+                            .await?;
+                    }
+                }
+                PlannedAction::ConflictCopy { copy_path, .. } => {
+                    if let Some(entry) = remote
+                        .files
+                        .get(copy_path)
+                        .or_else(|| remote.files.get(&plan.path))
+                    {
+                        working.insert(copy_path.clone(), entry.clone());
+                    }
+                }
+                _ => {}
+            }
+            for key_path in std::iter::once(&plan.path).chain(copy_path.iter()) {
+                if let Some(entry) = working.get(key_path).cloned()
+                    && let Ok(vault_path) = VaultPath::new(key_path)
+                    && let Ok(bytes) = self.vault.read(&vault_path).await
+                    && content_hash(&bytes).to_string() == entry.h
+                {
+                    self.state_store
+                        .put(&base_key(self.session.vault_id, key_path), &bytes)
+                        .await?;
+                }
+            }
+            journal.apply_intents.retain(|i| i.path != plan.path);
+            state.snapshot = working.clone();
+            self.save_state(&state).await?;
+            self.save_journal(&journal).await?;
+        }
+        let (post_local, post_index, scan2_ms) = self.scan_local(&new_index, scan1_ms).await?;
+        let pull_snapshot = working;
+        let skipped: BTreeSet<&str> = report.skipped_dirty.iter().map(String::as_str).collect();
+        // Prune sealed manifests behind the newest snapshot every head
+        // descends from (bounded fold, §7.4 revision 3).
+        {
+            let mut common: Option<BTreeSet<String>> = None;
+            for head in &folded.heads {
+                let reach = reachable_from(&graph, std::slice::from_ref(head));
+                common = Some(match common {
+                    None => reach,
+                    Some(prev) => prev.intersection(&reach).cloned().collect(),
+                });
+            }
+            let common_set = common.unwrap_or_default();
+            let candidates: Vec<&String> = common_set
+                .iter()
+                .filter(|id| graph.get(*id).is_some_and(|n| n.snapshot.is_some()))
+                .collect();
+            if let Some(snap_id) = candidates.into_iter().max_by_key(|id| {
+                (
+                    reachable_from(&graph, std::slice::from_ref(id)).len(),
+                    (*id).clone(),
+                )
+            }) {
+                let keep_from = reachable_from(&graph, std::slice::from_ref(snap_id));
+                let drop_ids: Vec<String> = state
+                    .manifest_ids
+                    .iter()
+                    .filter(|id| keep_from.contains(*id) && *id != snap_id)
+                    .cloned()
+                    .collect();
+                for id in &drop_ids {
+                    self.state_store
+                        .delete(&sealed_key(self.session.vault_id, id))
+                        .await?;
+                }
+                state.manifest_ids.retain(|id| !drop_ids.contains(id));
             }
         }
         state.cursor = last_good_cursor;
@@ -1353,9 +1534,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         state.epoch = state.epoch.max(folded.epoch);
         state.since_snapshot = folded.since_snapshot;
         state.local_index = post_index.clone();
+        state.last_scan_ms = scan2_ms;
         self.save_state(&state).await?;
-        self.save_base_texts(&post_local, &pull_snapshot, &old_snapshot, &skipped)
-            .await?;
         if stopped || self.read_only {
             report.head = state.head.as_ref().and_then(|h| h.parse().ok());
             return Ok(report);
@@ -1393,7 +1573,18 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 .delete(&base_key(self.session.vault_id, path))
                 .await?;
         }
-        if !changed.is_empty() || !deleted.is_empty() || journal.sealed_manifest.is_some() {
+        let heads_converged = folded.heads.len() > 1
+            && folded.heads.iter().all(|head| {
+                graph.get(head).is_some_and(|node| {
+                    let mut parents = node.parents.clone();
+                    parents.sort();
+                    let mut heads_sorted = folded.heads.clone();
+                    heads_sorted.sort();
+                    parents == heads_sorted
+                })
+            });
+        let merge_needed = folded.heads.len() > 1 && !heads_converged;
+        if !changed.is_empty() || !deleted.is_empty() || merge_needed {
             let (published, roster, since) = self
                 .publish_manifest(
                     &mut journal,
@@ -1418,44 +1609,6 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         self.save_state(&state).await?;
         report.head = state.head.as_ref().and_then(|h| h.parse().ok());
         Ok(report)
-    }
-
-    /// Stores base texts for applied paths whose bytes hash to their
-    /// committed entry, and drops base keys for applied deletions.
-    async fn save_base_texts(
-        &self,
-        local: &BTreeMap<String, LocalFile>,
-        committed: &BTreeMap<String, ManifestEntry>,
-        old_snapshot: &BTreeMap<String, ManifestEntry>,
-        skipped: &BTreeSet<&str>,
-    ) -> Result<(), EngineError> {
-        for (path, entry) in committed {
-            if skipped.contains(path.as_str()) {
-                continue;
-            }
-            let unchanged = old_snapshot
-                .get(path)
-                .is_some_and(|old| old.h == entry.h && old.b == entry.b);
-            if unchanged {
-                continue;
-            }
-            if let Some(file) = local.get(path)
-                && let Some(bytes) = &file.bytes
-                && content_hash(bytes).to_string() == entry.h
-            {
-                self.state_store
-                    .put(&base_key(self.session.vault_id, path), bytes)
-                    .await?;
-            }
-        }
-        for path in old_snapshot.keys() {
-            if !committed.contains_key(path) && !skipped.contains(path.as_str()) {
-                self.state_store
-                    .delete(&base_key(self.session.vault_id, path))
-                    .await?;
-            }
-        }
-        Ok(())
     }
 }
 

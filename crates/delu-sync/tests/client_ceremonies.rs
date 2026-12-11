@@ -10,7 +10,7 @@ use delu_crypt::{
 };
 use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, MemorySecretStore, PortFuture,
-    SequenceRandomSource,
+    SecretStore, SequenceRandomSource,
 };
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity};
 use delu_sync::manifest::SnapshotManifest;
@@ -187,7 +187,10 @@ fn qr_pair_converges() {
     let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
     let mut created = create_sync(&mut a);
     // Committing again (lost response) resumes instead of failing (I2).
-    futures::executor::block_on(a.commit_create(&mut created)).expect("resume commit");
+    assert_eq!(
+        futures::executor::block_on(a.commit_create(&mut created)).expect("resume commit"),
+        created.snapshot_blob_id
+    );
     let vault_id = created.session.vault_id;
 
     let invite =
@@ -209,8 +212,13 @@ fn qr_pair_converges() {
     assert_eq!(join_payload.device_name, "Phone");
     assert_eq!(join_payload.ed_public, identity_b.ed_pub());
     let head = created.session.head_manifest_id.expect("creator head");
-    futures::executor::block_on(a.approve_pairing(&created.session, &decoded, &join_payload, head))
-        .expect("approve");
+    futures::executor::block_on(a.approve_pairing(
+        &mut created.session,
+        &decoded,
+        &join_payload,
+        head,
+    ))
+    .expect("approve");
     let session_b =
         futures::executor::block_on(b.collect_pairing(&progress, &identity_b)).expect("collect");
     assert_eq!(
@@ -222,10 +230,8 @@ fn qr_pair_converges() {
 
     // B publishes a snapshot with only its own verified roster entry (I4:
     // never copied from the server device list).
-    let blob = futures::executor::block_on(
-        b.publish_roster_snapshot(&session_b, &std::collections::BTreeMap::new()),
-    )
-    .expect("publish roster");
+    let blob = futures::executor::block_on(b.publish_roster_snapshot(&session_b, &dummy_files()))
+        .expect("publish roster");
     let bytes = h.stored_blob(&vault_id, &blob);
     let opened = open(
         created.session.vault_key.as_bytes(),
@@ -238,15 +244,10 @@ fn qr_pair_converges() {
     let manifest = SnapshotManifest::decode(&opened.plaintext).expect("snapshot");
     assert_eq!(manifest.roster.len(), 1);
     assert!(manifest.roster.iter().any(|r| r.name == "Phone"));
-    // The approver appends the joiner it opened and approved, then publishes.
-    created
-        .session
-        .roster
-        .push(delu_sync::client::approved_roster_entry(&join_payload));
-    let blob_a = futures::executor::block_on(
-        a.publish_roster_snapshot(&created.session, &std::collections::BTreeMap::new()),
-    )
-    .expect("publish approver roster");
+    // approve_pairing already appended the joiner to the approver roster.
+    let blob_a =
+        futures::executor::block_on(a.publish_roster_snapshot(&created.session, &dummy_files()))
+            .expect("publish approver roster");
     let bytes_a = h.stored_blob(&vault_id, &blob_a);
     let opened_a = open(
         created.session.vault_key.as_bytes(),
@@ -257,7 +258,7 @@ fn qr_pair_converges() {
     )
     .expect("open approver snapshot");
     let manifest_a = SnapshotManifest::decode(&opened_a.plaintext).expect("snapshot a");
-    assert_eq!(manifest_a.roster.len(), 2);
+    assert_eq!(manifest_a.roster.len(), 2, "roster={:?}", manifest_a.roster);
     assert!(manifest_a.roster.iter().any(|r| r.name == "Phone"));
     assert!(manifest_a.roster.iter().any(|r| r.name == "Laptop"));
 
@@ -316,7 +317,7 @@ fn recover_from_empty_converges_and_wrong_key_fails() {
 fn manual_pairing_over_http_and_wrong_code_fails() {
     let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
     let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = create_sync(&mut a);
+    let mut created = create_sync(&mut a);
     let vault_id = created.session.vault_id;
     let head = created.session.head_manifest_id.expect("head");
 
@@ -358,7 +359,7 @@ fn manual_pairing_over_http_and_wrong_code_fails() {
             .expect("poll manual join");
     assert_eq!(join_payload.ed_public, identity_b.ed_pub());
     futures::executor::block_on(a.approve_manual(
-        &created.session,
+        &mut created.session,
         ctx,
         &pake_b,
         &join_payload,
@@ -523,4 +524,69 @@ fn ticking_clock_signed_requests_verify() {
     let invite = futures::executor::block_on(client.open_pairing(&prepared.session))
         .expect("signed call under ticking clock");
     assert_eq!(invite.vault_id, prepared.session.vault_id);
+}
+
+fn dummy_files() -> std::collections::BTreeMap<String, delu_sync::manifest::ManifestEntry> {
+    std::collections::BTreeMap::from([(
+        "note.md".to_string(),
+        delu_sync::manifest::ManifestEntry::from_chunks(&[], b""),
+    )])
+}
+
+#[test]
+fn pending_vault_never_loads_and_finish_pending_resolves() {
+    let (h, secrets_a, _secrets_b, mut rng_a, mut _rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
+    let vault_id = prepared.session.vault_id;
+    // Prepared but uncommitted: load_session reports no session (N1).
+    assert!(
+        futures::executor::block_on(a.load_session(vault_id))
+            .unwrap()
+            .is_none()
+    );
+    // finish_pending against a server that has no such vault discards it.
+    assert!(
+        futures::executor::block_on(a.finish_pending(vault_id))
+            .unwrap()
+            .is_none()
+    );
+    drop(a);
+    let fresh = futures::executor::block_on(DeviceIdentity::load_or_create(
+        &secrets_a, &mut rng_a, vault_id,
+    ))
+    .unwrap();
+    assert_ne!(fresh.ed_pub(), prepared.session.identity.ed_pub());
+    // Prepare + commit again (new keys): loads fine afterwards.
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut prepared2 = futures::executor::block_on(a.prepare_vault()).expect("prepare2");
+    let head = futures::executor::block_on(a.commit_create(&mut prepared2)).expect("commit2");
+    assert_eq!(prepared2.session.head_manifest_id, Some(head));
+    assert_eq!(head, prepared2.snapshot_blob_id);
+    let loaded = futures::executor::block_on(a.load_session(prepared2.session.vault_id))
+        .unwrap()
+        .expect("committed session loads");
+    assert_eq!(
+        loaded.vault_key.as_bytes(),
+        prepared2.session.vault_key.as_bytes()
+    );
+    // Simulate crash-after-commit (marker still present): finish_pending
+    // asks the server, finds the vault, clears the marker, loads.
+    futures::executor::block_on(secrets_a.set(
+        &format!("delu-sync/{}/pending", prepared2.session.vault_id),
+        delu_ports::SecretValue::new("1"),
+    ))
+    .unwrap();
+    assert!(
+        futures::executor::block_on(a.load_session(prepared2.session.vault_id))
+            .unwrap()
+            .is_none()
+    );
+    let finished = futures::executor::block_on(a.finish_pending(prepared2.session.vault_id))
+        .unwrap()
+        .expect("finish finds committed vault");
+    assert_eq!(
+        finished.vault_key.as_bytes(),
+        prepared2.session.vault_key.as_bytes()
+    );
 }

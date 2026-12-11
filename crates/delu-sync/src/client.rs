@@ -289,6 +289,12 @@ pub struct PreparedVault {
     pub session: VaultSession,
     /// The generated recovery key, shown once and never stored by Delu Sync.
     pub recovery_key: RecoveryKey,
+    /// Snapshot blob id chosen at prepare time: commit retries reuse it
+    /// (verification N2), so a repeat commit cannot publish a second root.
+    pub snapshot_blob_id: delu_crypt::BlobId,
+    /// The sealed creation snapshot, sealed once at prepare time and
+    /// resent byte-for-byte by every commit attempt.
+    pub snapshot_sealed: Vec<u8>,
 }
 
 /// In-progress QR pairing on the joiner side. The ephemeral secret and pair
@@ -621,6 +627,20 @@ impl<'a, R: RandomSource> Client<'a, R> {
         Ok(())
     }
 
+    /// Persists the session's verified roster (`roster/<vault>`), so an
+    /// approver's roster survives restart (verification N3).
+    async fn save_roster(
+        &mut self,
+        vault_id: VaultId,
+        roster: &[crate::manifest::RosterEntry],
+    ) -> Result<(), ClientError> {
+        let text = serde_json::to_string(roster).map_err(|_| ClientError::BadResponse)?;
+        self.secrets
+            .set(&secret_key(vault_id, "roster"), SecretValue::new(text))
+            .await?;
+        Ok(())
+    }
+
     /// Loads a stored session for `vault_id`, if this device has one.
     ///
     /// # Errors
@@ -630,6 +650,15 @@ impl<'a, R: RandomSource> Client<'a, R> {
         &mut self,
         vault_id: VaultId,
     ) -> Result<Option<VaultSession>, ClientError> {
+        // A prepared-but-uncommitted vault never loads as enrolled (N1).
+        if self
+            .secrets
+            .get(&secret_key(vault_id, "pending"))
+            .await?
+            .is_some()
+        {
+            return Ok(None);
+        }
         let stored = self.secrets.get(&secret_key(vault_id, "identity")).await?;
         let wrapped = self.secrets.get(&secret_key(vault_id, "vault-key")).await?;
         let Some(stored) = stored else {
@@ -650,16 +679,68 @@ impl<'a, R: RandomSource> Client<'a, R> {
             &*decode32_zeroizing(ed_text)?,
             &*decode32_zeroizing(x_text)?,
         );
+        let roster = match self.secrets.get(&secret_key(vault_id, "roster")).await? {
+            Some(value) => {
+                serde_json::from_str(value.expose()).map_err(|_| ClientError::BadResponse)?
+            }
+            None => vec![own_roster_entry(&identity, &self.config.device_name)],
+        };
         let (epoch, vault_key) =
             unwrap_vault_key_self(&identity.x_secret, vault_id, &b64_decode(wrapped.expose())?)?;
         Ok(Some(VaultSession {
             vault_id,
             epoch,
             head_manifest_id: None,
-            roster: vec![own_roster_entry(&identity, &self.config.device_name)],
+            roster,
             identity,
             vault_key,
         }))
+    }
+
+    /// Discards a prepared-but-uncommitted vault's local records (N1).
+    ///
+    /// # Errors
+    /// [`ClientError::Transport`] on storage failure.
+    pub async fn discard_prepared(&mut self, vault_id: VaultId) -> Result<(), ClientError> {
+        for part in ["pending", "identity", "vault-key", "roster"] {
+            self.secrets.delete(&secret_key(vault_id, part)).await?;
+        }
+        Ok(())
+    }
+
+    /// Finishes or discards a pending vault after restart (N1): asks the
+    /// server once — the slot exists only if creation committed, in which
+    /// case the stored session loads; otherwise the prepared records are
+    /// discarded and no session is returned.
+    ///
+    /// # Errors
+    /// [`ClientError`] on transport failure or a malformed stored record.
+    pub async fn finish_pending(
+        &mut self,
+        vault_id: VaultId,
+    ) -> Result<Option<VaultSession>, ClientError> {
+        if self
+            .secrets
+            .get(&secret_key(vault_id, "pending"))
+            .await?
+            .is_none()
+        {
+            return self.load_session(vault_id).await;
+        }
+        let slot_path = format!("/v1/vaults/{vault_id}/slot");
+        match self.call_json("GET", &slot_path, b"", None, false).await {
+            Ok(_) => {
+                self.secrets
+                    .delete(&secret_key(vault_id, "pending"))
+                    .await?;
+                self.load_session(vault_id).await
+            }
+            Err(ClientError::Rejected { status: 404, .. }) => {
+                self.discard_prepared(vault_id).await?;
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Step one of creating a vault (review I2): generates the identity,
@@ -674,6 +755,11 @@ impl<'a, R: RandomSource> Client<'a, R> {
         let vault_id = VaultId::generate(self.rng)?;
         let vault_key = VaultKey::generate(self.rng)?;
         let recovery_key = RecoveryKey::generate(self.rng)?;
+        // Pending marker first (verification N1): until commit clears it,
+        // load_session reports no session for this vault.
+        self.secrets
+            .set(&secret_key(vault_id, "pending"), SecretValue::new("1"))
+            .await?;
         self.save_device(vault_id, &identity, &vault_key, 1).await?;
         let session = VaultSession {
             vault_id,
@@ -683,9 +769,33 @@ impl<'a, R: RandomSource> Client<'a, R> {
             identity,
             vault_key,
         };
+        self.save_roster(vault_id, &session.roster).await?;
+        let snapshot = SnapshotManifest {
+            v: crate::manifest::MANIFEST_VERSION,
+            key_epoch: 1,
+            at: self.clock.now_ms(),
+            device: device_fingerprint_text(&session.identity.ed_pub()),
+            device_name: self.config.device_name.clone(),
+            parents: Vec::new(),
+            files: BTreeMap::new(),
+            roster: session.roster.clone(),
+            extra: serde_json::Map::new(),
+        };
+        let snapshot_blob_id = BlobId::generate(self.rng)?;
+        let snapshot_sealed = delu_crypt::seal(
+            self.rng,
+            session.vault_key.as_bytes(),
+            Kind::SnapshotManifest,
+            1,
+            vault_id,
+            snapshot_blob_id,
+            &snapshot.encode(),
+        )?;
         Ok(PreparedVault {
             session,
             recovery_key,
+            snapshot_blob_id,
+            snapshot_sealed,
         })
     }
 
@@ -730,11 +840,23 @@ impl<'a, R: RandomSource> Client<'a, R> {
             }) if code == "vault_exists" => {}
             Err(e) => return Err(e),
         }
-        let head = self
-            .publish_roster_snapshot(&prepared.session, &BTreeMap::new())
+        // Publish the prepare-time sealed snapshot byte-for-byte: a retry
+        // after a lost response reuses the same blob id and bytes, so the
+        // server answers ExistsSame instead of a second root (N2).
+        let snapshot_path = format!("/v1/vaults/{vault_id}/blobs/{}", prepared.snapshot_blob_id);
+        self.call(
+            "PUT",
+            &snapshot_path,
+            &prepared.snapshot_sealed,
+            Some(identity),
+            false,
+        )
+        .await?;
+        self.secrets
+            .delete(&secret_key(vault_id, "pending"))
             .await?;
-        prepared.session.head_manifest_id = Some(head);
-        Ok(head)
+        prepared.session.head_manifest_id = Some(prepared.snapshot_blob_id);
+        Ok(prepared.snapshot_blob_id)
     }
 
     /// Recovers into a vault with no enrolled device left: fetches the slot,
@@ -826,6 +948,11 @@ impl<'a, R: RandomSource> Client<'a, R> {
         session: &VaultSession,
         files: &BTreeMap<String, ManifestEntry>,
     ) -> Result<BlobId, ClientError> {
+        if files.is_empty() {
+            return Err(ClientError::WrongState(
+                "only the engine writes snapshots after creation; pass the folded files",
+            ));
+        }
         let mut roster = session.roster.clone();
         let own = own_roster_entry(&session.identity, &self.config.device_name);
         match roster.iter_mut().find(|r| r.fingerprint == own.fingerprint) {
@@ -905,6 +1032,9 @@ impl<'a, R: RandomSource> Client<'a, R> {
         identity: &DeviceIdentity,
         device_name: &str,
     ) -> Result<JoinProgress, ClientError> {
+        if invite.server_origin.trim_end_matches('/') != self.origin() {
+            return Err(ClientError::WrongState("invite names a different server"));
+        }
         let ctx = Self::ctx_of(invite);
         let ephemeral_secret = generate_wrap_secret(self.rng)?;
         let pair_key = pair_key(&invite.secret, ctx)?;
@@ -1041,7 +1171,7 @@ impl<'a, R: RandomSource> Client<'a, R> {
     /// [`ClientError`] on transport failure, a server refusal, or a malformed response.
     pub async fn approve_pairing(
         &mut self,
-        session: &VaultSession,
+        session: &mut VaultSession,
         invite: &PairingInvite,
         joiner: &JoinPayload,
         head_manifest_id: BlobId,
@@ -1070,6 +1200,15 @@ impl<'a, R: RandomSource> Client<'a, R> {
             .into_bytes();
         self.call("POST", &path, &body, Some(&session.identity), false)
             .await?;
+        let entry = approved_roster_entry(joiner);
+        if !session
+            .roster
+            .iter()
+            .any(|r| r.fingerprint == entry.fingerprint)
+        {
+            session.roster.push(entry);
+        }
+        self.save_roster(session.vault_id, &session.roster).await?;
         Ok(())
     }
 
@@ -1162,7 +1301,7 @@ impl<'a, R: RandomSource> Client<'a, R> {
     /// [`ClientError`] on transport failure, a server refusal, or a malformed response.
     pub async fn approve_manual(
         &mut self,
-        session: &VaultSession,
+        session: &mut VaultSession,
         ctx: PairContext,
         pake_key: &[u8; 32],
         joiner: &JoinPayload,
@@ -1191,6 +1330,15 @@ impl<'a, R: RandomSource> Client<'a, R> {
             .into_bytes();
         self.call("POST", &path, &body, Some(&session.identity), false)
             .await?;
+        let entry = approved_roster_entry(joiner);
+        if !session
+            .roster
+            .iter()
+            .any(|r| r.fingerprint == entry.fingerprint)
+        {
+            session.roster.push(entry);
+        }
+        self.save_roster(session.vault_id, &session.roster).await?;
         Ok(())
     }
 

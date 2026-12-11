@@ -31,7 +31,7 @@ impl GraphManifest {
         Self {
             epoch: snapshot.key_epoch,
             at: snapshot.at,
-            parents: Vec::new(),
+            parents: snapshot.parents.clone(),
             snapshot: Some(snapshot),
             delta: None,
         }
@@ -162,19 +162,40 @@ impl NodeSnap {
     }
 }
 
-fn common_ancestor(
-    ancestors: &BTreeMap<String, BTreeSet<String>>,
-    depth: &BTreeMap<String, usize>,
-    parents: &[String],
+/// The structural common ancestor of `heads`: a shared ancestor that is
+/// not an ancestor of any other shared ancestor (maximal ones), smallest
+/// id breaking ties, `None` when the heads share no ancestor (§7.4
+/// revision — clock time and DAG depth never decide).
+#[must_use]
+pub fn common_ancestor(
+    graph: &BTreeMap<String, GraphManifest>,
+    heads: &[String],
 ) -> Option<String> {
-    let mut common: BTreeSet<String> = ancestors.get(parents.first()?)?.clone();
-    for parent in &parents[1..] {
-        let set = ancestors.get(parent)?;
-        common = common.intersection(set).cloned().collect();
+    let mut common: Option<BTreeSet<String>> = None;
+    for head in heads {
+        let reach = reachable_from(graph, std::slice::from_ref(head));
+        common = Some(match common {
+            None => reach,
+            Some(prev) => prev.intersection(&reach).cloned().collect(),
+        });
     }
+    let common = common?;
+    let ancestors_of: BTreeMap<String, BTreeSet<String>> = common
+        .iter()
+        .map(|id| (id.clone(), reachable_from(graph, std::slice::from_ref(id))))
+        .collect();
     common
-        .into_iter()
-        .max_by_key(|id| (depth.get(id).copied().unwrap_or(0), id.clone()))
+        .iter()
+        .filter(|candidate| {
+            !common.iter().any(|other| {
+                other != *candidate
+                    && ancestors_of
+                        .get(other)
+                        .is_some_and(|set| set.contains(*candidate))
+            })
+        })
+        .min()
+        .cloned()
 }
 
 /// Computes every manifest's snapshot by parentage (§7.4 replay):
@@ -187,8 +208,6 @@ fn compute_snapshots(
 ) -> Result<BTreeMap<String, NodeSnap>, GraphError> {
     let order = topo_order(graph)?;
     let mut memo: BTreeMap<String, NodeSnap> = BTreeMap::new();
-    let mut ancestors: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut depth: BTreeMap<String, usize> = BTreeMap::new();
     for id in &order {
         let Some(node) = graph.get(id) else { continue };
         let snap = if let Some(snapshot) = &node.snapshot {
@@ -203,7 +222,7 @@ fn compute_snapshots(
             let mut base = match node.parents.len() {
                 1 => memo.get(&node.parents[0]).cloned().unwrap_or_default(),
                 n if n > 1 => {
-                    let anc = common_ancestor(&ancestors, &depth, &node.parents);
+                    let anc = common_ancestor(graph, &node.parents);
                     let base_files = anc
                         .as_ref()
                         .and_then(|a| memo.get(a))
@@ -252,23 +271,6 @@ fn compute_snapshots(
         } else {
             NodeSnap::empty()
         };
-        let mut own_ancestors: BTreeSet<String> = node.parents.iter().cloned().collect();
-        for parent in &node.parents {
-            if let Some(parent_ancestors) = ancestors.get(parent) {
-                own_ancestors.extend(parent_ancestors.iter().cloned());
-            }
-        }
-        own_ancestors.insert(id.clone());
-        depth.insert(
-            id.clone(),
-            node.parents
-                .iter()
-                .filter_map(|p| depth.get(p))
-                .map(|d| d + 1)
-                .max()
-                .unwrap_or(0),
-        );
-        ancestors.insert(id.clone(), own_ancestors);
         memo.insert(id.clone(), snap);
     }
     Ok(memo)
