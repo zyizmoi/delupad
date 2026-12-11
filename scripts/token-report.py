@@ -82,6 +82,9 @@ def regressions(now, base, tol):
         rel(f"tokens per run {stat}", now["tokens_per_run"][stat], base["tokens_per_run"][stat])
         if now["cost_micro_usd_per_run"] and base.get("cost_micro_usd_per_run"):
             rel(f"cost per run {stat}", now["cost_micro_usd_per_run"][stat], base["cost_micro_usd_per_run"][stat])
+    if base.get("cost_micro_usd_per_run") and not now["cost_micro_usd_per_run"]:
+        # The baseline was priced and this run is not: the cost check cannot run, which must not pass silently.
+        found.append("cost per run: the baseline has cost data, this run has none (unpriced usage records)")
     if base.get("has_cache_data") and base.get("cache_hit_rate") is not None:
         hit = now["cache_hit_rate"] or 0.0
         if base["cache_hit_rate"] - hit > tol:

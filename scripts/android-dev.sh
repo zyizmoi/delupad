@@ -21,14 +21,16 @@ pkg=app.delu.pad
 # Serials of the devices that are online (state "device").
 devices() { adb devices | awk 'NR > 1 && $2 == "device" { print $1 }'; }
 
-serial=${ANDROID_SERIAL:-$(devices | head -1)}
+# An emulator unless ANDROID_SERIAL names a device: the first attached device may be someone's phone (the
+# owner's Pixel), and install -r would replace its build.
+serial=${ANDROID_SERIAL:-$(devices | grep '^emulator-' | head -1 || true)}
 if [ -z "$serial" ]; then
   emulator -list-avds | grep -qx "$avd" || { echo "no AVD named $avd (see emulator -list-avds)" >&2; exit 1; }
   logf=$root/target/android/emulator-$avd.log
-  echo "no device attached: booting $avd (output in $logf)"
+  echo "no emulator running (set ANDROID_SERIAL for a device): booting $avd (output in $logf)"
   emulator -avd "$avd" -no-audio >"$logf" 2>&1 &
   tries=0
-  until serial=$(devices | head -1) && [ -n "$serial" ]; do
+  until serial=$(devices | grep '^emulator-' | head -1) && [ -n "$serial" ]; do
     tries=$((tries + 1))
     [ $tries -lt 120 ] || { echo "$avd did not come online" >&2; exit 1; }
     sleep 2

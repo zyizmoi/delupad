@@ -45,7 +45,7 @@ dev-release *args:
 dev-demo *args:
     env "$@" scripts/mac-demo.sh
 
-# Release build bundled as target/delu-mac/Delu Pad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip).
+# Release build bundled as target/delu-mac/Delu Pad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip). Opening needs DELU_HOME on a scratch library, or DELU_OWNER_REAL_LIBRARY=1 for the owner's real one.
 app *args:
     env OPEN=1 "$@" scripts/mac-app.sh
 
@@ -123,7 +123,7 @@ fake-llm *args:
 
 # Dev API keys in the Keychain: forwards its arguments to scripts/keys.sh (e.g. just keys set anthropic).
 keys *args:
-    @if [ -x scripts/keys.sh ]; then scripts/keys.sh "$@"; else echo coming; fi
+    scripts/keys.sh "$@"
 
 # Show the version, or 'just version set 0.1.1' / 'just version check' (scripts/version.sh; the root Cargo.toml is the source).
 version *args:
@@ -149,6 +149,22 @@ test *args:
 test-queue:
     scripts/test-queue.sh
 
+# The app tests behind non-default features: the perf-hud and devtools render tests and the dev-keys settings tests. Owner-run: CI may not name the Perf HUD feature (scripts/test-dev-features.sh).
+test-dev-features:
+    scripts/test-dev-features.sh
+
+# The script self-tests: the Python unit tests in scripts/tests and tools/perf, the Pixel lock and clean-agents (CI's script-tests step). The keychain ones (test-dev-keys.sh, test-personal-keys.sh) stay by hand.
+test-scripts:
+    python3 -m unittest discover -s scripts/tests -p '*_test.py'
+    python3 -m unittest discover -s tools/perf -p 'test_*.py'
+    zsh scripts/test-pixel-lock.sh
+    scripts/test-clean-agents.sh
+    scripts/test-clean-agents-auto.sh
+
+# The Android IME edit helpers' unit tests on the host, plain rustc, no NDK or device (CI's android-ime-host step).
+test-android-ime:
+    scripts/test-android-ime.sh
+
 # The build stamp's rules: untracked files are clean, tracked changes are -dirty, the versionCode only grows (scripts/test-version.sh).
 test-version:
     scripts/test-version.sh
@@ -165,7 +181,7 @@ clippy-app:
 fmt *args:
     cargo xtask fmt "$@"
 
-# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, version, size ('just guard brand').
+# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, patches, secrets, version, size, screenshots ('just guard brand').
 guard *args:
     cargo xtask guard "$@"
 
