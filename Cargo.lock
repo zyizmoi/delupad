@@ -1658,6 +1658,7 @@ dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
  "delu-core",
+ "delu-crypt",
  "delu-embed",
  "delu-ports",
  "futures",

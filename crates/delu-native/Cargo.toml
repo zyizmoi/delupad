@@ -21,6 +21,7 @@ watch-live = []
 delu-ports = { path = "../delu-ports" }
 delu-core = { path = "../delu-core" }
 delu-embed = { path = "../delu-embed" }
+delu-crypt.workspace = true
 getrandom.workspace = true
 notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 notify-debouncer-mini = { version = "0.8", default-features = false }

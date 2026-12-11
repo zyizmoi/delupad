@@ -454,6 +454,10 @@ fn unencrypted_and_password_carrying_remotes_are_refused() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test ages a lock file on the real filesystem; native-only test"
+)]
 fn a_stale_lock_is_cleared_on_open_and_a_fresh_one_kept() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("Plan.md"), PLAN).unwrap();
