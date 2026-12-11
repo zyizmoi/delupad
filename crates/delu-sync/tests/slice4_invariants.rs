@@ -4224,6 +4224,188 @@ fn rm10_refused_conflict_copy_write_skips_note() {
     );
 }
 
+/// FI5/X8: a manifest entry whose path the vault port refuses
+/// (`sub/../up.md` from a key holder) is filtered with the synced set;
+/// rounds keep working and other files sync.
+#[test]
+fn x8_invalid_remote_path_skipped_rounds_continue() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let vault_a = MemoryVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"a\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let _ = (state_b, session_b);
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let parent = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [43; 16],
+        b"payload\n",
+        3,
+    );
+    let body = format!(
+        r#"{{"v":1,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"sub/../up.md":{entry},"zz-ok.md":{entry}}},"deletes":[]}}"#,
+        NOW + 1
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [44; 16],
+        &body,
+        4,
+    );
+    for n in 0..3 {
+        tick(&h, 5_000);
+        if n == 1 {
+            seed(
+                &vault_a,
+                "a.md",
+                b"a, edited locally and waiting to be pushed\n",
+            );
+        }
+        let report = try_round(&mut ea).expect("invalid remote path does not fail the round");
+        if n == 1 {
+            assert!(
+                report.published.is_some(),
+                "local edit still pushes: {report:?}"
+            );
+        }
+    }
+    assert_eq!(read_text(&vault_a, "zz-ok.md"), "payload\n");
+    assert!(
+        !ls(&vault_a).iter().any(|p| p.contains("up.md")),
+        "invalid path never written: {:?}",
+        ls(&vault_a)
+    );
+}
+
+/// FI5/X16: a remote path this device's filesystem refuses (I/O error
+/// on write) skips that path with a reason; other paths still sync in
+/// both directions.
+#[test]
+fn x16_unwritable_remote_file_name_skips_path_only() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let vault_a = MemoryVault::new();
+    let vault_b = CountingVault::new(None);
+    *vault_b.refuse.lock().unwrap() = Some("what is this?.md".to_string());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"a\n");
+    seed(&vault_a, "what is this?.md", b"fine on the laptop\n");
+    seed(&vault_a, "zz.md", b"zz\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    let mut first_report = None;
+    for n in 0..3 {
+        tick(&h, 5_000);
+        if n == 1 {
+            vault_b.seed("phone-note.md", b"written on the phone, never uploaded\n");
+        }
+        let report = try_round(&mut eb).expect("unwritable path does not fail the round");
+        if n == 0 {
+            first_report = Some(report);
+        }
+    }
+    let report = first_report.expect("first B report");
+    assert!(
+        report
+            .skip_reasons
+            .iter()
+            .any(|r| r.path == "what is this?.md"
+                && r.reason == delu_sync::engine::SkipReason::UnwritablePath),
+        "unwritable path skipped with reason: {report:?}"
+    );
+    let files_b = ls(&vault_b.inner);
+    assert!(
+        files_b.iter().any(|p| p == "zz.md"),
+        "zz.md arrived: {files_b:?}"
+    );
+    assert!(
+        files_b.iter().any(|p| p == "phone-note.md"),
+        "phone note present: {files_b:?}"
+    );
+    assert!(
+        !files_b.iter().any(|p| p == "what is this?.md"),
+        "refused name never written: {files_b:?}"
+    );
+    tick(&h, 5_000);
+    round(&mut ea);
+    assert_eq!(
+        read_text(&vault_a, "phone-note.md"),
+        "written on the phone, never uploaded\n",
+        "B's local note uploads despite the refused path"
+    );
+}
+
 /// RM11: a feed cursor that cycles between two values stops the round
 /// promptly instead of holding it open.
 #[test]
@@ -4545,6 +4727,7 @@ fn x15_stale_intent_without_copy_does_not_suppress_binary_keep_both() {
     seed(&vault_a, "img.bin", &[1u8; 64]);
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
     let mut created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
     let session_b = pair_device(
         &h,
         &secrets_a,
@@ -4578,12 +4761,19 @@ fn x15_stale_intent_without_copy_does_not_suppress_binary_keep_both() {
     round(&mut eb);
     seed(&vault_a, "img.bin", &[2u8; 64]);
     tick(&h, 5_000);
-    round(&mut ea);
-    // B's take-theirs round is killed at the write: intent journaled.
-    vault_b.arm(1);
+    let a_report = round(&mut ea);
+    // B's take-theirs round stops at the chunk fetch: intent journaled, round aborts.
+    let v2_blob = state_json(&state_a, &format!("state/{vault_id}"))["snapshot"]["img.bin"]["b"][0]
+        .as_str()
+        .expect("img blob id")
+        .to_string();
+    h.fail_next_get_of(&v2_blob);
     tick(&h, 5_000);
-    assert!(try_round(&mut eb).is_err(), "killed at the write");
-    vault_b.arm(0);
+    let kill_report = try_round(&mut eb);
+    assert!(
+        kill_report.is_err(),
+        "fetch kill leaves the intent journaled"
+    );
     seed(&vault_b.inner, "img.bin", &[3u8; 64]);
     tick(&h, 5_000);
     let report = round(&mut eb);
@@ -4627,6 +4817,7 @@ fn x15_stale_intent_without_copy_does_not_suppress_note_copy() {
     seed(&vault_a, "a.md", b"line one\n\npara\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
     let mut created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
     let session_b = pair_device(
         &h,
         &secrets_a,
@@ -4661,10 +4852,16 @@ fn x15_stale_intent_without_copy_does_not_suppress_note_copy() {
     seed(&vault_a, "a.md", b"line one\n\nlaptop para\n");
     tick(&h, 5_000);
     round(&mut ea);
-    vault_b.arm(1);
+    let v2_blob = state_json(&state_a, &format!("state/{vault_id}"))["snapshot"]["a.md"]["b"][0]
+        .as_str()
+        .expect("a.md blob id")
+        .to_string();
+    h.fail_next_get_of(&v2_blob);
     tick(&h, 5_000);
-    assert!(try_round(&mut eb).is_err(), "killed at the write");
-    vault_b.arm(0);
+    assert!(
+        try_round(&mut eb).is_err(),
+        "fetch kill leaves the intent journaled"
+    );
     seed(&vault_b.inner, "a.md", b"line one\n\nphone para\n");
     tick(&h, 5_000);
     let report = round(&mut eb);
