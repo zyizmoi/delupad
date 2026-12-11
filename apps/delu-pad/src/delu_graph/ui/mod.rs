@@ -572,8 +572,10 @@ impl Workspace {
         self.gx.fit_next = true;
     }
 
-    /// Switches the Graph's view (Links, Tensions, Proposed, Table). Each is a place in the history, so Back
-    /// steps through them in order; the one left keeps its focus and camera.
+    /// Switches the Graph's view (Links, Tensions, Proposed, Table). The view is a
+    /// position on the one Graph history entry, not a place of its own: the switch
+    /// retargets that entry in place (`NavHistory::visit`), so Back leaves the Graph
+    /// in one step from any view; the one left keeps its focus and camera.
     pub(crate) fn gx_set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.gx.mode == mode {
             return;
@@ -603,10 +605,6 @@ impl Workspace {
             return;
         }
         let mut cleared = self.gx.peek.take().is_some() || self.gx.path.take().is_some();
-        if !cleared && self.gx.mode != Mode::Graph {
-            self.gx_set_mode(Mode::Graph, cx);
-            cleared = true;
-        }
         if self.gx.focus_auto {
             // the open note that the Graph centred on, not a pick: leaving is one Esc
             self.gx.focus_auto = false;
@@ -614,6 +612,8 @@ impl Workspace {
             // the focus and its highlighted edge clear together, on one Esc
             let had_edge = self.gx.focus_edge.take().is_some();
             let had_focus = self.gx.selected.take().is_some();
+            // the phone's picked-note sheet closes with the pick it shows
+            self.gx.picked = false;
             cleared = cleared || had_edge || had_focus;
         }
         if cleared {
@@ -1201,6 +1201,15 @@ impl Workspace {
         ];
         self.gx.find_field = Some(f.clone());
         f
+    }
+
+    /// Whether the Find field holds the caret (the read-only half of `gx_find_cancel`,
+    /// for the Back ladder's layer check).
+    pub(crate) fn gx_find_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.gx
+            .find_field
+            .as_ref()
+            .is_some_and(|f| f.read(cx).is_focused(window))
     }
 
     /// The Find field has the caret: Esc empties it and gives the keys back to the page. False when it hasn't.

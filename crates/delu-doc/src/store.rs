@@ -4951,6 +4951,7 @@ impl Store {
         // its inode, keeps its id and all it had (pins, order …). One whose inode changed since
         // (saved meanwhile through another library: a save writes a new file) is found anew.
         let mut renamed: Vec<(String, String)> = vec![];
+        let mut renamed_ids: Vec<String> = vec![];
         if !found.partial && !self.inodes.is_empty() {
             let fresh: HashMap<(u64, u64), (&String, crate::file_ids::FileId)> = keys
                 .iter()
@@ -4982,6 +4983,7 @@ impl Store {
         }
         for (old, new) in &renamed {
             if let Some(a) = disk.remove(old) {
+                renamed_ids.push(a.id.clone());
                 disk.insert(new.clone(), a);
             }
         }
@@ -5007,7 +5009,16 @@ impl Store {
             });
         }
         let disk_left_out = !left_out.is_empty();
-        let mut dirty = disk_left_out || !gone.is_empty() || !renamed.is_empty();
+        // `dirty`: paths of notes already known changed or vanished (below). A merely
+        // added key is not dirty: no existing note moved, so its parsed entry (checked
+        // by stamp in the loop) still holds, and clearing it would re-read the whole
+        // library for one external addition.
+        // (Notes pointing at an added path are still dropped selectively below: a
+        // DocxXML link's resolved id is baked at parse, so it cannot see the new note.)
+        let mut added_paths: Vec<String> = vec![];
+        let mut added_ids: Vec<String> = vec![];
+        let mut added = false;
+        let dirty = disk_left_out || !gone.is_empty() || !renamed.is_empty();
         for key in &keys {
             if disk.contains_key(key) {
                 continue;
@@ -5039,14 +5050,63 @@ impl Store {
                     ..Attached::of(&id, &Meta::default())
                 },
             );
-            dirty = true;
+            added = true;
+            added_paths.push(key.trim_end_matches('/').to_string());
+            added_ids.push(id);
         }
-        if dirty {
+        if dirty || added {
             let local = self.local_state();
             let fresh = self.from_disk(&disk, &local);
             self.index = fresh;
-            // Paths changed: links parsed before may point elsewhere now.
-            self.parsed.clear();
+            // Paths added, moved or vanished: links parsed before may point elsewhere
+            // now, and a link that dangled may now resolve (a DocxXML link's target id is
+            // baked at parse). Drop only the entries that can have gone stale, and read
+            // those again in the loop: the moved or vanished notes themselves, and notes
+            // whose parsed links or file references point at a changed path (old or new).
+            // Everything else stands by stamp (its paths did not move, and nothing it
+            // points at changed), so one external add or rename does not re-read the
+            // library. A `[[…]]`-only embedder needs no re-read: its raw link text is
+            // matched by name against the listing as it now stands.
+            let changed_paths: HashSet<String> = renamed
+                .iter()
+                .flat_map(|(old, new)| [old.trim_end_matches('/'), new.trim_end_matches('/')])
+                .map(str::to_string)
+                .chain(
+                    gone.iter()
+                        .map(|(_, p)| p.trim_end_matches('/').to_string()),
+                )
+                .chain(left_out.iter().map(|p| p.trim_end_matches('/').to_string()))
+                .chain(added_paths.iter().cloned())
+                .collect();
+            let changed_ids: HashSet<&str> = renamed_ids
+                .iter()
+                .map(String::as_str)
+                .chain(gone.iter().map(|(id, _)| id.as_str()))
+                .chain(added_ids.iter().map(String::as_str))
+                .collect();
+            let stale: Vec<String> = self
+                .parsed
+                .iter()
+                .filter(|(id, (_, _, p))| {
+                    changed_ids.contains(id.as_str())
+                        || p.links.iter().any(|l| {
+                            changed_ids.contains(l.target.as_str())
+                                || changed_paths.contains(&l.target)
+                        })
+                        || p.files.iter().any(|h| {
+                            let dir = self
+                                .index
+                                .get(*id)
+                                .map(|m| parent_rel(&m.rel))
+                                .unwrap_or_default();
+                            layout::link_path(dir, h).is_some_and(|t| changed_paths.contains(&t))
+                        })
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in stale {
+                self.parsed.remove(&id);
+            }
         }
         let pending: HashSet<&str> = found.pending.iter().map(String::as_str).collect();
         // A folder that could not be read keeps what was listed in it.
@@ -5259,7 +5319,7 @@ impl Store {
         }
         // Not written (no lock): still seen here, the next `list` writes it.
         let mut wrote_gone = false;
-        if dirty && _lock.is_some() {
+        if (dirty || added) && _lock.is_some() {
             let _ = self.save_index();
             wrote_gone = !gone.is_empty() && self.write_gone(&gone).is_ok();
         }
@@ -12409,6 +12469,193 @@ mod tests {
         let entries = s.list();
         assert!(s.not_utf8().is_empty());
         assert!(entries.iter().any(|e| e.meta.rel == "Draft.md"));
+    }
+
+    /// A file added outside the app is read once, on the list that takes it in: no existing
+    /// note moved, so the parsed entries stand (by stamp), and the library is not re-read.
+    /// (The idle probe's 15k external addition took the whole library's reads with it.)
+    #[test]
+    fn an_added_file_is_read_once_not_the_library() {
+        let lib = Lib::new("added-read-once");
+        crate::vfs::create_dir_all(&lib.0).unwrap();
+        for name in ["甲.md", "乙.md"] {
+            crate::vfs::write(lib.0.join(name), b"# T\n\nText.\n").unwrap();
+        }
+        let mut s = lib.open();
+        let _ = s.list();
+        DOC_READS.with(|n| n.set(0));
+        crate::vfs::write(lib.0.join("丙.md"), b"# New\n\nAdded outside.\n").unwrap();
+        let entries = s.list();
+        assert!(entries.iter().any(|e| e.meta.rel == "丙.md"));
+        assert_eq!(
+            DOC_READS.with(|n| n.get()),
+            1,
+            "only the added note is read"
+        );
+        let _ = s.list();
+        assert_eq!(DOC_READS.with(|n| n.get()), 1, "and not read again");
+    }
+
+    /// A rename outside the app re-reads the renamed note and the notes pointing at it,
+    /// not the library: their parsed entries are the only ones a moved path stales.
+    #[test]
+    fn a_renamed_file_is_read_with_its_embedders_not_the_library() {
+        let lib = Lib::new("renamed-read-once");
+        crate::vfs::create_dir_all(&lib.0).unwrap();
+        crate::vfs::write(lib.0.join("甲.md"), b"# A\n\nText.\n").unwrap();
+        crate::vfs::write(lib.0.join("乙.md"), "[B](%E7%94%B2.md)\n".as_bytes()).unwrap();
+        crate::vfs::write(lib.0.join("丙.md"), b"# C\n\nOther.\n").unwrap();
+        let mut s = lib.open();
+        let _ = s.list();
+        DOC_READS.with(|n| n.set(0));
+        crate::vfs::rename(lib.0.join("甲.md"), lib.0.join("丁.md")).unwrap();
+        let entries = s.list();
+        assert!(entries.iter().any(|e| e.meta.rel == "丁.md"));
+        assert!(entries.iter().any(|e| e.meta.rel == "乙.md"));
+        assert_eq!(
+            DOC_READS.with(|n| n.get()),
+            2,
+            "only the renamed note and its embedder are read"
+        );
+    }
+
+    /// A dangling `[[…]]` and a dangling relative file link resolve the moment their notes
+    /// are added outside the app: `wiki_backlinks` matches the raw link text by stem
+    /// against the listing as it stands, and the note holding the relative file link is
+    /// re-read (its reference points at an added path), so no "unresolved" state strands.
+    #[test]
+    fn a_dangling_link_resolves_when_its_note_is_added() {
+        let (lib, mut s) = lib_with(
+            "dangling-added",
+            &[
+                ("乙.md", "See [[丙]] and [p](future/丁.md).\n"),
+                ("戊.md", "Other.\n"),
+            ],
+        );
+        let listed = s.list();
+        let b = listed
+            .iter()
+            .find(|e| e.meta.rel == "乙.md")
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(s.wiki_backlinks("丙"), vec![b.as_str()]);
+        DOC_READS.with(|n| n.set(0));
+        crate::vfs::write(lib.0.join("丙.md"), "# C\n").unwrap();
+        crate::vfs::create_dir_all(lib.0.join("future")).unwrap();
+        crate::vfs::write(lib.0.join("future/丁.md"), "# D\n").unwrap();
+        let entries = s.list();
+        assert!(entries.iter().any(|e| e.meta.rel == "丙.md"));
+        assert!(entries.iter().any(|e| e.meta.rel == "future/丁.md"));
+        assert_eq!(s.wiki_backlinks("丙"), vec![b.as_str()]);
+        let resolved = layout::link_path("", "future/丁.md").unwrap();
+        assert!(entries.iter().any(|e| e.meta.rel == resolved));
+        assert_eq!(
+            DOC_READS.with(|n| n.get()),
+            3,
+            "only the added notes and the linking note are read"
+        );
+    }
+
+    /// A rename that lands on a dangling link's target resolves it the same way, with only
+    /// the renamed note re-read (the linking note's raw `[[…]]` text needs no reparse).
+    #[test]
+    fn a_rename_resolves_a_dangling_link() {
+        let (lib, mut s) = lib_with(
+            "dangling-renamed-to",
+            &[
+                ("甲.md", "# A\n"),
+                ("乙.md", "See [[丁]].\n"),
+                ("丙.md", "Other.\n"),
+            ],
+        );
+        let listed = s.list();
+        let b = listed
+            .iter()
+            .find(|e| e.meta.rel == "乙.md")
+            .unwrap()
+            .id
+            .clone();
+        DOC_READS.with(|n| n.set(0));
+        crate::vfs::rename(lib.0.join("甲.md"), lib.0.join("丁.md")).unwrap();
+        let entries = s.list();
+        assert!(entries.iter().any(|e| e.meta.rel == "丁.md"));
+        assert_eq!(s.wiki_backlinks("丁"), vec![b.as_str()]);
+        assert_eq!(
+            DOC_READS.with(|n| n.get()),
+            1,
+            "only the renamed note is read; the linking note stands"
+        );
+    }
+
+    /// A rename away from a resolved link makes it dangle: no backlink claims the new name
+    /// for the old link, and the linking note (whose file reference pointed at the old
+    /// path) is re-read so its parsed entry is formed against the new index.
+    #[test]
+    fn a_rename_makes_a_resolved_link_dangle() {
+        let (lib, mut s) = lib_with(
+            "resolved-renamed-away",
+            &[
+                ("甲.md", "# A\n"),
+                ("乙.md", "See [[甲]] and [a](甲.md).\n"),
+                ("丙.md", "Other.\n"),
+            ],
+        );
+        let listed = s.list();
+        let b = listed
+            .iter()
+            .find(|e| e.meta.rel == "乙.md")
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(s.wiki_backlinks("甲"), vec![b.as_str()]);
+        DOC_READS.with(|n| n.set(0));
+        crate::vfs::rename(lib.0.join("甲.md"), lib.0.join("丁.md")).unwrap();
+        let entries = s.list();
+        assert!(entries.iter().any(|e| e.meta.rel == "丁.md"));
+        assert!(!entries.iter().any(|e| e.meta.rel == "甲.md"));
+        assert!(s.wiki_backlinks("丁").is_empty());
+        assert_eq!(
+            DOC_READS.with(|n| n.get()),
+            2,
+            "the renamed note and its embedder are read"
+        );
+    }
+
+    /// The DocxXML form of the same case: a `cite` link's target id is baked at parse
+    /// (`links_to_ids`), so when its note is added outside the app the linking page's
+    /// entry must be re-read for the link to resolve to the new note's id.
+    #[test]
+    fn a_dangling_doc_link_resolves_when_its_note_is_added() {
+        let lib = Lib::new("dangling-docxml");
+        let w = |rel: &str, text: &str| {
+            let p = lib.0.join(rel);
+            crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
+            crate::vfs::write(p, text).unwrap();
+        };
+        w(
+            "Out.xml",
+            "<title>Out</title>\n<p><cite type=\"doc\" href=\"P/B.xml\" file-type=\"docx\">B</cite></p>\n",
+        );
+        let mut s = lib.open();
+        let listed = s.list();
+        let out = listed.iter().find(|e| e.meta.rel == "Out.xml").unwrap();
+        assert!(
+            out.links
+                .iter()
+                .all(|l| !listed.iter().any(|e| e.id == l.target)),
+            "dangling: no link resolves yet: {:?}",
+            out.links
+        );
+        w("P/B.xml", "<title>B</title>\n<p>b</p>\n");
+        let entries = s.list();
+        let b = entries.iter().find(|e| e.meta.rel == "P/B.xml").unwrap();
+        let out = entries.iter().find(|e| e.meta.rel == "Out.xml").unwrap();
+        assert!(
+            out.links.iter().any(|l| l.target == b.id),
+            "resolved to the added note: {:?}",
+            out.links
+        );
     }
 
     /// 恢复 into a folder gone from the disk meanwhile: at the top, not an error (#6).

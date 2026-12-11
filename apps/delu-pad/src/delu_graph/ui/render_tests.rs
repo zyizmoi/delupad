@@ -342,7 +342,13 @@ fn a_chip_row_that_scrolls_shows_its_control(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
-    let more = cx.debug_bounds("gx-chip-more").expect("visible chevron");
+    let more = cx
+        .debug_bounds("gx-chip-more")
+        .expect("visible labelled pill");
     let row = cx.debug_bounds("gx-chips-row").expect("chip row");
     assert!(more.right() <= row.right() + gpui::px(0.5));
+    assert!(
+        more.size.width > gpui::px(36.),
+        "the pill carries its \"More\" label, not a bare chevron: {more:?}"
+    );
 }

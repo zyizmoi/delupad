@@ -425,6 +425,220 @@ fn android_back_from_a_fresh_note_leaves_after_the_library(cx: &mut TestAppConte
     });
 }
 
+/// Nav audit finding 1: the note sheet is a Back layer. System Back closes it on the same
+/// note (history untouched); only the next Back steps. Leaving the note clears it.
+#[gpui::test]
+fn note_sheet_is_a_back_layer_on_the_phone(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Dir, Place};
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (390., 844.));
+    let (first, second) = ws.read_with(cx, |w, _| {
+        let first = w.current.clone().expect("a note open");
+        let second = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.is_none() && e.id != first)
+            .map(|e| e.id.clone())
+            .expect("a second note");
+        (first, second)
+    });
+    fn mirror_of(
+        ws: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> (Option<Place>, Option<Place>, Option<Place>) {
+        ws.read_with(cx, |w, _| {
+            (
+                w.nav.here().cloned(),
+                w.nav.peek(Dir::Back, |_| true).cloned(),
+                w.nav.peek(Dir::Forward, |_| true).cloned(),
+            )
+        })
+    }
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&second, window, cx)));
+    draw(cx, &ws, (390., 844.));
+    let mirror = mirror_of(&ws, cx);
+    assert_eq!(mirror.0, Some(Place::Note(second.clone())));
+    assert_eq!(mirror.1, Some(Place::Note(first.clone())));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_note_sheet(window, cx)));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.doc_sheet.is_some()),
+        "the sheet is open"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(w.android_back_step(window, cx), BackStep::CloseLayer);
+        w.android_back(window, cx);
+        assert!(w.doc_sheet.is_none(), "Back closed the sheet");
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current.as_deref(), Some(second.as_str()));
+    });
+    assert_eq!(
+        mirror_of(&ws, cx),
+        mirror,
+        "closing the sheet spent history"
+    );
+    ws.update_in(cx, |w, window, cx| w.android_back(window, cx));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.as_deref().map(str::to_owned)),
+        Some(first.clone()),
+        "the next Back steps to the note behind"
+    );
+    // Leaving the note's surface clears the sheet with it.
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_note_sheet(window, cx)));
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Settings, cx));
+    assert!(
+        ws.read_with(cx, |w, _| w.doc_sheet.is_none()),
+        "the sheet outlived its note"
+    );
+}
+
+/// Nav audit finding 7: Back in Focus mode exits Focus on the note, as Esc does on the
+/// desktop, instead of stepping history out of the note.
+#[gpui::test]
+fn focus_back_exits_focus_on_the_phone(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Place};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
+    ws.update(cx, |w, cx| w.enter_focus(cx));
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        assert!(w.focus_mode.on(), "Focus is on");
+        assert_eq!(w.android_back_step(window, cx), BackStep::CloseLayer);
+        w.android_back(window, cx);
+        assert!(!w.focus_mode.on(), "Back exited Focus");
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current.as_deref(), Some(note.as_str()));
+        assert_eq!(w.nav.here(), Some(&Place::Note(note)));
+    });
+}
+
+/// Nav audit finding 8: the workspace (library) popover is a Back layer; Back closes it
+/// in place instead of stepping under it.
+#[gpui::test]
+fn workspace_popover_is_a_back_layer_on_the_phone(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Dir, Place};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
+    ws.update(cx, |w, cx| {
+        w.shell.lib_open = true;
+        cx.notify();
+    });
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(w.android_back_step(window, cx), BackStep::CloseLayer);
+        w.android_back(window, cx);
+        assert!(!w.shell.lib_open, "Back closed the popover");
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.nav.here(), Some(&Place::Note(note.clone())));
+        assert!(w.nav.peek(Dir::Forward, |_| true).is_none());
+    });
+}
+
+/// Nav audit finding 2 (host path of the same root): a history step landing on the
+/// library (Default) stays there — the no-home frame must not reopen the latest note as
+/// a move, which would clear Forward. Forward onto Default included (the web popstate
+/// path lands by `target_seq`, the same `visit`).
+#[gpui::test]
+fn a_step_onto_the_library_keeps_forward(cx: &mut TestAppContext) {
+    use crate::nav_history::{Dir, Place};
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1440., 900.));
+    let (a, b) = ws.read_with(cx, |w, _| {
+        let a = w.current.clone().expect("a note open");
+        let b = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.is_none() && e.id != a)
+            .map(|e| e.id.clone())
+            .expect("a second note");
+        (a, b)
+    });
+    let go = |dir: Dir, ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| w.go(dir, window, cx));
+        draw(cx, ws, (1440., 900.));
+    };
+    ws.update(cx, |w, _| {
+        w.nav = Default::default();
+        w.nav.visit(Place::Default);
+        w.nav.visit(Place::Note(a.clone()));
+        w.nav.visit(Place::Default);
+        w.nav.visit(Place::Note(b.clone()));
+    });
+    go(Dir::Back, &ws, cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| (w.view, w.nav.here().cloned())),
+        // At a wide width the Default entry draws as the default folder's page.
+        (View::Folder, Some(Place::Default)),
+        "the first Back lands on the library"
+    );
+    go(Dir::Back, &ws, cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.as_deref().map(str::to_owned)),
+        Some(a.clone()),
+        "two Backs land on the first note"
+    );
+    go(Dir::Forward, &ws, cx);
+    let mirror = ws.read_with(cx, |w, _| {
+        (
+            w.view,
+            w.nav.here().cloned(),
+            w.nav.peek(Dir::Back, |_| true).cloned(),
+            w.nav.peek(Dir::Forward, |_| true).cloned(),
+        )
+    });
+    assert_eq!(
+        mirror,
+        (
+            View::Folder,
+            Some(Place::Default),
+            Some(Place::Note(a.clone())),
+            Some(Place::Note(b.clone())),
+        ),
+        "Forward onto the library reopened a note over it or spent Forward"
+    );
+    go(Dir::Forward, &ws, cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| (w.view, w.current.clone())),
+        (View::Doc, Some(b)),
+        "Forward still reaches the note it left"
+    );
+}
+
+/// Nav audit finding 10: the Keyboard shortcuts drawer closes on Esc, and counts as a
+/// Back layer on the phone.
+#[gpui::test]
+fn shortcuts_drawer_closes_on_esc_and_back(cx: &mut TestAppContext) {
+    use crate::nav_history::BackStep;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.shortcuts = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.shortcuts),
+        "Esc left the shortcuts drawer open"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.shortcuts = true;
+        cx.notify();
+    });
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(w.android_back_step(window, cx), BackStep::CloseLayer);
+        w.android_back(window, cx);
+        assert!(!w.shortcuts, "Back left the shortcuts drawer open");
+        assert_eq!(w.view, View::Doc);
+    });
+}
+
 /// The sidebar builds the rows in view, whatever the library's size, and its model is rebuilt
 /// when the library or the unfolded folders change, not by a frame (perf-shell-plan.md, batch 3).
 #[gpui::test]

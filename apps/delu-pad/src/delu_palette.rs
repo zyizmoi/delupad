@@ -85,6 +85,8 @@ pub(crate) enum Act {
     /// History: the place Back or Forward goes to (DESIGN.md 10b: both commands, each named).
     Back,
     Forward,
+    /// Replay the first-run tour (joyride.rs).
+    Tour,
 }
 
 /// One command row.
@@ -129,7 +131,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 38] = [
+pub(crate) const COMMANDS: [Cmd; 39] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -434,6 +436,14 @@ pub(crate) const COMMANDS: [Cmd; 38] = [
         keys: &["\u{2318}", "/"],
         act: Act::Shortcuts,
         action: Some("workspace::ToggleShortcuts"),
+    },
+    Cmd {
+        title: "Take the tour",
+        sub: Some("a quick tour"),
+        icon: "dl-route",
+        keys: &[],
+        act: Act::Tour,
+        action: None,
     },
 ];
 
@@ -1089,6 +1099,7 @@ impl Workspace {
                     Act::TextActual => self.zoom_text(None, cx),
                     Act::Back => self.go(crate::nav_history::Dir::Back, window, cx),
                     Act::Forward => self.go(crate::nav_history::Dir::Forward, window, cx),
+                    Act::Tour => self.joyride_replay(window, cx),
                 }
             }
             None => {}
@@ -1260,8 +1271,13 @@ impl Workspace {
             .text_size(px(12.))
             .line_height(px(16.8))
             .text_color(ink(Token::Ink3))
-            .child(foot_item(vec!["\u{2191}", "\u{2193}"], "move"))
-            .child(foot_item(vec!["\u{21b5}"], "run"))
+            .when(!rows.is_empty(), |d| {
+                d.child(
+                    foot_item(vec!["\u{2191}", "\u{2193}"], "move")
+                        .debug_selector(|| "pal-foot-move".into()),
+                )
+                .child(foot_item(vec!["\u{21b5}"], "run").debug_selector(|| "pal-foot-run".into()))
+            })
             .child(
                 div()
                     .ml_auto()

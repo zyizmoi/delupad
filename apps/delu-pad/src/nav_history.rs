@@ -128,6 +128,16 @@ pub struct NavHistory {
     /// Read back from the web mirror after a reload: the first visit of the place on screen
     /// restores its position once.
     reloaded: bool,
+    /// The last `visit` landed by a step (Back/Forward/popstate), not a move: a step onto
+    /// the library must not reopen the latest note over it (nav audit finding 2).
+    landed_by_step: bool,
+    /// The last `visit` retargeted the Graph entry to another of its views: the same
+    /// entry, a new mode (finding 4). The web replaces the address instead of pushing.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        allow(dead_code, reason = "read on the web only")
+    )]
+    switched: bool,
     /// A Settings page was pushed on the browser's history: the same place, an entry of its own,
     /// so the browser's Back lands on the page before it (or the phone's list) without leaving
     /// Settings (QA 48 A12, QA 49 D1). Cleared on the list and when Settings is left.
@@ -205,6 +215,7 @@ impl NavHistory {
     /// restore. Else a move, which drops what was ahead; the same place again adds nothing.
     pub fn visit(&mut self, place: Place) -> Option<Pos> {
         self.moved = false;
+        self.switched = false;
         if let Some(g) = self.going.take().filter(|g| g.to == place) {
             let (from, to) = match g.dir {
                 Dir::Back => (&mut self.back, &mut self.forward),
@@ -225,6 +236,7 @@ impl NavHistory {
                 place,
                 pos: None,
             }));
+            self.landed_by_step = true;
             return pos;
         }
         if self.at.as_ref().is_some_and(|e| e.place == place) {
@@ -234,6 +246,28 @@ impl NavHistory {
                 None
             };
         }
+        // The Graph's views are one entry: a chip switch retargets it in place, so Back
+        // leaves the Graph in one step from any mode (finding 4; the mode rides Pos).
+        if self
+            .at
+            .as_ref()
+            .is_some_and(|e| e.place.is_graph() && place.is_graph())
+        {
+            self.switched = true;
+            self.landed_by_step = false;
+            if let Some(at) = &mut self.at {
+                if let Some(Pos::Graph { mode, .. }) = &mut at.pos {
+                    *mode = graph_place_mode(&place);
+                }
+                at.place = place;
+            }
+            return if std::mem::take(&mut self.reloaded) {
+                self.at.as_ref().and_then(|e| e.pos.clone())
+            } else {
+                None
+            };
+        }
+        self.landed_by_step = false;
         self.moved = true;
         if let Some(out) = self.at.take() {
             Self::push_bounded(&mut self.back, out);
@@ -272,6 +306,8 @@ impl NavHistory {
             place,
             pos: None,
         });
+        self.landed_by_step = true;
+        self.switched = false;
     }
 
     /// The entries a step in `dir` can reach, nearest first, as (steps, entry). The same place
@@ -328,6 +364,18 @@ impl NavHistory {
         self.moved
     }
 
+    /// Whether the last `visit` landed by a step rather than a move.
+    pub fn landed_by_step(&self) -> bool {
+        self.landed_by_step
+    }
+
+    /// Whether the last `visit` retargeted the Graph entry to another view (the web
+    /// replaces the address then); marks it read.
+    #[cfg(target_family = "wasm")]
+    pub fn take_switched(&mut self) -> bool {
+        std::mem::take(&mut self.switched)
+    }
+
     /// The steps from here to the `n`th reachable entry (what the browser's `history.go` takes).
     #[cfg(target_family = "wasm")]
     pub fn steps(&self, dir: Dir, n: usize, exists: impl Fn(&Place) -> bool) -> Option<usize> {
@@ -336,7 +384,7 @@ impl NavHistory {
 
     /// A step to the entry with sequence number `seq` (the browser's `popstate`), wherever it is
     /// and whatever it holds. `None` when it is older than the mirror.
-    #[cfg(target_family = "wasm")]
+    #[cfg(any(target_family = "wasm", test))]
     pub fn target_seq(&mut self, seq: u64) -> Option<Place> {
         let find = |s: &VecDeque<Entry>| s.iter().rev().position(|e| e.seq == seq);
         let (dir, i) = if let Some(i) = find(&self.back) {
@@ -384,6 +432,17 @@ fn step_place(target: Option<Place>, dir: Dir, n: usize) -> Option<Place> {
         Some(p) => Some(p),
         None if dir == Dir::Back && n == 0 => Some(Place::Default),
         None => None,
+    }
+}
+
+/// The `Mode` code a Graph-family place names (`Mode::code`): the position a retargeted
+/// Graph entry keeps.
+fn graph_place_mode(place: &Place) -> u8 {
+    match place {
+        Place::Tensions => 1,
+        Place::Proposed => 2,
+        Place::Table => 3,
+        _ => 0,
     }
 }
 
@@ -557,6 +616,8 @@ mod mirror {
                 next_seq: top,
                 moved: false,
                 reloaded: true,
+                landed_by_step: false,
+                switched: false,
                 #[cfg(target_family = "wasm")]
                 settings_page_entry: false,
                 #[cfg(target_family = "wasm")]
@@ -986,9 +1047,16 @@ impl Workspace {
     }
 
     /// 后退 / 前进. A held text drag takes Back first: it cancels and consumes
-    /// the step, so a thumb can leave the drag without leaving the note.
+    /// the step, so a thumb can leave the drag without leaving the note. Back then
+    /// closes the top transient layer, one layer per press; only with no layer open
+    /// does it step history (nav audit: Esc, system Back and Back are one ladder).
+    /// The palette is exempt here: its "Go back" row is a deliberate move out of it.
     pub(crate) fn go(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
         if dir == Dir::Back && self.cancel_held_text_drag(window, cx) {
+            return;
+        }
+        if dir == Dir::Back && !self.search_open && self.back_layer_open(window, cx) {
+            self.nav_close_layer(window, cx);
             return;
         }
         self.go_nth(dir, 0, window, cx);
@@ -1072,29 +1140,76 @@ impl Workspace {
     /// Whether a transient layer is open: the full-screen palette, the note sheet, a menu, a
     /// dialog. Esc, the system back and the browser's Back close these before touching history
     /// (spec 5.3, 6.3). The read-only guide is a dialog at every width (owner decision, QA 53).
-    #[cfg(any(target_family = "wasm", target_os = "android", test))]
+    #[cfg_attr(
+        not(any(target_family = "wasm", target_os = "android", test)),
+        allow(
+            dead_code,
+            reason = "the web layer entry and Android Back read it; native Back uses back_layer_open"
+        )
+    )]
     pub(crate) fn nav_layer_open(&self) -> bool {
+        self.layer_open(true)
+    }
+
+    /// The layer terms `nav_layer_open` sees, optionally without the palette (Back's own
+    /// ladder exempts it: the palette's Go back row is a deliberate move out of it).
+    fn layer_open(&self, include_search: bool) -> bool {
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let on_note = self.view == crate::app::View::Doc;
-        self.guide.is_some()
-            || self.nav_menu.is_some()
-            || self.search_open
-            || self.doc_menu
-            || self.mobile.drawer
+        let on_graph = self.view == crate::app::View::Graph;
+        (include_search && self.search_open)
+            || self.joyride.open
+            || self.guide.is_some()
             || self.confirm.is_some()
+            || self.export_md.is_some()
+            || self.import_apps.is_some()
+            || self.move_dlg.is_some()
+            || self.shell.lib_open
+            || self.gx.scope.open
+            || self.nav_menu.is_some()
+            || self.doc_menu
+            || (on_note && self.doc_sheet.is_some())
+            || (on_note && self.shortcuts)
+            || self.mobile.drawer
             || (on_note && connections_sheet_is_layer(self.gx.note_connections, compact))
             || (on_note && self.reader.selected.is_some() && compact)
             || (on_note && self.outline_sheet && compact)
+            || self.focus_mode.on()
+            || (on_graph
+                && (self.gx.peek.is_some()
+                    || self.gx.path.is_some()
+                    || self.gx.compare.is_some()
+                    || self.gx.loose_open
+                    || self.gx.picked))
     }
 
-    /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
-    #[cfg(any(target_family = "wasm", target_os = "android", test))]
+    /// Whether Back (the arrows, ⌘[, system Back) meets a layer on its way to history:
+    /// the terms above without the palette, plus the Connections sheet wherever it is
+    /// drawn as a sheet and the Graph's Find field while it holds the caret.
+    fn back_layer_open(&self, window: &Window, cx: &App) -> bool {
+        let sheet = self.view == crate::app::View::Doc
+            && self.gx.note_connections
+            && self.reader.path.is_some()
+            && self.gx_panel_is_sheet(window);
+        self.layer_open(false) || sheet || self.gx_find_focused(window, cx)
+    }
+
+    /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw): exactly
+    /// one layer per call, in the order Esc spends them.
     pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.guide.is_some() {
-            // the guide is the top deferral (priority 6): Back closes it before anything under it
+            // the guide (priority 6): Back closes it before the dialogs and menus under it
             self.guide = None;
         } else if self.confirm.is_some() {
-            self.confirm = None;
+            self.dismiss_confirm(cx);
+        } else if self.export_md.is_some() || self.import_apps.is_some() {
+            self.export_md = None;
+            self.import_apps = None;
+            self.after_save = None;
+        } else if self.move_dlg.is_some() {
+            self.move_dlg = None;
+        } else if self.close_shell_menus(cx) {
+            // the library and Graph scope menus sit over the drawer and the page alike
         } else if self.nav_menu.is_some() {
             self.nav_menu = None;
         } else if self.search_open {
@@ -1104,9 +1219,18 @@ impl Workspace {
         } else if self.doc_menu {
             self.doc_menu = false;
             self.doc_sub = None;
+        } else if self.doc_sheet.is_some() {
+            self.close_note_sheet(cx);
         } else if self.outline_sheet {
             self.outline_sheet = false;
             self.outline_refocus = true;
+        } else if self.shortcuts && self.view == crate::app::View::Doc {
+            self.shortcuts = false;
+        } else if self.joyride_shown(cx, cx.entity_id()) {
+            // The tour card: one Back closes it (writing seen, like Skip),
+            // below the shortcuts drawer and above the guide in the ladder;
+            // hidden under consent/guide/palette/menus, it is not top then.
+            self.joyride_end(cx);
         } else if self.mobile.drawer {
             self.mobile.drawer = false;
         } else if self.close_connections_sheet(window, cx) {
@@ -1114,6 +1238,21 @@ impl Workspace {
             // (QA 52 F4)
         } else if self.view == crate::app::View::Doc && self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
+        } else if self.focus_mode.on() {
+            // Focus mode is the bottom layer over a note: Back exits it on the note, as
+            // Esc does (finding 7), once everything above it has closed.
+            self.leave_focus(window, cx);
+        } else if self.view == crate::app::View::Graph
+            && (self.gx.peek.is_some()
+                || self.gx.path.is_some()
+                || self.gx.compare.is_some()
+                || self.gx.loose_open
+                || self.gx.picked
+                || self.gx_find_focused(window, cx))
+        {
+            // one step of the Graph's Esc ladder (find, compare, loose, card/path),
+            // never straight out of the Graph (finding 3)
+            self.gx_escape(window, cx);
         }
         cx.notify();
     }
@@ -1122,7 +1261,6 @@ impl Workspace {
 /// The note's Connections sheet is a layer only over a phone note: it belongs to that surface and
 /// `show_view` clears it when the note is left, so no full-page view can inherit a phantom sheet
 /// (N1, Pixel QA 4). On a wide window it is the column beside the note, not a layer at all.
-#[cfg(any(target_family = "wasm", target_os = "android", test))]
 pub(crate) fn connections_sheet_is_layer(sheet_open: bool, compact: bool) -> bool {
     sheet_open && compact
 }
@@ -1222,8 +1360,10 @@ impl Workspace {
             settings_slug(self.settings_page).to_string()
         };
         let hash = hash_for(place, &page);
-        if std::mem::take(&mut self.web_replace) || seq == 1 {
-            // this replaces a layer's entry too, if one was on top
+        let switched = self.nav.take_switched();
+        if std::mem::take(&mut self.web_replace) || seq == 1 || switched {
+            // this replaces a layer's entry too, if one was on top; a Graph mode switch
+            // retargeted the entry in place, so its address is replaced, never pushed
             self.web_layer = false;
             crate::web::nav::replace(seq, &hash);
         } else if self.nav.moved() {
@@ -1314,6 +1454,11 @@ impl Workspace {
             return;
         }
         if let Some(place) = seq.and_then(|s| self.nav.target_seq(s)) {
+            if place == Place::Default {
+                // a step to the library, on whatever path: the no-home page must not
+                // reopen the latest note as a move over it (finding 2)
+                self.shell_hold_home();
+            }
             self.open_place(place, window, cx);
             self.web_apply_settings_hash(hash, cx);
             return;
@@ -1324,6 +1469,9 @@ impl Workspace {
             Route::Open(p) => {
                 // the entry's sequence may be one the app's history no longer holds (a reload
                 // between, a layer closed): the address still names where this lands
+                if p == Place::Default && seq.is_some() {
+                    self.shell_hold_home();
+                }
                 self.web_replace = true;
                 self.open_place(p, window, cx);
                 self.web_apply_settings_hash(hash, cx);
@@ -1471,7 +1619,7 @@ impl Workspace {
             && self.reader.path.is_some()
             && self.gx_panel_is_sheet(window);
         back_step(
-            self.nav_layer_open() || sheet,
+            self.nav_layer_open() || sheet || self.gx_find_focused(window, cx),
             self.settings_page_open(cx),
             self.nav_can_go_back(),
             self.view == crate::app::View::Doc,
@@ -1877,6 +2025,35 @@ mod tests {
         assert_eq!(to, Place::Graph);
         assert_eq!(h.visit(to), Some(graph_pos(Some("a"))));
         assert_eq!(h.back.len(), 1);
+    }
+
+    /// Nav audit finding 4 + 2: Graph mode switches share the Graph entry (position, not
+    /// places), and a popstate-style step onto the boot Default lands by step, so the
+    /// no-home page must not reopen the latest note over it.
+    #[test]
+    fn graph_modes_share_one_entry_and_a_seq_step_lands_by_step() {
+        let mut h = NavHistory::default();
+        h.visit(Place::Default);
+        h.visit(n("a"));
+        h.visit(Place::Graph);
+        let seq = h.seq().expect("the Graph entry");
+        h.visit(Place::Table);
+        h.visit(Place::Tensions);
+        assert_eq!(h.seq(), Some(seq), "a mode switch took a new sequence");
+        assert_eq!(h.here(), Some(&Place::Tensions));
+        assert_eq!(
+            h.peek(Dir::Back, all),
+            Some(&n("a")),
+            "Back stops at the mode places"
+        );
+        let to = h.target_seq(1).expect("the boot entry");
+        assert_eq!(to, Place::Default);
+        assert_eq!(h.visit(to), None);
+        assert!(
+            h.landed_by_step(),
+            "the seq step was not recorded as a step"
+        );
+        assert_eq!(h.peek(Dir::Forward, all), Some(&n("a")));
     }
 
     #[test]
