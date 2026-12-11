@@ -477,7 +477,6 @@ enum RefetchOutcome {
 }
 
 /// The sync engine: one device's round trips against one vault.
-
 pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> {
     http: &'a dyn HttpClient,
     secrets: &'a dyn SecretStore,
@@ -1228,23 +1227,22 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 return Ok(RefetchOutcome::Gap);
             };
             let key = sealed_key(self.session.vault_id, id);
-            let bytes = match self.state_store.get(&key).await? {
-                Some(bytes) => bytes,
-                None => {
-                    let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
-                    match self.signed_get(&path).await {
-                        Ok(bytes) => {
-                            self.state_store.put(&key, &bytes).await?;
-                            bytes
-                        }
-                        Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
-                            if fetched > 0 {
-                                self.save_state(state).await?;
-                            }
-                            return Ok(RefetchOutcome::Gap);
-                        }
-                        Err(error) => return Err(error),
+            let bytes = if let Some(bytes) = self.state_store.get(&key).await? {
+                bytes
+            } else {
+                let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+                match self.signed_get(&path).await {
+                    Ok(bytes) => {
+                        self.state_store.put(&key, &bytes).await?;
+                        bytes
                     }
+                    Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
+                        if fetched > 0 {
+                            self.save_state(state).await?;
+                        }
+                        return Ok(RefetchOutcome::Gap);
+                    }
+                    Err(error) => return Err(error),
                 }
             };
             let kind_byte = if matches!(delu_crypt::parse_header(&bytes), Ok(h) if h.kind_byte == 3)
@@ -2029,7 +2027,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                                     RefetchOutcome::Gap => break None,
                                 }
                             }
-                            Err(error) => return Err(error.into()),
+                            Err(error) => return Err(error),
                         }
                     };
                     if let Some(((resent_upserts, resent_deletes), resent_fold)) = resend_ready {
@@ -2727,7 +2725,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         // graph, counting the journaled sealed manifest as stored.
         // The drop set is every stored strict ancestor of K, all or
         // nothing; the pin move rides in the pull-commit save below.
-        let mut prune_stalled;
+        let prune_stalled;
         {
             let pending_node: Option<(String, GraphManifest)> = match &journal.sealed_manifest {
                 Some(pid) => {
@@ -2771,7 +2769,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 .map(|id| (id.clone(), reachable_from(stored, std::slice::from_ref(id))))
                 .collect();
             let mut best: Option<(usize, String, Vec<String>)> = None;
-            for (cand_id, cand_node) in stored.iter() {
+            for (cand_id, cand_node) in stored {
                 if cand_node.snapshot.is_none() {
                     continue;
                 }
