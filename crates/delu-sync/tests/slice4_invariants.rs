@@ -1088,6 +1088,29 @@ fn raw_put(
     assert!(resp.is_success(), "raw put status {}", resp.status);
 }
 
+/// Raw-signed DELETE (device revocation for FM7).
+fn raw_delete(
+    h: &Harness,
+    identity: &DeviceIdentity,
+    vault_id: VaultId,
+    fingerprint: &str,
+    now: i64,
+) {
+    let path = format!("/v1/vaults/{vault_id}/devices/{fingerprint}");
+    let nonce = [9u8; 16];
+    let fp = delu_crypt::device_fingerprint_text(&identity.ed_pub());
+    let canonical = canonical_request("DELETE", ORIGIN, &path, b"", now, &nonce, &fp).unwrap();
+    let signature = sign_request(&identity.signing, &canonical);
+    let request = HttpRequest::new(HttpMethod::Delete, format!("{ORIGIN}{path}"))
+        .header("X-Delu-Device", fp)
+        .header("X-Delu-Timestamp", now.to_string())
+        .header("X-Delu-Nonce", nonce_text(&nonce))
+        .header("X-Delu-Signature", b64(&signature))
+        .body(Vec::new());
+    let resp = futures::executor::block_on(h.http.send(request)).expect("send");
+    assert!(resp.is_success(), "raw delete status {}", resp.status);
+}
+
 fn tick(h: &Harness, ms: i64) {
     *h.clock.now.lock().unwrap() += ms;
 }
@@ -3607,6 +3630,69 @@ fn x6_lost_ack_then_refused_resend_no_self_conflict() {
         );
         assert!(copy_paths(&vault_a).is_empty());
     }
+}
+
+/// FM7: a permanently refused resend (403 after revocation) surfaces
+/// as an error instead of pending_push forever.
+#[test]
+fn fm7_permanent_resend_refusal_surfaces() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, _state_b) = (ProbeStore::default(), ProbeStore::default());
+    let vault_a = MemoryVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"a\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let _ = session_b;
+    let identity_a = ea_identity(&secrets_a, &mut rng_a, vault_id);
+    let identity_b = ea_identity(&secrets_b, &mut rng_b, vault_id);
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    seed(&vault_a, "a.md", b"a, pending edit\n");
+    h.arm_manifest_failure();
+    assert!(
+        try_round(&mut ea).is_err(),
+        "publish fails, manifest pending"
+    );
+    let fp_a = delu_crypt::device_fingerprint_text(&identity_a.ed_pub());
+    raw_delete(&h, &identity_b, vault_id, &fp_a, now(&h));
+    assert!(
+        try_round(&mut ea).is_err(),
+        "403 on resend surfaces instead of pending forever"
+    );
+}
+
+/// Loads the device identity a session was enrolled with (test helper
+/// for FM7's raw revocation).
+fn ea_identity(
+    secrets: &MemorySecretStore,
+    rng: &mut LcgRandom,
+    vault_id: VaultId,
+) -> DeviceIdentity {
+    futures::executor::block_on(DeviceIdentity::load_or_create(secrets, rng, vault_id))
+        .expect("identity loads")
 }
 
 /// FM2/X12: an unparseable journal record (and a bad counter) are
