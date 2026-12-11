@@ -344,6 +344,8 @@ fn run() {
         #[cfg(feature = "hotpatch")]
         crate::hot::connect(refresh_windows);
         // delu_mobile: `?demo=mobile` shows the phone and tablet components instead of the app
+        // (dev-seed only, like `?demo=components` above: a release build always opens the app, A12-10).
+        #[cfg(feature = "dev-seed")]
         let demo = web_sys::window()
             .and_then(|w| w.location().search().ok())
             .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok())
@@ -368,17 +370,13 @@ fn run() {
             );
         }
         #[cfg(not(feature = "dev-seed"))]
-        if demo.as_deref() == Some("mobile") {
-            delu_mobile::demo::open(cx);
-        } else {
-            start(
-                true,
-                false,
-                delu_doc::top_folders::TopFolders::load,
-                local_files::Incoming::default(),
-                cx,
-            );
-        }
+        start(
+            true,
+            false,
+            delu_doc::top_folders::TopFolders::load,
+            local_files::Incoming::default(),
+            cx,
+        );
         // The page's motion commands (dev-seed builds only) are drained on a timer; a release
         // build runs no polling loop.
         #[cfg(feature = "dev-seed")]
