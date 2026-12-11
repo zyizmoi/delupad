@@ -2315,7 +2315,7 @@ impl Workspace {
                     .text_color(c(Token::Ink3))
                     .child("found on this device \u{b7} updated just now"),
             );
-        // delu 0153: a predictive Back gesture in flight carries the sheet down by
+        // delu 0154: a predictive Back gesture in flight carries the sheet down by
         // its progress through its own height (62% of the window); Motion Off never
         // follows. Without a gesture the sheet keeps its bottom-anchored placement.
         let back_top = if sheet && crate::design::motion::animating() {

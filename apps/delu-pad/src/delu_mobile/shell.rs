@@ -282,7 +282,7 @@ impl DrawerFlow {
         self.flinging = false;
     }
 
-    /// delu 0153: a predictive Back gesture owns the drawer — `p` follows the
+    /// delu 0154: a predictive Back gesture owns the drawer — `p` follows the
     /// gesture progress (open at 0, shut at commit). Motion Off never follows.
     /// Cancel/commit hand back to the ordinary `show` settle next frame.
     pub(crate) fn apply_back_progress(&mut self, progress: f32) {
@@ -2106,7 +2106,7 @@ impl Workspace {
         if self.mobile.drawer_flow.tick() {
             window.request_animation_frame();
         }
-        // delu 0153: a predictive Back gesture in flight owns the drawer this
+        // delu 0154: a predictive Back gesture in flight owns the drawer this
         // frame; commit/cancel hand it back to the settle above next frame.
         if let Some(progress) = window.back_progress() {
             self.mobile.drawer_flow.apply_back_progress(progress);

@@ -71,14 +71,14 @@ pub(crate) fn release(from: Detent, dy: f32, h: f32, content_h: f32) -> Release 
     }
 }
 
-/// Predictive Back preview (delu 0153): how far a sheet travels down at gesture
+/// Predictive Back preview (delu 0154): how far a sheet travels down at gesture
 /// `progress` (0..=1) through its own `height`. Commit closes it; cancel returns
 /// it (the caller drops the offset).
 pub(crate) fn back_dy(progress: f32, height: f32) -> f32 {
     progress.clamp(0., 1.) * height.max(0.)
 }
 
-/// Predictive Back preview for the drawer (delu 0153): how far out it is (0 shut,
+/// Predictive Back preview for the drawer (delu 0154): how far out it is (0 shut,
 /// 1 open) at gesture `progress` — the mirror image, since Back closes it.
 pub(crate) fn back_p(progress: f32) -> f32 {
     (1. - progress).clamp(0., 1.)

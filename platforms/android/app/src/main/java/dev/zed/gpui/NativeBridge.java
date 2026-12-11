@@ -48,7 +48,7 @@ public final class NativeBridge {
      */
     public static native void onBackPressed();
 
-    /** Predictive Back gesture started (delu 0153); `progress` is 0..1 (0 for a button press). */
+    /** Predictive Back gesture started (delu 0154); `progress` is 0..1 (0 for a button press). */
     public static native void onBackStarted(float progress);
 
     /** The Back gesture moved; `progress` is how far along it is (0..1). */

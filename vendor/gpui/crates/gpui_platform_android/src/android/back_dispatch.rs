@@ -6,7 +6,7 @@
 //! queue process-wide (the pickers' registry precedent — one window per
 //! process in practice) and the run loop drains them on the app thread;
 //! the push wakes that loop through android-activity's waker. Predictive
-//! progress events (delu 0153) ride the same queue: the drain folds them
+//! progress events (delu 0154) ride the same queue: the drain folds them
 //! into the window's level-triggered progress (latest value wins), and the
 //! app reads it per frame.
 
@@ -93,7 +93,7 @@ pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackPressed<'caller>(
     push(BackEvent::Invoked);
 }
 
-/// JNI entry point for `handleOnBackStarted` (delu 0153). # Safety: as
+/// JNI entry point for `handleOnBackStarted` (delu 0154). # Safety: as
 /// [`Java_dev_zed_gpui_NativeBridge_onBackPressed`].
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackStarted<'caller>(
@@ -104,7 +104,7 @@ pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackStarted<'caller>(
     push(BackEvent::Started(progress));
 }
 
-/// JNI entry point for `handleOnBackProgressed` (delu 0153). # Safety: as
+/// JNI entry point for `handleOnBackProgressed` (delu 0154). # Safety: as
 /// [`Java_dev_zed_gpui_NativeBridge_onBackPressed`].
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackProgressed<'caller>(
@@ -115,7 +115,7 @@ pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackProgressed<'caller>(
     push(BackEvent::Progressed(progress));
 }
 
-/// JNI entry point for `handleOnBackCancelled` (delu 0153). # Safety: as
+/// JNI entry point for `handleOnBackCancelled` (delu 0154). # Safety: as
 /// [`Java_dev_zed_gpui_NativeBridge_onBackCancelled`].
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackCancelled<'caller>(
