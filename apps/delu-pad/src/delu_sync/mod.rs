@@ -66,6 +66,8 @@ pub(crate) enum EmbedPhase {
     #[default]
     Off,
     Downloading,
+    /// The files are on disk; checking and loading them on a background thread.
+    Loading,
     Ready,
     Failed(String),
 }

@@ -112,7 +112,7 @@ pub(crate) struct Native {
     started_for: Option<PathBuf>,
     scanning: bool,
     scanned_for: Option<PathBuf>,
-    embedder: Option<Arc<delu_embed::LazyEmbedder>>,
+    embedder: Option<Arc<dyn delu_embed::Embedder>>,
     pub(crate) secrets: Option<Secrets>,
     /// Wakes the timer loop. Sent to by the watcher, a finished sync or download, and a changed
     /// setting; the loop sleeps until one arrives or the next commit is due.
@@ -677,8 +677,7 @@ impl Workspace {
     /// The embedding model for the graph, once meaning search is on and the model is ready.
     pub(crate) fn graph_embedder(&self) -> Option<Arc<dyn delu_embed::Embedder>> {
         let e = self.sync.native.embedder.clone()?;
-        (prefs::get().meaning_search && self.sync.embed == EmbedPhase::Ready)
-            .then_some(e as Arc<dyn delu_embed::Embedder>)
+        (prefs::get().meaning_search && self.sync.embed == EmbedPhase::Ready).then_some(e)
     }
 
     fn sync_embed_push(&mut self) {
@@ -706,30 +705,91 @@ impl Workspace {
                 cx.notify();
             }
             (true, EmbedPhase::Off) => {
-                let dir = embed::cache_dir();
-                if embed::present(&dir, &MODEL_FILES) {
-                    // Not read until the reader first needs a meaning.
-                    self.sync.native.embedder = Some(Arc::new(delu_native::lazy_static_model(dir)));
-                    self.sync.embed = EmbedPhase::Ready;
-                    self.graph_push_embedder(cx);
-                } else {
-                    self.sync.embed = EmbedPhase::Downloading;
-                    cx.spawn(async move |this, cx| {
-                        let r = cx
-                            .background_executor()
-                            .spawn(async move { embed::ensure(&dir, &MODEL_FILES, &HttpFetch) })
-                            .await;
-                        let _ = this.update(cx, |w, cx| {
-                            w.sync.embed = match r {
-                                Ok(()) => EmbedPhase::Off, // the next tick finds it in the cache
-                                Err(e) => EmbedPhase::Failed(e),
-                            };
-                            w.sync_poke();
-                            cx.notify();
-                        });
-                    })
-                    .detach();
+                // Checking the cache (30 MB of reads and hashes), downloading and
+                // loading the model all run on the background executor: the foreground
+                // thread must never wait on any of them, and a model that cannot load
+                // must not take the app down with it. The embedder is installed only
+                // once it loads, so no caller can trigger a load on this thread.
+                enum Done {
+                    Loaded(Arc<dyn delu_embed::Embedder>),
+                    Downloaded,
+                    Failed(String),
                 }
+                let dir = embed::cache_dir();
+                let load_dir = dir.clone();
+                self.sync.embed = EmbedPhase::Downloading;
+                cx.spawn(async move |this, cx| {
+                    let first = cx
+                        .background_executor()
+                        .spawn(async move {
+                            if embed::present(&dir, &MODEL_FILES) {
+                                match embed::load_model(&dir) {
+                                    Ok(m) => Done::Loaded(m),
+                                    Err(e) => Done::Failed(e),
+                                }
+                            } else {
+                                match embed::ensure(&dir, &MODEL_FILES, &HttpFetch) {
+                                    Ok(()) => Done::Downloaded,
+                                    Err(e) => Done::Failed(e),
+                                }
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |w, cx| {
+                        let still_wanted = prefs::get().meaning_search;
+                        match first {
+                            Done::Loaded(model) if still_wanted => {
+                                w.sync.native.embedder = Some(model);
+                                w.sync.embed = EmbedPhase::Ready;
+                                w.sync_embed_push();
+                                w.graph_push_embedder(cx);
+                            }
+                            Done::Loaded(_) => w.sync.embed = EmbedPhase::Off,
+                            Done::Failed(e) => {
+                                w.sync.embed = if still_wanted {
+                                    EmbedPhase::Failed(e)
+                                } else {
+                                    EmbedPhase::Off
+                                };
+                            }
+                            Done::Downloaded if still_wanted => {
+                                w.sync.embed = EmbedPhase::Loading;
+                                cx.spawn(async move |this, cx| {
+                                    let r = cx
+                                        .background_executor()
+                                        .spawn(async move { embed::load_model(&load_dir) })
+                                        .await;
+                                    let _ = this.update(cx, |w, cx| {
+                                        let still_wanted = prefs::get().meaning_search;
+                                        match r {
+                                            Ok(model) if still_wanted => {
+                                                w.sync.native.embedder = Some(model);
+                                                w.sync.embed = EmbedPhase::Ready;
+                                                w.sync_embed_push();
+                                                w.graph_push_embedder(cx);
+                                            }
+                                            Ok(_) => w.sync.embed = EmbedPhase::Off,
+                                            Err(e) => {
+                                                w.sync.embed = if still_wanted {
+                                                    EmbedPhase::Failed(e)
+                                                } else {
+                                                    EmbedPhase::Off
+                                                };
+                                            }
+                                        }
+                                        w.sync_poke();
+                                        cx.notify();
+                                    });
+                                })
+                                .detach();
+                            }
+                            Done::Downloaded => w.sync.embed = EmbedPhase::Off,
+                        }
+                        w.sync_poke();
+                        cx.notify();
+                    });
+                })
+                .detach();
                 cx.notify();
             }
             (true, EmbedPhase::Ready) => {
