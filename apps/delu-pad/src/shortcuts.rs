@@ -23,9 +23,7 @@ pub fn last_key() -> String {
     saved(LAST_ID).unwrap_or_else(|| LAST_DEFAULT.into())
 }
 fn saved(id: &str) -> Option<String> {
-    delu_doc::vfs::read(path())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<BTreeMap<String, String>>(&b).ok())
+    crate::settings::read_json_or_set_aside::<BTreeMap<String, String>>(&path())
         .and_then(|m| m.get(id).cloned())
 }
 /// The system-wide hotkeys: one stroke, kept apart from the app's.
@@ -140,10 +138,8 @@ pub fn init(cx: &mut App) {
     } else {
         base.into_iter().filter_map(pc_binding).collect()
     };
-    let mut custom = delu_doc::vfs::read(path())
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let mut custom: BTreeMap<String, String> =
+        crate::settings::read_json_or_set_aside(&path()).unwrap_or_default();
     // Older builds' 快速新建笔记 switch, left off: its key cleared instead, once.
     let mut p = crate::settings::prefs();
     if migrate_quick_switch(&mut custom, p.quick_hotkey) && write(&custom).is_ok() {
@@ -1352,13 +1348,10 @@ fn change(id: &str, key: Option<String>, cx: &mut App) -> anyhow::Result<()> {
     cx.refresh_windows();
     Ok(())
 }
+/// Written like the preferences: beside, synced and renamed in, through the shared writer rather
+/// than a copy of it (X03-13).
 fn write(custom: &BTreeMap<String, String>) -> anyhow::Result<()> {
-    use std::io::Write;
-    let tmp = path().with_extension("json.tmp");
-    let mut f = delu_doc::vfs::File::create(&tmp)?;
-    f.write_all(&serde_json::to_vec_pretty(custom)?)?;
-    f.sync_all()?;
-    delu_doc::vfs::rename(tmp, path())?;
+    delu_doc::vfs::write_private(path(), serde_json::to_vec_pretty(custom)?)?;
     Ok(())
 }
 impl Workspace {

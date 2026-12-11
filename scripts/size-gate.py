@@ -100,19 +100,33 @@ def apk_payload(path):
 
 
 def verdicts(measured, budgets):
-    rows, failed = [], False
+    """Rows for the table, whether a gate failed, and the budget-file errors.
+
+    A key absent from the budget file, or a stated or measured budget with no max, is an error
+    (exit 2): the gate would otherwise pass having checked nothing. Only a proposed budget may
+    leave its max unset, and it shows as "no budget yet"."""
+    rows, failed, errors = [], False, []
     for key, value in measured.items():
         if key.startswith("_"):
             continue
         b = budgets.get(key)
-        limit = b.get("max") if b else None
+        if not isinstance(b, dict):
+            errors.append(f"size-gate: {key} has no entry in the budget file")
+            rows.append((key, value, None, "NO BUDGET", "-"))
+            continue
+        limit = b.get("max")
+        status = b.get("status", "-")
         if limit is None:
-            rows.append((key, value, None, "no budget yet", b["status"] if b else "-"))
+            if status != "proposed":
+                errors.append(f"size-gate: {key} is {status} but has no max")
+                rows.append((key, value, None, "NO MAX", status))
+            else:
+                rows.append((key, value, None, "no budget yet", status))
             continue
         over = value > limit
         failed |= over
-        rows.append((key, value, limit, "OVER" if over else "ok", b["status"]))
-    return rows, failed
+        rows.append((key, value, limit, "OVER" if over else "ok", status))
+    return rows, failed, errors
 
 
 def main():
@@ -171,7 +185,7 @@ def main():
     except OSError as e:
         print(f"size-gate: {e}", file=sys.stderr)
         return 2
-    rows, failed = verdicts(measured, budgets)
+    rows, failed, errors = verdicts(measured, budgets)
     print(f"{'gate':24} {'bytes':>13} {'max':>13}  {'status':9} verdict")
     for key, value, limit, verdict, status in rows:
         print(f"{key:24} {value:13,} {'-' if limit is None else format(limit, ',d'):>13}  {status:9} {verdict}")
@@ -181,6 +195,10 @@ def main():
         with open(a.json, "w") as fh:
             json.dump({"measured": measured, "failed": failed}, fh, indent=2, sort_keys=True)
             fh.write("\n")
+    if errors:
+        for e in errors:
+            print(e, file=sys.stderr)
+        return 2
     if failed:
         print("size-gate: a budget is over (cicd/budgets.json, CONSTITUTION.md)", file=sys.stderr)
         return 1

@@ -2,7 +2,7 @@
 //! Flash jump target allocation, operating solely through [`Core`].
 
 use super::core::{
-    Core, DropPlace, EditKind, Pos, Seg, Selection, TITLE, next_grapheme, prev_grapheme,
+    Core, DropPlace, EditKind, Pos, Seg, Selection, TITLE, next_grapheme, prev_grapheme, swap_case,
 };
 use crate::model::{Block, BlockKind, RichText};
 use std::ops::Range;
@@ -1575,22 +1575,17 @@ impl VimState {
         if end == h.offset {
             return false;
         }
-        let old = &t.text[h.offset..end];
-        let new: String = old
-            .chars()
-            .flat_map(|c| {
-                if c.is_lowercase() {
-                    c.to_uppercase().collect::<Vec<_>>()
-                } else {
-                    c.to_lowercase().collect()
-                }
-            })
-            .collect();
+        let Some(old) = t.text.get(h.offset..end) else {
+            return false;
+        };
+        let new = swap_case(old);
+        let mut len = new.len();
         if new != old {
             core.checkpoint(EditKind::Other);
-            core.replace_in_block(h.block, h.offset..end, &new);
+            // Run by run, so a bold word or a link keeps its marks (C07-05).
+            len = core.remap_in_block_now(h.block, h.offset..end, |s, m| (swap_case(s), m.clone()));
         }
-        core.sel = Selection::caret(Pos::new(h.block, h.offset + new.len()));
+        core.sel = Selection::caret(Pos::new(h.block, h.offset + len));
         true
     }
 
@@ -1611,11 +1606,22 @@ impl VimState {
         if n < count || n == 0 {
             return false;
         }
-        let s: String = std::iter::repeat_n(ch, n).collect();
         core.checkpoint(EditKind::Other);
-        core.replace_in_block(h.block, h.offset..end, &s);
-        let final_off =
-            prev_grapheme(&core.text_of(h.block).unwrap().text, h.offset + s.len()).max(h.offset);
+        // Each run keeps its own marks (C07-05); an inline object replaced
+        // by a character becomes plain text with the run's other marks.
+        let code = core.is_code(h.block);
+        let len = core.remap_in_block_now(h.block, h.offset..end, |s, m| {
+            let mut marks = if code { Default::default() } else { m.clone() };
+            marks.inline = None;
+            (
+                std::iter::repeat_n(ch, s.graphemes(true).count()).collect(),
+                marks,
+            )
+        });
+        let Some(t) = core.text_of(h.block) else {
+            return false;
+        };
+        let final_off = prev_grapheme(&t.text, h.offset + len).max(h.offset);
         core.sel = Selection::caret(Pos::new(h.block, final_off));
         true
     }

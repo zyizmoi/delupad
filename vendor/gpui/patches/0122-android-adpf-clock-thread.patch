@@ -2,10 +2,10 @@ The ADPF session also names the display's frame clock, which must run before a f
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index f63152b236f24581238fa76c9722a682fac85aee..f0984e023bfc00891edc21ccc1768c230069338d 100644
+index 6071d0d28af6be83e29e6f3dd72548357d3c9236..cd1df78e4b7795da3bd7b83a2e20a100a9f5cdf2 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
-@@ -320,6 +320,13 @@ impl Platform for AndroidPlatform {
+@@ -323,6 +323,13 @@ impl Platform for AndroidPlatform {
          // The ADPF session for the frame loop (delu 0120): open while frames are being produced,
          // closed on the same idle edge as the refresh-rate vote, so an idle app holds no session.
          let mut hint: Option<super::performance_hint::PerformanceHint> = None;
@@ -19,7 +19,7 @@ index f63152b236f24581238fa76c9722a682fac85aee..f0984e023bfc00891edc21ccc1768c23
          let display_interval = self
              .active_display
              .refresh_interval()
-@@ -445,7 +452,7 @@ impl Platform for AndroidPlatform {
+@@ -448,7 +455,7 @@ impl Platform for AndroidPlatform {
                  if fast {
                      if hint.is_none() {
                          hint = super::performance_hint::PerformanceHint::start(

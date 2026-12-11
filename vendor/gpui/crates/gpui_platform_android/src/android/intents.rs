@@ -24,25 +24,30 @@ use super::jni_glue::with_activity;
 /// `intent.setData(Uri.parse(url))` + `activity.startActivity(intent)` for a
 /// URL-style string (`https://`, `mailto:`, custom schemes, etc.).
 pub(crate) fn open_url(app: &AndroidApp, url: &str) {
-    if let Err(error) = with_activity(app, |env, activity| start_view_intent(env, activity, url)) {
-        log::warn!("open_url({url}): {error:#}");
+    let result = with_activity(app, |env, activity| {
+        // A failed call leaves its Java exception pending; clear it so the next JNI call on
+        // this thread does not abort.
+        start_view_intent(env, activity, url).inspect_err(|_| env.exception_clear())
+    });
+    if let Err(error) = result {
+        // The scheme only: the rest of a link can be note text (CONSTITUTION Article 6).
+        let scheme = url.split_once(':').map_or("?", |(scheme, _)| scheme);
+        log::warn!("open_url({scheme}:…): {error:#}");
     }
 }
 
-/// Reveal a path-on-disk: roughly `xdg-open` semantics. Wraps the path in a
-/// `file://` URI; for a true content provider you'd build a `content://` URI
-/// via `FileProvider.getUriForFile`, which requires app-side glue.
-pub(crate) fn reveal_path(app: &AndroidApp, path: &std::path::Path) {
-    let url = format!("file://{}", path.display());
-    open_url(app, &url);
+/// Reveal a path on disk. Not available: Android 7 and later refuse a `file://` URI in an
+/// intent (`FileUriExposedException`) and another app cannot read this app's private files
+/// anyway; sharing one needs a `content://` URI from an app-side `FileProvider`. Sending one
+/// anyway failed every time and logged the path (repo review V02-13).
+pub(crate) fn reveal_path(_app: &AndroidApp, _path: &std::path::Path) {
+    log::info!("reveal_path: not available on Android (no FileProvider)");
 }
 
-/// Same shape as `reveal_path`, kept separate so callers can switch behaviour
-/// later (e.g. preferring `ACTION_OPEN_DOCUMENT` for files vs.
-/// `ACTION_VIEW` for URLs).
-pub(crate) fn open_with_system(app: &AndroidApp, path: &std::path::Path) {
-    let url = format!("file://{}", path.display());
-    open_url(app, &url);
+/// Open a file with the app the system picks for its type. Not available, for the reason
+/// [`reveal_path`] gives.
+pub(crate) fn open_with_system(_app: &AndroidApp, _path: &std::path::Path) {
+    log::info!("open_with_system: not available on Android (no FileProvider)");
 }
 
 fn start_view_intent<'local>(

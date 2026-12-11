@@ -22,8 +22,11 @@ publish = false
 authors = ["Delu Pad contributors"]
 
 [workspace.metadata.delu]
-# Crates that must build and lint for wasm32-unknown-unknown (cargo xtask core-wasm).
-core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-embed", "delu-llm", "delu-voice", "delu-crypt"]
+# Crates that must build and lint for wasm32-unknown-unknown (cargo xtask core-wasm). They take time and ids as
+# inputs (AGENTS.md), with one exception: delu-doc, the document store, reads the clock, makes random ids, reads
+# the environment and touches files through its own shims (vfs.rs, time.rs), which the wasm build swaps in.
+# delu-sync-server is the Delu Sync handler the Cloudflare Worker will run, so it stays pure here too.
+core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-sync-server", "delu-embed", "delu-llm", "delu-voice", "delu-crypt"]
 
 # Lints. [workspace.lints] is the strict library tier. Cargo cannot merge a member's own table with
 # it, so delu-pad, delu-doc and delu-cli write their own (unsafe_code deny or forbid plus a relaxed
@@ -97,9 +100,10 @@ zeroize = { version = "1", default-features = false, features = ["alloc", "serde
 #
 # zed-xim (GPUI's X11 input method client) crashed on any compound text but UTF-8 and JIS, such as
 # Rime's GB2312 through IBus (#465): our copy decodes all of it and never fails
-# (vendor/xim-ctext/README.md).
+# (vendor/xim-ctext/README.md). zed-xim 0.3.0 links `zed-xim-ctext`, so that is the name patched;
+# vendor/xim-ctext/tests/linked.rs fails when the patch no longer replaces what zed-xim links.
 [patch.crates-io]
-xim-ctext = { path = "vendor/xim-ctext" }
+zed-xim-ctext = { path = "vendor/xim-ctext" }
 # notify 9.0.0 starts its first FSEvents stream from a concrete event id, which makes macOS slow to
 # report the first changes and can leave the stream silent (notify-rs/notify#1120, merged as
 # ba202f05 after 9.0.0). vendor/notify carries that change; see vendor/notify/PATCHES.md.

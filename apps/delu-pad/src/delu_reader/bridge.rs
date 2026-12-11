@@ -139,7 +139,9 @@ pub(crate) struct Bridge {
     embedder_set: bool,
     /// Where each note's annotations sat at each recent text of the note, so that an undo or redo
     /// that brings an earlier text back brings the anchors back with it.
-    history: HashMap<String, Vec<Seen>>,
+    history: HashMap<String, History>,
+    /// Counts history writes, so the least recently edited note is the one forgotten.
+    history_tick: u64,
     /// The notes whose stored quotes were checked for front matter this session (see
     /// `repair_front_quotes`).
     repaired: HashSet<String>,
@@ -147,11 +149,32 @@ pub(crate) struct Bridge {
 
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
 const HISTORY: usize = 256;
+/// How many notes keep a history: the least recently edited one is forgotten past this (A09-09),
+/// so a long session over many notes does not grow without bound.
+const HISTORY_NOTES: usize = 32;
 
-/// The anchors of a note at one text, found again by the text's hash.
+/// The anchors of a note at one text, found again by the text's hash. Quotes are kept as hashes
+/// too: no note text stays in memory here (A09-09).
 struct Seen {
     text: u64,
-    anchors: Vec<(AnnotationId, usize, usize, State, String)>,
+    /// (annotation, start, end, state, hash of the quoted characters)
+    anchors: Vec<(AnnotationId, usize, usize, State, u64)>,
+}
+
+/// A note's earlier texts, oldest first, and when it was last written.
+#[derive(Default)]
+struct History {
+    touched: u64,
+    ring: std::collections::VecDeque<Seen>,
+}
+
+/// True when the characters `start..end` of `text` hash to `quote` (a [`text_hash`]).
+fn holds_hash(text: &str, start: usize, end: usize, quote: u64) -> bool {
+    if end < start {
+        return false;
+    }
+    let span: String = text.chars().skip(start).take(end - start).collect();
+    span.chars().count() == end - start && text_hash(&span) == quote
 }
 
 /// True when the characters `start..end` of `text` are `quote`.
@@ -258,6 +281,7 @@ impl Bridge {
             vault,
             embedder_set: false,
             history: HashMap::new(),
+            history_tick: 0,
             repaired: HashSet::new(),
         })
     }
@@ -300,11 +324,7 @@ impl Bridge {
         if known {
             self.session.note_changed(&self.ws, &vp, now_ms())?;
             if let Some(seen) = before {
-                let ring = self.history.entry(path.to_owned()).or_default();
-                ring.push(seen);
-                if ring.len() > HISTORY {
-                    ring.remove(0);
-                }
+                self.remember(path, seen);
             }
             self.restore_anchors(path, &vp, &wanted);
         } else {
@@ -394,6 +414,28 @@ impl Bridge {
         }
     }
 
+    /// Keeps `seen` as the latest earlier text of `path`, forgetting the oldest past [`HISTORY`],
+    /// and the least recently edited note past [`HISTORY_NOTES`].
+    fn remember(&mut self, path: &str, seen: Seen) {
+        self.history_tick += 1;
+        if !self.history.contains_key(path) && self.history.len() >= HISTORY_NOTES {
+            let oldest = self
+                .history
+                .iter()
+                .min_by_key(|(_, h)| h.touched)
+                .map(|(p, _)| p.clone());
+            if let Some(p) = oldest {
+                self.history.remove(&p);
+            }
+        }
+        let h = self.history.entry(path.to_owned()).or_default();
+        h.touched = self.history_tick;
+        h.ring.push_back(seen);
+        if h.ring.len() > HISTORY {
+            h.ring.pop_front();
+        }
+    }
+
     /// The note `from` is now at `to` (its title changed, and the file is named after the title).
     /// Annotations follow by the note's id; so do the anchors it had at its earlier texts.
     pub(crate) fn rename(&mut self, from: &str, to: &str) -> Result<(), BridgeError> {
@@ -414,7 +456,7 @@ impl Bridge {
             .filter(|a| a.state == State::Open)
             .filter_map(|a| {
                 let (s, e) = on_quote(text, a)?;
-                Some((a.id.clone(), s, e, a.state, a.anchor.exact.clone()))
+                Some((a.id.clone(), s, e, a.state, text_hash(&a.anchor.exact)))
             })
             .collect();
         (!anchors.is_empty()).then(|| Seen {
@@ -429,7 +471,7 @@ impl Bridge {
         if let Some(then) = self
             .history
             .get(path)
-            .and_then(|r| r.iter().rev().find(|s| s.text == text_hash(text)))
+            .and_then(|h| h.ring.iter().rev().find(|s| s.text == text_hash(text)))
         {
             self.restore_from(path, vp, text, then);
         }
@@ -467,7 +509,7 @@ impl Bridge {
                 now.iter().find(|a| &a.id == id).is_some_and(|a| {
                     (a.state != State::Open || (a.anchor.start, a.anchor.end) != (*s, *e))
                         && matches!(a.state, State::Open | State::Stale | State::Detached)
-                        && holds(text, *s, *e, quote)
+                        && holds_hash(text, *s, *e, *quote)
                 })
             })
             .map(|(id, s, e, _, _)| (id.clone(), *s, *e))
@@ -951,6 +993,51 @@ mod tests {
         assert_eq!(sidecars.len(), 1);
     }
 
+    /// A09-09: the anchor history forgets the least recently edited note past its cap, keeps no
+    /// quote text, and keeps each note's ring bounded.
+    #[test]
+    fn the_anchor_history_is_bounded_and_holds_no_text() {
+        let mut b = bridge();
+        let seen = |n: u64| Seen {
+            text: n,
+            anchors: vec![(
+                AnnotationId::new("a"),
+                0,
+                5,
+                State::Open,
+                text_hash("Hello"),
+            )],
+        };
+        for i in 0..(HISTORY_NOTES + 10) {
+            b.remember(&format!("n{i}.md"), seen(i as u64));
+        }
+        assert_eq!(b.history.len(), HISTORY_NOTES);
+        assert!(
+            !b.history.contains_key("n0.md"),
+            "the oldest note is forgotten"
+        );
+        assert!(
+            b.history
+                .contains_key(&format!("n{}.md", HISTORY_NOTES + 9))
+        );
+        for i in 0..(HISTORY + 5) {
+            b.remember("busy.md", seen(i as u64));
+        }
+        assert_eq!(b.history["busy.md"].ring.len(), HISTORY);
+        assert!(holds_hash("Hello world", 0, 5, text_hash("Hello")));
+        assert!(!holds_hash("Hello world", 6, 11, text_hash("Hello")));
+        assert!(!holds_hash("Hi", 0, 5, text_hash("Hello")));
+    }
+
+    /// X03-03: a note without an id gets one derived from this hash, so its sidecar is found again
+    /// on the next launch. The known FNV-1a 64 vectors pin the algorithm against a silent change.
+    #[test]
+    fn the_id_hash_is_fnv1a_64() {
+        assert_eq!(fnv(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv("a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv("foobar"), 0x8594_4171_f739_67e8);
+    }
+
     #[test]
     fn the_note_text_is_never_changed_by_the_reader() {
         let mut b = bridge();
@@ -1015,7 +1102,11 @@ mod tests {
             State::Open,
             "the edit detached the annotation"
         );
-        assert_eq!(b.history["Cars.md"].len(), 1, "one edit, one history entry");
+        assert_eq!(
+            b.history["Cars.md"].ring.len(),
+            1,
+            "one edit, one history entry"
+        );
 
         assert!(b.sync_note("Cars.md", &original).unwrap());
         let after = b.annotations("Cars.md").into_iter().next().unwrap();

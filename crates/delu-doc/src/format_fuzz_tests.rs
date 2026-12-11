@@ -1146,3 +1146,224 @@ fn probe_markdown() {
         export(&back, &opts).text
     );
 }
+
+// ------------------------------------------------------------------ hostile input
+
+/// Inputs built to hurt the readers (C06-01, C06-04, C06-05, C06-15): deep nesting, huge spans,
+/// staircase tables, odd colours. Each must finish within a time budget, on a stack the size of
+/// the web build's (1 MiB), without a panic.
+mod hostile {
+    use crate::model::*;
+    use crate::paste::{Off, html_to_blocks, markdown_to_blocks, md_inline};
+    use std::time::{Duration, Instant};
+
+    /// Runs `f` on a thread with a 1 MiB stack and fails when it takes longer than 30 s.
+    fn small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let start = Instant::now();
+        let out = std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(f)
+            .expect("spawn")
+            .join()
+            .expect("no panic");
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "{:?}",
+            start.elapsed()
+        );
+        out
+    }
+
+    fn depth(blocks: &[Block]) -> usize {
+        let mut most = 0;
+        let mut stack: Vec<(&Block, usize)> = blocks.iter().map(|b| (b, 1)).collect();
+        while let Some((b, d)) = stack.pop() {
+            most = most.max(d);
+            stack.extend(b.children.iter().map(|c| (c, d + 1)));
+            if let BlockKind::Table(t) = &b.kind {
+                for cell in t.rows.iter().flatten() {
+                    stack.extend(cell.blocks.iter().map(|c| (c, d + 1)));
+                }
+            }
+        }
+        most
+    }
+
+    fn all_text(blocks: &[Block]) -> String {
+        let mut out = String::new();
+        let mut stack: Vec<&Block> = blocks.iter().rev().collect();
+        while let Some(b) = stack.pop() {
+            out.push_str(&b.text.text);
+            stack.extend(b.children.iter().rev());
+        }
+        out
+    }
+
+    fn file() -> Off {
+        Off {
+            file: true,
+            ..Off::default()
+        }
+    }
+
+    #[test]
+    fn markdown_deep_quotes() {
+        let blocks =
+            small_stack(|| markdown_to_blocks(&format!("{} x", ">".repeat(10_000)), file()));
+        assert!(depth(&blocks) <= 40, "{}", depth(&blocks));
+        assert!(all_text(&blocks).contains('x'));
+        let spaced =
+            small_stack(|| markdown_to_blocks(&format!("{}x", "> ".repeat(10_000)), file()));
+        assert!(depth(&spaced) <= 40);
+    }
+
+    #[test]
+    fn markdown_deep_lists() {
+        let text: String = (0..2_000)
+            .map(|i| format!("{}- item{i}\n", "  ".repeat(i)))
+            .collect();
+        for off in [file(), Off::default()] {
+            let t = text.clone();
+            let blocks = small_stack(move || markdown_to_blocks(&t, off));
+            assert!(depth(&blocks) <= 40, "{}", depth(&blocks));
+            assert!(all_text(&blocks).contains("item1999"));
+        }
+    }
+
+    #[test]
+    fn markdown_deep_inline() {
+        for (open, close) in [
+            ("<u>", "</u>"),
+            ("**", "**"),
+            ("*_", "_*"),
+            ("[", "](https://a.bc)"),
+        ] {
+            let s = format!("{}x{}", open.repeat(30_000), close.repeat(30_000));
+            let t = small_stack(move || md_inline(&s));
+            assert!(t.text.contains('x'));
+        }
+    }
+
+    #[test]
+    fn html_deep_nesting() {
+        for open in [
+            "<div>",
+            "<blockquote>",
+            "<ul><li>",
+            "<b>",
+            "<span>",
+            "<table><tr><td>",
+        ] {
+            let html = format!("<body>{}x</body>", open.repeat(10_000));
+            let blocks = small_stack(move || html_to_blocks(&html));
+            assert!(depth(&blocks) <= 200, "{open}: {}", depth(&blocks));
+        }
+    }
+
+    #[test]
+    fn docxml_deep_nesting() {
+        for (open, close) in [
+            ("<ul><li>", "</li></ul>"),
+            ("<b>", "</b>"),
+            ("<quote>", "</quote>"),
+            ("<p>", "</p>"),
+        ] {
+            let x = format!(
+                "<title>T</title><p>{}x{}</p>",
+                open.repeat(10_000),
+                close.repeat(10_000)
+            );
+            let doc = small_stack(move || crate::docxml::parse(&x));
+            if let Ok(doc) = doc {
+                assert!(depth(&doc.blocks) <= 200, "{open}: {}", depth(&doc.blocks));
+            }
+        }
+    }
+
+    fn table_of(blocks: &[Block]) -> &Table {
+        blocks
+            .iter()
+            .find_map(|b| match &b.kind {
+                BlockKind::Table(t) => Some(t),
+                _ => None,
+            })
+            .expect("a table")
+    }
+
+    fn slots(t: &Table) -> usize {
+        t.rows.iter().map(Vec::len).sum()
+    }
+
+    #[test]
+    fn docxml_huge_spans() {
+        let doc = small_stack(|| {
+            crate::docxml::parse(
+                r#"<title>T</title><table><tbody><tr><td colspan="1000000"><p>x</p></td></tr></tbody></table>"#,
+            )
+            .expect("parse")
+        });
+        let t = table_of(&doc.blocks);
+        assert!(t.ncols() <= Table::MAX_COLS, "{}", t.ncols());
+        assert_eq!(t.rows[0][0].blocks[0].text.text, "x");
+        let doc = small_stack(|| {
+            crate::docxml::parse(
+                r#"<title>T</title><table><colgroup><col span="4000000000"/></colgroup><tbody><tr><td><p>x</p></td></tr></tbody></table>"#,
+            )
+            .expect("parse")
+        });
+        let t = table_of(&doc.blocks);
+        assert!(
+            t.col_widths.len() <= Table::MAX_COLS,
+            "{}",
+            t.col_widths.len()
+        );
+    }
+
+    #[test]
+    fn staircase_tables_stay_bounded() {
+        let n = 1_000;
+        let rows = format!(r#"<tr><td rowspan="{n}"><p>x</p></td></tr>"#).repeat(n);
+        let x = format!("<title>T</title><table><tbody>{rows}</tbody></table>");
+        let doc = small_stack(move || crate::docxml::parse(&x).expect("parse"));
+        let t = table_of(&doc.blocks);
+        assert!(slots(t) <= Table::MAX_CELLS, "{}", slots(t));
+        assert_eq!(t.rows.len(), n);
+        let html = format!(
+            r#"<table>{}</table>"#,
+            format!(r#"<tr><td rowspan="{n}">x</td></tr>"#).repeat(n)
+        );
+        let blocks = small_stack(move || html_to_blocks(&html));
+        let t = table_of(&blocks);
+        assert!(slots(t) <= Table::MAX_CELLS, "{}", slots(t));
+        // A wide row over many one-cell rows pads every row to its width: still bounded.
+        let wide = "<td>x</td>".repeat(5_000);
+        let html = format!(
+            "<table><tr>{wide}</tr>{}</table>",
+            "<tr><td>y</td></tr>".repeat(5_000)
+        );
+        let blocks = small_stack(move || html_to_blocks(&html));
+        let t = table_of(&blocks);
+        assert!(slots(t) <= Table::MAX_CELLS, "{}", slots(t));
+    }
+
+    #[test]
+    fn html_huge_col_span() {
+        let html = format!(
+            r#"<table><col span="{}"><tr><td>x</td></tr></table>"#,
+            u64::MAX
+        );
+        let blocks = small_stack(move || html_to_blocks(&html));
+        assert_eq!(table_of(&blocks).ncols(), 1);
+    }
+
+    #[test]
+    fn html_odd_colours() {
+        for c in ["#日日", "#é日a", "#ééé", "#日", "rgb(日,1,2)"] {
+            let html = format!(
+                r#"<p><span style="color:{c};background-color:{c}">x</span></p><div class="callout-block" style="background-color:{c}">y</div>"#
+            );
+            let blocks = small_stack(move || html_to_blocks(&html));
+            assert!(all_text(&blocks).contains('x'));
+        }
+    }
+}

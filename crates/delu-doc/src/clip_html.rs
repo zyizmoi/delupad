@@ -221,21 +221,21 @@ fn table(t: &Table, dir: &Path, out: &mut String) {
     out.push_str("</table>");
 }
 
-/// Inline images up to this size; a larger one stays a `file:` URL.
+/// Inline images up to this size; a larger one is left out of the copy.
 const INLINE_IMAGE: u64 = 10 * 1024 * 1024;
 
 /// Remote and inline images as they are; a library image as a data URI
-/// (online documents upload it), or a `file:` URL when too big for that.
+/// (online documents upload it), or a `file:` URL when it is no picture we show (an SVG).
+/// One too big to inline, or unreadable, is left out: its `file:` URL would hand the
+/// computer's paths (`/Users/<name>/…`) to wherever the copy is pasted (C06-13).
 fn image_url(src: &str, dir: &Path) -> Option<String> {
     use base64::Engine;
     if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:image/") {
         return Some(src.to_string());
     }
     let path = crate::store::export_path_in(dir, src)?;
-    if let Some((bytes, mime)) = crate::store::read_bounded(&path, INLINE_IMAGE)
-        .ok()
-        .and_then(|b| crate::data_images::image_mime(&b).map(|m| (b, m)))
-    {
+    let bytes = crate::store::read_bounded(&path, INLINE_IMAGE).ok()?;
+    if let Some(mime) = crate::data_images::image_mime(&bytes) {
         return Some(format!(
             "data:{mime};base64,{}",
             base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -535,6 +535,16 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<img src=\"https://x/y.png\">"), "{html}");
+        // Too big to inline: left out, not a `file:` URL naming the computer's folders.
+        let big = vec![0u8; INLINE_IMAGE as usize + 1];
+        std::fs::write(d.join(".assets/big.png"), &big).unwrap();
+        let doc =
+            crate::docxml::parse("<title></title>\n<img href=\".assets/big.png\"/>\n").unwrap();
+        let html = blocks_to_html(&doc.blocks, &d);
+        assert!(
+            !html.contains("file:") && !html.contains("big.png"),
+            "{html}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
