@@ -196,6 +196,10 @@ pub struct Preferences {
     /// which holds still while the device saves power or runs hot. A new key: no schema bump.
     #[serde(default)]
     pub paper: String,
+    /// The dark style (paper-mode spec section 9): "black" turns the page surfaces pure
+    /// black; empty (the default) is today's warm dark. A new key: no schema bump.
+    #[serde(default)]
+    pub dark_style: String,
     /// 快捷新建 (⌘N) 的默认类型: "doc", "markdown", or empty to repeat the last one.
     pub new_default: String,
     /// The type last created from the 新建 menu: "doc" or "markdown" (empty before any).
@@ -335,6 +339,7 @@ impl Default for Preferences {
             joyride_seen: false,
             motion: String::new(),
             paper: String::new(),
+            dark_style: String::new(),
             new_default: String::new(),
             last_new: String::new(),
             search_engine: String::new(),
@@ -688,18 +693,19 @@ pub fn resolved_look(pref: &str, system_dark: bool) -> bool {
 /// not a setting: preferences.json owns that; this only keeps the loader the
 /// look the app last drew with (B7-1).
 #[cfg(target_family = "wasm")]
-fn record_look(dark: bool) {
+fn record_look(look: &str) {
     let Some(w) = web_sys::window() else { return };
     let Ok(Some(storage)) = w.local_storage() else {
         return;
     };
-    let look = if dark { "dark" } else { "light" };
     if storage.get_item("delu.look").ok().flatten().as_deref() != Some(look) {
         let _ = storage.set_item("delu.look", look);
     }
 }
 
-/// Draw light or dark as the preference and the system say; true when the look changed.
+/// Draw light or dark as the preference and the system say, in the dark style the
+/// preference names; true when the look or the style changed (a style change is treated
+/// like a look change: themes touch and the theme blink).
 pub fn sync_dark(cx: &App) -> bool {
     let on = resolved_look(
         &prefs().appearance,
@@ -708,20 +714,28 @@ pub fn sync_dark(cx: &App) -> bool {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
     );
+    let black = on && prefs().dark_style == "black";
     #[cfg(target_family = "wasm")]
-    record_look(on);
+    record_look(if black {
+        "black"
+    } else if on {
+        "dark"
+    } else {
+        "light"
+    });
     #[cfg(target_os = "android")]
     crate::android::bars::set_light_icons(!on);
     let old_paper = crate::delu_theme::color(crate::delu_theme::Token::Paper);
     let changed = theme::set_dark(on);
-    if changed {
+    let style_changed = theme::set_black_style(black);
+    if changed || style_changed {
         themes::touch();
         // the theme blink (design/motion.md): only once a window is up, not at startup
         if !cx.windows().is_empty() {
             crate::design::motion::theme_blink(old_paper);
         }
     }
-    changed
+    changed || style_changed
 }
 
 /// The last Paper mode power read, and whether one is running: the read is an OS call
@@ -2995,11 +3009,15 @@ impl Workspace {
         {
             ed.update(cx, |_, cx| cx.notify());
         }
+        if p.dark_style != old.dark_style {
+            sync_dark(cx);
+        }
         if p.theme_id() != old.theme_id()
             || p.doc_family != old.doc_family
             || p.doc_size != old.doc_size
             || p.ui_family != old.ui_family
             || p.paper != old.paper
+            || p.dark_style != old.dark_style
             || {
                 let dark = sync_dark(cx);
                 if dark {
@@ -3566,6 +3584,23 @@ impl Workspace {
                     segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
                         |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
                 }).into_any_element(),
+                {
+                    let dark_look = resolved_look(
+                        &prefs().appearance,
+                        matches!(
+                            cx.window_appearance(),
+                            WindowAppearance::Dark | WindowAppearance::VibrantDark
+                        ),
+                    );
+                    row(tr("深色样式", "Dark style"), Some(if dark_look {
+                        tr("纯黑：页面全黑。OLED 屏幕上省一点电。", "Black turns the page fully black. On an OLED screen that saves a little power.").into()
+                    } else {
+                        tr("浅色外观时不用。", "Used when the look is dark.").into()
+                    }),
+                        segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if prefs().dark_style == "black" { 1 } else { 0 },
+                            !dark_look,
+                            |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx)).into_any_element()
+                },
                 row(tr("动画", "Motion"), Some(if crate::design::paper::still() {
                     tr("纸面模式开启时为关。", "Off while Paper mode is on.").into()
                 } else {

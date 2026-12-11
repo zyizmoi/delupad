@@ -184,13 +184,27 @@ pub fn paper(t: Token) -> Hsla {
     gpui::rgb(hex).into()
 }
 
-/// The token `color` draws: Paper mode's ink in the light look, else the look's own value.
-/// (The dark look's black dark style is slice 4's branch, in `pick`.)
-fn pick(is_dark: bool, ink: bool, t: Token) -> Hsla {
+/// The token in the black dark style (paper-mode spec section 9.5): the two page surfaces
+/// pure black, every other token its warm dark value (elevation still reads as a lighter
+/// surface, and fills that scroll with text stay grey on purpose).
+pub fn black(t: Token) -> Hsla {
+    match t {
+        Token::Paper | Token::Paper2 => gpui::rgb(0x000000).into(),
+        _ => dark(t),
+    }
+}
+
+/// The token `color` draws: Paper mode's ink (paper in the light look, black in the dark
+/// one) over the black dark style over the look's own value.
+fn pick(is_dark: bool, ink: bool, black_style: bool, t: Token) -> Hsla {
     if ink && !is_dark {
         paper(t)
     } else if is_dark {
-        dark(t)
+        if (ink || black_style) && matches!(t, Token::Paper | Token::Paper2) {
+            black(t)
+        } else {
+            dark(t)
+        }
     } else {
         light(t)
     }
@@ -204,10 +218,15 @@ pub fn light(t: Token) -> Hsla {
 pub fn dark(t: Token) -> Hsla {
     t.oklch().1.to_hsla()
 }
-/// The token in the look the window draws (`theme::dark()`), or the paper ink set under
-/// Paper mode in the light look.
+/// The token in the look the window draws (`theme::dark()`): the paper ink set under Paper
+/// mode, black page surfaces under the black dark style.
 pub fn color(t: Token) -> Hsla {
-    pick(crate::theme::dark(), crate::design::paper::ink(), t)
+    pick(
+        crate::theme::dark(),
+        crate::design::paper::ink(),
+        crate::theme::black_dark(),
+        t,
+    )
 }
 
 /// The link colour: an olive on the highlighter's hue (OKLCH 42% 0.11 108 in the light look, so it
@@ -502,21 +521,85 @@ mod tests {
     #[test]
     fn pick_uses_paper_only_in_the_light_look_under_ink() {
         assert_eq!(
-            Rgba::from(pick(false, true, Token::Paper)),
+            Rgba::from(pick(false, true, false, Token::Paper)),
             Rgba::from(paper(Token::Paper))
         );
         assert_eq!(
-            Rgba::from(pick(false, false, Token::Paper)),
+            Rgba::from(pick(false, false, false, Token::Paper)),
             Rgba::from(light(Token::Paper))
         );
         assert_eq!(
-            Rgba::from(pick(true, false, Token::Paper)),
+            Rgba::from(pick(true, false, false, Token::Paper)),
             Rgba::from(dark(Token::Paper))
         );
-        // Slice 3: ink in the dark look is slice 4's black branch; until then the dark value.
-        assert_eq!(
-            Rgba::from(pick(true, true, Token::Paper)),
-            Rgba::from(dark(Token::Paper))
+        // The black dark style and Paper ink in the dark look both turn only the two page
+        // surfaces black; every other token keeps its warm dark value.
+        for ink in [false, true] {
+            for style in [false, true] {
+                let want_black = ink || style;
+                for t in Token::ALL {
+                    let want = if want_black && matches!(t, Token::Paper | Token::Paper2) {
+                        black(t)
+                    } else {
+                        dark(t)
+                    };
+                    assert_eq!(
+                        Rgba::from(pick(true, ink, style, t)),
+                        Rgba::from(want),
+                        "{t:?} ink={ink} style={style}"
+                    );
+                }
+            }
+        }
+        // Black changes only Paper and Paper2.
+        for t in Token::ALL {
+            if !matches!(t, Token::Paper | Token::Paper2) {
+                assert_eq!(Rgba::from(black(t)), Rgba::from(dark(t)), "{t:?}");
+            }
+        }
+    }
+
+    /// Section 9.5's contrast table, computed: every text ink on pure black clears AA, and
+    /// the identifying edge clears 3:1 (today's warm-dark values on `#15120f` in brackets in
+    /// the spec; each black ratio is at least today's).
+    #[test]
+    fn the_black_set_clears_contrast_on_black() {
+        fn luminance(hex: u32) -> f64 {
+            let channel = |shift: u32| {
+                let c = f64::from((hex >> shift) & 255) / 255.;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        fn lum(c: Hsla) -> f64 {
+            let Rgba { r, g, b, .. } = Rgba::from(c);
+            let q = |v: f32| (v * 255.).round() as u32;
+            luminance((q(r) << 16) | (q(g) << 8) | q(b))
+        }
+        let on_black = |fg: Hsla| {
+            let l = lum(fg);
+            (l + 0.05) / 0.05
+        };
+        for fg in [Token::Ink, Token::Ink2, Token::Ink3] {
+            assert!(on_black(dark(fg)) >= 4.5, "{fg:?} on black");
+        }
+        assert!(on_black(dark(Token::Rule3)) >= 3.0, "rule3 on black");
+        assert!(on_black(dark(Token::Caret)) >= 3.0, "caret (pear) on black");
+        let ratio = |fg: Hsla, bg: Hsla| {
+            let (a, b) = (lum(fg), lum(bg));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        assert!(
+            ratio(dark(Token::Ink), dark(Token::Sel)) >= 4.5,
+            "ink on sel"
+        );
+        assert!(
+            ratio(dark(Token::Ink), dark(Token::HlMark)) >= 4.5,
+            "ink on the highlight fill"
         );
     }
 

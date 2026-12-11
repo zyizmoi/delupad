@@ -61,6 +61,17 @@ pub fn set_fullscreen(on: bool) -> bool {
 pub fn set_dark(on: bool) -> bool {
     DARK.swap(on, Ordering::Relaxed) != on
 }
+
+/// The black dark style (paper-mode spec section 9): in the dark look the page surfaces are
+/// pure black. Effective only while dark; `settings::sync_dark` folds it into the look change.
+static BLACK_DARK: AtomicBool = AtomicBool::new(false);
+pub fn black_dark() -> bool {
+    BLACK_DARK.load(Ordering::Relaxed)
+}
+/// Sets the black dark style; true when it changed.
+pub fn set_black_style(on: bool) -> bool {
+    BLACK_DARK.swap(on, Ordering::Relaxed) != on
+}
 /// Run `f` in the dark look (`true`) or the light one, whatever the window shows.
 #[cfg(not(target_family = "wasm"))]
 pub fn with_dark<R>(on: bool, f: impl FnOnce() -> R) -> R {
