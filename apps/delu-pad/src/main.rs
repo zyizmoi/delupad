@@ -414,6 +414,18 @@ pub(crate) fn init_app(cx: &mut App) {
     design::motion::set_os_reduced(design::motion::os_reduced());
     settings::apply_appearance(&settings::prefs().appearance);
     settings::sync_dark(cx);
+    // Paper mode: the first power read (off the main thread), then the thermal observer
+    // (real on macOS/iOS; elsewhere GPUI reports Nominal and the observer never fires hot).
+    settings::paper_refresh(cx);
+    cx.on_thermal_state_change(|cx| {
+        let mut signals = design::paper::signals();
+        signals.hot = Some(settings::thermal_hot(cx));
+        let was = design::paper::current();
+        if design::paper::set_signals(signals) {
+            settings::paper_changed(cx, was);
+        }
+    })
+    .detach();
     themes::load(&settings::prefs().theme_id(), false, || {
         cx.text_system().all_font_names()
     });

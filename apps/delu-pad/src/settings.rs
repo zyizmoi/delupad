@@ -192,6 +192,10 @@ pub struct Preferences {
     /// Motion (design/motion.md): "off" is Off, "low" is Gentle, and empty (the default) or the
     /// older "high" are Playful. The OS reduced-motion setting overrides all three with Off.
     pub motion: String,
+    /// Paper mode (docs/plans/paper-mode.md): "off" or "on"; empty (the default) is Auto,
+    /// which holds still while the device saves power or runs hot. A new key: no schema bump.
+    #[serde(default)]
+    pub paper: String,
     /// 快捷新建 (⌘N) 的默认类型: "doc", "markdown", or empty to repeat the last one.
     pub new_default: String,
     /// The type last created from the 新建 menu: "doc" or "markdown" (empty before any).
@@ -330,6 +334,7 @@ impl Default for Preferences {
             seen_version: String::new(),
             joyride_seen: false,
             motion: String::new(),
+            paper: String::new(),
             new_default: String::new(),
             last_new: String::new(),
             search_engine: String::new(),
@@ -523,6 +528,7 @@ fn apply(p: Preferences) {
     set_base(p.feishu);
     crate::model::set_untitled(localize(crate::model::UNTITLED));
     crate::design::motion::set_level(crate::design::motion::level_of_setting(&p.motion));
+    crate::design::paper::set_pref(crate::design::paper::PaperPref::from_setting(&p.paper));
     set_typewriter(p.typewriter);
     #[cfg(not(test))]
     PARAGRAPH_FOCUS.store(p.paragraph_focus, Ordering::Relaxed);
@@ -716,6 +722,121 @@ pub fn sync_dark(cx: &App) -> bool {
         }
     }
     changed
+}
+
+/// The last Paper mode power read, and whether one is running: the read is an OS call
+/// (`pmset` on macOS, a binder call on Android), at most one per 20 s and never on the
+/// main thread (paper-mode spec section 3). Events only, no timer: startup, a window
+/// coming forward, a thermal change and the first key after 20 s.
+static PAPER_CHECK: std::sync::Mutex<Option<web_time::Instant>> = std::sync::Mutex::new(None);
+static PAPER_BUSY: AtomicBool = AtomicBool::new(false);
+/// The "saving power" toast shows once per run (spec section 8).
+static PAPER_TOASTED: AtomicBool = AtomicBool::new(false);
+
+/// What the platform reports about heat: serious or critical is hot; the platforms with no
+/// thermal state report Nominal, which reads as not hot.
+pub fn thermal_hot(cx: &App) -> bool {
+    matches!(
+        cx.thermal_state(),
+        gpui::ThermalState::Serious | gpui::ThermalState::Critical
+    )
+}
+
+/// The stored words Paper mode's row offers, in segment order: the web build cannot see
+/// the battery saver, so Auto is not offered there (Off and On only).
+pub(crate) fn paper_setting_words() -> &'static [&'static str] {
+    #[cfg(target_family = "wasm")]
+    {
+        &["off", "on"]
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        &["off", "", "on"]
+    }
+}
+
+/// Tests: forget the last power read, the running flag and the once-per-run toast, so a
+/// refresh runs again on this process (the 20 s throttle is wall time).
+#[cfg(test)]
+pub(crate) fn reset_paper_refresh_for_test() {
+    if let Ok(mut last) = PAPER_CHECK.lock() {
+        *last = None;
+    }
+    PAPER_BUSY.store(false, Ordering::Relaxed);
+    PAPER_TOASTED.store(false, Ordering::Relaxed);
+}
+
+/// Paper mode's answer changed: redraw every window, and toast once when Auto first holds
+/// still (motion stopping with no word looks like a bug).
+pub fn paper_changed(cx: &mut App, was: crate::design::paper::Paper) {
+    use crate::design::paper::{Paper, PaperPref};
+    let toast = was == Paper::Off
+        && crate::design::paper::current() == Paper::Still
+        && crate::design::paper::pref() == PaperPref::Auto
+        && !PAPER_TOASTED.swap(true, Ordering::Relaxed);
+    let hot = crate::design::paper::signals().hot == Some(true);
+    let mut said = false;
+    for h in cx.windows() {
+        let Some(ws) = h.downcast::<Workspace>() else {
+            continue;
+        };
+        let _ = ws.update(cx, |w, _, cx| {
+            cx.notify();
+            if toast && !said {
+                said = true;
+                w.show_toast_kind(
+                    crate::ui::ToastKind::Info,
+                    if hot {
+                        tr(
+                            "设备过热，动画已暂停，待降温后继续。",
+                            "The device is hot. Motion is off until it cools.",
+                        )
+                    } else {
+                        tr(
+                            "正在省电。电池保护结束前，动画暂停。",
+                            "Saving power. Motion is off until the battery saver ends.",
+                        )
+                    },
+                    cx,
+                );
+            }
+        });
+    }
+}
+
+/// Refreshes Paper mode's signals off the main thread, at most once per 20 s and never
+/// while one is running. Called on the events of section 3, from `init_app`, a window
+/// coming forward and the editor's first key after the use-by (through `restart_blink`).
+pub fn paper_refresh(cx: &mut App) {
+    {
+        let Ok(mut last) = PAPER_CHECK.lock() else {
+            return;
+        };
+        if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(20)) {
+            return;
+        }
+        *last = Some(web_time::Instant::now());
+    }
+    if PAPER_BUSY.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let hot = thermal_hot(cx);
+    let task = cx
+        .background_executor()
+        .spawn(async move { crate::delu_reader::env::power() });
+    cx.spawn(async move |cx| {
+        let (_on_battery, low_power) = task.await;
+        PAPER_BUSY.store(false, Ordering::Relaxed);
+        let signals = crate::design::paper::PowerSignals {
+            low_power,
+            hot: Some(hot),
+        };
+        let was = crate::design::paper::current();
+        if crate::design::paper::set_signals(signals) {
+            cx.update(|cx| paper_changed(cx, was));
+        }
+    })
+    .detach();
 }
 
 /// The current preferences (loaded on first use).
@@ -1507,13 +1628,31 @@ fn segmented(
     on: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Clone + 'static,
     cx: &mut Context<Workspace>,
 ) -> Segmented {
+    segmented_off(id, labels, selected, false, on, cx)
+}
+
+/// A segmented control whose segments cannot be picked while `disabled` (Paper mode holding
+/// Motion off, the dark style while the look is light).
+fn segmented_off(
+    id: &'static str,
+    labels: &[&'static str],
+    selected: usize,
+    disabled: bool,
+    on: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) + Clone + 'static,
+    cx: &mut Context<Workspace>,
+) -> Segmented {
     Segmented::new()
         .named(id)
         .children(labels.iter().enumerate().map(|(i, label)| {
             let on = on.clone();
             Segment::new((id, i), *label)
                 .selected(i == selected)
-                .on_click(cx.listener(move |w, _, _, cx| on(w, i, cx)))
+                .disabled(disabled)
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    if !disabled {
+                        on(w, i, cx)
+                    }
+                }))
         }))
 }
 
@@ -2860,6 +2999,7 @@ impl Workspace {
             || p.doc_family != old.doc_family
             || p.doc_size != old.doc_size
             || p.ui_family != old.ui_family
+            || p.paper != old.paper
             || {
                 let dark = sync_dark(cx);
                 if dark {
@@ -3426,9 +3566,26 @@ impl Workspace {
                     segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
                         |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
                 }).into_any_element(),
-                row(tr("动画", "Motion"), Some(tr("关闭：界面不动。柔和：短暂淡入淡出，没有弹簧。活泼：有弹簧，Delu 也会有反应。", "Off: nothing moves. Gentle: short fades, no springs. Playful: springs, and Delu reacts.").into()),
-                    segmented("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
+                row(tr("动画", "Motion"), Some(if crate::design::paper::still() {
+                    tr("纸面模式开启时为关。", "Off while Paper mode is on.").into()
+                } else {
+                    tr("关闭：界面不动。柔和：短暂淡入淡出，没有弹簧。活泼：有弹簧，Delu 也会有反应。", "Off: nothing moves. Gentle: short fades, no springs. Playful: springs, and Delu reacts.").into()
+                }),
+                    segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
+                        crate::design::paper::still(),
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
+                row(tr("纸面模式", "Paper mode"), Some(tr("开启：界面不动、光标静止、滚动整页翻、黑白墨色。自动：设备省电或过热时停动画和光标闪烁。", "On: nothing moves, the caret holds still, scrolling turns whole pages and ink is black on white. Auto: motion and the caret stop while the device saves power or runs hot.").into()), {
+                    let pref = crate::design::paper::PaperPref::from_setting(&prefs().paper);
+                    let words = paper_setting_words();
+                    let sel = words.iter().position(|w| *w == pref.to_setting()).unwrap_or(0);
+                    #[cfg(target_family = "wasm")]
+                    let control = segmented("paper-mode", &[tr("关闭", "Off"), tr("开启", "On")], sel,
+                        |w, i, cx| w.set_pref(|p| p.paper = words[i].into(), cx), cx);
+                    #[cfg(not(target_family = "wasm"))]
+                    let control = segmented("paper-mode", &[tr("关闭", "Off"), tr("自动", "Auto"), tr("开启", "On")], sel,
+                        |w, i, cx| w.set_pref(|p| p.paper = words[i].into(), cx), cx);
+                    control
+                }).into_any_element(),
             ]))
             // 界面, then 文档: each font before its size, and the document theme last.
             .child(group("group-interface", Some(tr("界面", "Interface")), vec![

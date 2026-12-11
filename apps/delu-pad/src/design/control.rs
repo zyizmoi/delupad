@@ -279,7 +279,14 @@ impl RenderOnce for Segmented {
             .items_center();
         d.style().refine(&caller);
         match self.name {
-            Some(id) => super::focus::Roving::new(id, d).picks().into_any_element(),
+            // The track's own name as its debug selector, so tests can click a segment by the
+            // track's bounds (a release build allocates nothing).
+            Some(id) => {
+                let sel = id.clone();
+                super::focus::Roving::new(id, d.debug_selector(move || sel.to_string()))
+                    .picks()
+                    .into_any_element()
+            }
             None => d.into_any_element(),
         }
     }

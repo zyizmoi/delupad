@@ -566,24 +566,32 @@ pub fn reflow_animates() -> bool {
     }
 }
 
-/// The level now: Off when the system asks for reduced motion (the hard override), else the setting.
+/// The level now: Off when the system asks for reduced motion (the hard override) or Paper
+/// mode holds still (Auto saving power, or On), else the setting.
 pub fn level() -> Level {
-    #[cfg(test)]
-    {
-        match TEST_LEVEL.with(Cell::get) {
-            Some(level) => level,
-            None => level_of(
-                TEST_OS_REDUCED.with(Cell::get),
-                Level::from_code(TEST_PREF.with(Cell::get)),
-            ),
+    let base = {
+        #[cfg(test)]
+        {
+            match TEST_LEVEL.with(Cell::get) {
+                Some(level) => level,
+                None => level_of(
+                    TEST_OS_REDUCED.with(Cell::get),
+                    Level::from_code(TEST_PREF.with(Cell::get)),
+                ),
+            }
         }
-    }
-    #[cfg(not(test))]
-    {
-        level_of(
-            OS_REDUCED.load(Ordering::Relaxed),
-            Level::from_code(PREF.load(Ordering::Relaxed)),
-        )
+        #[cfg(not(test))]
+        {
+            level_of(
+                OS_REDUCED.load(Ordering::Relaxed),
+                Level::from_code(PREF.load(Ordering::Relaxed)),
+            )
+        }
+    };
+    if super::paper::still() {
+        Level::Off
+    } else {
+        base
     }
 }
 /// What the system asks for, where the platform can say; false elsewhere.
@@ -1799,6 +1807,30 @@ mod tests {
         assert!(veil_opacity(Duration::from_millis(100), Level::Gentle).is_some());
         assert_eq!(veil_opacity(GENTLE_MAX, Level::Gentle), None);
         assert_eq!(veil_opacity(Duration::ZERO, Level::Off), None);
+    }
+
+    #[test]
+    fn paper_still_holds_the_level_off_whatever_the_setting() {
+        use crate::design::paper::{PaperPref, PowerSignals};
+        set_test_level(Some(Level::Playful));
+        assert_eq!(level(), Level::Playful);
+        // On: still, so Off even over a forced Playful.
+        assert!(crate::design::paper::set(PaperPref::On, PowerSignals::NONE));
+        assert_eq!(level(), Level::Off);
+        // Auto waiting: the setting's level again.
+        assert!(crate::design::paper::set(
+            PaperPref::Auto,
+            PowerSignals::NONE
+        ));
+        assert_eq!(level(), Level::Playful);
+        // Auto saving power: Off.
+        assert!(crate::design::paper::set_signals(PowerSignals {
+            low_power: Some(true),
+            hot: None,
+        }));
+        assert_eq!(level(), Level::Off);
+        set_test_level(None);
+        crate::design::paper::set(PaperPref::Auto, PowerSignals::NONE);
     }
 
     const CURVES: [fn(f32) -> f32; 6] = [
