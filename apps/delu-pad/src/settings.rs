@@ -1,4 +1,5 @@
-//! 设置: preferences (`.delu/library/preferences.json` in the library) and the
+//! 设置: preferences (`preferences.json` in `Store::settings_dir()`, this computer's app settings
+//! folder; the document theme, font and size go with the top-level folder's own look) and the
 //! settings view — a category list in the sidebar, one page per category,
 //! each page a column of grouped rows. Only what a
 //! user really needs to change lives here.
@@ -669,6 +670,11 @@ pub fn font_changed(cx: &mut App) {
 /// and dialogs follow it); empty follows the system.
 pub fn apply_appearance(pref: &str) {
     #[cfg(target_os = "macos")]
+    // SAFETY: called on the main thread (startup and settings handlers), where AppKit may be
+    // used. NSApplication.sharedApplication is the process singleton; NSString and
+    // NSAppearance class methods take a valid NUL-terminated C string (a `c""` literal) and
+    // return autoreleased objects or nil; setAppearance: accepts nil (follow the system), and a
+    // message to a nil receiver is a no-op in Objective-C.
     unsafe {
         use objc::runtime::Object;
         use objc::{class, msg_send, sel, sel_impl};
