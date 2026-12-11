@@ -36,6 +36,13 @@
 
 mod handler;
 mod store;
+pub mod adapter_support;
+
+#[cfg(feature = "axum")]
+pub mod http_axum;
+
+#[cfg(feature = "worker")]
+pub mod worker;
 
 pub use handler::{CreationGate, Limits, Request, Response, ServerConfig, handle, purge_if_due};
 pub use store::{
