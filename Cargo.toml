@@ -23,7 +23,7 @@ authors = ["Delu Pad contributors"]
 
 [workspace.metadata.delu]
 # Crates that must build and lint for wasm32-unknown-unknown (cargo xtask core-wasm).
-core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-embed", "delu-llm", "delu-voice"]
+core = ["delu-md", "delu-annot", "delu-ports", "delu-core", "delu-doc", "delu-ai", "delu-graph", "delu-reader", "delu-sync", "delu-embed", "delu-llm", "delu-voice", "delu-crypt"]
 
 # Lints. [workspace.lints] is the strict library tier. Cargo cannot merge a member's own table with
 # it, so delu-pad, delu-doc and delu-cli write their own (unsafe_code deny or forbid plus a relaxed
@@ -39,6 +39,7 @@ pedantic = { level = "warn", priority = -1 }
 # Delu crates
 delu-ai = { path = "crates/delu-ai" }
 delu-annot = { path = "crates/delu-annot" }
+delu-crypt = { path = "crates/delu-crypt" }
 delu-core = { path = "crates/delu-core" }
 delu-doc = { path = "crates/delu-doc" }
 delu-embed = { path = "crates/delu-embed" }
@@ -54,6 +55,13 @@ delu-voice = { path = "crates/delu-voice" }
 # Shared third-party versions (one place per version).
 anyhow = "1.0.104"
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+hkdf = { version = "0.12", default-features = false }
+hmac = { version = "0.12", default-features = false }
+ed25519-dalek = { version = "2", default-features = false, features = ["alloc"] }
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
+spake2 = { version = "0.4", default-features = false }
 dirs = "7.0.0"
 futures = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 getrandom = { version = "0.3", default-features = false }
@@ -72,6 +80,7 @@ serde_json = "1"
 sha1_smol = "1.0"
 sha2 = { version = "0.10", default-features = false }
 similar = "2"
+rand_core = { version = "0.6", default-features = false }
 strsim = "0.11"
 tempfile = { version = "3", default-features = false }
 thiserror = "2"
