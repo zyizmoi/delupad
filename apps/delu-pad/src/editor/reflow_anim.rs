@@ -1,8 +1,16 @@
-//! Animated re-wrap: when the text column's width changes — the sidebar's room lands, a window
-//! or panel is resized, focus mode, the margin appears, a breakpoint — the new wrap is laid out
-//! once and every word is painted where it was, then glides to its new place. Rows after a
-//! paragraph whose height changed are painted moved by that change, and the margin cards read
-//! the same shift, so they follow their paragraph.
+//! Animated re-wrap: when the text column's width or place changes — the sidebar's room lands,
+//! a window or panel is resized or rotated, Android split-screen, focus mode, the margin
+//! appears, a breakpoint — the new wrap is laid out once and every word is painted where it was
+//! last painted, then glides to its new place. Rows after a paragraph whose height changed are
+//! painted moved by that change, and the margin cards read the same shifts, so they follow
+//! their paragraph.
+//!
+//! One coordinate space per change. A word's leg runs from its last painted place to its laid
+//! place in the new layout, with the column's move folded into the leg's x once (never also
+//! applied at the row level). A block's vertical leg is computed from this change's height
+//! deltas alone: each registered block stores `(rows now - rows before this change) * line
+//! height`, and a block's start is its current painted offset minus the deltas above it — no
+//! reference width or accumulated push survives from an earlier glide to mix layout pairs.
 //!
 //! Paint only. The layout is GPUI's new one; [`text_reflow`] gives each unit's old and new place
 //! from the already-shaped unwrapped line (no shaping here), and the text element paints its rows
@@ -10,9 +18,9 @@
 //! closed-form critically damped spring of [`glide`]'s length: it ends on time, never overshoots,
 //! and a width that changes again carries the painted place and the velocity into the next leg.
 //!
-//! Nothing runs at rest: a paragraph is registered only on a frame whose width changed, the
-//! editor asks for frames only while a leg moves, and the tables are dropped the frame the glide
-//! lands. Paragraphs over [`MAX_UNITS`] and all but [`MAX_BLOCKS`] visible paragraphs snap.
+//! Nothing runs at rest: a paragraph is registered only on a frame whose width or column moved,
+//! the editor asks for frames only while a leg moves, and the tables are dropped the frame the
+//! glide lands. Paragraphs over [`MAX_UNITS`] and all but [`MAX_BLOCKS`] visible paragraphs snap.
 
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -310,8 +318,6 @@ struct Block {
     units: Vec<Unit>,
     /// The block's wrap width at the last registration.
     width: f32,
-    /// Rows at the animation's reference width (the width before the first change).
-    ref_rows: u16,
     /// Rows at the last registration.
     rows: u16,
     line_height: f32,
@@ -319,9 +325,16 @@ struct Block {
     item: Option<usize>,
     /// This row was drawn this frame.
     seen: bool,
-    /// The height change of the rows before this one, relative to the reference, at the last
-    /// change.
-    push: f32,
+    /// This change's height delta: `(rows now - rows before this change) * line_height`.
+    /// Written at registration, read by [`ReflowAnim::finish_change`] and by late joiners.
+    delta: f32,
+    /// The change generation [`delta`](Block::delta) belongs to.
+    delta_gen: u64,
+    /// The column's painted left edge (window coordinates) at the last registration: the x a
+    /// retarget measures its last painted place from.
+    col_x: f32,
+    /// Registered at least once, so `rows`/`col_x` are a real layout's, not `ensure`'s blanks.
+    registered: bool,
     /// The row's own vertical offset (the paragraphs before it changed height).
     shift: Leg,
 }
@@ -336,19 +349,16 @@ impl Block {
             }),
             units: Vec::new(),
             width: 0.,
-            ref_rows: 0,
             rows: 0,
             line_height: 0.,
             item: None,
             seen: false,
-            push: 0.,
+            delta: 0.,
+            delta_gen: 0,
+            col_x: 0.,
+            registered: false,
             shift: Leg::default(),
         }
-    }
-
-    /// This row's height change from the reference width, for the rows after it.
-    fn contribution(&self) -> f32 {
-        (f32::from(self.rows) - f32::from(self.ref_rows)) * self.line_height
     }
 }
 
@@ -389,6 +399,12 @@ pub struct ReflowAnim {
     width: f32,
     /// The width change the rows should register this frame: (before, after).
     change: Option<(f32, f32)>,
+    /// The current change's generation, bumped at each new width/column change: a block's
+    /// stored delta belongs to exactly one change, so rows from two layout pairs never mix.
+    generation: u64,
+    /// The column move of the change in flight: (column x before, column x now), captured by
+    /// the first `set_column` after the change began and folded into fresh legs' x.
+    column_pair: Option<(f32, f32)>,
     /// The shifts' starts need computing for this width (after the rows registered).
     dirty: bool,
     /// The glide's length for the change in flight.
@@ -396,6 +412,8 @@ pub struct ReflowAnim {
     /// The painted left edge of the text column at the last frame (window coordinates).
     last_column: Option<f32>,
     /// The column's x glide when the column's place changes (a resize, the landing's centring).
+    /// Kept for the margin cards and the probe only: rows no longer paint through it (the
+    /// column move is folded into each word's leg), so `row_offset` never applies it.
     column: Leg,
     /// The column's width glide, so the card column follows the text's right edge while the text
     /// re-wraps under it.
@@ -672,6 +690,8 @@ impl ReflowAnim {
         let velocity = f32::from(self.width_leg.velocity(self.over).x);
         self.over = over;
         self.change = Some((last, content));
+        self.generation = self.generation.wrapping_add(1);
+        self.column_pair = None;
         self.dirty = true;
         let from = point(px(current + last - content), px(0.));
         self.width_leg = Leg {
@@ -684,8 +704,11 @@ impl ReflowAnim {
 
     /// The painted left edge of the text column this frame, in window coordinates. While the
     /// sidebar's own slide moves the page the column's place is the slide's business; only a
-    /// settled frame may start a column glide (a resize, a panel drag, the landing's re-centring),
-    /// and that glide carries the column from where it was painted to its new place.
+    /// settled frame may start a glide (a resize, a panel drag, the landing's re-centring).
+    /// The move is recorded as this change's column pair — folded into each word leg's x at
+    /// registration, once — and the column leg kept for the margin cards. A move with no width
+    /// change (the column re-centres at a held 620) activates a `(width, width)` change so the
+    /// rows register their uniform x legs instead of jumping with the column.
     pub fn set_column(&mut self, x: f32, settled: bool, live: bool) {
         let last = self.last_column.replace(x);
         let (Some(last), true) = (last, settled && live) else {
@@ -708,6 +731,14 @@ impl ReflowAnim {
             vel: toward(from, point(px(velocity), px(0.))),
             at: None,
         };
+        if self.column_pair.is_none() {
+            self.column_pair = Some((last, x));
+        }
+        if self.change.is_none() {
+            self.change = Some((self.width, self.width));
+            self.generation = self.generation.wrapping_add(1);
+            self.dirty = true;
+        }
     }
 
     /// The column's painted x offset this frame (0 once its glide lands).
@@ -718,7 +749,7 @@ impl ReflowAnim {
     /// The card column's x offset: the column's place and its width, so the cards follow the
     /// text column's right edge while the prose re-wraps under them.
     pub fn cards_x(&self) -> Pixels {
-        self.column.value(self.over).x + self.width_leg.value(self.over).x
+        self.column_x() + self.width_leg.value(self.over).x
     }
 
     /// Whether any row, unit or the column is moving (or waits to be wrapped): the editor wraps
@@ -746,11 +777,15 @@ impl ReflowAnim {
         let width = p.wrap_width?;
         let lh = p.line_height;
         let new_w = f32::from(width);
+        let col_now = self.last_column.unwrap_or(0.);
+        let col_pair_delta = self.column_pair.map(|(old, new)| old - new).unwrap_or(0.);
         // The measured layout can run more than once for a block, and the element's tree is laid
-        // out a frame after the width is read: a block already registered at this width has its
-        // glide and its start; a second call must not retarget it to a standing start.
+        // out a frame after the width is read: a block already registered at this width for this
+        // change has its glide and its start; a second call must not retarget it to a standing
+        // start. (A column-only change at the same width has a new generation, so it registers.)
         if let Some(b) = self.blocks.get(&p.id)
             && (b.width - new_w).abs() < 0.5
+            && b.delta_gen == self.generation
         {
             return None;
         }
@@ -767,45 +802,85 @@ impl ReflowAnim {
         // the wrap it had before the change — placed at the old width from the same shaped line —
         // so the change's first frame paints every word where it was, never at the paragraph's
         // origin (web QA 70 F3's pile-up: that first frame is what a throttled tab shows).
+        // `rows_prev` is the row count at the layout before this change (the entry's last
+        // registration, or the old-width placement for a fresh row): this change's height delta
+        // is `(new_rows - rows_prev)`, from this layout pair alone.
         let mut old = None;
-        let mut old_rows = 0;
-        let (have_prev, unchanged) = match self.blocks.get(&p.id) {
+        let (have_prev, unchanged, rows_prev, prev_col_x) = match self.blocks.get(&p.id) {
             Some(b) if b.units.len() == units.len() => (
                 true,
                 b.rows == new_rows
+                    && (b.col_x - col_now).abs() < 0.5
                     && units
                         .iter()
                         .zip(&b.units)
                         .all(|(new, prev)| new.at == prev.laid),
+                b.rows,
+                b.col_x,
             ),
             _ => {
                 let mut placed = units.clone();
-                old_rows = text_reflow::place(&mut placed, px(old_w), lh) as u16;
-                let same =
-                    old_rows == new_rows && units.iter().zip(&placed).all(|(n, o)| n.at == o.at);
+                let old_rows = text_reflow::place(&mut placed, px(old_w), lh) as u16;
+                let same = old_rows == new_rows
+                    && col_pair_delta.abs() < 0.5
+                    && units.iter().zip(&placed).all(|(n, o)| n.at == o.at);
                 old = Some(placed);
-                (false, same)
+                (false, same, old_rows, col_now)
             }
         };
         if unchanged {
-            if let Some(b) = self.blocks.get_mut(&p.id) {
-                b.width = new_w;
-                b.rows = new_rows;
-                b.line_height = f32::from(lh);
-            }
+            let b = self
+                .blocks
+                .entry(p.id)
+                .or_insert_with(|| Block::empty(p.id));
+            b.width = new_w;
+            b.rows = new_rows;
+            b.line_height = f32::from(lh);
+            b.delta = 0.;
+            b.delta_gen = self.generation;
+            b.col_x = col_now;
+            b.registered = true;
             return None;
         }
+        // A row registering after this change's shifts were computed (it was below the old
+        // fold, so the page did not draw it on the change frame) computes its own vertical
+        // start from the deltas above it, joining at the change's own start like its words.
+        let late_push = if !self.dirty {
+            self.blocks.get(&p.id).and_then(|b| b.item).map(|ix| {
+                self.title_delta()
+                    + self
+                        .blocks
+                        .values()
+                        .filter(|b| {
+                            b.delta_gen == self.generation && b.item.is_some_and(|j| j < ix)
+                        })
+                        .map(|b| b.delta)
+                        .sum::<f32>()
+            })
+        } else {
+            None
+        };
         let over = self.over;
         let entry = self
             .blocks
             .entry(p.id)
             .or_insert_with(|| Block::empty(p.id));
-        let first = entry.units.is_empty();
         entry.width = new_w;
         entry.line_height = f32::from(lh);
         entry.rows = new_rows;
-        if first {
-            entry.ref_rows = old_rows;
+        entry.delta = (f32::from(new_rows) - f32::from(rows_prev)) * f32::from(lh);
+        entry.delta_gen = self.generation;
+        entry.col_x = col_now;
+        entry.registered = true;
+        if let Some(push_before) = late_push {
+            let current = f32::from(entry.shift.value(over).y);
+            let velocity = f32::from(entry.shift.velocity(over).y);
+            let from = point(px(0.), px(current - push_before));
+            entry.shift = Leg {
+                from,
+                vel: toward(from, point(px(0.), px(velocity))),
+                at: if have_prev { None } else { self.width_leg.at },
+            };
         }
         let mut table = entry.paint.units.borrow_mut();
         table.clear();
@@ -826,13 +901,19 @@ impl ReflowAnim {
         );
         for (i, u) in units.iter().enumerate() {
             let laid = u.at;
+            // One coordinate space: the leg runs from the word's last painted place (window
+            // space, column move included once) to its laid place. A fresh row's last painted
+            // place is its old-wrap place under the old column; a retarget's is its previous
+            // laid place plus its leg, under the column it was registered at (`prev_col_x`).
             let (from, vel) = if have_prev {
                 let was = &prev[i];
-                let from = was.laid + was.leg.value(over) - laid;
+                let from =
+                    was.laid + was.leg.value(over) - laid + point(px(prev_col_x - col_now), px(0.));
                 (from, toward(from, was.leg.velocity(over)))
             } else {
                 (
-                    old.as_ref().map_or(Point::default(), |o| o[i].at) - laid,
+                    old.as_ref().map_or(Point::default(), |o| o[i].at) - laid
+                        + point(px(col_pair_delta), px(0.)),
                     Point::default(),
                 )
             };
@@ -889,7 +970,11 @@ impl ReflowAnim {
                     .filter(|g| g.range.start == range.start && g.unit == unit)
                 {
                     let by_word = prev_bys.get(unit).copied().unwrap_or_default();
-                    return pg.laid_at + flow_glyph_by(pg, by_word, f32::from(lh)).0;
+                    // The previous glyph's painted place in this layout's paragraph space: its
+                    // old column offset folds in here too (once, with the word legs).
+                    return pg.laid_at
+                        + flow_glyph_by(pg, by_word, f32::from(lh)).0
+                        + point(px(prev_col_x - col_now), px(0.));
                 }
                 word_froms.get(unit).copied().unwrap_or_default() + point(dx, px(0.))
             };
@@ -903,7 +988,12 @@ impl ReflowAnim {
                 p.text,
                 p.line,
                 &units,
-                old_w,
+                old_w
+                    + if have_prev {
+                        prev_col_x - col_now
+                    } else {
+                        col_pair_delta
+                    },
                 new_w,
                 &word_from_of,
                 &from_of,
@@ -942,10 +1032,11 @@ impl ReflowAnim {
         f32::from(b.shift.value(over).y)
     }
 
-    /// The row's painted offset this frame: the column's x glide and the row's own height glide.
+    /// The row's painted offset this frame: vertical only. The column's move is folded into
+    /// each word's leg (once, at registration), so applying it here too would count it twice —
+    /// the doubled offset that piled blocks at the old column on a resize's first frame.
     pub fn row_offset(&mut self, id: BlockId) -> (Pixels, Pixels) {
-        let dx = self.column_x();
-        (dx, px(self.shift_for(id)))
+        (px(0.), px(self.shift_for(id)))
     }
 
     /// The paint table of a moving block, for its text element.
@@ -956,33 +1047,53 @@ impl ReflowAnim {
             .map(|b| b.paint.clone())
     }
 
-    /// Every row's shift for the width just registered: the rows before a changed paragraph push
-    /// this one by their height change, and the painted place is kept across a further change (a
-    /// resize in flight chases the new layout).
+    /// The title's height delta for the change in flight (0 when it did not register for it):
+    /// the header item takes no vertical leg, but every block below it repaints relative to it.
+    fn title_delta(&self) -> f32 {
+        self.blocks
+            .get(&super::core::TITLE)
+            .filter(|b| b.delta_gen == self.generation)
+            .map(|b| b.delta)
+            .unwrap_or(0.)
+    }
+
+    /// Every row's shift for the width just registered, from this change's layout pair alone:
+    /// each block's start is its current painted offset minus the height deltas of the rows
+    /// above it (the title's included), and the painted place is kept across a further change
+    /// (a resize in flight chases the new layout). Nothing here reads a reference width or an
+    /// accumulated push from an earlier glide — mixing those pairs is what piled the blocks.
+    /// Called from `frame` before any row is drawn this frame: if no row has been drawn yet
+    /// (`item` cleared there), the computation waits for the first `shift_for` in prepaint,
+    /// after every visible row has registered, instead of consuming the change empty-handed.
     fn finish_change(&mut self) {
         if !self.dirty {
             return;
         }
-        self.dirty = false;
-        let over = self.over;
-        let mut order: Vec<(usize, BlockId, f32)> = self
+        let generation = self.generation;
+        let mut order: Vec<(usize, BlockId)> = self
             .blocks
             .iter()
-            .filter_map(|(id, b)| b.item.map(|ix| (ix, *id, b.contribution())))
+            .filter(|(_, b)| b.delta_gen == generation)
+            .filter_map(|(id, b)| b.item.map(|ix| (ix, *id)))
             .collect();
-        order.sort_unstable_by_key(|(ix, _, _)| *ix);
-        let mut push = 0.;
-        let mut starts: Vec<(BlockId, f32, f32, f32)> = Vec::with_capacity(order.len());
-        for (_, id, contribution) in order {
+        if order.is_empty() && !self.blocks.is_empty() {
+            return;
+        }
+        self.dirty = false;
+        order.sort_unstable_by_key(|(ix, _)| *ix);
+        let over = self.over;
+        let mut push = self.title_delta();
+        let mut starts: Vec<(BlockId, f32, f32)> = Vec::with_capacity(order.len());
+        for (_, id) in order {
             let Some(b) = self.blocks.get(&id) else {
                 continue;
             };
             let current = f32::from(b.shift.value(over).y);
             let velocity = f32::from(b.shift.velocity(over).y);
-            starts.push((id, b.push + current - push, velocity, push));
-            push += contribution;
+            starts.push((id, current - push, velocity));
+            push += b.delta;
         }
-        for (id, from, velocity, push) in starts {
+        for (id, from, velocity) in starts {
             if let Some(b) = self.blocks.get_mut(&id) {
                 let from = point(px(0.), px(from));
                 b.shift = Leg {
@@ -990,7 +1101,6 @@ impl ReflowAnim {
                     vel: toward(from, point(px(0.), px(velocity))),
                     at: None,
                 };
-                b.push = push;
             }
         }
     }
@@ -1004,6 +1114,7 @@ impl ReflowAnim {
     fn clear(&mut self) {
         self.blocks.clear();
         self.change = None;
+        self.column_pair = None;
         self.dirty = false;
         self.over = Duration::ZERO;
         self.column = Leg::default();

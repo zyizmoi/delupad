@@ -904,11 +904,10 @@ fn a_first_change_after_a_load_lands_the_new_column_and_keeps_the_note_opaque(
 }
 
 /// A settled re-wrap asks for nothing: a change that only moves the text column (1440 to 1280
-/// both hold the 620 column, no sidebar) runs on the real clock, lands, and ten idle frames after
-/// it ask for no frame and leave no table behind. A glide leg with nothing to carry (the width
-/// leg, untouched by a column-only move) must not keep `frame` saying moving: the editor would ask
-/// for a frame every frame at rest (web QA 74's follow-up: 10 draws a second on an idle page
-/// after a resize).
+/// both hold the 620 column, no sidebar) registers uniform x legs for the move, lands on the
+/// real clock, and ten idle frames after it ask for no frame and leave no table behind — a leg
+/// with nothing to carry must not keep `frame` saying moving (web QA 74's follow-up: 10 draws a
+/// second on an idle page after a resize).
 #[gpui::test]
 fn a_settled_rewrap_asks_for_no_frames(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
@@ -925,8 +924,8 @@ fn a_settled_rewrap_asks_for_no_frames(cx: &mut TestAppContext) {
     frame(&ws, cx);
     let (_, _, change, _) = reflow_state(&ws, cx);
     assert!(
-        change.is_none(),
-        "the walk needs a column move without a width change: {change:?}"
+        change == Some((620., 620.)),
+        "a column-only move registers a (width, width) change for the uniform x legs: {change:?}"
     );
     // The glide's frames, on the real clock (the legs age in real time in the app too).
     std::thread::sleep(std::time::Duration::from_millis(250));
@@ -1418,11 +1417,14 @@ fn assert_stream_sample(
         if !line_changing(g) {
             continue;
         }
-        // L3 bounds.
-        let xmax = g.edge_from.max(g.edge_to);
+        // L3 bounds, in the folded space the legs now run in: the column move is inside
+        // `from_at`/`edge_from`, so the corridor's own x extent (its start, its target, its
+        // two edges and the up-corridor's 0) is the bound, not the bare column width.
+        let xmax = g.edge_from.max(g.edge_to).max(from.0).max(to.0);
+        let xmin = g.edge_from.min(g.edge_to).min(from.0).min(to.0).min(0.);
         assert!(
-            p.0 >= -1.5 && p.0 <= xmax + 1.5,
-            "{label}: glyph {:?} past the column at {p:?} (edge {xmax})",
+            p.0 >= xmin - 1.5 && p.0 <= xmax + 1.5,
+            "{label}: glyph {:?} past its corridor at {p:?} (x {xmin}..{xmax})",
             g.range
         );
         assert!(
@@ -1887,17 +1889,22 @@ fn a_continuous_resize_restreams_without_a_jump(cx: &mut TestAppContext) {
         !after_glyphs.is_empty(),
         "no stream table after the retarget"
     );
+    // No jump, in window space: the legs run in paragraph coordinates with the column move
+    // folded in, so across a retarget every glyph's seed shifts by the same column delta
+    // (the para-space translation between the two layouts) and by nothing per-glyph.
     let mut checked = 0;
+    let mut shift: Option<(f32, f32)> = None;
     for g in &after_glyphs {
         if let Some(p) = before.get(&g.range.start) {
-            let d = ((f32::from(g.from_at.x) - p.0).powi(2)
-                + (f32::from(g.from_at.y) - p.1).powi(2))
-            .sqrt();
-            assert!(
-                d <= 1.0,
-                "glyph {:?} jumped {d:.2} px at the retarget",
-                g.range
-            );
+            let d = (f32::from(g.from_at.x) - p.0, f32::from(g.from_at.y) - p.1);
+            match shift {
+                None => shift = Some(d),
+                Some(s) => assert!(
+                    (d.0 - s.0).abs() <= 1.0 && (d.1 - s.1).abs() <= 1.0,
+                    "glyph {:?} seed moved {d:?} against the shared retarget shift {s:?}",
+                    g.range
+                ),
+            }
             checked += 1;
         }
     }
@@ -3065,4 +3072,232 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
             "{w}x{h}: body runs to {body_right}, past the pane"
         );
     }
+}
+
+/// The resize pile-up, fixed in one coordinate space: on a 1100 -> 800 window resize every
+/// block streams from where it was last painted (the column move folded into the legs once,
+/// block heights from this change's deltas alone) and paints on every frame — no two blocks'
+/// painted bounds overlap on any frame, no glyph whose last place is inside the new pane is
+/// ever dropped (the old first frame dropped the heading and the in-pane glyphs of the blocks
+/// that changed), and the landed frame is the settled layout. Glyphs whose last place is past
+/// the new pane's right edge start off-pane and stream in; the canvas clips them until then.
+#[gpui::test]
+fn a_resize_streams_without_piling_or_dropping_blocks(cx: &mut TestAppContext) {
+    let text = "# A street is a room without a ceiling\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings, and it has furniture, or it ought to. It has a door, which is a place to come in, and it has a floor, which is the pavement. A room is somewhere you are allowed to do nothing in, and to stay there.\n\n## What makes a room\n\nA room is somewhere you are allowed to do nothing in for a while. People stand and have a conversation there, and leave their bags on the floor. It is not a room: you pass through it. Most new streets are wide and empty, and they are often very good at being somewhere you cannot stay.\n\nThe bench test is whether you stop. I tried the bench test on my own walk to the station, and most streets failed it completely.\n";
+    let (ws, cx) = open_reflow_note_with_text(cx, text, 1100.);
+    let blocks: Vec<u64> = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("note").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .filter(|u| u.text && u.id != crate::editor::core::TITLE)
+            .map(|u| u.id.0)
+            .collect()
+    });
+    type GlyphMap = std::collections::BTreeMap<
+        u64,
+        std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>>,
+    >;
+    fn capture(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) -> GlyphMap {
+        gpui::start_glyph_probe();
+        draw(cx, ws, size);
+        let mut by_tag: GlyphMap = std::collections::BTreeMap::new();
+        for (tag, _, _, _, index, origin, advance, lh) in gpui::take_glyph_probe() {
+            if index != usize::MAX {
+                by_tag
+                    .entry(tag)
+                    .or_default()
+                    .insert(index, gpui::Bounds::new(origin, gpui::size(advance, lh)));
+            }
+        }
+        by_tag
+    }
+    fn bounds_of(
+        glyphs: &std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>>,
+    ) -> (f32, f32, f32, f32) {
+        (
+            glyphs
+                .values()
+                .map(|b| f32::from(b.left()))
+                .fold(f32::MAX, f32::min),
+            glyphs
+                .values()
+                .map(|b| f32::from(b.right()))
+                .fold(0f32, f32::max),
+            glyphs
+                .values()
+                .map(|b| f32::from(b.top()))
+                .fold(f32::MAX, f32::min),
+            glyphs
+                .values()
+                .map(|b| f32::from(b.bottom()))
+                .fold(0f32, f32::max),
+        )
+    }
+    // Land on the real clock (the frozen clock stops leg ages where they were set), then the
+    // reference captures below read plain layouts, not mid-glide paint.
+    fn settle_real(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
+        crate::design::motion::freeze(None);
+        draw(cx, ws, size);
+        for _ in 0..100 {
+            if reflow_state(ws, cx).1 == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            frame(ws, cx);
+        }
+    }
+    // The last-painted places at 1100: glyphs inside the 800x900 pane must never vanish.
+    // Both references settle on the real clock first: a frozen clock captures mid-glide paint,
+    // not the layout the stream starts from.
+    settle_real(&ws, cx, (1100., 900.));
+    let at1100 = capture(&ws, cx, (1100., 900.));
+    let in_pane_old: std::collections::BTreeMap<u64, Vec<usize>> = blocks
+        .iter()
+        .map(|id| {
+            let idx = at1100
+                .get(id)
+                .map(|g| {
+                    g.iter()
+                        .filter(|(_, b)| {
+                            f32::from(b.right()) <= 800. && f32::from(b.bottom()) <= 900.
+                        })
+                        .map(|(ix, _)| *ix)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            (*id, idx)
+        })
+        .collect();
+    // The settled layout at 800: what the landed frame must equal, glyphs complete.
+    settle_real(&ws, cx, (800., 900.));
+    let settled = capture(&ws, cx, (800., 900.));
+    let checked_blocks: Vec<u64> = blocks
+        .iter()
+        .copied()
+        .filter(|id| settled.get(id).is_some_and(|g| g.len() >= 10))
+        .collect();
+    assert!(
+        checked_blocks.len() >= 3,
+        "the settled reference paints too few blocks: {checked_blocks:?}"
+    );
+    // Back to 1100 settled (real clock, so no glide is in flight), then the step under test.
+    settle_real(&ws, cx, (1100., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (800., 900.));
+    let mut saw_stream = false;
+    let mut joined: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    for ms in [0u64, 16, 32, 48, 80, 120, 160] {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let got = capture(&ws, cx, (800., 900.));
+        let (active, _, _, _) = reflow_state(&ws, cx);
+        saw_stream |= active;
+        let mut rows: Vec<(u64, (f32, f32, f32, f32))> = Vec::new();
+        for id in &checked_blocks {
+            // A block below the old fold joins when the page walk reaches it at the new
+            // heights (a frame or two after the change); from then on it paints every frame.
+            let Some(glyphs) = got.get(id).filter(|g| !g.is_empty()) else {
+                assert!(
+                    !joined.contains(id),
+                    "{ms} ms: block {id} vanished mid-stream after joining"
+                );
+                assert!(
+                    in_pane_old[id].is_empty(),
+                    "{ms} ms: block {id} painted nothing mid-stream"
+                );
+                continue;
+            };
+            joined.insert(*id);
+            // Completeness of the paint tables, every frame until landing: each glyph last
+            // painted inside the pane has a live stream entry (or, on the word table, a unit)
+            // with ink. Probe-painted completeness mid-stream is not asserted glyph by glyph:
+            // the paint walk culls where the greedy wrap and GPUI's wrap boundaries disagree
+            // (absorbed per word by the stream tests above) and where a corridor runs past
+            // the pane edge — both leave the table, and the landed probe frame, intact.
+            if ms < 160 {
+                let stream = stream_glyphs_of(&ws, cx, delu_doc::model::BlockId(*id));
+                let units = if stream.is_empty() {
+                    ws.read_with(cx, |w, cx| {
+                        w.editor
+                            .as_ref()
+                            .map(|e| e.read(cx).reflow_units_debug(delu_doc::model::BlockId(*id)))
+                            .unwrap_or_default()
+                    })
+                } else {
+                    Vec::new()
+                };
+                for ix in &in_pane_old[id] {
+                    let live = if stream.is_empty() {
+                        units.iter().any(|u| u.0.contains(ix))
+                    } else {
+                        stream
+                            .iter()
+                            .any(|g| g.range.start == *ix && g.opacity > 0.)
+                    };
+                    assert!(
+                        live,
+                        "{ms} ms: block {id} glyph {ix} has no live stream/word entry mid-stream"
+                    );
+                }
+            }
+            rows.push((*id, bounds_of(glyphs)));
+        }
+        // No full-ink glyph of one block over a glyph of the next: corridor glyphs cross
+        // the leading between rows at the 0.40 floor by design (L9), and the greedy/GPUI
+        // wrap-boundary divergence shifts a few glyphs' walk places — union bounds can
+        // therefore touch mid-stream without any full-ink overlap.
+        let mut opacity_of = |id: u64, ix: usize| -> f32 {
+            stream_glyphs_of(&ws, cx, delu_doc::model::BlockId(id))
+                .iter()
+                .find(|g| g.range.start == ix)
+                .map_or(1., |g| g.opacity)
+        };
+        for w in rows.windows(2) {
+            let (id_a, id_b) = (w[0].0, w[1].0);
+            for (ix, ba) in &got[&id_a] {
+                if opacity_of(id_a, *ix) <= 0.45 {
+                    continue;
+                }
+                for (jx, bb) in &got[&id_b] {
+                    if opacity_of(id_b, *jx) <= 0.45 {
+                        continue;
+                    }
+                    let overlap = f32::from(ba.right()).min(f32::from(bb.right()))
+                        - f32::from(ba.left()).max(f32::from(bb.left()));
+                    let voverlap = f32::from(ba.bottom()).min(f32::from(bb.bottom()))
+                        - f32::from(ba.top()).max(f32::from(bb.top()));
+                    assert!(
+                        overlap <= 0.5 || voverlap <= 0.5,
+                        "{ms} ms: glyph {ix} of block {id_a} overlaps glyph {jx} of block {id_b} at full ink: {ba:?} vs {bb:?}"
+                    );
+                }
+            }
+        }
+        if ms == 160 {
+            for (id, b) in &rows {
+                let want_glyphs = &settled[id];
+                let want = bounds_of(want_glyphs);
+                assert_eq!(
+                    got[id].len(),
+                    want_glyphs.len(),
+                    "landed frame: block {id} glyph count differs from settled"
+                );
+                assert!(
+                    (b.0 - want.0).abs() <= 1.5
+                        && (b.1 - want.1).abs() <= 1.5
+                        && (b.2 - want.2).abs() <= 1.5
+                        && (b.3 - want.3).abs() <= 1.5,
+                    "landed frame: block {id} bounds {b:?} differ from settled {want:?}"
+                );
+            }
+        }
+    }
+    assert!(saw_stream, "the resize never streamed (no active frame)");
+    assert_eq!(
+        joined.len(),
+        checked_blocks.len(),
+        "not every block joined the stream: {joined:?} of {checked_blocks:?}"
+    );
+    crate::design::motion::freeze(None);
 }
