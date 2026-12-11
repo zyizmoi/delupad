@@ -60,6 +60,11 @@ pub enum GraphError {
     /// The parent links cycle.
     #[error("manifest graph has a cycle")]
     Cycle,
+    /// A common-ancestor result is unsettled over this graph: the
+    /// frontier ids listed may hide a deeper shared ancestor the fold
+    /// cannot see — fetch them by id and recompute (prune design A, P2).
+    #[error("unsettled common ancestor; refetch frontier manifests: {0:?}")]
+    NeedsRefetch(Vec<String>),
 }
 
 /// The result of folding every manifest in a graph to one snapshot.
@@ -214,6 +219,50 @@ pub fn common_ancestor(
         .cloned()
 }
 
+/// Checks a common-ancestor result over a possibly-pruned graph
+/// against the frontier rule (prune design A, P2): the frontier is the
+/// absent ids named in the reachable sets of `nodes`. A stored result
+/// is trusted only when every frontier id lies in its reachable set;
+/// `None` is the empty base only when the frontier is empty. An absent
+/// result is [`GraphError::MissingParent`]; an unsettled result is
+/// [`GraphError::NeedsRefetch`] with the frontier ids not behind it.
+fn settled_ancestor(
+    graph: &BTreeMap<String, GraphManifest>,
+    result: Option<String>,
+    nodes: &[String],
+) -> Result<Option<String>, GraphError> {
+    let reach_all = reachable_from(graph, nodes);
+    let frontier: Vec<String> = reach_all
+        .iter()
+        .filter(|id| !graph.contains_key(*id))
+        .cloned()
+        .collect();
+    match result {
+        Some(m) => {
+            if !graph.contains_key(&m) {
+                return Err(GraphError::MissingParent(m));
+            }
+            let reach_m = reachable_from(graph, std::slice::from_ref(&m));
+            let need: Vec<String> = frontier
+                .into_iter()
+                .filter(|id| !reach_m.contains(id))
+                .collect();
+            if need.is_empty() {
+                Ok(Some(m))
+            } else {
+                Err(GraphError::NeedsRefetch(need))
+            }
+        }
+        None => {
+            if frontier.is_empty() {
+                Ok(None)
+            } else {
+                Err(GraphError::NeedsRefetch(frontier))
+            }
+        }
+    }
+}
+
 /// Computes the snapshots for `targets` by parentage (§7.4 replay):
 /// snapshots carry their map, one-parent deltas apply to their parent's
 /// snapshot, merge deltas apply to the entry-merge of their parents'
@@ -256,19 +305,37 @@ fn snapshots_for(
             parents_sorted.sort();
             parents_sorted.dedup();
             let mut base = match parents_sorted.len() {
-                1 => memo.get(&parents_sorted[0]).cloned().unwrap_or_default(),
+                1 => memo
+                    .get(&parents_sorted[0])
+                    .cloned()
+                    .ok_or_else(|| GraphError::MissingParent(parents_sorted[0].clone()))?,
                 n if n > 1 => {
-                    let anc = common_ancestor(graph, &parents_sorted);
-                    let base_files = anc
-                        .as_ref()
-                        .and_then(|a| memo.get(a))
-                        .map_or_else(BTreeMap::new, |s| s.files.clone());
-                    let first = memo.get(&parents_sorted[0]).cloned().unwrap_or_default();
+                    // Settled frontier rule (design A, P2): an absent or
+                    // unsettled ancestor is an error to refetch, never
+                    // the empty map.
+                    let anc = settled_ancestor(
+                        graph,
+                        common_ancestor(graph, &parents_sorted),
+                        &parents_sorted,
+                    )?;
+                    let base_files = match &anc {
+                        Some(a) => memo
+                            .get(a)
+                            .ok_or_else(|| GraphError::MissingParent(a.clone()))?
+                            .files
+                            .clone(),
+                        None => BTreeMap::new(),
+                    };
+                    let first = memo
+                        .get(&parents_sorted[0])
+                        .cloned()
+                        .ok_or_else(|| GraphError::MissingParent(parents_sorted[0].clone()))?;
                     let mut acc = first.files.clone();
                     for parent in &parents_sorted[1..] {
-                        if let Some(parent_snap) = memo.get(parent) {
-                            acc = merge_head_entries(&base_files, &acc, &parent_snap.files).files;
-                        }
+                        let parent_snap = memo
+                            .get(parent)
+                            .ok_or_else(|| GraphError::MissingParent(parent.clone()))?;
+                        acc = merge_head_entries(&base_files, &acc, &parent_snap.files).files;
                     }
                     NodeSnap {
                         files: acc,
@@ -377,7 +444,7 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
     // ancestor for the entry-merge), evicting everything else by last
     // use. An empty graph still runs the topo check via snapshots_for.
     let anc = if heads.len() > 1 {
-        common_ancestor(graph, &heads)
+        settled_ancestor(graph, common_ancestor(graph, &heads), &heads)?
     } else {
         None
     };
@@ -554,7 +621,7 @@ pub fn entry_merge_snapshot(
         0 => Ok(BTreeMap::new()),
         1 => snapshot_at(graph, &sorted[0]),
         _ => {
-            let anc = common_ancestor(graph, &sorted);
+            let anc = settled_ancestor(graph, common_ancestor(graph, &sorted), &sorted)?;
             let mut targets = sorted.clone();
             if let Some(anc_id) = &anc
                 && graph.contains_key(anc_id)
