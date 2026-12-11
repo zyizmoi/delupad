@@ -242,6 +242,22 @@ fn create_vault_gate_and_duplicate() {
         (resp.status, error_code(&resp).as_str()),
         (409, "vault_exists")
     );
+    // An empty configured secret is refused exactly like Closed (M2): no
+    // header, and even an empty presented secret, both fail creation.
+    let mut empty = Harness::new(CreationGate::Secret(String::new()));
+    let mut creator = Client::new(1);
+    let body = empty.create_body(&creator);
+    let req = creator.signed("POST", "/v1/vaults", &body);
+    assert_eq!(empty.call(&req).status, 403);
+    let mut req = creator.signed("POST", "/v1/vaults", &body);
+    req.headers
+        .push(("X-Delu-Creation-Secret".into(), b64(b"")));
+    let resp = empty.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (403, "creation_closed")
+    );
+    assert!(empty.store.vault(&empty.vault_id).is_none());
 }
 
 #[test]
@@ -441,6 +457,13 @@ fn revoke_then_reads_and_writes_stop() {
         (replay.status, error_code(&replay).as_str()),
         (401, "replay")
     );
+    // A freshly signed enrolment of the same device answers device_exists.
+    let again = a.signed_at("POST", &path, &c_body, h.now_ms);
+    let resp = h.call(&again);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "device_exists")
+    );
     let _ = &c;
 
     // Revoke B; B's reads and writes stop at once with `revoked`.
@@ -448,6 +471,12 @@ fn revoke_then_reads_and_writes_stop() {
     let path = h.vpath(&format!("/devices/{fp}"));
     let req = a.signed_at("DELETE", &path, b"", h.now_ms);
     assert_eq!(h.call(&req).status, 200);
+    // Replaying the identical revoke request is refused as replay.
+    let replay = h.call(&req);
+    assert_eq!(
+        (replay.status, error_code(&replay).as_str()),
+        (401, "replay")
+    );
     let got = h.get_blob(&mut b, blob);
     assert_eq!((got.status, error_code(&got).as_str()), (403, "revoked"));
     let sealed2 = h.seal_blob(BlobId::from_bytes([41; 16]), Kind::DataBlob, b"late");
@@ -584,6 +613,15 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret() {
     let req = a.signed_at("POST", &path, &body, h.now_ms);
     let resp = h.call(&req);
     assert_eq!(resp.status, 200);
+    // Replaying the identical approve request is refused as replay; a
+    // freshly signed identical approval is idempotent (M3).
+    let replay = h.call(&req);
+    assert_eq!(
+        (replay.status, error_code(&replay).as_str()),
+        (401, "replay")
+    );
+    let req = a.signed_at("POST", &path, &body, h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
     assert!(
         h.store
             .device(&h.vault_id, &device_fingerprint(&joiner.ed_pub))
@@ -591,7 +629,7 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret() {
     );
 
     // The joiner collects the wrap once and unwraps it; a wrong pairing
-    // secret fails the MAC; a second collect is gone.
+    // secret fails the MAC; reads do not delete, the ack does (M3).
     let path = h.vpath(&format!("/pairings/{pairing_id}/join-status"));
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     assert_eq!(json(&resp)["status"], "ready");
@@ -620,6 +658,13 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret() {
     .unwrap();
     assert_eq!(opened.payload, wrap_payload);
     assert_eq!(opened.joiner_ed_public, joiner.ed_pub);
+    // Reading does not delete (M3): a second collect still arrives, then
+    // the joiner's ack deletes the session for good.
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    assert_eq!(json(&resp)["status"], "ready");
+    let ack_path = h.vpath(&format!("/pairings/{pairing_id}/join-status/ack"));
+    let resp = h.call(&Client::unsigned("POST", &ack_path, b""));
+    assert_eq!(json(&resp)["status"], "done");
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     assert_eq!(resp.status, 404);
     let _ = &mut joiner;
@@ -647,7 +692,11 @@ fn pairing_expires() {
     let path = h.vpath(&format!("/pairings/{pairing_id}"));
     let req = a.signed_at("GET", &path, b"", h.now_ms);
     let resp = h.call(&req);
-    assert_eq!(resp.status, 410);
+    // The expired access answered 410 once and deleted the session (M5).
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (404, "not_found")
+    );
 }
 
 #[test]
@@ -712,7 +761,9 @@ fn recovery_flow_slot_holder_enrols_nobody() {
     let req = recovered.signed_at("GET", &path, b"", h.now_ms);
     assert_eq!(h.call(&req).status, 200);
 
-    // A signature from the wrong vault key fails; the challenge is consumed.
+    // A signature from the wrong wrapping key fails, and junk attempts
+    // consume nothing (M1): the same challenge still answers a good
+    // signature afterwards, and only that success consumes it.
     let path = h.vpath("/recovery-challenge");
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     let challenge2 = b64_decode(json(&resp)["challenge"].as_str().unwrap());
@@ -734,16 +785,35 @@ fn recovery_flow_slot_holder_enrols_nobody() {
     .to_string()
     .into_bytes();
     let path = h.vpath("/devices/recovery");
-    let resp = h.call(&Client::unsigned("POST", &path, &body));
-    assert_eq!(
-        (resp.status, error_code(&resp).as_str()),
-        (401, "bad_signature")
-    );
+    for _ in 0..2 {
+        let resp = h.call(&Client::unsigned("POST", &path, &body));
+        assert_eq!(
+            (resp.status, error_code(&resp).as_str()),
+            (401, "bad_signature")
+        );
+    }
     assert!(
         h.store
             .device(&h.vault_id, &device_fingerprint(&stranger.ed_pub))
             .is_none()
     );
+    let good_sig = sign_enrolment(
+        &wrapping,
+        h.vault_id,
+        &challenge2,
+        &stranger.ed_pub,
+        &stranger.x_pub,
+    )
+    .unwrap();
+    let body = serde_json::json!({
+        "ed_pub": b64(&stranger.ed_pub),
+        "x25519_pub": b64(&stranger.x_pub),
+        "signature": b64(&good_sig),
+    })
+    .to_string()
+    .into_bytes();
+    let resp = h.call(&Client::unsigned("POST", &path, &body));
+    assert_eq!(resp.status, 201);
     let resp = h.call(&Client::unsigned("POST", &path, &body));
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
@@ -880,8 +950,8 @@ fn vault_delete_grace_cancel_and_purge() {
 
     // Signed cancel inside the grace restores the vault.
     let cancel_path = h.vpath("/cancel-delete");
-    let req = a.signed_at("POST", &cancel_path, b"", h.now_ms);
-    let resp = h.call(&req);
+    let cancel_req = a.signed_at("POST", &cancel_path, b"", h.now_ms);
+    let resp = h.call(&cancel_req);
     assert_eq!(
         (resp.status, json(&resp)["status"].as_str()),
         (200, Some("active"))
@@ -891,7 +961,21 @@ fn vault_delete_grace_cancel_and_purge() {
     // Delete again and let the grace lapse: the vault is purged.
     let req = a.signed_at("DELETE", &path, b"", h.now_ms);
     assert_eq!(h.call(&req).status, 200);
+    // Replaying the captured cancel inside the new grace is refused (M4).
+    let resp = h.call(&cancel_req);
+    assert_eq!((resp.status, error_code(&resp).as_str()), (401, "replay"));
+    // The adapter entry point purges only once the grace has elapsed (M6).
+    assert!(!delu_sync_server::purge_if_due(
+        &mut h.store,
+        &h.vault_id,
+        h.now_ms
+    ));
     h.now_ms += 7 * 24 * 60 * 60 * 1000 + 1;
+    assert!(delu_sync_server::purge_if_due(
+        &mut h.store,
+        &h.vault_id,
+        h.now_ms
+    ));
     let resp = h.call(&Client::unsigned("GET", &slot_path, b""));
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
@@ -920,6 +1004,133 @@ fn unknown_and_later_endpoints_answer_not_found() {
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
         (400, "bad_request")
+    );
+}
+
+#[test]
+fn recovery_challenges_outstanding_survive_junk() {
+    // M1: several challenges can be outstanding; junk attempts and extra
+    // challenge fetches do not strand the owner's recovery.
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let wrapping = delu_crypt::recovery_wrapping_key(
+        &delu_crypt::RecoveryKey::from_bytes([9; 16]),
+        &(0u8..16).collect::<Vec<u8>>(),
+        delu_crypt::SlotParams {
+            memory_kib: 16 * 1024,
+            iterations: 1,
+            lanes: 1,
+        },
+    )
+    .unwrap();
+    let get_challenge = |h: &mut Harness| -> [u8; 32] {
+        let path = h.vpath("/recovery-challenge");
+        let resp = h.call(&Client::unsigned("GET", &path, b""));
+        assert_eq!(resp.status, 200);
+        b64_decode(json(&resp)["challenge"].as_str().unwrap())
+            .try_into()
+            .expect("32-byte challenge")
+    };
+    let c1 = get_challenge(&mut h);
+    let c2 = get_challenge(&mut h);
+    assert_ne!(c1, c2);
+    let mut d1 = Client::new(6);
+    let mut d2 = Client::new(7);
+    let enrol = |h: &mut Harness, device: &Client, challenge: &[u8; 32], wrapping: &[u8; 32]| {
+        let sig = sign_enrolment(
+            wrapping,
+            h.vault_id,
+            challenge,
+            &device.ed_pub,
+            &device.x_pub,
+        )
+        .unwrap();
+        let body = serde_json::json!({
+            "ed_pub": b64(&device.ed_pub),
+            "x25519_pub": b64(&device.x_pub),
+            "signature": b64(&sig),
+        })
+        .to_string()
+        .into_bytes();
+        let path = h.vpath("/devices/recovery");
+        h.call(&Client::unsigned("POST", &path, &body))
+    };
+    // Junk first: wrong-key signature over c1 consumes nothing.
+    assert_eq!(enrol(&mut h, &d1, &c1, &[4u8; 32]).status, 401);
+    // Both outstanding challenges still answer, in either order.
+    assert_eq!(enrol(&mut h, &d1, &c2, &wrapping).status, 201);
+    assert_eq!(enrol(&mut h, &d2, &c1, &wrapping).status, 201);
+    // And both are now consumed.
+    assert_eq!(
+        error_code(&enrol(&mut h, &d1, &c1, &wrapping)).as_str(),
+        "challenge_expired"
+    );
+    let _ = (&mut d1, &mut d2);
+}
+
+#[test]
+fn revoked_cannot_cancel_or_approve_and_wrong_state_approve() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let mut b = Client::new(2);
+    enrol(&mut h, &mut a, &b);
+    // Approve before any join is a state error, not a signature error.
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let pairing_id = json(&h.call(&req))["pairing_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let approve_path = h.vpath(&format!("/pairings/{pairing_id}/approve"));
+    let body = serde_json::json!({ "sealed_wrap": b64(&[0u8; 347]) })
+        .to_string()
+        .into_bytes();
+    let req = a.signed_at("POST", &approve_path, &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "invalid_state")
+    );
+    // Revoke B, then B can neither cancel a deletion nor approve a pairing.
+    let fp = device_fingerprint_text(&b.ed_pub);
+    let path = h.vpath(&format!("/devices/{fp}"));
+    let req = a.signed_at("DELETE", &path, b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    let vault_path = h.vpath("");
+    let req = a.signed_at("DELETE", &vault_path, b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    let cancel_path = h.vpath("/cancel-delete");
+    let req = b.signed_at("POST", &cancel_path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!((resp.status, error_code(&resp).as_str()), (403, "revoked"));
+    let req = a.signed_at("POST", &cancel_path, b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    let req = b.signed_at("POST", &approve_path, &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!((resp.status, error_code(&resp).as_str()), (403, "revoked"));
+}
+
+#[test]
+fn join_body_over_cap_is_too_large() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let pairing_id = json(&h.call(&req))["pairing_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let join_path = h.vpath(&format!("/pairings/{pairing_id}/join"));
+    let body = serde_json::json!({ "sealed": b64(&vec![7u8; 2000]) })
+        .to_string()
+        .into_bytes();
+    let resp = h.call(&Client::unsigned("POST", &join_path, &body));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (413, "too_large")
     );
 }
 

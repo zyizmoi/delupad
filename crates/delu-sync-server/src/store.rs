@@ -236,17 +236,31 @@ pub trait Store {
     /// Deletes a pairing session (expiry, or after the wrap is collected).
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId);
 
-    /// The current recovery challenge, if one is outstanding.
-    fn challenge(&self, vault_id: &VaultId) -> Option<ChallengeRecord>;
-    /// Replaces the current recovery challenge.
+    /// Outstanding recovery challenges for this vault (a few at most; junk
+    /// attempts never consume them — only a verified signature does, M1).
+    fn challenges(&self, vault_id: &VaultId) -> Vec<ChallengeRecord>;
+    /// Adds a challenge, keeping at most the newest four outstanding.
     fn set_challenge(&mut self, vault_id: &VaultId, record: ChallengeRecord);
-    /// Takes (consumes) the current recovery challenge, if any.
-    fn take_challenge(&mut self, vault_id: &VaultId) -> Option<ChallengeRecord>;
+    /// Consumes the matching outstanding challenge after a verified signature.
+    fn consume_challenge(&mut self, vault_id: &VaultId, challenge: &[u8; 32]) -> bool;
 
-    /// Whether this device already used `nonce_text` on an admin-class call.
-    fn replay_seen(&self, vault_id: &VaultId, fingerprint: &[u8; 16], nonce_text: &str) -> bool;
-    /// Records an accepted admin-class nonce for this device.
-    fn record_replay(&mut self, vault_id: &VaultId, fingerprint: &[u8; 16], nonce_text: String);
+    /// Whether this device already used `nonce_text` on an admin-class call
+    /// within the retention window; expired records are pruned on access (M4).
+    fn replay_seen(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        nonce_text: &str,
+        now_ms: i64,
+    ) -> bool;
+    /// Records an accepted admin-class nonce (with its timestamp) for this device.
+    fn record_replay(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        nonce_text: String,
+        now_ms: i64,
+    );
 
     /// Counts one hit in the current fixed window for `class`; returns false
     /// (and does not count further) when `limit` is already reached.
@@ -264,6 +278,8 @@ struct BlobRecord {
     seq: u64,
 }
 
+type ReplayLog = HashMap<(VaultId, [u8; 16]), Vec<(String, i64)>>;
+
 /// [`Store`] over plain maps. This is the conformance-suite store and the
 /// shape the SQL adapters mirror; it is never the shipped hosting backend.
 #[derive(Debug, Default)]
@@ -275,8 +291,8 @@ pub struct MemoryStore {
     last_seq: HashMap<VaultId, u64>,
     changes: HashMap<VaultId, Vec<ChangeEntry>>,
     pairings: HashMap<(VaultId, PairingId), PairingRecord>,
-    challenges: HashMap<VaultId, ChallengeRecord>,
-    replay: HashMap<(VaultId, [u8; 16]), HashSet<String>>,
+    challenges: HashMap<VaultId, Vec<ChallengeRecord>>,
+    replay: ReplayLog,
     rate: HashMap<(VaultId, RateClass, i64), u32>,
     recovery_attempts: HashMap<VaultId, Vec<i64>>,
 }
@@ -305,6 +321,11 @@ impl MemoryStore {
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 3_600_000;
+/// Newest recovery challenges kept outstanding per vault (M1).
+pub const MAX_OUTSTANDING_CHALLENGES: usize = 4;
+/// How long an admin-call nonce record is kept: twice the 5-minute clock
+/// window, after which the same signed request is stale anyway (M4).
+pub const REPLAY_RETENTION_MS: i64 = 600_000;
 
 impl Store for MemoryStore {
     fn vault(&self, vault_id: &VaultId) -> Option<VaultRecord> {
@@ -476,29 +497,56 @@ impl Store for MemoryStore {
         self.pairings.remove(&(*vault_id, *pairing_id));
     }
 
-    fn challenge(&self, vault_id: &VaultId) -> Option<ChallengeRecord> {
-        self.challenges.get(vault_id).copied()
+    fn challenges(&self, vault_id: &VaultId) -> Vec<ChallengeRecord> {
+        self.challenges.get(vault_id).cloned().unwrap_or_default()
     }
 
     fn set_challenge(&mut self, vault_id: &VaultId, record: ChallengeRecord) {
-        self.challenges.insert(*vault_id, record);
+        let outstanding = self.challenges.entry(*vault_id).or_default();
+        outstanding.push(record);
+        // Keep at most the newest four outstanding challenges (M1).
+        let excess = outstanding.len().saturating_sub(MAX_OUTSTANDING_CHALLENGES);
+        if excess > 0 {
+            outstanding.drain(..excess);
+        }
     }
 
-    fn take_challenge(&mut self, vault_id: &VaultId) -> Option<ChallengeRecord> {
-        self.challenges.remove(vault_id)
+    fn consume_challenge(&mut self, vault_id: &VaultId, challenge: &[u8; 32]) -> bool {
+        let Some(outstanding) = self.challenges.get_mut(vault_id) else {
+            return false;
+        };
+        if let Some(pos) = outstanding.iter().position(|c| &c.challenge == challenge) {
+            outstanding.remove(pos);
+            true
+        } else {
+            false
+        }
     }
 
-    fn replay_seen(&self, vault_id: &VaultId, fingerprint: &[u8; 16], nonce_text: &str) -> bool {
-        self.replay
-            .get(&(*vault_id, *fingerprint))
-            .is_some_and(|set| set.contains(nonce_text))
+    fn replay_seen(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        nonce_text: &str,
+        now_ms: i64,
+    ) -> bool {
+        let Some(entries) = self.replay.get_mut(&(*vault_id, *fingerprint)) else {
+            return false;
+        };
+        entries.retain(|(_, at)| now_ms.saturating_sub(*at) <= REPLAY_RETENTION_MS);
+        entries.iter().any(|(nonce, _)| nonce == nonce_text)
     }
 
-    fn record_replay(&mut self, vault_id: &VaultId, fingerprint: &[u8; 16], nonce_text: String) {
-        self.replay
-            .entry((*vault_id, *fingerprint))
-            .or_default()
-            .insert(nonce_text);
+    fn record_replay(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        nonce_text: String,
+        now_ms: i64,
+    ) {
+        let entries = self.replay.entry((*vault_id, *fingerprint)).or_default();
+        entries.retain(|(_, at)| now_ms.saturating_sub(*at) <= REPLAY_RETENTION_MS);
+        entries.push((nonce_text, now_ms));
     }
 
     fn rate_allow(
@@ -605,5 +653,41 @@ mod tests {
         assert!(store.recovery_allow(&vid, 1, 2));
         assert!(!store.recovery_allow(&vid, 2, 2));
         assert!(store.recovery_allow(&vid, 3_600_001, 2));
+    }
+
+    #[test]
+    fn replay_records_expire_after_twice_the_window() {
+        let mut store = MemoryStore::new();
+        let vid = VaultId::from_bytes([1; 16]);
+        let fp = [9u8; 16];
+        store.record_replay(&vid, &fp, "nonce-a".into(), 0);
+        assert!(store.replay_seen(&vid, &fp, "nonce-a", 599_999));
+        assert!(!store.replay_seen(&vid, &fp, "nonce-a", 600_001));
+        // Recording prunes too: the old nonce stays gone at later times.
+        store.record_replay(&vid, &fp, "nonce-b".into(), 600_002);
+        assert!(!store.replay_seen(&vid, &fp, "nonce-a", 600_003));
+        assert!(store.replay_seen(&vid, &fp, "nonce-b", 600_003));
+    }
+
+    #[test]
+    fn challenges_cap_at_four_outstanding() {
+        let mut store = MemoryStore::new();
+        let vid = VaultId::from_bytes([1; 16]);
+        for i in 0..6u8 {
+            store.set_challenge(
+                &vid,
+                ChallengeRecord {
+                    challenge: [i; 32],
+                    expires_at_ms: 1000,
+                },
+            );
+        }
+        let outstanding = store.challenges(&vid);
+        assert_eq!(outstanding.len(), MAX_OUTSTANDING_CHALLENGES);
+        // The oldest two fell off; the newest four remain, consumable once.
+        assert!(!store.consume_challenge(&vid, &[0u8; 32]));
+        assert!(store.consume_challenge(&vid, &[5u8; 32]));
+        assert!(!store.consume_challenge(&vid, &[5u8; 32]));
+        assert_eq!(store.challenges(&vid).len(), 3);
     }
 }

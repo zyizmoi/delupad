@@ -170,7 +170,7 @@ impl Default for Limits {
             put_per_min: 120,
             get_blob_per_min: 600,
             changes_per_min: 60,
-            recovery_per_hour: 5,
+            recovery_per_hour: 60,
             data_envelope_max: 2 * 1024 * 1024,
             manifest_envelope_max: 16 * 1024 * 1024,
         }
@@ -194,6 +194,12 @@ const CLOCK_WINDOW_MS: i64 = 5 * 60 * 1000;
 const PAIRING_TTL_MS: i64 = 10 * 60 * 1000;
 const CHALLENGE_TTL_MS: i64 = 10 * 60 * 1000;
 const DELETE_GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// How long an approved wrap stays collectable (§7.2: kept until delivery
+/// or 24 hours), regardless of the session's original 10-minute expiry (M3).
+const APPROVED_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+/// Largest legal join payload the unauthenticated join endpoint stores:
+/// the biggest sealed join is well under 1 KiB (M5).
+const MAX_JOIN_SEALED_LEN: usize = 1024;
 const MAX_SLOT_LEN: usize = 4096;
 const MAX_CHANGES_PAGE: usize = 500;
 
@@ -294,13 +300,32 @@ fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+/// Purges a soft-deleted vault whose 7-day grace has elapsed, if due.
+/// Adapters call this from their alarm/sweep so deletion completes even
+/// when no client calls the vault again (review M6). Returns whether a
+/// purge happened.
+pub fn purge_if_due<S: Store>(store: &mut S, vault_id: &VaultId, now_ms: i64) -> bool {
+    match store.vault(vault_id) {
+        Some(record) => match record.state {
+            VaultState::Deleting { since_ms }
+                if now_ms.saturating_sub(since_ms) >= DELETE_GRACE_MS =>
+            {
+                store.purge_vault(vault_id);
+                true
+            }
+            _ => false,
+        },
+        None => false,
+    }
+}
+
 /// Loads a vault for routing: unknown is `404 vault_not_found`, a deletion
-/// past its 7-day grace is purged and then `404`, a live deletion is `410`.
+/// past its grace is purged (via `purge_if_due`) and then `404`, a live
+/// deletion is `410`.
 fn load_vault<S: Store>(store: &mut S, vault_id: VaultId, now_ms: i64) -> ApiResult<VaultRecord> {
     let record = store.vault(&vault_id).ok_or_else(vault_not_found)?;
-    if let VaultState::Deleting { since_ms } = record.state {
-        if now_ms.saturating_sub(since_ms) >= DELETE_GRACE_MS {
-            store.purge_vault(&vault_id);
+    if let VaultState::Deleting { .. } = record.state {
+        if purge_if_due(store, &vault_id, now_ms) {
             return Err(vault_not_found());
         }
         return Err(vault_deleting());
@@ -381,14 +406,14 @@ fn authenticate<S: Store>(
         return Err(ApiError::clock_skew(now_ms));
     }
     if admin_class {
-        if store.replay_seen(&vault_id, &fingerprint, &nonce_text) {
+        if store.replay_seen(&vault_id, &fingerprint, &nonce_text, now_ms) {
             return Err(ApiError::new(
                 401,
                 "replay",
                 "This request was already used.",
             ));
         }
-        store.record_replay(&vault_id, &fingerprint, nonce_text);
+        store.record_replay(&vault_id, &fingerprint, nonce_text, now_ms);
     }
     Ok(Authed { record })
 }
@@ -512,15 +537,19 @@ fn create_vault_inner<S: Store>(
     .map_err(|_| bad_signature())?;
     verify_request(&ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
     check_clock_skew(timestamp, now_ms)?;
+    let closed = || {
+        ApiError::new(
+            403,
+            "creation_closed",
+            "Vault creation is closed on this server.",
+        )
+    };
     match &cfg.creation_gate {
         CreationGate::Open => {}
-        CreationGate::Closed => {
-            return Err(ApiError::new(
-                403,
-                "creation_closed",
-                "Vault creation is closed on this server.",
-            ));
-        }
+        CreationGate::Closed => return Err(closed()),
+        // An empty configured secret is a misconfiguration, never an open
+        // gate: refuse exactly like Closed (review M2).
+        CreationGate::Secret(secret) if secret.is_empty() => return Err(closed()),
         CreationGate::Secret(secret) => {
             let presented = req.header("X-Delu-Creation-Secret").unwrap_or("");
             let presented_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -658,7 +687,16 @@ fn handle_inner<S: Store, R: RandomSource>(
         if rest[2] == "join" {
             return pairing_join(store, req, vault_id, pairing_id, now_ms);
         }
-        return pairing_join_status(store, vault_id, pairing_id, now_ms);
+        return pairing_join_status(store, cfg, vault_id, pairing_id, now_ms);
+    }
+    if rest.len() == 4
+        && rest[0] == "pairings"
+        && rest[2] == "join-status"
+        && rest[3] == "ack"
+        && req.method == "POST"
+    {
+        let pairing_id: PairingId = rest[1].parse().map_err(|_| bad_request())?;
+        return pairing_ack(store, vault_id, pairing_id, now_ms);
     }
 
     // Everything else needs the vault to be live, then an enrolled device.
@@ -866,20 +904,19 @@ fn cancel_delete<S: Store>(
     vault_id: VaultId,
     now_ms: i64,
 ) -> ApiResult<Response> {
+    if purge_if_due(store, &vault_id, now_ms) {
+        return Err(vault_not_found());
+    }
     let record = store.vault(&vault_id).ok_or_else(vault_not_found)?;
-    if let VaultState::Deleting { since_ms } = record.state {
-        if now_ms.saturating_sub(since_ms) >= DELETE_GRACE_MS {
-            store.purge_vault(&vault_id);
-            return Err(vault_not_found());
-        }
-    } else {
+    if !matches!(record.state, VaultState::Deleting { .. }) {
         return Err(ApiError::new(
             409,
             "invalid_state",
             "This vault is not being deleted.",
         ));
     }
-    let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+    // Replay-recorded like other admin-class calls (review M4).
+    let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
     store
         .set_vault_state(&vault_id, VaultState::Active)
         .map_err(|_| internal())?;
@@ -923,29 +960,35 @@ fn recovery_enrol<S: Store>(
         return Err(bad_signature());
     }
     signature.copy_from_slice(&sig_bytes);
-    let challenge = store.take_challenge(&vault_id).ok_or_else(|| {
-        ApiError::new(
-            401,
-            "challenge_expired",
-            "The recovery challenge has expired. Ask for a new one.",
-        )
-    })?;
-    if now_ms > challenge.expires_at_ms {
+    // Any outstanding unexpired challenge may answer (M1): junk attempts
+    // consume nothing, and a verified signature consumes only its challenge.
+    let outstanding: Vec<_> = store
+        .challenges(&vault_id)
+        .into_iter()
+        .filter(|c| now_ms <= c.expires_at_ms)
+        .collect();
+    if outstanding.is_empty() {
         return Err(ApiError::new(
             401,
             "challenge_expired",
             "The recovery challenge has expired. Ask for a new one.",
         ));
     }
-    verify_enrolment(
-        vault_id,
-        &record.enrol_pub,
-        &challenge.challenge,
-        &ed_pub,
-        &x25519_pub,
-        &signature,
-    )
-    .map_err(|_| bad_signature())?;
+    let matched = outstanding.iter().find(|c| {
+        verify_enrolment(
+            vault_id,
+            &record.enrol_pub,
+            &c.challenge,
+            &ed_pub,
+            &x25519_pub,
+            &signature,
+        )
+        .is_ok()
+    });
+    let Some(matched) = matched else {
+        return Err(bad_signature());
+    };
+    store.consume_challenge(&vault_id, &matched.challenge);
     let device = DeviceRecord {
         fingerprint: device_fingerprint(&ed_pub),
         ed_pub,
@@ -974,9 +1017,10 @@ fn live_pairing<S: Store>(
     let record = store
         .pairing(&vault_id, &pairing_id)
         .ok_or_else(not_found)?;
-    // Expired sessions keep answering 410 (never silently become 404);
-    // records are reclaimed at vault purge or a later store compaction.
+    // The first call that finds a session expired answers 410 gone and
+    // deletes it; later calls answer 404 (review M5).
     if now_ms > record.expires_at_ms {
+        store.delete_pairing(&vault_id, &pairing_id);
         return Err(ApiError::new(
             410,
             "gone",
@@ -1017,6 +1061,9 @@ fn pairing_join<S: Store>(
     if sealed.is_empty() {
         return Err(bad_request());
     }
+    if sealed.len() > MAX_JOIN_SEALED_LEN {
+        return Err(ApiError::new(413, "too_large", "That object is too large."));
+    }
     record.join_sealed = Some(sealed);
     record.state = PairingState::Joined;
     store.update_pairing(record).map_err(|_| internal())?;
@@ -1028,16 +1075,27 @@ fn pairing_join<S: Store>(
 
 fn pairing_join_status<S: Store>(
     store: &mut S,
+    cfg: &ServerConfig,
     vault_id: VaultId,
     pairing_id: PairingId,
     now_ms: i64,
 ) -> ApiResult<Response> {
     load_vault(store, vault_id, now_ms)?;
+    if let Some(limited) = rate_check(
+        store,
+        vault_id,
+        RateClass::Changes,
+        cfg.limits.changes_per_min,
+        now_ms,
+    ) {
+        return Ok(limited);
+    }
     let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
     match record.state {
+        // Reading does not delete (M3): the wrap stays collectable until
+        // the joiner acknowledges or the approved lifetime runs out.
         PairingState::Approved => {
             let wrap = record.wrap_sealed.clone().ok_or_else(internal)?;
-            store.delete_pairing(&vault_id, &pairing_id);
             Ok(Response::json(
                 200,
                 serde_json::json!({ "status": "ready", "sealed_wrap": b64_encode(&wrap) }),
@@ -1050,6 +1108,25 @@ fn pairing_join_status<S: Store>(
     }
 }
 
+fn pairing_ack<S: Store>(
+    store: &mut S,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    load_vault(store, vault_id, now_ms)?;
+    let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    if record.state != PairingState::Approved {
+        return Err(ApiError::new(
+            409,
+            "invalid_state",
+            "This pairing session has no wrap to acknowledge.",
+        ));
+    }
+    store.delete_pairing(&vault_id, &pairing_id);
+    Ok(Response::json(200, serde_json::json!({ "status": "done" })))
+}
+
 fn pairing_approve<S: Store>(
     store: &mut S,
     req: &Request,
@@ -1059,7 +1136,7 @@ fn pairing_approve<S: Store>(
     now_ms: i64,
 ) -> ApiResult<Response> {
     let mut record = live_pairing(store, vault_id, pairing_id, now_ms)?;
-    if record.state != PairingState::Joined {
+    if !matches!(record.state, PairingState::Joined | PairingState::Approved) {
         return Err(ApiError::new(
             409,
             "invalid_state",
@@ -1085,14 +1162,28 @@ fn pairing_approve<S: Store>(
         scope: "admin".into(),
     };
     let fingerprint = device_fingerprint_text(&pending.ed_public);
-    store.add_device(&vault_id, device).map_err(|e| match e {
-        StoreError::DeviceExists => {
-            ApiError::new(409, "device_exists", "That device is already enrolled.")
+    match store.add_device(&vault_id, device.clone()) {
+        Ok(()) => {}
+        Err(StoreError::DeviceExists) => {
+            // Idempotent re-approval of the identical record (M3): a retried
+            // approve after a lost response succeeds instead of trapping the
+            // joiner at 409 with its wrap still uncollected.
+            let existing = store
+                .device(&vault_id, &device.fingerprint)
+                .ok_or_else(internal)?;
+            if existing.ed_pub != device.ed_pub || existing.x25519_pub != device.x25519_pub {
+                return Err(ApiError::new(
+                    409,
+                    "device_exists",
+                    "That device is already enrolled.",
+                ));
+            }
         }
-        _ => internal(),
-    })?;
+        Err(_) => return Err(internal()),
+    }
     record.wrap_sealed = Some(wrap);
     record.state = PairingState::Approved;
+    record.expires_at_ms = now_ms.saturating_add(APPROVED_TTL_MS);
     store.update_pairing(record).map_err(|_| internal())?;
     Ok(Response::json(
         200,
