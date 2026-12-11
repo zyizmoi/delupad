@@ -10,10 +10,10 @@
 
 pub(crate) mod bottom_bar;
 #[cfg_attr(
-    not(target_family = "wasm"),
+    any(not(target_family = "wasm"), not(feature = "dev-seed")),
     expect(
         dead_code,
-        reason = "web-only: the phone demo screen is part of the browser shell"
+        reason = "web-only: the phone demo screen is part of the dev-seed browser shell (A12-10)"
     )
 )]
 pub(crate) mod demo;
@@ -25,7 +25,7 @@ pub(crate) mod metrics;
 mod responsive_tests;
 pub(crate) mod selection;
 #[cfg_attr(
-    not(target_family = "wasm"),
+    any(not(target_family = "wasm"), not(feature = "dev-seed")),
     expect(
         dead_code,
         reason = "web-only: the bottom sheet is the phone UI, native uses desktop panels"
@@ -35,7 +35,7 @@ pub(crate) mod sheet;
 pub(crate) mod shell;
 pub(crate) mod size_class;
 #[cfg_attr(
-    not(target_family = "wasm"),
+    any(not(target_family = "wasm"), not(feature = "dev-seed")),
     expect(
         dead_code,
         reason = "web-only: swipe cards and their undo strip are phone UI"
@@ -335,11 +335,77 @@ mod web {
     use gpui::App;
 
     #[cfg(target_family = "wasm")]
+    thread_local! {
+        /// The page's `window.__deluInput`, looked up once it is there.
+        static STATE: std::cell::RefCell<Option<js_sys::Object>> =
+            const { std::cell::RefCell::new(None) };
+        /// `?kbd=`, `?scroll=` and `?safe=`: the page fixes them when it loads, so they are read
+        /// once, not on every frame (A12-08).
+        static FIXED: std::cell::OnceCell<Fixed> = const { std::cell::OnceCell::new() };
+    }
+
+    /// The page parameters that never change while it is open.
+    #[cfg(target_family = "wasm")]
+    #[derive(Clone, Copy)]
+    struct Fixed {
+        kbd: f32,
+        scroll: Option<f32>,
+        safe: Option<super::Insets>,
+    }
+
+    #[cfg(target_family = "wasm")]
     fn state() -> Option<js_sys::Object> {
+        if let Some(s) = STATE.with(|s| s.borrow().clone()) {
+            return Some(s);
+        }
         let w = web_sys::window()?;
-        js_sys::Reflect::get(&w, &"__deluInput".into())
+        let s = js_sys::Reflect::get(&w, &"__deluInput".into())
             .ok()?
-            .dyn_into_object()
+            .dyn_into_object()?;
+        STATE.with(|c| *c.borrow_mut() = Some(s.clone()));
+        Some(s)
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn fixed() -> Fixed {
+        if let Some(f) = FIXED.with(|f| f.get().copied()) {
+            return f;
+        }
+        let Some(s) = state() else {
+            // the page script has not run yet: nothing to keep, ask again next frame
+            return Fixed {
+                kbd: 0.,
+                scroll: None,
+                safe: None,
+            };
+        };
+        let num = |k: &str| {
+            js_sys::Reflect::get(&s, &k.into())
+                .ok()
+                .and_then(|v| v.as_f64())
+        };
+        let safe = js_sys::Reflect::get(&s, &"safe".into())
+            .ok()
+            .and_then(|a| wasm_bindgen::JsCast::dyn_into::<js_sys::Array>(a).ok())
+            .filter(|a| a.length() == 4)
+            .map(|a| {
+                let n = |i: u32| a.get(i).as_f64().unwrap_or(0.) as f32;
+                super::Insets {
+                    top: n(0),
+                    right: n(1),
+                    bottom: n(2),
+                    left: n(3),
+                }
+            });
+        let f = Fixed {
+            kbd: num("kbd").unwrap_or(0.) as f32,
+            scroll: num("scroll").map(|v| v as f32),
+            safe,
+        };
+        FIXED.with(|c| {
+            let _ = c.set(f);
+        });
+        f
     }
 
     #[cfg(target_family = "wasm")]
@@ -371,10 +437,7 @@ mod web {
     pub(super) fn keyboard_override() -> f32 {
         #[cfg(target_family = "wasm")]
         {
-            state()
-                .and_then(|s| js_sys::Reflect::get(&s, &"kbd".into()).ok())
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.) as f32
+            fixed().kbd
         }
         #[cfg(not(target_family = "wasm"))]
         0.
@@ -384,10 +447,7 @@ mod web {
     pub(super) fn scroll_override() -> Option<f32> {
         #[cfg(target_family = "wasm")]
         {
-            state()
-                .and_then(|s| js_sys::Reflect::get(&s, &"scroll".into()).ok())
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            fixed().scroll
         }
         #[cfg(not(target_family = "wasm"))]
         None
@@ -397,16 +457,7 @@ mod web {
     pub(super) fn safe_override() -> Option<super::Insets> {
         #[cfg(target_family = "wasm")]
         {
-            let s = state()?;
-            let a = js_sys::Reflect::get(&s, &"safe".into()).ok()?;
-            let a: js_sys::Array = wasm_bindgen::JsCast::dyn_into(a).ok()?;
-            let n = |i: u32| a.get(i).as_f64().unwrap_or(0.) as f32;
-            (a.length() == 4).then(|| super::Insets {
-                top: n(0),
-                right: n(1),
-                bottom: n(2),
-                left: n(3),
-            })
+            fixed().safe
         }
         #[cfg(not(target_family = "wasm"))]
         None

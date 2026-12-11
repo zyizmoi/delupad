@@ -51,11 +51,26 @@ async fn load_web_model(
         let kept = crate::web::storage::read_model_file(f.name)
             .await
             .map_err(|e| e.to_string())?;
+        // A file stored after its check carries a marker naming its pin: a later visit trusts
+        // it by size instead of hashing 30 MB on the page's only thread before every search.
+        // Only checked bytes are ever stored, and the marker is cleared before a file is
+        // replaced, so a torn write is never marked.
+        let marker = format!("{}.verified", f.name);
+        let pin = format!("{} {}", f.sha256, f.bytes);
+        let marked = crate::web::storage::read_model_file(&marker)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|m| m == pin.as_bytes());
         let kept_ok = match &kept {
+            Some(b) if marked => b.len() as u64 == f.bytes,
             Some(b) => {
                 progress.set_verifying(true);
                 let ok = embed::verified(&f, b);
                 progress.set_verifying(false);
+                if ok {
+                    let _ = crate::web::storage::write_model_file(&marker, pin.as_bytes()).await;
+                }
                 ok
             }
             None => false,
@@ -81,9 +96,11 @@ async fn load_web_model(
                         f.name
                     ));
                 }
+                let _ = crate::web::storage::write_model_file(&marker, b"").await;
                 crate::web::storage::write_model_file(f.name, &fetched)
                     .await
                     .map_err(|e| e.to_string())?;
+                let _ = crate::web::storage::write_model_file(&marker, pin.as_bytes()).await;
                 done = done.saturating_add(f.bytes);
                 progress.report(done, Some(total_all));
                 fetched
