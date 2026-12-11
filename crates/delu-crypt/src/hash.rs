@@ -81,6 +81,51 @@ pub fn content_hash(data: &[u8]) -> ContentHash {
     ContentHash(sha256(&[data]))
 }
 
+/// Lowercase hex encoding, two characters per byte.
+///
+/// ```
+/// assert_eq!(delu_crypt::hex_encode(&[0x00, 0xab, 0xff]), "00abff");
+/// ```
+#[must_use]
+pub fn hex_encode(bytes: &[u8]) -> String {
+    to_hex(bytes)
+}
+
+/// Decodes hex (either case, an even number of characters).
+///
+/// ```
+/// assert_eq!(delu_crypt::hex_decode("00ABff"), Ok(vec![0x00, 0xab, 0xff]));
+/// assert!(delu_crypt::hex_decode("abc").is_err());
+/// ```
+///
+/// # Errors
+/// [`Error::IdLength`] for an odd length, [`Error::IdCharacter`] for a
+/// character that is not a hex digit.
+pub fn hex_decode(text: &str) -> Result<Vec<u8>, Error> {
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
+        return Err(Error::IdLength);
+    }
+    let (pairs, _) = bytes.as_chunks::<2>();
+    pairs
+        .iter()
+        .map(|&[hi, lo]| Ok((hex_value(hi)? << 4) | hex_value(lo)?))
+        .collect()
+}
+
+/// Lowercase hex SHA-256 of `bytes` (64 characters).
+///
+/// ```
+/// assert_eq!(
+///     delu_crypt::sha256_hex(b"abc"),
+///     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+/// );
+/// ```
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    to_hex(&sha256(&[bytes]))
+}
+
 /// Lowercase hex encoding.
 pub(crate) fn to_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -179,6 +224,18 @@ mod tests {
                 .parse::<ContentHash>(),
             Err(Error::IdCharacter)
         );
+    }
+
+    #[test]
+    fn hex_roundtrips_and_refuses_bad_input() {
+        let all: Vec<u8> = (0u8..=255).collect();
+        assert_eq!(hex_decode(&hex_encode(&all)), Ok(all.clone()));
+        assert_eq!(hex_decode(&hex_encode(&all).to_uppercase()), Ok(all));
+        assert_eq!(hex_decode(""), Ok(Vec::new()));
+        assert_eq!(hex_decode("a"), Err(Error::IdLength));
+        assert_eq!(hex_decode("zz"), Err(Error::IdCharacter));
+        assert_eq!(hex_decode("é"), Err(Error::IdCharacter));
+        assert_eq!(sha256_hex(b""), content_hash(b"").to_hex());
     }
 
     #[test]
