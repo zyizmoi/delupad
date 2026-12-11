@@ -155,8 +155,7 @@ pub struct AreaId(pub u32);
 /// assert_eq!(Weight::new(7.0), Weight::ONE);
 /// assert_eq!(Weight::new(f32::NAN), Weight::ZERO);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Weight(u16);
 
 impl Weight {
@@ -255,5 +254,20 @@ impl From<Reason> for String {
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Weight;
+
+    #[test]
+    fn a_stored_weight_past_the_maximum_reads_back_clamped() {
+        let w: Weight = serde_json::from_str("60000").unwrap();
+        assert_eq!(w, Weight::ONE);
+        assert_eq!(w.get(), 1.0);
+        let w: Weight = serde_json::from_str("5000").unwrap();
+        assert_eq!(w.get(), 0.5);
+        assert_eq!(serde_json::to_string(&w).unwrap(), "5000");
     }
 }
