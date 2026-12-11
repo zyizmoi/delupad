@@ -2,7 +2,7 @@ gpui_web: the diagonal resize cursors were swapped (ResizeUpLeftDownRight is CSS
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_web/src/platform.rs b/crates/gpui_platform_web/src/platform.rs
-index e9ef2de91c21df56395cc5eb8acc1c8f037a4db9..3aaf65c8a6b4e89c5fbb0049525a945dfc698168 100644
+index 1b569c2a3cfeb02eccfc67e69dacc9eea8cda92b..ce8e27d6783dfda267dda4e9a06ba40f028ccfca 100644
 --- a/crates/gpui_platform_web/src/platform.rs
 +++ b/crates/gpui_platform_web/src/platform.rs
 @@ -592,8 +592,8 @@ impl Platform for WebPlatform {

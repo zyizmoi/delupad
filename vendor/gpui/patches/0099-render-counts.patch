@@ -1,7 +1,6 @@
 GPUI render counters for the perf harness and the Perf HUD: per-view renders, cache reuses and window draws (as before), plus, behind the same render-counts feature, a fixed 240-frame ring of draw and layout/prepaint/paint durations, the input-to-paint latency of the frame that answered an input event, the present interval on each frame, and shaped-line and glyph-atlas hit/miss counts. Only the app's devtools and perf-hud features turn the feature on.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
-
 diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
 index eafe78239fcc0b0649004f7390e6a72477271a67..b99b18049a21c596bee32614a2b876db3c9791f2 100644
 --- a/crates/gpui/Cargo.toml

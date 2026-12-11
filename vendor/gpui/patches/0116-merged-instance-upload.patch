@@ -2,7 +2,7 @@ One instance upload per frame instead of one per batch
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
-index e3a34818a77dcc47057fd22651e2f05c83beddd0..3db1015b57016ae8eefd4e86da39ff650202dea6 100644
+index 7347667ca5f6872344699ec1296b6ca2cca08ea3..0555112a1e44241be742c39992392e0a6fa2f08c 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 @@ -136,6 +136,21 @@ struct WgpuPipelines {
@@ -36,7 +36,7 @@ index e3a34818a77dcc47057fd22651e2f05c83beddd0..3db1015b57016ae8eefd4e86da39ff65
      adapter_info: wgpu::AdapterInfo,
      depth_texture: Option<DepthTexture>,
      /// Read by the headless renderer to create its render target.
-@@ -1315,6 +1332,7 @@ impl WgpuRendererCore {
+@@ -1317,6 +1334,7 @@ impl WgpuRendererCore {
              instance_data_alignment,
              uses_texture_instance_data,
              instance_bind_groups: FxHashMap::default(),
@@ -44,7 +44,7 @@ index e3a34818a77dcc47057fd22651e2f05c83beddd0..3db1015b57016ae8eefd4e86da39ff65
              rendering_params,
              is_bgr: false,
              dual_source_blending,
-@@ -1625,7 +1643,7 @@ impl WgpuRendererCore {
+@@ -1638,7 +1656,7 @@ impl WgpuRendererCore {
          scene: &Scene,
          instance_offset: &mut u64,
      ) -> Result<InstanceBindings> {
@@ -53,7 +53,7 @@ index e3a34818a77dcc47057fd22651e2f05c83beddd0..3db1015b57016ae8eefd4e86da39ff65
              quads: self.write_instance_binding(
                  "quads_bind_group",
                  instance_offset,
-@@ -1657,7 +1675,10 @@ impl WgpuRendererCore {
+@@ -1670,7 +1688,10 @@ impl WgpuRendererCore {
                  instance_offset,
                  &scene.polychrome_sprites,
              )?,
@@ -65,7 +65,7 @@ index e3a34818a77dcc47057fd22651e2f05c83beddd0..3db1015b57016ae8eefd4e86da39ff65
      }
  
      fn create_texture_bind_group(
-@@ -1818,6 +1839,8 @@ impl WgpuRendererCore {
+@@ -1831,6 +1852,8 @@ impl WgpuRendererCore {
      /// allocations that follow land in the same buffer or texture.
      fn reserve_instance_data(&mut self, instance_offset: &mut u64, size: u64) -> Result<()> {
          if *instance_offset + size > self.instance_data_capacity {
@@ -74,7 +74,7 @@ index e3a34818a77dcc47057fd22651e2f05c83beddd0..3db1015b57016ae8eefd4e86da39ff65
              self.grow_instance_data(size)?;
              *instance_offset = 0;
          }
-@@ -1845,6 +1868,8 @@ impl WgpuRendererCore {
+@@ -1858,6 +1881,8 @@ impl WgpuRendererCore {
              self.instance_allocation_layout(stride, data.len() as u64);
          let mut offset = (*instance_offset).next_multiple_of(alignment);
          if offset + allocation_size > self.instance_data_capacity {
@@ -83,7 +83,7 @@ index e3a34818a77dcc47057fd22651e2f05c83beddd0..3db1015b57016ae8eefd4e86da39ff65
              self.grow_instance_data(allocation_size)?;
              offset = 0;
          }
-@@ -1856,13 +1881,13 @@ impl WgpuRendererCore {
+@@ -1869,13 +1894,13 @@ impl WgpuRendererCore {
              0
          };
  
@@ -103,7 +103,7 @@ index e3a34818a77dcc47057fd22651e2f05c83beddd0..3db1015b57016ae8eefd4e86da39ff65
              }
          }
          Ok(InstanceAllocation {
-@@ -1872,6 +1897,40 @@ impl WgpuRendererCore {
+@@ -1885,6 +1910,40 @@ impl WgpuRendererCore {
          })
      }
  

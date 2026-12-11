@@ -2,7 +2,7 @@ A width or height that is positive keeps at least one device pixel: GPUI rounded
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/taffy.rs b/crates/gpui/src/taffy.rs
-index 9f9c45933417d07524f03b2b168241f32cb89692..05cbcf05709580ef0f603edf129a86475c2201df 100644
+index 127b4241253a445036f839714b2a0fe15b6723cd..723045268aa49ac1b77d5632cd73df665c893a46 100644
 --- a/crates/gpui/src/taffy.rs
 +++ b/crates/gpui/src/taffy.rs
 @@ -1,9 +1,9 @@
@@ -33,7 +33,7 @@ index 9f9c45933417d07524f03b2b168241f32cb89692..05cbcf05709580ef0f603edf129a8647
  
          let bounds = (snapped_bounds / scale_factor).map(Pixels);
          self.absolute_layout_bounds.insert(id, bounds);
-@@ -876,9 +876,10 @@ impl LayoutStyle {
+@@ -877,9 +877,10 @@ impl LayoutStyle {
              scrollbar_width: self.scrollbar_width.to_taffy(rem_size, scale_factor),
              position: self.position.into(),
              inset: self.inset.to_taffy(rem_size, scale_factor),
@@ -47,7 +47,7 @@ index 9f9c45933417d07524f03b2b168241f32cb89692..05cbcf05709580ef0f603edf129a8647
              aspect_ratio: self.aspect_ratio,
              margin: self.margin.to_taffy(rem_size, scale_factor),
              padding: self.padding.to_taffy(rem_size, scale_factor),
-@@ -916,6 +917,26 @@ impl LayoutStyle {
+@@ -917,6 +918,26 @@ impl LayoutStyle {
      }
  }
  
@@ -161,7 +161,7 @@ index 13ee752dadf00ac0f4f2e450bb908ba544550943..cdb6f7489d0450b655cd0666c32c4dad
      fn test_round_half_toward_zero_f64() {
          assert_eq!(round_half_toward_zero_f64(0.5), 0.0);
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index cf2272a7f852265fe5b91f9514312a0b22ffc21a..6fb492eb8e2ab7d0e9fecfb1fdb56a29686bbbc9 100644
+index b952ebe4f194b4bdce00e72bc227e79bae3656e4..40f172ce535dc1bd0ff0548dae363940a40ff556 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -83,7 +83,7 @@ use self::a11y::A11y;
@@ -173,7 +173,7 @@ index cf2272a7f852265fe5b91f9514312a0b22ffc21a..6fb492eb8e2ab7d0e9fecfb1fdb56a29
  };
  pub use prompts::*;
  
-@@ -3996,10 +3996,11 @@ impl Window {
+@@ -4064,10 +4064,11 @@ impl Window {
      #[inline]
      fn snap_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
          let scale_factor = self.scale_factor();
@@ -189,7 +189,7 @@ index cf2272a7f852265fe5b91f9514312a0b22ffc21a..6fb492eb8e2ab7d0e9fecfb1fdb56a29
          Bounds::from_corners(
              point(ScaledPixels(left), ScaledPixels(top)),
              point(ScaledPixels(right), ScaledPixels(bottom)),
-@@ -10972,6 +10973,62 @@ mod tests {
+@@ -11160,6 +11161,62 @@ mod tests {
          });
      }
  
