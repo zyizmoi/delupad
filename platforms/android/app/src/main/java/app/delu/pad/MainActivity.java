@@ -110,22 +110,29 @@ public class MainActivity extends GameActivity {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return;
         }
-        try {
-            WindowManager.LayoutParams params = getWindow().getAttributes();
+        // Called on the native thread: window attributes change only on the UI thread.
+        runOnUiThread(() -> {
             int mode = fast ? topRefreshModeId() : 0;
-            if (params.preferredDisplayModeId != mode) {
-                params.preferredDisplayModeId = mode;
-                if (fast) {
-                    params.preferredRefreshRate = topRefreshRate();
-                } else {
-                    params.preferredRefreshRate = 0f;
-                }
-                getWindow().setAttributes(params);
+            if (appliedRefreshMode == mode) {
+                return;
             }
-        } catch (RuntimeException ignored) {
-            // A ROM that cannot switch modes: the surface vote is still in place.
-        }
+            try {
+                // A copy: the live attributes change only when setAttributes takes them, so a
+                // call that throws leaves nothing half-applied and the next call tries again.
+                WindowManager.LayoutParams params = new WindowManager.LayoutParams();
+                params.copyFrom(getWindow().getAttributes());
+                params.preferredDisplayModeId = mode;
+                params.preferredRefreshRate = fast ? topRefreshRate() : 0f;
+                getWindow().setAttributes(params);
+                appliedRefreshMode = mode;
+            } catch (RuntimeException ignored) {
+                // A ROM that cannot switch modes: the surface vote is still in place.
+            }
+        });
     }
+
+    /** The display mode last applied by setPreferredRefresh (UI thread only); 0 is the system's choice. */
+    private int appliedRefreshMode = 0;
 
     /** The mode with the highest refresh rate at the current resolution, or 0 for none. */
     private int topRefreshModeId() {
