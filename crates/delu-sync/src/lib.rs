@@ -14,9 +14,9 @@
 //! * [`find_conflicts`] and [`resolve_conflict`] read and clear the callouts for a merge view.
 //! * [`classify`] picks the [`MergeStrategy`] for a path; [`conflict_copy_name`] names the
 //!   file kept beside the original; [`gitattributes`] is the text the app writes for git.
+//! * [`word_diff`] lines two texts up token by token, for history scrubbing and picking edits.
 //!
 //! # The conflict callout
-//!
 //! When both sides changed the same text in different ways, the merge keeps both versions in
 //! the note as an Obsidian callout, so nothing is lost and no tool-specific markers appear:
 //!
@@ -53,11 +53,13 @@ mod resolve;
 pub mod shared;
 mod strategy;
 
+mod words;
 pub use detect::{ConflictCopy, ConflictSource, detect_conflict_copy};
 pub use error::Error;
 pub use markdown::{ConflictLocation, ConflictRegion, MergeOutcome, merge_markdown};
 pub use resolve::{CalloutConflict, Keep, find_conflicts, resolve_conflict};
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
+pub use words::{MAX_TOKENS, WordKind, WordOp, word_diff, word_token_ranges};
 
 /// Merges two copies of `.delu/format.json`: the larger epoch wins.
 ///
