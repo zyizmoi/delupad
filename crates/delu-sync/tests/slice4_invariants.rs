@@ -3813,10 +3813,9 @@ fn xor_next(state: &mut u64) -> u64 {
 /// manifest PUTs across three devices. Invariants at quiescence:
 /// convergence (identical listings and contents), no lost text (every
 /// token ever written is in a final file or a history-hook recording,
-/// unless the person themselves deleted the file holding it), and no
-/// self-conflicts (no callout whose two versions agree).
+/// unless the person themselves deleted or overwrote the file holding
+/// it), and no self-conflicts (no callout whose two versions agree).
 #[test]
-#[ignore = "slice4-rc: RC1+RC2+RC3+RC4+RC5+RC6+RC7+RC8"]
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
     let _g = serial();
@@ -3925,6 +3924,15 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
                     let rest = cur.split_once('\n').map_or("", |(_, r)| r);
                     format!("{token} first line by {}\n{rest}", d.name)
                 };
+                // Person overwrite (first-line rewrite) exemption: tokens
+                // in this device's pre-edit content that the person's
+                // own new content no longer holds were destroyed by the
+                // person, not by sync — exempt exactly those.
+                for t in &tokens {
+                    if cur.contains(t.as_str()) && !new_text.contains(t.as_str()) {
+                        person_deleted.insert(t.clone());
+                    }
+                }
                 tokens.push(token);
                 seed(&d.vault.inner, file, new_text.as_bytes());
             } else if op < 65 {
@@ -3944,12 +3952,18 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
                 let file = if next(2) == 0 { "a.md" } else { "b.md" };
                 token_counter += 1;
                 let token = format!("TOK{token_counter:04}");
+                let fresh = format!("{token} fresh file\n");
+                // Person overwrite exemption (recreate): tokens in this
+                // device's pre-edit content absent from the fresh file
+                // were destroyed by the person — exempt exactly those.
+                let old = read_text(&d.vault.inner, file);
+                for t in &tokens {
+                    if old.contains(t.as_str()) && !fresh.contains(t.as_str()) {
+                        person_deleted.insert(t.clone());
+                    }
+                }
                 tokens.push(token.clone());
-                seed(
-                    &d.vault.inner,
-                    file,
-                    format!("{token} fresh file\n").as_bytes(),
-                );
+                seed(&d.vault.inner, file, fresh.as_bytes());
             } else if op < 80 {
                 // Person binary edit (convergence only; tokens are text).
                 token_counter += 1;
@@ -3980,8 +3994,14 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
         for d in &mut devices {
             d.state.arm_fail_at(0);
             d.vault.arm(0);
+            d.state.fail_next_state_put.store(false, Ordering::SeqCst);
         }
         h.arm_data_put_failure(0);
+        h.server
+            .lock()
+            .unwrap()
+            .fail_manifest_put
+            .store(false, Ordering::SeqCst);
         let mut last_reports: Vec<RoundReport> = Vec::new();
         for _ in 0..10 {
             last_reports.clear();
@@ -3989,7 +4009,7 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
                 tick(&h, 2_000);
                 match prop_sync(&h, d) {
                     Ok(r) => last_reports.push(r),
-                    Err(e) => panic!("convergence round failed: {e}"),
+                    Err(e) => panic!("seed {seed_idx}: convergence round failed: {e}"),
                 }
             }
         }
@@ -3999,7 +4019,7 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
             let r = prop_sync(&h, d).expect("settled round");
             assert!(
                 r.conflicts.is_empty(),
-                "settled round reports no conflicts: {r:?}"
+                "seed {seed_idx}: settled round reports no conflicts: {r:?}"
             );
         }
         let vaults: Vec<&MemoryVault> = devices.iter().map(|d| &d.vault.inner).collect();
@@ -4012,7 +4032,10 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
                 {
                     let t = read_text(v, &p);
-                    assert!(!has_self_conflict(&t), "self-conflict callout in {p}");
+                    assert!(
+                        !has_self_conflict(&t),
+                        "seed {seed_idx}: self-conflict callout in {p}"
+                    );
                 }
             }
         }
@@ -4032,7 +4055,7 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
             }
             assert!(
                 haystack.windows(token.len()).any(|w| w == token.as_bytes()),
-                "lost text: {token} is in no final file and no history recording"
+                "seed {seed_idx}: lost text: {token} is in no final file and no history recording"
             );
         }
     }
