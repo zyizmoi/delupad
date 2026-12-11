@@ -216,8 +216,16 @@ unique_work_vm() { # <prefix>
 }
 
 # --------------------------------------------------------------- host builds
+# The newest arm64 tarball that is not a personal build (those carry the owner's key and never enter
+# a guest).
 latest_linux_tarball() {
-  ls -t "$root"/target/dist/linux/*aarch64*.tar.gz 2>/dev/null | head -1
+  local f best=
+  for f in "$root"/target/dist/linux/*aarch64*.tar.gz; do
+    [ -f "$f" ] || continue
+    case $f in *-personal-*) continue ;; esac
+    if [ -z "$best" ] || [ "$f" -nt "$best" ]; then best=$f; fi
+  done
+  [ -n "$best" ] && printf '%s\n' "$best"
 }
 
 ensure_linux_build() { # <force 0|1>
@@ -397,7 +405,11 @@ run_linux() { # <session> <shots 0|1> <force-build 0|1> <live 0|1>
     ensure_linux_devproxy_build "$force" "$distdir"
   else
     ensure_linux_build "$force"
-    distdir="$root/target/dist/linux"
+    # Only the chosen tarball enters the guest, from a per-run folder: target/dist/linux can hold
+    # personal artefacts with a baked key (as scripts/vm-flatpak-test.sh does for its bundle).
+    distdir="$rundir/dist"
+    mkdir -p "$distdir"
+    cp "$(latest_linux_tarball)" "$distdir/"
   fi
   stage_demo "$rundir/demo"
   WORK_VM=$(unique_work_vm delu-linux-run)
