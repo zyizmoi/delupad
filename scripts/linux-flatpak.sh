@@ -145,23 +145,46 @@ else
   echo "linux-flatpak: image present"
 fi
 
-# Stage the manifest inputs where flatpak-builder resolves relative paths:
-# the tarball it packs carries the key (personal), so it lives only under
-# target/ (git-ignored) and in the packaging container on this host.
-rm -rf "$stage/build" "$stage/repo"
+# Stage the packaging inputs under target/flatpak-build/<arch>: the staged
+# tarball carries the key (personal), so it lives only there (git-ignored)
+# and in the packaging container on this host.
+rm -rf "$stage/build" "$stage/repo" "$stage/appdir"
 mkdir -p "$stage/build"
 cp "$tarball" "$stage/build/delu-pad-src.tar.gz"
-cp "$manifest" "$root/platforms/linux/flatpak/app.delu.pad.metainfo.xml" "$stage/build/"
+cp "$root/platforms/linux/flatpak/app.delu.pad.metainfo.xml" "$stage/build/"
 
+# Packing uses flatpak build-init/build-finish/build-export/build-bundle
+# directly, not flatpak-builder: in this nested OrbStack container the
+# builder's bubblewrap seccomp filter fails (prctl PR_SET_SECCOMP EINVAL),
+# while the build-* tools need no sandbox. The file layout and finish-args
+# below mirror platforms/linux/flatpak/app.delu.pad.yml exactly; keep them
+# in sync (the manifest stays the canonical Flathub source).
 echo "linux-flatpak: packing $bundle_name (runtime 25.08 from Flathub on first run)"
 docker run --rm --platform "$platform" --privileged \
   -v "$stage:/stage" \
   -v "$cache_volume:/var/lib/flatpak" \
   -e DELU_BUNDLE_NAME="$bundle_name" \
+  -e DELU_ARCH="$arch" \
   "$image" bash -euc '
     flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    cd /stage/build
-    flatpak-builder --force-clean --install-deps-from=flathub /stage/build-dir app.delu.pad.yml
+    flatpak install --system -y flathub "org.freedesktop.Platform/$DELU_ARCH/25.08" "org.freedesktop.Sdk/$DELU_ARCH/25.08"
+    rm -rf /stage/appdir /stage/repo /tmp/src
+    flatpak build-init /stage/appdir app.delu.pad org.freedesktop.Platform org.freedesktop.Sdk
+    mkdir -p /tmp/src
+    tar -xzf /stage/build/delu-pad-src.tar.gz -C /tmp/src --strip-components=1
+    install -Dm755 /tmp/src/bin/delu-pad /stage/appdir/bin/delu-pad
+    install -Dm755 /tmp/src/bin/delu /stage/appdir/bin/delu
+    install -Dm644 /tmp/src/share/applications/app.delu.pad.desktop /stage/appdir/share/applications/app.delu.pad.desktop
+    mkdir -p /stage/appdir/share/icons
+    cp -a /tmp/src/share/icons/hicolor /stage/appdir/share/icons/
+    install -Dm644 /tmp/src/LICENSE /tmp/src/THIRD_PARTY_NOTICES.md /tmp/src/THIRD_PARTY.md /stage/appdir/share/doc/delu-pad/
+    install -Dm644 /stage/build/app.delu.pad.metainfo.xml /stage/appdir/share/metainfo/app.delu.pad.metainfo.xml
+    flatpak build-finish --command=delu-pad \
+      --share=ipc --share=network \
+      --socket=wayland --socket=fallback-x11 --socket=pulseaudio \
+      --device=dri --talk-name=org.freedesktop.secrets \
+      /stage/appdir
+    flatpak build-export /stage/repo /stage/appdir
     flatpak build-bundle /stage/repo "/stage/$DELU_BUNDLE_NAME" app.delu.pad
     ls -la /stage/*.flatpak
   ' 2>&1 | tee "$root/target/flatpak-pack-$arch.log"
