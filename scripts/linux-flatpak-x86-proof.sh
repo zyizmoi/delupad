@@ -40,7 +40,7 @@ channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/rust-toolchain.toml" | head
 [ -n "$channel" ] || die "no channel in rust-toolchain.toml"
 dockerfile=$root/platforms/linux/Dockerfile.flatpak
 df_hash=$(shasum -a 256 "$dockerfile" | awk '{print $1}' | cut -c1-12)
-image="delu-pad-flatpak:$channel-$df_hash"
+image="delu-pad-flatpak:$channel-x86_64-$df_hash"
 docker image inspect "$image" >/dev/null 2>&1 \
   || die "packaging image $image missing (run scripts/linux-flatpak.sh once)"
 

@@ -79,7 +79,7 @@ channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/rust-toolchain.toml" | head
 dockerfile=$root/platforms/linux/Dockerfile.flatpak
 [ -f "$dockerfile" ] || die "no $dockerfile"
 df_hash=$(shasum -a 256 "$dockerfile" | awk '{print $1}' | cut -c1-12)
-image="delu-pad-flatpak:$channel-$df_hash"
+image="delu-pad-flatpak:$channel-$arch-$df_hash"
 cache_volume=delu-pad-flatpak-cache
 out=$root/target/dist/linux
 stage=$root/target/flatpak-build/$arch
