@@ -563,9 +563,10 @@ impl Workspace {
         let extra =
             (provider == Provider::ChatGpt).then(|| "Signing in uses auth.openai.com.".to_owned());
         let path = provider.delivery_path(model);
-        let voice_on = crate::settings::prefs().voice.ai_routing;
-        let what_sent =
-            "The paragraphs Delu reads. For contradictions: up to five passages from earlier notes, 800 characters each.".to_owned();
+        let voice = crate::settings::prefs().voice;
+        let voice_on = voice.ai_routing || voice.suggest_title;
+        let what_sent = what_is_sent();
+        let voice_sent = voice_line(voice.ai_routing, voice.suggest_title);
         let key_line = provider.key_line();
         let pad = if phone {
             18.
@@ -630,39 +631,35 @@ impl Workspace {
             .mt(px(16.))
             .flex()
             .flex_col()
-            .child(fact(
-                phone,
-                "Goes to",
-                {
-                    let mut d = div().flex().flex_col().gap(px(2.));
+            .child(fact(phone, "Goes to", {
+                let mut d = div().flex().flex_col().gap(px(2.));
+                d = d.child(
+                    div()
+                        .debug_selector(|| "consent-goes-to-name".into())
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight(650.))
+                        .child(name),
+                );
+                if !host.is_empty() {
                     d = d.child(
                         div()
-                            .debug_selector(|| "consent-goes-to-name".into())
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight(650.))
-                            .child(name),
-                    );
-                    if !host.is_empty() {
-                        d = d.child(
-                            div()
-                                .debug_selector(|| "consent-goes-to-host".into())
-                                .font_family(crate::theme::MONO_FONT)
-                                .text_size(px(11.5))
-                                .text_color(c(Token::Ink2))
-                                .child(host),
-                        );
-                    }
-                    d.children(upstream.into_iter().chain(extra).map(|u| {
-                        div()
-                            .w_full()
-                            .pt(px(4.))
-                            .text_size(px(13.))
-                            .line_height(px(18.85))
+                            .debug_selector(|| "consent-goes-to-host".into())
+                            .font_family(crate::theme::MONO_FONT)
+                            .text_size(px(11.5))
                             .text_color(c(Token::Ink2))
-                            .child(u)
-                    }))
-                },
-            ))
+                            .child(host),
+                    );
+                }
+                d.children(upstream.into_iter().chain(extra).map(|u| {
+                    div()
+                        .w_full()
+                        .pt(px(4.))
+                        .text_size(px(13.))
+                        .line_height(px(18.85))
+                        .text_color(c(Token::Ink2))
+                        .child(u)
+                }))
+            }))
             .child(fact(
                 phone,
                 "What is sent",
@@ -680,7 +677,7 @@ impl Workspace {
                         .text_size(px(if phone { 15. } else { 13. }))
                         .line_height(px(if phone { 21.75 } else { 18.85 }))
                         .text_color(c(Token::Ink2))
-                        .child("Voice notes filed with \u{201c}Ask your model which note\u{201d} send your words and up to eight note titles."),
+                        .child(voice_sent),
                 )
             }))
             .child(fact(
@@ -1053,5 +1050,49 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// The sheet's "What is sent" row: every kind of send that consent opens, not only the reads
+/// (A09-06; Article 6.5). Voice sends have their own row ([`voice_line`]).
+fn what_is_sent() -> String {
+    "The paragraphs Delu reads, with the note\u{2019}s title. For contradictions: up to five \
+     passages from earlier notes, 800 characters each. Check relations in the Graph: passages \
+     from pairs of your notes."
+        .to_owned()
+}
+
+/// The sheet's "Voice" row for the voice sends that are on: filing asks with the words and note
+/// titles, a suggested title sends the transcript.
+fn voice_line(routing: bool, titles: bool) -> String {
+    match (routing, titles) {
+        (true, true) => {
+            "Voice notes filed with \u{201c}Ask your model which note\u{201d} send your \
+             words and up to eight note titles. A suggested title sends the transcript."
+                .to_owned()
+        }
+        (true, false) => "Voice notes filed with \u{201c}Ask your model which note\u{201d} send \
+             your words and up to eight note titles."
+            .to_owned(),
+        (false, true) => "A suggested title for a voice note sends its transcript.".to_owned(),
+        (false, false) => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod what_is_sent_tests {
+    use super::{voice_line, what_is_sent};
+
+    /// A09-06: the sheet names the relation checks and the title that go with a read, not only
+    /// the paragraphs, and a voice title says it sends the transcript.
+    #[test]
+    fn the_sheet_names_every_send_consent_opens() {
+        let s = what_is_sent();
+        assert!(s.contains("paragraphs Delu reads"), "{s}");
+        assert!(s.contains("title"), "{s}");
+        assert!(s.contains("Check relations"), "{s}");
+        assert!(voice_line(false, true).contains("transcript"));
+        assert!(voice_line(true, false).contains("eight note titles"));
+        assert!(voice_line(false, false).is_empty());
     }
 }

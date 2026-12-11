@@ -252,8 +252,82 @@ fn ms() -> u64 {
     START.elapsed().as_millis() as u64
 }
 
-type Work =
-    Result<(Arc<Path>, u32), std::pin::Pin<Box<dyn std::future::Future<Output = Decoded> + Send>>>;
+type LoaderFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Decoded> + Send>>;
+enum Work {
+    /// Decoded (and shrunk) here, one still frame.
+    Shrink(Arc<Path>, u32),
+    /// A local GIF: animated by gpui's loader when all its frames fit
+    /// [`GIF_FRAMES_BUDGET`], else shown as its first frame, shrunk.
+    Gif(Arc<Path>, u32, LoaderFuture),
+    /// gpui's loader (a resource with no file key).
+    Loader(LoaderFuture),
+}
+
+/// Bytes all decoded frames of an animated GIF may take: gpui's loader keeps
+/// every frame composited at full canvas size (width x height x 4), with no
+/// limit of its own, and a GIF stores an unchanged frame in a few bytes.
+const GIF_FRAMES_BUDGET: u64 = 64 * 1024 * 1024;
+
+/// Whether every frame of the GIF in `bytes`, composited at full canvas size,
+/// fits [`GIF_FRAMES_BUDGET`]. Walks the block structure only (no LZW decode);
+/// a malformed or truncated file counts the frames seen so far.
+fn gif_frames_fit(bytes: &[u8]) -> bool {
+    let Some(head) = bytes.get(..13) else {
+        return false;
+    };
+    if !head.starts_with(b"GIF") {
+        return false;
+    }
+    let w = u64::from(u16::from_le_bytes([head[6], head[7]]));
+    let h = u64::from(u16::from_le_bytes([head[8], head[9]]));
+    let frame = (w * h * 4).max(1);
+    let table = |packed: u8| {
+        if packed & 0x80 != 0 {
+            3usize << ((packed & 7) + 1)
+        } else {
+            0
+        }
+    };
+    // Skips data sub-blocks from `i`; the index after the terminator.
+    let sub_blocks = |mut i: usize| -> Option<usize> {
+        loop {
+            let n = usize::from(*bytes.get(i)?);
+            i += 1;
+            if n == 0 {
+                return Some(i);
+            }
+            i += n;
+        }
+    };
+    let mut i = 13 + table(head[10]);
+    let mut frames = 0u64;
+    loop {
+        let next = match bytes.get(i) {
+            Some(0x21) => sub_blocks(i + 2),
+            Some(0x2C) => {
+                frames += 1;
+                if frames.saturating_mul(frame) > GIF_FRAMES_BUDGET {
+                    return false;
+                }
+                bytes
+                    .get(i + 9)
+                    .and_then(|&p| sub_blocks(i + 10 + table(p) + 1))
+            }
+            _ => None,
+        };
+        match next {
+            Some(n) => i = n,
+            None => return frames.saturating_mul(frame) <= GIF_FRAMES_BUDGET,
+        }
+    }
+}
+
+/// Whether the GIF at `path` may animate (see [`gif_frames_fit`]); a file
+/// over [`MAX_BYTES`] or unreadable shows still.
+fn gif_may_animate(path: &Path) -> bool {
+    delu_doc::vfs::metadata(path).is_ok_and(|m| m.len() <= MAX_BYTES)
+        && delu_doc::vfs::read(path).is_ok_and(|b| gif_frames_fit(&b))
+}
 struct Job {
     seq: u64,
     work: Work,
@@ -287,8 +361,15 @@ async fn run_next() {
         None
     } else {
         Some(match job.work {
-            Ok((p, c)) => decode(&p, c),
-            Err(fut) => fut.await,
+            Work::Shrink(p, c) => decode(&p, c),
+            Work::Gif(p, c, fut) => {
+                if gif_may_animate(&p) {
+                    fut.await
+                } else {
+                    decode(&p, c)
+                }
+            }
+            Work::Loader(fut) => fut.await,
         })
     };
     if d.is_some() {
@@ -611,9 +692,9 @@ fn decode_png(path: &Path, cap: u32) -> Option<(image::DynamicImage, u32, u32)> 
         (png::ColorType::Rgba, _) => 4,
         _ => return None,
     };
-    let col: Vec<u32> = (0..w)
-        .map(|x| (x as u64 * tw as u64 / w as u64) as u32)
-        .collect();
+    // The output column of each input column, computed per pixel: a map of
+    // `w` entries would be allocated from the declared width alone (A03-08).
+    let col = |x: usize| (x as u64 * u64::from(tw) / u64::from(w)) as usize;
     // Per output pixel: alpha-weighted r, g, b, then alpha and pixel count.
     let mut sum = vec![[0u64; 5]; tw as usize];
     let mut out = vec![0u8; tw as usize * th as usize * 4];
@@ -648,7 +729,9 @@ fn decode_png(path: &Path, cap: u32) -> Option<(image::DynamicImage, u32, u32)> 
                 3 => ([p[0], p[1], p[2]], 255),
                 _ => ([p[0], p[1], p[2]], p[3]),
             };
-            let s = &mut sum[col[x] as usize];
+            let Some(s) = sum.get_mut(col(x)) else {
+                break;
+            };
             let a = a as u64;
             for c in 0..3 {
                 s[c] += v[c] as u64 * a;
@@ -891,17 +974,19 @@ impl ImageCache for DocImages {
                 },
             );
             let generation = Arc::downgrade(&generation);
-            // Animated GIFs keep all their frames at full size (gpui's loader).
+            // Animated GIFs keep all their frames at full size (gpui's loader),
+            // so only one whose frames fit a budget animates (A03-09).
             let gif = key
                 .as_ref()
                 .is_some_and(|(p, _)| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif")));
-            let work: Work = match key {
-                Some((p, c)) if !gif => Ok((p, c)),
-                Some((p, _)) => Err(Box::pin(<ImgResourceLoader as Asset>::load(
-                    Resource::Path(p),
-                    cx,
-                ))),
-                None => Err(Box::pin(<ImgResourceLoader as Asset>::load(r.clone(), cx))),
+            let work = match key {
+                Some((p, c)) if !gif => Work::Shrink(p, c),
+                Some((p, c)) => Work::Gif(
+                    p.clone(),
+                    c,
+                    Box::pin(<ImgResourceLoader as Asset>::load(Resource::Path(p), cx)),
+                ),
+                None => Work::Loader(Box::pin(<ImgResourceLoader as Asset>::load(r.clone(), cx))),
             };
             let out = Arc::new(async_lock::OnceCell::new());
             QUEUE.lock().unwrap().push(Job {
@@ -2502,22 +2587,40 @@ impl Editor {
             .unwrap_or_default();
         let rx = cx.prompt_for_new_path(&dir, Some(&format!("image.{ext}")));
         let bg = cx.background_executor().clone();
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(dest))) = rx.await else { return };
-            bg.spawn(async move {
-                if crop == FULL {
-                    let _ = delu_doc::vfs::copy(&path, &dest);
-                } else if let Some(im) = decode_shown(&path) {
-                    let (w, h) = (im.width() as f32, im.height() as f32);
-                    let (x, y) = ((crop[0] * w).round() as u32, (crop[1] * h).round() as u32);
-                    let (cw, ch) = (
-                        ((crop[2] - crop[0]) * w).round().max(1.) as u32,
-                        ((crop[3] - crop[1]) * h).round().max(1.) as u32,
+            let ok = bg
+                .spawn(async move {
+                    // A file the save panel chose to replace is never deleted here.
+                    let existed = dest.fs_is_file();
+                    let ok = if crop == FULL {
+                        delu_doc::vfs::copy(&path, &dest).is_ok()
+                    } else if let Some(im) = decode_shown(&path) {
+                        let (w, h) = (im.width() as f32, im.height() as f32);
+                        let (x, y) = ((crop[0] * w).round() as u32, (crop[1] * h).round() as u32);
+                        let (cw, ch) = (
+                            ((crop[2] - crop[0]) * w).round().max(1.) as u32,
+                            ((crop[3] - crop[1]) * h).round().max(1.) as u32,
+                        );
+                        im.crop_imm(x, y, cw, ch).save(&dest).is_ok()
+                    } else {
+                        false
+                    };
+                    if !ok && !existed {
+                        let _ = delu_doc::vfs::remove_file(&dest);
+                    }
+                    ok
+                })
+                .await;
+            // A full disk or an unknown extension says so (A03-12).
+            if !ok {
+                let _ = this.update(cx, |e, cx| {
+                    e.toast(
+                        crate::settings::tr("图片没有保存", "The image was not saved"),
+                        cx,
                     );
-                    let _ = im.crop_imm(x, y, cw, ch).save(&dest);
-                }
-            })
-            .await;
+                });
+            }
         })
         .detach();
     }
@@ -3062,21 +3165,8 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = self.img.file_drop.take();
-        let fallback = || {
-            let h = self.core.sel.head.block;
-            match self.core.doc.blocks.first() {
-                Some(first) if h == TITLE => Some((first.id, DropPlace::Before)),
-                _ if self.core.block(h).is_some() => Some((h, DropPlace::After)),
-                _ => self
-                    .core
-                    .doc
-                    .blocks
-                    .last()
-                    .map(|b| (b.id, DropPlace::After)),
-            }
-        };
-        let target = target.map(|(t, p, _)| (t, p)).or_else(fallback);
+        // The place under the pointer; `insert_dropped` falls back to the caret's.
+        let target = self.img.file_drop.take().map(|(t, p, _)| (t, p));
         // Images become image blocks, anything else an attachment after them.
         let (pics, others): (Vec<&PathBuf>, Vec<&PathBuf>) = paths.paths().iter().partition(|p| {
             let ext = p
@@ -3086,20 +3176,67 @@ impl Editor {
                 .to_ascii_lowercase();
             FORMATS.contains(&ext.as_str())
         });
-        let mut blocks = vec![];
-        let mut err = None;
-        for p in pics {
-            match image_block_from_file(p) {
-                Ok(b) => blocks.push(b),
-                Err(e) => err = Some(e),
-            }
+        let others: Vec<PathBuf> = others.into_iter().cloned().collect();
+        if pics.is_empty() {
+            return self.insert_dropped(Vec::new(), None, others, target, window, cx);
         }
+        // Each picture is read, checked and copied off the UI thread (up to
+        // 20 MB apiece); the blocks go in when all are done (A03-11).
+        let pics: Vec<PathBuf> = pics.into_iter().cloned().collect();
+        let assets = Store::assets_dir();
+        let task = cx.background_executor().spawn(async move {
+            let mut blocks = vec![];
+            let mut err = None;
+            for p in &pics {
+                match image_block_from_file_in(&assets, p) {
+                    Ok(b) => blocks.push(b),
+                    Err(e) => err = Some(e),
+                }
+            }
+            (blocks, err)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (blocks, err) = task.await;
+            let _ = this.update_in(cx, |e, window, cx| {
+                e.insert_dropped(blocks, err, others, target, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The end of a file drop: `blocks` (the dropped pictures) go at
+    /// `target` (or, if that block is gone by now, after the caret's), then
+    /// `others` become attachments after them.
+    fn insert_dropped(
+        &mut self,
+        blocks: Vec<Block>,
+        err: Option<&'static str>,
+        others: Vec<PathBuf>,
+        target: Option<(BlockId, DropPlace)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = target
+            .filter(|(t, _)| self.core.block(*t).is_some())
+            .or_else(|| {
+                let h = self.core.sel.head.block;
+                match self.core.doc.blocks.first() {
+                    Some(first) if h == TITLE => Some((first.id, DropPlace::Before)),
+                    _ if self.core.block(h).is_some() => Some((h, DropPlace::After)),
+                    _ => self
+                        .core
+                        .doc
+                        .blocks
+                        .last()
+                        .map(|b| (b.id, DropPlace::After)),
+                }
+            });
         if let Some(e) = err {
             self.toast(e, cx);
         }
         if !others.is_empty() {
             let after = blocks.last().map(|b| (b.id, DropPlace::After)).or(target);
-            self.import_files(others.into_iter().cloned().collect(), after, window, cx);
+            self.import_files(others, after, window, cx);
         }
         let Some(last) = blocks.last().map(|b| b.id) else {
             return cx.notify();
@@ -3130,6 +3267,17 @@ impl Editor {
             .filter(|(_, s)| **s == Remote::Queued)
             .map(|(u, _)| u.clone())
             .collect();
+        if let Some(url) = queued.first() {
+            // Once per process: `.part` files a killed fetch left behind (A03-06).
+            static SWEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SWEPT.swap(true, std::sync::atomic::Ordering::Relaxed)
+                && let Some(dir) = self.img.remote_path(url).parent().map(Path::to_path_buf)
+            {
+                cx.background_executor()
+                    .spawn(async move { sweep_parts(&dir) })
+                    .detach();
+            }
+        }
         for url in queued {
             self.img
                 .remote
@@ -3170,6 +3318,8 @@ impl Editor {
 /// document may be closed before the download lands, and is relinked the
 /// next time an editor opens it.
 static PASTED: std::sync::Mutex<Vec<(String, Option<PathBuf>)>> = std::sync::Mutex::new(Vec::new());
+/// The most pasted web images remembered for relinking.
+const MAX_PASTED: usize = 256;
 
 impl Editor {
     /// Queues pasted web images for download now (not only once scrolled
@@ -3190,6 +3340,12 @@ impl Editor {
                 if !pasted.iter().any(|(u, _)| *u == url) {
                     pasted.push((url, None));
                 }
+            }
+            // The oldest go past a bound: a long session must not scan an
+            // ever-growing list (X04-06).
+            if pasted.len() > MAX_PASTED {
+                let extra = pasted.len() - MAX_PASTED;
+                pasted.drain(..extra);
             }
         }
         self.adopt_remote(cx);
@@ -3320,13 +3476,8 @@ enum Fetched {
 
 fn download_with(url: &str, dest: &Path, reach: Reach) -> Fetched {
     // The policy comes first: a refused URL makes no folder, no `.part` file and no request.
-    let (proto, pins) = match reach {
-        Reach::Public => match public_pins(url) {
-            Some(pins) => ("=https", pins),
-            None => return Fetched::Refused,
-        },
-        #[cfg(test)]
-        Reach::Any => ("=http,https", Vec::new()),
+    let Some((proto, pins)) = hop_policy(url, reach, true) else {
+        return Fetched::Refused;
     };
     let Some(dir) = dest.parent() else {
         return Fetched::Failed;
@@ -3341,27 +3492,19 @@ fn download_with(url: &str, dest: &Path, reach: Reach) -> Fetched {
         return Fetched::Failed;
     }
     let tmp = dest.with_extension(format!("{}.part", uuid::Uuid::new_v4()));
-    let Ok(file) = std::fs::OpenOptions::new()
+    if std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&tmp)
-    else {
-        return Fetched::Failed;
-    };
-    let mut curl = std::process::Command::new("curl");
-    curl.args(curl_args(url, proto, &pins))
-        .stdin(std::process::Stdio::null())
-        .stdout(file)
-        .stderr(std::process::Stdio::null());
-    // No console window flashing up on Windows (#415).
-    #[cfg(target_os = "windows")]
+        .is_err()
     {
-        use std::os::windows::process::CommandExt;
-        curl.creation_flags(0x0800_0000);
+        return Fetched::Failed;
     }
-    let fetched = curl.status().is_ok_and(|s| s.success());
-    drop(curl);
+    let fetched = fetch_following(url, &tmp, proto, pins, reach);
     let ok = fetched
+        // A body over the size cap (curl stops at it; a server that sends no length is
+        // checked here) is never kept, nor read whole later (A03-01).
+        && delu_doc::vfs::metadata(&tmp).is_ok_and(|m| m.len() <= MAX_BYTES)
         && image::ImageReader::open(&tmp)
             .ok()
             .and_then(|r| r.with_guessed_format().ok())
@@ -3374,21 +3517,124 @@ fn download_with(url: &str, dest: &Path, reach: Reach) -> Fetched {
     if ok { Fetched::Ok } else { Fetched::Failed }
 }
 
-/// The curl arguments for one fetch. `proto`: what the first hop may speak; redirects are
-/// https only and at most three. `pins` are the already-checked addresses of the first hop,
+/// Removes `.part` files over an hour old in `dir` (a fetch lasts at most a
+/// minute, so an older one was left by a fetch that never finished).
+fn sweep_parts(dir: &Path) {
+    let Ok(entries) = delu_doc::vfs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        let stale = p.extension().is_some_and(|x| x == "part")
+            && delu_doc::vfs::metadata(&p)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+        if stale {
+            let _ = delu_doc::vfs::remove_file(&p);
+        }
+    }
+}
+
+/// Redirects a fetch follows at most.
+const MAX_REDIRECTS: usize = 3;
+
+/// What the hop to `url` may speak and the addresses it is pinned to, or None when the
+/// policy refuses it. The first hop may be http in tests (`Reach::Any`); a redirect is
+/// https only, and in a shipped build each hop's host is resolved and checked as the first
+/// one was, so a public URL cannot redirect into the LAN (A03-02).
+fn hop_policy(
+    url: &str,
+    reach: Reach,
+    first: bool,
+) -> Option<(&'static str, Vec<(String, u16, std::net::IpAddr)>)> {
+    #[cfg(not(test))]
+    let _ = first;
+    match reach {
+        Reach::Public => public_pins(url).map(|pins| ("=https", pins)),
+        #[cfg(test)]
+        Reach::Any if first => Some(("=http,https", Vec::new())),
+        #[cfg(test)]
+        Reach::Any => host_of(url)
+            .is_some_and(|(_, _, https)| https)
+            .then(|| ("=https", Vec::new())),
+    }
+}
+
+/// Fetches `url` into `tmp`, following up to [`MAX_REDIRECTS`] redirects by hand so that
+/// every hop passes [`hop_policy`] before it is requested. Whether a final body arrived.
+fn fetch_following(
+    url: &str,
+    tmp: &Path,
+    mut proto: &'static str,
+    mut pins: Vec<(String, u16, std::net::IpAddr)>,
+    reach: Reach,
+) -> bool {
+    let mut url = url.to_owned();
+    for hop in 0..=MAX_REDIRECTS {
+        let args = curl_args(&url, proto, &pins);
+        // `-o` goes before the `--` that ends the options (the URL follows it).
+        let (opts, url_part) = args.split_at(args.len().saturating_sub(2));
+        let mut curl = std::process::Command::new("curl");
+        curl.args(opts)
+            .arg("-o")
+            .arg(tmp)
+            .args(url_part)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        // No console window flashing up on Windows (#415).
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            curl.creation_flags(0x0800_0000);
+        }
+        let Ok(out) = curl.output() else {
+            return false;
+        };
+        if !out.status.success() {
+            return false;
+        }
+        // `-w` prints the status code and, for a redirect, where it points.
+        let w = String::from_utf8_lossy(&out.stdout);
+        let mut parts = w.trim().splitn(2, ' ');
+        let code: u16 = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+        let next = parts.next().unwrap_or("").trim();
+        if !(300..400).contains(&code) {
+            return (200..300).contains(&code);
+        }
+        if next.is_empty() || hop == MAX_REDIRECTS {
+            return false;
+        }
+        let Some((p, ps)) = hop_policy(next, reach, false) else {
+            return false;
+        };
+        (proto, pins, url) = (p, ps, next.to_owned());
+    }
+    false
+}
+
+/// The curl arguments for one request. `proto`: what this hop may speak. curl follows no
+/// redirect itself (`fetch_following` does, checking each hop); `-w` prints the status
+/// code and the redirect's target. `pins` are the already-checked addresses of the host,
 /// so curl cannot resolve the name to a different host between the check and the request.
+/// A body over [`MAX_BYTES`] is cut off (A03-01).
 fn curl_args(url: &str, proto: &str, pins: &[(String, u16, std::net::IpAddr)]) -> Vec<String> {
+    let max = MAX_BYTES.to_string();
     let mut args: Vec<String> = [
         "-q",
-        "-gfsSL",
+        "-gfsS",
         "--proto",
         proto,
-        "--proto-redir",
-        "=https",
         "--max-redirs",
-        "3",
+        "0",
+        "--max-filesize",
+        &max,
         "--max-time",
         "60",
+        "-w",
+        "%{http_code} %{redirect_url}",
         "-A",
         BROWSER_UA,
     ]
@@ -3569,7 +3815,18 @@ fn is_public(ip: std::net::IpAddr) -> bool {
     };
     match ip {
         IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
+            let [a, b, c, _] = v4.octets();
+            // IETF protocol (192.0.0/24), documentation (192.0.2/24, 198.51.100/24,
+            // 203.0.113/24), benchmarking (198.18/15) and reserved (240/4) ranges (A03-03).
+            if (a, b, c) == (192, 0, 0)
+                || (a, b, c) == (192, 0, 2)
+                || (a, b, c) == (198, 51, 100)
+                || (a, b, c) == (203, 0, 113)
+                || (a == 198 && (b == 18 || b == 19))
+                || a >= 240
+            {
+                return false;
+            }
             !(v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
@@ -3582,7 +3839,33 @@ fn is_public(ip: std::net::IpAddr) -> bool {
                 || (a == 100 && (64..128).contains(&b)))
         }
         IpAddr::V6(v6) => {
-            let first = v6.segments()[0];
+            let s = v6.segments();
+            let first = s[0];
+            let v4 = |hi: u16, lo: u16| {
+                let [a, b] = hi.to_be_bytes();
+                let [c, d] = lo.to_be_bytes();
+                IpAddr::V4(std::net::Ipv4Addr::new(a, b, c, d))
+            };
+            // An address that carries an IPv4 one reaches it: NAT64 (64:ff9b::/96),
+            // 6to4 (2002::/16) and the old IPv4-compatible form (::a.b.c.d) are as public
+            // as the address inside (A03-03).
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return is_public(v4(s[6], s[7]));
+            }
+            if first == 0x2002 {
+                return is_public(v4(s[1], s[2]));
+            }
+            if s[..6] == [0; 6] && !v6.is_loopback() && !v6.is_unspecified() {
+                return is_public(v4(s[6], s[7]));
+            }
+            // NAT64 local use (64:ff9b:1::/48), Teredo (2001::/32, the IPv4 inside is
+            // obscured), documentation (2001:db8::/32), site-local (fec0::/10).
+            if (first == 0x64 && s[1] == 0xff9b && s[2] == 1)
+                || (first == 0x2001 && (s[1] == 0 || s[1] == 0xdb8))
+                || first & 0xffc0 == 0xfec0
+            {
+                return false;
+            }
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -3781,15 +4064,26 @@ pub(crate) fn local_image_path(line: &str) -> Option<PathBuf> {
 }
 
 /// The file a picture's source names on this computer, if it is an absolute
-/// path: `/…`, Windows' `C:\…`, `C:/…` or `\\server\…`, or a `file://` URL
-/// (`file:///C:/…` on Windows). None for a URL, `data:` or a relative path.
+/// path: `/…`, Windows' `C:\…` or `C:/…`, or a `file://` URL (`file:///C:/…` on
+/// Windows). None for a URL, `data:`, a relative path or a network share.
 pub(crate) fn local_file(src: &str) -> Option<PathBuf> {
     // `file://…?lastModify=…` (Obsidian, Typora): the file without the query.
     if let Some(p) = crate::markdown::file_url(src) {
-        return p.fs_is_absolute().then_some(p);
+        return (p.fs_is_absolute() && !is_unc(&p.to_string_lossy())).then_some(p);
+    }
+    // A network share (`\\host\s\a.png`, `//host/s/a.png`) is never touched: on
+    // Windows a stat of it opens SMB or WebDAV to that host from the note alone (X05-07).
+    if is_unc(src) {
+        return None;
     }
     let p = Path::new(src);
     (p.fs_is_absolute() && !src.contains("://")).then(|| p.to_path_buf())
+}
+
+/// A UNC path or URL to another machine: `\\host\…`, `//host/…`, `\\?\UNC\…`.
+fn is_unc(s: &str) -> bool {
+    let s = s.trim_start();
+    s.starts_with("\\\\") || s.starts_with("//") || s.starts_with("\\/") || s.starts_with("/\\")
 }
 
 pub(super) fn is_local_image_file(p: &Path) -> bool {
@@ -3824,7 +4118,8 @@ pub(crate) fn localize_pasted_images(blocks: &mut Vec<Block>) {
 /// folder the user imported; a note linking a picture outside it (`../…`, a
 /// `file://` URL, a vault found above the picked folder) has that picture
 /// skipped rather than copied out of a folder the user did not import. `None`
-/// copies every local picture (a paste). Returns how many were skipped.
+/// copies every local picture (a paste). Returns how many were skipped or could
+/// not be copied (an import only; a paste drops those silently).
 pub(crate) fn localize_images_in(
     assets: &Path,
     blocks: &mut Vec<Block>,
@@ -3872,6 +4167,7 @@ fn localize_blocks_in(assets: &Path, blocks: &mut Vec<Block>, root: Option<&Path
         };
         let local = if let Some(data) = src.strip_prefix("data:image/") {
             let Some((head, payload)) = data.split_once(',') else {
+                left_out += usize::from(root.is_some());
                 return false;
             };
             let ext = head
@@ -3880,6 +4176,7 @@ fn localize_blocks_in(assets: &Path, blocks: &mut Vec<Block>, root: Option<&Path
                 .unwrap_or_default()
                 .replace("jpeg", "jpg");
             let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload.trim()) else {
+                left_out += usize::from(root.is_some());
                 return false;
             };
             image_block_named(assets, &bytes, &ext, None)
@@ -3919,7 +4216,14 @@ fn localize_blocks_in(assets: &Path, blocks: &mut Vec<Block>, root: Option<&Path
                 }
                 true
             }
-            Err(_) => false,
+            // An import counts a picture it could not copy (svg, heic, over 20 MB, missing,
+            // bad data) with the ones it skipped, so its summary says so (A03-10).
+            Err(_) => {
+                if root.is_some() {
+                    left_out += 1;
+                }
+                false
+            }
         }
     });
     left_out
@@ -3928,8 +4232,9 @@ fn localize_blocks_in(assets: &Path, blocks: &mut Vec<Block>, root: Option<&Path
 #[cfg(test)]
 mod tests {
     use super::{
-        BAD_DIMS, BAD_FORMAT, TOO_BIG, cap, clipboard_image_data, decode, decode_png, local_file,
-        local_image_path, localize_images_in, pasted_remote, toast_title,
+        BAD_DIMS, BAD_FORMAT, TOO_BIG, cap, clipboard_image_data, decode, decode_png,
+        gif_frames_fit, local_file, local_image_path, localize_images_in, pasted_remote,
+        toast_title,
     };
     use crate::model::{Block, BlockKind, RichText};
     use gpui::ImageFormat;
@@ -4091,6 +4396,22 @@ mod tests {
             "224.0.0.1",
             "255.255.255.255",
             "::ffff:127.0.0.1",
+            // A03-03: embedded IPv4 and the remaining special ranges.
+            "64:ff9b::7f00:1",
+            "64:ff9b::a00:1",
+            "64:ff9b:1::1",
+            "2002:7f00:1::1",
+            "2002:c0a8:101::1",
+            "::127.0.0.1",
+            "2001::1",
+            "2001:db8::1",
+            "fec0::1",
+            "192.0.0.1",
+            "192.0.2.1",
+            "198.18.0.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "240.0.0.1",
         ] {
             assert!(!super::is_public(bad.parse().unwrap()), "{bad}");
         }
@@ -4099,6 +4420,8 @@ mod tests {
             "8.8.8.8",
             "2606:4700:4700::1111",
             "::ffff:1.1.1.1",
+            "64:ff9b::101:101",
+            "2002:808:808::1",
         ] {
             assert!(super::is_public(ok.parse().unwrap()), "{ok}");
         }
@@ -4170,10 +4493,59 @@ mod tests {
         );
         let has = |flag: &str, value: &str| args.windows(2).any(|w| w[0] == flag && w[1] == value);
         assert!(has("--proto", "=https"), "{args:?}");
-        assert!(has("--proto-redir", "=https"), "{args:?}");
-        assert!(has("--max-redirs", "3"), "{args:?}");
+        // Redirects are followed by hand, each hop checked (A03-02).
+        assert!(has("--max-redirs", "0"), "{args:?}");
+        assert!(args.iter().any(|a| a == "-gfsS"), "{args:?}");
+        // A body over the cap is cut off (A03-01).
+        assert!(
+            has("--max-filesize", &super::MAX_BYTES.to_string()),
+            "{args:?}"
+        );
         assert!(has("--resolve", "e.com:443:1.1.1.1"), "{args:?}");
         assert_eq!(args.last().unwrap(), "https://e.com/x.png");
+    }
+
+    /// A redirect's target is checked like the first hop: a public page cannot send the
+    /// fetch to a private or loopback address, nor down to plain http (A03-02).
+    #[test]
+    fn every_redirect_hop_is_checked() {
+        for next in [
+            "https://127.0.0.1/a.png",
+            "https://192.168.1.20/a.png",
+            "https://[::1]/a.png",
+            "https://nas.local/a.png",
+            "http://1.1.1.1/a.png",
+        ] {
+            assert!(
+                super::hop_policy(next, super::Reach::Public, false).is_none(),
+                "{next}"
+            );
+        }
+        assert!(super::hop_policy("https://1.1.1.1/a.png", super::Reach::Public, false).is_some());
+    }
+
+    /// A body larger than `MAX_BYTES` is refused and leaves nothing behind (A03-01).
+    #[test]
+    #[cfg(unix)]
+    fn an_oversized_download_is_refused() {
+        let dir = std::env::temp_dir().join(format!("qmd-img-big-{}", uuid::Uuid::new_v4()));
+        let remote = dir.join("assets/remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        let dest = remote.join("x");
+        let n = super::MAX_BYTES as usize + 1024;
+        let port = serve(1, move |_| {
+            let mut s = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/bmp\r\nContent-Length: {n}\r\nConnection: close\r\n\r\nBM"
+            );
+            s.push_str(&"\0".repeat(n - 2));
+            s
+        });
+        assert_eq!(
+            super::download_any(&format!("http://127.0.0.1:{port}/x"), &dest),
+            super::Fetched::Failed
+        );
+        assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A loopback server answering `n` requests with `reply`; its port.
@@ -4336,6 +4708,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A03-10: a picture an import cannot copy (missing, an svg, bad data) is counted, not
+    /// dropped without a word; a paste still drops it silently.
+    #[test]
+    fn an_import_counts_pictures_it_could_not_copy() {
+        let dir = std::env::temp_dir().join(format!("qmd-uncopied-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("picked");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("d.svg"), "<svg/>").unwrap();
+        let assets = dir.join("assets");
+        let blocks = || {
+            vec![
+                img(&root.join("gone.png").to_string_lossy()),
+                img(&root.join("d.svg").to_string_lossy()),
+                img("data:image/png;base64,!!!"),
+            ]
+        };
+        let mut b = blocks();
+        assert_eq!(localize_images_in(&assets, &mut b, Some(&root)), 3);
+        assert!(b.is_empty());
+        let mut b = blocks();
+        assert_eq!(localize_images_in(&assets, &mut b, None), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An import copies only the pictures inside the folder it was given: a picture
     /// above it (by path or `file://`) and a symlink leading out are skipped and
     /// counted; a `data:` picture is not a file and is still taken.
@@ -4369,10 +4765,11 @@ mod tests {
         assert!(blocks.is_empty());
         assert!(!assets.fs_exists(), "a skipped picture makes no folder");
 
-        // A missing picture under the root is dropped as unreadable, not as outside.
+        // A missing picture under the root is dropped as unreadable, and counted so the
+        // import says so (A03-10).
         let assets = dir.join("assets-gone");
         let mut blocks = vec![img(&root.join("gone.jpg").to_string_lossy())];
-        assert_eq!(localize_images_in(&assets, &mut blocks, Some(&root)), 0);
+        assert_eq!(localize_images_in(&assets, &mut blocks, Some(&root)), 1);
         assert!(blocks.is_empty());
 
         // `data:` has no path and is taken under any root.
@@ -4537,6 +4934,39 @@ mod tests {
     }
 
     #[test]
+    fn gif_frames_fit_bounds_decoded_frames() {
+        // A GIF of `frames` 1x1 images on a `w` x `h` canvas, no colour table.
+        fn gif(w: u16, h: u16, frames: usize) -> Vec<u8> {
+            let mut b = b"GIF89a".to_vec();
+            b.extend(w.to_le_bytes());
+            b.extend(h.to_le_bytes());
+            b.extend([0, 0, 0]);
+            // Netscape loop extension, as real animations carry.
+            b.extend([0x21, 0xFF, 11]);
+            b.extend(b"NETSCAPE2.0");
+            b.extend([3, 1, 0, 0, 0]);
+            for _ in 0..frames {
+                b.extend([0x21, 0xF9, 4, 0, 1, 0, 0, 0]);
+                b.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+                b.extend([2, 2, 0x4C, 0x01, 0]);
+            }
+            b.push(0x3B);
+            b
+        }
+        // About 30 KB on disk, 16 GB decoded: shown still (A03-09).
+        let bomb = gif(2000, 2000, 1000);
+        assert!(bomb.len() < 64 * 1024);
+        assert!(!gif_frames_fit(&bomb));
+        // One frame on a huge canvas is over budget too.
+        assert!(!gif_frames_fit(&gif(u16::MAX, u16::MAX, 1)));
+        // An ordinary small animation animates.
+        assert!(gif_frames_fit(&gif(200, 200, 30)));
+        // Truncated or not a GIF.
+        assert!(gif_frames_fit(&gif(10, 10, 3)[..40]));
+        assert!(!gif_frames_fit(b"PNG"));
+    }
+
+    #[test]
     fn clipboard_gif_keeps_original_bytes() {
         let img = gpui::Image::from_bytes(ImageFormat::Gif, b"GIF89a".to_vec());
         let (bytes, ext) = clipboard_image_data(&img).unwrap();
@@ -4589,7 +5019,6 @@ mod tests {
         for (src, want) in [
             (r"C:\Users\a\pic.png", r"C:\Users\a\pic.png"),
             ("C:/Users/a/pic.png", "C:/Users/a/pic.png"),
-            (r"\\server\share\pic.png", r"\\server\share\pic.png"),
             ("file:///C:/Users/a%20b/pic.png", "C:/Users/a b/pic.png"),
         ] {
             assert_eq!(
@@ -4597,6 +5026,20 @@ mod tests {
                 Some(std::path::PathBuf::from(want)),
                 "{src}"
             );
+        }
+    }
+
+    /// X05-07: a network share is never a local file, so drawing the note
+    /// cannot make the OS contact that host.
+    #[test]
+    fn network_shares_are_not_local_files() {
+        for src in [
+            r"\\server\share\pic.png",
+            "//server/share/pic.png",
+            "file:////server/share/pic.png",
+            r"\\?\UNC\server\share\pic.png",
+        ] {
+            assert_eq!(local_file(src), None, "{src}");
         }
     }
 }

@@ -322,16 +322,8 @@ impl Editor {
             return None;
         }
         let units = self.core.units();
-        let matches: Vec<(BlockId, Range<usize>)> = units
-            .iter()
-            .filter(|u| u.text)
-            .filter_map(|u| {
-                self.core
-                    .text_of(u.id)
-                    .map(|t| (u.id, super::find::find_in(t, &q)))
-            })
-            .flat_map(|(id, rs)| rs.into_iter().map(move |r| (id, r)))
-            .collect();
+        // The bar's own matcher: a regex when `.*` was on (A04-05).
+        let matches = self.hits_of(&q, crate::settings::prefs().find_regex, usize::MAX);
         let order = |id: BlockId| units.iter().position(|u| u.id == id).unwrap_or(usize::MAX);
         let h = self.core.sel.head;
         let cur = (order(h.block), h.offset);

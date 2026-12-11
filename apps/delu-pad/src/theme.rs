@@ -822,11 +822,11 @@ impl Theme {
 /// 外观 › 界面字号: the sidebar and the settings page scale together.
 /// Module level on purpose — callers reach it as `theme::ui_font()`.
 pub fn ui_font() -> f32 {
-    match crate::settings::prefs().ui_font.as_str() {
+    crate::settings::with_prefs(|p| match p.ui_font.as_str() {
         "small" => 12.,
         "large" => 15.,
         _ => 13.,
-    }
+    })
 }
 
 /// The same scale for secondary rows (descriptions, counts).
@@ -1010,7 +1010,8 @@ pub fn heading_metrics(level: u8) -> BlockMetrics {
 /// Body text: 15pt, 1.25 × natural line height ≈ 22pt; single-line
 /// paragraphs repeat every 35pt, so 13pt between blocks.
 ///
-/// These are the Delu Pad fork's constants, not Delu Pad's: the "Delu" document theme (`themes.rs`, the
+/// These are the constants inherited from the upstream editor this app was forked from, not
+/// the design's: the "Delu" document theme (`themes.rs`, the
 /// `feishu` entry) overrides the page to the design's 20 / 31 prose, 24 H2 and a 620 wide column, so
 /// what the screen shows follows the theme, not `BODY_SIZE` or `heading_metrics` (H2 19). Only a theme
 /// that leaves those properties unset falls back to them.

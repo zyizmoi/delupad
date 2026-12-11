@@ -477,17 +477,18 @@ impl TextLayout {
                     parts.push((x, x));
                 }
                 if range.end > r.range.end && last_of_hard {
+                    // `parts` is never empty here (filled above); no panic if it were.
                     if bidi::rtl_line(&line.text) {
-                        let first = parts
+                        if let Some(first) = parts
                             .iter_mut()
                             .min_by(|p, q| f32::from(p.0).total_cmp(&f32::from(q.0)))
-                            .unwrap();
-                        first.0 -= px(5.);
-                    } else {
-                        let last = parts
-                            .iter_mut()
-                            .max_by(|p, q| f32::from(p.1).total_cmp(&f32::from(q.1)))
-                            .unwrap();
+                        {
+                            first.0 -= px(5.);
+                        }
+                    } else if let Some(last) = parts
+                        .iter_mut()
+                        .max_by(|p, q| f32::from(p.1).total_cmp(&f32::from(q.1)))
+                    {
                         last.1 += px(5.);
                     }
                 }
@@ -1329,7 +1330,28 @@ enum ObjSrc {
 thread_local! {
     /// Live titles and icons of the library's documents, for @文档 links
     /// (set by the editor from the workspace).
-    pub static DOC_TITLES: std::cell::RefCell<std::collections::HashMap<String, (String, Option<String>)>> = Default::default();
+    pub static DOC_TITLES: std::cell::RefCell<DocTitles> = Default::default();
+}
+
+/// The library's documents (shared with the editor's link list) and each one's
+/// place in it by id, for live @文档 titles without a copy of every title.
+#[derive(Default)]
+pub struct DocTitles {
+    pub docs: Rc<Vec<super::links::DocRef>>,
+    pub by_id: std::collections::HashMap<String, usize>,
+}
+
+impl DocTitles {
+    /// The live title and icon of document `id`.
+    pub fn get(&self, id: &str) -> Option<(String, Option<String>)> {
+        let d = self.docs.get(*self.by_id.get(id)?)?;
+        Some((d.title.clone(), d.icon.clone()))
+    }
+
+    /// Whether document `id` is in the library.
+    pub fn contains_key(&self, id: &str) -> bool {
+        self.by_id.contains_key(id)
+    }
 }
 
 /// `.embed-inline-link.mention-doc`: the 1em page icon and the live title
@@ -1342,7 +1364,7 @@ fn doc_geom(
     window: &mut Window,
 ) -> EqGeom {
     let (fs, lh) = (spec.size, spec.line_height);
-    let live = DOC_TITLES.with(|t| t.borrow().get(&l.id).cloned());
+    let live = DOC_TITLES.with(|t| t.borrow().get(&l.id));
     let deleted = live.is_none();
     let (title, emoji) = match live {
         Some((t, e)) => (crate::settings::display_title(&t).to_string(), e),
@@ -1845,6 +1867,14 @@ fn layout_seed(
     spec.font.hash(&mut kh);
     spec.italic.hash(&mut kh);
     spec.caption_math.hash(&mut kh);
+    // Shaped lines bake colour, dimming, strike and underline into their runs (A02-07: a
+    // ticked to-do kept its old colour and no strike).
+    for c in [spec.color.h, spec.color.s, spec.color.l, spec.color.a] {
+        c.to_bits().hash(&mut kh);
+    }
+    spec.dim_marks.hash(&mut kh);
+    spec.strike_all.hash(&mut kh);
+    spec.link_underline.hash(&mut kh);
     f32::from(spec.shift.x).to_bits().hash(&mut kh);
     f32::from(spec.shift.y).to_bits().hash(&mut kh);
     crate::themes::generation().hash(&mut kh);
@@ -2057,6 +2087,9 @@ pub fn build_runs(
     } else {
         vec![]
     };
+    // A lexer's spans come in order and apart: each cut window then finds its span by
+    // binary search, not a scan of all of them (A02-06: quadratic on a long code block).
+    let ordered = highlight.is_some_and(|h| h.windows(2).all(|w| w[0].0.end <= w[1].0.start));
     for (range, m) in text.spans() {
         // Split by the marked (IME) range and syntax highlight boundaries.
         let mut cuts = vec![range.start, range.end];
@@ -2065,7 +2098,10 @@ pub fn build_runs(
             cuts.push(mr.end.clamp(range.start, range.end));
         }
         if let Some(h) = highlight {
-            for (r, _, _) in h {
+            for (r, _, _) in h
+                .iter()
+                .filter(|(r, _, _)| r.start < range.end && r.end > range.start)
+            {
                 cuts.push(r.start.clamp(range.start, range.end));
                 cuts.push(r.end.clamp(range.start, range.end));
             }
@@ -2073,12 +2109,19 @@ pub fn build_runs(
         // Curly quotes render in a Latin-width face (QUOTE_FONT) rather
         // than the body face's full-width ones, but in Chinese text in the
         // Chinese one (`cjk_quotes`).
-        for (i, ch) in text.text[range.clone()].char_indices() {
+        for (i, ch) in text
+            .text
+            .get(range.clone())
+            .unwrap_or_default()
+            .char_indices()
+        {
             if is_quote(ch) || is_cjk_punct(ch) {
                 cuts.push(range.start + i);
                 cuts.push(range.start + i + ch.len_utf8());
             }
         }
+        // An off-boundary IME or highlight edge is dropped, never sliced at (A02-10).
+        cuts.retain(|&c| text.text.is_char_boundary(c));
         cuts.sort();
         cuts.dedup();
         for w in cuts.windows(2) {
@@ -2088,9 +2131,15 @@ pub fn build_runs(
             }
             let mut color = span_color(spec, m);
             let mut hl_italic = false;
-            if let Some(h) = highlight
-                && let Some((_, hc, it)) = h.iter().find(|(r, _, _)| r.start <= a && b <= r.end)
-            {
+            let span = highlight.and_then(|h| {
+                if ordered {
+                    h.get(h.partition_point(|(r, _, _)| r.end <= a))
+                        .filter(|(r, _, _)| r.start <= a && b <= r.end)
+                } else {
+                    h.iter().find(|(r, _, _)| r.start <= a && b <= r.end)
+                }
+            });
+            if let Some((_, hc, it)) = span {
                 color = *hc;
                 hl_italic = *it;
             }
@@ -2125,7 +2174,13 @@ pub fn build_runs(
             if !spec.mono && !m.code {
                 // A family the reader picked keeps the ones it draws itself.
                 let own = crate::fonts::own_glyphs(&font.family);
-                if text.text[a..b].chars().all(is_quote) {
+                if text
+                    .text
+                    .get(a..b)
+                    .unwrap_or_default()
+                    .chars()
+                    .all(is_quote)
+                {
                     // Cut one by one, so `a` is the quote.
                     // In Chinese text the Chinese face's; without one (not
                     // installed here), as in Latin text.
@@ -2140,7 +2195,12 @@ pub fn build_runs(
                         _ => {}
                     }
                 } else if !own.cjk_punct
-                    && text.text[a..b].chars().all(is_cjk_punct)
+                    && text
+                        .text
+                        .get(a..b)
+                        .unwrap_or_default()
+                        .chars()
+                        .all(is_cjk_punct)
                     && let Some(f) = cjk_punct_font()
                 {
                     font.family = f.into();
@@ -2158,7 +2218,7 @@ pub fn build_runs(
             }
             let background_color = mark_bg(spec, m);
             let fonts = match &spec.font_runs {
-                Some(f) => f(&text.text[a..b]),
+                Some(f) => f(text.text.get(a..b).unwrap_or_default()),
                 None => vec![(b - a, font)],
             };
             for (len, font) in fonts {
@@ -2430,27 +2490,63 @@ impl Element for RichTextElement {
                     continue;
                 };
                 if let Some(src) = obj.equation() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::Eq(src.to_string())));
                     }
                 } else if let Some(f) = obj.file() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::File(f.clone())));
                     }
                 } else if let Some(l) = obj.doc_link() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::Doc(l.clone())));
                     }
                 } else if let Some(id) = obj.footnote() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::Note(id.to_string())));
                     }
                 } else if let Some(&rm) = obj.reminder() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::Rem(rm)));
                     }
                 } else if let Some(b) = obj.button() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         let ix = r.start + i;
                         match &self.button_edit {
                             Some((e, pb)) if *e == ix => {
@@ -4710,47 +4806,6 @@ mod tests {
         }
     }
 
-    /// QA 54 G: a mark change reshapes the line. Bold, italic and code choose other faces, so
-    /// the layout key must move; it used to see only the text, and a bold toggle repainted the
-    /// regular's layout (the screenshots were pixel-identical).
-    #[test]
-    fn a_hidden_run_moves_the_layout_key() {
-        let spec = super::TextSpec::body();
-        let text = crate::model::RichText::plain("a lifted run");
-        let id = crate::model::BlockId(1);
-        let plain = super::layout_seed(id, &text.text, &text.runs, None, None, None, &spec);
-        let hidden =
-            super::layout_seed(id, &text.text, &text.runs, None, None, Some(&(0..6)), &spec);
-        assert_ne!(plain, hidden, "the lifted run is a new layout");
-    }
-
-    #[test]
-    fn a_mark_change_moves_the_layout_key() {
-        let spec = super::TextSpec::body();
-        let mut text = crate::model::RichText::plain("a bold word");
-        let id = crate::model::BlockId(1);
-        let seed = |t: &crate::model::RichText| {
-            super::layout_seed(id, &t.text, &t.runs, None, None, None, &spec)
-        };
-        let plain = seed(&text);
-        assert_eq!(plain, seed(&text), "the same text and marks: one layout");
-        text.runs[0].marks.bold = true;
-        let bold = seed(&text);
-        assert_ne!(plain, bold, "bold is a new layout");
-        text.runs[0].marks.bold = false;
-        text.runs[0].marks.italic = true;
-        assert_ne!(plain, seed(&text), "italic is a new layout");
-        text.runs[0].marks.italic = false;
-        text.runs[0].marks.code = true;
-        assert_ne!(plain, seed(&text), "code is a new layout");
-        text.runs[0].marks.code = false;
-        text.runs[0].marks.underline = true;
-        assert_ne!(plain, seed(&text), "underline is a new layout");
-        text.runs[0].marks.underline = false;
-        text.runs[0].marks.strike = true;
-        assert_ne!(plain, seed(&text), "strike is a new layout");
-    }
-
     /// #419: curly quotes are drawn in `QUOTE_FONT` whatever the run's weight
     /// and style, so it must be a family the platform has: a missing one
     /// resolves every weight and style to one regular fallback face.
@@ -4920,5 +4975,105 @@ mod window_tests {
         let w = RowWindow { first, count };
         assert_eq!(w.first, 0);
         assert_eq!(w.count, 3);
+    }
+}
+
+/// The layout key's tests: pure hashing, run on every platform (A02-11).
+#[cfg(test)]
+mod layout_key_tests {
+    /// QA 54 G: a mark change reshapes the line. Bold, italic and code choose other faces, so
+    /// the layout key must move; it used to see only the text, and a bold toggle repainted the
+    /// regular's layout (the screenshots were pixel-identical).
+    #[test]
+    fn a_hidden_run_moves_the_layout_key() {
+        let spec = super::TextSpec::body();
+        let text = crate::model::RichText::plain("a lifted run");
+        let id = crate::model::BlockId(1);
+        let plain = super::layout_seed(id, &text.text, &text.runs, None, None, None, &spec);
+        let hidden =
+            super::layout_seed(id, &text.text, &text.runs, None, None, Some(&(0..6)), &spec);
+        assert_ne!(plain, hidden, "the lifted run is a new layout");
+    }
+
+    #[test]
+    fn a_mark_change_moves_the_layout_key() {
+        let spec = super::TextSpec::body();
+        let mut text = crate::model::RichText::plain("a bold word");
+        let id = crate::model::BlockId(1);
+        let seed = |t: &crate::model::RichText| {
+            super::layout_seed(id, &t.text, &t.runs, None, None, None, &spec)
+        };
+        let plain = seed(&text);
+        assert_eq!(plain, seed(&text), "the same text and marks: one layout");
+        text.runs[0].marks.bold = true;
+        let bold = seed(&text);
+        assert_ne!(plain, bold, "bold is a new layout");
+        text.runs[0].marks.bold = false;
+        text.runs[0].marks.italic = true;
+        assert_ne!(plain, seed(&text), "italic is a new layout");
+        text.runs[0].marks.italic = false;
+        text.runs[0].marks.code = true;
+        assert_ne!(plain, seed(&text), "code is a new layout");
+        text.runs[0].marks.code = false;
+        text.runs[0].marks.underline = true;
+        assert_ne!(plain, seed(&text), "underline is a new layout");
+        text.runs[0].marks.underline = false;
+        text.runs[0].marks.strike = true;
+        assert_ne!(plain, seed(&text), "strike is a new layout");
+    }
+
+    /// A02-06: the binary search over a lexer's ordered spans colours runs exactly as the
+    /// linear scan does for any other list.
+    #[test]
+    fn ordered_highlight_spans_colour_like_the_scan() {
+        let spec = super::TextSpec::body();
+        let text = crate::model::RichText::plain("let x = 10; // done");
+        let (red, blue, grey) = (
+            gpui::hsla(0., 1., 0.5, 1.),
+            gpui::hsla(0.6, 1., 0.5, 1.),
+            gpui::hsla(0., 0., 0.5, 1.),
+        );
+        let ordered = vec![
+            (0..3, red, false),
+            (8..10, blue, false),
+            (12..19, grey, true),
+        ];
+        let mut shuffled = ordered.clone();
+        shuffled.reverse();
+        let look = |h: &Vec<crate::highlight::Span>| {
+            super::build_runs(&text, &spec, None, Some(h))
+                .into_iter()
+                .map(|r| (r.len, r.color, r.font.style))
+                .collect::<Vec<_>>()
+        };
+        let a = look(&ordered);
+        assert_eq!(a, look(&shuffled));
+        assert_eq!(a.iter().map(|r| r.0).sum::<usize>(), text.text.len());
+        assert_eq!(a[0].1, red);
+    }
+
+    /// A02-07: colour, dimming, strike and underline are baked into the shaped runs, so each
+    /// one moves the key (a ticked to-do must not keep its old colour).
+    #[test]
+    fn a_colour_or_decoration_change_moves_the_layout_key() {
+        let base = super::TextSpec::body();
+        let text = crate::model::RichText::plain("buy milk");
+        let id = crate::model::BlockId(1);
+        let seed = |s: &super::TextSpec| {
+            super::layout_seed(id, &text.text, &text.runs, None, None, None, s)
+        };
+        let plain = seed(&base);
+        let mut s = super::TextSpec::body();
+        s.color = gpui::hsla(0.5, 0.5, 0.5, 1.);
+        assert_ne!(plain, seed(&s), "colour");
+        let mut s = super::TextSpec::body();
+        s.strike_all = !s.strike_all;
+        assert_ne!(plain, seed(&s), "strike");
+        let mut s = super::TextSpec::body();
+        s.dim_marks = !s.dim_marks;
+        assert_ne!(plain, seed(&s), "dim");
+        let mut s = super::TextSpec::body();
+        s.link_underline = !s.link_underline;
+        assert_ne!(plain, seed(&s), "underline");
     }
 }
