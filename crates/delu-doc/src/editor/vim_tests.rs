@@ -138,6 +138,29 @@ fn run(lines: &[&str], k: &str) -> (Core, VimState) {
     (c, v)
 }
 
+/// C07-05: `~` and `r` rewrite run by run, so a bold word inside keeps its marks.
+#[test]
+fn tilde_and_r_keep_the_marks_of_each_run() {
+    let bold_range = |c: &Core| {
+        let id = c.sel.head.block;
+        c.text_of(id)
+            .unwrap()
+            .spans()
+            .find(|(_, m)| m.bold)
+            .map(|(r, _)| r)
+    };
+    let (mut c, mut v) = doc("<p>|ab<b>cd</b>ef</p>");
+    keys(&mut c, &mut v, "6~");
+    assert_eq!(texts(&c), ["ABCDEF"]);
+    assert_eq!(bold_range(&c), Some(2..4));
+    assert_eq!(undo_steps(&c), 1);
+    let (mut c, mut v) = doc("<p>|ab<b>cd</b>ef</p>");
+    keys(&mut c, &mut v, "6rx");
+    assert_eq!(texts(&c), ["xxxxxx"]);
+    assert_eq!(bold_range(&c), Some(2..4));
+    assert_eq!(undo_steps(&c), 1);
+}
+
 // ------------------------------------------------------------------ motions
 
 #[test]

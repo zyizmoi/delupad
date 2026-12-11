@@ -7,6 +7,9 @@
 //! nothing ([`Superseded`]), as the newer text is already on disk. So the file never goes back to
 //! older text, and what a late save brings back to its library is only taken when it is still the newest.
 
+// Library code never panics on bad input (AGENTS.md); tests may.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

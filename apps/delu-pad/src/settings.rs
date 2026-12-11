@@ -4689,12 +4689,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "关注文档更新" => "Follow note updates",
         "刚刚" => "just now",
         "文档不存在" => "Note not found",
-        "文档文件已不在原处，可能已被移动或删除" => {
-            "The note's file is no longer where it was. It may have been moved or deleted."
-        }
-        "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本" => {
-            "Another instance modified this note. The file was not overwritten. Save a copy or reload the version on disk."
-        }
         "这个文档库由更新版本的 Delu Pad 创建，部分内容可能无法正确显示，请升级后再编辑" => {
             "These notes were created by a newer version of Delu Pad. Update the app before editing them."
         }
@@ -4726,73 +4720,9 @@ pub fn display_title(title: &str) -> String {
 /// are translated here; captured paths, document IDs and OS errors are preserved.
 pub fn diagnostic(message: &str) -> String {
     const TEMPLATES: &[(&str, &str)] = &[
-        ("无法读取文档索引：{}", "Could not read note index: {}"),
-        ("无法读取回收站索引：{}", "Could not read Trash index: {}"),
-        (
-            "文档索引已损坏，已从备份恢复（原文件保留为 {}）",
-            "Note index was damaged and restored from backup (original retained as {}).",
-        ),
-        (
-            "回收站索引已损坏，已从备份恢复（原文件保留为 {}）",
-            "Trash index was damaged and restored from backup (original retained as {}).",
-        ),
-        (
-            "文档索引已损坏且没有可用备份，部分文档的置顶、层级等信息已重置（原文件保留为 {}）",
-            "Note index was damaged with no usable backup. Some pins and note hierarchy were reset (original retained as {}).",
-        ),
-        (
-            "回收站索引已损坏且没有可用备份，部分文档的置顶、层级等信息已重置（原文件保留为 {}）",
-            "Trash index was damaged with no usable backup. Some metadata was reset (original retained as {}).",
-        ),
-        (
-            "回收站已存在同名文档，未覆盖：{}",
-            "A note with this ID already exists in Trash and was not overwritten: {}",
-        ),
-        (
-            "文档库已存在同名文档，未覆盖：{}",
-            "A note with this ID already exists in Documents and was not overwritten: {}",
-        ),
-        (
-            "文档已移入回收站，文档索引清理失败：{}",
-            "Note moved to Trash, but the note index could not be cleaned up: {}",
-        ),
-        (
-            "回收站目录读取不完整：{}",
-            "Could not fully read the Trash directory: {}",
-        ),
-        (
-            "无法清理过期回收站文档 {}：{}",
-            "Could not remove expired Trash note {}: {}",
-        ),
-        ("回收站索引保存失败：{}", "Could not save Trash index: {}"),
-        ("无效的文档编号", "Invalid note ID"),
-        (
-            "回收站中的这项内容指向文档库以外，未恢复",
-            "This Trash item points outside the library and was not restored",
-        ),
-        (
-            "恢复的文档原是文档库以外的文件，已放进文档库",
-            "The restored note was a file outside the library; it was put in the library",
-        ),
         (
             "上次未完成的格式升级留下的记录无效，没有按它清理（记录保留为 {}）",
             "The record left by an unfinished format upgrade is invalid and was not used for cleanup (kept as {})",
-        ),
-        (
-            "{}还在 iCloud 上没有下载，这次没有读取",
-            "{} is still only in iCloud and wasn't read this time",
-        ),
-        (
-            "{}还在 iCloud 上没有下载，没有写入，以免覆盖其他设备的内容",
-            "{} is still only in iCloud and wasn't written, so as not to overwrite another device's data",
-        ),
-        (
-            "恢复文档 {} 失败，已恢复的文档保留在文档库",
-            "Could not restore note {}. Notes already restored remain in Documents.",
-        ),
-        (
-            "文档已恢复，回收站索引清理失败：{}",
-            "Note restored, but the Trash index could not be cleaned up: {}",
         ),
         // 移到另一个顶层文件夹（core across.rs）
         ("已在这个文件夹里", "Already in this folder"),
@@ -5004,13 +4934,15 @@ mod localization_tests {
 
     #[test]
     fn diagnostics_preserve_paths_and_identifiers() {
-        let source = "无法清理过期回收站文档 我的笔记.xml：Permission denied";
+        let source = "Could not remove expired Trash note 我的笔记.xml: Permission denied";
         assert_eq!(
             diagnostic(source),
             "Could not remove expired Trash note 我的笔记.xml: Permission denied"
         );
         assert_eq!(
-            diagnostic("文档索引已损坏，已从备份恢复（原文件保留为 index.json.bad）"),
+            diagnostic(
+                "Note index was damaged and restored from backup (original retained as index.json.bad)."
+            ),
             "Note index was damaged and restored from backup (original retained as index.json.bad)."
         );
         assert_eq!(
