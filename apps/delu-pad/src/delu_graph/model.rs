@@ -533,6 +533,8 @@ impl GraphModel {
     /// graph is then built again after the debounce, because other notes' links to these may have been rewritten, and
     /// it follows the old names so a link written with one still finds its note.
     pub(crate) fn paths_moved(&mut self, moves: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.excerpt_drops
+            .extend(moves.iter().map(|(old, _)| old.clone()));
         let Some(core) = self.core.as_mut() else {
             return;
         };

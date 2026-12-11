@@ -1131,6 +1131,13 @@ impl Workspace {
             animate,
             hold: self.mobile.drawer,
             onboarding,
+            excerpts: crate::settings::prefs().graph.excerpts,
+            root: self
+                .graph
+                .read(cx)
+                .library()
+                .map(std::path::Path::to_path_buf),
+            excerpt_drops: self.graph.update(cx, |g, _| g.take_excerpt_drops()),
         })
     }
 

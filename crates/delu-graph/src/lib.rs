@@ -80,6 +80,7 @@ pub use engine::{
     PathStep, QuoteView, SimilarHit, Tension, TensionQuery,
 };
 pub use error::GraphError;
+pub use excerpt::{EXCERPT_CHARS, excerpt};
 pub(crate) use extract::extract_find;
 pub use extract::{
     ExtractConfig, LinkResolver, NoteSource, ParsedNote, Passage, Question, StemResolver,
