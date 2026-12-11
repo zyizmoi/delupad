@@ -4526,7 +4526,7 @@ impl Workspace {
         let outline_sheet = self.render_outline_sheet(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
         let doc_sheet = self.render_note_sheet(window, cx);
-        let history = self.render_history(cx);
+        let history = self.render_history(window, cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
         self.dialog_focus.sync(
             self.export_md.is_some()
@@ -4720,7 +4720,7 @@ impl Workspace {
                         ))
                         .children(ghost)
                 })
-                .children(self.render_history_banner(cx))
+                .children(self.render_history_banner(window, cx))
                 .children(self.sync_banner(cx))
                 .children(self.consent_banner(cx))
                 .child({
