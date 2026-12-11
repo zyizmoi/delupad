@@ -52,5 +52,39 @@ PIXEL_HOLDER_PID=bogus "$here/pixel-lock.sh" pixel_input bogus-serial app.delu.p
 (( rc != 0 )); check "CLI pixel_input refuses a foreign lease" $?
 pixel_lock_release
 
+# Orphan heartbeat (I03-05): a holder SIGKILLed mid-run must not leave its
+# heartbeat touching the lock forever; the loop exits and the lock ages out.
+DELU_PIXEL_LOCK_HEARTBEAT_S=1 zsh -c '
+  source "$1"; pixel_lock_acquire || exit 3
+  pixel_lock_heartbeat_loop & print -r -- $! > "$2"
+  sleep 0.5; kill -9 $$' _ "$here/pixel-lock.sh" "$base/hb" 2>/dev/null
+hb=$(cat "$base/hb" 2>/dev/null)
+sleep 2.5
+[[ -n "$hb" ]] && ! kill -0 "$hb" 2>/dev/null; check "heartbeat exits when its holder is killed" $?
+[[ -n "$hb" ]] && kill "$hb" 2>/dev/null
+backdate
+pixel_lock_acquire; rc=$?; (( rc == 0 )) && [[ $(pixel_lock_holder) == $$ ]]; check "a killed holder's lock is stolen once aged" $?
+pixel_lock_release
+
+# A pid-less lock dir (holder died between mkdir and the pid write, I03-10):
+# fresh, it is held; aged, it is stale.
+mkdir "$dir"
+pixel_lock_acquire; rc=$?; (( rc != 0 )); check "fresh pid-less lock is not stolen" $?
+backdate
+pixel_lock_acquire; rc=$?; (( rc == 0 )) && [[ $(pixel_lock_holder) == $$ ]]; check "aged pid-less lock is stolen" $?
+pixel_lock_release
+
+# Steal race (I03-10): the dead holder's lock was stolen and re-taken by a
+# live contender between our stale check and our rename. Simulated by a
+# pixel_lock_stale that swaps the dir before answering "stale".
+mkdir "$dir"; print -r -- 1073741999 > "$dir/pid"; backdate
+sleep 300 & live=$!
+functions[orig_stale]=$functions[pixel_lock_stale]
+pixel_lock_stale() { rm -rf -- "$dir"; mkdir "$dir"; print -r -- $live > "$dir/pid"; return 0; }
+pixel_lock_acquire; rc=$?
+functions[pixel_lock_stale]=$functions[orig_stale]
+(( rc != 0 )) && [[ $(pixel_lock_holder) == $live ]]; check "a steal that raced a live holder puts its lock back" $?
+kill $live 2>/dev/null; rm -rf -- "$dir"
+
 (( fails == 0 )) && print -r -- "pixel-lock: PASS" || print -r -- "pixel-lock: $fails FAILURES"
 exit $(( fails != 0 ))

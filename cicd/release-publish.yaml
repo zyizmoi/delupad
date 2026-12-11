@@ -24,6 +24,7 @@ steps:
     description: HEAD is the release commit for VERSION, the tree is clean, the notes are complete, the tag is new
     run: |
       test -n "${VERSION}" || { echo "VERSION is required: scripts/dagu.sh start cicd/release-publish.yaml -- VERSION=0.1.0" >&2; exit 1; }
+      test "$(git rev-parse --abbrev-ref HEAD)" = main || { echo "not on main: a release is tagged on main only" >&2; exit 1; }
       test -z "$(git status --porcelain)" || { echo "the working tree is not clean" >&2; exit 1; }
       test "$(scripts/version.sh print)" = "${VERSION}" || { echo "Cargo.toml says $(scripts/version.sh print), not ${VERSION}" >&2; exit 1; }
       test "$(git log -1 --format=%s)" = "chore(release): v${VERSION}" || { echo "HEAD is not the release commit for ${VERSION}" >&2; exit 1; }
@@ -37,6 +38,6 @@ steps:
     run: 'git tag -a "v${VERSION}" -m "Delu Pad ${VERSION}"'
 
   - name: push
-    description: push the release commit and the tag to origin; nothing builds or uploads on the remote
+    description: push main and the tag to origin in one atomic push (both or neither); nothing builds or uploads on the remote
     depends: tag
-    run: 'git push origin HEAD "v${VERSION}"'
+    run: 'git push --atomic origin main "v${VERSION}"'

@@ -14,7 +14,7 @@ DELU_HOME=/tmp/lib ./target/release/delu-pad   # uses another library
 
 While developing, point `DELU_HOME` at a scratch directory; don't test against your real library.
 
-The repository is a Cargo workspace: `crates/delu-doc` is the document engine (`delu-doc`), which does not depend on GPUI, and `apps/delu-pad` is the app (`apps/delu-cli` is the `delu` command line). GPUI is vendored from the Zed repository in `vendor/zed`: a snapshot of one upstream commit plus a series of local patches, kept in sync by `cargo xtask vendor`; [vendor/PATCHES.md](vendor/PATCHES.md) lists the patches and the workflow. `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
+The repository is a Cargo workspace: `crates/delu-doc` is the document engine (`delu-doc`), which does not depend on GPUI, and `apps/delu-pad` is the app (`apps/delu-cli` is the `delu` command line). GPUI is vendored from the standalone gpui repository in `vendor/gpui`: a snapshot of one upstream commit plus a series of local patches, kept in sync by `cargo xtask vendor`; [vendor/PATCHES.md](vendor/PATCHES.md) lists the patches and the workflow. `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
 
 ## Testing
 
