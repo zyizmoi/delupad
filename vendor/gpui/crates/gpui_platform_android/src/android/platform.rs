@@ -1024,6 +1024,9 @@ impl PlatformWindow for AndroidWindowHandle {
     fn set_back_sync_handler(&self, callback: Box<dyn FnMut()>) {
         self.0.set_back_sync_handler(callback)
     }
+    fn back_progress(&self) -> Option<f32> {
+        self.0.back_progress()
+    }
     fn show_soft_keyboard(&self) {
         self.0.show_soft_keyboard()
     }

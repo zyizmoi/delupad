@@ -8883,6 +8883,12 @@ impl Window {
         self.platform_window.set_back_sync_handler(Box::new(callback));
     }
 
+    /// The in-flight predictive Back gesture's progress (0..=1), if any
+    /// (delu 0153; Android only, `None` elsewhere and at rest).
+    pub fn back_progress(&self) -> Option<f32> {
+        self.platform_window.back_progress()
+    }
+
     /// Perform titlebar double-click action.
     /// This is macOS specific.
     pub fn titlebar_double_click(&self) {

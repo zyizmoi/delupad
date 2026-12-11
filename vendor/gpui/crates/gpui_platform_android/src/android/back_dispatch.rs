@@ -5,9 +5,10 @@
 //! thread while GPUI's window lives on the `android_main` thread, so events
 //! queue process-wide (the pickers' registry precedent — one window per
 //! process in practice) and the run loop drains them on the app thread;
-//! the push wakes that loop through android-activity's waker. Phase 1
-//! carries commits only; predictive progress events join this queue in a
-//! later step without changing the drain.
+//! the push wakes that loop through android-activity's waker. Predictive
+//! progress events (delu 0153) ride the same queue: the drain folds them
+//! into the window's level-triggered progress (latest value wins), and the
+//! app reads it per frame.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -16,14 +17,19 @@ use anyhow::{Context as _, Result};
 use jni::{
     EnvUnowned, jni_sig, jni_str,
     objects::{JClass, JValue},
+    sys::jfloat,
 };
 
 use super::android_app;
 use super::jni_glue::with_activity;
 
-/// One committed system Back, delivered on the app thread by the run loop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One system Back event, delivered on the app thread by the run loop.
+/// `progress` is the gesture's 0..1 travel (0 for a button press).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum BackEvent {
+    Started(f32),
+    Progressed(f32),
+    Cancelled,
     Invoked,
 }
 
@@ -85,4 +91,36 @@ pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackPressed<'caller>(
     _class: JClass<'caller>,
 ) {
     push(BackEvent::Invoked);
+}
+
+/// JNI entry point for `handleOnBackStarted` (delu 0153). # Safety: as
+/// [`Java_dev_zed_gpui_NativeBridge_onBackPressed`].
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackStarted<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    progress: jfloat,
+) {
+    push(BackEvent::Started(progress));
+}
+
+/// JNI entry point for `handleOnBackProgressed` (delu 0153). # Safety: as
+/// [`Java_dev_zed_gpui_NativeBridge_onBackPressed`].
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackProgressed<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    progress: jfloat,
+) {
+    push(BackEvent::Progressed(progress));
+}
+
+/// JNI entry point for `handleOnBackCancelled` (delu 0153). # Safety: as
+/// [`Java_dev_zed_gpui_NativeBridge_onBackCancelled`].
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackCancelled<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    push(BackEvent::Cancelled);
 }

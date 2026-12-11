@@ -282,6 +282,18 @@ impl DrawerFlow {
         self.flinging = false;
     }
 
+    /// delu 0153: a predictive Back gesture owns the drawer — `p` follows the
+    /// gesture progress (open at 0, shut at commit). Motion Off never follows.
+    /// Cancel/commit hand back to the ordinary `show` settle next frame.
+    pub(crate) fn apply_back_progress(&mut self, progress: f32) {
+        if self.level_here() == motion::Level::Off {
+            return;
+        }
+        self.p = super::sheet::back_p(progress);
+        self.run = None;
+        self.drag = None;
+    }
+
     /// Starts (or retargets) the settle toward `open`. Off lands at once; a settle already going
     /// the same way is left alone.
     pub(crate) fn show(&mut self, open: bool, over: std::time::Duration) {
@@ -2093,6 +2105,11 @@ impl Workspace {
         self.mobile.drawer_flow.show(open, over);
         if self.mobile.drawer_flow.tick() {
             window.request_animation_frame();
+        }
+        // delu 0153: a predictive Back gesture in flight owns the drawer this
+        // frame; commit/cancel hand it back to the settle above next frame.
+        if let Some(progress) = window.back_progress() {
+            self.mobile.drawer_flow.apply_back_progress(progress);
         }
         let p = self.mobile.drawer_flow.p();
         // Frames-rootcause: the one-shot idle prewarm builds this same tree

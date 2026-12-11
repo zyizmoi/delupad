@@ -1,0 +1,180 @@
+android-back-progress
+
+TODO: describe what this changes and why.
+
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index a1c1efcb6c6ede0fb8402577bd3d9ed80fc77dd3..32c5851d93445c4d5216b149ac86008d151f434b 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1538,6 +1538,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     /// re-evaluate without waiting for a frame. No-op elsewhere.
+     fn set_back_sync_handler(&self, _callback: Box<dyn FnMut()>) {}
+ 
++    /// delu 0153: the in-flight predictive Back gesture's progress (0..=1),
++    /// `Some` between started and committed/cancelled. `None` on platforms
++    /// without predictive Back, and for a button press once it settles.
++    fn back_progress(&self) -> Option<f32> {
++        None
++    }
++
+     /// Requests that the soft keyboard be shown.
+     fn show_soft_keyboard(&self) {}
+ 
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index dd7e36c91df1f876b8cc4736c911694120a58342..865755780227f6c9b2e9771a2bfdc868da0200fd 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -8866,6 +8866,12 @@ impl Window {
+         self.platform_window.set_back_sync_handler(Box::new(callback));
+     }
+ 
++    /// The in-flight predictive Back gesture's progress (0..=1), if any
++    /// (delu 0153; Android only, `None` elsewhere and at rest).
++    pub fn back_progress(&self) -> Option<f32> {
++        self.platform_window.back_progress()
++    }
++
+     /// Perform titlebar double-click action.
+     /// This is macOS specific.
+     pub fn titlebar_double_click(&self) {
+diff --git a/crates/gpui_platform_android/src/android/back_dispatch.rs b/crates/gpui_platform_android/src/android/back_dispatch.rs
+index 0cf274bd9c8b905962a37909e25b08a16e527cb4..9b27d876b5d57ddb481c28e3223f97961aff4904 100644
+--- a/crates/gpui_platform_android/src/android/back_dispatch.rs
++++ b/crates/gpui_platform_android/src/android/back_dispatch.rs
+@@ -5,9 +5,10 @@
+ //! thread while GPUI's window lives on the `android_main` thread, so events
+ //! queue process-wide (the pickers' registry precedent — one window per
+ //! process in practice) and the run loop drains them on the app thread;
+-//! the push wakes that loop through android-activity's waker. Phase 1
+-//! carries commits only; predictive progress events join this queue in a
+-//! later step without changing the drain.
++//! the push wakes that loop through android-activity's waker. Predictive
++//! progress events (delu 0153) ride the same queue: the drain folds them
++//! into the window's level-triggered progress (latest value wins), and the
++//! app reads it per frame.
+ 
+ use std::collections::VecDeque;
+ use std::sync::Mutex;
+@@ -16,14 +17,19 @@ use anyhow::{Context as _, Result};
+ use jni::{
+     EnvUnowned, jni_sig, jni_str,
+     objects::{JClass, JValue},
++    sys::jfloat,
+ };
+ 
+ use super::android_app;
+ use super::jni_glue::with_activity;
+ 
+-/// One committed system Back, delivered on the app thread by the run loop.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++/// One system Back event, delivered on the app thread by the run loop.
++/// `progress` is the gesture's 0..1 travel (0 for a button press).
++#[derive(Clone, Copy, Debug, PartialEq)]
+ pub(crate) enum BackEvent {
++    Started(f32),
++    Progressed(f32),
++    Cancelled,
+     Invoked,
+ }
+ 
+@@ -86,3 +92,35 @@ pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackPressed<'caller>(
+ ) {
+     push(BackEvent::Invoked);
+ }
++
++/// JNI entry point for `handleOnBackStarted` (delu 0153). # Safety: as
++/// [`Java_dev_zed_gpui_NativeBridge_onBackPressed`].
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackStarted<'caller>(
++    _unowned_env: EnvUnowned<'caller>,
++    _class: JClass<'caller>,
++    progress: jfloat,
++) {
++    push(BackEvent::Started(progress));
++}
++
++/// JNI entry point for `handleOnBackProgressed` (delu 0153). # Safety: as
++/// [`Java_dev_zed_gpui_NativeBridge_onBackPressed`].
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackProgressed<'caller>(
++    _unowned_env: EnvUnowned<'caller>,
++    _class: JClass<'caller>,
++    progress: jfloat,
++) {
++    push(BackEvent::Progressed(progress));
++}
++
++/// JNI entry point for `handleOnBackCancelled` (delu 0153). # Safety: as
++/// [`Java_dev_zed_gpui_NativeBridge_onBackCancelled`].
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackCancelled<'caller>(
++    _unowned_env: EnvUnowned<'caller>,
++    _class: JClass<'caller>,
++) {
++    push(BackEvent::Cancelled);
++}
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index 8ad0ecf56a8e0b511421a779381c0f71bbb63d4d..163e608c60567e52735c2cd4a3f7482e6d610995 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -1024,6 +1024,9 @@ impl PlatformWindow for AndroidWindowHandle {
+     fn set_back_sync_handler(&self, callback: Box<dyn FnMut()>) {
+         self.0.set_back_sync_handler(callback)
+     }
++    fn back_progress(&self) -> Option<f32> {
++        self.0.back_progress()
++    }
+     fn show_soft_keyboard(&self) {
+         self.0.show_soft_keyboard()
+     }
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index 55cd3d1c625c1d2d7d42c91af897b2834998d3f7..de9a404ad2404fe6b514e1f3b498b12aab062653 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -157,6 +157,9 @@ struct WindowState {
+     ime_resynced_at: Option<Instant>,
+     /// Whether the app would handle the system Back action (navigation depth > 0).
+     back_enabled: bool,
++    /// Predictive Back gesture progress while one is in flight (delu 0153):
++    /// `Some(0..=1)` between started and committed/cancelled, else `None`.
++    back_progress: Option<f32>,
+     /// Whether frames drawn now are shown (a surface is alive).
+     visibility: WindowVisibility,
+     /// The IME descriptor the focused text region asked for, applied by
+@@ -313,6 +316,7 @@ impl AndroidWindow {
+                 focused_field_bottom_y: None,
+                 insets: WindowInsets::default(),
+                 back_enabled: false,
++                back_progress: None,
+                 visibility: WindowVisibility::Hidden,
+                 pending_editor_info: None,
+             }),
+@@ -603,7 +607,17 @@ impl AndroidWindow {
+         }
+         for event in events {
+             match event {
++                // delu 0153: progress is level-triggered — the latest value
++                // wins and a frame (demanded below) renders it.
++                super::back_dispatch::BackEvent::Started(progress)
++                | super::back_dispatch::BackEvent::Progressed(progress) => {
++                    self.state.borrow_mut().back_progress = Some(progress.clamp(0., 1.));
++                }
++                super::back_dispatch::BackEvent::Cancelled => {
++                    self.state.borrow_mut().back_progress = None;
++                }
+                 super::back_dispatch::BackEvent::Invoked => {
++                    self.state.borrow_mut().back_progress = None;
+                     invoke_callback(self, |callbacks| {
+                         if let Some(back) = callbacks.back.as_mut() {
+                             back();
+@@ -1660,6 +1674,10 @@ impl PlatformWindow for AndroidWindow {
+         self.callbacks.borrow_mut().back_sync = Some(callback);
+     }
+ 
++    fn back_progress(&self) -> Option<f32> {
++        self.state.borrow().back_progress
++    }
++
+     fn show_soft_keyboard(&self) {
+         if let Some(app) = super::android_app() {
+             {
