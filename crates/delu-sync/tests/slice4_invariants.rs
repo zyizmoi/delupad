@@ -3604,6 +3604,120 @@ fn x6_lost_ack_then_refused_resend_no_self_conflict() {
     }
 }
 
+/// FM2/X12: an unparseable journal record (and a bad counter) are
+/// dropped and replanned, never a permanent malformed-state loop.
+#[test]
+fn x12_unparseable_journal_record_is_dropped() {
+    let _g = serial();
+    let h = Harness::new();
+    let secrets_a = MemorySecretStore::new();
+    let state_a = ProbeStore::default();
+    let vault_a = MemoryVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    seed(&vault_a, "a.md", b"a\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    futures::executor::block_on(state_a.put(
+        &format!("journal/{vault_id}/log/{:020}", 0),
+        b"{\"Intent\":{\"pa",
+    ))
+    .unwrap();
+    futures::executor::block_on(state_a.put(&format!("journal/{vault_id}/seq"), b"1")).unwrap();
+    seed(&vault_a, "a.md", b"a, edited after the torn record\n");
+    for n in 0..3 {
+        tick(&h, 5_000);
+        let report = try_round(&mut ea).expect("torn journal record tolerated");
+        if n == 0 {
+            assert!(
+                report.published.is_some(),
+                "round still publishes: {report:?}"
+            );
+        }
+    }
+    futures::executor::block_on(state_a.put(&format!("journal/{vault_id}/seq"), b"garbage"))
+        .unwrap();
+    seed(&vault_a, "a.md", b"a, edited after the bad counter\n");
+    tick(&h, 5_000);
+    let report = try_round(&mut ea).expect("bad journal counter tolerated");
+    assert!(report.published.is_some(), "{report:?}");
+    assert_eq!(
+        read_text(&vault_a, "a.md"),
+        "a, edited after the bad counter\n"
+    );
+}
+
+/// FM2: missing sealed bytes for a pending manifest drop the pending
+/// reference and republish fresh instead of failing every round.
+#[test]
+fn missing_sealed_bytes_drop_pending_and_republish() {
+    let _g = serial();
+    let h = Harness::new();
+    let secrets_a = MemorySecretStore::new();
+    let state_a = ProbeStore::default();
+    let vault_a = MemoryVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    seed(&vault_a, "a.md", b"a\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    seed(&vault_a, "a.md", b"a, first edit\n");
+    h.arm_manifest_failure();
+    assert!(
+        try_round(&mut ea).is_err(),
+        "publish fails, manifest pending"
+    );
+    // Lose the sealed bytes (damage below the counter).
+    let counter: u64 = futures::executor::block_on(state_a.get(&format!("journal/{vault_id}/seq")))
+        .unwrap()
+        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    for seq in 0..counter {
+        let key = format!("journal/{vault_id}/log/{seq:020}");
+        let record: serde_json::Value = serde_json::from_slice(
+            &futures::executor::block_on(state_a.get(&key))
+                .unwrap()
+                .unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        if let Some(blob) = record.get("Sealed").and_then(|s| s["blob"].as_str()) {
+            futures::executor::block_on(state_a.delete(&format!("sealed/{vault_id}/{blob}")))
+                .unwrap();
+        }
+    }
+    seed(&vault_a, "a.md", b"a, first edit, second edit\n");
+    for _ in 0..3 {
+        tick(&h, 5_000);
+        let report = try_round(&mut ea).expect("missing sealed bytes tolerated");
+        assert!(report.conflicts.is_empty(), "{report:?}");
+    }
+    assert_eq!(read_text(&vault_a, "a.md"), "a, first edit, second edit\n");
+    assert!(copy_paths(&vault_a).is_empty());
+}
+
 /// RM7 (M1 remainder, FI1 order): the engine hash-checks the current
 /// bytes before the history hook, so a change landing between the
 /// scan and apply refuses at the check and records no version. (A
