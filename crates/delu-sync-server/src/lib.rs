@@ -36,7 +36,7 @@
 mod handler;
 mod store;
 
-pub use handler::{CreationGate, Limits, Request, Response, ServerConfig, handle};
+pub use handler::{CreationGate, Limits, Request, Response, ServerConfig, handle, purge_if_due};
 pub use store::{
     ChallengeRecord, ChangeEntry, DeviceRecord, MemoryStore, PairingRecord, PairingState,
     PutOutcome, RateClass, Store, StoreError, VaultRecord, VaultState,
