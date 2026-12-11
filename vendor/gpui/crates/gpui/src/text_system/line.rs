@@ -631,6 +631,41 @@ impl WrappedLine {
         Ok(())
     }
 
+    /// delu (0156): [`Self::paint`] with every glyph sprite carrying
+    /// `transformation` (device pixels; see 0153's `ShapedLine::paint_transformed`).
+    /// Colours come from the decoration runs; underlines and strikethroughs are not
+    /// drawn. Returns how many emoji glyphs were skipped.
+    pub fn paint_transformed(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        align: TextAlign,
+        bounds: Option<Bounds<Pixels>>,
+        transformation: TransformationMatrix,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<usize> {
+        let align = self.rtl_align(align);
+        let align_width = match bounds {
+            Some(bounds) => Some(bounds.size.width),
+            None => self.layout.wrap_width,
+        };
+        paint_line(
+            origin,
+            &self.layout.unwrapped_layout,
+            line_height,
+            align,
+            align_width,
+            &self.decoration_runs,
+            &self.wrap_boundaries, None,
+            None,
+            None,
+            Some(transformation),
+            window,
+            &mut |_, _, _, _, _| {},
+        )
+    }
+
     /// Paint the background of line of text to the window.
     pub fn paint_background(
         &self,
