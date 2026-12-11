@@ -130,7 +130,7 @@ impl Harness {
         rng: &'a mut SequenceRandomSource,
         device_name: &str,
     ) -> Client<'a, SequenceRandomSource> {
-        Client::new(
+        Client::try_new(
             &self.http,
             secrets,
             &self.clock,
@@ -141,6 +141,7 @@ impl Harness {
             },
             rng,
         )
+        .expect("valid test origin")
     }
 
     fn stored_blob(&self, vault_id: &VaultId, blob: &delu_crypt::BlobId) -> Vec<u8> {
@@ -155,6 +156,13 @@ impl Harness {
     fn device_count(&self, vault_id: &VaultId) -> usize {
         self.server.lock().unwrap().store.devices(vault_id).len()
     }
+}
+
+/// prepare + commit, returning the prepared vault (session head pinned).
+fn create_sync(a: &mut Client<'_, SequenceRandomSource>) -> delu_sync::client::PreparedVault {
+    let mut prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
+    futures::executor::block_on(a.commit_create(&mut prepared)).expect("commit");
+    prepared
 }
 
 fn setup() -> (
@@ -177,7 +185,9 @@ fn setup() -> (
 fn qr_pair_converges() {
     let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
     let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(a.create_vault()).expect("create");
+    let mut created = create_sync(&mut a);
+    // Committing again (lost response) resumes instead of failing (I2).
+    futures::executor::block_on(a.commit_create(&mut created)).expect("resume commit");
     let vault_id = created.session.vault_id;
 
     let invite =
@@ -210,8 +220,8 @@ fn qr_pair_converges() {
     assert_eq!(session_b.head_manifest_id, Some(head));
     assert_eq!(h.device_count(&vault_id), 2);
 
-    // B publishes the roster snapshot; A opens it with the shared key and
-    // sees both roster entries with their names.
+    // B publishes a snapshot with only its own verified roster entry (I4:
+    // never copied from the server device list).
     let blob = futures::executor::block_on(
         b.publish_roster_snapshot(&session_b, &std::collections::BTreeMap::new()),
     )
@@ -226,10 +236,30 @@ fn qr_pair_converges() {
     )
     .expect("open snapshot");
     let manifest = SnapshotManifest::decode(&opened.plaintext).expect("snapshot");
-    assert_eq!(manifest.roster.len(), 2);
+    assert_eq!(manifest.roster.len(), 1);
     assert!(manifest.roster.iter().any(|r| r.name == "Phone"));
-    // (The approver's name is not known to this writer; slice 4's manifest
-    // merge reconciles roster names from each device's own snapshot.)
+    // The approver appends the joiner it opened and approved, then publishes.
+    created
+        .session
+        .roster
+        .push(delu_sync::client::approved_roster_entry(&join_payload));
+    let blob_a = futures::executor::block_on(
+        a.publish_roster_snapshot(&created.session, &std::collections::BTreeMap::new()),
+    )
+    .expect("publish approver roster");
+    let bytes_a = h.stored_blob(&vault_id, &blob_a);
+    let opened_a = open(
+        created.session.vault_key.as_bytes(),
+        Kind::SnapshotManifest,
+        vault_id,
+        blob_a,
+        &bytes_a,
+    )
+    .expect("open approver snapshot");
+    let manifest_a = SnapshotManifest::decode(&opened_a.plaintext).expect("snapshot a");
+    assert_eq!(manifest_a.roster.len(), 2);
+    assert!(manifest_a.roster.iter().any(|r| r.name == "Phone"));
+    assert!(manifest_a.roster.iter().any(|r| r.name == "Laptop"));
 
     // B's persisted session reloads with the same vault key (self-wrap).
     let mut b2 = h.client(&secrets_b, &mut rng_b, "Phone");
@@ -246,7 +276,7 @@ fn qr_pair_converges() {
 fn recover_from_empty_converges_and_wrong_key_fails() {
     let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
     let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(a.create_vault()).expect("create");
+    let created = create_sync(&mut a);
     let vault_id = created.session.vault_id;
     let shown = created.recovery_key.to_string();
 
@@ -270,13 +300,23 @@ fn recover_from_empty_converges_and_wrong_key_fails() {
         created.session.vault_key.as_bytes()
     );
     assert_eq!(h.device_count(&vault_id), 2);
+    // A retry with the same identity (lost enrolment response) hits
+    // device_exists on the server and still finishes, storing the key (I3).
+    *h.clock.now.lock().unwrap() += 1000;
+    let session2 =
+        futures::executor::block_on(c.recover(vault_id, &parsed)).expect("recover retry");
+    assert_eq!(
+        session2.vault_key.as_bytes(),
+        created.session.vault_key.as_bytes()
+    );
+    assert_eq!(h.device_count(&vault_id), 2);
 }
 
 #[test]
 fn manual_pairing_over_http_and_wrong_code_fails() {
     let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
     let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(a.create_vault()).expect("create");
+    let created = create_sync(&mut a);
     let vault_id = created.session.vault_id;
     let head = created.session.head_manifest_id.expect("head");
 
@@ -370,7 +410,7 @@ fn forged_wrap_is_refused_by_joiner() {
     // assert at the crypt boundary the joiner uses).
     let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
     let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(a.create_vault()).expect("create");
+    let created = create_sync(&mut a);
     let vault_id = created.session.vault_id;
     let invite = futures::executor::block_on(a.open_pairing(&created.session)).expect("open");
 
@@ -441,4 +481,46 @@ fn forged_wrap_is_refused_by_joiner() {
         .body(body);
     let resp = futures::executor::block_on(h.http.send(request)).expect("send");
     assert_eq!(resp.status, 403);
+}
+
+/// A clock that advances 1s on every read: a signed request that reads
+/// the clock twice gets a signature the server cannot verify (review I1).
+struct TickingClock {
+    now: Arc<Mutex<i64>>,
+}
+
+impl delu_ports::Clock for TickingClock {
+    fn now_ms(&self) -> i64 {
+        let mut guard = self.now.lock().unwrap();
+        let value = *guard;
+        *guard += 1000;
+        value
+    }
+}
+
+#[test]
+fn ticking_clock_signed_requests_verify() {
+    let h = Harness::new();
+    let secrets = MemorySecretStore::new();
+    let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(8192).collect());
+    let ticking = TickingClock {
+        now: Arc::new(Mutex::new(NOW)),
+    };
+    let mut client = Client::try_new(
+        &h.http,
+        &secrets,
+        &ticking,
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Laptop".into(),
+            creation_secret: None,
+        },
+        &mut rng,
+    )
+    .expect("client");
+    let mut prepared = futures::executor::block_on(client.prepare_vault()).expect("prepare");
+    futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+    let invite = futures::executor::block_on(client.open_pairing(&prepared.session))
+        .expect("signed call under ticking clock");
+    assert_eq!(invite.vault_id, prepared.session.vault_id);
 }

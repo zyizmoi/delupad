@@ -107,6 +107,59 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
+/// Validates a server origin for pairing and client construction (M4):
+/// `https` only, or `http` to a loopback host (a local dev server), with a
+/// bare host authority (no path, query or userinfo).
+///
+/// # Errors
+/// [`QrError::BadParam`] for anything outside that shape.
+pub fn validate_server_origin(origin: &str) -> Result<(), QrError> {
+    let trimmed = origin.trim_end_matches('/');
+    let (scheme, rest) = trimmed.split_once("://").ok_or(QrError::BadParam)?;
+    if rest.is_empty()
+        || rest.contains('/')
+        || rest.contains('@')
+        || rest.contains('?')
+        || rest.contains('#')
+    {
+        return Err(QrError::BadParam);
+    }
+    let host: &str = if let Some(stripped) = rest.strip_prefix('[') {
+        let end = stripped.find(']').ok_or(QrError::BadParam)?;
+        let host = &rest[..end + 2];
+        let tail = &rest[end + 2..];
+        if !tail.is_empty()
+            && !tail
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err(QrError::BadParam);
+        }
+        host
+    } else {
+        match rest.rsplit_once(':') {
+            Some((host, port)) => {
+                if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(QrError::BadParam);
+                }
+                host
+            }
+            None => rest,
+        }
+    };
+    if host.is_empty() {
+        return Err(QrError::BadParam);
+    }
+    let scheme = scheme.to_ascii_lowercase();
+    let host = host.to_ascii_lowercase();
+    let loopback = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]");
+    if scheme == "https" || (scheme == "http" && loopback) {
+        Ok(())
+    } else {
+        Err(QrError::BadParam)
+    }
+}
+
 fn percent_decode(text: &str) -> Result<String, QrError> {
     fn hex_value(b: u8) -> Result<u8, QrError> {
         match b {
@@ -153,22 +206,24 @@ impl PairingInvite {
     /// [`QrError`] variants by failure class (see the enum).
     pub fn decode(text: &str) -> Result<Self, QrError> {
         let query = text.strip_prefix(QR_PREFIX).ok_or(QrError::WrongScheme)?;
-        let mut version: Option<&str> = None;
+        let mut pairs = query.split('&');
+        let first = pairs.next().ok_or(QrError::UnsupportedVersion)?;
+        let (first_key, first_value) = first.split_once('=').ok_or(QrError::BadParam)?;
+        if first_key != "v" || first_value != "1" {
+            return Err(QrError::UnsupportedVersion);
+        }
         let mut server: Option<String> = None;
         let mut vault: Option<VaultId> = None;
         let mut pairing: Option<PairingId> = None;
         let mut secret: Option<Zeroizing<[u8; 32]>> = None;
         let mut fingerprint: Option<[u8; 16]> = None;
-        for pair in query.split('&') {
+        for pair in pairs {
             let (key, value) = pair.split_once('=').ok_or(QrError::BadParam)?;
             match key {
-                "v" => {
-                    if version.replace(value).is_some() {
-                        return Err(QrError::UnknownParam);
-                    }
-                }
                 "u" => {
-                    if server.replace(percent_decode(value)?).is_some() {
+                    let decoded = percent_decode(value)?;
+                    validate_server_origin(&decoded)?;
+                    if server.replace(decoded).is_some() {
                         return Err(QrError::UnknownParam);
                     }
                 }
@@ -189,9 +244,11 @@ impl PairingInvite {
                     }
                 }
                 "s" => {
-                    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .decode(value)
-                        .map_err(|_| QrError::BadParam)?;
+                    let bytes = Zeroizing::new(
+                        base64::engine::general_purpose::URL_SAFE_NO_PAD
+                            .decode(value)
+                            .map_err(|_| QrError::BadParam)?,
+                    );
                     let mut out = Zeroizing::new([0u8; 32]);
                     if bytes.len() != 32 {
                         return Err(QrError::BadParam);
@@ -209,9 +266,6 @@ impl PairingInvite {
                 }
                 _ => return Err(QrError::UnknownParam),
             }
-        }
-        if version != Some("1") {
-            return Err(QrError::UnsupportedVersion);
         }
         Ok(Self {
             server_origin: server.ok_or(QrError::MissingParam)?,
@@ -281,10 +335,50 @@ mod tests {
         );
         assert_eq!(
             PairingInvite::decode(&format!("{QR_PREFIX}v=1&u=x")),
-            Err(QrError::MissingParam)
+            Err(QrError::BadParam)
         );
     }
 
+    #[test]
+    fn origin_rules_and_version_first() {
+        assert!(validate_server_origin("https://sync.example").is_ok());
+        assert!(validate_server_origin("https://sync.example:8443").is_ok());
+        assert!(validate_server_origin("http://localhost:8080").is_ok());
+        assert!(validate_server_origin("http://127.0.0.1").is_ok());
+        assert_eq!(
+            validate_server_origin("http://sync.example"),
+            Err(QrError::BadParam)
+        );
+        assert_eq!(
+            validate_server_origin("https://user@sync.example"),
+            Err(QrError::BadParam)
+        );
+        assert_eq!(
+            validate_server_origin("https://sync.example/path"),
+            Err(QrError::BadParam)
+        );
+        assert_eq!(
+            validate_server_origin("sync.example"),
+            Err(QrError::BadParam)
+        );
+        // A v=2 code with v not first still reports unsupported version.
+        let good = invite().encode();
+        let reordered = good.replacen("?v=1&u=", "?u=", 1);
+        let reordered = format!("{reordered}&v=2");
+        assert_eq!(
+            PairingInvite::decode(&reordered),
+            Err(QrError::UnsupportedVersion)
+        );
+        // Plain-http QR origins are refused at decode.
+        let http_invite = PairingInvite {
+            server_origin: "http://sync.example".into(),
+            ..invite()
+        };
+        assert_eq!(
+            PairingInvite::decode(&http_invite.encode()),
+            Err(QrError::BadParam)
+        );
+    }
     #[test]
     fn debug_hides_the_secret() {
         let debug = format!("{:?}", invite());
