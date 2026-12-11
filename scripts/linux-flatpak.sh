@@ -169,7 +169,7 @@ docker run --rm --platform "$platform" --privileged \
     flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     flatpak install --system -y flathub "org.freedesktop.Platform/$DELU_ARCH/25.08" "org.freedesktop.Sdk/$DELU_ARCH/25.08"
     rm -rf /stage/appdir /stage/repo /tmp/src
-    flatpak build-init /stage/appdir app.delu.pad org.freedesktop.Platform org.freedesktop.Sdk
+    flatpak build-init /stage/appdir app.delu.pad org.freedesktop.Sdk org.freedesktop.Platform
     mkdir -p /tmp/src
     tar -xzf /stage/build/delu-pad-src.tar.gz -C /tmp/src --strip-components=1
     # build-init layout: payload lives under files/ (the /app of the manifest)
