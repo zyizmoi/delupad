@@ -44,8 +44,8 @@ pub use error::Error;
 pub use hash::{ContentHash, content_hash};
 pub use ids::{BlobId, PairingId, VaultId};
 pub use keychain::{
-    KEYCHAIN_LABEL, KEYCHAIN_VERSION, KeyChainLink, open_key_chain_link, open_vault_key_at_epoch,
-    seal_key_chain_link, unwrap_vault_key, wrap_vault_key,
+    KEYCHAIN_LABEL, KEYCHAIN_VERSION, KeyChainLink, ROTATION_WRAP_VERSION, adopt_rotated_key,
+    open_key_chain_link, open_vault_key_at_epoch, seal_key_chain_link, wrap_vault_key,
 };
 pub use keys::{
     ENROL_LABEL, VaultKey, device_fingerprint, device_fingerprint_text, enrol_public_bytes,
