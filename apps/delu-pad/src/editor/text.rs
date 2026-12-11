@@ -2777,8 +2777,12 @@ impl Element for RichTextElement {
         let showing_placeholder = self.text.is_empty();
         // The note page builds the mask's rows only (phase 2b); a whole-block caller builds
         // every row and keeps it in `CachedRows`, since a scroll or a blink reuses it instead
-        // of walking every line.
-        let windowed = self.window_rows;
+        // of walking every line. While a re-wrap table is active the block paints every row:
+        // its words paint at their last places, which the new layout's row window cannot know —
+        // windowing by the new rows dropped exactly the words streaming into view (and painted
+        // words whose new row was on screen from old places off it). Gliding blocks are capped
+        // (MAX_UNITS in reflow_anim), so the whole block is a screenful at most.
+        let windowed = self.window_rows && self.reflow.is_none();
         let (rows, tops, paint_window, build_first) = if windowed {
             let mask = window.content_mask().bounds;
             let (top, bottom) = (mask.top() - bounds.top(), mask.bottom() - bounds.top());
