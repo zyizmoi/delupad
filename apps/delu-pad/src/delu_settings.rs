@@ -2,8 +2,11 @@
 //! model, when it reads, caps and what it looks for. Also the settings window's own chrome: the
 //! 216 px section list and the 44 px bar with the "Settings > page" crumb.
 //!
-//! Nothing here touches the network or a real secret store. Keys live in a [`MemorySecretStore`]
-//! for the session; "Test key" calls a mock and says so. The choices that are
+//! Keys are kept in the OS keychain (`Secrets::Native`, service `pad.delu.reader`), or for the
+//! session only in a [`MemorySecretStore`] where no keychain opens (the web build). A debug build
+//! with `dev-keys`, or a personal build, can also supply a key of its own (`builtin`); Settings
+//! never shows, edits or removes that one. Choices other than keys (provider, model, caps, kinds)
+//! are saved in the preferences (`settings::Preferences::reader`), never a key.
 
 use delu_annot::Kind;
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
