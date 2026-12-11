@@ -337,3 +337,123 @@ fn paper_ink_draws_black_on_white(cx: &mut TestAppContext) {
     crate::theme::set_dark(was_dark);
     restore();
 }
+
+fn token_is(t: crate::delu_theme::Token, want: gpui::Hsla) -> bool {
+    gpui::Rgba::from(crate::delu_theme::color(t)) == gpui::Rgba::from(want)
+}
+
+/// The Black dark style: the note page and the sidebar paint pure black, everything else
+/// keeps its warm dark value (spec section 9.7, with a document theme applied).
+#[gpui::test]
+fn black_dark_paints_a_black_page_and_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let was_dark = crate::theme::dark();
+    let was_black = crate::theme::black_dark();
+    crate::theme::set_dark(true);
+    crate::theme::set_black_style(true);
+    crate::design::paper::set(PaperPref::Auto, PowerSignals::NONE);
+    let black: gpui::Hsla = gpui::rgb(0x000000).into();
+    assert!(
+        token_is(crate::delu_theme::Token::Paper, black),
+        "the note page"
+    );
+    assert!(
+        token_is(crate::delu_theme::Token::Paper2, black),
+        "the sidebar"
+    );
+    assert!(
+        token_is(
+            crate::delu_theme::Token::Paper3,
+            crate::delu_theme::dark(crate::delu_theme::Token::Paper3)
+        ),
+        "elevation surfaces stay warm dark grey"
+    );
+    crate::theme::set_dark(was_dark);
+    crate::theme::set_black_style(was_black);
+    restore();
+}
+
+/// Paper On in the dark look uses Black whatever the style says; Auto never recolours.
+#[gpui::test]
+fn paper_on_in_the_dark_look_is_black_whatever_the_style(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let was_dark = crate::theme::dark();
+    let was_black = crate::theme::black_dark();
+    crate::theme::set_dark(true);
+    crate::theme::set_black_style(false);
+    let black: gpui::Hsla = gpui::rgb(0x000000).into();
+    crate::design::paper::set(PaperPref::On, PowerSignals::NONE);
+    assert!(
+        token_is(crate::delu_theme::Token::Paper, black),
+        "Paper On in dark"
+    );
+    assert!(
+        token_is(crate::delu_theme::Token::Paper2, black),
+        "Paper On in dark"
+    );
+    crate::design::paper::set(
+        PaperPref::Auto,
+        PowerSignals {
+            low_power: Some(true),
+            hot: None,
+        },
+    );
+    assert!(
+        token_is(
+            crate::delu_theme::Token::Paper,
+            crate::delu_theme::dark(crate::delu_theme::Token::Paper)
+        ),
+        "Auto recoloured the dark page"
+    );
+    crate::theme::set_dark(was_dark);
+    crate::theme::set_black_style(was_black);
+    restore();
+}
+
+/// Settings › Dark style: picking Black stores the key and turns the style on; in the
+/// light look the row is disabled and a pick changes nothing.
+#[gpui::test]
+fn the_dark_style_row_picks_black_only_in_the_dark_look(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    let black_spot = |cx: &mut gpui::VisualTestContext| {
+        let track = cx
+            .debug_bounds("dark-style")
+            .expect("the Dark style track is drawn");
+        gpui::point(
+            track.left() + track.size.width * 0.75,
+            track.top() + track.size.height / 2.,
+        )
+    };
+    // Light look: disabled.
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.appearance = "light".into(), cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    let spot = black_spot(cx);
+    cx.simulate_click(spot, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        crate::settings::prefs().dark_style,
+        "",
+        "the disabled Dark style row took a pick in the light look"
+    );
+    // Dark look: Black picks and applies.
+    ws.update(cx, |w, cx| w.set_pref(|p| p.appearance = "dark".into(), cx));
+    draw(cx, &ws, (1440., 900.));
+    let spot = black_spot(cx);
+    cx.simulate_click(spot, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(crate::settings::prefs().dark_style, "black");
+    assert!(crate::theme::black_dark(), "the black style did not apply");
+    cx.update(|_, _cx| {
+        let mut p = crate::settings::prefs();
+        p.appearance = String::new();
+        p.dark_style = String::new();
+        crate::settings::save(&p).ok();
+    });
+    cx.update(|_, cx| crate::settings::sync_dark(cx));
+    restore();
+}
