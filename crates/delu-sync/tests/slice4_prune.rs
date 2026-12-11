@@ -39,6 +39,11 @@ fn serial() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+// dhat testing-mode profiler for the n9 stalled-fork leg (dev-dependency
+// only; nothing here reaches a normal build), as in slice4_invariants.rs.
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
+
 fn b64(bytes: &[u8]) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
@@ -1131,6 +1136,118 @@ fn feed_counts(h: &Harness, vault_id: &VaultId) -> (usize, usize) {
     )
 }
 
+/// Two idle rounds on both devices must fetch no blob and write no
+/// state (n8 idle budget on a fork shape). This is what kills the
+/// refetch-only design A0, which refetches the dropped ancestor on
+/// every round while appearing to converge.
+fn assert_idle_rounds<V: Vault + Sync, R: RandomSource>(
+    h: &Harness,
+    ea: &mut SyncEngine<'_, V, R, RecordingHistory>,
+    eb: &mut SyncEngine<'_, V, R, RecordingHistory>,
+    state_a: &ProbeStore,
+    state_b: &ProbeStore,
+    label: &str,
+) {
+    state_a.reset_counters();
+    state_b.reset_counters();
+    let gets0 = h.blob_gets();
+    for n in 0..2 {
+        tick(h, 5_000);
+        let ra = must_round(ea, &format!("{label} idle A round {n}"));
+        assert!(
+            ra.conflicts.is_empty(),
+            "{label} idle A round {n} conflicted: {ra:?}"
+        );
+        let rb = must_round(eb, &format!("{label} idle B round {n}"));
+        assert!(
+            rb.conflicts.is_empty(),
+            "{label} idle B round {n} conflicted: {rb:?}"
+        );
+    }
+    assert_eq!(
+        h.blob_gets(),
+        gets0,
+        "{label}: idle rounds fetched blobs (refetch per round — design A0?)"
+    );
+    assert_eq!(state_a.total_puts(), 0, "{label}: idle A round wrote state");
+    assert_eq!(state_b.total_puts(), 0, "{label}: idle B round wrote state");
+}
+
+/// P0 reference: a fresh third device folds the full server log and
+/// must converge with A and B exactly. A device whose stored-graph
+/// fold silently diverged (empty-base merge, pruned ancestor) fails
+/// here even if A and B happen to agree with each other.
+#[allow(clippy::too_many_arguments)]
+fn assert_fresh_joiner_converges(
+    h: &Harness,
+    secrets_a: &MemorySecretStore,
+    vault_id: &VaultId,
+    vault_a: &MemoryVault,
+    vault_b: &MemoryVault,
+    label: &str,
+) {
+    // The approver side uses its own RNG: the calling test's rng_a is
+    // borrowed by its still-live engine ea.
+    let mut rng_approver = LcgRandom::new(55);
+    let secrets_c = MemorySecretStore::new();
+    let mut rng_c = LcgRandom::new(77);
+    let mut session_a = {
+        let mut c = h.client(secrets_a, &mut rng_approver, "Laptop");
+        futures::executor::block_on(c.load_session(*vault_id))
+            .expect("reload approver session")
+            .expect("approver session stored")
+    };
+    let session_c = pair_device(
+        h,
+        secrets_a,
+        &secrets_c,
+        &mut rng_approver,
+        &mut rng_c,
+        &mut session_a,
+        "Tablet",
+    );
+    let state_c = ProbeStore::default();
+    let vault_c = MemoryVault::new();
+    let mut ec = eng(
+        h,
+        &secrets_c,
+        &vault_c,
+        &state_c,
+        &mut rng_c,
+        RecordingHistory::default(),
+        "Tablet",
+        session_c,
+    );
+    for n in 0..2 {
+        tick(h, 5_000);
+        let r = must_round(&mut ec, &format!("{label} fresh joiner round {n}"));
+        assert!(
+            r.conflicts.is_empty(),
+            "{label} fresh joiner round {n} conflicted: {r:?}"
+        );
+    }
+    assert_converged(&[vault_a, vault_b, &vault_c]);
+}
+
+fn pin_of(store: &dyn SyncStateStore, vault_id: &VaultId) -> String {
+    state_json(store, &format!("state/{vault_id}"))["head"]
+        .as_str()
+        .expect("pin present")
+        .to_string()
+}
+
+/// The pin must be a stored manifest, not merely non-null (spec-check
+/// item 10): a named-but-dropped pin is one absent leaf away from
+/// permanent `Rollback`.
+fn assert_pin_stored(store: &dyn SyncStateStore, vault_id: &VaultId, label: &str) {
+    let pin = pin_of(store, vault_id);
+    assert!(
+        manifest_ids_of(store, vault_id).contains(&pin),
+        "{label}: pin {pin} is not in manifest_ids: {}",
+        mids(store, vault_id)
+    );
+}
+
 /// FC1 (probe X1): a snapshot K and a delta P2 fork from the same parent
 /// D1; a merge M (delta) joins them, so every head descends from K and
 /// the heads-only prune drops D1 behind K. P2 stays and names D1.
@@ -1138,6 +1255,7 @@ fn feed_counts(h: &Harness, vault_id: &VaultId) -> (usize, usize) {
 /// the prune falls back or waits, and every device keeps syncing.
 #[test]
 #[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
 fn x1_prune_behind_snapshot_with_sibling_delta() {
     let _g = serial();
     two_devices!(
@@ -1145,6 +1263,8 @@ fn x1_prune_behind_snapshot_with_sibling_delta() {
     );
     let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
     seed(&vault_a, "a.md", b"a v1\n");
+    seed(&vault_a, "del.md", b"del v1\n");
+    seed(&vault_a, "keep.md", b"keep v1\n");
     let mut ea = eng(
         &h,
         &secrets_a,
@@ -1184,6 +1304,21 @@ fn x1_prune_behind_snapshot_with_sibling_delta() {
         b"from the slow uploader\n",
         4,
     );
+    let a_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [63; 16],
+        b"a edited by the slow uploader\n",
+        7,
+    );
+    // The witness entry: K (below) deletes keep.md, P2 re-upserts it
+    // with D1's exact entry. Correct merge: absent (delete vs
+    // unchanged). An "absent parent = empty map" fold resurrects it.
+    let keep_entry = st["snapshot"]["keep.md"].to_string();
+    k_files.remove("keep.md");
     k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
     let k_body = format!(
         r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
@@ -1201,7 +1336,7 @@ fn x1_prune_behind_snapshot_with_sibling_delta() {
         5,
     );
     let p_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry}}},"deletes":[]}}"#,
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry},"a.md":{a_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
         NOW + 2
     );
     put_manifest(
@@ -1234,6 +1369,14 @@ fn x1_prune_behind_snapshot_with_sibling_delta() {
         read_text(&vault_a, "a.md"),
         "a v2, edited after the merge\n"
     );
+    assert!(
+        read(&vault_a, "del.md").is_none(),
+        "X1/FC1 A del.md restored (sibling delete lost)"
+    );
+    assert!(
+        read(&vault_a, "keep.md").is_none(),
+        "X1/FC1 A keep.md restored (empty-parent fallback witness)"
+    );
     let mut eb = eng(
         &h,
         &secrets_b,
@@ -1261,7 +1404,17 @@ fn x1_prune_behind_snapshot_with_sibling_delta() {
         read_text(&vault_b, "a.md"),
         "a v2, edited after the merge\n"
     );
+    assert!(
+        read(&vault_b, "del.md").is_none(),
+        "X1/FC1 B del.md restored (sibling delete lost)"
+    );
+    assert!(
+        read(&vault_b, "keep.md").is_none(),
+        "X1/FC1 B keep.md restored (empty-parent fallback witness)"
+    );
     assert_converged(&[&vault_a, &vault_b]);
+    assert_idle_rounds(&h, &mut ea, &mut eb, &state_a, &state_b, "X1/FC1");
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X1/FC1");
 }
 
 /// FC2 (probe X2): two snapshots S1, S2 fork from D1 (two devices whose
@@ -1272,6 +1425,7 @@ fn x1_prune_behind_snapshot_with_sibling_delta() {
 /// the edit stands and the delete stays deleted on every device.
 #[test]
 #[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
 fn x2_prune_two_snapshot_heads_then_merge() {
     let _g = serial();
     two_devices!(
@@ -1412,6 +1566,8 @@ fn x2_prune_two_snapshot_heads_then_merge() {
         "X2/FC2 B del.md restored by the empty-base fold"
     );
     assert_converged(&[&vault_a, &vault_b]);
+    assert_idle_rounds(&h, &mut ea, &mut eb, &state_a, &state_b, "X2/FC2");
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X2/FC2");
 }
 
 /// FC3 (probe X3): B's pin is two manifests behind a snapshot; two heads
@@ -1421,6 +1577,7 @@ fn x2_prune_two_snapshot_heads_then_merge() {
 /// the pin to the snapshot in the same state save, and B syncs on.
 #[test]
 #[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
 fn x3_pin_two_behind_pruned_snapshot_two_heads_failed_push() {
     let _g = serial();
     two_devices!(
@@ -1573,13 +1730,13 @@ fn x3_pin_two_behind_pruned_snapshot_two_heads_failed_push() {
             ls(&vault_b)
         );
     }
-    let st_b = state_json(&state_b, &format!("state/{vault_id}"));
-    assert!(!st_b["head"].is_null(), "X3/FC3 B pin was lost entirely");
+    assert_pin_stored(&state_b, &vault_id, "X3/FC3 B after retry rounds");
     for n in 0..3 {
         tick(&h, 5_000);
         must_round(&mut ea, &format!("X3/FC3 A round {n} after B recovered"));
     }
     assert_converged(&[&vault_a, &vault_b]);
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X3/FC3");
 }
 
 /// FC3 by the read-only trigger: same pin-behind-snapshot shape as X3,
@@ -1589,6 +1746,7 @@ fn x3_pin_two_behind_pruned_snapshot_two_heads_failed_push() {
 /// because its chain is kept), and B pulls forever without `Rollback`.
 #[test]
 #[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
 fn x3b_read_only_pin_behind_pruned_snapshot_never_rolls_back() {
     let _g = serial();
     two_devices!(
@@ -1723,8 +1881,7 @@ fn x3b_read_only_pin_behind_pruned_snapshot_never_rolls_back() {
             ls(&vault_b)
         );
     }
-    let st_b = state_json(&state_b, &format!("state/{vault_id}"));
-    assert!(!st_b["head"].is_null(), "X3b B pin was lost entirely");
+    assert_pin_stored(&state_b, &vault_id, "X3b B (read-only) after prune rounds");
     for n in 0..3 {
         tick(&h, 5_000);
         must_round(&mut ea, &format!("X3b A round {n}"));
@@ -1734,6 +1891,7 @@ fn x3b_read_only_pin_behind_pruned_snapshot_never_rolls_back() {
         must_round(&mut eb, &format!("X3b B (read-only) settled round {n}"));
     }
     assert_converged(&[&vault_a, &vault_b]);
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X3b");
 }
 
 /// FC1-future: the prune behind K is legitimate while the stored graph
@@ -1744,6 +1902,7 @@ fn x3b_read_only_pin_behind_pruned_snapshot_never_rolls_back() {
 /// A present-tense-only prune rule cannot pass this.
 #[test]
 #[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
 fn x4_late_sibling_delta_arrives_after_prune() {
     let _g = serial();
     two_devices!(
@@ -1751,6 +1910,8 @@ fn x4_late_sibling_delta_arrives_after_prune() {
     );
     let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
     seed(&vault_a, "a.md", b"a v1\n");
+    seed(&vault_a, "del.md", b"del v1\n");
+    seed(&vault_a, "keep.md", b"keep v1\n");
     let mut ea = eng(
         &h,
         &secrets_a,
@@ -1780,6 +1941,18 @@ fn x4_late_sibling_delta_arrives_after_prune() {
         b"from the snapshot writer\n",
         3,
     );
+    let keep_entry = st["snapshot"]["keep.md"].to_string();
+    let a_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [63; 16],
+        b"a edited by the late sibling\n",
+        7,
+    );
+    k_files.remove("keep.md");
     k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
     let k_body = format!(
         r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
@@ -1819,7 +1992,7 @@ fn x4_late_sibling_delta_arrives_after_prune() {
         4,
     );
     let p_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry}}},"deletes":[]}}"#,
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry},"a.md":{a_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
         NOW + 2
     );
     put_manifest(
@@ -1861,9 +2034,21 @@ fn x4_late_sibling_delta_arrives_after_prune() {
     for vault in [&vault_a, &vault_b] {
         assert_eq!(read_text(vault, "k.md"), "from the snapshot writer\n");
         assert_eq!(read_text(vault, "p.md"), "late sibling\n");
-        assert_eq!(read_text(vault, "a.md"), "a v1\n");
+        assert_eq!(read_text(vault, "a.md"), "a edited by the late sibling\n");
+        assert!(
+            read(vault, "del.md").is_none(),
+            "X4 del.md restored (late delete lost): {:?}",
+            ls(vault)
+        );
+        assert!(
+            read(vault, "keep.md").is_none(),
+            "X4 keep.md restored (empty-parent fallback witness): {:?}",
+            ls(vault)
+        );
     }
     assert_converged(&[&vault_a, &vault_b]);
+    assert_idle_rounds(&h, &mut ea, &mut eb, &state_a, &state_b, "X4");
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X4");
 }
 
 /// FC2-future: prune behind K on a straight chain, then two snapshots
@@ -1873,6 +2058,7 @@ fn x4_late_sibling_delta_arrives_after_prune() {
 /// S2 edit stands and its delete stays deleted everywhere.
 #[test]
 #[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
 fn x5_future_snapshot_fork_merges_against_refetched_base() {
     let _g = serial();
     two_devices!(
@@ -2044,6 +2230,8 @@ fn x5_future_snapshot_fork_merges_against_refetched_base() {
         );
     }
     assert_converged(&[&vault_a, &vault_b]);
+    assert_idle_rounds(&h, &mut ea, &mut eb, &state_a, &state_b, "X5");
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X5");
 }
 
 /// FC1 with the dropped parent a snapshot: K1 is a snapshot, K2 builds
@@ -2053,6 +2241,7 @@ fn x5_future_snapshot_fork_merges_against_refetched_base() {
 /// map, so P cannot replay without it.
 #[test]
 #[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
 fn x6_pruned_snapshot_is_parent_of_kept_delta() {
     let _g = serial();
     two_devices!(
@@ -2060,6 +2249,8 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
     );
     let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
     seed(&vault_a, "a.md", b"a v1\n");
+    seed(&vault_a, "del.md", b"del v1\n");
+    seed(&vault_a, "keep.md", b"keep v1\n");
     let mut ea = eng(
         &h,
         &secrets_a,
@@ -2110,6 +2301,17 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
         b"p file\n",
         5,
     );
+    let a_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [64; 16],
+        b"a edited by P\n",
+        9,
+    );
+    let keep_entry = base_files["keep.md"].to_string();
     let mut k1_files = base_files.clone();
     k1_files.insert("k1.md".into(), serde_json::from_str(&k1_entry).unwrap());
     let k1_body = format!(
@@ -2129,6 +2331,7 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
     );
     let mut k2_files = k1_files;
     k2_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
+    k2_files.remove("keep.md");
     let k2_body = format!(
         r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{}"],"files":{},"roster":{roster}}}"#,
         NOW + 2,
@@ -2146,7 +2349,7 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
         7,
     );
     let p_body = format!(
-        r#"{{"v":1,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry}}},"deletes":[]}}"#,
+        r#"{{"v":1,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry},"a.md":{a_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
         kid(11),
         NOW + 3
     );
@@ -2184,12 +2387,24 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
         assert!(r.conflicts.is_empty(), "X6 B round {n} conflicted: {r:?}");
     }
     for vault in [&vault_a, &vault_b] {
-        assert_eq!(read_text(vault, "a.md"), "a v1\n");
+        assert_eq!(read_text(vault, "a.md"), "a edited by P\n");
         assert_eq!(read_text(vault, "k1.md"), "k1 file\n");
         assert_eq!(read_text(vault, "x.md"), "x file\n");
         assert_eq!(read_text(vault, "p.md"), "p file\n");
+        assert!(
+            read(vault, "del.md").is_none(),
+            "X6 del.md restored (P delete lost): {:?}",
+            ls(vault)
+        );
+        assert!(
+            read(vault, "keep.md").is_none(),
+            "X6 keep.md restored (empty-parent fallback witness): {:?}",
+            ls(vault)
+        );
     }
     assert_converged(&[&vault_a, &vault_b]);
+    assert_idle_rounds(&h, &mut ea, &mut eb, &state_a, &state_b, "X6");
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X6");
 }
 
 /// FC2 with three concurrent snapshots: S1, S2, S3 fork from D1; S2
@@ -2198,6 +2413,7 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
 /// Post-fix: the three-way entry-merge runs against D1's real snapshot.
 #[test]
 #[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
 fn x7_three_snapshot_fork_merges_against_real_base() {
     let _g = serial();
     two_devices!(
@@ -2355,6 +2571,8 @@ fn x7_three_snapshot_fork_merges_against_real_base() {
         );
     }
     assert_converged(&[&vault_a, &vault_b]);
+    assert_idle_rounds(&h, &mut ea, &mut eb, &state_a, &state_b, "X7");
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X7");
 }
 
 /// Property leg for the prune invariant: randomised appends, syncs and
@@ -2368,12 +2586,16 @@ fn x7_three_snapshot_fork_merges_against_real_base() {
 /// the first device's snapshot PUT — the only way concurrent snapshots
 /// arise, since a sequential round always pulls first.
 ///
-/// Asserted at quiescence (and after every round, via `must_round`):
-/// snapshots were actually reached and a prune actually dropped
-/// manifests (the leg cannot pass vacuously), both vaults converge,
-/// every appended token survives in a final file or a history
-/// recording (appends are never person-deleted, so no exemption), and
-/// no note holds a self-conflict callout.
+/// Asserted at quiescence (and after every round, via `must_round`
+/// plus per-round conflict/copy asserts in the sync macros):
+/// snapshots were actually reached, a prune actually dropped a
+/// previously stored id (recorded per device — comparing lengths
+/// against the feed is vacuous for a device that has not pulled yet),
+/// both stored sets stay under a stated bound, and both vaults match
+/// a model of the exact file set and contents — live files only, no
+/// history-recording haystack (a reverted edit hides in the hook
+/// recording, so the oracle must not count it). A fresh joiner must
+/// also converge (P0 reference).
 #[test]
 #[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
@@ -2424,22 +2646,50 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
             b
         };
         let mut tokens: Vec<String> = Vec::new();
+        let mut model: std::collections::BTreeMap<String, String> = [
+            ("a.md".to_string(), "header\n\npara\n".to_string()),
+            ("del.md".to_string(), "del v1\n".to_string()),
+            ("keep.md".to_string(), "keep header\n".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let mut seen_a: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut seen_b: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         let mut token_counter = 0usize;
         let mut head_history: Vec<String> = Vec::new();
         let mut snapshots_seen = false;
         let mut pruned_seen = false;
         macro_rules! note_progress {
             () => {{
-                let (deltas, snapshots) = feed_counts(&h, &vault_id);
+                let (_, snapshots) = feed_counts(&h, &vault_id);
                 snapshots_seen |= snapshots > 1;
-                pruned_seen |= manifest_ids_of(&state_a, &vault_id).len() < deltas + snapshots
-                    || manifest_ids_of(&state_b, &vault_id).len() < deltas + snapshots;
+                // Recorded-id prune detection: the flag fires only when
+                // an id this device previously stored is now gone. (The
+                // old length-vs-feed comparison was vacuous: a device
+                // that has not pulled yet is shorter than the feed.)
+                let ids_a: std::collections::BTreeSet<String> =
+                    manifest_ids_of(&state_a, &vault_id).into_iter().collect();
+                pruned_seen |= !seen_a.is_subset(&ids_a);
+                seen_a.extend(ids_a);
+                let ids_b: std::collections::BTreeSet<String> =
+                    manifest_ids_of(&state_b, &vault_id).into_iter().collect();
+                pruned_seen |= !seen_b.is_subset(&ids_b);
+                seen_b.extend(ids_b);
             }};
         }
         macro_rules! sync_a {
             ($label:expr) => {{
                 tick(&h, 2_000);
                 let r = must_round(&mut ea, $label);
+                assert!(
+                    r.conflicts.is_empty(),
+                    "prune-property seed {seed_idx}: A sync round conflicted: {r:?}"
+                );
+                assert!(
+                    copy_paths(&vault_a).is_empty(),
+                    "prune-property seed {seed_idx}: A sync round left a conflict copy: {:?}",
+                    copy_paths(&vault_a)
+                );
                 if let Some(hd) = r.head {
                     head_history.push(hd.to_string());
                 }
@@ -2451,6 +2701,15 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
             ($label:expr) => {{
                 tick(&h, 2_000);
                 let r = must_round(&mut eb, $label);
+                assert!(
+                    r.conflicts.is_empty(),
+                    "prune-property seed {seed_idx}: B sync round conflicted: {r:?}"
+                );
+                assert!(
+                    copy_paths(&vault_b).is_empty(),
+                    "prune-property seed {seed_idx}: B sync round left a conflict copy: {:?}",
+                    copy_paths(&vault_b)
+                );
                 if let Some(hd) = r.head {
                     head_history.push(hd.to_string());
                 }
@@ -2463,7 +2722,9 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                 token_counter += 1;
                 let token = format!("PR{seed_idx}-{token_counter:04}");
                 let cur = read_text($vault, $file);
-                seed($vault, $file, format!("{cur}{token} appended\n").as_bytes());
+                let new_text = format!("{cur}{token} appended\n");
+                seed($vault, $file, new_text.as_bytes());
+                model.insert($file.to_string(), new_text);
                 tokens.push(token);
             }};
         }
@@ -2521,6 +2782,20 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
             let at = now(&h) + i64::try_from(inj).unwrap_or(0);
             match inj % 3 {
                 0 => {
+                    // Sibling snapshot K deletes the witness file, sibling
+                    // delta P re-upserts it unchanged (empty-parent
+                    // fallback witness), edits keep.md, adds p{inj}.md,
+                    // and (from inj 3) deletes k{inj-3}.md.
+                    token_counter += 1;
+                    let token = format!("PR{seed_idx}-{token_counter:04}");
+                    let keep_new = format!("{}{token} appended\n", model["keep.md"]);
+                    tokens.push(token);
+                    let witness = if inj == 0 {
+                        "del.md".to_string()
+                    } else {
+                        format!("p{}.md", inj - 3)
+                    };
+                    let witness_entry = base_files[witness.as_str()].to_string();
                     let k_entry = put_data(
                         &h,
                         &ea.session().identity,
@@ -2541,11 +2816,22 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         format!("p{inj} file\n").as_bytes(),
                         200 + inj,
                     );
+                    let keep_entry = put_data(
+                        &h,
+                        &ea.session().identity,
+                        &key,
+                        epoch,
+                        vault_id,
+                        next_id(),
+                        keep_new.as_bytes(),
+                        500 + inj,
+                    );
                     let mut files = base_files.clone();
                     files.insert(
                         format!("k{inj}.md"),
                         serde_json::from_str(&k_entry).unwrap(),
                     );
+                    files.remove(witness.as_str());
                     let k_body = format!(
                         r#"{{"v":1,"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Phone","parents":["{head}"],"files":{},"roster":{roster}}}"#,
                         serde_json::Value::Object(files)
@@ -2560,8 +2846,13 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         &k_body,
                         300 + inj,
                     );
+                    let deletes_json = if inj >= 3 {
+                        format!(r#"["k{}.md"]"#, inj - 3)
+                    } else {
+                        "[]".to_string()
+                    };
                     let p_body = format!(
-                        r#"{{"v":1,"parents":["{head}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p{inj}.md":{p_entry}}},"deletes":[]}}"#,
+                        r#"{{"v":1,"parents":["{head}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p{inj}.md":{p_entry},"keep.md":{keep_entry},"{witness}":{witness_entry}}},"deletes":{deletes_json}}}"#,
                         at + 1
                     );
                     put_manifest(
@@ -2574,6 +2865,13 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         &p_body,
                         400 + inj,
                     );
+                    model.insert(format!("k{inj}.md"), format!("k{inj} file\n"));
+                    model.insert(format!("p{inj}.md"), format!("p{inj} file\n"));
+                    model.insert("keep.md".to_string(), keep_new);
+                    model.remove(witness.as_str());
+                    if inj >= 3 {
+                        model.remove(&format!("k{}.md", inj - 3));
+                    }
                 }
                 1 => {
                     token_counter += 1;
@@ -2624,9 +2922,19 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                             300 + inj,
                         );
                     }
+                    model.insert(format!("s{inj}.md"), format!("s{inj} file\n"));
+                    model.insert("a.md".to_string(), a2_text);
+                    model.remove("del.md");
                 }
                 _ => {
+                    // Late delta on the pre-snapshot head: adds late{inj}.md,
+                    // deletes del.md, and prepends a token line to keep.md
+                    // (disjoint from the main line's appends, so the
+                    // content merge is clean and model-exact).
                     let old_head = head_history[1].clone();
+                    token_counter += 1;
+                    let token = format!("PR{seed_idx}-{token_counter:04}");
+                    let keep_new = format!("{token} inj{inj} edit\nkeep header\n");
                     let p_entry = put_data(
                         &h,
                         &ea.session().identity,
@@ -2637,8 +2945,18 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         format!("late{inj} file\n").as_bytes(),
                         100 + inj,
                     );
+                    let keep_entry = put_data(
+                        &h,
+                        &ea.session().identity,
+                        &key,
+                        epoch,
+                        vault_id,
+                        next_id(),
+                        keep_new.as_bytes(),
+                        500 + inj,
+                    );
                     let p_body = format!(
-                        r#"{{"v":1,"parents":["{old_head}"],"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Tablet","upserts":{{"late{inj}.md":{p_entry}}},"deletes":[]}}"#,
+                        r#"{{"v":1,"parents":["{old_head}"],"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Tablet","upserts":{{"late{inj}.md":{p_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
                     );
                     put_manifest(
                         &h,
@@ -2649,6 +2967,14 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         next_id(),
                         &p_body,
                         200 + inj,
+                    );
+                    tokens.push(token.clone());
+                    model.insert(format!("late{inj}.md"), format!("late{inj} file\n"));
+                    model.remove("del.md");
+                    let mk = model["keep.md"].clone();
+                    model.insert(
+                        "keep.md".to_string(),
+                        format!("{token} inj{inj} edit\n{mk}"),
                     );
                 }
             }
@@ -2696,10 +3022,46 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
         );
         assert!(
             pruned_seen,
-            "prune-property seed {seed_idx}: no prune ever dropped a manifest (feed deltas={deltas} snapshots={snapshots})"
+            "prune-property seed {seed_idx}: no stored id was ever pruned (feed deltas={deltas} snapshots={snapshots})"
+        );
+        // Stated stored-set bound: by quiescence each device must have
+        // dropped at least 50 manifests relative to the feed (phase 1's
+        // snapshot prune alone drops ~100). A never-prune fix fails here.
+        let feed_total = deltas + snapshots;
+        assert!(
+            manifest_ids_of(&state_a, &vault_id).len() + 50 < feed_total,
+            "prune-property seed {seed_idx}: A stored set not bounded ({} stored, feed {feed_total})",
+            manifest_ids_of(&state_a, &vault_id).len()
+        );
+        assert!(
+            manifest_ids_of(&state_b, &vault_id).len() + 50 < feed_total,
+            "prune-property seed {seed_idx}: B stored set not bounded ({} stored, feed {feed_total})",
+            manifest_ids_of(&state_b, &vault_id).len()
         );
         assert_converged(&[&vault_a, &vault_b]);
+        // Model-exact oracle (live files only): exact file set and exact
+        // contents on both devices. No history-recording haystack — a
+        // reverted edit would otherwise hide in the hook recording.
+        let expected_files: Vec<String> = model.keys().cloned().collect();
         for vault in [&vault_a, &vault_b] {
+            let mut got = ls(vault);
+            got.sort();
+            assert_eq!(
+                got, expected_files,
+                "prune-property seed {seed_idx}: file set diverges from model"
+            );
+            for (path, text) in &model {
+                assert_eq!(
+                    &read_text(vault, path),
+                    text,
+                    "prune-property seed {seed_idx}: {path} content diverges from model"
+                );
+            }
+            assert!(
+                copy_paths(vault).is_empty(),
+                "prune-property seed {seed_idx}: conflict copy present: {:?}",
+                copy_paths(vault)
+            );
             for p in ls(vault) {
                 if std::path::Path::new(&p)
                     .extension()
@@ -2712,19 +3074,1186 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                 }
             }
         }
-        let mut haystack: Vec<u8> = Vec::new();
-        for vault in [&vault_a, &vault_b] {
-            for p in ls(vault) {
-                haystack.extend_from_slice(&read(vault, &p).unwrap_or_default());
+        // Every token in a live file on BOTH devices.
+        for token in &tokens {
+            for vault in [&vault_a, &vault_b] {
+                let mut live: Vec<u8> = Vec::new();
+                for p in ls(vault) {
+                    live.extend_from_slice(&read(vault, &p).unwrap_or_default());
+                }
+                assert!(
+                    live.windows(token.len()).any(|w| w == token.as_bytes()),
+                    "prune-property seed {seed_idx}: lost live text: {token} is in no live file"
+                );
             }
         }
-        haystack.extend_from_slice(&hist_a.all_bytes());
-        haystack.extend_from_slice(&hist_b.all_bytes());
-        for token in &tokens {
+        assert_fresh_joiner_converges(
+            &h,
+            &secrets_a,
+            &vault_id,
+            &vault_a,
+            &vault_b,
+            &format!("prune-property seed {seed_idx}"),
+        );
+    }
+}
+
+fn reload_session(
+    h: &Harness,
+    secrets: &MemorySecretStore,
+    rng: &mut LcgRandom,
+    vault_id: &VaultId,
+    name: &str,
+) -> VaultSession {
+    let mut c = h.client(secrets, rng, name);
+    futures::executor::block_on(c.load_session(*vault_id))
+        .expect("reload session")
+        .expect("session stored")
+}
+
+#[allow(clippy::too_many_lines)]
+fn x8_x9_run(late_is_snapshot: bool, label: &str) {
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "a.md", b"a v1\n");
+    seed(&vault_a, "del.md", b"deleted by the late writer\n");
+    seed(&vault_a, "keep.md", b"keep\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let st = state_json(&state_a, &format!("state/{vault_id}"));
+    let roster = st["roster"].to_string();
+    let base_files = st["snapshot"].as_object().unwrap().clone();
+    let id = |n: u8| BlobId::from_bytes([n; 16]).to_string();
+    let x_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [61; 16],
+        b"x\n",
+        3,
+    );
+    let k_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [62; 16],
+        b"k\n",
+        4,
+    );
+    let late_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [63; 16],
+        b"late file\n",
+        5,
+    );
+    // D2 (delta on D1), then K (snapshot on D2): the fork point D1 is
+    // K's grandparent — the depth-2 form x4/x5 do not cover.
+    let d2_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+        NOW + 1
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [10; 16],
+        &d2_body,
+        6,
+    );
+    let mut k_files = base_files.clone();
+    k_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
+    k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
+    let k_body = format!(
+        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
+        NOW + 2,
+        id(10),
+        serde_json::Value::Object(k_files)
+    );
+    put_snapshot(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [20; 16],
+        &k_body,
+        7,
+    );
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    for n in 0..3 {
+        tick(&h, 5_000);
+        if n == 1 {
+            seed(&vault_a, "a.md", b"a v3, edited on the main line after K\n");
+        }
+        let r = must_round(&mut ea, &format!("{label} A straight round {n}"));
+        assert!(
+            r.conflicts.is_empty(),
+            "{label} A straight round {n} conflicted: {r:?}"
+        );
+    }
+    for n in 0..3 {
+        tick(&h, 5_000);
+        let r = must_round(&mut eb, &format!("{label} B straight round {n}"));
+        assert!(
+            r.conflicts.is_empty(),
+            "{label} B straight round {n} conflicted: {r:?}"
+        );
+    }
+    assert!(
+        !manifest_ids_of(&state_a, &vault_id).contains(&d1)
+            && !manifest_ids_of(&state_a, &vault_id).contains(&id(10)),
+        "{label} setup: straight-chain prune must have dropped D1 and D2 behind K; ids={}",
+        mids(&state_a, &vault_id)
+    );
+    // The late writer sealed against D1 before K existed.
+    if late_is_snapshot {
+        let mut late_files = base_files.clone();
+        late_files.remove("del.md");
+        late_files.insert("late.md".into(), serde_json::from_str(&late_entry).unwrap());
+        let body = format!(
+            r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+            NOW + 3,
+            serde_json::Value::Object(late_files)
+        );
+        put_snapshot(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [99; 16],
+            &body,
+            8,
+        );
+    } else {
+        let body = format!(
+            r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"late.md":{late_entry}}},"deletes":["del.md"]}}"#,
+            NOW + 3
+        );
+        put_manifest(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [99; 16],
+            &body,
+            8,
+        );
+    }
+    for n in 0..4 {
+        tick(&h, 5_000);
+        let r = must_round(&mut ea, &format!("{label} A round {n} after late arrival"));
+        assert!(
+            r.conflicts.is_empty(),
+            "{label} A round {n} conflicted: {r:?}"
+        );
+    }
+    for n in 0..3 {
+        tick(&h, 5_000);
+        let r = must_round(&mut eb, &format!("{label} B round {n} after late arrival"));
+        assert!(
+            r.conflicts.is_empty(),
+            "{label} B round {n} conflicted: {r:?}"
+        );
+    }
+    for vault in [&vault_a, &vault_b] {
+        assert_eq!(
+            read_text(vault, "a.md"),
+            "a v3, edited on the main line after K\n",
+            "{label} a.md is not the main-line v3"
+        );
+        assert!(read(vault, "del.md").is_none(), "{label} del.md restored");
+        assert_eq!(read_text(vault, "late.md"), "late file\n");
+        assert_eq!(read_text(vault, "x.md"), "x\n");
+        assert_eq!(read_text(vault, "k.md"), "k\n");
+        assert!(
+            copy_paths(vault).is_empty(),
+            "{label} conflict copy present: {:?}",
+            ls(vault)
+        );
+    }
+    assert_converged(&[&vault_a, &vault_b]);
+    assert_idle_rounds(&h, &mut ea, &mut eb, &state_a, &state_b, label);
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, label);
+}
+
+/// S2d (G1): one late snapshot forked from K's grandparent. No shared
+/// id is ever named by the pruned fold, so no round errors today — the
+/// merge silently runs against the empty base.
+#[test]
+#[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
+fn x8_single_late_snapshot_forked_behind_the_horizon() {
+    let _g = serial();
+    x8_x9_run(true, "X8/S2d");
+}
+
+/// S1d (G1): same deep fork, late manifest is a delta on D1.
+#[test]
+#[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
+fn x9_late_delta_forked_behind_the_horizon() {
+    let _g = serial();
+    x8_x9_run(false, "X9/S1d");
+}
+
+/// S5 (G2): A's sealed delta (parent D1) is refused while A pulls B's
+/// D2+snapshot K over several rounds. The pending manifest counts as
+/// stored, so D1 must survive those pull-commit prunes.
+#[test]
+#[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
+fn x10_pending_resend_parent_pruned() {
+    let _g = serial();
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "a.md", b"a v1\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let st = state_json(&state_a, &format!("state/{vault_id}"));
+    let roster = st["roster"].to_string();
+    let base_files = st["snapshot"].as_object().unwrap().clone();
+    let id = |n: u8| BlobId::from_bytes([n; 16]).to_string();
+    // A seals a delta on D1 (adds a2.md); the manifest PUT fails.
+    seed(&vault_a, "a2.md", b"a2 from A, sealed then refused\n");
+    h.arm_manifest_failure();
+    tick(&h, 5_000);
+    let failed = try_round(&mut ea);
+    assert!(
+        failed.is_err(),
+        "X10 A sealing round must fail at the manifest PUT: {}",
+        brief(&failed)
+    );
+    // B publishes D2 (delta on D1) and snapshot K (on D2).
+    let x_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [61; 16],
+        b"x\n",
+        3,
+    );
+    let k_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [62; 16],
+        b"k\n",
+        4,
+    );
+    let d2_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+        NOW + 1
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [10; 16],
+        &d2_body,
+        6,
+    );
+    let mut k_files = base_files.clone();
+    k_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
+    k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
+    let k_body = format!(
+        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{}"],"files":{},"roster":{roster}}}"#,
+        NOW + 2,
+        id(10),
+        serde_json::Value::Object(k_files)
+    );
+    put_snapshot(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [20; 16],
+        &k_body,
+        7,
+    );
+    // The resend keeps being refused (re-armed: the fake consumes one
+    // failure per arm) while A pull-commits behind K.
+    for n in 0..3 {
+        h.arm_manifest_failure();
+        tick(&h, 5_000);
+        let r = must_round(&mut ea, &format!("X10 A pending-resend round {n}"));
+        assert!(
+            r.pending_push,
+            "X10 A round {n} must report pending_push while resend refused: {r:?}"
+        );
+        assert!(r.conflicts.is_empty(), "X10 A round {n} conflicted: {r:?}");
+    }
+    assert!(
+        manifest_ids_of(&state_a, &vault_id).contains(&d1),
+        "X10: D1 (parent of the pending sealed manifest) was pruned while the resend was pending; ids={}",
+        mids(&state_a, &vault_id)
+    );
+    // The failure arm was consumed by the last refused round; the
+    // resend now lands.
+    for n in 0..4 {
+        tick(&h, 5_000);
+        let r = must_round(&mut ea, &format!("X10 A round {n} after resend lands"));
+        assert!(r.conflicts.is_empty(), "X10 A round {n} conflicted: {r:?}");
+    }
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    for n in 0..3 {
+        tick(&h, 5_000);
+        let r = must_round(&mut eb, &format!("X10 B round {n} after resend lands"));
+        assert!(r.conflicts.is_empty(), "X10 B round {n} conflicted: {r:?}");
+    }
+    for vault in [&vault_a, &vault_b] {
+        assert_eq!(
+            read_text(vault, "a2.md"),
+            "a2 from A, sealed then refused\n"
+        );
+        assert_eq!(read_text(vault, "x.md"), "x\n");
+        assert_eq!(read_text(vault, "k.md"), "k\n");
+        assert_eq!(read_text(vault, "a.md"), "a v1\n");
+    }
+    assert_converged(&[&vault_a, &vault_b]);
+    assert_fresh_joiner_converges(&h, &secrets_a, &vault_id, &vault_a, &vault_b, "X10");
+}
+
+/// S6: after FC1's fork merges, a snapshot K′ on the merged head
+/// dominates everything stored, so the prune resumes (D1/P2/K gone on
+/// both devices) and idle rounds are free.
+#[test]
+#[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
+fn x11_prune_resumes_after_the_fork_is_merged() {
+    let _g = serial();
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "a.md", b"a v1\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let st = state_json(&state_a, &format!("state/{vault_id}"));
+    let roster = st["roster"].to_string();
+    let mut k_files = st["snapshot"].as_object().unwrap().clone();
+    let k_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [61; 16],
+        b"from the snapshot writer\n",
+        3,
+    );
+    let p_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [62; 16],
+        b"from the slow uploader\n",
+        4,
+    );
+    k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
+    let k_body = format!(
+        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+        NOW + 1,
+        serde_json::Value::Object(k_files)
+    );
+    put_snapshot(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [0; 16],
+        &k_body,
+        5,
+    );
+    let p_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry}}},"deletes":[]}}"#,
+        NOW + 2
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [255; 16],
+        &p_body,
+        6,
+    );
+    for n in 0..3 {
+        tick(&h, 5_000);
+        let r = must_round(&mut ea, &format!("X11 A merge round {n}"));
+        assert!(r.conflicts.is_empty(), "X11 A round {n} conflicted: {r:?}");
+    }
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    for n in 0..2 {
+        tick(&h, 5_000);
+        must_round(&mut eb, &format!("X11 B merge round {n}"));
+    }
+    // K′ on the merged head dominates D1, P2, and K.
+    let merged_head = pin_of(&state_a, &vault_id);
+    let st2 = state_json(&state_a, &format!("state/{vault_id}"));
+    let mut merged_files = st2["snapshot"].as_object().unwrap().clone();
+    let merged_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [64; 16],
+        b"k2 file\n",
+        7,
+    );
+    merged_files.insert("k2.md".into(), serde_json::from_str(&merged_entry).unwrap());
+    let merged_body = format!(
+        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{merged_head}"],"files":{},"roster":{roster}}}"#,
+        NOW + 3,
+        serde_json::Value::Object(merged_files)
+    );
+    put_snapshot(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [55; 16],
+        &merged_body,
+        8,
+    );
+    for n in 0..3 {
+        tick(&h, 5_000);
+        must_round(&mut ea, &format!("X11 A round {n} after K'"));
+    }
+    for n in 0..3 {
+        tick(&h, 5_000);
+        must_round(&mut eb, &format!("X11 B round {n} after K'"));
+    }
+    let k_id = BlobId::from_bytes([0u8; 16]).to_string();
+    let p_id = BlobId::from_bytes([255u8; 16]).to_string();
+    for (label, store) in [("A", &state_a), ("B", &state_b)] {
+        let ids = manifest_ids_of(store, &vault_id);
+        for gone in [&d1, &p_id, &k_id] {
             assert!(
-                haystack.windows(token.len()).any(|w| w == token.as_bytes()),
-                "prune-property seed {seed_idx}: lost text: {token} is in no final file and no history recording"
+                !ids.contains(gone),
+                "X11 {label}: {gone} still stored after K' prune (prune never resumed): {}",
+                mids(store, &vault_id)
             );
         }
     }
+    assert_eq!(read_text(&vault_a, "k2.md"), "k2 file\n");
+    assert_eq!(read_text(&vault_b, "k2.md"), "k2 file\n");
+    assert_converged(&[&vault_a, &vault_b]);
+    assert_idle_rounds(&h, &mut ea, &mut eb, &state_a, &state_b, "X11");
+}
+
+#[allow(clippy::too_many_lines)]
+fn x12_pin_attempt(n: usize) -> bool {
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "a.md", b"a v1\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let st = state_json(&state_a, &format!("state/{vault_id}"));
+    let roster = st["roster"].to_string();
+    let completed = {
+        let mut eb = eng(
+            &h,
+            &secrets_b,
+            &vault_b,
+            &state_b,
+            &mut rng_b,
+            RecordingHistory::default(),
+            "Phone",
+            session_b,
+        );
+        must_round(&mut eb, "X12-pin B initial round (pin = D1)");
+        let x_entry = put_data(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [61; 16],
+            b"x\n",
+            3,
+        );
+        let h1_entry = put_data(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [62; 16],
+            b"h1\n",
+            4,
+        );
+        let h2_entry = put_data(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [63; 16],
+            b"h2\n",
+            5,
+        );
+        let id = |m: u8| BlobId::from_bytes([m; 16]).to_string();
+        let d2_body = format!(
+            r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+            NOW + 1
+        );
+        put_manifest(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [10; 16],
+            &d2_body,
+            6,
+        );
+        let mut s_files = st["snapshot"].as_object().unwrap().clone();
+        s_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
+        let s_body = format!(
+            r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
+            NOW + 2,
+            id(10),
+            serde_json::Value::Object(s_files)
+        );
+        put_snapshot(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [20; 16],
+            &s_body,
+            7,
+        );
+        for (m, entry, name, seed_n) in [
+            (30u8, &h1_entry, "h1.md", 8u64),
+            (40u8, &h2_entry, "h2.md", 9u64),
+        ] {
+            let body = format!(
+                r#"{{"v":1,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
+                id(20),
+                NOW + 3
+            );
+            put_manifest(
+                &h,
+                &ea.session().identity,
+                &key,
+                epoch,
+                vault_id,
+                [m; 16],
+                &body,
+                seed_n,
+            );
+        }
+        seed(
+            &vault_b,
+            "b-local.md",
+            b"written on the phone, not yet pushed\n",
+        );
+        state_b.arm_fail_at(n);
+        tick(&h, 5_000);
+        let res = try_round(&mut eb);
+        state_b.arm_fail_at(0);
+        res.is_ok()
+    };
+    let session_b2 = reload_session(&h, &secrets_b, &mut rng_b, &vault_id, "Phone");
+    let mut eb2 = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b2,
+    );
+    for m in 0..3 {
+        tick(&h, 5_000);
+        must_round(
+            &mut eb2,
+            &format!("X12-pin restart round {m} (kill at put {n})"),
+        );
+    }
+    assert_pin_stored(
+        &state_b,
+        &vault_id,
+        &format!("X12-pin after restart (kill at put {n})"),
+    );
+    for path in ["x.md", "h1.md", "h2.md", "b-local.md"] {
+        assert!(
+            read(&vault_b, path).is_some(),
+            "X12-pin B missing {path} after restart: {:?}",
+            ls(&vault_b)
+        );
+    }
+    completed
+}
+
+#[allow(clippy::too_many_lines)]
+fn x12_refetch_attempt(n: usize) -> bool {
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "a.md", b"a v1\n");
+    seed(&vault_a, "del.md", b"del v1\n");
+    seed(&vault_a, "keep.md", b"keep v1\n");
+    let completed = {
+        let mut ea = eng(
+            &h,
+            &secrets_a,
+            &vault_a,
+            &state_a,
+            &mut rng_a,
+            RecordingHistory::default(),
+            "Laptop",
+            created.session,
+        );
+        let r = round(&mut ea);
+        let d1 = r.head.expect("head").to_string();
+        let (key, epoch) = (
+            ea.session().vault_key.as_bytes().to_vec(),
+            ea.session().epoch,
+        );
+        let st = state_json(&state_a, &format!("state/{vault_id}"));
+        let roster = st["roster"].to_string();
+        let mut k_files = st["snapshot"].as_object().unwrap().clone();
+        let k_entry = put_data(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [61; 16],
+            b"from the snapshot writer\n",
+            3,
+        );
+        k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
+        let k_body = format!(
+            r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+            NOW + 1,
+            serde_json::Value::Object(k_files)
+        );
+        put_snapshot(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [7; 16],
+            &k_body,
+            5,
+        );
+        for m in 0..3 {
+            tick(&h, 5_000);
+            must_round(&mut ea, &format!("X12-refetch straight round {m}"));
+        }
+        assert!(
+            !manifest_ids_of(&state_a, &vault_id).contains(&d1),
+            "X12-refetch setup: straight-chain prune must have dropped D1"
+        );
+        let p_entry = put_data(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [62; 16],
+            b"late sibling\n",
+            4,
+        );
+        let p_body = format!(
+            r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry}}},"deletes":["del.md"]}}"#,
+            NOW + 2
+        );
+        put_manifest(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [99; 16],
+            &p_body,
+            6,
+        );
+        state_a.arm_fail_at(n);
+        tick(&h, 5_000);
+        let res = try_round(&mut ea);
+        state_a.arm_fail_at(0);
+        res.is_ok()
+    };
+    let session_a2 = reload_session(&h, &secrets_a, &mut rng_a, &vault_id, "Laptop");
+    let mut ea2 = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        session_a2,
+    );
+    for m in 0..3 {
+        tick(&h, 5_000);
+        must_round(
+            &mut ea2,
+            &format!("X12-refetch restart round {m} (kill at put {n})"),
+        );
+    }
+    assert_pin_stored(
+        &state_a,
+        &vault_id,
+        &format!("X12-refetch after restart (kill at put {n})"),
+    );
+    assert_eq!(read_text(&vault_a, "p.md"), "late sibling\n");
+    assert!(
+        read(&vault_a, "del.md").is_none(),
+        "X12-refetch del.md restored after restart"
+    );
+    let _ = (&vault_b, &state_b);
+    let _ = session_b;
+    completed
+}
+
+/// S7 (P5): kill at each enumerated state put in a pruning round —
+/// the pin-move shape (x3) and the refetch shape (x4) — restart, and
+/// require clean rounds with the pin stored. A fix that saves the pin
+/// in a second put fails here while passing x3/x4.
+#[test]
+#[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
+fn x12_kill_at_each_state_put_in_a_pruning_round() {
+    let _g = serial();
+    let mut n = 1usize;
+    loop {
+        assert!(
+            n <= 40,
+            "X12-pin: pruning round never completed without a kill (n={n})"
+        );
+        if x12_pin_attempt(n) {
+            break;
+        }
+        n += 1;
+    }
+    let mut n = 1usize;
+    loop {
+        assert!(
+            n <= 40,
+            "X12-refetch: refetch round never completed without a kill (n={n})"
+        );
+        if x12_refetch_attempt(n) {
+            break;
+        }
+        n += 1;
+    }
+}
+
+/// S8 (P3): after the pin has moved to the snapshot behind which the
+/// prune ran, a truncated history that no longer reaches the pin must
+/// still be refused with `Rollback`.
+#[test]
+#[ignore = "prune root cause"]
+#[allow(clippy::too_many_lines)]
+fn x13_rollback_still_detected_after_the_pin_moved() {
+    let _g = serial();
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "a.md", b"a v1\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let mut eb = eng_ro(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    must_round(&mut eb, "X13 B (read-only) first round (pin = D1)");
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let st = state_json(&state_a, &format!("state/{vault_id}"));
+    let roster = st["roster"].to_string();
+    let x_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [61; 16],
+        b"x\n",
+        3,
+    );
+    let h1_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [62; 16],
+        b"h1\n",
+        4,
+    );
+    let h2_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [63; 16],
+        b"h2\n",
+        5,
+    );
+    let id = |m: u8| BlobId::from_bytes([m; 16]).to_string();
+    let d2_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+        NOW + 1
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [10; 16],
+        &d2_body,
+        6,
+    );
+    let mut s_files = st["snapshot"].as_object().unwrap().clone();
+    s_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
+    let s_body = format!(
+        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
+        NOW + 2,
+        id(10),
+        serde_json::Value::Object(s_files)
+    );
+    put_snapshot(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [20; 16],
+        &s_body,
+        7,
+    );
+    for (m, entry, name, seed_n) in [
+        (30u8, &h1_entry, "h1.md", 8u64),
+        (40u8, &h2_entry, "h2.md", 9u64),
+    ] {
+        let body = format!(
+            r#"{{"v":1,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
+            id(20),
+            NOW + 3
+        );
+        put_manifest(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            [m; 16],
+            &body,
+            seed_n,
+        );
+    }
+    for n in 0..3 {
+        tick(&h, 5_000);
+        must_round(&mut eb, &format!("X13 B (read-only) settle round {n}"));
+    }
+    assert_pin_stored(&state_b, &vault_id, "X13 B after pin move");
+    assert_eq!(
+        pin_of(&state_b, &vault_id),
+        id(20),
+        "X13: pin must have moved to the pruning snapshot S"
+    );
+    // Same device, sealed store wiped (state record survives with an
+    // empty manifest list and cursor 0), server history truncated at
+    // D2: the presented history no longer reaches the pin.
+    let state_c = ProbeStore::default();
+    let mut record = state_json(&state_b, &format!("state/{vault_id}"));
+    record["manifest_ids"] = serde_json::json!([]);
+    record["cursor"] = serde_json::json!("0");
+    let bytes = serde_json::to_vec(&record).unwrap();
+    futures::executor::block_on(state_c.put(&format!("state/{vault_id}"), &bytes)).unwrap();
+    h.withhold_after(h.seq_of(&vault_id, &BlobId::from_bytes([10; 16])));
+    drop(eb);
+    let session_c = reload_session(&h, &secrets_b, &mut rng_b, &vault_id, "Phone");
+    let mut ec = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_c,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_c,
+    );
+    tick(&h, 5_000);
+    let res = try_round(&mut ec);
+    let err = res.expect_err("X13: truncated history past the moved pin must be refused");
+    assert!(
+        err.contains("pinned head"),
+        "X13: expected a Rollback refusal, got: {err}"
+    );
+}
+
+/// Budget leg for the stalled-prune window (spec-check section 3):
+/// the FC2 graph shape at reference size — base snapshot, two forked
+/// snapshots, their merge, then 99 deltas (the stall lasts until the
+/// next snapshot after the merge). n9 measures one snapshot + 99
+/// deltas at 2,036 KiB; this leg states the stalled bound.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn n9_stalled_fork_fold_memory_budget() {
+    use delu_sync::graph::{GraphManifest, fold};
+    use delu_sync::manifest::{DeltaManifest, ManifestEntry, SnapshotManifest};
+    use std::collections::BTreeMap;
+    let _g = serial();
+    let entry = |i: usize| ManifestEntry {
+        b: vec![format!("{i:026}")],
+        sz: 8_000,
+        h: format!("{i:064x}"),
+        extra: serde_json::Map::new(),
+    };
+    let path = |i: usize| format!("Notes/Folder {}/note-{:04}.md", i % 20, i);
+    let mut base = BTreeMap::new();
+    for i in 0..2_000usize {
+        base.insert(path(i), entry(i));
+    }
+    let gid = |n: usize| format!("{n:026}");
+    let mut graph: BTreeMap<String, GraphManifest> = BTreeMap::new();
+    let snap0 = SnapshotManifest {
+        v: 1,
+        key_epoch: 1,
+        at: 0,
+        device: "d".into(),
+        device_name: "Laptop".into(),
+        parents: vec![],
+        files: base.clone(),
+        roster: vec![],
+        extra: serde_json::Map::new(),
+    };
+    graph.insert(gid(0), GraphManifest::from_snapshot(snap0));
+    let d1 = DeltaManifest {
+        v: 1,
+        parents: vec![gid(0)],
+        key_epoch: 1,
+        at: 1,
+        device: "d".into(),
+        device_name: "Laptop".into(),
+        upserts: BTreeMap::from([(path(0), entry(9_000))]),
+        deletes: vec![],
+        extra: serde_json::Map::new(),
+    };
+    graph.insert(gid(1), GraphManifest::from_delta(d1));
+    let mut s1_files = base.clone();
+    s1_files.insert(path(0), entry(9_000));
+    s1_files.insert("Notes/s1.md".to_string(), entry(9_001));
+    let s1 = SnapshotManifest {
+        v: 1,
+        key_epoch: 1,
+        at: 2,
+        device: "d".into(),
+        device_name: "Laptop".into(),
+        parents: vec![gid(1)],
+        files: s1_files,
+        roster: vec![],
+        extra: serde_json::Map::new(),
+    };
+    graph.insert(gid(1001), GraphManifest::from_snapshot(s1));
+    let mut s2_files = base.clone();
+    s2_files.insert(path(0), entry(9_000));
+    s2_files.remove(&path(1));
+    let s2 = SnapshotManifest {
+        v: 1,
+        key_epoch: 1,
+        at: 3,
+        device: "d".into(),
+        device_name: "Laptop".into(),
+        parents: vec![gid(1)],
+        files: s2_files,
+        roster: vec![],
+        extra: serde_json::Map::new(),
+    };
+    graph.insert(gid(1002), GraphManifest::from_snapshot(s2));
+    let merge = DeltaManifest {
+        v: 1,
+        parents: vec![gid(1001), gid(1002)],
+        key_epoch: 1,
+        at: 4,
+        device: "d".into(),
+        device_name: "Laptop".into(),
+        upserts: BTreeMap::new(),
+        deletes: vec![],
+        extra: serde_json::Map::new(),
+    };
+    graph.insert(gid(1003), GraphManifest::from_delta(merge));
+    for n in 0..99usize {
+        let idn = 1004 + n;
+        let delta = DeltaManifest {
+            v: 1,
+            parents: vec![gid(idn - 1)],
+            key_epoch: 1,
+            at: i64::try_from(idn).unwrap_or(0),
+            device: "d".into(),
+            device_name: "Laptop".into(),
+            upserts: BTreeMap::from([(path(n + 2), entry(10_000 + n))]),
+            deletes: vec![],
+            extra: serde_json::Map::new(),
+        };
+        graph.insert(gid(idn), GraphManifest::from_delta(delta));
+    }
+    let (folded, peak) = {
+        let _profiler = dhat::Profiler::builder().testing().build();
+        let folded = fold(&graph).unwrap();
+        let peak = dhat::HeapStats::get().max_bytes;
+        (folded, peak)
+    };
+    eprintln!("N9-stalled fold peak extra heap = {} KiB", peak / 1024);
+    assert_eq!(folded.heads.len(), 1);
+    assert!(
+        !folded.files.contains_key(&path(1)),
+        "stalled merge lost the one-sided delete of {}",
+        path(1)
+    );
+    assert!(
+        folded.files.contains_key("Notes/s1.md"),
+        "stalled merge lost s1.md"
+    );
+    assert!(
+        peak <= 8 * 1024 * 1024,
+        "stalled-fork fold peak <= 8 MiB (got {} KiB)",
+        peak / 1024
+    );
 }
