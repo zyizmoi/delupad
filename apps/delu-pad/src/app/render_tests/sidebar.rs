@@ -1253,18 +1253,20 @@ fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppCo
     let toggle = cx
         .debug_bounds("sidebar-toggle")
         .expect("the phone's sidebar control");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_click(toggle.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     assert!(
         ws.read_with(cx, |w, _| w.mobile.drawer),
         "the drawer is open"
     );
     let pencil = cx.debug_bounds("lib-new").expect("the drawer's New note");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     phone_touch(cx, 81, gpui::TouchPhase::Started, pencil.center());
     phone_touch(cx, 81, gpui::TouchPhase::Ended, pencil.center());
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(300)));
     draw(cx, &ws, (390., 844.));
     let (after, opened, drawer) = ws.update(cx, |w, _| {
         (w.store.list().len(), w.current.clone(), w.mobile.drawer)
