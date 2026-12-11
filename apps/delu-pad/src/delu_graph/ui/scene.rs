@@ -175,6 +175,9 @@ impl Camera {
     /// notches take 100 % to about 177 %. A trackpad's small pixel deltas scale by the same exponent, so they zoom
     /// smoothly and in step with how far the fingers move (Figma, Maps). One event never moves more than 3 notches.
     pub(crate) fn wheel_factor(dy: f32, fine: bool) -> f32 {
+        if !dy.is_finite() {
+            return 1.;
+        }
         let dy = dy.clamp(-3. * Self::WHEEL_NOTCH, 3. * Self::WHEEL_NOTCH);
         (dy * if fine { 0.01 } else { 0.00095 }).exp()
     }
@@ -184,11 +187,17 @@ impl Camera {
 
     /// The zoom factor of a trackpad pinch step (`delta` as AppKit reports it: 0.1 is ten percent more).
     pub(crate) fn pinch_factor(delta: f32) -> f32 {
+        if !delta.is_finite() {
+            return 1.;
+        }
         (1. + delta).clamp(0.2, 5.)
     }
 
     /// Zooms by f about the screen point at, which stays where it is.
     pub(crate) fn zoom_at(self, f: f32, at: [f32; 2], size: [f32; 2]) -> Self {
+        if !f.is_finite() || f <= 0. {
+            return self;
+        }
         let z = (self.zoom * f).clamp(Self::MIN, Self::MAX);
         let w = self.to_world(at, size);
         Self {
@@ -399,13 +408,13 @@ impl Scene {
             let Some(delu_graph::NodeData::Tag(tag)) = data.node(tag).map(|n| &n.data) else {
                 continue;
             };
-            let notes = s.tag_notes.entry(tag.clone()).or_default();
-            if !notes.contains(&ix) {
-                notes.push(ix);
-            }
+            // Pushed whole and deduped after the sort below: a `contains` check per
+            // edge is quadratic in the notes of a popular tag.
+            s.tag_notes.entry(tag.clone()).or_default().push(ix);
         }
         for notes in s.tag_notes.values_mut() {
             notes.sort_unstable();
+            notes.dedup();
         }
         s.adj = vec![Vec::new(); s.nodes.len()];
         for (i, e) in s.edges.iter_mut().enumerate() {
@@ -874,7 +883,11 @@ impl Scene {
             .collect()
     }
 
-    /// Works out what to draw. Cost is the visible notes and lines, never the library.
+    /// Works out what to draw. The scan itself is O(notes + edges) — every node and
+    /// line is tested against the viewport before culling — while the work kept
+    /// (draw lists, labels) is the visible part only. A spatial index would change
+    /// the scan; until the 2k frame gate in `perf_tests` says it must, it stays a
+    /// plain scan (the constant is small: a projection and a bounds test per item).
     pub(crate) fn frame(&self, p: &Params<'_>) -> Frame {
         let mut f = Frame::default();
         let [w, h] = p.size;
@@ -1435,9 +1448,36 @@ pub(crate) fn fit_block(r: [f32; 4], bounds: [f32; 4], kept: &[[f32; 4]]) -> Opt
     Some(dx)
 }
 
+/// Width units of a label's text: East Asian wide/fullwidth characters (CJK,
+/// Hangul, kana, fullwidth forms, emoji) paint about twice a Latin advance at
+/// these sizes, so they count double here; sizing them as Latin packed wide
+/// titles on top of each other. Combining marks count half.
+fn label_units(text: &str) -> f32 {
+    text.chars()
+        .map(|c| {
+            let u = u32::from(c);
+            if (0x1100..=0x115f).contains(&u)
+                || (0x2e80..=0xa4cf).contains(&u)
+                || (0xac00..=0xd7a3).contains(&u)
+                || (0xf900..=0xfaff).contains(&u)
+                || (0xfe30..=0xfe4f).contains(&u)
+                || (0xff00..=0xff60).contains(&u)
+                || (0x1f300..=0x1faff).contains(&u)
+                || (0x20000..=0x3fffd).contains(&u)
+            {
+                2.
+            } else if (0x0300..=0x036f).contains(&u) {
+                0.5
+            } else {
+                1.
+            }
+        })
+        .sum()
+}
+
 /// The box a label takes, from its text length (the scene has no font; close enough to keep labels apart).
 fn label_rect(l: &DrawLabel) -> [f32; 4] {
-    let n = l.text.chars().count() as f32;
+    let n = label_units(&l.text);
     let (w, h, dy, centred) = match l.style {
         // F03: the estimates were under the painted 12 px advances, so neighbours' glyphs
         // touched though their boxes did not. Round up; declutter drops the surplus instead.

@@ -352,3 +352,48 @@ fn a_chip_row_that_scrolls_shows_its_control(cx: &mut TestAppContext) {
         "the pill carries its \"More\" label, not a bare chevron: {more:?}"
     );
 }
+
+/// The same text shaped in two colours keeps two cache entries: GPUI bakes the
+/// run colour into the line, so reusing the first would paint every later
+/// colour in the first ink.
+struct ShapeProbe(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+
+impl Render for ShapeProbe {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use crate::delu_theme::Token;
+        let a = super::paint::shape(
+            "Parking",
+            12.,
+            400.,
+            false,
+            crate::delu_theme::color(Token::Ink2),
+            window,
+        );
+        let b = super::paint::shape(
+            "Parking",
+            12.,
+            400.,
+            false,
+            crate::delu_theme::color(Token::Ink3),
+            window,
+        );
+        self.0.borrow_mut().push(format!("{a:?}"));
+        self.0.borrow_mut().push(format!("{b:?}"));
+        div()
+    }
+}
+
+#[gpui::test]
+fn shaping_one_text_in_two_colours_caches_both(cx: &mut TestAppContext) {
+    crate::test_state::fresh(cx);
+    cx.update(|cx| {
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        let _ = cx;
+    });
+    let shaped = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (_view, cx) = cx.add_window_view(|_, _| ShapeProbe(shaped.clone()));
+    cx.run_until_parked();
+    let got = shaped.borrow();
+    assert!(got.len() >= 2, "both shapes ran: {}", got.len());
+    assert_ne!(got[0], got[1], "each colour shaped its own line");
+}

@@ -238,14 +238,23 @@ struct PreviewData {
     meta: String,
 }
 
-impl Workspace {
-    /// Opens a note by its library-relative path (case-insensitive).
-    pub(crate) fn gx_open_note(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self
-            .entries
+/// The entry at `rel`: an exact path match first, then case-insensitive. Two notes
+/// whose paths differ only by case are distinct files on most stores; resolving
+/// case-insensitively first would open the wrong one.
+fn entry_by_rel<'a>(
+    entries: &'a crate::entries::Entries,
+    rel: &str,
+) -> Option<&'a crate::store::Entry> {
+    entries.iter().find(|e| e.meta.rel == rel).or_else(|| {
+        entries
             .iter()
             .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
-            .map(|e| e.id.clone());
+    })
+}
+impl Workspace {
+    /// Opens a note by its library-relative path (exact match first, then case-insensitive).
+    pub(crate) fn gx_open_note(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = entry_by_rel(&self.entries, rel).map(|e| e.id.clone());
         if let Some(id) = id {
             self.seed_title_from_graph_label(&id, window);
             self.open(&id, window, cx);
@@ -316,11 +325,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
-            .map(|e| e.id.clone());
+        let id = entry_by_rel(&self.entries, rel).map(|e| e.id.clone());
         let Some(id) = id else {
             return;
         };
@@ -360,12 +365,8 @@ impl Workspace {
                 .trim()
                 .to_owned()
         };
-        let entry = |rel: &str| {
-            self.entries
-                .iter()
-                .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
-                .map(|e| (e.id.clone(), e.title.clone()))
-        };
+        let entry =
+            |rel: &str| entry_by_rel(&self.entries, rel).map(|e| (e.id.clone(), e.title.clone()));
         let (other_id, _) = entry(other_rel)?;
         if let Some((me_id, _)) = entry(me) {
             let outgoing = self
@@ -399,9 +400,7 @@ impl Workspace {
     ) -> Option<PreviewData> {
         let me = self.reader.path.clone()?;
         let title_for = |entries: &crate::entries::Entries, rel: &str| {
-            entries
-                .iter()
-                .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
+            entry_by_rel(entries, rel)
                 .map(|e| e.title.clone())
                 .unwrap_or_else(|| {
                     rel.rsplit('/')
@@ -766,11 +765,8 @@ impl Workspace {
         let theirs_q = h.edge.quotes.iter().find(|q| q.note.as_str() != me);
         let mine_block = mine_q.map_or(0, |q| q.block as usize);
         let theirs_block = theirs_q.map_or(0, |q| q.block as usize);
-        let me_title = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(&me))
-            .map_or_else(|| me.clone(), |e| e.title.clone());
+        let me_title =
+            entry_by_rel(&self.entries, &me).map_or_else(|| me.clone(), |e| e.title.clone());
         let this_who = match self.note_date(&me) {
             d if d.is_empty() => format!("This note \u{b7} {me_title}"),
             d => format!("This note \u{b7} {d}"),
@@ -1022,18 +1018,20 @@ impl Workspace {
         cx.notify();
     }
 
-    /// One wake-up, 8 seconds after the toast appears, and nothing in between.
+    /// One wake-up, 8 seconds after the toast appears, and nothing in between. The
+    /// task is stored and replaced by the next toast, so a second toast always
+    /// gets its full 8 seconds (and only one timer is ever armed).
     fn gx_toast_timer(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+        self.gx.toast_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(8))
                 .await;
             let _ = this.update(cx, |w, cx| {
                 w.gx.toast = None;
+                w.gx.toast_task = None;
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// The toast: check icon, one line, Undo.
@@ -2005,19 +2003,14 @@ impl Workspace {
     /// lines included) and `[[wiki]]` links, which parsed docs carry as `delu-wiki:` marks
     /// rather than DocLinks — the listing named the linking notes
     /// (`SharedStore::wiki_backlinks`, the sidebar's scan, no file read), and each such note
-    /// is parsed here once for its quoted lines. Cached per note and entries generation in
-    /// the Memo, so a draw never re-reads files.
+    /// is parsed here once for its quoted lines. Cached per note in the Memo,
+    /// keyed by the linking notes and their modified stamps (not the entries
+    /// generation, which moves on every entries change and used to re-parse
+    /// every linker in a render), so a draw never re-reads files.
     pub(crate) fn gx_linked_lines(&mut self) -> Rc<Vec<crate::editor::links::Backlink>> {
         let Some(id) = self.current.clone() else {
             return Rc::new(Vec::new());
         };
-        let generation = self.entries.generation();
-        if let Some((at, g, list)) = &self.gx.memo.borrow().linked
-            && at == &id
-            && g == &generation
-        {
-            return list.clone();
-        }
         let stem = self
             .entries
             .iter()
@@ -2029,9 +2022,44 @@ impl Workspace {
                     .map(str::to_owned)
             })
             .unwrap_or_default();
+        let wiki_linkers: Vec<String> = self
+            .store
+            .wiki_backlinks(&stem)
+            .into_iter()
+            .filter(|l| l != &id)
+            .collect();
+        let mention_list = self.linked_here(&id);
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let stamps: std::collections::HashMap<&str, u64> = self
+                .entries
+                .iter()
+                .map(|e| (e.id.as_str(), e.meta.modified))
+                .collect();
+            let mut wiki_sorted = wiki_linkers.clone();
+            wiki_sorted.sort();
+            let mut mention_ids: Vec<&str> = mention_list.iter().map(|b| b.id.as_str()).collect();
+            mention_ids.sort_unstable();
+            let mut h = std::hash::DefaultHasher::new();
+            for l in &wiki_sorted {
+                l.hash(&mut h);
+                stamps.get(l.as_str()).hash(&mut h);
+            }
+            for m in &mention_ids {
+                m.hash(&mut h);
+                stamps.get(*m).hash(&mut h);
+            }
+            h.finish()
+        };
+        if let Some((at, k, list)) = &self.gx.memo.borrow().linked
+            && at == &id
+            && k == &key
+        {
+            return list.clone();
+        }
         let mut wiki_lines: std::collections::HashMap<String, Vec<crate::model::DocLink>> =
             std::collections::HashMap::new();
-        for linker in self.store.wiki_backlinks(&stem) {
+        for linker in wiki_linkers {
             if linker == id {
                 continue;
             }
@@ -2078,11 +2106,8 @@ impl Workspace {
                 wiki_lines.insert(linker, lines);
             }
         }
-        let mentions: std::collections::HashMap<String, Vec<crate::model::DocLink>> = self
-            .linked_here(&id)
-            .into_iter()
-            .map(|b| (b.id, b.lines))
-            .collect();
+        let mentions: std::collections::HashMap<String, Vec<crate::model::DocLink>> =
+            mention_list.into_iter().map(|b| (b.id, b.lines)).collect();
         let mut out: Vec<crate::editor::links::Backlink> = Vec::new();
         for e in self.entries.iter() {
             if e.id == id {
@@ -2105,7 +2130,7 @@ impl Workspace {
             }
         }
         let out = Rc::new(out);
-        self.gx.memo.borrow_mut().linked = Some((id, generation, out.clone()));
+        self.gx.memo.borrow_mut().linked = Some((id, key, out.clone()));
         out
     }
 
@@ -2621,7 +2646,11 @@ pub(crate) fn live_hit_dismissed(
         delu_graph::content_hash(query_text),
         delu_graph::content_hash(hit_text),
     );
+    // Passage bases carry the `p:` prefix; the raw form is still matched so a
+    // dismissal logged before the prefix existed keeps filtering.
     let now = [
+        crate::delu_graph::build::passage_basis(q, h),
+        crate::delu_graph::build::passage_basis(h, q),
         crate::delu_graph::build::basis(q, h),
         crate::delu_graph::build::basis(h, q),
     ];
@@ -2891,6 +2920,8 @@ impl Workspace {
                 score: h.score,
                 quote: ev.anchor.exact,
                 hit_text: hit_text.to_owned(),
+                query_note: me.clone(),
+                query_hash: delu_graph::content_hash(&for_.text),
                 cut: ev.cut,
             });
             if hits.len() >= 5 {
@@ -2939,17 +2970,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.dismiss_soft_keyboard(window, cx);
-        let (Some(for_), Some(hit)) = (
-            self.gx.live_for.clone(),
-            self.gx.live_hits.get(idx).cloned(),
-        ) else {
+        let Some(hit) = self.gx.live_hits.get(idx).cloned() else {
             return;
         };
-        let Ok(a) = NoteKey::new(&for_.note_rel) else {
-            return;
-        };
-        let basis_now = crate::delu_graph::build::basis(
-            delu_graph::content_hash(&for_.text),
+        // Logged against the note and paragraph that produced the hit, captured
+        // with it: `live_for` may since have been re-armed to other text, and
+        // dismissing against that would log a pair the user never saw.
+        let a = hit.query_note.clone();
+        let basis_now = crate::delu_graph::build::passage_basis(
+            hit.query_hash,
             delu_graph::content_hash(&hit.hit_text),
         );
         match self.graph_dismiss_passage(&a, &hit.key, basis_now, cx) {
@@ -2983,10 +3012,7 @@ impl Workspace {
             .hue()
             .ink;
         let rel = hit.key.as_str().to_owned();
-        let title = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(&rel))
+        let title = entry_by_rel(&self.entries, &rel)
             .map(|e| e.title.clone())
             .unwrap_or_else(|| hit.key.title_hint().to_owned());
         let row_ref = ExpandedRow::Live {

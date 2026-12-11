@@ -28,17 +28,6 @@ impl NoteSource {
             text: text.into(),
         }
     }
-
-    /// Every note of a workspace.
-    #[must_use]
-    pub fn from_workspace<V: Vault, C: Clock, I: IdGen>(ws: &Workspace<V, C, I>) -> Vec<Self> {
-        ws.notes()
-            .filter_map(|m| {
-                ws.text(&m.path)
-                    .map(|t| Self::new(NoteKey::from(m.path.clone()), t))
-            })
-            .collect()
-    }
 }
 
 /// Finds the note a link name points at.
@@ -346,10 +335,39 @@ pub fn content_hash(s: &str) -> u64 {
     })
 }
 
-fn char_range(text: &str, bytes: &std::ops::Range<usize>) -> (usize, usize) {
-    let start = text.get(..bytes.start).map_or(0, |t| t.chars().count());
-    let len = text.get(bytes.clone()).map_or(0, |t| t.chars().count());
-    (start, start + len)
+/// Byte-to-char conversion walked in document order: links arrive sorted by byte
+/// offset, so counting chars from the last answer instead of from the start keeps a
+/// note with many links linear instead of quadratic. A range behind the cursor
+/// (should not happen from `links`) recounts from the start, as before.
+struct CharCursor {
+    byte: usize,
+    ch: usize,
+}
+
+impl CharCursor {
+    fn new() -> Self {
+        Self { byte: 0, ch: 0 }
+    }
+
+    fn char_at(&mut self, text: &str, byte: usize) -> usize {
+        if byte < self.byte || text.get(..byte).is_none() {
+            self.byte = 0;
+            self.ch = 0;
+        }
+        if byte > self.byte
+            && let Some(slice) = text.get(self.byte..byte)
+        {
+            self.ch += slice.chars().count();
+            self.byte = byte;
+        }
+        self.ch
+    }
+
+    fn range(&mut self, text: &str, bytes: &std::ops::Range<usize>) -> (usize, usize) {
+        let start = self.char_at(text, bytes.start);
+        let len = text.get(bytes.clone()).map_or(0, |t| t.chars().count());
+        (start, start + len)
+    }
 }
 
 /// Grounds a quote in a note: its anchor and the index of the block it falls in.
@@ -543,6 +561,7 @@ fn read_note(
     let doc = delu_md::parse(text);
     let from = n.key.as_str();
     let mut seen_links: BTreeSet<(bool, NoteKey)> = BTreeSet::new();
+    let mut cursor = CharCursor::new();
     for link in delu_md::links(text) {
         if link.target.is_empty() || link.target.contains("://") {
             continue;
@@ -561,7 +580,7 @@ fn read_note(
         } else {
             EdgeType::LinksTo
         };
-        let (cs, ce) = char_range(text, &link.range);
+        let (cs, ce) = cursor.range(text, &link.range);
         let block = doc
             .block_at(link.range.start)
             .and_then(|b| u32::try_from(b).ok())
@@ -660,6 +679,8 @@ fn read_note(
 }
 
 /// Char range of `quote` in `text` (exact or loosely matched), for building anchors.
+/// Only the synthetic fixture anchors quotes with it.
+#[cfg(feature = "testing")]
 pub(crate) fn extract_find(text: &str, quote: &str) -> Option<(usize, usize)> {
     quote_in_text(text, quote)
 }

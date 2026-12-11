@@ -920,13 +920,20 @@ impl SimilarityIndex {
     }
 
     /// The best matching blocks of two notes: the "why" behind a similar edge.
+    ///
+    /// The block product is capped: past 4096 comparisons the spans are
+    /// sampled evenly (at most 64 blocks a side) instead of compared whole, so two
+    /// 2,000-paragraph notes cost the same bounded work as two small ones. The best
+    /// pair still comes back; past the cap it is the best of the sample, not of every
+    /// pair.
     #[must_use]
     pub fn passage_pair(&self, a: NodeId, b: NodeId) -> Option<PassagePair> {
         let (ra, rb) = (self.row(a)?, self.row(b)?);
         let (sa, sb) = (self.block_span.get(ra)?, self.block_span.get(rb)?);
+        let (xs, ys) = Self::capped_spans(sa, sb);
         let mut best: Option<(u32, u32, f32)> = None;
-        for x in sa.clone() {
-            for y in sb.clone() {
+        for &x in &xs {
+            for &y in &ys {
                 let c = self.blocks.cos(x as usize, y as usize);
                 if best.is_none_or(|(_, _, s)| c > s) {
                     best = Some((x, y, c));
@@ -943,6 +950,26 @@ impl SimilarityIndex {
             b_bytes: bytes_b.clone(),
             score,
         })
+    }
+
+    /// Most block-to-block comparisons `passage_pair` makes for one pair of notes.
+    const MAX_PASSAGE_DOTS: usize = 4096;
+
+    /// The block spans to compare: whole spans within the cap, else evenly sampled to
+    /// at most 64 blocks a side (the cap's square root), so the product stays bounded.
+    fn capped_spans(sa: &std::ops::Range<u32>, sb: &std::ops::Range<u32>) -> (Vec<u32>, Vec<u32>) {
+        let (na, nb) = (sa.len(), sb.len());
+        if na.saturating_mul(nb) <= Self::MAX_PASSAGE_DOTS {
+            return (sa.clone().collect(), sb.clone().collect());
+        }
+        let pick = |s: &std::ops::Range<u32>| -> Vec<u32> {
+            let n = s.len();
+            let take = n.min(64);
+            (0..take)
+                .map(|i| s.start + u32::try_from(i * n / take.max(1)).unwrap_or(u32::MAX))
+                .collect()
+        };
+        (pick(sa), pick(sb))
     }
 
     /// Live passage query ("similar while you write"): embeds `text` once and ranks the
@@ -1320,6 +1347,17 @@ mod cached_vector_tests {
                 "and exactly: the same scale and the same numbers"
             );
         }
+    }
+
+    #[test]
+    fn passage_spans_are_capped_before_the_product_grows() {
+        let (xs, ys) = SimilarityIndex::capped_spans(&(0..2_000), &(0..2_000));
+        assert!(xs.len() <= 64 && ys.len() <= 64, "bounded sampling");
+        assert_eq!(xs.first(), Some(&0));
+        assert!(xs.windows(2).all(|w| w[0] < w[1]), "strictly increasing");
+        let (small_a, small_b) = SimilarityIndex::capped_spans(&(5..15), &(0..3));
+        assert_eq!(small_a, (5..15).collect::<Vec<_>>());
+        assert_eq!(small_b, vec![0, 1, 2]);
     }
 }
 

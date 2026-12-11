@@ -1,18 +1,18 @@
 //! The Graph screen (spec 6.4 to 6.11, mockup frames 5 to 11): top bar, relation chips, the canvas, the side panel and the
-//! status strip. The canvas draws only when something changed: no animation loop, no timer (CONSTITUTION articles 2 and 4).
+//! status strip. The canvas draws only while something is changing (a drag, a settle, a path being
+//! drawn): no idle animation loop and no recurring timer (CONSTITUTION articles 2 and 4).
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num, sample};
 use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
-use super::panel::{PANEL_W, folder_of};
-use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS, short};
+use super::panel::PANEL_W;
+use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS};
 use super::{Mode, PathState};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
-use crate::theme;
 use crate::ui::TitleBarExt;
 
 impl Workspace {
@@ -1230,8 +1230,10 @@ impl Workspace {
     ) {
         let scene = self.gx.scene.clone();
         if let (Some(n), Some(s)) = (node, &scene) {
-            let path = s.nodes[n as usize].key.as_str().to_owned();
-            self.gx_select(Some(path), cx);
+            if let Some(found) = s.nodes.get(n as usize) {
+                let path = found.key.as_str().to_owned();
+                self.gx_select(Some(path), cx);
+            }
         } else if let (Some(a), Some(s)) = (area, &scene) {
             if let Some(ar) = s.areas.iter().find(|x| x.id == a) {
                 let zoom = (160. / (ar.r * 2.)).max(self.gx.cam.get().map_or(1., |c| c.zoom)) * 1.3;
@@ -1448,8 +1450,11 @@ impl Workspace {
         scene: &super::scene::Scene,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let e = &scene.edges[self.gx.peek? as usize];
-        let (a, b) = (&scene.nodes[e.a as usize], &scene.nodes[e.b as usize]);
+        let e = scene.edges.get(self.gx.peek? as usize)?;
+        let (a, b) = (
+            scene.nodes.get(e.a as usize)?,
+            scene.nodes.get(e.b as usize)?,
+        );
         let g = self.graph.read(cx);
         let view = e
             .rels
@@ -2666,10 +2671,6 @@ fn crumb_touch(mode: Mode, cx: &mut Context<Workspace>) -> Div {
             .child(crate::shell::chrome::crumb_sep())
             .child(crate::shell::chrome::crumb_title(t)),
     }
-}
-
-fn _unused(_: &str) -> (String, usize) {
-    (folder_of(""), short("").len() + theme::MONO_FONT.len())
 }
 
 /// The fades at the left and right edge of the chips: from the row's colour to nothing, over the chips, where more
