@@ -806,7 +806,10 @@ fn relations(
             _ => {}
         }
     }
-    for ty in ["supports", "expands_on", "pulls_against", "same_question"] {
+    // same_question is scored above from the detector's edges and gold pairs, not here: its cassette
+    // replies are drop cases (already_related) and there are no gold relation pairs of this type, so
+    // relations.same_question would have no denominator on either side.
+    for ty in ["supports", "expands_on", "pulls_against"] {
         let g: BTreeSet<_> = gold_set
             .iter()
             .filter(|(t, _, _)| t == ty)
