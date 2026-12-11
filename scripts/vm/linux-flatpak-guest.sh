@@ -114,6 +114,20 @@ launch() { # <logname>
   done
   return 1
 }
+# Harness fallback when the portal pick failed: open the probe note in place
+# with a per-run --filesystem override. Proves sandbox file access and
+# typing/saving; it does NOT prove the portal pick (reported separately).
+launch_open() { # <logname>
+  flatpak run --filesystem="$LIB" --env=LIBGL_ALWAYS_SOFTWARE=1 app.delu.pad "$LIB/Probe note.md" > "$OUT/$1" 2>&1 &
+  APP_PID=$!
+  local n=0
+  while [ $n -lt 60 ]; do
+    swaymsg -t get_tree 2>/dev/null | grep -qi 'delu' && return 0
+    kill -0 "$APP_PID" 2>/dev/null || return 1
+    sleep 1; n=$((n + 1))
+  done
+  return 1
+}
 no_panic() { ! grep -qiE 'panicked at|PANIC ' "$1" 2>/dev/null; }
 
 # --------------------------------------------------------------- first run
@@ -195,7 +209,9 @@ fi
 fi
 sleep 5
 shot shot-06-portal-opened.png
+portal_ok=0
 if [ -d "$LIB/.delu" ] || swaymsg -t get_tree 2>/dev/null | grep -qi 'Probe'; then
+  portal_ok=1
   step portal-open 1 "$LIB opened through the file-chooser portal"
 else
   step portal-open 0 "folder not opened (see shot-03..06)"
@@ -203,25 +219,31 @@ fi
 cleanup_app
 
 # --------------------------------------------------------------- typing + saving
-# Cold relaunch: the portal grant persists, the folder reopens by itself.
-if launch app-relaunch.log; then sleep 4; step relaunch-after-portal 1 ""; else step relaunch-after-portal 0 "no window"; fi
-# Open the probe note from the palette, focus the editor, type.
-wtype_key -M ctrl -k k -m ctrl; sleep 2
-wtype "Probe" 2>/dev/null; sleep 2
-wtype_key -k Return; sleep 2
+if [ "$portal_ok" = 1 ]; then
+  # Cold relaunch: the portal grant persists, the folder reopens by itself.
+  if launch app-relaunch.log; then sleep 4; step relaunch-after-portal 1 ""; else step relaunch-after-portal 0 "no window"; fi
+  # Open the probe note from the palette, focus the editor, type.
+  wtype_key -M ctrl -k k -m ctrl; sleep 2
+  wtype "Probe" 2>/dev/null; sleep 2
+  wtype_key -k Return; sleep 2
+else
+  step relaunch-after-portal 0 "portal grant not proved; fallback in-place open"
+  if launch_open app-relaunch.log; then sleep 5; step folder-access-fallback 1 "probe note opened in place via --filesystem override (NOT portal)"; else step folder-access-fallback 0 "fallback launch failed"; fi
+fi
 click 700 320
 wtype " Flatpak VM sentence marker-9917 settles." 2>/dev/null
 sleep 4
 shot shot-04-typed.png
 if grep -q "marker-9917" "$LIB/Probe note.md" 2>/dev/null; then
-  step typing-saving 1 "marker reached the real file through the portal path"
+  step typing-saving 1 "marker reached the real file on disk"
 else
   step typing-saving 0 "marker not in $LIB/Probe note.md (see shot-04)"
 fi
 
 # --------------------------------------------------------------- cold relaunch (smoke)
 cleanup_app
-if launch app-final.log; then sleep 4; shot shot-05-final-relaunch.png; step final-relaunch 1 ""; else step final-relaunch 0 "no window"; fi
+launched=0; if [ "$portal_ok" = 1 ]; then launch app-final.log && launched=1; else launch_open app-final.log && launched=1; fi
+if [ "$launched" = 1 ]; then sleep 4; shot shot-05-final-relaunch.png; step final-relaunch 1 ""; else step final-relaunch 0 "no window"; fi
 cleanup_app
 for f in "$OUT"/app-*.log; do
   no_panic "$f" && step "log-$(basename "$f")" 1 "" || step "log-$(basename "$f")" 0 "panic found"
