@@ -304,6 +304,8 @@ A 48 px toolbar sits on top of the on-screen keyboard whenever the caret is in t
 | History | Undo, redo |
 | Fixed, right | Check me, hide keyboard |
 
+- Scroll hint: where the scrolling part has more keys beyond an edge, that edge carries a 24 px fade from `--paper-2` (the toolbar's own colour) to transparent, so a cut key reads as cut, not missing. It follows the scroll offset — at the start only the right edge, in the middle both, at the end only the left, and none at all when every key fits — and it never blocks a tap. No chevron. This surface-to-transparent fade over a sideways-scrolling row is the one gradient the app draws (the Graph chips row does the same); it is static at rest, asks for no frame, and costs nothing when the keys fit.
+
 - In a reply or in your own margin note the toolbar drops to bold, italic, link, undo, redo, Done.
 - In the palette it becomes prefix chips: `>` commands, `#` tags, `[[` links, `/` blocks.
 - With a hardware keyboard attached there is no on-screen keyboard and no toolbar.
