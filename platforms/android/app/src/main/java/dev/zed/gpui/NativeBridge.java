@@ -48,6 +48,15 @@ public final class NativeBridge {
      */
     public static native void onBackPressed();
 
+    /** Predictive Back gesture started (delu 0153); `progress` is 0..1 (0 for a button press). */
+    public static native void onBackStarted(float progress);
+
+    /** The Back gesture moved; `progress` is how far along it is (0..1). */
+    public static native void onBackProgressed(float progress);
+
+    /** The Back gesture was cancelled (released short); nothing was committed. */
+    public static native void onBackCancelled();
+
     /**
      * Reports the display's maximum supported refresh rate in Hz (from
      * `Display.getSupportedModes()`). The native implementation lives in

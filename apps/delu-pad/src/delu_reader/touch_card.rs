@@ -873,11 +873,28 @@ impl MarginView {
                 })
                 .when(full, |d| d.h(px((vh - env.safe.top - 6. - 48.).max(200.))))
                 .when(!full, |d| d.max_h(px(vh * 0.85)));
+            // delu 0153: a predictive Back gesture in flight carries the sheet down
+            // by its progress through its own (measured) height; Motion Off never
+            // follows. Commit closes through the ladder; cancel drops the offset
+            // at once (this sheet has no finger-drag settle of its own to hand
+            // back to — the card swipe is its drag).
+            let back_dy = if crate::design::motion::animating() {
+                let h = heights.borrow().get(&c.id).copied().unwrap_or(0.);
+                window
+                    .back_progress()
+                    .map_or(0., |p| crate::delu_mobile::sheet::back_dy(p, h))
+            } else {
+                0.
+            };
             let el = deferred(
                 anchored()
                     .position(point(
                         px(0.),
-                        if full { px(env.safe.top + 6.) } else { px(vh) },
+                        if full {
+                            px(env.safe.top + 6. + back_dy)
+                        } else {
+                            px(vh + back_dy)
+                        },
                     ))
                     .anchor(if full {
                         Anchor::TopLeft
