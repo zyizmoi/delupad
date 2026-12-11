@@ -161,6 +161,10 @@ test-scripts:
     scripts/test-clean-agents.sh
     scripts/test-clean-agents-auto.sh
 
+# The Android IME edit helpers' unit tests on the host, plain rustc, no NDK or device (CI's android-ime-host step).
+test-android-ime:
+    scripts/test-android-ime.sh
+
 # The build stamp's rules: untracked files are clean, tracked changes are -dirty, the versionCode only grows (scripts/test-version.sh).
 test-version:
     scripts/test-version.sh
