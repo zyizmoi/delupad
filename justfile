@@ -123,7 +123,7 @@ fake-llm *args:
 
 # Dev API keys in the Keychain: forwards its arguments to scripts/keys.sh (e.g. just keys set anthropic).
 keys *args:
-    @if [ -x scripts/keys.sh ]; then scripts/keys.sh "$@"; else echo coming; fi
+    scripts/keys.sh "$@"
 
 # Show the version, or 'just version set 0.1.1' / 'just version check' (scripts/version.sh; the root Cargo.toml is the source).
 version *args:
@@ -177,7 +177,7 @@ clippy-app:
 fmt *args:
     cargo xtask fmt "$@"
 
-# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, version, size ('just guard brand').
+# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, patches, secrets, version, size, screenshots ('just guard brand').
 guard *args:
     cargo xtask guard "$@"
 
