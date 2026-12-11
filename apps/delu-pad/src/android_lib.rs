@@ -17,4 +17,4 @@
     reason = "the shared binary sources reach macro_export macros by crate:: paths"
 )]
 
-include!(concat!(env!("OUT_DIR"), "/main_android.rs"));
+include!(concat!(env!("OUT_DIR"), "/mirror/src/main_android.rs"));
