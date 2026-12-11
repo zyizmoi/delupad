@@ -128,8 +128,8 @@ expect_lane "cargo test -p delu-md (small crate, full)" plain "$qg_light" cargo 
 expect_lane "cargo test --workspace" plain "$qg_heavy" cargo test --workspace
 expect_lane "cargo test --workspace --exclude foo (the value is no filter)" plain "$qg_heavy" \
   cargo test --workspace --exclude foo
-expect_lane "cargo test -p delu-pad -F perf-hud (the value is no filter)" plain "$qg_heavy" \
-  cargo test -p delu-pad -F perf-hud
+expect_lane "cargo test -p delu-pad -F devtools (the value is no filter)" plain "$qg_heavy" \
+  cargo test -p delu-pad -F devtools
 expect_lane "cargo test in crates/delu-md (package from the path)" plain/crates/delu-md "$qg_light" cargo test
 expect_lane "cargo clippy -p delu-pad --all-targets" plain "$qg_heavy" cargo clippy -p delu-pad --all-targets
 expect_lane "cargo clippy --all-targets (no package)" plain "$qg_heavy" cargo clippy --all-targets
