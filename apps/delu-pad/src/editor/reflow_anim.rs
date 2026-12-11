@@ -21,7 +21,11 @@
 //! Nothing runs at rest: a paragraph is registered only on a frame whose width or column moved,
 //! the editor asks for frames only while a leg moves, and the tables are dropped the frame the
 //! glide lands. Paragraphs over [`MAX_UNITS`] and all but [`MAX_BLOCKS`] visible paragraphs snap.
-
+/// A width that keeps changing — a window live-resize, a sidebar or panel drag, a rotation —
+/// is debounced: the first change glides, a further change inside [`STREAM_WINDOW`] cancels
+/// the glide and the wrap paints live at each new width until the width lies still again
+/// (then nothing more: the live layout is the settled one). Restarting a glide per frame is
+/// what made the text glitch under the hand.
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
     LayoutId, Pixels, Point, Window, point, px,
@@ -42,6 +46,13 @@ use crate::model::BlockId;
 pub(crate) const MAX_UNITS: usize = 480;
 /// Paragraphs that may glide at once: the visible rows of a few screens, never the whole note.
 const MAX_BLOCKS: usize = 240;
+
+/// How still the width must lie before a change glides again. A further change inside it
+/// opens a stream: while the stream lasts the wrap paints live at the new width with no
+/// glide, so a drag or resize tracks the hand instead of restarting a glide per frame.
+/// The first change of a burst still glides; the second cancels it into the snap, and
+/// nothing more happens when the stream settles — the live layout is the settled one.
+const STREAM_WINDOW: Duration = Duration::from_millis(150);
 
 /// The glide's length at each level. Off has none; Gentle is shorter and still has no overshoot.
 pub(crate) fn glide() -> Duration {
@@ -379,6 +390,8 @@ pub struct Probe {
     pub column_at: bool,
     pub width_at: bool,
     pub over_ms: f32,
+    pub streaming: bool,
+    pub since_last_ms: f32,
 }
 
 /// What a text element offers the animation on a frame whose width changed.
@@ -418,6 +431,17 @@ pub struct ReflowAnim {
     /// The column's width glide, so the card column follows the text's right edge while the text
     /// re-wraps under it.
     width_leg: Leg,
+    /// When the last width/column change landed, on the motion clock: the stream debounce
+    /// reads it, so a burst of changes inside [`STREAM_WINDOW`] snaps instead of gliding.
+    /// Survives [`ReflowAnim::clear`] (landing a glide must not forget the stream's timing);
+    /// only [`ReflowAnim::cancel`] resets it.
+    last_change: Option<Instant>,
+    /// A change stream is in flight: changes snap (no glide) until the width lies still
+    /// for [`STREAM_WINDOW`].
+    streaming: bool,
+    /// This frame's change was already counted: `set_width` and `set_column` arrive
+    /// together for one logical change, so only the first counts. Cleared by `frame`.
+    stepped: bool,
     blocks: FxHashMap<BlockId, Block>,
     /// Glide frames this animation asked for (tests: a held drag must ask for none).
     #[cfg(test)]
@@ -492,6 +516,10 @@ impl ReflowAnim {
             column_at: self.column.at.is_some(),
             width_at: self.width_leg.at.is_some(),
             over_ms: self.over.as_secs_f32() * 1000.,
+            streaming: self.streaming,
+            since_last_ms: self
+                .last_change
+                .map_or(-1., |at| motion::since(at).as_secs_f32() * 1000.),
         }
     }
 
@@ -514,6 +542,7 @@ impl ReflowAnim {
         {
             self.frames_called = self.frames_called.wrapping_add(1);
         }
+        self.stepped = false;
         let out = self.frame_inner();
         #[cfg(any(test, feature = "debug-api"))]
         if out {
@@ -663,6 +692,23 @@ impl ReflowAnim {
         }
         moving
     }
+    /// Counts this frame's width/column change and says whether it should snap instead of
+    /// glide: a change inside [`STREAM_WINDOW`] of the last one opens (or continues) a
+    /// stream and snaps; the first change after a still window glides. `set_width` and
+    /// `set_column` arrive together for one change, so only the first call in a frame
+    /// counts (`frame` clears `stepped` each render, before the catalogue reads the width).
+    fn snaps(&mut self) -> bool {
+        if self.stepped {
+            return self.streaming;
+        }
+        self.stepped = true;
+        let still = self
+            .last_change
+            .is_none_or(|at| motion::since(at) >= STREAM_WINDOW);
+        self.streaming = !still;
+        self.last_change = Some(motion::now());
+        self.streaming
+    }
 
     /// The text column's width this layout: a change sets the change the rows register for it
     /// and says whether it animated (the caller starts the column glide on that frame too, even
@@ -684,6 +730,12 @@ impl ReflowAnim {
         if over.is_zero() {
             self.clear();
             self.change = None;
+            return false;
+        }
+        if self.snaps() {
+            // A stream (a drag or resize still arriving): the live layout already wraps at
+            // the new width, so paint it at once and drop any glide this burst started.
+            self.clear();
             return false;
         }
         let current = f32::from(self.width_leg.value(self.over).x);
@@ -719,6 +771,11 @@ impl ReflowAnim {
         }
         let over = glide();
         if over.is_zero() {
+            self.clear();
+            return;
+        }
+        if self.snaps() {
+            // The same stream, arriving by the column's place alone: snap with it.
             self.clear();
             return;
         }
@@ -1109,6 +1166,9 @@ impl ReflowAnim {
     /// frame paints the plain layout.
     pub fn cancel(&mut self) {
         self.clear();
+        self.last_change = None;
+        self.streaming = false;
+        self.stepped = false;
     }
 
     fn clear(&mut self) {

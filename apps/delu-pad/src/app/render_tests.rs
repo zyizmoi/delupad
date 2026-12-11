@@ -2720,6 +2720,16 @@ fn reflow_state(
     })
 }
 
+/// Benches: forget the re-wrap's stream timing, so each alternating-width draw registers
+/// a settled step instead of snapping as one stream under the frozen clock.
+fn cancel_reflow(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        if let Some(editor) = w.editor.clone() {
+            editor.update(cx, |e, _| e.reflow_cancel_debug());
+        }
+    });
+}
+
 /// A note with the owner's re-wrapping paragraph, the sidebar open at 480 (460 at 1000), the
 /// margin reserved as the reader cards reserve it: the text column is 552 wide beside the
 /// sidebar and 620 alone at 1440, so the landing and a resize both re-wrap it.
@@ -2752,6 +2762,10 @@ fn settle_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     for _ in 0..4 {
         frame(ws, cx);
     }
+    // The open's own width change (the window's first size, then the requested one) must
+    // not read as the first step of a stream when the test's real step lands milliseconds
+    // later: a settled open forgets the re-wrap's change timing.
+    cancel_reflow(ws, cx);
 }
 
 /// The window's new size, then the one forced frame the browser draws for it: cached views
