@@ -35,34 +35,47 @@ pub fn format_size(n: u64) -> String {
     }
 }
 
-/// The key and value of every top-level line of a note's front matter, in order, for the Properties
-/// sheet. A list's items (a block list under its key) join as "a, b". Nothing is changed or guessed:
-/// a value is the text as written, minus its quotes. Comments and blank lines are left out.
+/// The key and value of every top-level front-matter line, in order, for the Properties
+/// sheet. Keys are enumerated by line (the one thing `delu_md` does not list), but each
+/// value is read by `delu_md` itself, so comments, quoted commas and flow lists read as
+/// written there: `- cities  # old` is `cities`, `tags: [a, b] # note` is `a, b` (X03-10).
+/// A list's items join as "a, b"; a key with no readable value (a block scalar, an empty
+/// list) shows empty. A repeated key keeps its first value, as `delu_md` reads it.
 pub(crate) fn properties(front: &str) -> Vec<(String, String)> {
+    // `delu_md` reads a whole note (fences at the top); `front_matter_of` gives that, and
+    // a bare block is wrapped so both shapes read the same.
+    let trimmed = front.trim_start_matches('\u{feff}');
+    let wrapped;
+    let src = if trimmed.starts_with("---") {
+        front
+    } else if front.is_empty() {
+        return Vec::new();
+    } else {
+        wrapped = format!("---\n{front}---\n");
+        &wrapped
+    };
     let mut out: Vec<(String, String)> = Vec::new();
-    for line in front.lines() {
+    for line in src.lines() {
         let t = line.trim();
         if t.is_empty() || t == "---" || t == "..." || t.starts_with('#') {
             continue;
         }
-        let indented = line.starts_with([' ', '\t']) || t.starts_with("- ");
-        if indented {
-            let item = t.trim_start_matches('-').trim().trim_matches(['"', '\'']);
-            if let Some(last) = out.last_mut()
-                && !item.is_empty()
-            {
-                if !last.1.is_empty() {
-                    last.1.push_str(", ");
-                }
-                last.1.push_str(item);
-            }
-        } else if let Some((k, v)) = t.split_once(':') {
-            let v = v.trim().trim_start_matches('[').trim_end_matches(']');
-            out.push((
-                k.trim().trim_matches(['"', '\'']).to_owned(),
-                v.trim().trim_matches(['"', '\'']).to_owned(),
-            ));
+        // A top-level key line only: items and nested lines belong to the key above.
+        if line.starts_with([' ', '\t']) || t.starts_with("- ") {
+            continue;
         }
+        let Some((k, _)) = t.split_once(':') else {
+            continue;
+        };
+        let key = k.trim().trim_matches(['"', '\'']).to_owned();
+        if key.is_empty() || out.iter().any(|(seen, _)| seen == &key) {
+            continue;
+        }
+        let value = match delu_md::frontmatter_get_list(src, &key) {
+            Some(items) => items.join(", "),
+            None => delu_md::frontmatter_get(src, &key).unwrap_or_default(),
+        };
+        out.push((key, value));
     }
     out
 }
@@ -84,6 +97,23 @@ mod tests {
             ]
         );
         assert!(properties("").is_empty());
+    }
+
+    #[test]
+    fn properties_read_comments_and_quoted_commas_as_delud_md_does() {
+        // X03-10: the hand-rolled reader showed `cities  # old`, `b] # note` and split
+        // a quoted comma; delu_md's readers do not.
+        let front = "---\ntags:\n  - cities  # old\n  - \"housing, big\"  # note\nlinks: [a, b] # note\nstatus: draft # mine\naliases: Solo\nempty:\n---\n";
+        assert_eq!(
+            properties(front),
+            [
+                ("tags".to_owned(), "cities, housing, big".to_owned()),
+                ("links".to_owned(), "a, b".to_owned()),
+                ("status".to_owned(), "draft".to_owned()),
+                ("aliases".to_owned(), "Solo".to_owned()),
+                ("empty".to_owned(), String::new()),
+            ]
+        );
     }
 
     #[test]
