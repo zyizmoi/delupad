@@ -164,6 +164,11 @@ pub(crate) struct GraphCore {
     churn: usize,
     /// Where notes the decisions are about have moved (`.delu/graph/places.json`), read once.
     places: Option<Places>,
+    /// Decisions logged while no engine was installed (an update or a build in
+    /// flight took it away): appended to the log already, applied to the next
+    /// installed engine by `apply_pending`. Bounded: past the cap the oldest are
+    /// dropped here (the log still holds them, so the next build refolds them).
+    pending: Vec<delu_graph::RelationEvent>,
 }
 
 impl GraphCore {
@@ -189,6 +194,7 @@ impl GraphCore {
             undo: None,
             churn: 0,
             places: None,
+            pending: Vec::new(),
         }
     }
 
@@ -380,6 +386,7 @@ impl GraphCore {
         self.cache_dirty |= built.vectors_changed;
         self.engine = Some(built.engine);
         self.churn = 0;
+        self.apply_pending();
         // Notes that moved are remembered, so the next load of the log follows them.
         if self.places.as_ref() != Some(&built.places) {
             if built.places != Places::default() || self.places.is_some() {
@@ -480,6 +487,7 @@ impl GraphCore {
                 self.embedded = u.embedded;
                 self.cache_dirty |= u.vectors_changed;
                 self.churn = u.churn;
+                self.apply_pending();
                 true
             }
             UpdateOutcome::Full {
@@ -487,6 +495,7 @@ impl GraphCore {
             } => {
                 self.engine = Some(*engine);
                 self.embedded = embedded;
+                self.apply_pending();
                 false
             }
         }
@@ -713,19 +722,45 @@ impl GraphCore {
 
     // ---- actions: the person's, and the reader's proposals
 
+    /// One note's content hash: from the installed engine when there is one, else
+    /// from the note's current text (a decision made while an update has the
+    /// engine away still logs the basis of the text it saw).
+    pub(crate) fn hash(&self, k: &NoteKey) -> Option<u64> {
+        self.engine
+            .as_ref()
+            .and_then(|e| {
+                e.data()
+                    .note_id(k)
+                    .and_then(|n| e.data().note(n))
+                    .map(|n| n.content_hash)
+            })
+            .or_else(|| self.texts(&[k]).get(k).map(|t| delu_graph::content_hash(t)))
+    }
+
     fn hashes_of(&self, a: &NoteKey, b: &NoteKey) -> (u64, u64) {
-        let h = |k: &NoteKey| {
-            self.engine
-                .as_ref()
-                .and_then(|e| {
-                    e.data()
-                        .note_id(k)
-                        .and_then(|n| e.data().note(n))
-                        .map(|n| n.content_hash)
-                })
-                .unwrap_or(0)
-        };
-        (h(a), h(b))
+        (self.hash(a).unwrap_or(0), self.hash(b).unwrap_or(0))
+    }
+
+    /// Queues a logged decision for the next installed engine (see `pending`).
+    fn queue_pending(&mut self, ev: delu_graph::RelationEvent) {
+        if self.pending.len() >= 1024 {
+            self.pending.remove(0);
+        }
+        self.pending.push(ev);
+    }
+
+    /// Applies queued decisions to the just-installed engine. Duplicates (an event
+    /// the build's own fold already included) are ignored by eid.
+    fn apply_pending(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let queued = std::mem::take(&mut self.pending);
+        if let Some(e) = self.engine.as_mut() {
+            for ev in queued {
+                e.apply_event(ev);
+            }
+        }
     }
 
     /// Confirm: writes the key to one note's frontmatter, as the person's action, logs it, and keeps
@@ -737,32 +772,50 @@ impl GraphCore {
         from_note: Option<&str>,
         now: i64,
     ) -> Result<Confirmation, ActionError> {
-        let engine = self
-            .engine
-            .as_ref()
-            .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
-        let v = engine
-            .edge(edge)
-            .ok_or_else(|| ActionError("That relation is gone.".into()))?;
-        // A reader tension is Live until kept: Keep both confirms it like a proposal
-        // (the frontmatter key is the confirmation; the reader annotation is untouched).
-        let tension_live = v.ty == delu_graph::EdgeType::PullsAgainst && v.status == Status::Live;
-        if !v.ty.is_confirmable() || (v.status != Status::Proposed && !tension_live) {
-            return Err(ActionError(
-                "Only a proposed relation can be confirmed.".into(),
-            ));
-        }
-        let (Some(a), Some(b)) = (v.from.note().cloned(), v.to.note().cloned()) else {
-            return Err(ActionError(
-                "That relation is not between two notes.".into(),
-            ));
+        // With no engine installed (an update is in flight), the folded decisions
+        // still say whether this edge is a live proposal between two notes.
+        let (ty, a, b) = match self.engine.as_ref() {
+            Some(engine) => {
+                let v = engine
+                    .edge(edge)
+                    .ok_or_else(|| ActionError("That relation is gone.".into()))?;
+                // A reader tension is Live until kept: Keep both confirms it like a proposal
+                // (the frontmatter key is the confirmation; the reader annotation is untouched).
+                let tension_live =
+                    v.ty == delu_graph::EdgeType::PullsAgainst && v.status == Status::Live;
+                if !v.ty.is_confirmable() || (v.status != Status::Proposed && !tension_live) {
+                    return Err(ActionError(
+                        "Only a proposed relation can be confirmed.".into(),
+                    ));
+                }
+                let (Some(a), Some(b)) = (v.from.note().cloned(), v.to.note().cloned()) else {
+                    return Err(ActionError(
+                        "That relation is not between two notes.".into(),
+                    ));
+                };
+                (v.ty, a, b)
+            }
+            None => {
+                let d = self
+                    .followed_decisions()
+                    .get(edge)
+                    .filter(|d| d.status == Status::Proposed)
+                    .map(|d| (d.ty, d.a.clone(), d.b.clone()))
+                    .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
+                if !d.0.is_confirmable() {
+                    return Err(ActionError(
+                        "Only a proposed relation can be confirmed.".into(),
+                    ));
+                }
+                d
+            }
         };
         let from = from_note
             .and_then(|f| NoteKey::new(f).ok())
             .unwrap_or_else(|| a.clone());
         let req = ConfirmRequest {
             edge: edge.clone(),
-            ty: v.ty,
+            ty,
             a,
             b,
             from_note: from,
@@ -791,6 +844,8 @@ impl GraphCore {
         };
         if let Some(e) = self.engine.as_mut() {
             e.apply_event(done.event.clone());
+        } else {
+            self.queue_pending(done.event.clone());
         }
         self.undo = Some(Undo {
             event: done.event,
@@ -801,23 +856,29 @@ impl GraphCore {
 
     /// "Not related": writes nothing to any note. The pair is not proposed again unless a passage changes.
     pub(crate) fn dismiss(&mut self, edge: &EdgeId, now: i64) -> Result<(), ActionError> {
-        let engine = self
-            .engine
-            .as_ref()
-            .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
-        let v = engine
-            .edge(edge)
-            .ok_or_else(|| ActionError("That relation is gone.".into()))?;
-        let (Some(a), Some(b)) = (v.from.note().cloned(), v.to.note().cloned()) else {
-            return Err(ActionError(
-                "That relation is not between two notes.".into(),
-            ));
+        let (ty, a, b) = match self.engine.as_ref() {
+            Some(engine) => {
+                let v = engine
+                    .edge(edge)
+                    .ok_or_else(|| ActionError("That relation is gone.".into()))?;
+                let (Some(a), Some(b)) = (v.from.note().cloned(), v.to.note().cloned()) else {
+                    return Err(ActionError(
+                        "That relation is not between two notes.".into(),
+                    ));
+                };
+                (v.ty, a, b)
+            }
+            None => self
+                .followed_decisions()
+                .get(edge)
+                .map(|d| (d.ty, d.a.clone(), d.b.clone()))
+                .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?,
         };
         let (ha, hb) = self.hashes_of(&a, &b);
         let ev = RelationEvent::Dismissed {
             eid: self.ids.new_id(),
             edge: edge.clone(),
-            ty: v.ty,
+            ty,
             a,
             b,
             basis: basis(ha, hb),
@@ -841,6 +902,13 @@ impl GraphCore {
         basis: String,
         now: i64,
     ) -> Result<(), ActionError> {
+        // Passage bases are prefixed so builds never lapse them by whole-note
+        // hash (see `passage_basis`); a raw caller basis is prefixed here.
+        let basis = if super::build::is_passage_basis(&basis) {
+            basis
+        } else {
+            format!("p:{basis}")
+        };
         let ev = RelationEvent::Dismissed {
             eid: self.ids.new_id(),
             edge: EdgeId::derive(EdgeType::SimilarTo, a.as_str(), b.as_str(), ""),
@@ -907,17 +975,31 @@ impl GraphCore {
         let (event, edit) = match held {
             Some(u) => (u.event, u.edit),
             None => {
-                let e = self
-                    .engine
-                    .as_ref()
-                    .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
-                let found = e
-                    .decisions()
-                    .events()
-                    .iter()
-                    .rev()
-                    .find(|ev| matches!(ev, RelationEvent::Confirmed { .. }) && ev.edge() == edge)
-                    .cloned()
+                // From the installed engine's fold, or (while an update has it
+                // away) from the log itself: the Undo toast must not fail just
+                // because a build is running.
+                let mut found = self.engine.as_ref().and_then(|e| {
+                    e.decisions()
+                        .events()
+                        .iter()
+                        .rev()
+                        .find(|ev| {
+                            matches!(ev, RelationEvent::Confirmed { .. }) && ev.edge() == edge
+                        })
+                        .cloned()
+                });
+                if found.is_none() {
+                    found = self
+                        .followed_decisions()
+                        .events()
+                        .iter()
+                        .rev()
+                        .find(|ev| {
+                            matches!(ev, RelationEvent::Confirmed { .. }) && ev.edge() == edge
+                        })
+                        .cloned();
+                }
+                let found = found
                     .ok_or_else(|| ActionError("That relation was not confirmed here.".into()))?;
                 (found, None)
             }
@@ -939,6 +1021,8 @@ impl GraphCore {
         .map_err(|e| ActionError(format!("Couldn't take it back: {e}")))?;
         if let Some(e) = self.engine.as_mut() {
             e.apply_event(removed);
+        } else {
+            self.queue_pending(removed);
         }
         Ok(note)
     }
@@ -1014,6 +1098,8 @@ impl GraphCore {
             .map_err(|e| ActionError(format!("Couldn't save the decision: {e}")))?;
         if let Some(e) = self.engine.as_mut() {
             e.apply_event(ev);
+        } else {
+            self.queue_pending(ev);
         }
         Ok(())
     }
@@ -1270,7 +1356,7 @@ pub(crate) mod tests {
         let (dir, mut core) = library();
         let edge = propose(&mut core, EdgeType::Supports);
         let log = std::fs::read_to_string(dir.join(".delu/graph/relations.jsonl")).unwrap();
-        assert_eq!(log.lines().count(), 1);
+        assert_eq!(log.lines().filter(|l| !l.is_empty()).count(), 1);
         assert!(log.contains("\"ev\":\"proposed\"") && log.contains(edge.as_str()));
         // A new session over the same folder finds the proposal from the log alone.
         let mut again = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
@@ -1560,7 +1646,11 @@ pub(crate) mod tests {
         };
         assert_eq!(*edge, derived);
         assert_eq!(*ty, EdgeType::SimilarTo);
-        assert_eq!(*stored, made_from);
+        assert_eq!(
+            *stored,
+            format!("p:{made_from}"),
+            "stored under the passage prefix"
+        );
         assert_eq!(*by, delu_graph::Actor::User);
         assert_eq!(*at, 42);
         let _ = std::fs::remove_dir_all(dir);
