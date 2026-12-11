@@ -237,6 +237,10 @@ pub struct RoundReport {
     pub skipped_dirty: Vec<String>,
     /// An unknown envelope/manifest version stopped the push (§7.3).
     pub stopped_unknown_version: bool,
+    /// A sealed manifest is still pending resend (the server refused
+    /// the resend): the pull committed, nothing was published, and the
+    /// status line can show the pending push (RC7, decision 6).
+    pub pending_push: bool,
     /// Head after the round.
     pub head: Option<BlobId>,
 }
@@ -249,7 +253,8 @@ pub fn is_synced(path: &str) -> bool {
     if segments.iter().any(|seg| seg.starts_with(".delu-tmp-")) {
         return false;
     }
-    if path == ".git" || path.starts_with(".git/") {
+    // A `.git` segment at any depth is outside the synced set (§1, RC7).
+    if segments.iter().any(|seg| *seg == ".git") {
         return false;
     }
     if path.starts_with(".assets/thumbs/") {
@@ -313,6 +318,9 @@ fn base_key(vault: delu_crypt::VaultId, entry_hash: &str) -> String {
 const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 /// Chunk size for uploads (1 MiB, §7.4).
 const CHUNK_BYTES: usize = 1024 * 1024;
+/// Most chunks an entry may list (1 GiB at 1 MiB chunks, §7.4 RC7): an
+/// entry over the cap is refused for its path before fetching.
+const MAX_CHUNKS: usize = 1024;
 /// Snapshot trigger: deltas since the last snapshot (§7.4).
 const SNAPSHOT_AFTER_DELTAS: usize = 100;
 
@@ -478,32 +486,30 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
         Ok(opened.plaintext.to_vec())
     }
 
-    /// Version-checks one blob's header without decrypting (precheck).
-    async fn precheck_blob(&mut self, blob_id: BlobId) -> Result<(), EngineError> {
-        if self.blob_cache.contains_key(&blob_id) {
-            return Ok(());
-        }
-        let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
-        let bytes = self.signed_get(&path).await?;
-        delu_crypt::parse_header(&bytes)?;
-        self.blob_cache.insert(blob_id, bytes);
-        Ok(())
-    }
-
     /// Fetches a manifest entry's full plaintext, verifying size and hash.
     async fn fetch_entry_text(
         &mut self,
         path: &str,
         entry: &crate::manifest::ManifestEntry,
     ) -> Result<Vec<u8>, EngineError> {
-        if entry.sz > MAX_FILE_BYTES {
+        if entry.sz > MAX_FILE_BYTES || entry.b.len() > MAX_CHUNKS {
             return Err(EngineError::BadState);
         }
         let mut plain = Vec::new();
-        for chunk in &entry.b {
+        for (index, chunk) in entry.b.iter().enumerate() {
             let blob_id: BlobId = chunk.parse().map_err(|_| EngineError::BadState)?;
             let part = self.fetch_blob_plain(blob_id, Kind::DataBlob).await?;
             plain.extend_from_slice(&part);
+            // Streaming bound (RC7/RM5): stop fetching once the running
+            // length reaches `sz` with chunks still listed, or passes
+            // it — a lying entry costs its path, never the round, and
+            // no allocation is sized from `sz` alone.
+            if plain.len() as u64 >= entry.sz && index + 1 < entry.b.len() {
+                return Err(EngineError::BadState);
+            }
+            if plain.len() as u64 > entry.sz {
+                return Err(EngineError::BadState);
+            }
         }
         if u64::try_from(plain.len()).unwrap_or(u64::MAX) != entry.sz
             || content_hash(&plain).to_string() != entry.h
@@ -836,8 +842,13 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let mut stopped = false;
         let mut pulled = 0usize;
         let mut next_cursor = start_cursor;
+        // Feed guard (RC7/RM11): a page whose next_cursor revisits any
+        // cursor already seen this round (including a two-cycle) fails
+        // the round promptly instead of holding it open.
+        let mut seen_cursors: BTreeSet<String> = BTreeSet::new();
         'pages: loop {
             let requested = next_cursor.clone();
+            seen_cursors.insert(requested.clone());
             let path = format!(
                 "/v1/vaults/{}/changes?since={requested}&limit=500",
                 self.session.vault_id
@@ -854,7 +865,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 .ok_or(EngineError::BadState)?
                 .to_string();
             let has_more = page["has_more"].as_bool() == Some(true);
-            if has_more && (changes.is_empty() || page_next == requested) {
+            if has_more && (changes.is_empty() || seen_cursors.contains(&page_next)) {
                 return Err(EngineError::BadState);
             }
             for change in changes {
@@ -993,11 +1004,20 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             (Side::Ours, &ours_entry),
             (Side::Theirs, &theirs_entry),
         ] {
-            if let Some(entry) = entry
-                && let Ok(bytes) = self.fetch_entry_text(path, entry).await
-                && let Ok(text) = String::from_utf8(bytes)
-            {
-                loader.insert(side, path, text);
+            if let Some(entry) = entry {
+                // A failed fetch while resolving heads aborts the round
+                // before any write (RC7/RM9) — never silently degraded
+                // to keep-both. A bad size/hash costs the path later at
+                // apply time, so those stay missing-text here.
+                match self.fetch_entry_text(path, entry).await {
+                    Ok(bytes) => {
+                        if let Ok(text) = String::from_utf8(bytes) {
+                            loader.insert(side, path, text);
+                        }
+                    }
+                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         let state1 = |entry: &Option<crate::manifest::ManifestEntry>| -> FileStates {
@@ -1198,6 +1218,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         local: &BTreeMap<String, LocalFile>,
         remote: &ResolvedRemote,
         skipped_dirty: &mut Vec<String>,
+        stopped_unknown_version: &mut bool,
         skip_copy_write: bool,
     ) -> Result<(), EngineError> {
         let path = plan.path.as_str();
@@ -1211,6 +1232,13 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     let bytes = match self.remote_bytes(path, entry, remote).await {
                         Ok(bytes) => bytes,
                         Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                            skipped_dirty.push(path.to_string());
+                            return Ok(());
+                        }
+                        Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
+                            // Unknown data version (RC7): path skipped
+                            // whole, push stops, rest of pull commits.
+                            *stopped_unknown_version = true;
                             skipped_dirty.push(path.to_string());
                             return Ok(());
                         }
@@ -1242,11 +1270,22 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         Ok(bytes) => bytes,
                         Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
                             skipped_dirty.push(path.to_string());
+                            skipped_dirty.push(copy_path.clone());
+                            return Ok(());
+                        }
+                        Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
+                            *stopped_unknown_version = true;
+                            skipped_dirty.push(path.to_string());
+                            skipped_dirty.push(copy_path.clone());
                             return Ok(());
                         }
                         Err(e) => return Err(e),
                     };
                     if !self.write_path(copy_path, &copy_bytes, "", false).await? {
+                        // Refused copy write skips the whole unit (RC7/RM10):
+                        // note and copy are one plan; the note is never
+                        // pushed over the remote version.
+                        skipped_dirty.push(path.to_string());
                         skipped_dirty.push(copy_path.clone());
                         return Ok(());
                     }
@@ -1419,33 +1458,43 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             };
             let resent_fold = fold(&resend_graph).ok();
             let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
-            self.signed_put(&path, &bytes).await?;
-            journal.sealed_manifest = None;
-            self.save_journal(&journal).await?;
-            // Resend commit (RC2): pin, base snapshot, roster/epoch and
-            // the snapshot counter advance exactly as if the first PUT
-            // had succeeded. Base texts are refetched by blob id when a
-            // later merge needs them (loader fill), not stored here.
-            state.head = Some(existing.clone());
-            state.snapshot = resent_files;
-            if !state.manifest_ids.contains(&existing) {
-                state.manifest_ids.push(existing.clone());
-            }
-            match (&node.snapshot, resent_fold.as_ref()) {
-                (Some(snapshot), _) => {
-                    state.roster = snapshot.roster.clone();
-                    state.since_snapshot = 0;
-                    state.epoch = state.epoch.max(node.epoch);
+            match self.signed_put(&path, &bytes).await {
+                Ok(()) => {
+                    journal.sealed_manifest = None;
+                    self.save_journal(&journal).await?;
+                    // Resend commit (RC2): pin, base snapshot, roster/epoch and
+                    // the snapshot counter advance exactly as if the first PUT
+                    // had succeeded. Base texts are refetched by blob id when a
+                    // later merge needs them (loader fill), not stored here.
+                    state.head = Some(existing.clone());
+                    state.snapshot = resent_files;
+                    if !state.manifest_ids.contains(&existing) {
+                        state.manifest_ids.push(existing.clone());
+                    }
+                    match (&node.snapshot, resent_fold.as_ref()) {
+                        (Some(snapshot), _) => {
+                            state.roster = snapshot.roster.clone();
+                            state.since_snapshot = 0;
+                            state.epoch = state.epoch.max(node.epoch);
+                        }
+                        (None, Some(folded)) if folded.heads.len() == 1 => {
+                            state.roster = folded.roster.clone();
+                            state.since_snapshot = folded.since_snapshot;
+                            state.epoch = state.epoch.max(folded.epoch);
+                        }
+                        _ => {}
+                    }
+                    self.save_state(&state).await?;
+                    report.published = existing.parse().ok();
                 }
-                (None, Some(folded)) if folded.heads.len() == 1 => {
-                    state.roster = folded.roster.clone();
-                    state.since_snapshot = folded.since_snapshot;
-                    state.epoch = state.epoch.max(folded.epoch);
+                Err(_) => {
+                    // Refused resend (RC7/RM6, decision 6): the pull still
+                    // runs and pull-commits; this round publishes nothing
+                    // (`pending_push` set) and the sealed manifest stays
+                    // journaled for the next round. Returns Ok, not Err.
+                    report.pending_push = true;
                 }
-                _ => {}
             }
-            self.save_state(&state).await?;
-            report.published = existing.parse().ok();
         }
         // Seed the rollback pin from the pairing anchor on first round.
         if state.head.is_none()
@@ -1588,9 +1637,21 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 && let Some(entry) = remote.files.get(path)
                 && !entry.b.is_empty()
             {
-                let bytes = self.fetch_entry_text(path, entry).await?;
-                if let Ok(text) = String::from_utf8(bytes) {
-                    loader.insert(Side::Theirs, path, text);
+                // Unknown-version / bad-entry fetches leave theirs
+                // unloaded: apply skips the path whole (RC7) instead of
+                // aborting the round here. Transport failures abort.
+                match self.fetch_entry_text(path, entry).await {
+                    Ok(bytes) => {
+                        if let Ok(text) = String::from_utf8(bytes) {
+                            loader.insert(Side::Theirs, path, text);
+                        }
+                    }
+                    Err(
+                        EngineError::BadState
+                        | EngineError::BlobHashMismatch { .. }
+                        | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_)),
+                    ) => {}
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -1611,30 +1672,9 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             date: &today,
         };
         let plans = plan_paths(&base_states, &ours_states, &theirs_states, &names, &loader)?;
-        // Header-version precheck for blobs the apply will fetch: an
-        // unknown version skips only its path (previous base kept) and
-        // stops the push; the rest of the pull still commits (§7.4 revision 7).
-        let mut version_skipped: BTreeSet<String> = BTreeSet::new();
-        for plan in &plans {
-            let needs_fetch = matches!(
-                plan.action,
-                PlannedAction::TakeTheirs | PlannedAction::ConflictCopy { .. }
-            );
-            if needs_fetch && let Some(entry) = remote.files.get(&plan.path) {
-                for chunk in &entry.b {
-                    let blob_id: BlobId = chunk.parse().map_err(|_| EngineError::BadState)?;
-                    match self.precheck_blob(blob_id).await {
-                        Ok(()) => {}
-                        Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
-                            version_skipped.insert(plan.path.clone());
-                            report.stopped_unknown_version = true;
-                            break;
-                        }
-                        Err(e) => return Err(e),
-                    }
-                }
-            }
-        }
+        // No header precheck (RC7): an unknown data version is met when
+        // the path is fetched at apply time — the path is skipped whole
+        // (previous base kept), the push stops, the rest commits.
         let mut working = old_snapshot.clone();
         for path in old_snapshot.keys() {
             if !remote.files.contains_key(path) && !local.contains_key(path) {
@@ -1726,10 +1766,6 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     kind,
                     copy_path: copy_path.clone(),
                 });
-            }
-            if version_skipped.contains(&plan.path) {
-                report.skipped_dirty.push(plan.path.clone());
-                continue;
             }
             let resulting_hash = match &plan.action {
                 PlannedAction::TakeTheirs => remote
@@ -1828,6 +1864,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     &local,
                     &remote,
                     &mut report.skipped_dirty,
+                    &mut report.stopped_unknown_version,
                     copy_reused,
                 )
                 .await?;
@@ -1960,7 +1997,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         state.local_index = post_index.clone();
         state.last_scan_ms = scan2_ms;
         self.save_state(&state).await?;
-        if stopped || self.read_only {
+        if stopped || report.stopped_unknown_version || report.pending_push || self.read_only {
             report.head = state.head.as_ref().and_then(|h| h.parse().ok());
             return Ok(report);
         }
