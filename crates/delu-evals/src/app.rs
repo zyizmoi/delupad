@@ -13,13 +13,14 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use delu_ai::{Confidence, DecisionUsage, JevGate, LlmFuture, RemoteSignals, Severity};
+use delu_ai::{Confidence, DecisionUsage, JevGate, LlmFuture, MicroUsd, RemoteSignals, Severity};
 use delu_ports::{HttpClient, HttpRequest, HttpResponse, PortError, PortFuture, SecretValue};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::cassette::find_secret_marker;
 use crate::dataset::Case;
+use crate::runner::Budget;
 
 /// The limits an automatic run applies in the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +60,8 @@ pub struct JevSignals<H> {
     http: H,
     key: SecretValue,
     spent: Mutex<(usize, f64)>,
+    /// The run's spend cap, when the decision calls cost money.
+    budget: Option<Budget>,
 }
 
 impl<H> JevSignals<H> {
@@ -69,7 +72,16 @@ impl<H> JevSignals<H> {
             http,
             key,
             spent: Mutex::new((0, 0.0)),
+            budget: None,
         }
+    }
+
+    /// Charges every decision call to `budget` (shared with the reader's calls) and makes no
+    /// call once it is reached. Use it whenever the decision client is live.
+    #[must_use]
+    pub fn with_budget(mut self, budget: Budget) -> Self {
+        self.budget = Some(budget);
+        self
     }
 
     /// Calls made and their list price in US dollars.
@@ -84,19 +96,38 @@ impl<H> JevSignals<H> {
 impl<H: HttpClient + Sync> SignalSource for JevSignals<H> {
     fn signals<'a>(&'a self, case: &'a Case) -> LlmFuture<'a, Result<RemoteSignals, String>> {
         Box::pin(async move {
+            if self.budget.as_ref().is_some_and(Budget::reached) {
+                return Err("spend cap reached".to_owned());
+            }
             let req = self
                 .gate
                 .build_request(&case.paragraph().text, TITLE, &self.key);
             let resp = self.http.send(req).await.map_err(|e| e.to_string())?;
+            let usage = DecisionUsage::from_response(&resp);
             let mut spent = self
                 .spent
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             spent.0 += 1;
-            spent.1 += DecisionUsage::from_response(&resp).map_or(0.0, |u| u.list_cost_usd);
+            spent.1 += usage.map_or(0.0, |u| u.list_cost_usd);
             drop(spent);
+            if let Some(b) = &self.budget {
+                b.charge(decision_cost(resp.is_success(), usage, b.cap()));
+            }
             JevGate::parse_response(&resp)
         })
+    }
+}
+
+/// What one decision call costs against the cap. A successful reply with no usage block counts
+/// as the whole cap, so the run stops rather than spend blind; a failed call costs nothing.
+fn decision_cost(success: bool, usage: Option<DecisionUsage>, cap: MicroUsd) -> MicroUsd {
+    match (success, usage) {
+        (false, _) => MicroUsd(0),
+        (true, None) => cap,
+        // Reason: a list price in dollars, never negative in practice; the cast saturates.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        (true, Some(u)) => MicroUsd((u.list_cost_usd.max(0.0) * 1_000_000.0).ceil() as u64),
     }
 }
 
@@ -273,6 +304,50 @@ mod tests {
                 })
             })
         }
+    }
+
+    struct Priced(std::sync::atomic::AtomicUsize);
+
+    impl HttpClient for Priced {
+        fn send(&self, _: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Box::pin(async {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: br#"{"answers":{"has_argumentative_claim":{"type":"noul","noul":0.9}},"usage":{"input_tokens":369,"output_tokens":58,"opencode":{"list_cost":1.0e-5}}}"#
+                        .to_vec(),
+                })
+            })
+        }
+    }
+
+    fn case() -> Case {
+        let p = r#"{"id":"a","category":"clean","split":"dev","text":"A plain note."}"#;
+        crate::Dataset::from_jsonl(p, r#"{"id":"a"}"#)
+            .unwrap()
+            .cases()[0]
+            .clone()
+    }
+
+    #[test]
+    fn live_decision_calls_charge_the_budget_and_stop_at_the_cap() {
+        let budget = Budget::decision_only(MicroUsd(10));
+        let s =
+            JevSignals::new(Priced(0.into()), SecretValue::new("k")).with_budget(budget.clone());
+        let c = case();
+        assert!(block_on(s.signals(&c)).is_ok());
+        assert_eq!(budget.spent(), MicroUsd(10), "the list price is charged");
+        assert!(block_on(s.signals(&c)).is_err(), "no call past the cap");
+        assert_eq!(s.http.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_decision_reply_without_usage_counts_as_the_whole_cap() {
+        let budget = Budget::decision_only(MicroUsd(1_000));
+        let s = JevSignals::new(Fixed, SecretValue::new("k")).with_budget(budget.clone());
+        let _ = block_on(s.signals(&case()));
+        assert!(budget.reached());
     }
 
     #[test]
