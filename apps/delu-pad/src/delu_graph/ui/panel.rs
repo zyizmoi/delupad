@@ -247,8 +247,57 @@ impl Workspace {
             .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
             .map(|e| e.id.clone());
         if let Some(id) = id {
+            self.seed_title_from_graph_label(&id, window);
             self.open(&id, window, cx);
         }
+    }
+
+    /// Title travels: seed from this note's label on the canvas, as last painted
+    /// (the anchor is its left middle; the box is its shaped width at 12 px).
+    /// No painted label (decluttered away) means no seed: the open is unseeded.
+    fn seed_title_from_graph_label(&mut self, id: &str, window: &Window) {
+        let Some(title) = self
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| crate::settings::display_title(&e.title))
+        else {
+            return;
+        };
+        let origin = self.gx.origin.get();
+        let anchor = self.gx.frame.borrow().as_ref().and_then(|f| {
+            f.labels
+                .iter()
+                .find(|l| {
+                    matches!(
+                        l.style,
+                        super::scene::LabelStyle::Note
+                            | super::scene::LabelStyle::NoteBold
+                            | super::scene::LabelStyle::NoteDim
+                    ) && l.text == title
+                })
+                .map(|l| l.p)
+        });
+        let Some([x, y]) = anchor else { return };
+        let label_size = px(12.);
+        let mut style = window.text_style();
+        style.font_family = crate::theme::ui_family().into();
+        style.font_size = label_size.into();
+        let run = style.to_run(title.len());
+        let w = window
+            .text_system()
+            .shape_line(title.clone().into(), label_size, &[run], None)
+            .width();
+        self.title_seed = Some(crate::design::title_travel::TitleSeed {
+            note: id.to_string(),
+            label: Bounds::new(
+                point(px(origin[0] + x), px(origin[1] + y) - px(8.5)),
+                size(w, px(17.)),
+            ),
+            size: label_size,
+            shown: title,
+            at: crate::design::motion::now(),
+        });
     }
 
     /// The preview's Open: open `rel` at its `block_ordinal`th block with `needle`
@@ -275,6 +324,7 @@ impl Workspace {
         let Some(id) = id else {
             return;
         };
+        self.seed_title_from_graph_label(&id, window);
         if !self.try_open(&id, window, cx) {
             return;
         }

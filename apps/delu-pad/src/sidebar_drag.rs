@@ -727,6 +727,7 @@ impl Workspace {
                 }
                 cx.notify();
             } else {
+                self.seed_title(id, &note, window);
                 self.open(&note, window, cx);
             }
             return;
@@ -772,6 +773,7 @@ impl Workspace {
             self.folder_drag.kick(id, 3.5);
             cx.notify();
         } else {
+            self.seed_title(id, id, window);
             self.open(id, window, cx);
         }
     }

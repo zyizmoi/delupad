@@ -1,4 +1,4 @@
-mod bidi;
+pub(crate) mod bidi;
 mod button;
 mod caption;
 pub(crate) mod catalogue;
