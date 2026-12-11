@@ -658,14 +658,16 @@ struct ChangeJson {
 /// Handles one request end to end. `now_ms` is the server clock (injected so
 /// the core reads no clock itself) and `rng` supplies challenge and pairing
 /// randomness; time and entropy are inputs, per the workspace rule.
+/// The request is taken by value so a blob PUT body moves into the store
+/// instead of being cloned (slice-5 review I4).
 pub fn handle<S: Store, R: RandomSource>(
     store: &mut S,
     cfg: &ServerConfig,
-    req: &Request,
+    mut req: Request,
     now_ms: i64,
     rng: &mut R,
 ) -> Response {
-    match handle_inner(store, cfg, req, now_ms, rng) {
+    match handle_inner(store, cfg, &mut req, now_ms, rng) {
         Ok(response) => response,
         Err(error) => error.into_response(),
     }
@@ -677,7 +679,7 @@ pub fn handle<S: Store, R: RandomSource>(
 fn handle_inner<S: Store, R: RandomSource>(
     store: &mut S,
     cfg: &ServerConfig,
-    req: &Request,
+    req: &mut Request,
     now_ms: i64,
     rng: &mut R,
 ) -> ApiResult<Response> {
@@ -878,19 +880,36 @@ fn handle_inner<S: Store, R: RandomSource>(
             if req.body.len() > limit {
                 return Err(ApiError::new(413, "too_large", "That object is too large."));
             }
-            let (status, seq) =
-                match store.put_blob(&vault_id, blob_id, req.body.clone(), kind_byte) {
-                    PutOutcome::Created { seq } => (201, seq),
-                    PutOutcome::ExistsSame { seq } => (200, seq),
-                    PutOutcome::Conflict => {
-                        return Err(ApiError::new(
-                            409,
-                            "blob_conflict",
-                            "That blob id already holds different bytes.",
-                        ));
+            let (status, seq) = match store.put_blob(
+                &vault_id,
+                blob_id,
+                std::mem::take(&mut req.body),
+                kind_byte,
+            ) {
+                // Staged pending. Stores without an external byte sink
+                // commit here and now; external-flush adapters (Worker
+                // R2) place the bytes after this call and commit then,
+                // rewriting the placeholder seq (0) in this response.
+                PutOutcome::CreatedPending | PutOutcome::ExistsPending => {
+                    if store.needs_external_flush() {
+                        (201, 0)
+                    } else {
+                        match store.commit_blob(&vault_id, &blob_id) {
+                            Some(seq) => (201, seq),
+                            None => return Err(internal()),
+                        }
                     }
-                    PutOutcome::VaultNotFound => return Err(vault_not_found()),
-                };
+                }
+                PutOutcome::ExistsSame { seq } => (200, seq),
+                PutOutcome::Conflict => {
+                    return Err(ApiError::new(
+                        409,
+                        "blob_conflict",
+                        "That blob id already holds different bytes.",
+                    ));
+                }
+                PutOutcome::VaultNotFound => return Err(vault_not_found()),
+            };
             Ok(Response::json(
                 status,
                 serde_json::json!({ "blob_id": blob_id.to_string(), "seq": seq }),

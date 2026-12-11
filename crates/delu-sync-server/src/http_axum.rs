@@ -511,7 +511,7 @@ fn run_core_inner(
         .rng
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    handle(&mut *store, &state.config, &core_request, now, &mut *rng)
+    handle(&mut *store, &state.config, core_request, now, &mut *rng)
 }
 
 // No background purge sweep here: the Store trait offers no vault

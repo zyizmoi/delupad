@@ -132,7 +132,13 @@ impl Harness {
 
     fn call(&mut self, req: &Request) -> Response {
         let mut rng = SequenceRandomSource::new(self.rng_bytes(64));
-        handle(&mut self.store, &self.config, req, self.now_ms, &mut rng)
+        handle(
+            &mut self.store,
+            &self.config,
+            req.clone(),
+            self.now_ms,
+            &mut rng,
+        )
     }
 
     fn rng_bytes(&mut self, len: usize) -> Vec<u8> {
