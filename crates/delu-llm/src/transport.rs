@@ -71,18 +71,25 @@ fn build_native() -> ReqwestClient {
 }
 
 /// Android: the platform verifier needs a JNI handle we do not have, so trust the bundled roots.
+/// Shared with `NativeHttp` (the model download), whose plain builder would otherwise select
+/// that verifier and panic when nothing initialized it.
 // Reason: see `native_client`.
 #[cfg(target_os = "android")]
 #[allow(deprecated)]
-fn build_native() -> ReqwestClient {
+pub(crate) fn android_client_config() -> std::result::Result<rustls::ClientConfig, rustls::Error> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+    rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
     .with_safe_default_protocol_versions()
-    .map(|b| b.with_root_certificates(roots).with_no_client_auth());
-    let built = config.ok().and_then(|cfg| {
+    .map(|b| b.with_root_certificates(roots).with_no_client_auth())
+}
+
+// Reason: see `native_client`.
+#[cfg(target_os = "android")]
+fn build_native() -> ReqwestClient {
+    let built = android_client_config().ok().and_then(|cfg| {
         reqwest::Client::builder()
             .use_preconfigured_tls(cfg)
             .redirect(reqwest::redirect::Policy::none())

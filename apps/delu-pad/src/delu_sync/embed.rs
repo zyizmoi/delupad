@@ -39,6 +39,10 @@ pub(crate) const MODEL_FILES: [ModelFile; 2] = [
     },
 ];
 
+/// What Settings and the graph say when the downloaded model cannot be loaded. The files are
+/// deleted, so "Try again" fetches a fresh copy instead of failing on the same bytes forever.
+pub(crate) const LOAD_FAILED_COPY: &str = "Similar passages are off: the model didn't load";
+
 /// The app's cache folder for the model (native; the web build keeps the model in
 /// the browser's private storage instead — `cache_dir()` on wasm32 resolves to the
 /// in-memory temp fallback, where no real file can live).
@@ -178,6 +182,21 @@ pub(crate) fn ensure(dir: &Path, files: &[ModelFile], net: &dyn Fetch) -> Result
     ensure_in(&FolderStore(dir), files, net)
 }
 
+/// Loads the model in `dir` for use. A model that cannot be loaded (truncated, corrupt or
+/// not a model at all) is deleted and reported with [`LOAD_FAILED_COPY`]: never a panic, and
+/// the next attempt re-downloads instead of tripping over the same bad bytes.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn load_model(dir: &Path) -> Result<std::sync::Arc<dyn delu_embed::Embedder>, String> {
+    delu_native::load_static_model(dir)
+        .map(|m| std::sync::Arc::new(m) as std::sync::Arc<dyn delu_embed::Embedder>)
+        .map_err(|_| {
+            for f in MODEL_FILES {
+                let _ = std::fs::remove_file(dir.join(f.name));
+            }
+            LOAD_FAILED_COPY.to_string()
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -289,6 +308,60 @@ mod tests {
         let dir = temp();
         let e = ensure(&dir, &[file_for(b"x")], &Down).unwrap_err();
         assert!(e.contains("offline"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn toy_weights() -> Vec<u8> {
+        let data: Vec<u8> = [0.0_f32, 0.0, 1.0, 0.0, 0.0, 1.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let header = format!(
+            r#"{{"embeddings":{{"dtype":"F32","shape":[3,2],"data_offsets":[0,{}]}}}}"#,
+            data.len()
+        );
+        let mut out = (header.len() as u64).to_le_bytes().to_vec();
+        out.extend(header.bytes());
+        out.extend(data);
+        out
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_good_model_loads() {
+        let dir = temp();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("model.safetensors"), toy_weights()).unwrap();
+        std::fs::write(dir.join("vocab.txt"), "[UNK]\na\nb\n").unwrap();
+        let model = load_model(&dir).unwrap();
+        assert_eq!(model.embed("b"), vec![0.0, 1.0]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_truncated_model_is_deleted_and_reported() {
+        let dir = temp();
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = toy_weights();
+        w.truncate(w.len() - 4);
+        std::fs::write(dir.join("model.safetensors"), w).unwrap();
+        std::fs::write(dir.join("vocab.txt"), "[UNK]\na\nb\n").unwrap();
+        assert_eq!(load_model(&dir).err().unwrap(), LOAD_FAILED_COPY);
+        assert!(!dir.join("model.safetensors").exists());
+        assert!(!dir.join("vocab.txt").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_garbage_model_is_deleted_and_reported() {
+        let dir = temp();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("model.safetensors"), b"junk").unwrap();
+        std::fs::write(dir.join("vocab.txt"), "a\n").unwrap();
+        assert_eq!(load_model(&dir).err().unwrap(), LOAD_FAILED_COPY);
+        assert!(!dir.join("model.safetensors").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -3197,7 +3197,11 @@ impl Workspace {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(c(Token::Ink2))
-                        .child(format!("Could not download the search model. {e}"))
+                        .child(if e == crate::delu_sync::embed::LOAD_FAILED_COPY {
+                            e.clone()
+                        } else {
+                            format!("Could not download the search model. {e}")
+                        })
                         .child(
                             div().flex().gap(px(6.)).mt(px(2.)).child(
                                 btn("gx-live-retry", "Try again")

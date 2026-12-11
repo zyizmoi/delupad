@@ -604,8 +604,16 @@ impl Workspace {
             EmbedPhase::Off | EmbedPhase::Downloading => {
                 ("Downloading from huggingface.co\u{2026}".to_owned(), false)
             }
+            EmbedPhase::Loading => ("Loading the model on this device\u{2026}".to_owned(), false),
             EmbedPhase::Ready => (goes("Ready. Search runs on this device."), false),
-            EmbedPhase::Failed(e) => (format!("Could not download from huggingface.co. {e}"), true),
+            EmbedPhase::Failed(e) => (
+                if e == super::embed::LOAD_FAILED_COPY {
+                    e.clone()
+                } else {
+                    format!("Could not download from huggingface.co. {e}")
+                },
+                true,
+            ),
         });
         div().flex().flex_col().gap(px(2.))
             .child(
