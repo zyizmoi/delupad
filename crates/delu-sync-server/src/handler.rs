@@ -157,7 +157,7 @@ impl Response {
 }
 
 /// The v1 vault-creation gate (§7.5).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub enum CreationGate {
     /// Anyone with a valid creator signature may create (self-host "none").
     Open,
@@ -167,6 +167,16 @@ pub enum CreationGate {
     /// Creation needs the operator's shared secret in the
     /// `X-Delu-Creation-Secret` header (base64url), constant-time compared.
     Secret(String),
+}
+
+impl core::fmt::Debug for CreationGate {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Open => f.write_str("Open"),
+            Self::Closed => f.write_str("Closed"),
+            Self::Secret(_) => f.write_str("Secret(REDACTED)"),
+        }
+    }
 }
 
 /// Rate and size limits (§7.5 abuse floor, hosted defaults).
@@ -202,7 +212,7 @@ impl Default for Limits {
 /// Server configuration. The origin is the server's own base URL as clients
 /// see it (`scheme://host[:port]`, no trailing slash needed — one is trimmed
 /// by the canonicalisation in `delu-crypt`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     /// This server's origin, bound into every signed request.
     pub origin: String,
@@ -214,6 +224,17 @@ pub struct ServerConfig {
     /// N2): adapters generate it from their RNG at boot and never store it
     /// with vault data. An all-zero secret refuses challenge issuance.
     pub challenge_secret: [u8; 32],
+}
+
+impl core::fmt::Debug for ServerConfig {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ServerConfig")
+            .field("origin", &self.origin)
+            .field("creation_gate", &self.creation_gate)
+            .field("limits", &self.limits)
+            .field("challenge_secret", &"REDACTED")
+            .finish()
+    }
 }
 
 const CLOCK_WINDOW_MS: i64 = 5 * 60 * 1000;
@@ -1182,8 +1203,13 @@ fn pairing_approve<S: Store>(
     // the stored wrap and strand the first joiner.
     if record.state == PairingState::Approved {
         let stored_wrap = record.wrap_sealed.clone().ok_or_else(internal)?;
-        let stored = verify_wrap_signature(&auth.record.ed_pub, ctx, &stored_wrap)
-            .map_err(|_| internal())?;
+        // Verify under the embedded approver key, not the caller's: a second
+        // enrolled device re-approving must compare pending records, not
+        // fail signature verification against its own key (verification N5).
+        let mut embedded_approver = [0u8; 32];
+        embedded_approver.copy_from_slice(stored_wrap.get(1..33).ok_or_else(internal)?);
+        let stored =
+            verify_wrap_signature(&embedded_approver, ctx, &stored_wrap).map_err(|_| internal())?;
         if stored != pending {
             return Err(ApiError::new(
                 409,
@@ -1218,7 +1244,12 @@ fn pairing_approve<S: Store>(
         }
         Err(_) => return Err(internal()),
     }
-    record.wrap_sealed = Some(wrap);
+    // Keep the first approver's wrap bytes: the joiner pinned that
+    // approver's fingerprint from the QR, so a re-approval by another
+    // enrolled device must not swap the wrap it collects (N5).
+    if record.state != PairingState::Approved {
+        record.wrap_sealed = Some(wrap);
+    }
     record.state = PairingState::Approved;
     record.expires_at_ms = now_ms.saturating_add(APPROVED_TTL_MS);
     store.update_pairing(record).map_err(|_| internal())?;

@@ -656,6 +656,41 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret() {
         (resp.status, error_code(&resp).as_str()),
         (409, "invalid_state")
     );
+    // A second enrolled device re-approving the same joiner with its own
+    // signature is idempotent (not 500, N5), and its wrap for a different
+    // joiner is still refused without replacing the stored wrap.
+    let b_wrap_same = seal_wrap(
+        &mut joiner_rng,
+        &key,
+        ctx,
+        &joiner.signing,
+        &payload,
+        &wrap_payload,
+    )
+    .unwrap();
+    let b_body = serde_json::json!({ "sealed_wrap": b64(&b_wrap_same) })
+        .to_string()
+        .into_bytes();
+    let req = joiner.signed_at("POST", &path, &b_body, h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    let b_wrap_other = seal_wrap(
+        &mut joiner_rng,
+        &key,
+        ctx,
+        &joiner.signing,
+        &other_payload,
+        &wrap_payload,
+    )
+    .unwrap();
+    let b_body = serde_json::json!({ "sealed_wrap": b64(&b_wrap_other) })
+        .to_string()
+        .into_bytes();
+    let req = joiner.signed_at("POST", &path, &b_body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "invalid_state")
+    );
 
     // The joiner collects the wrap once and unwraps it; a wrong pairing
     // secret fails the MAC; reads do not delete, the ack does (M3).
