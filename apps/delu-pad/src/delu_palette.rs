@@ -1092,7 +1092,7 @@ impl Workspace {
                         self.gx_open_loose(cx);
                     }
                     Act::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
-                    Act::Connections => self.gx_show_connections(cx),
+                    Act::Connections => self.gx_show_connections(window, cx),
                     Act::Speak => window.dispatch_action(Box::new(crate::voice::Speak), cx),
                     Act::TextBigger => self.zoom_text(Some(true), cx),
                     Act::TextSmaller => self.zoom_text(Some(false), cx),

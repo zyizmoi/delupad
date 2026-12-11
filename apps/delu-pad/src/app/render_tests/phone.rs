@@ -286,6 +286,73 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
     crate::delu_mobile::set_keyboard(0.);
 }
 
+/// Owner, 11 Dec 2026: tapping any button on the note page puts the soft keyboard
+/// down. The Links pill and Check me both blur the editor while the IME is up;
+/// with no soft keyboard up (a hardware keyboard, the desktop) the same taps
+/// dismiss nothing.
+#[gpui::test]
+fn note_page_buttons_dismiss_the_soft_keyboard(cx: &mut TestAppContext) {
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    // At desktop width the first open can land back on the folder page after a
+    // draw: open the note explicitly, as the Connections tests do.
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is listed"));
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    draw(cx, &ws, (1800., 900.));
+    let focus_editor = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            let focus = ed.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+        draw(cx, ws, (1800., 900.));
+        assert!(editor_focused(ws, cx), "the note is being typed in");
+    };
+    focus_editor(&ws, cx);
+    let hides = ws.read_with(cx, |w, _| w.mobile.keyboard_hides);
+    let links = cx.debug_bounds("tb-conn").expect("the Links pill");
+    cx.simulate_click(links.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1800., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.note_connections, "the Connections sheet opens");
+        assert_eq!(
+            w.mobile.keyboard_hides,
+            hides + 1,
+            "Links put the keyboard down"
+        );
+    });
+    assert!(
+        !editor_focused(&ws, cx),
+        "the editor blurred with the keyboard"
+    );
+    focus_editor(&ws, cx);
+    let check = cx.debug_bounds("reader-check").expect("Check me");
+    cx.simulate_click(check.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1800., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.mobile.keyboard_hides,
+            hides + 2,
+            "Check me put the keyboard down too"
+        );
+    });
+    assert!(!editor_focused(&ws, cx), "the editor blurred for Check me");
+    // No soft keyboard up: the same buttons dismiss nothing.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    focus_editor(&ws, cx);
+    let links = cx.debug_bounds("tb-conn").expect("the Links pill");
+    cx.simulate_click(links.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1800., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.mobile.keyboard_hides,
+            hides + 2,
+            "no soft keyboard up: nothing to dismiss"
+        );
+    });
+}
+
 /// Owner, 8 Dec 2026: after opening the sidebar and making a new note, the sidebar could not be
 /// closed. A finger's vertical scroll over the drawer's list (to find the new note) left an
 /// unclaimed pan in `DrawerFlow`; every later settle was then refused, so the drawer stayed on

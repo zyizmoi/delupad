@@ -511,11 +511,14 @@ impl MarginView {
         col = col.child(pill);
         // actions
         let act = |action: Action, id: String| {
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, _, window, cx| {
                 // the card must not shut under the button (QA 50 P2-2)
                 cx.stop_propagation();
                 let id = id.clone();
-                let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx));
+                let _ = this.ws.update(cx, |w, cx| {
+                    w.dismiss_soft_keyboard(window, cx);
+                    w.reader_act(&id, action, cx)
+                });
             })
         };
         let btn = |key: &'static str, label: &'static str, primary: bool| {

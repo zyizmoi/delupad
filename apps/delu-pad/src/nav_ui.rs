@@ -229,11 +229,12 @@ impl Workspace {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |w, _, _, cx| {
+                cx.listener(move |w, _, window, cx| {
                     w.nav_swallow = false;
                     if !enabled {
                         return;
                     }
+                    w.dismiss_soft_keyboard(window, cx);
                     let down = web_time::Instant::now();
                     w.nav_press = Some(cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(HOLD).await;

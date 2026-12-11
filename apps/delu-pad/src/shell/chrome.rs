@@ -162,7 +162,10 @@ pub(crate) fn sidebar_toggle(
                 {
                     crate::delu_settings::toggle_pages_popup(cx);
                 }
-                _ if layout.docked() => w.set_sidebar(!w.sidebar_open, cx),
+                _ if layout.docked() => {
+                    w.dismiss_soft_keyboard(window, cx);
+                    w.set_sidebar(!w.sidebar_open, cx)
+                }
                 _ => w.toggle_drawer(window, cx),
             }
             cx.notify();
