@@ -95,12 +95,15 @@ pub struct ChangeEntry {
     pub kind: u8,
 }
 
-/// Pairing session state machine (§7.2): open, joiner sealed in, approved
-/// (wrap waiting to be collected once), then the record is deleted.
+/// Pairing session state machine (§7.2): open, manual-PAKE message in,
+/// joiner sealed in, approved (wrap waiting to be collected once), then
+/// the record is deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairingState {
     /// Opened; no join message yet.
     Open,
+    /// The joiner's PAKE initiator message is stored (manual entry).
+    PakeStarted,
     /// The joiner's sealed message is stored.
     Joined,
     /// The approver's sealed wrap is stored for one collection.
@@ -121,6 +124,10 @@ pub struct PairingRecord {
     pub join_sealed: Option<Vec<u8>>,
     /// The sealed, signed wrap bytes, once approved.
     pub wrap_sealed: Option<Vec<u8>>,
+    /// The approver hello bytes (manual entry), until fetched once.
+    pub hello: Option<Vec<u8>>,
+    /// The joiner's PAKE initiator message bytes (manual entry), once submitted.
+    pub pake_msg_a: Option<Vec<u8>>,
     /// Session state.
     pub state: PairingState,
 }
