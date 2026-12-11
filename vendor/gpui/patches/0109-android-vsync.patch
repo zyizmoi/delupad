@@ -2,7 +2,7 @@ Android draws frames on the display's vsync, not on input events and a timer
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
-index fc3089b083934882fa5ca3805b75cd0ddba49f13..f5db9f48651e73f2e570784d97bdbc683c8cf0a9 100644
+index c33690c46e835202f3c3bfc60e15bec3b27c6cc3..9611d3889f70a62d641e7b20bbaee441aca304cf 100644
 --- a/crates/gpui_platform_android/src/android.rs
 +++ b/crates/gpui_platform_android/src/android.rs
 @@ -18,6 +18,7 @@ mod keystore;
@@ -22,7 +22,7 @@ index fc3089b083934882fa5ca3805b75cd0ddba49f13..f5db9f48651e73f2e570784d97bdbc68
  pub use jni_glue::{java_string_to_rust, with_activity};
  pub use platform::AndroidPlatform;
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index 411f97f9c1b49b4ebe4a38380356320ae9b0d3ac..ec7aa04e8c4b04ad74455365869056e472e82d18 100644
+index 3b1515fb8bc83a908e0103c81a9a33caec6e37bc..c69059d2ba7750e11ac94b8c15ac010020074d63 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
 @@ -3,7 +3,7 @@ use std::{
@@ -43,7 +43,7 @@ index 411f97f9c1b49b4ebe4a38380356320ae9b0d3ac..ec7aa04e8c4b04ad74455365869056e4
  };
  
  #[derive(Default)]
-@@ -303,12 +303,19 @@ impl Platform for AndroidPlatform {
+@@ -306,12 +306,19 @@ impl Platform for AndroidPlatform {
          // the loop can block indefinitely when nothing is happening.
          self.main_mailbox.set_waker(app.create_waker());
  
@@ -69,7 +69,7 @@ index 411f97f9c1b49b4ebe4a38380356320ae9b0d3ac..ec7aa04e8c4b04ad74455365869056e4
  
          loop {
              // Drain anything queued via dispatch_on_main_thread before yielding
-@@ -325,46 +332,36 @@ impl Platform for AndroidPlatform {
+@@ -328,46 +335,36 @@ impl Platform for AndroidPlatform {
                  launched = true;
              }
  
@@ -138,7 +138,7 @@ index 411f97f9c1b49b4ebe4a38380356320ae9b0d3ac..ec7aa04e8c4b04ad74455365869056e4
                          self.pump_input(&app);
                      } else {
                          self.handle_main_event(&app, main_event);
-@@ -372,40 +369,29 @@ impl Platform for AndroidPlatform {
+@@ -375,40 +372,29 @@ impl Platform for AndroidPlatform {
                  }
                  _ => {}
              });
@@ -197,7 +197,7 @@ index 411f97f9c1b49b4ebe4a38380356320ae9b0d3ac..ec7aa04e8c4b04ad74455365869056e4
          }
  
          if let Some(mut quit) = self.callbacks.borrow_mut().quit.take() {
-@@ -838,6 +824,16 @@ impl PlatformWindow for AndroidWindowHandle {
+@@ -841,6 +827,16 @@ impl PlatformWindow for AndroidWindowHandle {
      fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
          self.0.on_request_frame(callback)
      }
@@ -214,7 +214,7 @@ index 411f97f9c1b49b4ebe4a38380356320ae9b0d3ac..ec7aa04e8c4b04ad74455365869056e4
      fn on_input(
          &self,
          callback: Box<dyn FnMut(gpui::PlatformInput) -> gpui::DispatchEventResult>,
-@@ -957,12 +953,3 @@ impl<T> ContextFor<T> for Option<T> {
+@@ -960,12 +956,3 @@ impl<T> ContextFor<T> for Option<T> {
          self.ok_or_else(|| anyhow::anyhow!(msg))
      }
  }
@@ -489,10 +489,10 @@ index 0000000000000000000000000000000000000000..4df0d93e38782e46937987717d36b27f
 +    }
 +}
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index 9babb55cebca4e665e06389fe1dffec6fb941db6..d11eb6681fb13f8d8e7f64302598a4aba727eeb5 100644
+index be950b2f6117a313ca2adfb03a0772fe46b22def..149930099d079153943080848b45af4533341cd1 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
-@@ -223,8 +223,8 @@ pub(crate) struct AndroidWindow {
+@@ -227,8 +227,8 @@ pub(crate) struct AndroidWindow {
      /// Mirrors whether the surface is currently alive. Read by `draw` to skip
      /// frames that arrive after `surfaceDestroyed`.
      surface_alive: Cell<bool>,
@@ -503,7 +503,7 @@ index 9babb55cebca4e665e06389fe1dffec6fb941db6..d11eb6681fb13f8d8e7f64302598a4ab
      frame_demand: Arc<AtomicBool>,
      /// Wakes the app thread's looper when GPUI invalidates or presents outside a frame, so the
      /// sleeping loop in `AndroidPlatform::run` is not left waiting for an unrelated event.
-@@ -693,15 +693,20 @@ impl AndroidWindow {
+@@ -697,15 +697,20 @@ impl AndroidWindow {
          }
      }
  
@@ -529,7 +529,7 @@ index 9babb55cebca4e665e06389fe1dffec6fb941db6..d11eb6681fb13f8d8e7f64302598a4ab
      }
  
      pub(crate) fn dispatch_request_frame(&self, options: RequestFrameOptions) {
-@@ -1107,17 +1112,25 @@ impl PlatformWindow for AndroidWindow {
+@@ -1111,17 +1116,25 @@ impl PlatformWindow for AndroidWindow {
      }
  
      fn schedule_frame(&self) {

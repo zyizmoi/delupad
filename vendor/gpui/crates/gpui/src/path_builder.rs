@@ -371,55 +371,6 @@ impl PathBuilder {
             })
     }
 
-    /// The closed contours to fill, flattened into polygons (within
-    /// `tolerance` logical pixels), and the rule to fill them by: for
-    /// geometry the caller cuts before building a [`Path`] with
-    /// [`Path::from_polygons`]. Unlike [`Path`], this keeps each contour whole.
-    pub fn build_polygons(self, tolerance: f32) -> Result<(Vec<Vec<Point<f32>>>, FillRule), Error> {
-        let path = if let Some(transform) = self.transform {
-            self.raw.build().transformed(&transform)
-        } else {
-            self.raw.build()
-        };
-        let mut polys: Vec<Vec<Point<f32>>> = Vec::new();
-        let mut flat = Flattener { tolerance, polys: &mut polys, current: point(0.0, 0.0) };
-        let rule = match self.style {
-            PathStyle::Stroke(options) => {
-                if let Some(outline) = Self::stroked(&path, &options, self.dash_array.as_deref()) {
-                    let at = |p: tiny_skia_path::Point| point(p.x, p.y);
-                    for segment in outline.segments() {
-                        match segment {
-                            tiny_skia_path::PathSegment::MoveTo(p) => flat.move_to(at(p)),
-                            tiny_skia_path::PathSegment::LineTo(p) => flat.line_to(at(p)),
-                            tiny_skia_path::PathSegment::QuadTo(c, p) => flat.quad_to(at(c), at(p)),
-                            tiny_skia_path::PathSegment::CubicTo(c1, c2, p) => flat.cubic_to(at(c1), at(c2), at(p)),
-                            tiny_skia_path::PathSegment::Close => {}
-                        }
-                    }
-                }
-                FillRule::NonZero
-            }
-            PathStyle::Fill(options) => {
-                let at = |p: lyon_path::math::Point| point(p.x, p.y);
-                for event in path.iter() {
-                    match event {
-                        Event::Begin { at: p } => flat.move_to(at(p)),
-                        Event::Line { to, .. } => flat.line_to(at(to)),
-                        Event::Quadratic { ctrl, to, .. } => flat.quad_to(at(ctrl), at(to)),
-                        Event::Cubic { ctrl1, ctrl2, to, .. } => flat.cubic_to(at(ctrl1), at(ctrl2), at(to)),
-                        Event::End { .. } => {}
-                    }
-                }
-                options.fill_rule
-            }
-        };
-        polys.retain(|p| p.len() >= 3);
-        if polys.iter().flatten().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
-            bail!("path has a non-finite point");
-        }
-        Ok((polys, rule))
-    }
-
     /// Convert a lyon path into a fill, closing every subpath.
     fn fill_outline(path: &lyon_path::Path) -> Result<Vec<PathCurve>, Error> {
         let mut output = Outline::default();
@@ -464,18 +415,6 @@ impl Path {
         Self::from_curves(Vec::new(), FillRule::NonZero)
     }
 
-    /// Closed polygons (in logical pixels) as a path, filled by `fill_rule`.
-    pub fn from_polygons(polygons: &[Vec<Point<f32>>], fill_rule: FillRule) -> Self {
-        let mut outline = Outline::default();
-        for polygon in polygons.iter().filter(|p| p.len() >= 3) {
-            outline.move_to(polygon[0]);
-            for &p in &polygon[1..] {
-                outline.line_to(p);
-            }
-        }
-        Self::from_curves(outline.into_curves().unwrap_or_default(), fill_rule)
-    }
-
     /// This path scaled by `scale` (positive) about the origin, then moved by
     /// `offset`: exact for these curves, so a path can be built once and
     /// painted at other zooms and scroll positions.
@@ -506,41 +445,6 @@ impl Path {
     /// display scale.
     pub(crate) fn bin(&self, scale: f32) -> PathTiles {
         crate::path_winding::bin(&self.curves, self.even_odd, scale)
-    }
-}
-
-/// Collects flattened contours for [`PathBuilder::build_polygons`].
-struct Flattener<'a> {
-    tolerance: f32,
-    polys: &'a mut Vec<Vec<Point<f32>>>,
-    current: Point<f32>,
-}
-
-impl Flattener<'_> {
-    fn move_to(&mut self, p: Point<f32>) {
-        self.polys.push(vec![p]);
-        self.current = p;
-    }
-    fn line_to(&mut self, p: Point<f32>) {
-        if self.polys.is_empty() {
-            self.polys.push(vec![self.current]);
-        }
-        if let Some(poly) = self.polys.last_mut() {
-            poly.push(p);
-        }
-        self.current = p;
-    }
-    fn quad_to(&mut self, ctrl: Point<f32>, to: Point<f32>) {
-        let l = |p: Point<f32>| lyon_path::math::point(p.x, p.y);
-        let segment = QuadraticBezierSegment { from: l(self.current), ctrl: l(ctrl), to: l(to) };
-        segment.for_each_flattened(self.tolerance, &mut |line| self.line_to(point(line.to.x, line.to.y)));
-        self.current = to;
-    }
-    fn cubic_to(&mut self, ctrl1: Point<f32>, ctrl2: Point<f32>, to: Point<f32>) {
-        let l = |p: Point<f32>| lyon_path::math::point(p.x, p.y);
-        let segment = CubicBezierSegment { from: l(self.current), ctrl1: l(ctrl1), ctrl2: l(ctrl2), to: l(to) };
-        segment.for_each_flattened(self.tolerance, &mut |line| self.line_to(point(line.to.x, line.to.y)));
-        self.current = to;
     }
 }
 

@@ -4,10 +4,10 @@ gpui: Window::set_back_handler and set_back_enabled wrap the platform back hook
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index d4ddcf04eae1c0af1d6bef1b64131bc9c46d08fa..6e07f9a85cc52f28fd5c66db514f4351d2e5c13d 100644
+index 30a207c82c19f6426eb9ee34c04fb9838ed9a7dd..7fcccb4e684d8cdaba9a551cad5302e53113932c 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -7475,6 +7475,18 @@ impl Window {
+@@ -8028,6 +8028,18 @@ impl Window {
          self.platform_window.gpu_specs()
      }
  

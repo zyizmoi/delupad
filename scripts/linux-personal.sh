@@ -118,7 +118,7 @@ if (( clean )); then
   else
     echo "no *-personal-* artifacts in $out"
   fi
-  rm -f "$out/SHA256SUMS" || die "could not remove $out/SHA256SUMS"
+  rm -f "$out/SHA256SUMS-personal" || die "could not remove $out/SHA256SUMS-personal"
   # The bind-mounted target dir is large and holds compiled artifacts, which bake the key by
   # design, like the volume.
   if [ -d "$root/target/linux-personal" ]; then

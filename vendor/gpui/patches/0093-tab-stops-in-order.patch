@@ -2,7 +2,7 @@ Window::tab_stops: the last frame's tab stops in tab order, each handle once, so
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/tab_stop.rs b/crates/gpui/src/tab_stop.rs
-index 77427f3c32c0d6262481938078902fc5c042bac1..035381cb9c4a7d0dd30dcadd6aeb1efd520be192 100644
+index 85c65f54428b2cdb816c9fa0edeb2b695d8973d4..35f948cd9977cd0feb1993303394061c574a73a7 100644
 --- a/crates/gpui/src/tab_stop.rs
 +++ b/crates/gpui/src/tab_stop.rs
 @@ -150,6 +150,19 @@ impl TabStopMap {
@@ -26,10 +26,10 @@ index 77427f3c32c0d6262481938078902fc5c042bac1..035381cb9c4a7d0dd30dcadd6aeb1efd
          for node in nodes {
              match node {
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index f24801883319a1349eca0fbc587d446152f5aece..63efb72fb115a9eb012a10111f3fdbf8c4f56183 100644
+index c22550240ea2420a2d89b8dc05609264dbf9a8ae..30a207c82c19f6426eb9ee34c04fb9838ed9a7dd 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -2774,6 +2774,11 @@ impl Window {
+@@ -3111,6 +3111,11 @@ impl Window {
          }
      }
  

@@ -2,7 +2,7 @@ The Perf HUD times the platform draw, and the frame ring carries it
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/render_counts.rs b/crates/gpui/src/render_counts.rs
-index 80073facc3ac88654ccc64412dc9b5c9054f8530..7b7152da7441d93fcf4916ebee15952630681994 100644
+index c661c24d1b0f03bcab0d104b4f8a079966ce725a..1c9be0c9bf81565ee071e4602a6d1a4a628f5f87 100644
 --- a/crates/gpui/src/render_counts.rs
 +++ b/crates/gpui/src/render_counts.rs
 @@ -108,6 +108,9 @@ pub struct FrameSample {
@@ -46,10 +46,10 @@ index 80073facc3ac88654ccc64412dc9b5c9054f8530..7b7152da7441d93fcf4916ebee159526
  }
  
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 615818c0ca4f3b483bec94dd5f315256638c6be9..dc6938ea83af02e2c36389a790125c8688ec3bc6 100644
+index d60ef3bf39423896d0c8b53ddb74cd3d9be5bdbf..6bd861c82d4f044a84e286171429efbe3d7b8145 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -4398,15 +4398,19 @@ impl Window {
+@@ -4470,15 +4470,19 @@ impl Window {
      fn present(&mut self) {
          #[cfg(feature = "profiler")]
          let _foreground_turn = profiler::journal::foreground_turn();

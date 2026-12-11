@@ -163,15 +163,44 @@ fn delu_adjust(entries: &mut Vec<ClipboardEntry>) {
         ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
         _ => None,
     }).unwrap_or_default();
+    // Every read_from_clipboard caller pays for this, text-only fields too, on the UI thread:
+    // read the files only when they are few and small enough (repo review V01-04).
+    let fit = !files.is_empty()
+        && copied_images_fit(
+            &files
+                .iter()
+                .map(|f| std::fs::metadata(f).map_or(u64::MAX, |m| m.len()))
+                .collect::<Vec<_>>(),
+        );
     if !has_image && !files.is_empty() {
-        let images: Vec<_> = files.iter().map_while(|f| read_image_file(f)).collect();
-        if images.len() == files.len() {
+        let images: Vec<_> = if fit {
+            files.iter().map_while(|f| read_image_file(f)).collect()
+        } else {
+            Vec::new()
+        };
+        if fit && images.len() == files.len() {
             entries.extend(images);
         } else if !has_text {
             let text = files.iter().map(|f| f.to_string_lossy()).join("\n");
             entries.push(ClipboardEntry::String(ClipboardString::new(text)));
         }
     }
+}
+
+/// delu: the most copied image files a paste reads, each file's and the total byte cap. Beyond
+/// them the files paste as their paths, as other copied files do.
+const COPIED_IMAGES_MAX_FILES: usize = 16;
+const COPIED_IMAGE_MAX_BYTES: u64 = 20 * 1024 * 1024;
+const COPIED_IMAGES_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+
+/// delu: whether copied files of these sizes may be read as images on paste.
+fn copied_images_fit(sizes: &[u64]) -> bool {
+    sizes.len() <= COPIED_IMAGES_MAX_FILES
+        && sizes.iter().all(|&s| s <= COPIED_IMAGE_MAX_BYTES)
+        && sizes
+            .iter()
+            .try_fold(0u64, |sum, &s| sum.checked_add(s))
+            .is_some_and(|total| total <= COPIED_IMAGES_MAX_TOTAL_BYTES)
 }
 
 /// delu: a copied image file, read as the image it holds.
@@ -186,7 +215,7 @@ fn read_image_file(path: &std::path::Path) -> Option<ClipboardEntry> {
         "svg" => ImageFormat::Svg,
         _ => return None,
     };
-    let bytes = std::fs::read(path).map_err(|e| log::warn!("Failed to read copied image {path:?}: {e}")).ok()?;
+    let bytes = std::fs::read(path).map_err(|e| log::warn!("Failed to read a copied image: {e}")).ok()?;
     let id = hash(&bytes);
     Some(ClipboardEntry::Image(Image { format, bytes, id }))
 }
@@ -209,11 +238,24 @@ fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
         (40, 6) => 16,
         _ => 0,
     };
+    // The header fields come from whatever app owns the clipboard: checked arithmetic, and a
+    // palette no larger than the bit depth allows (repo review V01-05).
+    if bits <= 8 && used > 1 << bits {
+        return None;
+    }
     let colors = if used > 0 { used } else if bits <= 8 { 1 << bits } else { 0 };
-    let offset = 14 + header + masks + colors * 4;
+    let offset = colors
+        .checked_mul(4)?
+        .checked_add(masks)?
+        .checked_add(header)?
+        .checked_add(14)?;
+    let file_size = u32::try_from(dib.len()).ok()?.checked_add(14)?;
+    if offset > file_size {
+        return None;
+    }
     let mut bmp = Vec::with_capacity(14 + dib.len());
     bmp.extend_from_slice(b"BM");
-    bmp.extend_from_slice(&(14 + dib.len() as u32).to_le_bytes());
+    bmp.extend_from_slice(&file_size.to_le_bytes());
     bmp.extend_from_slice(&[0; 4]);
     bmp.extend_from_slice(&offset.to_le_bytes());
     bmp.extend_from_slice(dib);
@@ -515,4 +557,55 @@ impl Drop for LockedGlobal {
 pub(crate) fn read_raw_clipboard_text() -> Option<String> {
     let _clip = ClipboardGuard::open()?;
     get_clipboard_string(CF_UNICODETEXT.0 as u32)
+}
+
+#[cfg(test)]
+mod delu_tests {
+    use super::{copied_images_fit, dib_to_bmp};
+
+    fn dib(header: u32, bits: u16, compression: u32, used: u32, len: usize) -> Vec<u8> {
+        let mut d = vec![0u8; len.max(40)];
+        d[0..4].copy_from_slice(&header.to_le_bytes());
+        d[14..16].copy_from_slice(&bits.to_le_bytes());
+        d[16..20].copy_from_slice(&compression.to_le_bytes());
+        d[32..36].copy_from_slice(&used.to_le_bytes());
+        d
+    }
+
+    #[test]
+    fn a_plain_dib_gets_a_bmp_header() {
+        let bmp = dib_to_bmp(&dib(40, 24, 0, 0, 64)).unwrap();
+        assert_eq!(&bmp[0..2], b"BM");
+        assert_eq!(u32::from_le_bytes(bmp[2..6].try_into().unwrap()), 78);
+        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 54);
+    }
+
+    #[test]
+    fn a_palette_dib_counts_its_colors() {
+        let bmp = dib_to_bmp(&dib(40, 8, 0, 0, 40 + 256 * 4)).unwrap();
+        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 54 + 1024);
+    }
+
+    #[test]
+    fn hostile_header_fields_are_rejected_not_overflowed() {
+        // biClrUsed 0x40000000: colors * 4 overflows u32.
+        assert_eq!(dib_to_bmp(&dib(40, 8, 0, 0x4000_0000, 64)), None);
+        // More palette entries than 8 bits allow.
+        assert_eq!(dib_to_bmp(&dib(40, 8, 0, 257, 64)), None);
+        // A header size near u32::MAX.
+        assert_eq!(dib_to_bmp(&dib(u32::MAX, 24, 0, 0, 64)), None);
+        // A 32-bit DIB claiming a huge palette: the pixels would start past the data.
+        assert_eq!(dib_to_bmp(&dib(40, 32, 0, 0x0100_0000, 64)), None);
+        // Too short for a header.
+        assert_eq!(dib_to_bmp(&[40, 0, 0]), None);
+    }
+
+    #[test]
+    fn few_small_files_are_read_many_or_large_are_not() {
+        assert!(copied_images_fit(&[1_000_000; 3]));
+        assert!(!copied_images_fit(&[1_000; 17]));
+        assert!(!copied_images_fit(&[30 * 1024 * 1024]));
+        assert!(!copied_images_fit(&[15 * 1024 * 1024; 5]));
+        assert!(!copied_images_fit(&[u64::MAX, u64::MAX]));
+    }
 }
