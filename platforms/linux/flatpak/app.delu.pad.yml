@@ -1,0 +1,74 @@
+# Delu Pad Flatpak manifest (app id app.delu.pad).
+#
+# Personal bundle now, Flathub base later. The binary is the one the existing
+# reproducible Linux builds produce (scripts/linux-personal.sh for the owner's
+# x86_64 bundle, scripts/linux-build.sh --profile test for VM test bundles):
+# platforms/linux/package-linux.sh packs it as a tarball (bin/, share/), and
+# scripts/linux-flatpak.sh stages that tarball here as delu-pad-src.tar.gz
+# (git-ignored; never commit it) and runs flatpak-builder in a container.
+# Packaging the prebuilt tarball is the simpler sound path for a personal
+# build: the key bake, the glibc/OpenSSL handling and the version stamp stay
+# exactly as the AppImage path already proved them, and no cargo network or
+# Rust SDK extension runs inside the Flatpak build. A Flathub submission
+# swaps the archive source for a git source plus vendored crates and the
+# org.freedesktop.Sdk.Extension.rust-stable extension; nothing else changes.
+#
+# Runtime: org.freedesktop.Platform, not GNOME. GPUI draws with Wayland/X11,
+# Vulkan and fontconfig directly and needs no GTK; the freedesktop runtime
+# already carries Mesa, the Vulkan loader, Wayland, X11, fontconfig and
+# OpenSSL, and is a smaller download on the Surface Go. 25.08 is a supported
+# branch with a long runway (24.08 went end-of-life in 2026); bump it here
+# and in scripts/linux-flatpak.sh together.
+#
+# Permissions, and what the user sees:
+# - Wayland, with X11 fallback (--socket=fallback-x11 is inert where the
+#   compositor is Wayland-only). GPU via --device=dri (Mesa/Vulkan in the
+#   runtime; software Vulkan still works without hardware).
+# - Network for AI providers and the on-device model download (--share=network).
+# - The notes folder only through the file-chooser portal: GPUI's Linux
+#   prompt_for_paths already speaks org.freedesktop.portal.FileChooser
+#   (vendor/gpui), so "Add to Sidebar" shows the desktop's own folder picker
+#   and the app then reads and writes the picked folder through the document
+#   portal (/run/user/<uid>/doc/...). The grant persists across launches, so
+#   the folder reopens on its own; there is deliberately no
+#   --filesystem=home and no xdg-documents grant. First run needs no picker:
+#   the bundled Demo library seeds into the app's private home
+#   (~/.var/app/app.delu.pad), which only the sandbox can reach.
+# - API keys: the Linux secret store talks Secret Service over the session
+#   bus (crates/delu-native keychain.rs, zbus-secret-service), hence
+#   --talk-name=org.freedesktop.secrets. The personal bundle's baked provider
+#   key needs no keychain entry; keys the user adds in Settings land in the
+#   desktop's Secret Service (gnome-keyring/KWallet), with the encrypted-file
+#   fallback inside the app's private data when no service is running.
+# - --socket=pulseaudio for voice capture (the mic), routed by the portal-less
+#   PulseAudio socket proxy; camera-free build, nothing else is shared.
+# - --share=ipc is the standard companion of the display sockets.
+app-id: app.delu.pad
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: delu-pad
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.secrets
+modules:
+  - name: delu-pad
+    buildsystem: simple
+    sources:
+      - type: archive
+        path: delu-pad-src.tar.gz
+        strip-components: 1
+      - type: file
+        path: app.delu.pad.metainfo.xml
+    build-commands:
+      - install -Dm755 bin/delu-pad -t /app/bin
+      - install -Dm755 bin/delu -t /app/bin
+      - install -Dm644 share/applications/app.delu.pad.desktop -t /app/share/applications
+      - cp -a share/icons/hicolor /app/share/icons/
+      - install -Dm644 LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY.md -t /app/share/doc/delu-pad
+      - install -Dm644 app.delu.pad.metainfo.xml -t /app/share/metainfo
