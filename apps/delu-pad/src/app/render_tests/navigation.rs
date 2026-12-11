@@ -1091,6 +1091,74 @@ fn picking_a_version_in_the_note_sheet_previews_it_and_closes_the_sheet(cx: &mut
     );
 }
 
+/// At phone width the preview banner stacks and the history drawer starts below
+/// it, so Restore this version stays reachable and works (the wide banner's
+/// DRAWER_W reserve squeezed it under the drawer at 390dp).
+#[gpui::test]
+fn restore_this_version_is_reachable_at_phone_width(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst marker alpha.\n");
+    let id = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note is open");
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the first version saves"),
+            "the first version is written"
+        );
+    });
+    cx.simulate_input(" beta");
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        w.flush(cx);
+    });
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the second version saves"),
+            "the edited text is a second version"
+        );
+    });
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
+    let older = versions[1].name.clone();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_history(&id, window, cx);
+            w.preview_version(&older, window, cx);
+        })
+    });
+    draw(cx, &ws, (390., 844.));
+    let restore = cx
+        .debug_bounds("history-restore")
+        .expect("Restore this version");
+    let drawer = cx
+        .debug_bounds("history-drawer")
+        .expect("the history drawer");
+    assert!(
+        restore.bottom() <= drawer.top(),
+        "390: Restore clears the drawer instead of drawing under it: {restore:?} vs {drawer:?}"
+    );
+    cx.simulate_click(restore.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.preview.is_none()),
+        "the restore leaves the preview"
+    );
+    let shown = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        crate::docinfo::doc_text(&ed.read(cx).core.doc)
+    });
+    assert!(
+        shown.contains("First marker alpha") && !shown.contains("beta"),
+        "the older version is live again: {shown:?}"
+    );
+}
+
 /// "#" in the palette lists the library's tags with counts, not one note (QA 29).
 #[gpui::test]
 fn a_hash_in_the_palette_lists_the_tags(cx: &mut TestAppContext) {
