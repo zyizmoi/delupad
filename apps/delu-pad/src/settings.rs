@@ -835,12 +835,20 @@ pub fn paper_refresh(cx: &mut App) {
         return;
     }
     let hot = thermal_hot(cx);
-    let task = cx
-        .background_executor()
-        .spawn(async move { crate::delu_reader::env::power() });
+    let task = cx.background_executor().spawn(async move {
+        // Android's "Remove animations" switch rides the same throttled read (slice 5).
+        #[cfg(target_os = "android")]
+        let animations = crate::android::power::animations_off();
+        #[cfg(not(target_os = "android"))]
+        let animations: Option<bool> = None;
+        (crate::delu_reader::env::power(), animations)
+    });
     cx.spawn(async move |cx| {
-        let (_on_battery, low_power) = task.await;
+        let ((_on_battery, low_power), animations) = task.await;
         PAPER_BUSY.store(false, Ordering::Relaxed);
+        if let Some(off) = animations {
+            crate::design::motion::set_os_reduced(off);
+        }
         let signals = crate::design::paper::PowerSignals {
             low_power,
             hot: Some(hot),
