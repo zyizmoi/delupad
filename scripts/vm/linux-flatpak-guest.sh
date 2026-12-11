@@ -228,7 +228,22 @@ if [ "$portal_ok" = 1 ]; then
   wtype_key -k Return; sleep 2
 else
   step relaunch-after-portal 0 "portal grant not proved; fallback in-place open"
-  if launch_open app-relaunch.log; then sleep 5; step folder-access-fallback 1 "probe note opened in place via --filesystem override (NOT portal)"; else step folder-access-fallback 0 "fallback launch failed"; fi
+  if launch_open app-relaunch.log; then sleep 6; else step folder-access-fallback 0 "fallback launch failed"; fi
+  # The file opens in its own window behind the main one; focus it by con-id.
+  wtype_key -k Escape; sleep 1
+  probe_win=$(swaymsg -t get_tree 2>/dev/null | python3 -c '
+import json, sys
+def walk(n):
+    if "Probe" in (n.get("name") or ""):
+        print(n["id"]); sys.exit(0)
+    for c in n.get("nodes", []) + n.get("floating_nodes", []):
+        walk(c)
+walk(json.load(sys.stdin))' 2>/dev/null || true)
+  log "probe window con_id=${probe_win:-none}"
+  [ -n "$probe_win" ] && swaymsg "[con_id=$probe_win] focus" >/dev/null 2>&1 || true
+  sleep 2
+  if [ -n "$probe_win" ]; then step folder-access-fallback 1 "probe window con_id $probe_win focused (in-place open, NOT portal)"; else step folder-access-fallback 0 "no Probe window in tree (see shot-04b)"; fi
+  shot shot-04b-fallback-open.png
 fi
 click 700 320
 wtype " Flatpak VM sentence marker-9917 settles." 2>/dev/null
