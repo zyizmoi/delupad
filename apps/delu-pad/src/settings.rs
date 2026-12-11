@@ -97,6 +97,11 @@ pub fn paragraph_focus() -> bool {
         PARAGRAPH_FOCUS.load(Ordering::Relaxed)
     }
 }
+/// Titles travel is on (empty is the default; "off" turns it off). The Motion level
+/// gates it separately (Playful only, in `title_travel::eligible`).
+pub fn title_travel_on() -> bool {
+    prefs().title_travel != "off"
+}
 /// A UI string: Delu Pad is English-only, so this is `en`. The first argument is the upstream
 /// (Delu Pad) Chinese key, kept so call sites stay mergeable.
 pub fn tr(_zh: &'static str, en: &'static str) -> &'static str {
@@ -200,6 +205,11 @@ pub struct Preferences {
     /// black; empty (the default) is today's warm dark. A new key: no schema bump.
     #[serde(default)]
     pub dark_style: String,
+    /// Title travels (docs/plans/title-travels.md): empty (the default) is on, "off" is off.
+    /// A new key needs no schema bump: a missing key takes this default. Playful only
+    /// either way (the Motion level gates it in `title_travel::eligible`).
+    #[serde(default)]
+    pub title_travel: String,
     /// 快捷新建 (⌘N) 的默认类型: "doc", "markdown", or empty to repeat the last one.
     pub new_default: String,
     /// The type last created from the 新建 menu: "doc" or "markdown" (empty before any).
@@ -340,6 +350,7 @@ impl Default for Preferences {
             motion: String::new(),
             paper: String::new(),
             dark_style: String::new(),
+            title_travel: String::new(),
             new_default: String::new(),
             last_new: String::new(),
             search_engine: String::new(),
@@ -3617,7 +3628,7 @@ impl Workspace {
                     segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
                         crate::design::paper::still(),
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
-                row(tr("纸面模式", "Paper mode"), Some(tr("开启：界面不动、光标静止、滚动整页翻、黑白墨色。自动：设备省电或过热时停动画和光标闪烁。", "On: nothing moves, the caret holds still, scrolling turns whole pages and ink is black on white. Auto: motion and the caret stop while the device saves power or runs hot.").into()), {
+                row(tr("纸面模式", "Paper mode"), Some(tr("开启：界面不动、光标静止、滚动整页翻、黑白墨色。自动：设备省电或过热时停动画和光标闪烁。", "On: nothing moves, the caret holds still, scrolling turns whole pages and ink is black on white. Auto: motion and the device saves power or runs hot.").into()), {
                     let pref = crate::design::paper::PaperPref::from_setting(&prefs().paper);
                     let words = paper_setting_words();
                     let sel = words.iter().position(|w| *w == pref.to_setting()).unwrap_or(0);
@@ -3628,6 +3639,24 @@ impl Workspace {
                     let control = segmented("paper-mode", &[tr("关闭", "Off"), tr("自动", "Auto"), tr("开启", "On")], sel,
                         |w, i, cx| w.set_pref(|p| p.paper = words[i].into(), cx), cx);
                     control
+                }).into_any_element(),
+                row(tr("标题随行", "Titles travel"), Some(tr(if crate::design::motion::level() == crate::design::motion::Level::Playful {
+                    "打开笔记时，标题会从列表滑到页面上。"
+                } else {
+                    "需要把动画设为活泼。"
+                }, if crate::design::motion::level() == crate::design::motion::Level::Playful {
+                    "A note's title glides from the list to the page when you open it."
+                } else {
+                    "Needs Motion set to Playful."
+                }).into()), {
+                    let on = title_travel_on();
+                    let enabled = crate::design::motion::level() == crate::design::motion::Level::Playful;
+                    switch("pref-title-travel", on)
+                        .disabled(!enabled)
+                        .when(enabled, |s| s.on_click(cx.listener(|w, _, _, cx| {
+                            let next = if title_travel_on() { "off" } else { "" };
+                            w.set_pref(|p| p.title_travel = next.into(), cx);
+                        })))
                 }).into_any_element(),
             ]))
             // 界面, then 文档: each font before its size, and the document theme last.

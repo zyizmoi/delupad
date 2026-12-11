@@ -931,6 +931,7 @@ impl Render for TextField {
             cache: self.cache.clone(),
             reflow: None,
             reflow_anim: None,
+            travel: None,
             hidden: None,
             cache_id: None,
             paint_glyphs: true,

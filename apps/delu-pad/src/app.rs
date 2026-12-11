@@ -731,6 +731,16 @@ pub struct Workspace {
     /// first frame that happens to draw the editor (a tab whose first frame lands after a freeze
     /// restarted the fade, web QA 74 N1).
     note_arrive: Option<(String, Instant)>,
+    /// Title travels: where the last row open came from, set by the row's handler
+    /// just before `open` and consumed when the note lands; `None` at rest.
+    title_seed: Option<crate::design::title_travel::TitleSeed>,
+    /// A title travel in progress (240 ms), cleared when it lands or is cancelled.
+    title_travel: Option<crate::design::title_travel::TitleTravel>,
+    /// Row label boxes by note id, recorded by each visible row's prepaint canvas
+    /// (bounded: cleared whole past 512 entries, rows re-record as drawn).
+    pub(crate) title_labels: std::rc::Rc<
+        std::cell::RefCell<std::collections::HashMap<String, (Bounds<Pixels>, String, Pixels)>>,
+    >,
     /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
     pub(crate) chrome_epoch: u32,
     /// The traffic lights have been put on the header row's middle after the window showed.
@@ -1381,6 +1391,11 @@ impl Workspace {
             last_viewport: None,
             margin_shape: crate::delu_mobile::metrics::MarginShape::Column,
             note_arrive: None,
+            title_seed: None,
+            title_travel: None,
+            title_labels: std::rc::Rc::new(std::cell::RefCell::new(
+                std::collections::HashMap::new(),
+            )),
             font_menu_closing: false,
             theme_menu_last: Default::default(),
             pref_menu_last: Default::default(),
@@ -2244,6 +2259,13 @@ impl Workspace {
         let _s = crate::devtools::span("try-open");
         #[cfg(feature = "perf-hud")]
         gpui::render_counts::set_trigger("note:open");
+        // Title travels: a seed for another note, or one left over from a deferred
+        // open that landed late, never travels. (Back/Forward and links set no seed.)
+        if self.title_seed.as_ref().is_some_and(|s| {
+            s.note != id || crate::design::motion::since(s.at) > std::time::Duration::from_secs(2)
+        }) {
+            self.title_seed = None;
+        }
         // Another page asked for while a big one is read (the one on screen included): that one
         // is not opened when it is ready.
         if self.opening.as_deref().is_some_and(|o| o != id) {
@@ -2544,6 +2566,9 @@ impl Workspace {
         // draw the editor: a tab whose first editor frame lands after a resize (or a pinned
         // clock) must not fade the note in again (web QA 74 N1).
         self.note_arrive = Some((id.to_string(), crate::design::motion::now()));
+        if let Some(ed) = self.editor.clone() {
+            self.begin_title_travel(id, &ed, cx);
+        }
         self.reader_open(window, cx);
         self.graph_open(cx);
         // Pasted images belong to this document's top-level folder, and it has its own look.
@@ -4202,6 +4227,196 @@ impl Workspace {
         }
     }
 
+    /// Title travels: a row handler records where its open came from, just before
+    /// `open` (the unit tests in `design/title_travel.rs` cover the eligibility).
+    pub(crate) fn seed_title(&mut self, label_id: &str, note_id: &str, window: &Window) {
+        use crate::design::motion;
+        self.title_seed = self
+            .title_labels
+            .borrow()
+            .get(label_id)
+            .map(
+                |(bounds, text, size)| crate::design::title_travel::TitleSeed {
+                    note: note_id.to_string(),
+                    label: *bounds,
+                    size: *size,
+                    shown: crate::design::title_travel::shown_text(
+                        text,
+                        *size,
+                        bounds.size.width,
+                        window,
+                    ),
+                    at: motion::now(),
+                },
+            );
+    }
+
+    /// Title travels: at the note's landing (where `note_arrive` is set), start the
+    /// travel when the seed is fresh, matches this note and is eligible; the editor
+    /// hides the travelling prefix from its first frame.
+    fn begin_title_travel(&mut self, id: &str, editor: &Entity<Editor>, cx: &mut Context<Self>) {
+        use crate::design::motion;
+        self.title_travel = None;
+        let Some(seed) = self.title_seed.take() else {
+            return;
+        };
+        if seed.note != id {
+            return;
+        }
+        let ed = editor.read(cx);
+        let title = ed.core.doc.title.text.clone();
+        let Some(bytes) = crate::design::title_travel::eligible(
+            &seed,
+            &title,
+            motion::level(),
+            crate::settings::title_travel_on(),
+        ) else {
+            return;
+        };
+        let dim = if self.focus_mode.on() && ed.core.sel.head.block != delu_doc::editor::core::TITLE
+        {
+            0.4
+        } else {
+            1.
+        };
+        let travel = crate::design::title_travel::TitleTravel {
+            note: id.to_string(),
+            title,
+            from: seed.label,
+            from_size: seed.size,
+            bytes,
+            start: motion::now(),
+            land: std::rc::Rc::new(std::cell::Cell::new(None)),
+            line: std::rc::Rc::new(std::cell::RefCell::new(None)),
+            last_land: None,
+            frames: 0,
+            dim,
+        };
+        let paint = crate::editor::text::TitleTravelPaint {
+            bytes,
+            late: 0.,
+            land: travel.land.clone(),
+            line: travel.line.clone(),
+        };
+        editor.update(cx, |e, cx| {
+            e.set_title_travel(paint);
+            cx.notify();
+        });
+        self.title_travel = Some(travel);
+    }
+
+    /// Title travels: end the travel (landed, cancelled, or superseded) and let the
+    /// header paint the whole title again on this frame.
+    fn end_title_travel(&mut self, cx: &mut Context<Self>) {
+        self.title_travel = None;
+        if let Some(e) = &self.editor {
+            e.update(cx, |e, cx| {
+                e.clear_title_travel();
+                cx.notify();
+            });
+        }
+    }
+
+    /// Title travels, once per frame: cancel on time, note change, a title typed
+    /// over, a moved landing (resize, scroll, sidebar) or an off-screen destination;
+    /// else advance the editor's late fade and hand back the overlay element.
+    fn title_travel_step(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::design::motion;
+        let travel = self.title_travel.as_mut()?;
+        let title_moved = self
+            .editor
+            .as_ref()
+            .is_none_or(|e| e.read(cx).core.doc.title.text != travel.title);
+        let land = travel.land.get();
+        let moved = match (land, travel.last_land) {
+            (Some(p), Some(last)) => {
+                (p.x - last.x).abs() > px(0.5) || (p.y - last.y).abs() > px(0.5)
+            }
+            _ => false,
+        };
+        if travel.done()
+            || self.current.as_deref() != Some(travel.note.as_str())
+            || title_moved
+            || moved
+            || (land.is_none() && travel.frames > 0)
+        {
+            self.end_title_travel(cx);
+            return None;
+        }
+        if let Some(p) = land {
+            travel.last_land = Some(p);
+        }
+        travel.frames += 1;
+        let t = travel.progress();
+        let late = crate::design::title_travel::late_opacity(t);
+        if let Some(e) = &self.editor {
+            e.update(cx, |e, cx| {
+                e.set_title_travel_late(late);
+                cx.notify();
+            });
+        }
+        let (from, from_size, start, bytes, dim) = (
+            travel.from,
+            travel.from_size,
+            travel.start,
+            travel.bytes,
+            travel.dim,
+        );
+        let land_cell = travel.land.clone();
+        let line_cell = travel.line.clone();
+        let computed = std::rc::Rc::new(std::cell::Cell::new((
+            gpui::TransformationMatrix::unit(),
+            0f32,
+        )));
+        let to_size = px(crate::editor_theme::title().size);
+        let lh = px(crate::editor_theme::title().line_height);
+        let overlay = canvas(
+            {
+                let computed = computed.clone();
+                let land_cell = land_cell.clone();
+                move |_, window, _| {
+                    let Some(origin) = land_cell.get() else {
+                        return;
+                    };
+                    let t = (motion::since(start).as_secs_f32() / motion::MEDIUM.as_secs_f32())
+                        .clamp(0., 1.);
+                    computed.set(crate::design::title_travel::frame(
+                        from,
+                        from_size,
+                        origin,
+                        to_size,
+                        t,
+                        window.scale_factor(),
+                    ));
+                }
+            },
+            move |_, _, window, cx| {
+                window.request_animation_frame();
+                let Some(origin) = land_cell.get() else {
+                    return;
+                };
+                let Some(shaped) = line_cell.borrow().clone() else {
+                    return;
+                };
+                let (matrix, opacity) = computed.get();
+                if opacity <= 0. {
+                    return;
+                }
+                let (prefix, _) = shaped.split_at(bytes.min(shaped.len()));
+                window.with_element_opacity(Some(opacity * dim), |w| {
+                    let _ = prefix.paint_transformed(origin, lh, matrix, w, cx);
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        Some(deferred(overlay).with_priority(10).into_any_element())
+    }
+
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A reported width belongs to the frame that reported it: the measured wrapper sets it in
         // its prepaint, and the next frame must not lay out from it before that wrapper runs
@@ -4721,6 +4936,9 @@ impl Workspace {
         }
         // the note's opening fade start, before the editor's element borrows it (one per note)
         let arrive_at = self.editor.is_some().then(|| self.note_arrive_at());
+        // Title travels: advance or cancel the copy before the editor element is
+        // built, so this frame's header paint already hides the travelling prefix.
+        let travel_overlay = self.title_travel_step(window, cx);
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
@@ -5653,6 +5871,7 @@ impl Workspace {
             .children(mobile_layer)
             .children(outline_sheet)
             .children(toast)
+            .children(travel_overlay)
             // the theme blink (design/motion.md): a flat veil for 240 ms after a theme change, then nothing
             .children(crate::design::motion::veil(window))
             .children(perf_hud)
