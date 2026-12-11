@@ -641,6 +641,15 @@ impl Workspace {
         let ringed = self.tree_lit.as_deref() == Some(id);
         // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
         let hover = super::env(cx).input.hover();
+        // Title travels: this row's label box, recorded at prepaint for the seed.
+        let label_box = (!is_refused && (key == "doc" || key.ends_with("-note"))).then(|| {
+            (
+                self.title_labels.clone(),
+                id.to_string(),
+                label.clone(),
+                px(m.font),
+            )
+        });
         let sel_name = format!("tr-{key}-{id}");
         div()
             .relative()
@@ -702,6 +711,7 @@ impl Workspace {
                     .child(
                         div()
                             .overflow_hidden()
+                            .relative()
                             .text_ellipsis()
                             // the path is a file, so it is mono where the row has no sentence under it
                             .when(is_refused && !two, |d| {
@@ -713,7 +723,23 @@ impl Workspace {
                             .when(cfg!(test) && is_refused, |d| {
                                 d.debug_selector(|| "refused-row".into())
                             })
-                            .child(label),
+                            .child(label)
+                            .when_some(label_box, |d, (labels, key, text, size)| {
+                                d.child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            let mut m = labels.borrow_mut();
+                                            if m.len() > 512 {
+                                                m.clear();
+                                            }
+                                            m.insert(key.clone(), (bounds, text.clone(), size));
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                            }),
                     )
                     .children(sub.map(|s| {
                         div()
@@ -822,6 +848,7 @@ impl Workspace {
                     let from_drawer = w.mobile.drawer;
                     w.mobile.drawer = false;
                     w.mobile.notify_layer(cx);
+                    w.seed_title(&open_id, &open_id, window);
                     if from_drawer {
                         w.open_from_drawer(&open_id, window, cx);
                     } else {

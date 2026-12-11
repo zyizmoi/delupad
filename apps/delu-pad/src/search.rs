@@ -444,6 +444,7 @@ impl Workspace {
         };
         // The editor finds its first hit without regard to case.
         let q = q.to_lowercase();
+        self.seed_title(&id, &id, window);
         self.close_search(window, cx);
         self.open(&id, window, cx);
         if let Some(ed) = &self.editor {
