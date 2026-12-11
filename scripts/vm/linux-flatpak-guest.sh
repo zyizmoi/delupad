@@ -233,13 +233,15 @@ tesseract "$OUT/shot-04a-before-type.png" stdout tsv 2>/dev/null \
   | awk -F '\t' '$12 ~ /Skip/ { printf "%d %d\n", $7 + $9 / 2, $8 + $10 / 2; exit }' \
   > "$WORK/skip-xy.txt" || true
 read -r sx sy < "$WORK/skip-xy.txt" || true
-if [ -n "${sx:-}" ] && [ -n "${sy:-}" ]; then log "Skip tour OCR at $sx $sy"; click "$sx" "$sy"; sleep 1; fi
-click 364 412; sleep 2
-shot shot-04b-after-skip.png
-if tesseract "$OUT/shot-04b-after-skip.png" stdout 2>/dev/null | grep -qi "Skip tour"; then
-  log "tour still up after Skip clicks; clicking measured center again"
-  click 364 412; sleep 2; shot shot-04c-after-skip2.png
-fi
+for round in 1 2 3; do
+  if [ -n "${sx:-}" ] && [ -n "${sy:-}" ]; then log "Skip tour OCR at $sx $sy (round $round)"; click "$sx" "$sy"; sleep 1; fi
+  wtype_key -k Escape; sleep 1
+  click 364 412; sleep 1
+  wtype_key -k Escape; sleep 1
+  shot "shot-04skip-$round.png"
+  if ! tesseract "$OUT/shot-04skip-$round.png" stdout 2>/dev/null | grep -qi "Skip tour"; then log "tour gone after round $round"; break; fi
+  log "tour still up after round $round"
+done
 # Close any palette the earlier probe/seek clicks opened, focus the editor
 # body, and confirm via OCR before typing (typing into the palette was the
 # run-12 failure: marker never reached the note).
