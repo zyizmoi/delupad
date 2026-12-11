@@ -892,6 +892,34 @@ fn base_text_of(store: &dyn SyncStateStore, vault_id: &VaultId, path: &str) -> V
         .unwrap()
         .unwrap_or_default()
 }
+
+/// Replays the append-only journal (RC6) and returns its live apply
+/// intents as JSON values (Intent replaces by path, Commit marks,
+/// DropIntent removes — the engine's replay semantics).
+fn journal_intents_of(store: &dyn SyncStateStore, vault_id: &VaultId) -> Vec<serde_json::Value> {
+    let counter: u64 = futures::executor::block_on(store.get(&format!("journal/{vault_id}/seq")))
+        .unwrap()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0);
+    let mut intents: Vec<serde_json::Value> = Vec::new();
+    for seq in 0..counter {
+        let key = format!("journal/{vault_id}/log/{seq:020}");
+        let Some(bytes) = futures::executor::block_on(store.get(&key)).unwrap() else {
+            continue;
+        };
+        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        if let Some(intent) = record.get("Intent") {
+            let path = intent["path"].as_str().unwrap_or_default().to_string();
+            intents.retain(|i| i["path"].as_str() != Some(path.as_str()));
+            intents.push(intent.clone());
+        } else if let Some(drop) = record.get("DropIntent") {
+            let path = drop["path"].as_str().unwrap_or_default();
+            intents.retain(|i| i["path"].as_str() != Some(path));
+        }
+    }
+    intents
+}
 #[allow(clippy::too_many_arguments)]
 fn put_data(
     h: &Harness,
@@ -1978,11 +2006,11 @@ fn n3_stale_apply_intent_never_honoured_against_new_remote() {
         "kill at the state save aborts the round"
     );
     round(&mut eb);
-    let journal = state_json(&state_b, &format!("journal/{vault_id}"));
+    let intents = journal_intents_of(&state_b, &vault_id);
     assert_eq!(
-        journal["apply_intents"].as_array().map_or(1, Vec::len),
+        intents.len(),
         0,
-        "no intent survives a round that needed no plan for the path: {journal}"
+        "no intent survives a round that needed no plan for the path: {intents:?}"
     );
     seed(
         &vault_a,
@@ -2317,7 +2345,6 @@ fn n6_unknown_data_version_stops_push_same_round() {
 /// N7 (RI3): a first pull larger than the per-minute GET limit makes
 /// progress every round and completes in a bounded number of rounds.
 #[test]
-#[ignore = "slice4-rc: RC6"]
 fn n7_first_pull_over_get_limit_makes_progress() {
     let _g = serial();
     let limits = Limits {
@@ -2410,7 +2437,6 @@ fn n7_first_pull_over_get_limit_makes_progress() {
 /// an idle round writes (almost) nothing. Reference-library (2,000-note)
 /// numbers are this budget scaled x4; see the root-cause doc.
 #[test]
-#[ignore = "slice4-rc: RC6"]
 #[allow(clippy::too_many_lines)]
 fn n8_state_write_budget_first_sync_and_idle() {
     let _g = serial();
@@ -2515,7 +2541,6 @@ fn n8_state_write_budget_first_sync_and_idle() {
 /// deltas (the reference library shape) peaks within budget: one running
 /// map per chain/head/ancestor, not one map per manifest.
 #[test]
-#[ignore = "slice4-rc: RC6"]
 fn n9_fold_memory_budget_at_reference_size() {
     use delu_sync::graph::{GraphManifest, fold};
     use delu_sync::manifest::{DeltaManifest, ManifestEntry, SnapshotManifest};
@@ -2648,7 +2673,6 @@ impl BinaryVault {
 /// N10 push (RI4): a first push of ~20 MiB peaks within budget (the vault
 /// must not be held whole, let alone twice).
 #[test]
-#[ignore = "slice4-rc: RC6"]
 fn n10_first_push_memory_budget() {
     let _g = serial();
     let mut s = BinaryVault::fresh();
@@ -2679,7 +2703,6 @@ fn n10_first_push_memory_budget() {
 /// base copies are retained for binary files (only `.md` merges read a
 /// base text).
 #[test]
-#[ignore = "slice4-rc: RC6"]
 fn n10_first_pull_memory_budget_and_no_binary_base_copies() {
     let _g = serial();
     let mut s = BinaryVault::fresh();
@@ -3803,202 +3826,214 @@ fn property_random_interleavings_converge_no_lost_text_no_self_conflict() {
         changes_per_min: 1_000_000,
         ..Limits::default()
     };
-    let h = Harness::with_limits(limits);
-    let mut op_rng: u64 = 0x5eed_1234_9876_5432;
-    let mut next = move |modulus: u64| -> usize {
-        usize::try_from(xor_next(&mut op_rng) % modulus).unwrap_or(0)
-    };
-    // Build three devices: A creates, B and C pair.
-    let mut devices: Vec<PropDevice> = Vec::new();
-    let make = |seed_rng: u64, name: &'static str, vault_id: VaultId| PropDevice {
-        secrets: MemorySecretStore::new(),
-        state: ProbeStore::default(),
-        vault: KillVault::new(),
-        rng: LcgRandom::new(seed_rng),
-        vault_id,
-        history: RecordingHistory::default(),
-        name,
-    };
-    let (mut rng_a0, secrets_a0) = (LcgRandom::new(11), MemorySecretStore::new());
-    let vault_a0 = MemoryVault::new();
-    seed(&vault_a0, "a.md", b"header\n\npara one\n\npara two\n");
-    seed(&vault_a0, "b.md", b"b header\n\nb para\n");
-    seed(&vault_a0, "img.bin", &[9u8, 9, 9, 9]);
-    let mut client_a = h.client(&secrets_a0, &mut rng_a0, "Laptop");
-    let mut created = create_sync(&mut client_a);
-    let vault_id = created.session.vault_id;
-    let mut dev_a = make(11, "Laptop", vault_id);
-    dev_a.secrets = secrets_a0;
-    dev_a.vault.inner = vault_a0;
-    dev_a.rng = rng_a0;
-    let secrets_phone = MemorySecretStore::new();
-    let mut rng_phone = LcgRandom::new(22);
-    let session_phone = pair_device(
-        &h,
-        &dev_a.secrets,
-        &secrets_phone,
-        &mut dev_a.rng,
-        &mut rng_phone,
-        &mut created.session,
-        "Phone",
-    );
-    let _ = session_phone;
-    let mut dev_phone = make(22, "Phone", vault_id);
-    dev_phone.secrets = secrets_phone;
-    dev_phone.rng = rng_phone;
-    let secrets_tablet = MemorySecretStore::new();
-    let mut rng_tablet = LcgRandom::new(33);
-    let session_tablet = pair_device(
-        &h,
-        &dev_a.secrets,
-        &secrets_tablet,
-        &mut dev_a.rng,
-        &mut rng_tablet,
-        &mut created.session,
-        "Tablet",
-    );
-    let _ = session_tablet;
-    let mut dev_tablet = make(33, "Tablet", vault_id);
-    dev_tablet.secrets = secrets_tablet;
-    dev_tablet.rng = rng_tablet;
-    devices.push(dev_a);
-    devices.push(dev_phone);
-    devices.push(dev_tablet);
-    drop(created);
-    // NOTE: pair_device enrolled B/C identities into the *passed* secret
-    // stores; PropDevice reloads sessions from its own copies above.
-    for d in &mut devices {
-        tick(&h, 2_000);
-        let _ = prop_sync(&h, d);
-    }
-    let mut tokens: Vec<String> = Vec::new();
-    let mut person_deleted: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut token_counter = 0usize;
-    let mut sync_counter = 0usize;
-    for _step in 0..90 {
-        let dev_idx = next(3);
-        let op = next(100);
-        let d = &mut devices[dev_idx];
-        if op < 55 {
-            // Person edit: append a unique token, or rewrite the first line.
-            let file = if next(10) < 8 { "a.md" } else { "b.md" };
-            token_counter += 1;
-            let token = format!("TOK{token_counter:04}");
-            let cur = read_text(&d.vault.inner, file);
-            let new_text = if next(2) == 0 {
-                format!("{cur}{token} appended by {}\n", d.name)
-            } else {
-                let rest = cur.split_once('\n').map_or("", |(_, r)| r);
-                format!("{token} first line by {}\n{rest}", d.name)
-            };
-            tokens.push(token);
-            seed(&d.vault.inner, file, new_text.as_bytes());
-        } else if op < 65 {
-            // Person delete: tokens only in this file are exempt below.
-            let file = if next(2) == 0 { "a.md" } else { "b.md" };
-            if let Some(cur) = read(&d.vault.inner, file) {
-                let text = String::from_utf8_lossy(&cur).to_string();
-                for t in &tokens {
-                    if text.contains(t.as_str()) {
-                        person_deleted.insert(t.clone());
-                    }
-                }
-                rm(&d.vault.inner, file);
-            }
-        } else if op < 72 {
-            // Person recreate with a fresh token.
-            let file = if next(2) == 0 { "a.md" } else { "b.md" };
-            token_counter += 1;
-            let token = format!("TOK{token_counter:04}");
-            tokens.push(token.clone());
-            seed(
-                &d.vault.inner,
-                file,
-                format!("{token} fresh file\n").as_bytes(),
-            );
-        } else if op < 80 {
-            // Person binary edit (convergence only; tokens are text).
-            token_counter += 1;
-            let byte = u8::try_from(token_counter % 250).unwrap_or(0) + 1;
-            seed(&d.vault.inner, "img.bin", &[byte; 24]);
-        } else {
-            // Sync a device, sometimes under a fault at an enumerated
-            // save point (state/journal puts, vault mutations, PUTs).
-            let target = next(3);
-            let fault = sync_counter % 6;
-            sync_counter += 1;
-            match fault {
-                1 => h.arm_data_put_failure(1 + i64::try_from(sync_counter % 2).unwrap_or(0)),
-                2 => h.arm_manifest_failure(),
-                3 => devices[target].state.arm_fail_at(1 + sync_counter % 6),
-                4 => devices[target].vault.arm(1 + sync_counter % 3),
-                5 => devices[target]
-                    .state
-                    .fail_next_state_put
-                    .store(true, Ordering::SeqCst),
-                _ => {}
-            }
-            tick(&h, 1_000 + i64::try_from(next(5_000)).unwrap_or(0));
-            let _ = prop_sync(&h, &mut devices[target]);
-        }
-    }
-    // Quiesce: disarm everything and round until settled.
-    for d in &mut devices {
-        d.state.arm_fail_at(0);
-        d.vault.arm(0);
-    }
-    h.arm_data_put_failure(0);
-    let mut last_reports: Vec<RoundReport> = Vec::new();
-    for _ in 0..10 {
-        last_reports.clear();
+    // Seed count (RC6): each seed runs the full 90-step scenario below
+    // with its own op sequence. Default stays small for CI; run locally
+    // with DELU_SYNC_PROPERTY_SEEDS=2000 (or more) for the full sweep.
+    let seed_count: u64 = std::env::var("DELU_SYNC_PROPERTY_SEEDS")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(4)
+        .max(1);
+    for seed_idx in 0..seed_count {
+        let h = Harness::with_limits(limits.clone());
+        let mut op_rng: u64 =
+            0x5eed_1234_9876_5432u64.wrapping_add(seed_idx.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut next = move |modulus: u64| -> usize {
+            usize::try_from(xor_next(&mut op_rng) % modulus).unwrap_or(0)
+        };
+        // Build three devices: A creates, B and C pair.
+        let mut devices: Vec<PropDevice> = Vec::new();
+        let make = |seed_rng: u64, name: &'static str, vault_id: VaultId| PropDevice {
+            secrets: MemorySecretStore::new(),
+            state: ProbeStore::default(),
+            vault: KillVault::new(),
+            rng: LcgRandom::new(seed_rng),
+            vault_id,
+            history: RecordingHistory::default(),
+            name,
+        };
+        let (mut rng_a0, secrets_a0) = (LcgRandom::new(11), MemorySecretStore::new());
+        let vault_a0 = MemoryVault::new();
+        seed(&vault_a0, "a.md", b"header\n\npara one\n\npara two\n");
+        seed(&vault_a0, "b.md", b"b header\n\nb para\n");
+        seed(&vault_a0, "img.bin", &[9u8, 9, 9, 9]);
+        let mut client_a = h.client(&secrets_a0, &mut rng_a0, "Laptop");
+        let mut created = create_sync(&mut client_a);
+        let vault_id = created.session.vault_id;
+        let mut dev_a = make(11, "Laptop", vault_id);
+        dev_a.secrets = secrets_a0;
+        dev_a.vault.inner = vault_a0;
+        dev_a.rng = rng_a0;
+        let secrets_phone = MemorySecretStore::new();
+        let mut rng_phone = LcgRandom::new(22);
+        let session_phone = pair_device(
+            &h,
+            &dev_a.secrets,
+            &secrets_phone,
+            &mut dev_a.rng,
+            &mut rng_phone,
+            &mut created.session,
+            "Phone",
+        );
+        let _ = session_phone;
+        let mut dev_phone = make(22, "Phone", vault_id);
+        dev_phone.secrets = secrets_phone;
+        dev_phone.rng = rng_phone;
+        let secrets_tablet = MemorySecretStore::new();
+        let mut rng_tablet = LcgRandom::new(33);
+        let session_tablet = pair_device(
+            &h,
+            &dev_a.secrets,
+            &secrets_tablet,
+            &mut dev_a.rng,
+            &mut rng_tablet,
+            &mut created.session,
+            "Tablet",
+        );
+        let _ = session_tablet;
+        let mut dev_tablet = make(33, "Tablet", vault_id);
+        dev_tablet.secrets = secrets_tablet;
+        dev_tablet.rng = rng_tablet;
+        devices.push(dev_a);
+        devices.push(dev_phone);
+        devices.push(dev_tablet);
+        drop(created);
+        // NOTE: pair_device enrolled B/C identities into the *passed* secret
+        // stores; PropDevice reloads sessions from its own copies above.
         for d in &mut devices {
             tick(&h, 2_000);
-            match prop_sync(&h, d) {
-                Ok(r) => last_reports.push(r),
-                Err(e) => panic!("convergence round failed: {e}"),
+            let _ = prop_sync(&h, d);
+        }
+        let mut tokens: Vec<String> = Vec::new();
+        let mut person_deleted: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let mut token_counter = 0usize;
+        let mut sync_counter = 0usize;
+        for _step in 0..90 {
+            let dev_idx = next(3);
+            let op = next(100);
+            let d = &mut devices[dev_idx];
+            if op < 55 {
+                // Person edit: append a unique token, or rewrite the first line.
+                let file = if next(10) < 8 { "a.md" } else { "b.md" };
+                token_counter += 1;
+                let token = format!("TOK{token_counter:04}");
+                let cur = read_text(&d.vault.inner, file);
+                let new_text = if next(2) == 0 {
+                    format!("{cur}{token} appended by {}\n", d.name)
+                } else {
+                    let rest = cur.split_once('\n').map_or("", |(_, r)| r);
+                    format!("{token} first line by {}\n{rest}", d.name)
+                };
+                tokens.push(token);
+                seed(&d.vault.inner, file, new_text.as_bytes());
+            } else if op < 65 {
+                // Person delete: tokens only in this file are exempt below.
+                let file = if next(2) == 0 { "a.md" } else { "b.md" };
+                if let Some(cur) = read(&d.vault.inner, file) {
+                    let text = String::from_utf8_lossy(&cur).to_string();
+                    for t in &tokens {
+                        if text.contains(t.as_str()) {
+                            person_deleted.insert(t.clone());
+                        }
+                    }
+                    rm(&d.vault.inner, file);
+                }
+            } else if op < 72 {
+                // Person recreate with a fresh token.
+                let file = if next(2) == 0 { "a.md" } else { "b.md" };
+                token_counter += 1;
+                let token = format!("TOK{token_counter:04}");
+                tokens.push(token.clone());
+                seed(
+                    &d.vault.inner,
+                    file,
+                    format!("{token} fresh file\n").as_bytes(),
+                );
+            } else if op < 80 {
+                // Person binary edit (convergence only; tokens are text).
+                token_counter += 1;
+                let byte = u8::try_from(token_counter % 250).unwrap_or(0) + 1;
+                seed(&d.vault.inner, "img.bin", &[byte; 24]);
+            } else {
+                // Sync a device, sometimes under a fault at an enumerated
+                // save point (state/journal puts, vault mutations, PUTs).
+                let target = next(3);
+                let fault = sync_counter % 6;
+                sync_counter += 1;
+                match fault {
+                    1 => h.arm_data_put_failure(1 + i64::try_from(sync_counter % 2).unwrap_or(0)),
+                    2 => h.arm_manifest_failure(),
+                    3 => devices[target].state.arm_fail_at(1 + sync_counter % 6),
+                    4 => devices[target].vault.arm(1 + sync_counter % 3),
+                    5 => devices[target]
+                        .state
+                        .fail_next_state_put
+                        .store(true, Ordering::SeqCst),
+                    _ => {}
+                }
+                tick(&h, 1_000 + i64::try_from(next(5_000)).unwrap_or(0));
+                let _ = prop_sync(&h, &mut devices[target]);
             }
         }
-    }
-    // One more round each must report no conflicts.
-    for d in &mut devices {
-        tick(&h, 2_000);
-        let r = prop_sync(&h, d).expect("settled round");
-        assert!(
-            r.conflicts.is_empty(),
-            "settled round reports no conflicts: {r:?}"
-        );
-    }
-    let vaults: Vec<&MemoryVault> = devices.iter().map(|d| &d.vault.inner).collect();
-    assert_converged(&vaults);
-    // No self-conflicts anywhere.
-    for v in &vaults {
-        for p in ls(v) {
-            if std::path::Path::new(&p)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-            {
-                let t = read_text(v, &p);
-                assert!(!has_self_conflict(&t), "self-conflict callout in {p}");
+        // Quiesce: disarm everything and round until settled.
+        for d in &mut devices {
+            d.state.arm_fail_at(0);
+            d.vault.arm(0);
+        }
+        h.arm_data_put_failure(0);
+        let mut last_reports: Vec<RoundReport> = Vec::new();
+        for _ in 0..10 {
+            last_reports.clear();
+            for d in &mut devices {
+                tick(&h, 2_000);
+                match prop_sync(&h, d) {
+                    Ok(r) => last_reports.push(r),
+                    Err(e) => panic!("convergence round failed: {e}"),
+                }
             }
         }
-    }
-    // No lost text.
-    let mut haystack: Vec<u8> = Vec::new();
-    for v in &vaults {
-        for p in ls(v) {
-            haystack.extend_from_slice(&read(v, &p).unwrap_or_default());
+        // One more round each must report no conflicts.
+        for d in &mut devices {
+            tick(&h, 2_000);
+            let r = prop_sync(&h, d).expect("settled round");
+            assert!(
+                r.conflicts.is_empty(),
+                "settled round reports no conflicts: {r:?}"
+            );
         }
-    }
-    for d in &devices {
-        haystack.extend_from_slice(&d.history.all_bytes());
-    }
-    for token in &tokens {
-        if person_deleted.contains(token) {
-            continue;
+        let vaults: Vec<&MemoryVault> = devices.iter().map(|d| &d.vault.inner).collect();
+        assert_converged(&vaults);
+        // No self-conflicts anywhere.
+        for v in &vaults {
+            for p in ls(v) {
+                if std::path::Path::new(&p)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                {
+                    let t = read_text(v, &p);
+                    assert!(!has_self_conflict(&t), "self-conflict callout in {p}");
+                }
+            }
         }
-        assert!(
-            haystack.windows(token.len()).any(|w| w == token.as_bytes()),
-            "lost text: {token} is in no final file and no history recording"
-        );
+        // No lost text.
+        let mut haystack: Vec<u8> = Vec::new();
+        for v in &vaults {
+            for p in ls(v) {
+                haystack.extend_from_slice(&read(v, &p).unwrap_or_default());
+            }
+        }
+        for d in &devices {
+            haystack.extend_from_slice(&d.history.all_bytes());
+        }
+        for token in &tokens {
+            if person_deleted.contains(token) {
+                continue;
+            }
+            assert!(
+                haystack.windows(token.len()).any(|w| w == token.as_bytes()),
+                "lost text: {token} is in no final file and no history recording"
+            );
+        }
     }
 }
