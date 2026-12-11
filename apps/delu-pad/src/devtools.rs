@@ -1563,7 +1563,6 @@ mod native {
             let _: () = msg_send![app, activateIgnoringOtherApps: true];
             let nil: *mut Object = std::ptr::null_mut();
             let _: () = msg_send![win, makeKeyAndOrderFront: nil];
-            let _: () = msg_send![win, orderFront: nil];
         }
     }
 
