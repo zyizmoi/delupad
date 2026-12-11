@@ -104,14 +104,7 @@ pub enum Token {
 }
 
 impl Token {
-    /// Every token, in table order.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "test-only: the token test walks every design token"
-        )
-    )]
+    /// Every token, in table order (the converted colour table is built from it).
     pub const ALL: [Token; 19] = [
         Token::Paper,
         Token::Paper2,
@@ -210,13 +203,36 @@ fn pick(is_dark: bool, ink: bool, black_style: bool, t: Token) -> Hsla {
     }
 }
 
+/// Every token's light and dark colour, converted from OKLCH once rather than on every paint
+/// (A06-13). Indexed like [`Token::ALL`].
+static CONVERTED: std::sync::LazyLock<Vec<(Hsla, Hsla)>> = std::sync::LazyLock::new(|| {
+    Token::ALL
+        .iter()
+        .map(|t| {
+            let (l, d) = t.oklch();
+            (l.to_hsla(), d.to_hsla())
+        })
+        .collect()
+});
+
+fn converted(t: Token) -> (Hsla, Hsla) {
+    Token::ALL
+        .iter()
+        .position(|x| *x == t)
+        .and_then(|i| CONVERTED.get(i).copied())
+        .unwrap_or_else(|| {
+            let (l, d) = t.oklch();
+            (l.to_hsla(), d.to_hsla())
+        })
+}
+
 /// The token in the light look.
 pub fn light(t: Token) -> Hsla {
-    t.oklch().0.to_hsla()
+    converted(t).0
 }
 /// The token in the dark look.
 pub fn dark(t: Token) -> Hsla {
-    t.oklch().1.to_hsla()
+    converted(t).1
 }
 /// The token in the look the window draws (`theme::dark()`): the paper ink set under Paper
 /// mode, black page surfaces under the black dark style.
@@ -515,6 +531,15 @@ mod tests {
         );
         for fg in [Token::Rule3, Token::Rule2, Token::Caret, Token::Focus] {
             assert!(ratio(fg, Token::Paper) >= 3.0, "{fg:?} identifying edge");
+        }
+    }
+
+    #[test]
+    fn converted_tokens_match_a_fresh_conversion() {
+        for t in Token::ALL {
+            let (l, d) = t.oklch();
+            assert_eq!(Rgba::from(light(t)), Rgba::from(l.to_hsla()), "{t:?}");
+            assert_eq!(Rgba::from(dark(t)), Rgba::from(d.to_hsla()), "{t:?}");
         }
     }
 
