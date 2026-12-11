@@ -1379,3 +1379,20 @@ fn b64_decode(text: &str) -> Vec<u8> {
         .decode(text)
         .unwrap()
 }
+
+#[test]
+fn lower_case_vault_id_in_path_is_refused() {
+    // Canonical text form only: a lower-case spelling must not reach the
+    // store as the same vault (Worker: it would name a second object).
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let lower = h.vault_id.to_string().to_lowercase();
+    assert_ne!(lower, h.vault_id.to_string());
+    let path = format!("/v1/vaults/{lower}/slot");
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (400, "bad_request")
+    );
+}

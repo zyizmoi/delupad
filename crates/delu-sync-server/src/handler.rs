@@ -221,8 +221,11 @@ pub struct ServerConfig {
     /// Rate and size limits.
     pub limits: Limits,
     /// Operator secret keying stateless recovery challenges (verification
-    /// N2): adapters generate it from their RNG at boot and never store it
-    /// with vault data. An all-zero secret refuses challenge issuance.
+    /// N2): one stable value supplied by the operator to every adapter
+    /// instance (secret binding / environment) — never generated at boot
+    /// (a per-instance secret would break stateless challenges across
+    /// instances) and never stored with vault data or logged. An all-zero
+    /// secret refuses challenge issuance.
     pub challenge_secret: [u8; 32],
 }
 
@@ -545,6 +548,11 @@ fn create_vault_inner<S: Store>(
 ) -> ApiResult<Response> {
     let parsed: CreateVaultBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
     let vault_id: VaultId = parsed.vault_id.parse().map_err(|_| bad_request())?;
+    // Canonical text form only (slice-5 review I5): a differently-cased
+    // spelling parses to the same id but must never name a second store.
+    if parsed.vault_id != vault_id.to_string() {
+        return Err(bad_request());
+    }
     let ed_pub = decode32(&parsed.ed_pub)?;
     let x25519_pub = decode32(&parsed.x25519_pub)?;
     let enrol_pub = decode32(&parsed.enrol_pub)?;
@@ -686,6 +694,9 @@ fn handle_inner<S: Store, R: RandomSource>(
         return Err(not_found());
     }
     let vault_id: VaultId = segments[3].parse().map_err(|_| bad_request())?;
+    if segments[3] != vault_id.to_string() {
+        return Err(bad_request());
+    }
     let rest = &segments[4..];
 
     // The one signed call allowed while deleting (§7.5): cancel within grace.
