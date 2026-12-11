@@ -822,11 +822,11 @@ impl Theme {
 /// 外观 › 界面字号: the sidebar and the settings page scale together.
 /// Module level on purpose — callers reach it as `theme::ui_font()`.
 pub fn ui_font() -> f32 {
-    match crate::settings::prefs().ui_font.as_str() {
+    crate::settings::with_prefs(|p| match p.ui_font.as_str() {
         "small" => 12.,
         "large" => 15.,
         _ => 13.,
-    }
+    })
 }
 
 /// The same scale for secondary rows (descriptions, counts).

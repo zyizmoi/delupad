@@ -627,7 +627,7 @@ fn load_downloaded(family: &str, cx: &App) {
         return;
     }
     if fd::on_disk(&e.id) {
-        fd::want(&e.id, fd::Mode::Cache);
+        fd::want(&e.id);
     }
 }
 
@@ -655,12 +655,8 @@ pub fn font_changed(cx: &mut App) {
         .active_window()
         .or_else(|| cx.windows().first().copied())
         .and_then(|w| w.downcast::<Workspace>());
-    // Picked from a cache that turned out damaged: download it after all.
-    if !c.ok && c.error.is_none() && pending.is_some() {
-        *PENDING_DOC.lock().unwrap() = pending;
-        fd::want(&c.id, fd::Mode::Now);
-        return;
-    }
+    // A cache that turned out damaged or gone is not retried: nothing downloads (A06-06), and
+    // asking again would loop. The pick is dropped with the toast below.
     if !c.ok {
         if pending.is_some()
             && let Some(w) = ws
@@ -955,6 +951,29 @@ pub(crate) fn clear_prefs_for_test() {
     TEST_PREFS.with(|t| *t.borrow_mut() = None);
 }
 
+/// Reads the preferences without copying them: for paint paths that need one field (A06-07).
+/// `f` must not call [`set_prefs_for_test`], [`save`] or anything that writes them.
+pub fn with_prefs<R>(f: impl FnOnce(&Preferences) -> R) -> R {
+    #[cfg(test)]
+    {
+        TEST_PREFS.with(|t| match t.borrow().as_ref() {
+            Some(p) => f(p),
+            None => f(&Preferences::default()),
+        })
+    }
+    #[cfg(not(test))]
+    {
+        if PREFS.read().unwrap().is_none() {
+            load();
+        }
+        let guard = PREFS.read().unwrap();
+        match guard.as_ref() {
+            Some(p) => f(p),
+            None => f(&Preferences::default()),
+        }
+    }
+}
+
 pub fn prefs() -> Preferences {
     #[cfg(test)]
     {
@@ -1041,7 +1060,21 @@ fn open_in_editor(p: &std::path::Path, cx: &mut App) {
         eprintln!("devtools: open {}", p.display());
         return;
     }
-    cx.open_url(&format!("file://{}", p.display()));
+    cx.open_url(&file_url(p));
+}
+
+/// A `file://` URL for `p`, percent-encoded so a space or other reserved character in the path
+/// survives (A06-11).
+fn file_url(p: &std::path::Path) -> String {
+    let mut url = String::from("file://");
+    for b in p.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            url.push(char::from(b));
+        } else {
+            let _ = std::fmt::Write::write_fmt(&mut url, format_args!("%{b:02X}"));
+        }
+    }
+    url
 }
 
 // ---- the view
@@ -1544,8 +1577,9 @@ fn font_row(
     }
     let picked = family.eq_ignore_ascii_case(current);
     let status = match e {
+        // Read from the cache, never downloaded: there is no progress to show.
         Some(e) if fd::pending(&e.id) => {
-            small(format!("{:.0}%", fd::progress(&e.id) * 100.)).into_any_element()
+            small(tr("读取中…", "Loading…").to_string()).into_any_element()
         }
         Some(e) if !here => {
             let mb = e.size() as f64 / 1e6;
@@ -2533,7 +2567,7 @@ impl Workspace {
                 if crate::font_downloads::on_disk(&e.id)
                     && crate::font_downloads::fonts(&e.id).is_none()
                 {
-                    crate::font_downloads::want(&e.id, crate::font_downloads::Mode::Cache);
+                    crate::font_downloads::want(&e.id);
                 }
             }
         }
@@ -2922,14 +2956,7 @@ impl Workspace {
             return self.pick_font(family, FontTarget::Doc, window, cx);
         }
         *PENDING_DOC.lock().unwrap() = Some(id.to_string());
-        fd::want(
-            id,
-            if fd::on_disk(id) {
-                fd::Mode::Cache
-            } else {
-                fd::Mode::Now
-            },
-        );
+        fd::want(id);
         cx.notify();
     }
 
@@ -3536,7 +3563,9 @@ impl Workspace {
     }
 
     fn appearance_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let current = prefs().theme_id();
+        // One copy of the preferences per draw, not one per row (A06-07).
+        let pr = prefs();
+        let current = pr.theme_id();
         let list = themes::themes();
         let sel = list
             .iter()
@@ -3598,12 +3627,12 @@ impl Workspace {
                 .or_else(|| list.first())
                 .map(|t| sample_page(t, PAGE_S))
         };
-        let size_label = if prefs().doc_size.is_empty() || prefs().doc_size == "default" {
+        let size_label = if pr.doc_size.is_empty() || pr.doc_size == "default" {
             "default".to_owned()
         } else {
             format!(
                 "{} pt",
-                themes::doc_size_pt(&prefs().doc_size, themes::active().num("page.size"))
+                themes::doc_size_pt(&pr.doc_size, themes::active().num("page.size"))
             )
         };
         let sample = div()
@@ -3638,13 +3667,13 @@ impl Workspace {
             .gap(px(SECTION_GAP))
             .child(group("group-appearance", None, vec![
                 row(tr("外观", "Appearance"), None, {
-                    let at = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
+                    let at = match pr.appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
                     segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
                         |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
                 }).into_any_element(),
                 {
                     let dark_look = resolved_look(
-                        &prefs().appearance,
+                        &pr.appearance,
                         matches!(
                             cx.window_appearance(),
                             WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -3655,7 +3684,7 @@ impl Workspace {
                     } else {
                         tr("浅色外观时不用。", "Used when the look is dark.").into()
                     }),
-                        segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if prefs().dark_style == "black" { 1 } else { 0 },
+                        segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
                             !dark_look,
                             |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx)).into_any_element()
                 },
@@ -3664,11 +3693,11 @@ impl Workspace {
                 } else {
                     tr("关闭：界面不动。柔和：短暂淡入淡出，没有弹簧。活泼：有弹簧，Delu 也会有反应。", "Off: nothing moves. Gentle: short fades, no springs. Playful: springs, and Delu reacts.").into()
                 }),
-                    segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
+                    segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match pr.motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
                         crate::design::paper::still(),
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
                 row(tr("纸面模式", "Paper mode"), Some(tr("开启：界面不动、光标静止、滚动整页翻、黑白墨色。自动：设备省电或过热时停动画和光标闪烁。", "On: nothing moves, the caret holds still, scrolling turns whole pages and ink is black on white. Auto: motion and the device saves power or runs hot.").into()), {
-                    let pref = crate::design::paper::PaperPref::from_setting(&prefs().paper);
+                    let pref = crate::design::paper::PaperPref::from_setting(&pr.paper);
                     let words = paper_setting_words();
                     let sel = words.iter().position(|w| *w == pref.to_setting()).unwrap_or(0);
                     #[cfg(target_family = "wasm")]
@@ -3702,7 +3731,7 @@ impl Workspace {
             .child(group("group-interface", Some(tr("界面", "Interface")), vec![
                 self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"), "", cx).into_any_element(),
                 row(tr("界面字号", "Interface size"), None, {
-                    let sel = match prefs().ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
+                    let sel = match pr.ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
                     segmented("ui-font", &[tr("小", "Small"), tr("标准", "System font"), tr("大", "Large")], sel,
                         |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx)
                 }).into_any_element(),
@@ -3718,7 +3747,7 @@ impl Workspace {
                 row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
                 row_wrapped(tr("正文字号", "Text size"), None, {
                     let body = themes::active().num("page.size");
-                    let pref = prefs().doc_size.clone();
+                    let pref = pr.doc_size.clone();
                     let pt = themes::doc_size_pt(&pref, body);
                     let preset = themes::DOC_PRESETS.iter().position(|n| themes::doc_size_pt(n, body) == pt);
                     let custom = DOC_CUSTOM.with(|c| c.get()) || preset.is_none();
@@ -3739,7 +3768,7 @@ impl Workspace {
                             .child(button("doc-size-plus", "+").on_click(cx.listener(step(1.))))))
                 }).into_any_element(),
                 row(tr("文档大纲", "Outline"), None,
-                    switch("pref-outline", !prefs().hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
+                    switch("pref-outline", !pr.hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
             ].into_iter().chain(THEME_CSS.then(|| {
                 row(tr("主题 CSS", "Theme CSS"), Some(where_),
                     div().flex().items_center().gap(px(8.))
@@ -5514,6 +5543,17 @@ pub(crate) fn mac_reduce_motion() -> bool {
         }
         let on: objc::runtime::BOOL = msg_send![ws, accessibilityDisplayShouldReduceMotion];
         on != objc::runtime::NO
+    }
+}
+
+#[cfg(test)]
+mod file_url_tests {
+    #[test]
+    fn a_path_with_spaces_is_encoded() {
+        assert_eq!(
+            super::file_url(std::path::Path::new("/a b/c#d/é.css")),
+            "file:///a%20b/c%23d/%C3%A9.css"
+        );
     }
 }
 
