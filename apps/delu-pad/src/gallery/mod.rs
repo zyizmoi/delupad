@@ -75,7 +75,7 @@ pub(crate) type K = (&'static str, usize);
 
 /// The pages: name, what is on it, how to draw it.
 type Page = fn(&mut Gallery, &mut Window, &mut Context<Gallery>) -> Div;
-const PAGES: [(&str, &str, Page); 12] = [
+const PAGES: [(&str, &str, Page); 13] = [
     (
         "按钮",
         "Button：六种变体、五种尺寸、图标按钮、工具按钮",
@@ -111,6 +111,11 @@ const PAGES: [(&str, &str, Page); 12] = [
         "Phone and tablet",
         "Selection bar, keyboard toolbar (full and reduced), glyph gutter, phone bottom bar (delu_mobile; the interactive version is the web build at ?demo=mobile)",
         pages::mobile,
+    ),
+    (
+        "Glyph transform",
+        "0151: one line of text painted with a scale matrix, scaled by a slider",
+        pages::glyph_transform,
     ),
 ];
 

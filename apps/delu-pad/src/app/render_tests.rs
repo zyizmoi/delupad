@@ -1994,7 +1994,7 @@ fn v4_glyphs_frame(
         frame(ws, cx);
         let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
             std::collections::HashMap::new();
-        for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
+        for (tag, _, _, _, index, origin, advance, line_height, ..) in gpui::take_glyph_probe() {
             if tag != block.0 || index == usize::MAX {
                 continue;
             }
@@ -2253,7 +2253,7 @@ fn painted_glyphs_at(
     draw(cx, ws, size);
     let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
         std::collections::HashMap::new();
-    for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, advance, line_height, ..) in gpui::take_glyph_probe() {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
@@ -2943,7 +2943,7 @@ fn painted_frame(
         (u64, usize),
         (u64, usize, gpui::Bounds<gpui::Pixels>),
     > = std::collections::HashMap::new();
-    for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, advance, line_height, ..) in gpui::take_glyph_probe() {
         if index == usize::MAX {
             continue;
         }
