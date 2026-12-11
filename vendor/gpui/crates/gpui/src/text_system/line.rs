@@ -1,8 +1,8 @@
 use crate::{
     App, Bounds, DevicePixels, FontId, GlyphId, Half, Hsla, LineLayout, Pixels, Point,
-    RenderGlyphParams, Result, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle,
-    Window, WrapBoundary,
-    WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
+    RenderGlyphParams, Result, SharedString, StrikethroughStyle, TextAlign, TransformationMatrix,
+    UnderlineStyle, Window, WrapBoundary, WrappedLineLayout, black, fill, point, px, size,
+    underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
@@ -31,7 +31,8 @@ pub struct RowSlice<'a> {
 
 /// What the paint-time probe records for one drawn glyph.
 #[cfg(debug_assertions)]
-pub type GlyphProbeEntry = (u64, FontId, GlyphId, Pixels, usize, Point<Pixels>, Pixels, Pixels);
+pub type GlyphProbeEntry =
+    (u64, FontId, GlyphId, Pixels, usize, Point<Pixels>, Pixels, Pixels, TransformationMatrix);
 #[cfg(debug_assertions)]
 thread_local! {
     /// Test-only paint probe: every visible glyph painted since `start_glyph_probe`.
@@ -58,7 +59,9 @@ pub fn glyph_probe_tag() -> u64 {
 }
 
 /// Test-only: stop recording and return
-/// `(tag, font id, glyph id, font size, byte index, origin, advance, line height)`.
+/// `(tag, font id, glyph id, font size, byte index, origin, advance, line height, transformation)`.
+/// delu: the transformation is the matrix the glyph was painted with (0153): the unit
+/// matrix for an ordinary paint.
 #[cfg(debug_assertions)]
 pub fn take_glyph_probe() -> Vec<GlyphProbeEntry> {
     GLYPH_PROBE.with(|p| p.borrow_mut().take().unwrap_or_default())
@@ -208,9 +211,10 @@ impl ShapedLine {
             &[], None,
             None,
             None,
+            None,
             window,
             &mut paint_underline,
-        )
+        ).map(|_| ())
     }
 
     /// Paint the line with a per-glyph paint offset, keyed by the glyph's byte
@@ -236,10 +240,40 @@ impl ShapedLine {
             &[], None,
             Some(offsets),
             None,
+            None,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
+        ).map(|_| ())
+    }
+    /// delu: paint the line with every glyph sprite carrying `transformation`
+    /// (device pixels; see [`Window::paint_glyph_transformed`]), left-aligned at
+    /// `origin`. Emoji glyphs are skipped — polychrome sprites have no
+    /// transformation field — and decorations are not drawn; the result is how
+    /// many emoji glyphs were skipped, so a caller can fall back to a plain paint.
+    pub fn paint_transformed(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        transformation: TransformationMatrix,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<usize> {
+        paint_line(
+            origin,
+            &self.layout,
+            line_height,
+            TextAlign::Left,
+            None,
+            &self.decoration_runs,
+            &[], None,
+            None,
+            None,
+            Some(transformation),
+            window,
+            &mut |_, _, _, _, _| {},
         )
     }
+
 
     /// Paint the background of the line to the window.
     pub fn paint_background(
@@ -492,9 +526,10 @@ impl LineLayout {
             &[], None,
             None,
             None,
+            None,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
-        )
+        ).map(|_| ())
     }
 
     /// Paint the background of this layout to the window, using the given
@@ -588,6 +623,7 @@ impl WrappedLine {
             &self.wrap_boundaries, None,
             None,
             None,
+            None,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
         )?;
@@ -655,9 +691,10 @@ impl WrappedLine {
             &self.wrap_boundaries, None,
             Some(offsets),
             None,
+            None,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
-        )
+        ).map(|_| ())
     }
 
     /// Paint rows with a per-glyph paint offset and opacity (see
@@ -690,9 +727,10 @@ impl WrappedLine {
             }),
             Some(offsets),
             Some(fade),
+            None,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
-        )
+        ).map(|_| ())
     }
 
     /// Paint rows `first..first + row_tops.len()` of the line only: the rows a
@@ -727,9 +765,10 @@ impl WrappedLine {
             }),
             None,
             None,
+            None,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
-        )
+        ).map(|_| ())
     }
 
     /// [`Self::paint_rows_window`] with the per-glyph paint offset and opacity
@@ -765,9 +804,10 @@ impl WrappedLine {
             }),
             Some(offsets),
             Some(fade),
+            None,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
-        )
+        ).map(|_| ())
     }
 
     /// [`Self::paint_rows_window`] for the rows' decoration backgrounds.
@@ -829,9 +869,10 @@ impl WrappedLine {
             }),
             Some(offsets),
             None,
+            None,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
-        )
+        ).map(|_| ())
     }
 
     /// delu: paint this line with explicit row tops (relative to
@@ -861,9 +902,10 @@ impl WrappedLine {
             }),
             None,
             None,
+            None,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
-        )
+        ).map(|_| ())
     }
 
     /// delu: background counterpart of [`Self::paint_rows`].
@@ -918,6 +960,9 @@ fn paint_line(
     rows: Option<RowSlice<'_>>,
     offsets: Option<&GlyphOffsetFn<'_>>,
     fade: Option<&GlyphFadeFn<'_>>,
+    // delu: 0153 — when set, glyphs carry this matrix, emoji are skipped (counted
+    // in the result) and decorations are not drawn.
+    transform: Option<TransformationMatrix>,
     window: &mut Window,
     paint_underline: &mut dyn FnMut(
         Range<usize>,
@@ -926,7 +971,8 @@ fn paint_line(
         &UnderlineStyle,
         &mut Window,
     ),
-) -> Result<()> {
+) -> Result<usize> {
+    let mut skipped_emoji = 0usize;
     window.paint_layer(|window| {
         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
         let baseline_offset = point(px(0.), padding_top + layout.ascent);
@@ -1014,11 +1060,13 @@ fn paint_line(
                         if at.x == strikethrough_origin.x {
                             strikethrough_origin.x -= max_glyph_size.width.half();
                         };
-                        window.paint_strikethrough(
-                            *strikethrough_origin,
-                            at.x - strikethrough_origin.x,
-                            strikethrough_style,
-                        );
+                        if transform.is_none() {
+                            window.paint_strikethrough(
+                                *strikethrough_origin,
+                                at.x - strikethrough_origin.x,
+                                strikethrough_style,
+                            );
+                        }
                         if glyph.index < run_end {
                             strikethrough_origin.x = origin.x;
                             strikethrough_origin.y += row_step(row_tops, row_ix, line_height);
@@ -1142,11 +1190,13 @@ fn paint_line(
                     if strikethrough_origin.x == at.x {
                         strikethrough_origin.x -= max_glyph_size.width.half();
                     };
-                    window.paint_strikethrough(
-                        strikethrough_origin,
-                        at.x - strikethrough_origin.x,
-                        &strikethrough_style,
-                    );
+                    if transform.is_none() {
+                        window.paint_strikethrough(
+                            strikethrough_origin,
+                            at.x - strikethrough_origin.x,
+                            &strikethrough_style,
+                        );
+                    }
                 }
 
                 let max_glyph_bounds = Bounds {
@@ -1159,12 +1209,16 @@ fn paint_line(
                 if max_glyph_bounds.intersects(&content_mask.bounds) {
                     let vertical_offset = point(px(0.0), glyph.position.y);
                     if glyph.is_emoji {
-                        window.paint_emoji(
-                            at + baseline_offset + vertical_offset,
-                            run.font_id,
-                            glyph.id,
-                            layout.font_size,
-                        )?;
+                        if transform.is_some() {
+                            skipped_emoji += 1;
+                        } else {
+                            window.paint_emoji(
+                                at + baseline_offset + vertical_offset,
+                                run.font_id,
+                                glyph.id,
+                                layout.font_size,
+                            )?;
+                        }
                     } else {
                         let alpha = fade.map_or(1., |f| f(glyph.index));
                         #[cfg(debug_assertions)]
@@ -1187,18 +1241,29 @@ fn paint_line(
                                             at + baseline_offset + vertical_offset,
                                             advance,
                                             max_glyph_size.height,
+                                            transform.unwrap_or_else(TransformationMatrix::unit),
                                         ));
                                     }
                                 }
                             });
                         }
-                        window.paint_glyph(
-                            at + baseline_offset + vertical_offset,
-                            run.font_id,
-                            glyph.id,
-                            layout.font_size,
-                            color.opacity(alpha),
-                        )?;
+                        match transform {
+                            Some(matrix) => window.paint_glyph_transformed(
+                                at + baseline_offset + vertical_offset,
+                                run.font_id,
+                                glyph.id,
+                                layout.font_size,
+                                color.opacity(alpha),
+                                matrix,
+                            )?,
+                            None => window.paint_glyph(
+                                at + baseline_offset + vertical_offset,
+                                run.font_id,
+                                glyph.id,
+                                layout.font_size,
+                                color.opacity(alpha),
+                            )?,
+                        }
                     }
                 }
             }
@@ -1233,14 +1298,16 @@ fn paint_line(
             if last_line_end_x == strikethrough_start.x {
                 strikethrough_start.x -= max_glyph_size.width.half()
             };
-            window.paint_strikethrough(
-                strikethrough_start,
-                last_line_end_x - strikethrough_start.x,
-                &strikethrough_style,
-            );
+            if transform.is_none() {
+                window.paint_strikethrough(
+                    strikethrough_start,
+                    last_line_end_x - strikethrough_start.x,
+                    &strikethrough_style,
+                );
+            }
         }
 
-        Ok(())
+        Ok(skipped_emoji)
     })
 }
 
@@ -1689,6 +1756,80 @@ mod tests {
         });
     }
 
+    /// delu (0153): a transformed paint carries the matrix into every glyph sprite,
+    /// a plain paint carries the unit matrix, and an emoji glyph is skipped and
+    /// counted instead of painted untransformed.
+    #[gpui::test]
+    fn glyph_transforms_carry_the_matrix_and_skip_emoji(cx: &mut TestAppContext) {
+        test_underline_handler_at_scales(cx, |window, cx| {
+            let line = underline_test_line("ab", &[], false, window);
+            let origin = point(px(10.), px(10.));
+            let matrix = TransformationMatrix {
+                rotation_scale: [[0.5, 0.],
+                                 [0., 0.5]],
+                translation: [3., 4.],
+            };
+            // The probe (0126) records each glyph with the matrix it was painted
+            // with, before rasterisation: this text system's `.ZedMono` may not
+            // resolve to a tile here, so sprite insertion itself is not asserted.
+            #[cfg(debug_assertions)]
+            start_glyph_probe();
+            let skipped = line
+                .paint_transformed(origin, px(20.), matrix, window, cx)
+                .unwrap();
+            assert_eq!(skipped, 0);
+            #[cfg(debug_assertions)]
+            {
+                let carried = take_glyph_probe();
+                assert_eq!(carried.len(), 2, "both glyphs painted");
+                assert!(carried.iter().all(|e| e.8 == matrix), "{carried:?}");
+            }
+            #[cfg(debug_assertions)]
+            start_glyph_probe();
+            line.paint(origin, px(20.), TextAlign::Left, None, window, cx)
+                .unwrap();
+            #[cfg(debug_assertions)]
+            {
+                let plain = take_glyph_probe();
+                assert_eq!(plain.len(), 2, "both glyphs painted");
+                assert!(
+                    plain.iter().all(|e| e.8 == TransformationMatrix::unit()),
+                    "{plain:?}"
+                );
+            }
+            // One emoji glyph: skipped, counted, never painted.
+            let mut runs = line.layout.runs.clone();
+            let mut glyphs = std::mem::take(&mut runs[0].glyphs).into_vec();
+            glyphs[0].is_emoji = true;
+            runs[0].glyphs = ShapedGlyphs::from_vec(glyphs);
+            let emoji_line = ShapedLine {
+                layout: Arc::new(LineLayout {
+                    font_size: line.layout.font_size,
+                    width: line.layout.width,
+                    ascent: line.layout.ascent,
+                    descent: line.layout.descent,
+                    runs,
+                    len: line.layout.len,
+                }),
+                text: line.text.clone(),
+                decoration_runs: line.decoration_runs.clone(),
+            };
+            #[cfg(debug_assertions)]
+            start_glyph_probe();
+            let skipped = emoji_line
+                .paint_transformed(origin, px(20.), matrix, window, cx)
+                .unwrap();
+            assert_eq!(skipped, 1);
+            assert!(window.next_frame.scene.polychrome_sprites.is_empty());
+            #[cfg(debug_assertions)]
+            {
+                let carried = take_glyph_probe();
+                assert_eq!(carried.len(), 1, "only the non-emoji glyph is painted");
+                assert_eq!(carried[0].8, matrix);
+            }
+        });
+    }
+
     /// A row window paints its rows only: painting the second row of a wrapped line alone
     /// draws the same stroke the whole line's paint gives that row, and walks no other row's
     /// glyphs. The first row's pass of the whole paint is the reference it must not repeat.
@@ -1734,7 +1875,10 @@ mod tests {
                     lh,
                     &[px(0.), lh],
                     TextAlign::Left,
-                    Some(px(16.)),
+                    Some(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(16.), px(0.)),
+                    }),
                     window,
                     cx,
                 )
@@ -1751,7 +1895,10 @@ mod tests {
                     1,
                     &[lh],
                     TextAlign::Left,
-                    Some(px(16.)),
+                    Some(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(16.), px(0.)),
+                    }),
                     window,
                     cx,
                 )
@@ -1759,7 +1906,7 @@ mod tests {
             #[cfg(debug_assertions)]
             {
                 let indices: Vec<usize> =
-                    take_glyph_probe().into_iter().map(|(_, _, _, _, index, _, _, _)| index).collect();
+                    take_glyph_probe().into_iter().map(|(_, _, _, _, index, _, _, _, _)| index).collect();
                 assert!(
                     !indices.is_empty() && indices.iter().all(|i| *i >= 2),
                     "row 0's glyphs were walked: {indices:?}"
@@ -1906,6 +2053,7 @@ mod tests {
                     Some(px(16.)),
                     &wrapped.decoration_runs,
                     &wrapped.wrap_boundaries, None,
+                    None,
                     None,
                     None,
                     window,

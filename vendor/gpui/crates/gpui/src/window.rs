@@ -6393,6 +6393,23 @@ impl Window {
         font_size: Pixels,
         color: Hsla,
     ) -> Result<()> {
+        self.paint_glyph_transformed(origin, font_id, glyph_id, font_size, color, TransformationMatrix::unit())
+    }
+
+    /// delu: [`Self::paint_glyph`] with a transformation matrix (device pixels, the
+    /// `elements/svg.rs` convention) carried into the glyph sprite. Every renderer
+    /// already applies it for monochrome and subpixel sprites. Clipping on the CPU
+    /// and draw order use the untransformed bounds, as for a transformed SVG, so the
+    /// caller paints in a layer whose mask covers both ends of the move.
+    pub fn paint_glyph_transformed(
+        &mut self,
+        origin: Point<Pixels>,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        color: Hsla,
+        transformation: TransformationMatrix,
+    ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
         let element_opacity = self.element_opacity();
@@ -6441,7 +6458,7 @@ impl Window {
                     content_mask,
                     color: color.opacity(element_opacity),
                     tile,
-                    transformation: TransformationMatrix::unit(),
+                    transformation,
                 });
             } else {
                 self.next_frame.scene.insert_primitive(MonochromeSprite {
@@ -6451,7 +6468,7 @@ impl Window {
                     content_mask,
                     color: color.opacity(element_opacity),
                     tile,
-                    transformation: TransformationMatrix::unit(),
+                    transformation,
                 });
             }
         }
