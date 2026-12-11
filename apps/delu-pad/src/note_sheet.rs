@@ -45,6 +45,8 @@ pub struct NoteSheet {
     pub props: Vec<(String, String)>,
     /// Past versions, newest first.
     pub versions: Vec<NoteVersion>,
+    /// The versions' line counts are worked out: once, when History first shows (A12-07).
+    pub deltas: bool,
 }
 
 impl Workspace {
@@ -84,29 +86,25 @@ impl Workspace {
                 .unwrap_or_default(),
         };
         let props = properties(&self.store.front_matter_of(&id));
-        // The same version list and line counts the history drawer shows.
-        let raw = self.store.versions(&id);
-        let mut versions = Vec::with_capacity(raw.len());
-        for (i, v) in raw.iter().enumerate() {
-            let delta = raw.get(i + 1).and_then(|older| {
-                self.store
-                    .version_diff(&id, &v.name, Some(&older.name))
-                    .ok()
-                    .map(|lines| delu_doc::diff::counts(&lines))
-            });
-            versions.push(NoteVersion {
-                name: v.name.clone(),
+        // The same version list the history drawer shows; its line counts wait for History.
+        let versions = self
+            .store
+            .versions(&id)
+            .into_iter()
+            .map(|v| NoteVersion {
+                name: v.name,
                 ms: v.ms,
-                label: v.label.clone(),
-                delta,
-            });
-        }
+                label: v.label,
+                delta: None,
+            })
+            .collect();
         self.doc_sheet = Some(NoteSheet {
             tab: NoteTab::Details,
             id,
             info,
             props,
             versions,
+            deltas: false,
         });
         self.doc_menu = false;
         self.doc_sub = None;
@@ -126,7 +124,38 @@ impl Workspace {
         if let Some(sheet) = self.doc_sheet.as_mut() {
             sheet.tab = tab;
         }
+        if tab == NoteTab::History {
+            self.note_sheet_deltas();
+        }
         cx.notify();
+    }
+
+    /// Each version's lines added and removed against the one before it, the same counts the
+    /// history drawer shows. Worked out once, the first time History shows: opening the sheet on
+    /// Details diffs nothing (A12-07).
+    fn note_sheet_deltas(&mut self) {
+        let Some(sheet) = self.doc_sheet.as_ref().filter(|s| !s.deltas) else {
+            return;
+        };
+        let id = sheet.id.clone();
+        let names: Vec<String> = sheet.versions.iter().map(|v| v.name.clone()).collect();
+        let deltas: Vec<Option<(usize, usize)>> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let older = names.get(i + 1)?;
+                self.store
+                    .version_diff(&id, name, Some(older))
+                    .ok()
+                    .map(|lines| delu_doc::diff::counts(&lines))
+            })
+            .collect();
+        if let Some(sheet) = self.doc_sheet.as_mut() {
+            for (v, d) in sheet.versions.iter_mut().zip(deltas) {
+                v.delta = d;
+            }
+            sheet.deltas = true;
+        }
     }
 
     /// A History pick: close the sheet and run the existing history flow — the drawer
@@ -434,14 +463,17 @@ fn details_body(info: &DocInfo, compact: bool) -> AnyElement {
                                         .child(explain),
                                 ),
                         )
-                        .child(
-                            div().flex().child(
-                                crate::design::Button::outline("note-sheet-reveal")
-                                    .sized(crate::design::ButtonSize::Sm)
-                                    .label(crate::local_folders::show_in_files())
-                                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
-                            ),
-                        ),
+                        // Android has no file manager to reveal in (V02-13): no button there
+                        .when(!cfg!(target_os = "android"), |d| {
+                            d.child(
+                                div().flex().child(
+                                    crate::design::Button::outline("note-sheet-reveal")
+                                        .sized(crate::design::ButtonSize::Sm)
+                                        .label(crate::local_folders::show_in_files())
+                                        .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                                ),
+                            )
+                        }),
                 )
             } else {
                 d.child(
@@ -483,12 +515,15 @@ fn details_body(info: &DocInfo, compact: bool) -> AnyElement {
                                         .child(explain),
                                 ),
                         )
-                        .child(
-                            crate::design::Button::outline("note-sheet-reveal")
-                                .sized(crate::design::ButtonSize::Sm)
-                                .label(crate::local_folders::show_in_files())
-                                .on_click(move |_, _, cx| cx.reveal_path(&path)),
-                        ),
+                        // Android has no file manager to reveal in (V02-13): no button there
+                        .when(!cfg!(target_os = "android"), |d| {
+                            d.child(
+                                crate::design::Button::outline("note-sheet-reveal")
+                                    .sized(crate::design::ButtonSize::Sm)
+                                    .label(crate::local_folders::show_in_files())
+                                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                            )
+                        }),
                 )
             }
         })

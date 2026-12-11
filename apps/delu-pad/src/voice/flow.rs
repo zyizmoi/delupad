@@ -1,13 +1,14 @@
 //! The workspace's side of voice capture: start, stop, the engine's events, routing, filing and
 //! undo. No drawing here (`ui.rs`).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use delu_ports::{Availability, SpeechEngine, SpeechEngineKind, SpeechError};
 use delu_voice::{
-    Actor, KeywordRelevance, NoteKey, NoteText, Phase, RouteContext, Spot, Target, Title,
-    VoiceEvent, VoiceNoteId, VoiceRecord, choose_spots,
+    Actor, KeywordRelevance, NoteKey, NoteText, Phase, RouteContext, Spot, Suggestion, Target,
+    Title, VoiceEvent, VoiceNoteId, VoiceRecord, choose_spots,
 };
 use futures::StreamExt;
 use gpui::{Context, Window};
@@ -20,6 +21,91 @@ use crate::app::Workspace;
 const MAX_NOTE_BYTES: u64 = 200_000;
 /// Notes read for routing. The reader's mirror reads 300; routing reads the library once per voice note.
 const MAX_NOTES: usize = 3_000;
+/// All the notes read for one routing together: past this the rest are left out (A12-04).
+const MAX_TOTAL_BYTES: u64 = 32_000_000;
+
+/// A note routing may read: everything but its text, taken from the library's list on the UI
+/// thread (no file is read there).
+struct Candidate {
+    key: NoteKey,
+    path: PathBuf,
+    title: String,
+    folder: String,
+    modified_ms: i64,
+}
+
+/// Reads the candidates' Markdown, off the UI thread. A note over [`MAX_NOTE_BYTES`] or one that
+/// cannot be read is left out, and the reading stops at [`MAX_TOTAL_BYTES`].
+fn read_candidates(cands: Vec<Candidate>) -> Vec<NoteText> {
+    let mut out = Vec::new();
+    let mut total = 0u64;
+    for c in cands {
+        let Ok(len) = delu_doc::vfs::metadata(&c.path).map(|m| m.len()) else {
+            continue;
+        };
+        if len > MAX_NOTE_BYTES {
+            continue;
+        }
+        if total.saturating_add(len) > MAX_TOTAL_BYTES {
+            break;
+        }
+        let Ok(body) = delu_doc::vfs::read_to_string(&c.path) else {
+            continue;
+        };
+        total = total.saturating_add(len);
+        out.push(NoteText {
+            key: c.key,
+            title: c.title,
+            aliases: Vec::new(),
+            tags: delu_voice::tags_of(&body),
+            is_journal: c.folder.starts_with("Journal"),
+            folder: c.folder,
+            modified_ms: c.modified_ms,
+            body,
+        });
+    }
+    out
+}
+
+/// The notes the card keeps while it is up: every title (the picker searches them), and the text
+/// only of the notes it offers. A note picked later is read when it is taken (`voice_select`).
+fn keep_offered(mut notes: Vec<NoteText>, s: &Suggestion) -> Vec<NoteText> {
+    for n in &mut notes {
+        let offered = s
+            .options
+            .iter()
+            .any(|o| matches!(&o.target, Target::Note(k) if *k == n.key));
+        if !offered {
+            n.body = String::new();
+        }
+    }
+    notes
+}
+
+/// Replaces a note's bytes whole: a sibling temporary file, synced, then renamed over the note,
+/// so a crash or a sync tool reading mid-write finds the old note or the new one, never a cut
+/// one (X03-06). The same steps as `delu_doc::store::write_atomic_with`, which is crate-private
+/// until the document engine has a public atomic writer.
+pub(super) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", new_id()));
+    let tmp = PathBuf::from(tmp);
+    let result = (|| {
+        let mut f = delu_doc::vfs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        delu_doc::vfs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = delu_doc::vfs::remove_file(&tmp);
+    }
+    result
+}
 
 pub(super) fn now_ms() -> i64 {
     web_time::SystemTime::now()
@@ -214,6 +300,8 @@ impl Workspace {
         self.voice.paused_at = None;
         self.voice.surface = Surface::Closed;
         self.voice.since = None;
+        // a routing still running belongs to the session that just ended
+        self.voice.route_gen = self.voice.route_gen.wrapping_add(1);
         if !filed {
             self.voice.session = delu_voice::Session::new();
         }
@@ -298,8 +386,9 @@ impl Workspace {
         }
     }
 
-    /// Reads the library's Markdown notes of the open note's top-level folder, for routing.
-    fn voice_read_notes(&mut self, cx: &mut Context<Self>) -> Vec<NoteText> {
+    /// The library's Markdown notes in the open note's top-level folder that routing may read,
+    /// from the list in memory: no file is read here.
+    fn voice_candidates(&mut self, cx: &mut Context<Self>) -> Vec<Candidate> {
         // what is on screen goes to disk first, so routing reads what the writer sees
         if self.unsaved {
             self.flush(cx);
@@ -325,41 +414,31 @@ impl Workspace {
             {
                 continue;
             }
-            let Some(p) = self.store.file_path(&e.id) else {
+            let Some(path) = self.store.file_path(&e.id) else {
                 continue;
             };
-            if delu_doc::vfs::metadata(&p).is_ok_and(|m| m.len() > MAX_NOTE_BYTES) {
-                continue;
-            }
-            let Ok(body) = delu_doc::vfs::read_to_string(&p) else {
-                continue;
-            };
-            let folder = e
-                .meta
-                .rel
-                .rsplit_once('/')
-                .map_or("", |(d, _)| d)
-                .to_owned();
-            out.push(NoteText {
+            out.push(Candidate {
                 key: NoteKey::new(&e.meta.rel),
+                path,
                 title: crate::settings::display_title(&e.title),
-                aliases: Vec::new(),
-                tags: delu_voice::tags_of(&body),
-                is_journal: folder.starts_with("Journal"),
-                folder,
+                folder: e
+                    .meta
+                    .rel
+                    .rsplit_once('/')
+                    .map_or("", |(d, _)| d)
+                    .to_owned(),
                 modified_ms: i64::try_from(e.meta.modified)
                     .unwrap_or(0)
                     .saturating_mul(1000),
-                body,
             });
         }
         out
     }
 
-    /// What routing knows about the moment: the open note, recent and past filings, the Inbox.
+    /// What routing knows about the moment: the open note, recent and past filings. The Inbox is
+    /// filled in by [`Self::voice_route`] from the notes it may read.
     fn voice_ctx(
         &self,
-        notes: &[NoteText],
         open: Option<String>,
         state: &delu_voice::LogState,
         now: i64,
@@ -370,11 +449,65 @@ impl Workspace {
             continuing: state.filed_since(now - 30 * 60_000),
             past: state.past_counts(now - 90 * 86_400_000),
             never: state.never_suggest(),
-            inbox: notes
-                .iter()
-                .find(|n| n.key.as_str().eq_ignore_ascii_case("inbox.md"))
-                .map(|n| n.key.clone()),
+            inbox: None,
         }
+    }
+
+    /// Ranks the notes for the session's transcript and then opens the card. The notes are read
+    /// and ranked off the UI thread (A12-04, C10-01): a large library on slow storage no longer
+    /// freezes the window between Stop and the card. The result is dropped when the session has
+    /// moved on (a newer routing, or the surface closed).
+    fn voice_route(&mut self, ctx: RouteContext, cx: &mut Context<Self>) {
+        let Some(t) = self.voice.session.transcript().cloned() else {
+            return;
+        };
+        let cands = self.voice_candidates(cx);
+        let ctx = RouteContext {
+            inbox: cands
+                .iter()
+                .find(|c| c.key.as_str().eq_ignore_ascii_case("inbox.md"))
+                .map(|c| c.key.clone()),
+            ..ctx
+        };
+        let embedder = self.graph_embedder();
+        self.voice.route_gen = self.voice.route_gen.wrapping_add(1);
+        let generation = self.voice.route_gen;
+        let job = move || {
+            let notes = read_candidates(cands);
+            let s = delu_voice::suggest(&t, &notes, &ctx, embedder.as_deref());
+            (notes, s)
+        };
+        #[cfg(test)]
+        if self.voice.route_inline {
+            let (notes, s) = job();
+            self.voice_ranked(generation, notes, s, cx);
+            return;
+        }
+        let task = cx.background_executor().spawn(async move { job() });
+        self.voice.tasks.push(cx.spawn(async move |this, cx| {
+            let (notes, s) = task.await;
+            let _ = this.update(cx, |w, cx| w.voice_ranked(generation, notes, s, cx));
+        }));
+    }
+
+    /// The ranking is back: the card opens on it, unless the session has moved on.
+    fn voice_ranked(
+        &mut self,
+        generation: u64,
+        notes: Vec<NoteText>,
+        mut s: Suggestion,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.voice.route_gen || self.voice.session.transcript().is_none() {
+            return;
+        }
+        // the fixture's pinned story names its band: it wins over the local ranking
+        if self.voice.fixture {
+            super::fixture::force(&mut s, super::fixture::story(self.voice.presses));
+        }
+        self.voice.notes = keep_offered(notes, &s);
+        self.voice.session.set_suggestion(s);
+        self.voice_open_card(cx);
     }
 
     pub(crate) fn voice_root(&self) -> Option<std::path::PathBuf> {
@@ -388,66 +521,74 @@ impl Workspace {
             })
     }
 
-    /// The engine has ended: build the transcript, save it, rank the notes and show the card.
+    /// The engine has ended: build the transcript and save it, then rank the notes (off the UI
+    /// thread) and show the card. A transcript that could not be saved says so (A12-03): its words
+    /// are then only on the card.
     fn voice_finish(&mut self, cx: &mut Context<Self>) {
         let Some(engine) = self.voice.engine.take() else {
             return;
         };
         self.voice.tasks.clear();
-        let notes = self.voice_read_notes(cx);
         let root = self.voice_root();
         let (_, state) = root.as_deref().map(store::log_state).unwrap_or_default();
         let now = now_ms();
-        let ctx = self.voice_ctx(&notes, self.voice.open_at_press.clone(), &state, now);
-        let embedder = self.graph_embedder();
-        match self
+        let ctx = self.voice_ctx(self.voice.open_at_press.clone(), &state, now);
+        // the transcript alone here: the notes are ranked in `voice_route`
+        if self
             .voice
             .session
-            .finish(engine.as_ref(), "en-GB", &notes, &ctx, embedder.as_deref())
+            .finish(engine.as_ref(), "en-GB", &[], &ctx, None)
+            .is_err()
         {
-            Ok(()) => {}
-            Err(_) => {
-                self.voice_surface(Surface::Failed("Didn't hear anything.".to_owned()), cx);
-                return;
-            }
-        }
-        // the fixture's pinned story names its band: it wins over the local ranking
-        if self.voice.fixture
-            && let Some(mut s) = self.voice.session.suggestion().cloned()
-        {
-            super::fixture::force(&mut s, super::fixture::story(self.voice.presses));
-            self.voice.session.set_suggestion(s);
+            self.voice_surface(Surface::Failed("Didn't hear anything.".to_owned()), cx);
+            return;
         }
         if crate::settings::prefs().voice.remove_fillers {
             self.voice.session.remove_fillers();
         }
         // nothing is lost from here: the transcript is on disk before the card is drawn
-        if let (Some(root), Some(t)) = (root.as_deref(), self.voice.session.transcript())
-            && let Ok(id) = VoiceNoteId::new(&new_id())
-        {
-            let rec = VoiceRecord::new(id.clone(), now, t.clone());
-            store::save_record(root, &rec);
-            self.voice.rec = Some(rec);
-            store::append(
-                root,
-                &VoiceEvent::Captured {
-                    id: new_id(),
-                    voice: id.as_str().to_owned(),
-                    engine: t.engine().id().to_owned(),
-                    lang: t.language().to_owned(),
-                    ms: t.duration_ms(),
-                    at: now,
-                },
+        if !self.voice_save_capture(root.as_deref(), now) {
+            self.voice_trouble_toast(
+                "Couldn't save these words, so they are only on this card. File them before you close it.",
+                cx,
             );
-            self.voice.record = Some(id);
         }
-        self.voice.notes = notes;
+        if self.voice.surface == Surface::Listening {
+            self.voice_surface(Surface::Transcribing, cx);
+        }
         if crate::settings::prefs().voice.quick_inbox {
             self.voice.card = super::Card::default();
             self.voice_file_inbox(cx);
             return;
         }
-        self.voice_open_card(cx);
+        self.voice_route(ctx, cx);
+    }
+
+    /// Saves the session's transcript as a new voice note and logs its capture. False when it is
+    /// not on disk: no library, or a write that failed.
+    fn voice_save_capture(&mut self, root: Option<&Path>, now: i64) -> bool {
+        let (Some(root), Some(t)) = (root, self.voice.session.transcript()) else {
+            return false;
+        };
+        let Ok(id) = VoiceNoteId::new(&new_id()) else {
+            return false;
+        };
+        let rec = VoiceRecord::new(id.clone(), now, t.clone());
+        let saved = store::save_record(root, &rec);
+        let logged = store::append(
+            root,
+            &VoiceEvent::Captured {
+                id: new_id(),
+                voice: id.as_str().to_owned(),
+                engine: t.engine().id().to_owned(),
+                lang: t.language().to_owned(),
+                ms: t.duration_ms(),
+                at: now,
+            },
+        );
+        self.voice.rec = Some(rec);
+        self.voice.record = Some(id);
+        saved && logged
     }
 
     /// The card for the session's suggestion: the first option is taken, except when unsure.
@@ -498,6 +639,9 @@ impl Workspace {
                     .and_then(|s| s.options.get(i))
             })
             .map(|o| o.target.clone());
+        if let Some(Target::Note(key)) = &target {
+            self.voice_load_body(key);
+        }
         if let (Some(Target::Note(key)), Some(t)) = (target, self.voice.session.transcript())
             && let Some(note) = self.voice.notes.iter().find(|n| n.key == key)
         {
@@ -507,6 +651,34 @@ impl Workspace {
         self.voice_around();
         self.voice_maybe_title(cx);
         cx.notify();
+    }
+
+    /// Reads the text of the note `key` when the card kept only its title (`keep_offered`): a
+    /// note the person picks themselves.
+    fn voice_load_body(&mut self, key: &NoteKey) {
+        let Some(ix) = self
+            .voice
+            .notes
+            .iter()
+            .position(|n| n.key == *key && n.body.is_empty())
+        else {
+            return;
+        };
+        let Some(path) = self
+            .entry_of(key.as_str())
+            .and_then(|id| self.store.file_path(&id))
+        else {
+            return;
+        };
+        if delu_doc::vfs::metadata(&path).is_ok_and(|m| m.len() > MAX_NOTE_BYTES) {
+            return;
+        }
+        if let (Ok(body), Some(n)) = (
+            delu_doc::vfs::read_to_string(&path),
+            self.voice.notes.get_mut(ix),
+        ) {
+            n.body = body;
+        }
     }
 
     /// The preview follows the spot the person cycled to.
@@ -525,18 +697,17 @@ impl Workspace {
         let Some(rec) = store::load_record(&root, &id) else {
             return;
         };
-        let notes = self.voice_read_notes(cx);
         let now = now_ms();
         let (_, state) = store::log_state(&root);
-        let ctx = self.voice_ctx(&notes, self.reader.path.clone(), &state, now);
-        let embedder = self.graph_embedder();
+        let ctx = self.voice_ctx(self.reader.path.clone(), &state, now);
+        // the words now, the ranking off the UI thread (`voice_route` opens the card)
         self.voice
             .session
-            .adopt(rec.transcript.clone(), &notes, &ctx, embedder.as_deref());
+            .adopt(rec.transcript.clone(), &[], &ctx, None);
         self.voice.rec = Some(rec);
-        self.voice.notes = notes;
+        self.voice.notes = Vec::new();
         self.voice.record = Some(id);
-        self.voice_open_card(cx);
+        self.voice_route(ctx, cx);
     }
 
     /// The blocks either side of the taken spot, for the preview.
@@ -565,8 +736,6 @@ impl Workspace {
             Spot::After { block } => Some(block),
             Spot::EndOfSection { last, .. } => Some(last),
             _ => blocks.iter().rposition(|b| !b.is_id_line),
-            #[allow(unreachable_patterns)]
-            _ => None,
         };
         let text = |i: Option<usize>| {
             i.and_then(|i| blocks.get(i))
@@ -635,7 +804,7 @@ impl Workspace {
             Ok(f) => f.clone(),
             Err(_) => return self.voice_fail("That spot has moved. Pick another.", cx),
         };
-        if delu_doc::vfs::write(&path, filed.text.as_bytes()).is_err() {
+        if write_whole(&path, filed.text.as_bytes()).is_err() {
             return self.voice_fail("Couldn't write to the note.", cx);
         }
         self.voice_reload_open(&id, 0, cx);
@@ -666,6 +835,7 @@ impl Workspace {
         }
         self.voice.undo = Some(Undo {
             id: id.clone(),
+            voice: self.voice.record.clone(),
             filed: filed.clone(),
         });
         let _ = window;
@@ -778,13 +948,14 @@ impl Workspace {
             Ok(f) => f.clone(),
             Err(_) => return self.voice_fail("Couldn't put it in Inbox.", cx),
         };
-        if delu_doc::vfs::write(&path, filed.text.as_bytes()).is_err() {
+        if write_whole(&path, filed.text.as_bytes()).is_err() {
             return self.voice_fail("Couldn't write to Inbox.", cx);
         }
         self.voice_reload_open(&id, 0, cx);
         self.log_filed(rel, Some(Spot::EndOfNote), &filed);
         self.voice.undo = Some(Undo {
             id: id.clone(),
+            voice: self.voice.record.clone(),
             filed: filed.clone(),
         });
         self.voice_filed_toast("Put in Inbox", cx);
@@ -908,6 +1079,8 @@ impl Workspace {
                         },
                     );
                 }
+                // A made note has no Undo: an older filing's must not ride on its toast (A12-01)
+                self.voice.undo = None;
                 self.voice_filed_toast(said, cx);
                 self.voice_end(cx);
             }
@@ -961,7 +1134,7 @@ impl Workspace {
         };
         match delu_voice::take_back(&current, &undo.filed) {
             Ok(text) => {
-                if delu_doc::vfs::write(&path, text.as_bytes()).is_err() {
+                if write_whole(&path, text.as_bytes()).is_err() {
                     return self
                         .voice_trouble_toast("Couldn't write to the note, so I left it.", cx);
                 }
@@ -970,7 +1143,8 @@ impl Workspace {
                     let _ = self.voice.session.undo(&current);
                 }
                 self.voice_reload_open(&undo.id, 0, cx);
-                if let (Some(root), Some(v)) = (self.voice_root(), self.voice.record.clone()) {
+                // the voice note this Undo belongs to, not the one on screen now (A12-01)
+                if let (Some(root), Some(v)) = (self.voice_root(), undo.voice.clone()) {
                     store::append(
                         &root,
                         &VoiceEvent::Undone {
@@ -1005,9 +1179,10 @@ impl Workspace {
         }));
     }
 
-    /// Re-reads how many voice notes are unfiled (the sidebar row).
+    /// Re-reads how many voice notes are unfiled (the sidebar row): from the folded log alone, so
+    /// no record is read (A12-11).
     pub(crate) fn voice_count_unfiled(&mut self) {
-        self.voice.unfiled_count = self.voice_root().map_or(0, |r| store::unfiled(&r).len());
+        self.voice.unfiled_count = self.voice_root().map_or(0, |r| store::unfiled_count(&r));
     }
 }
 
@@ -1019,7 +1194,9 @@ pub(super) fn failure_text(e: &SpeechError) -> String {
     }
 }
 
-/// The local time to the minute, for "Voice note 4 Dec 14.32".
+/// The time to the minute, for "Voice note 4 Dec 14.32": local time in the browser; UTC in a
+/// native build, which has no time zone source here (and no engine yet, so only a voice note
+/// captured on the web and opened from Unfiled reaches it).
 pub(super) fn local_minute() -> delu_voice::LocalMinute {
     #[cfg(target_family = "wasm")]
     {
@@ -1038,14 +1215,12 @@ pub(super) fn local_minute() -> delu_voice::LocalMinute {
         let rem = secs.rem_euclid(86_400);
         // civil date from days since 1970-01-01 (Howard Hinnant's algorithm), UTC
         let z = days + 719_468;
-        let era = z.div_euclid(146_097);
         let doe = z.rem_euclid(146_097);
         let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
         let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
         let mp = (5 * doy + 2) / 153;
         let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
         let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
-        let _ = era;
         delu_voice::LocalMinute {
             day,
             month,
@@ -1068,6 +1243,7 @@ impl Workspace {
         self.voice.session.stop(&mut e);
         self.voice.engine = Some(Box::new(e));
         self.voice.surface = Surface::Transcribing;
+        self.voice.route_inline = true;
         self.voice_pump(cx);
     }
 }
