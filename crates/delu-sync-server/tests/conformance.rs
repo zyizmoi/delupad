@@ -1273,6 +1273,79 @@ fn join_status_poll_budget_is_per_session() {
     );
 }
 
+#[test]
+fn manual_hello_and_pake_msg_flow() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let pairing_id = json(&h.call(&req))["pairing_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hello_path = h.vpath(&format!("/pairings/{pairing_id}/hello"));
+    // Nothing stored yet: waiting. The approver uploads once (signed).
+    let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
+    assert_eq!(json(&resp)["status"], "waiting");
+    let body = serde_json::json!({ "hello": b64(b"hello-bytes") })
+        .to_string()
+        .into_bytes();
+    let req = a.signed_at("POST", &hello_path, &body, h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    let req = a.signed_at("POST", &hello_path, &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "invalid_state")
+    );
+    // The joiner fetches it exactly once (single-use).
+    let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
+    assert_eq!(json(&resp)["status"], "ready");
+    assert_eq!(json(&resp)["hello"], b64(b"hello-bytes"));
+    let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
+    assert_eq!(json(&resp)["status"], "waiting");
+
+    // Manual join: PAKE initiator message first, then the sealed join.
+    let join_path = h.vpath(&format!("/pairings/{pairing_id}/join"));
+    let body = serde_json::json!({ "pake_msg_a": b64(b"msg-a") })
+        .to_string()
+        .into_bytes();
+    let resp = h.call(&Client::unsigned("POST", &join_path, &body));
+    assert_eq!(json(&resp)["status"], "pake-started");
+    let resp = h.call(&Client::unsigned("POST", &join_path, &body));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    // The approver polls and sees the initiator message.
+    let poll_path = h.vpath(&format!("/pairings/{pairing_id}"));
+    let req = a.signed_at("GET", &poll_path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(json(&resp)["status"], "pake-started");
+    assert_eq!(json(&resp)["pake_msg_a"], b64(b"msg-a"));
+    // Then the sealed join lands; a second sealed join is refused.
+    let body = serde_json::json!({ "sealed": b64(b"sealed-join") })
+        .to_string()
+        .into_bytes();
+    let resp = h.call(&Client::unsigned("POST", &join_path, &body));
+    assert_eq!(json(&resp)["status"], "joined");
+    let resp = h.call(&Client::unsigned("POST", &join_path, &body));
+    assert_eq!(resp.status, 429);
+
+    // An expired session answers 410 gone for the hello fetch too.
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let pairing2 = json(&h.call(&req))["pairing_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    h.now_ms += 600_001;
+    let hello2 = h.vpath(&format!("/pairings/{pairing2}/hello"));
+    let resp = h.call(&Client::unsigned("GET", &hello2, b""));
+    assert_eq!((resp.status, error_code(&resp).as_str()), (410, "gone"));
+}
+
 fn b64_decode(text: &str) -> Vec<u8> {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(text)
