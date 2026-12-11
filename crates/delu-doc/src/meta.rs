@@ -492,8 +492,14 @@ impl Merged {
     /// One file's items as device `dev`'s, its latest stamp noted under `rel`.
     fn take(&mut self, rel: &str, dev: &str, items: BTreeMap<String, Fields>) {
         let mut last = 0;
+        // A stamp far past this computer's clock is a damaged or hostile file's:
+        // it would win every field for good, so it is not taken.
+        let latest = now_ms().saturating_add(FUTURE_STAMPS);
         for (item, fields) in items {
             for (k, (v, ts)) in fields {
+                if ts > latest {
+                    continue;
+                }
                 last = last.max(ts);
                 self.put(
                     &item,
@@ -973,11 +979,15 @@ fn read_shard(root: &Path, me: &str, rel: &str, merged: &mut Merged, warnings: &
     merged.take(rel, dev, f.items);
 }
 
+/// How far past this computer's clock a stamp read from a device's file may be
+/// (another computer's clock ahead): a year, in milliseconds.
+const FUTURE_STAMPS: u64 = 365 * 24 * 3600 * 1000;
+
 /// A stamp later than every one seen (a hybrid logical clock): this
 /// computer's time in milliseconds, or one past the latest seen when the
 /// clock is behind.
 pub(super) fn stamp(clock: &std::cell::Cell<u64>, seen: u64) -> u64 {
-    let t = now_ms().max(clock.get().max(seen) + 1);
+    let t = now_ms().max(clock.get().max(seen).saturating_add(1));
     clock.set(t);
     t
 }
@@ -1647,7 +1657,9 @@ pub(super) fn retire(
             let slot = rest.items.entry(item.clone()).or_default();
             // `gone` beat everyone, so only a tie at its stamp can come out differently.
             let ts = match slot.get(k) {
-                Some(o) if o.dev != me.id && (o.ts, &o.dev) >= (w.ts, &me.id) => o.ts + 1,
+                Some(o) if o.dev != me.id && (o.ts, &o.dev) >= (w.ts, &me.id) => {
+                    o.ts.saturating_add(1)
+                }
                 _ => w.ts,
             };
             rest.max = rest.max.max(ts);
@@ -1889,4 +1901,33 @@ pub(super) fn upgrade6(root: &Path, me: &Device, warnings: &mut Vec<String>) -> 
         crate::vfs::rename(&index, internal.join("trash").join("index.json.v5"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn a_stamp_at_the_end_of_time_does_not_overflow() {
+        let clock = std::cell::Cell::new(0);
+        assert_eq!(stamp(&clock, u64::MAX), u64::MAX);
+        assert_eq!(stamp(&clock, 0), u64::MAX);
+    }
+
+    #[test]
+    fn a_far_future_stamp_from_another_device_is_not_taken() {
+        let field = |v: &str, ts: u64| -> BTreeMap<String, Fields> {
+            BTreeMap::from([(
+                "a".to_string(),
+                Fields::from([("title".to_string(), (Value::from(v), ts))]),
+            )])
+        };
+        let mut m = Merged::default();
+        m.take("x.json", "other", field("hostile", u64::MAX));
+        assert_eq!(m.get("a", "title"), None);
+        assert!(m.max < u64::MAX);
+        let soon = now_ms() + 60_000;
+        m.take("y.json", "other", field("ahead", soon));
+        assert_eq!(m.get("a", "title"), Some(&Value::from("ahead")));
+    }
 }
