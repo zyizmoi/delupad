@@ -186,7 +186,6 @@ pub(crate) fn truncate_words(s: &str, n: usize) -> String {
 /// ```
 #[must_use]
 pub fn strip_url_schemes(s: &str) -> Cow<'_, str> {
-    const SCHEMES: [&str; 2] = ["https://", "http://"];
     if !s
         .as_bytes()
         .windows(4)
@@ -194,9 +193,23 @@ pub fn strip_url_schemes(s: &str) -> Cow<'_, str> {
     {
         return Cow::Borrowed(s);
     }
+    // Removing a scheme can join its neighbours into a new one ("hthttp://tp://x"): strip again
+    // until none is left. Every pass that strips makes the text shorter, so this ends.
+    let mut cur = Cow::Borrowed(s);
+    while let Some(next) = strip_once(&cur) {
+        cur = Cow::Owned(next);
+    }
+    cur
+}
+
+/// One left-to-right pass of [`strip_url_schemes`]; `None` when there was no scheme to strip.
+fn strip_once(s: &str) -> Option<String> {
+    const SCHEMES: [&str; 2] = ["https://", "http://"];
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
+    let mut stripped = false;
     loop {
+        // ASCII lowercasing keeps every byte offset, so `at` indexes `rest` too.
         let lower = rest.to_ascii_lowercase();
         let found = SCHEMES
             .iter()
@@ -204,10 +217,11 @@ pub fn strip_url_schemes(s: &str) -> Cow<'_, str> {
             .min();
         let Some((at, len)) = found else {
             out.push_str(rest);
-            return Cow::Owned(out);
+            return stripped.then_some(out);
         };
-        out.push_str(&rest[..at]);
-        rest = &rest[at + len..];
+        stripped = true;
+        out.push_str(rest.get(..at).unwrap_or_default());
+        rest = rest.get(at + len..).unwrap_or_default();
     }
 }
 
@@ -265,6 +279,12 @@ mod tests {
             &*strip_url_schemes("httpstatus and http: notes"),
             "httpstatus and http: notes"
         );
+        // C09-06: a scheme formed by removing another is stripped too.
+        assert_eq!(
+            &*strip_url_schemes("hthttp://tp://evil.example"),
+            "evil.example"
+        );
+        assert_eq!(&*strip_url_schemes("hthttps://tps://hthttp://tp://x"), "x");
         // Nothing to strip keeps the same string (no copy).
         assert!(matches!(strip_url_schemes("plain words"), Cow::Borrowed(_)));
         // A multi-byte character before the scheme does not split a byte index.

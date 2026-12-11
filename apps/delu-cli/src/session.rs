@@ -1,7 +1,9 @@
 //! One CLI invocation or one `delu run`: the library open, documents read
 //! in as needed, every change held in memory until `commit`. Nothing is
 //! written if the script fails; at commit, a document changed on disk since
-//! it was read (the app saved it, say) stops the whole commit.
+//! it was read (the app saved it, say) stops the whole commit before any write.
+//! A write that fails partway through cannot take back the ones before it:
+//! the error (`partial_commit`) lists what was written.
 //!
 //! Every operation is `call(op, args)` with JSON in and out, so the shell
 //! commands and the script API are the same code.
@@ -21,7 +23,7 @@ use delu_doc::top_folders::{TopFolderEntry, TopFolders};
 use serde_json::{Value, json};
 
 use crate::blocks;
-use crate::fail::{R, fail};
+use crate::fail::{Fail, R, fail};
 
 pub struct Session {
     pub tops: TopFolders,
@@ -67,6 +69,9 @@ pub(crate) enum Pending {
     Create {
         key: String,
         folder: Option<String>,
+        /// `folder`'s id when it was there at the call, so a later rename or move of it in the
+        /// same run does not lose it (C13-06); a folder this run makes is found by path at commit.
+        folder_id: Option<String>,
         child_of: Option<String>,
     },
     Mkdir {
@@ -315,7 +320,6 @@ const SANDBOX_OPS: &[&str] = &[
     "duplicate",
     "links",
     "path",
-    "table",
     "check",
     "history",
     "restore",
@@ -335,25 +339,37 @@ const SANDBOX_OPS: &[&str] = &[
     "tidy_spacing",
     "untrash",
     "guide_import",
-    "table_add",
-    "table_update",
-    "table_delete",
-    "table_duplicate",
-    "table_move",
-    "table_field_duplicate",
-    "table_field_add",
-    "table_field_change",
-    "table_field_delete",
-    "table_views",
-    "table_view_add",
-    "table_view_set",
-    "table_view_rename",
-    "table_view_delete",
-    "table_new",
-    "table_rename",
-    "table_remove",
-    "table_import",
 ];
+
+/// What an agent (an MCP client) may not do even inside the library, through either tool:
+/// what cannot be undone or is the user's own choice. `confine` refuses the same through
+/// the `delu` tool's command lines; this is the check both tools pass through.
+fn agent_refuses(op: &str, a: &Value) -> Option<(&'static str, &'static str)> {
+    let set = |k: &str| a.get(k).is_some_and(|v| !v.is_null());
+    match op {
+        "trash_purge" => Some((
+            "an agent cannot delete from the trash for good",
+            "move notes there with rm; the user empties it",
+        )),
+        "version_delete" => Some((
+            "an agent cannot delete versions from Version history",
+            "versions are how the user undoes an edit; list or restore them instead",
+        )),
+        "settings" if set("trash_days") || set("history_limit") => Some((
+            "an agent cannot change the library's settings",
+            "read them with lib.settings(); the user changes them",
+        )),
+        "assets_clean" => Some((
+            "an agent cannot clean the library's files",
+            "lib.unusedAssets() lists them; the user cleans them",
+        )),
+        "guide_import" => Some((
+            "an agent cannot import the welcome notes",
+            "the user imports them from Settings or `delu guide import`",
+        )),
+        _ => None,
+    }
+}
 
 impl Session {
     /// The folders a session opened with `library` works on, canonical (for path checks).
@@ -885,10 +901,13 @@ impl Session {
         if !flag(a, "section") {
             return Ok(vec![id]);
         }
-        let mut ids = blocks::section(&self.docs[i].doc, id);
-        // `heading: false`: what is under the heading, without it.
-        if a.get("heading").and_then(Value::as_bool) == Some(false) && ids.len() > 1 {
-            ids.remove(0);
+        let doc = &self.docs[i].doc;
+        let mut ids = blocks::section(doc, id);
+        // `heading: false`: what is under the heading, without it, which may be nothing (C13-07).
+        if a.get("heading").and_then(Value::as_bool) == Some(false)
+            && blocks::find(doc, id).is_some_and(|b| blocks::heading_level(b).is_some())
+        {
+            ids.retain(|x| *x != id);
         }
         Ok(ids)
     }
@@ -919,7 +938,7 @@ impl Session {
             if let Some(anchor) = arg(a, k) {
                 let id = blocks::resolve(doc, anchor)?;
                 if p == DropPlace::FirstChild {
-                    let b = blocks::find(doc, id).unwrap();
+                    let b = blocks::find(doc, id).ok_or_else(gone)?;
                     if !(b.kind.nests()
                         || matches!(
                             b.kind,
@@ -953,7 +972,9 @@ impl Session {
     pub(crate) fn split_doc(&self, a: &Value) -> R<Value> {
         let mut a = a.clone();
         let spec = need(&a, "doc")?.to_string();
-        let o = a.as_object_mut().unwrap();
+        let o = a
+            .as_object_mut()
+            .ok_or_else(|| fail("bad_args", "arguments are a JSON object"))?;
         let (doc, r) = if !spec.contains('#') || self.find_entry(&spec).is_ok() {
             (spec.clone(), None)
         } else {
@@ -964,7 +985,7 @@ impl Session {
                 .find(|&&i| self.find_entry(&spec[..i]).is_ok())
                 .or(cuts.first())
                 .copied()
-                .unwrap();
+                .ok_or_else(gone)?;
             (
                 spec[..hit].to_string(),
                 Some(spec[hit + 1..].to_string()).filter(|r| !r.is_empty()),
@@ -994,11 +1015,10 @@ impl Session {
             return Err(fail("sandbox", format!("a script cannot run {op:?}"))
                 .hint("it reads or writes outside the library: use the shell"));
         }
-        if self.agent && op == "trash_purge" {
-            return Err(
-                fail("sandbox", "an agent cannot delete from the trash for good")
-                    .hint("move notes there with rm; the user empties it"),
-            );
+        if self.agent
+            && let Some((why, hint)) = agent_refuses(op, a)
+        {
+            return Err(fail("sandbox", why).hint(hint));
         }
         if flag(a, "split") {
             let a = self.split_doc(a)?;
@@ -1323,10 +1343,10 @@ impl Session {
         let i = self.doc_arg(a)?;
         let doc = &self.docs[i].doc;
         let all = blocks::items(doc);
-        let heads: Vec<Value> = all.iter().filter_map(|it| {
+        let chars = section_chars(&all);
+        let heads: Vec<Value> = all.iter().zip(chars).filter_map(|(it, chars)| {
             let level = blocks::heading_level(it.block)?;
             let seq_auto = matches!(it.block.kind, BlockKind::Heading { seq_auto: true, .. });
-            let chars: usize = blocks::section(doc, it.block.id).iter().filter_map(|id| blocks::find(doc, *id)).map(sub_chars).sum();
             Some(json!({ "ref": blocks::pin(it), "level": level, "seq_auto": seq_auto, "text": blocks::text_of(it.block), "chars": chars }))
         }).collect();
         let mut v = self.info(i);
@@ -1414,7 +1434,7 @@ impl Session {
         let i = self.doc_arg(a)?;
         let doc = &self.docs[i].doc;
         let within: Option<Vec<usize>> = match arg(a, "at") {
-            Some(x) => Some(blocks::path_of(doc, blocks::resolve(doc, x)?).unwrap()),
+            Some(x) => Some(blocks::path_of(doc, blocks::resolve(doc, x)?).ok_or_else(gone)?),
             None => None,
         };
         let kind = arg(a, "kind");
@@ -1545,10 +1565,18 @@ impl Session {
     fn replace(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
         let old = self.target(i, a, "at")?;
+        // An empty section (`--no-heading`): the new blocks go right under its heading.
+        let (anchor, place) = match old.first() {
+            Some(&first) => (first, DropPlace::Before),
+            None => (
+                blocks::resolve(&self.docs[i].doc, need(a, "at")?)?,
+                DropPlace::After,
+            ),
+        };
         let new = self.new_blocks(i, a)?;
         let ids: Vec<BlockId> = new.iter().map(|b| b.id).collect();
         self.edit(i, |core| {
-            core.insert_blocks_at(new, old[0], DropPlace::Before);
+            core.insert_blocks_at(new, anchor, place);
             for id in &old {
                 core.delete_block(*id);
             }
@@ -1561,7 +1589,7 @@ impl Session {
 
     fn remove(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
-        let old = self.target(i, a, "at")?;
+        let old = nonempty(self.target(i, a, "at")?)?;
         self.edit(i, |core| {
             for id in &old {
                 core.delete_block(*id);
@@ -1573,7 +1601,7 @@ impl Session {
 
     fn move_blocks(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
-        let ids = self.target(i, a, "at")?;
+        let ids = nonempty(self.target(i, a, "at")?)?;
         if ["after", "before", "into", "end_of", "to"]
             .iter()
             .all(|k| arg(a, k).is_none())
@@ -1717,12 +1745,12 @@ impl Session {
                 core.set_align(&[id], al);
             }
             if let Some(c) = &bg {
-                if !core.block(id).unwrap().kind.takes_bg() {
+                if !core.block(id).ok_or_else(gone)?.kind.takes_bg() {
                     return Err(fail(
                         "bad_kind",
                         format!(
                             "a {} block takes no fill",
-                            blocks::kind_name(&core.block(id).unwrap().kind)
+                            blocks::kind_name(&core.block(id).ok_or_else(gone)?.kind)
                         ),
                     ));
                 }
@@ -1740,7 +1768,7 @@ impl Session {
                 });
             }
             if let Some(k) = kind {
-                let b = core.block(id).unwrap();
+                let b = core.block(id).ok_or_else(gone)?;
                 if !b.kind.has_text() {
                     return Err(fail(
                         "bad_kind",
@@ -1753,7 +1781,7 @@ impl Session {
                 core.turn_into(&[id], k);
             }
             if let Some(want) = seq_auto {
-                match &mut core.block_mut(id).unwrap().kind {
+                match &mut core.block_mut(id).ok_or_else(gone)?.kind {
                     BlockKind::Heading { seq_auto, .. } => *seq_auto = want,
                     k => {
                         return Err(fail(
@@ -1768,7 +1796,7 @@ impl Session {
                 }
             }
             if let Some((raw, linked)) = &text {
-                let b = core.block_mut(id).unwrap();
+                let b = core.block_mut(id).ok_or_else(gone)?;
                 if !b.kind.has_text() {
                     return Err(fail(
                         "bad_kind",
@@ -1785,7 +1813,7 @@ impl Session {
                 };
             }
             if let Some(want) = done {
-                match &mut core.block_mut(id).unwrap().kind {
+                match &mut core.block_mut(id).ok_or_else(gone)?.kind {
                     BlockKind::Todo { done } => *done = want,
                     k => {
                         return Err(fail(
@@ -1886,6 +1914,9 @@ impl Session {
             ),
         );
         let folder = Some(base).filter(|b| !b.is_empty());
+        let folder_id = folder
+            .as_deref()
+            .and_then(|f| self.folder_in(&top, f).ok().flatten());
         let doc = {
             let mut doc = Document {
                 title: RichText::plain(&title),
@@ -1918,6 +1949,7 @@ impl Session {
         self.pending.push(Pending::Create {
             key,
             folder,
+            folder_id,
             child_of: child_of.map(|(_, id)| id),
         });
         Ok(self.info(self.docs.len() - 1))
@@ -2062,9 +2094,14 @@ impl Session {
     /// moves and trashing in the order asked. `dry`: only say what would happen.
     pub fn commit(&mut self, dry: bool) -> R<Value> {
         let mut report = vec![];
-        for d in self.docs.iter().filter(|d| d.dirty && d.id.is_some()) {
+        for (d, id) in self
+            .docs
+            .iter()
+            .filter(|d| d.dirty)
+            .filter_map(|d| Some((d, d.id.as_deref()?)))
+        {
             let file = lib_in(&mut self.tops, &d.top)?
-                .file_path(d.id.as_deref().unwrap())
+                .file_path(id)
                 .ok_or_else(|| fail("conflict", format!("{} is gone", d.path)))?;
             if std::fs::read(&file).ok().as_deref() != Some(&d.disk[..]) {
                 return Err(fail(
@@ -2091,6 +2128,29 @@ impl Session {
             }
             return Ok(json!(report));
         }
+        match self.write(&mut report) {
+            Ok(()) => Ok(json!(report)),
+            // Writes on disk cannot be taken back: say which went through (C13-06).
+            Err(e) if !report.is_empty() => {
+                let done: Vec<String> = report
+                    .iter()
+                    .map(|r| format!("{} {}", s_of(r, "action"), s_of(r, "path")))
+                    .collect();
+                Err(fail(
+                    "partial_commit",
+                    format!("{}; already written: {}", e.message, done.join(", ")),
+                )
+                .hint(
+                    e.hint
+                        .unwrap_or_else(|| "check what was written before running it again".into()),
+                ))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `commit`'s writes, in order; `report` holds each one done, also when a later one fails.
+    fn write(&mut self, report: &mut Vec<Value>) -> R<()> {
         for (from, to) in std::mem::take(&mut self.assets) {
             if let Some(dir) = to.parent() {
                 std::fs::create_dir_all(dir)?;
@@ -2100,10 +2160,12 @@ impl Session {
             report.push(json!({ "path": self.in_top(&to), "action": "copied picture", "source": from.display().to_string() }));
         }
         for i in 0..self.docs.len() {
-            if !(self.docs[i].dirty && self.docs[i].id.is_some()) {
+            if !self.docs[i].dirty {
                 continue;
             }
-            let id = self.docs[i].id.clone().unwrap();
+            let Some(id) = self.docs[i].id.clone() else {
+                continue;
+            };
             let store = lib_in(&mut self.tops, &self.docs[i].top)?;
             if self.docs[i].keep_version {
                 let _ = store.save_version_now(&id);
@@ -2127,12 +2189,19 @@ impl Session {
                 Pending::Create {
                     key,
                     folder,
+                    folder_id,
                     child_of,
                 } => {
-                    let i = self.docs.iter().position(|d| d.key == key).unwrap();
+                    let i = self
+                        .docs
+                        .iter()
+                        .position(|d| d.key == key)
+                        .ok_or_else(gone)?;
                     let top = self.docs[i].top.clone();
                     let parent = if child_of.is_some() {
                         None
+                    } else if folder_id.is_some() {
+                        folder_id
                     } else {
                         self.folder_in(&top, folder.as_deref().unwrap_or(""))?
                     };
@@ -2425,7 +2494,7 @@ impl Session {
                 }
             }
         }
-        Ok(json!(report))
+        Ok(())
     }
 
     /// `path` inside one of the top-level folders, as that top-level folder sees it.
@@ -2541,15 +2610,65 @@ pub(crate) fn line_text(line: &[(String, Option<String>)]) -> String {
         .to_string()
 }
 
+/// Each item's section length in characters (`blocks::section` summed with `sub_chars`), in one
+/// pass over the document's items instead of a walk per heading (C13-11). Items come in
+/// document order with their paths. A heading's section is the heading and its later siblings
+/// up to the next heading at its level or above, each with what is nested in it; a nested
+/// block counts one more character, the newline `sub_text` joins it with.
+fn section_chars(all: &[blocks::Item]) -> Vec<usize> {
+    let mut out = vec![0; all.len()];
+    // Open sections: (heading's item index, its parent's path, its level).
+    let mut open: Vec<(usize, &[usize], u8)> = vec![];
+    for (j, it) in all.iter().enumerate() {
+        let p = it.path.as_slice();
+        let parent = p.get(..p.len().saturating_sub(1)).unwrap_or_default();
+        let level = blocks::heading_level(it.block);
+        open.retain(|&(_, under, l)| {
+            p.starts_with(under) && !(parent == under && level.is_some_and(|x| x <= l))
+        });
+        if let Some(l) = level {
+            open.push((j, parent, l));
+        }
+        let own = blocks::text_of(it.block).chars().count();
+        for &(h, under, _) in &open {
+            out[h] += own + usize::from(p.len() > under.len() + 1);
+        }
+    }
+    out
+}
+
+/// A block, document or place the code itself just found is not there: a bug, reported as one.
+fn gone() -> Fail {
+    fail("internal", "something this command had just found is gone")
+        .hint("report it with the command line that did it")
+}
+
+/// The blocks of a `--no-heading` section, refused when the heading has nothing under it.
+fn nonempty(ids: Vec<BlockId>) -> R<Vec<BlockId>> {
+    if ids.is_empty() {
+        return Err(fail("bad_ref", "nothing is under that heading")
+            .hint("leave out --no-heading to name the heading itself"));
+    }
+    Ok(ids)
+}
+
 /// Around the first match, about 120 characters.
 fn snippet(text: &str, q: &str) -> String {
     let flat = text.replace('\n', " ");
-    let low = flat.to_lowercase();
-    let Some(at) = low.find(q) else {
+    let chars: Vec<char> = flat.chars().collect();
+    // Lowercasing can change the length (İ is two characters lowercased), so each byte of
+    // `low` remembers the character of `flat` it came from (X02-09).
+    let mut low = String::with_capacity(flat.len());
+    let mut from_char = Vec::with_capacity(flat.len());
+    for (ci, c) in chars.iter().enumerate() {
+        for l in c.to_lowercase() {
+            low.push(l);
+            from_char.extend(std::iter::repeat_n(ci, l.len_utf8()));
+        }
+    }
+    let Some(at) = low.find(q).and_then(|b| from_char.get(b).copied()) else {
         return blocks::clip(&flat, 120);
     };
-    let chars: Vec<char> = flat.chars().collect();
-    let at = low[..at].chars().count();
     let (from, to) = (
         at.saturating_sub(50),
         (at + q.chars().count() + 70).min(chars.len()),
@@ -2557,7 +2676,11 @@ fn snippet(text: &str, q: &str) -> String {
     format!(
         "{}{}{}",
         if from > 0 { "…" } else { "" },
-        chars[from..to].iter().collect::<String>(),
+        chars
+            .get(from..to)
+            .unwrap_or_default()
+            .iter()
+            .collect::<String>(),
         if to < chars.len() { "…" } else { "" }
     )
 }
@@ -2604,4 +2727,51 @@ pub(crate) fn diff_lines(lines: &[delu_doc::diff::Line]) -> Vec<String> {
         out.push(format!("… {n} more lines"));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(md: &str) -> Document {
+        Document {
+            blocks: blocks::from_markdown(md),
+            ..Default::default()
+        }
+    }
+
+    /// The one-pass count matches a section walk per heading (C13-11).
+    #[test]
+    fn section_chars_match_the_walk_per_heading() {
+        for md in [
+            "# Goals\nShip the CLI.\n\n## Tasks\n- [ ] write the guide\n  - nested item\n- [x] parse\n\n# Notes\nNothing yet.",
+            "# A\n# B\ntext\n### C\nmore\n## D\n- x\n  - y\n    - z\nend",
+            "no headings\n\n- a\n  - b",
+            "- list\n  # nested heading?\n  under it\n- after",
+        ] {
+            let d = doc(md);
+            let all = blocks::items(&d);
+            let fast = section_chars(&all);
+            for (it, got) in all.iter().zip(fast) {
+                if blocks::heading_level(it.block).is_none() {
+                    continue;
+                }
+                let want: usize = blocks::section(&d, it.block.id)
+                    .iter()
+                    .filter_map(|id| blocks::find(&d, *id))
+                    .map(sub_chars)
+                    .sum();
+                assert_eq!(got, want, "{md:?} at {:?}", blocks::text_of(it.block));
+            }
+        }
+    }
+
+    /// Lowercasing İ makes two characters; the snippet still cuts inside the text (X02-09).
+    #[test]
+    fn snippet_survives_lowercasing_that_grows_the_text() {
+        let text = format!("{}needle{}", "İ".repeat(80), "x".repeat(10));
+        let s = snippet(&text, "needle");
+        assert!(s.contains("needle"), "{s}");
+        assert!(snippet(&"İ".repeat(60), "zzz").starts_with('İ'));
+    }
 }
