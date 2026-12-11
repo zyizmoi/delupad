@@ -42,9 +42,9 @@ use worker::{
 };
 
 use crate::adapter_support::{
-    AUTH_FAIL_PER_MIN, SourceClass, body_cap_for, canonical_vault_id, is_creation, known_route,
-    parse_challenge_secret, signature_shape_ok, signed_route, source_key, unauth_class,
-    vault_segment,
+    AUTH_FAIL_BACKSTOP_PER_MIN, SourceClass, body_cap_for, canonical_vault_id, is_creation,
+    known_route, parse_challenge_secret, signature_shape_ok, signed_route, source_key,
+    unauth_class, vault_segment,
 };
 use crate::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue, StagedBlob};
 use crate::{BlobState, CreationGate, Limits, ServerConfig, Store, VaultState};
@@ -296,11 +296,6 @@ async fn fetch_inner(mut req: Request, env: &Env) -> Result<Response> {
         {
             return Ok(response);
         }
-        if let LimiterGate::Answer(response) =
-            limiter_gate(env, VAULT_LIMITER, &format!("vault:{vault_text}")).await
-        {
-            return Ok(response);
-        }
         return Ok(json_response(
             401,
             "bad_signature",
@@ -319,7 +314,7 @@ async fn fetch_inner(mut req: Request, env: &Env) -> Result<Response> {
         Ok(body) => body,
         Err(response) => return Ok(response),
     };
-    forward(&req, env, &vault_text, &body).await
+    forward(&req, env, &vault_text, &body, &source).await
 }
 
 /// Vault creation at the entry: per-source throttle first, then the
@@ -375,18 +370,42 @@ async fn dispatch_creation(
             "The request signature did not verify.",
         ));
     }
-    forward(req, env, &vault_text, &body).await
+    forward(req, env, &vault_text, &body, source).await
 }
 
 /// Forwards the (measured) request to the vault object named by the
-/// canonical vault id.
-async fn forward(req: &Request, env: &Env, vault_text: &str, body: &[u8]) -> Result<Response> {
+/// canonical vault id. A `401 bad_signature` answer is charged to the
+/// CALLER's per-source limiter (N2a): further bad signatures are
+/// refused at the entry, and one vault-id holder cannot lock the
+/// vault out — the object's own per-vault counter is only a 600/min
+/// backstop.
+async fn forward(
+    req: &Request,
+    env: &Env,
+    vault_text: &str,
+    body: &[u8],
+    source: &str,
+) -> Result<Response> {
     let rebuilt = rebuild_request(req, body)?;
     let namespace = env.durable_object(VAULTS_OBJECT)?;
     let stub = namespace.id_from_name(vault_text)?.get_stub()?;
-    stub.fetch_with_request(rebuilt).await
+    let mut response = stub.fetch_with_request(rebuilt).await?;
+    if response.status_code() == 401
+        && let Ok(bytes) = response.bytes().await
+    {
+        if is_error_code(&bytes, "bad_signature") {
+            let _ = limiter_allow(env, SIGNED_LIMITER, &format!("signed:{source}")).await;
+        }
+        let headers = Headers::new();
+        for (name, value) in response.headers().entries() {
+            let _ = headers.set(&name, &value);
+        }
+        return Ok(Response::from_bytes(bytes)?
+            .with_status(401)
+            .with_headers(headers));
+    }
+    Ok(response)
 }
-
 /// Rebuilds the (already measured) request for the stub fetch. GET and
 /// HEAD never carry a body — the runtime refuses one (C1).
 fn rebuild_request(req: &Request, body: &[u8]) -> Result<Request> {
@@ -462,6 +481,12 @@ pub struct VaultObject {
     env: Env,
     auth_fail_window: Cell<i64>,
     auth_fail_count: Cell<u32>,
+    // Per-vault rate windows, owned by this instance and lent to each
+    // request's store (N1: rebuilding them per request enforced no
+    // limit at all). They reset when the object is evicted after
+    // ~10s idle, so a client that pauses gets a fresh window.
+    rate_counters: crate::sql_store::RateCounters,
+    poll_counters: crate::sql_store::PollCounters,
 }
 
 impl VaultObject {
@@ -477,9 +502,11 @@ impl VaultObject {
     }
 
     fn make_store(&self) -> SharedStore {
-        Rc::new(RefCell::new(SqlStore::new(WorkerdExec(
-            self.state.storage().sql(),
-        ))))
+        Rc::new(RefCell::new(SqlStore::with_shared_counters(
+            WorkerdExec(self.state.storage().sql()),
+            self.rate_counters.clone(),
+            self.poll_counters.clone(),
+        )))
     }
 
     /// Runs `f` inside `storage.transactionSync`: the runtime commits
@@ -530,7 +557,7 @@ impl VaultObject {
 
     fn auth_fail_exceeded(&self, now: i64) -> bool {
         self.auth_fail_window.get() == now.div_euclid(60_000)
-            && self.auth_fail_count.get() >= AUTH_FAIL_PER_MIN
+            && self.auth_fail_count.get() >= AUTH_FAIL_BACKSTOP_PER_MIN
     }
 
     fn note_auth_fail(&self, now: i64) {
@@ -610,6 +637,11 @@ impl VaultObject {
     /// alarm exists only while a deletion is pending (C3): an Active
     /// vault has none, a Deleting one fires at `since + grace`.
     async fn sync_alarm(&self, vault_id: &VaultId, store: &SharedStore) {
+        // An unreadable row is not "no vault": leave the alarm alone
+        // rather than clearing it on a transient SQL failure (m3).
+        if store.borrow().has_error() {
+            return;
+        }
         let storage = self.state.storage();
         let state = store.borrow().vault(vault_id).map(|record| record.state);
         if let Some(VaultState::Deleting { since_ms }) = state {
@@ -646,6 +678,8 @@ impl DurableObject for VaultObject {
             env,
             auth_fail_window: Cell::new(-1),
             auth_fail_count: Cell::new(0),
+            rate_counters: Rc::new(RefCell::new(std::collections::HashMap::new())),
+            poll_counters: Rc::new(RefCell::new(std::collections::HashMap::new())),
         }
     }
 
@@ -758,7 +792,14 @@ impl VaultObject {
             Ok(false) => {}
             Err(response) => return Ok(response),
         }
-        self.sync_alarm(&vault_id, &store).await;
+        // Only delete transitions change what sync_alarm decides (m4):
+        // skip the extra vault read + getAlarm on every other request.
+        let vault_root = format!("/v1/vaults/{vault_id}");
+        if (method == "DELETE" && path == vault_root)
+            || (method == "POST" && path == format!("{vault_root}/cancel-delete"))
+        {
+            self.sync_alarm(&vault_id, &store).await;
+        }
         Ok(to_worker_response(response))
     }
 
@@ -808,7 +849,9 @@ impl VaultObject {
                     let _ = self.run_tx(store, move |s| s.purge_now(&vault_id), |&(), _| false);
                     let storage = self.state.storage();
                     let _ = storage.delete_alarm().await;
-                    let _ = storage.delete_all().await;
+                    if storage.delete_all().await.is_err() {
+                        let _ = storage.set_alarm(PURGE_RETRY_MS).await;
+                    }
                 }
                 Err(()) => {
                     let _ = self.state.storage().set_alarm(PURGE_RETRY_MS).await;
@@ -847,10 +890,18 @@ impl VaultObject {
         };
         let store = self.make_store();
         let record = store.borrow().vault(&vault_id);
+        if store.borrow().has_error() {
+            // Unreadable is not "no vault": reschedule instead of
+            // deleting everything on a transient read failure (m3).
+            let _ = storage.set_alarm(PURGE_RETRY_MS).await;
+            return Response::empty();
+        }
         let Some(record) = record else {
             // No vault row (never created, or already purged): release.
             let _ = storage.delete_alarm().await;
-            let _ = storage.delete_all().await;
+            if storage.delete_all().await.is_err() {
+                let _ = storage.set_alarm(PURGE_RETRY_MS).await;
+            }
             return Response::empty();
         };
         match record.state {
@@ -870,7 +921,12 @@ impl VaultObject {
                                 |_, _| false,
                             );
                             let _ = storage.delete_alarm().await;
-                            let _ = storage.delete_all().await;
+                            if storage.delete_all().await.is_err() {
+                                // Rows are gone but storage remains:
+                                // the retry alarm re-enters above and
+                                // finishes the release (m3).
+                                let _ = storage.set_alarm(PURGE_RETRY_MS).await;
+                            }
                         }
                         Err(()) => {
                             let _ = storage.set_alarm(PURGE_RETRY_MS).await;

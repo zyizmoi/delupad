@@ -24,11 +24,14 @@ pub const SMALL_BODY_CAP: usize = 64 * 1024;
 /// sources at once — a per-source limit alone cannot.
 pub const VAULT_BUDGET_PER_MIN: u32 = 120;
 
-/// Per-vault budget for well-formed-but-invalid signatures (bad
-/// signature answers), counted at the store/object after the core
-/// refuses them. Legitimate devices essentially never produce one.
-pub const AUTH_FAIL_PER_MIN: u32 = 60;
-
+/// Per-vault backstop (bad signatures per minute, all sources) at
+/// which a store/object refuses signed routes outright. Deliberately
+/// far above the per-source budgets: bad signatures are charged to
+/// the *source* that sent them (adapter limiter), so one party with a
+/// vault id cannot lock the vault out at 60/min (slice-5 re-review
+/// N2). This figure only bounds mitigation cost under a distributed
+/// flood.
+pub const AUTH_FAIL_BACKSTOP_PER_MIN: u32 = 600;
 /// The body cap for one route: only `PUT …/blobs/{id}` may carry an
 /// envelope (up to [`ADAPTER_BODY_CAP`]); everything else is small.
 #[must_use]
@@ -155,11 +158,16 @@ pub fn signature_shape_ok(headers: &[(String, String)]) -> bool {
 #[must_use]
 pub fn source_key(source: &str) -> String {
     match source.trim().parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V6(addr)) => {
-            let masked = u128::from(addr) & (u128::MAX << 64);
-            std::net::Ipv6Addr::from(masked).to_string()
-        }
-        Ok(std::net::IpAddr::V4(addr)) => addr.to_string(),
+        // to_canonical folds IPv4-mapped IPv6 (::ffff:a.b.c.d, as seen
+        // on dual-stack sockets) back to IPv4, so mapped clients get
+        // their own buckets instead of the shared "::" /64 (m1).
+        Ok(ip) => match ip.to_canonical() {
+            std::net::IpAddr::V6(addr) => {
+                let masked = u128::from(addr) & (u128::MAX << 64);
+                std::net::Ipv6Addr::from(masked).to_string()
+            }
+            std::net::IpAddr::V4(addr) => addr.to_string(),
+        },
         Err(_) => source.trim().to_owned(),
     }
 }
@@ -387,6 +395,8 @@ mod tests {
         assert_eq!(source_key("2001:db8:1:2:dead:0:0:1"), "2001:db8:1:2::");
         assert_eq!(source_key("2001:db8:1:3::1"), "2001:db8:1:3::");
         assert_eq!(source_key("192.0.2.7"), "192.0.2.7");
+        assert_eq!(source_key("::ffff:192.0.2.7"), "192.0.2.7");
+        assert_eq!(source_key("::ffff:198.51.100.9"), "198.51.100.9");
         assert_eq!(source_key("unknown"), "unknown");
     }
 }
