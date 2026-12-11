@@ -1,0 +1,20 @@
+# Packaging image for scripts/linux-flatpak.sh: debian bookworm plus
+# flatpak-builder. Nothing is compiled from Rust here; the image only packs
+# the tarball the existing Linux builds produced (see
+# platforms/linux/flatpak/app.delu.pad.yml for why). flatpak-builder needs
+# bubblewrap user namespaces, so the script runs this image --privileged.
+# The runtime and SDK download from Flathub at build time and are cached in
+# the delu-pad-flatpak-cache volume. Tags are pinned by content hash in the
+# script, like the other Linux images; this file has no pinned digest
+# because it ships no product code, only build tools from Debian stable.
+FROM debian:12-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install --no-install-recommends -y \
+      ca-certificates curl flatpak flatpak-builder bubblewrap zstd xz-utils \
+      desktop-file-utils python3-yaml \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
