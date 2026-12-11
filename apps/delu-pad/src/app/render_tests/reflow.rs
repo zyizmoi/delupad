@@ -3,9 +3,9 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    REFLOW_NOTE, assert_rewrap_fades, body_text, caret_point, column_and_fade, draw, forced_frame,
-    frame, open_reflow_note, open_with_text, painted_glyphs_at, plain_frame, reflow_state,
-    select_text, settle_open, text_block, text_drag_active, v4_hold_cross,
+    REFLOW_NOTE, assert_rewrap_fades, body_text, cancel_reflow, caret_point, column_and_fade, draw,
+    forced_frame, frame, open_reflow_note, open_with_text, painted_glyphs_at, plain_frame,
+    reflow_state, select_text, settle_open, text_block, text_drag_active, v4_hold_cross,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
@@ -133,23 +133,50 @@ fn window_width_step(cx: &mut TestAppContext, from: f32, to: f32) {
     crate::design::motion::freeze(None);
 }
 
-/// A drag of the window's edge in steps: each new width retargets the glide to keep the painted
-/// place, and once the drag stops the words settle within the spring's time and ask for nothing.
+/// A drag of the window's edge in steps inside the settle window: the first step glides,
+/// the next ones snap to the live wrap with no glide table and no frame asked for (the
+/// owner's glitching text), and one settled step after a still window glides exactly once.
 #[gpui::test]
-fn a_continuous_resize_chases_the_new_wrap(cx: &mut TestAppContext) {
+fn a_continuous_resize_snaps_until_the_width_settles(cx: &mut TestAppContext) {
     let (ws, cx) = open_reflow_note(cx, 1440.);
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
-    for (step, width) in [1380., 1300., 1200., 1100., 1000.].into_iter().enumerate() {
+    draw(cx, &ws, (1380., 900.));
+    let (units, by, _) = reflow_paint(&ws, cx);
+    assert!(
+        by > 1. && units > 0,
+        "the burst's first step lost its glide: {units} units, {by:.1} px"
+    );
+    for (step, width) in [1300., 1200., 1100., 1000.].into_iter().enumerate() {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(
+            16 * (step as u64 + 1),
+        )));
         draw(cx, &ws, (width, 900.));
+        let (active, blocks, change, _) = reflow_state(&ws, cx);
         let (units, by, _) = reflow_paint(&ws, cx);
-        // The first step re-wraps the text (508 -> 448); the later ones only move the column's
-        // place (the pane is 540 from 1300 on, the text 408), which the column leg carries.
         assert!(
-            by > 1. && (step > 0 || units > 0),
-            "the step to {width} lost the painted place: {units} units, {by:.1} px"
+            !active && blocks == 0 && change.is_none() && units == 0 && by == 0.,
+            "the step to {width} restarted a glide inside the stream: {change:?}, {units} units, {by:.1} px"
         );
     }
-    let mut last = reflow_paint(&ws, cx).1;
+    // One settled step after a still window: a single frame paints the glide's start, and
+    // the frames after it land exactly once, asking for nothing at rest.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(264)));
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    frame(&ws, cx);
+    let (_, blocks, change, _) = reflow_state(&ws, cx);
+    let (units, _, _) = reflow_paint(&ws, cx);
+    assert!(
+        change.is_some() && blocks > 0 && units > 0,
+        "the settled step started no glide: {change:?}, {units} units"
+    );
+    // At the frozen start the legs paint their `from` places again (at 264 ms they are
+    // already landed in value, though the table is still registered).
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    frame(&ws, cx);
+    let (_, by, _) = reflow_paint(&ws, cx);
+    assert!(by > 1., "the settled glide paints no offset: {by:.1} px");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    let mut last = by;
     let mut moved_frames = 0;
     for ms in (0..=256).step_by(8) {
         crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
@@ -160,13 +187,16 @@ fn a_continuous_resize_chases_the_new_wrap(cx: &mut TestAppContext) {
         }
         assert!(
             now <= last + 0.5,
-            "the glide went back at {ms} ms: {last:.1} px -> {now:.1} px"
+            "the settled glide went back at {ms} ms: {last:.1} px -> {now:.1} px"
         );
         last = now;
     }
     let (active, blocks, _, _) = reflow_state(&ws, cx);
-    assert!(!active && blocks == 0, "the drag's glide never landed");
-    assert!(moved_frames >= 3, "the glide took {moved_frames} frames");
+    assert!(!active && blocks == 0, "the settled glide never landed");
+    assert!(
+        moved_frames >= 3,
+        "the settled glide took {moved_frames} frames"
+    );
     crate::design::motion::freeze(None);
 }
 
@@ -920,6 +950,9 @@ fn a_settled_rewrap_asks_for_no_frames(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
+    // The settled precondition: forget the open's change timing, so the resize below is
+    // one settled step and not a follow-up inside the open's stream window.
+    cancel_reflow(&ws, cx);
     cx.simulate_resize(size(px(1280.), px(900.)));
     frame(&ws, cx);
     let (_, _, change, _) = reflow_state(&ws, cx);
@@ -1857,14 +1890,18 @@ fn a_resize_streams_line_changers_along_the_text_path_and_lands(cx: &mut TestApp
     stream_resize_case(cx, 500., 390., 844.);
 }
 
+/// A settled step retargets a glide still in flight without a jump: the second width
+/// lands just past the stream window (150 ms) while the first glide (160 ms) still
+/// flies, so it retargets instead of snapping, and every glyph seeds from where the
+/// sample painted it.
 #[gpui::test]
-fn a_continuous_resize_restreams_without_a_jump(cx: &mut TestAppContext) {
+fn a_settled_step_restreams_without_a_jump(cx: &mut TestAppContext) {
     use crate::design::motion;
     let (ws, cx) = open_reflow_note_with_text(cx, STREAM_TEXT, 1440.);
     let (block, _) = text_block(&ws, cx);
     motion::freeze(Some(std::time::Duration::ZERO));
     draw(cx, &ws, (1000., 900.));
-    motion::freeze(Some(std::time::Duration::from_millis(48)));
+    motion::freeze(Some(std::time::Duration::from_millis(152)));
     frame(&ws, cx);
     let before_glyphs = stream_glyphs_of(&ws, cx, block);
     assert!(
@@ -1912,7 +1949,7 @@ fn a_continuous_resize_restreams_without_a_jump(cx: &mut TestAppContext) {
         checked > 50,
         "only {checked} glyphs carried over the retarget"
     );
-    motion::freeze(Some(std::time::Duration::from_millis(48 + 176)));
+    motion::freeze(Some(std::time::Duration::from_millis(152 + 176)));
     frame(&ws, cx);
     let (active, blocks, _, _) = reflow_state(&ws, cx);
     assert!(!active && blocks == 0, "the restreamed glide never landed");
@@ -2924,6 +2961,7 @@ fn stream_frame_cost(cx: &mut TestAppContext) {
         motion::freeze(Some(std::time::Duration::ZERO));
         let mut layout_ms = f64::INFINITY;
         for w in [1000., 1440., 1000., 1440., 1000.] {
+            cancel_reflow(&ws, cx);
             let t = std::time::Instant::now();
             draw(cx, &ws, (w, height));
             layout_ms = layout_ms.min(t.elapsed().as_secs_f64() * 1000.);
@@ -2978,6 +3016,7 @@ fn stream_registration_cost(cx: &mut TestAppContext) {
     fn draw_reg(cx: &mut VisualTestContext, ws: &Entity<Workspace>, w: f32) -> (f64, usize) {
         let _ = take_stream_reg_times();
         crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+        cancel_reflow(ws, cx);
         draw(cx, ws, (w, 900.));
         let times = take_stream_reg_times();
         (

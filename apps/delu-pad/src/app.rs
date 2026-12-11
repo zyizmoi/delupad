@@ -4174,6 +4174,8 @@ impl Workspace {
             column_at: reflow.column_at,
             width_at: reflow.width_at,
             over_ms: reflow.over_ms,
+            streaming: reflow.streaming,
+            since_last_ms: reflow.since_last_ms,
             note_arrival,
             note_age_ms,
             fade,
