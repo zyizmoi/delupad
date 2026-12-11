@@ -123,6 +123,7 @@ WAYLAND_DISPLAY=$APP_DISPLAY wtype -M ctrl -M shift -k g -m shift -m ctrl 2>/dev
 sleep 3; screenshot "$OUT/shot-05-graph.png"
 send "pinch 640 400 40 170"; sleep 2; screenshot "$OUT/shot-06-graph-pinch.png"
 send "quit"
+wait "$py_pid" 2>/dev/null || true
 
 kill "$app_pid" 2>/dev/null; sleep 1; kill -9 "$app_pid" 2>/dev/null; true
 cat "$OUT/uinput.log" >> "$OUT/probe.log" 2>/dev/null || true
