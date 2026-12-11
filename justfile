@@ -149,6 +149,18 @@ test *args:
 test-queue:
     scripts/test-queue.sh
 
+# The app tests behind non-default features: the perf-hud and devtools render tests and the dev-keys settings tests. Owner-run: CI may not name the Perf HUD feature (scripts/test-dev-features.sh).
+test-dev-features:
+    scripts/test-dev-features.sh
+
+# The script self-tests: the Python unit tests in scripts/tests and tools/perf, the Pixel lock and clean-agents (CI's script-tests step). The keychain ones (test-dev-keys.sh, test-personal-keys.sh) stay by hand.
+test-scripts:
+    python3 -m unittest discover -s scripts/tests -p '*_test.py'
+    python3 -m unittest discover -s tools/perf -p 'test_*.py'
+    zsh scripts/test-pixel-lock.sh
+    scripts/test-clean-agents.sh
+    scripts/test-clean-agents-auto.sh
+
 # The build stamp's rules: untracked files are clean, tracked changes are -dirty, the versionCode only grows (scripts/test-version.sh).
 test-version:
     scripts/test-version.sh
