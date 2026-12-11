@@ -2,9 +2,9 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
-use super::{draw, open, open_files, open_with_note, open_with_text};
-use crate::app::{View, Workspace};
-use gpui::{TestAppContext, VisualTestContext, point, px};
+use super::{draw, open_files, open_with_note, open_with_text};
+use crate::app::View;
+use gpui::{TestAppContext, point, px};
 
 fn count(map: &std::collections::BTreeMap<&'static str, u64>, name: &str) -> u64 {
     map.iter()
@@ -16,12 +16,13 @@ fn count(map: &std::collections::BTreeMap<&'static str, u64>, name: &str) -> u64
 #[gpui::test]
 fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     // the sidebar is shown whatever the machine's saved preference says
     ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
-    // the note's arrival fade is over, and so is the first-draw settling
-    // (it runs on the real clock: `motion::since`)
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    // the note's arrival fade is over, and so is the first-draw settling, frozen
+    // past their ends instead of slept (A16-05)
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (1360., 900.));
     draw(cx, &ws, (1360., 900.));
 
@@ -76,9 +77,10 @@ fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_caret_blink_renders_only_the_caret_overlay(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (1360., 900.));
     draw(cx, &ws, (1360., 900.));
     let ed = ws
@@ -185,6 +187,7 @@ fn a_sidebar_hover_leaves_the_folder_page_as_drawn(cx: &mut TestAppContext) {
             .collect::<Vec<_>>(),
     );
     ws.update(cx, |w, _| w.sidebar_open = true);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     ws.update_in(cx, |w, window, cx| {
         let id = w
             .entries
@@ -195,7 +198,7 @@ fn a_sidebar_hover_leaves_the_folder_page_as_drawn(cx: &mut TestAppContext) {
         w.open_folder(&id, window, cx);
     });
     for _ in 0..2 {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
         draw(cx, &ws, (1360., 900.));
     }
     assert_eq!(ws.read_with(cx, |w, _| w.view), View::Folder);
@@ -259,9 +262,10 @@ fn a_phone_library_scroll_renders_the_library_only(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_window_refresh_rerenders_every_cached_region(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (1360., 900.));
     let before = gpui::render_counts::snapshot();
     cx.update(|window, cx| {
@@ -283,9 +287,10 @@ fn a_palette_keystroke_renders_the_palette_only(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1360., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
     for _ in 0..2 {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
         draw(cx, &ws, (1360., 900.));
     }
     let search = ws.read_with(cx, |w, _| w.search.clone());

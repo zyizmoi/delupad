@@ -951,8 +951,9 @@ fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestApp
     let b = cx
         .debug_bounds("sidebar-toggle")
         .expect("the phone's sidebar control");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     assert!(
         ws.read_with(cx, |w, _| w.mobile.drawer),

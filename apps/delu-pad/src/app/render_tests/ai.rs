@@ -1933,14 +1933,21 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     assert_still_held(cx, "held hint Review, dismissed");
 
-    // Every provider row: a keyed remote keeps the hold; a local or keyless one has nothing to
-    // send, so the hold does not apply (the QA 54 state); returning to the keyed remote re-holds.
-    for p in Provider::ALL {
+    // Every listed provider row: a keyed remote keeps the hold; a local or keyless one has
+    // nothing to send, so the hold does not apply (the QA 54 state); returning to the keyed
+    // remote re-holds. The rows are the ones this build lists (`listed`, as the settings page
+    // renders them: the dev fake server and the proxies are hidden here), and `click` panics
+    // on a missing row, so a row that moves or renames fails here instead of passing with
+    // zero checks (A16-02).
+    let listed: Vec<Provider> = Provider::listed(crate::delu_settings::dev_options(
+        &crate::settings::prefs().reader,
+    ))
+    .collect();
+    let mut clicked = 0usize;
+    for p in listed.iter().copied() {
         let at = format!("provider {}", p.name());
-        let Some(b) = cx.debug_bounds(p.name()) else {
-            continue;
-        };
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        click(cx, p.name(), &at);
+        clicked += 1;
         draw(cx, &ws, (1360., 900.));
         assert_eq!(mock.calls(), 0, "{at}: nothing sent");
         assert!(http.seen().is_empty(), "{at}: nothing sent");
@@ -1965,6 +1972,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         }
         assert_eq!(crate::settings::prefs().reader.provider, p, "{at}: picked");
     }
+    assert_eq!(
+        clicked,
+        listed.len(),
+        "every listed provider row was exercised"
+    );
     // back to the keyed remote: held again, with its sheet if a key save opened it
     let b = cx
         .debug_bounds(Provider::Anthropic.name())
