@@ -26,18 +26,29 @@ impl NativeHttp {
         Self::with_redirects(reqwest::redirect::Policy::none())
     }
 
-    /// A client for downloads: follows up to five redirects, and only to HTTPS addresses.
+    /// A client for downloads: follows up to five redirects, and only to HTTPS addresses (any
+    /// host). Prefer [`NativeHttp::following_https_redirects_to`], which also pins the hosts.
     #[must_use]
     pub fn following_https_redirects() -> Self {
-        Self::with_redirects(reqwest::redirect::Policy::custom(|a| {
-            if a.previous().len() >= 5 {
-                a.error("too many redirects")
-            } else if a.url().scheme() != "https" {
-                a.error("redirect to a non-HTTPS address")
-            } else {
-                a.follow()
-            }
-        }))
+        Self::with_redirects(reqwest::redirect::Policy::custom(
+            |a| match redirect_verdict(a.previous().len(), a.url(), None) {
+                Ok(()) => a.follow(),
+                Err(why) => a.error(why),
+            },
+        ))
+    }
+
+    /// A client for downloads from known hosts: follows up to five redirects, only to HTTPS
+    /// addresses whose host is one of `hosts` (exact, case-insensitive). The embedding-model
+    /// download passes `huggingface.co` and its CDN host, as `docs/architecture/network.md` states.
+    #[must_use]
+    pub fn following_https_redirects_to(hosts: &'static [&'static str]) -> Self {
+        Self::with_redirects(reqwest::redirect::Policy::custom(
+            move |a| match redirect_verdict(a.previous().len(), a.url(), Some(hosts)) {
+                Ok(()) => a.follow(),
+                Err(why) => a.error(why),
+            },
+        ))
     }
 
     fn with_redirects(policy: reqwest::redirect::Policy) -> Self {
@@ -59,6 +70,27 @@ impl NativeHttp {
         let inner = reqwest::Client::builder().redirect(policy).build().ok();
         Self { inner }
     }
+}
+
+/// Whether a download may follow a redirect to `url` after `hops` earlier ones.
+fn redirect_verdict(
+    hops: usize,
+    url: &reqwest::Url,
+    hosts: Option<&[&str]>,
+) -> Result<(), &'static str> {
+    if hops >= 5 {
+        return Err("too many redirects");
+    }
+    if url.scheme() != "https" {
+        return Err("redirect to a non-HTTPS address");
+    }
+    if let Some(hosts) = hosts {
+        let host = url.host_str().unwrap_or("");
+        if !hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+            return Err("redirect to a host outside the allowlist");
+        }
+    }
+    Ok(())
 }
 
 fn build_request(
@@ -164,6 +196,33 @@ mod tests {
         assert!(
             NativeHttp::following_https_redirects().inner.is_some(),
             "redirect-following client builds"
+        );
+        assert!(
+            NativeHttp::following_https_redirects_to(&["huggingface.co"])
+                .inner
+                .is_some(),
+            "allowlisted redirect client builds"
+        );
+    }
+
+    #[test]
+    fn redirects_follow_only_https_and_only_listed_hosts() {
+        const HF: &[&str] = &["huggingface.co", "us.aws.cdn.hf.co"];
+        let url = |s: &str| reqwest::Url::parse(s).unwrap();
+        let cdn = url("https://us.aws.cdn.hf.co/repos/x/model.safetensors");
+        assert_eq!(redirect_verdict(0, &cdn, Some(HF)), Ok(()));
+        assert_eq!(
+            redirect_verdict(0, &url("https://US.AWS.CDN.HF.CO/x"), Some(HF)),
+            Ok(())
+        );
+        assert!(redirect_verdict(0, &url("https://evil.example/x"), Some(HF)).is_err());
+        assert!(redirect_verdict(0, &url("https://cdn.hf.co.evil.example/x"), Some(HF)).is_err());
+        assert!(redirect_verdict(0, &url("http://us.aws.cdn.hf.co/x"), Some(HF)).is_err());
+        assert!(redirect_verdict(5, &cdn, Some(HF)).is_err());
+        // Without a list, any https host (the old behaviour).
+        assert_eq!(
+            redirect_verdict(0, &url("https://evil.example/x"), None),
+            Ok(())
         );
     }
 
