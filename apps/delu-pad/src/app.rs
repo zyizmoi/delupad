@@ -4825,7 +4825,7 @@ impl Workspace {
                                         (!compact).then(|| self.reader_focus_footer(cx)).flatten(),
                                     ),
                             )
-                            .children(self.gx_panel(pane_w, cx))
+                            .children(self.gx_panel(pane_w, window, cx))
                             .children(self.render_shortcuts(cx)),
                     )
                 })

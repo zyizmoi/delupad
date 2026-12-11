@@ -50,6 +50,23 @@ public class MainActivity extends GameActivity {
             public void handleOnBackPressed() {
                 NativeBridge.onBackPressed();
             }
+
+            // Predictive progress (delu 0154, AndroidX Activity 1.8+): forwarded verbatim;
+            // the app decides what follows the finger. Pre-33 these never fire.
+            @Override
+            public void handleOnBackStarted(androidx.activity.BackEventCompat backEvent) {
+                NativeBridge.onBackStarted(backEvent.getProgress());
+            }
+
+            @Override
+            public void handleOnBackProgressed(androidx.activity.BackEventCompat backEvent) {
+                NativeBridge.onBackProgressed(backEvent.getProgress());
+            }
+
+            @Override
+            public void handleOnBackCancelled() {
+                NativeBridge.onBackCancelled();
+            }
         };
         getOnBackPressedDispatcher().addCallback(this, deluBackCallback);
         // A display handed over during onCreate (fold, rotation) reports again.

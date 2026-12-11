@@ -96,6 +96,9 @@ dependencies {
     // crate brings its own C glue.
     implementation("androidx.games:games-activity:4.4.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // Predictive Back progress APIs (handleOnBackStarted/Progressed) need Activity 1.8.0+;
+    // games-activity otherwise resolves 1.7.0 (delu 0154).
+    implementation("androidx.activity:activity:1.9.3")
     implementation("androidx.core:core:1.13.1")
 
     // games-activity pulls kotlin-stdlib-jdk7/jdk8 1.6.21, whose classes newer kotlin-stdlib

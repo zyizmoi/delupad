@@ -1613,7 +1613,18 @@ impl Workspace {
                 let _ = me.update(cx, |w, cx| w.android_back(window, cx));
             });
         });
-        // Enablement is state, synced every render (`sync_android_back_enabled`): enabled
+        // delu 0152: the same sync on every insets change (IME edges), so re-enabling
+        // after the keyboard hides does not wait for a frame to render.
+        let me = cx.entity().downgrade();
+        let handle = window.window_handle();
+        let mut app = cx.to_async();
+        window.set_back_sync_handler(move || {
+            let me = me.clone();
+            let _ = app.update_window(handle, move |_, window, cx| {
+                let _ = me.update(cx, |w, cx| w.sync_android_back_enabled(window, cx));
+            });
+        });
+        // Enablement is state (`sync_android_back_enabled`, from render and from the insets sync above): enabled
         // while Back has in-app work and the IME is down, disabled at the root and under
         // the keyboard, where the system owns Back (IME hide, predictive back-to-home).
         // The always-enabled handler this replaced existed because an unhandled legacy
@@ -1661,7 +1672,9 @@ impl Workspace {
     /// Push the current Back enablement to the platform when it changed (delu 0151): one
     /// pure decision (`back_callback_enabled`) over the step, a held drag and the IME's
     /// inset, so the system is only ever offered Back the app would not handle. Called
-    /// from install and every render; the cached value keeps the JNI call to real changes.
+    /// from install, every render, and every insets change (delu 0152: the IME edge must
+    /// re-evaluate without waiting for a frame); the cached value keeps the JNI call to
+    /// real changes.
     pub(crate) fn sync_android_back_enabled(
         &mut self,
         window: &mut Window,
@@ -2269,6 +2282,26 @@ mod tests {
                 "{step:?} drag={drag} ime={ime}"
             );
         }
+    }
+
+    /// The IME edge (delu 0152): with a note on screen, enablement must flip off the
+    /// moment the keyboard rises and back on the moment it hides — the second Back in a
+    /// quick Back, Back must land in the app (the library step), not fall through to the
+    /// system. The sync that pushes these edges runs on insets changes as well as renders;
+    /// this pins the decision at each edge of the transition.
+    #[test]
+    fn back_enablement_flips_at_the_ime_edge() {
+        use super::back_callback_enabled;
+        use BackStep::*;
+        // Keyboard rises over a note: Back is the IME's (hide it), ours goes off.
+        assert!(!back_callback_enabled(Library, false, true));
+        assert!(!back_callback_enabled(CloseLayer, false, true));
+        // Keyboard hides: the very next Back is ours again, at every step.
+        assert!(back_callback_enabled(Library, false, false));
+        assert!(back_callback_enabled(CloseLayer, false, false));
+        assert!(back_callback_enabled(History, false, false));
+        // And at the root the edge changes nothing: still the system's.
+        assert!(!back_callback_enabled(Unhandled, false, false));
     }
 
     #[test]

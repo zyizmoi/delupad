@@ -1,0 +1,131 @@
+android-back-insets-sync
+
+TODO: describe what this changes and why.
+
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index dd585063c22e0677f43ced109a558c512ce54367..a1c1efcb6c6ede0fb8402577bd3d9ed80fc77dd3 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1532,6 +1532,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     /// back action (e.g. navigation depth > 0).
+     fn set_back_enabled(&self, _enabled: bool) {}
+ 
++    /// delu 0152: registers a callback invoked on the platform's main thread
++    /// whenever the window insets change (Android: every IME/safe-area
++    /// animation step and at rest), so app state that keys off the IME can
++    /// re-evaluate without waiting for a frame. No-op elsewhere.
++    fn set_back_sync_handler(&self, _callback: Box<dyn FnMut()>) {}
++
+     /// Requests that the soft keyboard be shown.
+     fn show_soft_keyboard(&self) {}
+ 
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 8f689934605e8b5f680d5150f3137193aceab6a4..dd7e36c91df1f876b8cc4736c911694120a58342 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -8858,6 +8858,14 @@ impl Window {
+         self.platform_window.set_back_enabled(enabled);
+     }
+ 
++    /// Registers the callback the platform invokes when the window insets
++    /// change (Android; other platforms never call it). delu 0152: see
++    /// [`Self::set_back_enabled`] — re-evaluating Back enablement on IME
++    /// edges must not wait for a render.
++    pub fn set_back_sync_handler(&self, callback: impl FnMut() + 'static) {
++        self.platform_window.set_back_sync_handler(Box::new(callback));
++    }
++
+     /// Perform titlebar double-click action.
+     /// This is macOS specific.
+     pub fn titlebar_double_click(&self) {
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index dfa37ae0f28af6fe4120869a5d2b4f53619fed15..8ad0ecf56a8e0b511421a779381c0f71bbb63d4d 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -165,7 +165,14 @@ impl AndroidPlatform {
+             MainEvent::InitWindow { .. } => self.sync_surface(app, true),
+             MainEvent::WindowResized { .. }
+             | MainEvent::ContentRectChanged { .. }
+-            | MainEvent::InsetsChanged { .. } => self.sync_surface(app, false),
++            | MainEvent::InsetsChanged { .. } => {
++                self.sync_surface(app, false);
++                // delu 0152: the insets were just re-read; let the app re-evaluate
++                // Back enablement now, not at its next frame.
++                if let Some(window) = self.window.borrow().as_ref() {
++                    window.invoke_back_sync();
++                }
++            }
+             MainEvent::TerminateWindow { .. } => {
+                 if let Some(window) = self.window.borrow().as_ref() {
+                     window.detach_surface();
+@@ -178,6 +185,10 @@ impl AndroidPlatform {
+                 // A resume after a system-bar change may produce no inset event of its own.
+                 if matches!(event, MainEvent::Resume { .. }) {
+                     self.sync_surface(app, false);
++                    // delu 0152: a resume re-reads the insets; re-evaluate with them.
++                    if let Some(window) = self.window.borrow().as_ref() {
++                        window.invoke_back_sync();
++                    }
+                 }
+                 self.lifecycle(if matches!(event, MainEvent::Resume { .. }) {
+                     AppLifecyclePhase::Foreground
+@@ -204,6 +215,8 @@ impl AndroidPlatform {
+                 self.sync_surface(app, false);
+                 if let Some(window) = self.window.borrow().as_ref() {
+                     window.set_appearance(appearance_from_app(app));
++                    // delu 0152: config changes can move the insets too.
++                    window.invoke_back_sync();
+                 }
+             }
+             MainEvent::RedrawNeeded { .. } => {
+@@ -1008,6 +1021,9 @@ impl PlatformWindow for AndroidWindowHandle {
+     fn set_back_enabled(&self, enabled: bool) {
+         self.0.set_back_enabled(enabled)
+     }
++    fn set_back_sync_handler(&self, callback: Box<dyn FnMut()>) {
++        self.0.set_back_sync_handler(callback)
++    }
+     fn show_soft_keyboard(&self) {
+         self.0.show_soft_keyboard()
+     }
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index 3fe207f4d36ff870683ec93a7fc7c3f6c244876e..55cd3d1c625c1d2d7d42c91af897b2834998d3f7 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -77,6 +77,7 @@ struct WindowCallbacks {
+     display_changed: Option<Box<dyn FnMut()>>,
+     insets_changed: Option<Box<dyn FnMut(WindowInsets)>>,
+     back: Option<Box<dyn FnMut()>>,
++    back_sync: Option<Box<dyn FnMut()>>,
+ }
+ 
+ struct WindowState {
+@@ -617,6 +618,17 @@ impl AndroidWindow {
+         }
+     }
+ 
++    /// Re-evaluate the app's Back enablement now that the insets have been
++    /// re-read (delu 0152): the run loop calls this after every insets event,
++    /// on this thread, whether or not a frame follows.
++    pub(crate) fn invoke_back_sync(&self) {
++        invoke_callback(self, |callbacks| {
++            if let Some(sync) = callbacks.back_sync.as_mut() {
++                sync();
++            }
++        });
++    }
++
+     /// Translate an android-activity `TextInputState` (the IME's view of the
+     /// editor's text) into GPUI's `PlatformInputHandler` calls.
+     ///
+@@ -1644,6 +1656,10 @@ impl PlatformWindow for AndroidWindow {
+         super::back_dispatch::set_activity_back_enabled(enabled);
+     }
+ 
++    fn set_back_sync_handler(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().back_sync = Some(callback);
++    }
++
+     fn show_soft_keyboard(&self) {
+         if let Some(app) = super::android_app() {
+             {

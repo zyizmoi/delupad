@@ -2153,7 +2153,12 @@ impl Workspace {
     /// `pane_w` is the page pane (the window less the sidebar). Where the panel would leave less than
     /// the text measure's side of the pane it is the phone's sheet instead (owner, 5 Dec 2026), so the
     /// measure never shrinks for the panel.
-    pub(crate) fn gx_panel(&mut self, pane_w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn gx_panel(
+        &mut self,
+        pane_w: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.gx.note_connections {
             return None;
         }
@@ -2310,6 +2315,17 @@ impl Workspace {
                     .text_color(c(Token::Ink3))
                     .child("found on this device \u{b7} updated just now"),
             );
+        // delu 0154: a predictive Back gesture in flight carries the sheet down by
+        // its progress through its own height (62% of the window); Motion Off never
+        // follows. Without a gesture the sheet keeps its bottom-anchored placement.
+        let back_top = if sheet && crate::design::motion::animating() {
+            window.back_progress().map(|p| {
+                let vh = f32::from(window.viewport_size().height);
+                vh * (1. - 0.62) + crate::delu_mobile::sheet::back_dy(p, vh * 0.62)
+            })
+        } else {
+            None
+        };
         Some(
             div()
                 .id("gx-panel")
@@ -2323,7 +2339,8 @@ impl Workspace {
                         .absolute()
                         .left_0()
                         .right_0()
-                        .bottom_0()
+                        .when(back_top.is_none(), |d| d.bottom_0())
+                        .when_some(back_top, |d, top| d.top(px(top)))
                         .h(gpui::relative(0.62))
                         .rounded_t(px(16.))
                         .border_t_1()
