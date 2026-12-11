@@ -222,5 +222,4 @@ impl GraphData {
             .iter()
             .filter_map(|n| n.note().map(|note| (n.id, note)))
     }
-
 }

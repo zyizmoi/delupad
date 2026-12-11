@@ -898,4 +898,53 @@ mod tests {
         assert_eq!(d.events().len(), 3);
         assert_eq!(d.iter().next().unwrap().status, Status::Dismissed);
     }
+
+    #[test]
+    fn an_append_after_an_unterminated_tail_keeps_the_new_event() {
+        use delu_ports::MemoryVault;
+        use futures::executor::block_on;
+        let vault = MemoryVault::new();
+        // A torn last line: a power cut mid-append left no trailing newline.
+        block_on(vault.write(
+            &VaultPath::new(RELATIONS_PATH).unwrap(),
+            b"{\"ev\":\"dismissed\",\"eid\":\"torn\"".as_slice(),
+        ))
+        .unwrap();
+        let store = GraphStore::new(&vault);
+        block_on(store.append(&ev("d", "e2", 2))).unwrap();
+        let loaded = block_on(store.load()).unwrap();
+        assert_eq!(
+            loaded.events.len(),
+            1,
+            "the new event stands on its own line"
+        );
+        assert_eq!(loaded.events[0].eid(), "e2");
+        assert_eq!(loaded.skipped, vec![1], "only the torn line is skipped");
+    }
+
+    #[test]
+    fn merge_remote_refuses_a_non_utf8_local_log_without_touching_it() {
+        use delu_ports::MemoryVault;
+        use futures::executor::block_on;
+        let vault = MemoryVault::new();
+        let path = VaultPath::new(RELATIONS_PATH).unwrap();
+        block_on(vault.write(&path, &[0xff, 0xfe, b'\n'])).unwrap();
+        let store = GraphStore::new(&vault);
+        assert!(block_on(store.merge_remote("{}")).is_err());
+        assert_eq!(
+            block_on(vault.read(&path)).unwrap(),
+            vec![0xff, 0xfe, b'\n'],
+            "the bytes are left exactly as they were"
+        );
+    }
+
+    #[test]
+    fn apply_event_keeps_the_folded_state_even_out_of_order() {
+        let mut d = Decisions::fold(&[ev("p", "e1", 10)]);
+        d.apply_event(ev("d", "e2", 30));
+        d.apply_event(ev("c", "e3", 20));
+        d.apply_event(ev("d", "e2", 30));
+        let folded = Decisions::fold(&[ev("p", "e1", 10), ev("c", "e3", 20), ev("d", "e2", 30)]);
+        assert_eq!(d, folded);
+    }
 }

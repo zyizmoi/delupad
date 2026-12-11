@@ -952,6 +952,26 @@ impl SimilarityIndex {
         })
     }
 
+    /// Most block-to-block comparisons `passage_pair` makes for one pair of notes.
+    const MAX_PASSAGE_DOTS: usize = 4096;
+
+    /// The block spans to compare: whole spans within the cap, else evenly sampled to
+    /// at most 64 blocks a side (the cap's square root), so the product stays bounded.
+    fn capped_spans(sa: &std::ops::Range<u32>, sb: &std::ops::Range<u32>) -> (Vec<u32>, Vec<u32>) {
+        let (na, nb) = (sa.len(), sb.len());
+        if na.saturating_mul(nb) <= Self::MAX_PASSAGE_DOTS {
+            return (sa.clone().collect(), sb.clone().collect());
+        }
+        let pick = |s: &std::ops::Range<u32>| -> Vec<u32> {
+            let n = s.len();
+            let take = n.min(64);
+            (0..take)
+                .map(|i| s.start + u32::try_from(i * n / take.max(1)).unwrap_or(u32::MAX))
+                .collect()
+        };
+        (pick(sa), pick(sb))
+    }
+
     /// Live passage query ("similar while you write"): embeds `text` once and ranks the
     /// retained block rows against it, best first, at most `k`. Scores below
     /// [`cfg.min_cosine`](SimilarConfig::min_cosine) drop, the `exclude` note's own rows

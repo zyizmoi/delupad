@@ -158,6 +158,24 @@ pub struct AreaId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Weight(u16);
 
+impl Serialize for Weight {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u16(self.0.min(Self::ONE.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for Weight {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // A log line written by another version (or by hand) may carry a raw fixed-point
+        // value past the strongest weight; reading it back through the clamp keeps the
+        // 0..=1 invariant instead of trusting the stored number.
+        let raw = u32::deserialize(deserializer)?;
+        Ok(Self(
+            u16::try_from(raw.min(u32::from(Self::ONE.0))).unwrap_or(Self::ONE.0),
+        ))
+    }
+}
+
 impl Weight {
     /// The strongest relation.
     pub const ONE: Weight = Weight(10_000);
