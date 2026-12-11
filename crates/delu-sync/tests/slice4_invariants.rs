@@ -4646,6 +4646,85 @@ fn x16_unwritable_remote_file_name_skips_path_only() {
     );
 }
 
+/// FM6: two paths with identical content share one hash-keyed base
+/// text; deleting one path from the base must not delete the other's.
+#[test]
+fn fm6_shared_base_text_survives_sibling_delete() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "x.md", b"one\n\ntwo\n\nthree\n");
+    seed(&vault_a, "y.md", b"one\n\ntwo\n\nthree\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    assert_eq!(
+        base_text_of(&state_b, &vault_id, "y.md"),
+        b"one\n\ntwo\n\nthree\n".to_vec()
+    );
+    rm(&vault_a, "x.md");
+    tick(&h, 5_000);
+    round(&mut ea);
+    tick(&h, 5_000);
+    round(&mut eb);
+    assert!(read(&vault_b, "x.md").is_none(), "x deleted on B");
+    assert_eq!(
+        base_text_of(&state_b, &vault_id, "y.md"),
+        b"one\n\ntwo\n\nthree\n".to_vec(),
+        "shared base text survives x leaving the base"
+    );
+    seed(&vault_a, "y.md", b"ONE laptop\n\ntwo\n\nthree\n");
+    tick(&h, 5_000);
+    round(&mut ea);
+    seed(&vault_b, "y.md", b"one\n\ntwo\n\nTHREE phone\n");
+    tick(&h, 5_000);
+    let report = round(&mut eb);
+    assert!(
+        report.conflicts.is_empty(),
+        "clean merge on intact base: {report:?}"
+    );
+    let text = read_text(&vault_b, "y.md");
+    assert!(
+        text.contains("ONE laptop") && text.contains("THREE phone"),
+        "{text:?}"
+    );
+}
+
 /// RM11: a feed cursor that cycles between two values stops the round
 /// promptly instead of holding it open.
 #[test]
