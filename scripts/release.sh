@@ -15,6 +15,18 @@ if [ "$SIGNING_IDENTITY" != - ]; then
   : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
 fi
 with_android=${WITH_ANDROID:-0}
+# A Developer ID release is the tagged commit and nothing else: a clean tree, HEAD at v<version>, no
+# nightly or hand-set stamp left in the environment (scripts/version.sh would honour it). The ad-hoc CI
+# package (SIGNING_IDENTITY=-) is never published and skips this.
+if [ "$SIGNING_IDENTITY" != - ]; then
+  for var in DELU_PRERELEASE DELU_STAMP DELU_BUILD_TIME DELU_BUILD_NUMBER DELU_BUILD_ID DELU_NIGHTLY_VERSION; do
+    [ -z "${!var:-}" ] || { echo "release.sh: $var is set ('${!var}'); a signed release takes its stamp from the tag (unset it)" >&2; exit 1; }
+  done
+  [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "release.sh: the tree has tracked changes; a signed release is built from the clean tag" >&2; exit 1; }
+  release_version=$(scripts/version.sh print)
+  release_tag=$(git describe --exact-match --tags --match "v$release_version" HEAD 2>/dev/null || true)
+  [ "$release_tag" = "v$release_version" ] || { echo "release.sh: HEAD is not tagged v$release_version; tag the release commit first" >&2; exit 1; }
+fi
 if [ "$with_android" = 1 ]; then
   [ "$SIGNING_IDENTITY" != - ] || { echo "WITH_ANDROID=1 needs a real SIGNING_IDENTITY: the ad-hoc CI package is never published" >&2; exit 1; }
   scripts/android-keystore.sh check
@@ -46,6 +58,10 @@ fi
 cli="$(dirname "$binary")/delu"
 lipo "$binary" -verify_arch "$arch"
 lipo "$cli" -verify_arch "$arch"
+# What ships carries no dev-key reader, personal-build marker or dev-proxy entry: checked on the built
+# binaries before anything is signed (cicd/release-native.yaml checks the CI package the same way).
+[ -x "${CARGO_TARGET_DIR:-target}/debug/xtask" ] || cargo build -p xtask --locked
+scripts/xtask.sh guard no-dev-keys --no-build "$binary" "$cli"
 out=$(mktemp -d "$PWD/dist-release.XXXXXX")
 app="$out/Delu Pad.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
