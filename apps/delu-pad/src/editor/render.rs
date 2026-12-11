@@ -2800,6 +2800,34 @@ impl Editor {
             Reveal::Find(_) => t.top() - (view.top() + view.size.height / 2.),
             Reveal::Block(_) => t.top() - view.top() - px(24.),
         };
+        // Paper mode's paged scrolling: a caret that leaves the page steps the view so its
+        // line is the second line of the page (never a one-line creep, never the typewriter
+        // centre); a find hit, an outline or link jump lands the same way. Motion is Off
+        // under Paper mode, so the step below is instant and nothing re-aims it the way a
+        // glide does: `paged_refine` re-aims the step for a few frames instead, because the
+        // first step is taken from last frame's layout, whose rows above were unmeasured.
+        let mut paged_refine = false;
+        let d = if crate::design::paper::paged() {
+            let line = match req {
+                Reveal::Block(_) => px(crate::editor_theme::body_line()),
+                _ => t.size.height,
+            };
+            let want = t.top() - (view.top() + line);
+            let inside = matches!(req, Reveal::Caret)
+                && t.top() >= view.top()
+                && t.bottom() <= view.bottom() - dock;
+            if inside && tries == 0 {
+                // Typing within the page: the view stays where it is.
+                px(0.)
+            } else if want.abs() < px(2.) {
+                px(0.)
+            } else {
+                paged_refine = true;
+                want
+            }
+        } else {
+            d
+        };
         let at = self.page.scroll_px_offset_for_scrollbar().y;
         // The page's start or end held the last glide steps: the line goes no
         // further. (Some frames draw before a step lands: one still frame is no stop.)
@@ -2845,6 +2873,9 @@ impl Editor {
             self.glide = (step != d).then_some((age, at, still));
             if self.glide.is_some() {
                 self.reveal = Some((req, 0));
+            } else if paged_refine && tries < 10 {
+                self.reveal = Some((req, tries + 1));
+                window.refresh();
             }
             window.request_animation_frame();
         }
@@ -2872,6 +2903,8 @@ impl Editor {
     fn render_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_text_drag_after_look_change(window, cx);
         self.sync_crop(window, cx);
+        self.page
+            .set_body_line(px(crate::editor_theme::body_line()));
         self.tick_image_ui(window, cx);
         // Overlays are positioned from last frame's layout, so build them
         // before the caches are reset for this frame.

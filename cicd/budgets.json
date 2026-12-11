@@ -61,6 +61,19 @@
     "source": "Same probe, idle-tail window of the typing trace (screen on, demo library): spike measured ~730 mW (display ~143 + wifi.bt ~113 dominate; rails keep polling at 250 ms). Proposed guardrail ~1.5x; warning only in the Pixel CI step, as android.energy_typing_mw",
     "measured": 730
   },
+  "paper.typing_idle_tail_mw": {
+    "max": 1100,
+    "status": "proposed",
+    "source": "Paper mode spec section 5: with Paper On the 10 s after the last key (the caret-blink tail) drops to the idle level; measured with just pixel-energy typing, Paper Off against On interleaved, by the owner. Proposed at the idle guardrail until recorded",
+    "measured": null,
+    "measured_note": "not yet recorded on the Pixel 7 with the real setting; the spike idle figure is android.energy_idle_mw (730 mW)"
+  },
+  "display.static_note_black_mw": {
+    "max": 160,
+    "status": "proposed",
+    "source": "Paper mode spec section 9.2/9.7: display rail while a still note shows, 500-nit rounds, Pixel 7. The spike measured black at 141.6 +/- 2.3 mW (5 runs) against warm dark paper at 155.9; a re-run with the real Black setting is pending, so this stays proposed",
+    "measured": 141.6
+  },
   "macos.dmg": {
     "max": 30000000,
     "status": "proposed",

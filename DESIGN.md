@@ -107,34 +107,34 @@ Don't: say "AI" where "Delu" fits, write "Oops" or "Great job", use "issues" or 
 
 ## 3. Colour
 
-Tokens are authored in OKLCH with anchor hue 85 (warm). There is no pure black or white. Hue stays fixed between themes. Only lightness and chroma move.
+Tokens are authored in OKLCH with anchor hue 85 (warm). There is no pure black or white. Two exceptions: the paper set of Paper mode (black on white) and the black dark style (section 9 of `docs/plans/paper-mode.md`). Hue stays fixed between themes. Only lightness and chroma move.
 
 ### 3.1 Core tokens
 
 CSS names are used in the mockups. `Token::*` is the enum in [apps/delu-pad/src/delu_theme.rs](apps/delu-pad/src/delu_theme.rs): call `delu_theme::color(Token::Paper)`. Components reach the same values through the shadcn-style aliases in `design::color` ([apps/delu-pad/src/design/mod.rs](apps/delu-pad/src/design/mod.rs)).
 
-| CSS token | `Token` | `design::color` alias | Role | Light | Dark |
-|---|---|---|---|---|---|
-| `--paper` | `Paper` | `background`, `primary_foreground` | Editor surface | `oklch(97.5% 0.008 85)` `#f9f6f1` | `oklch(18.5% 0.008 80)` `#15120f` |
-| `--paper-2` | `Paper2` | (`Theme::window()`) | Sidebar, status strips, footers | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(15.5% 0.008 80)` `#0e0c08` |
-| `--paper-3` | `Paper3` | `muted`, `accent`, `secondary` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(24% 0.010 80)` `#221f1a` |
-| `--well` | `Well` | (`Theme::callout_fill()`) | Callout, quoted earlier note, code | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(22.5% 0.010 80)` `#1e1b17` |
-| `--raised` | `Raised` | `popover`, `card`, `field` | Popovers, open note, inputs | `oklch(99% 0.005 85)` `#fdfcf8` | `oklch(22.5% 0.010 80)` `#1e1b17` |
-| `--rule` | `Rule` | `border` | Hairline dividers | `oklch(89% 0.012 85)` `#dedad2` | `oklch(26.5% 0.010 80)` `#282520` |
-| `--rule-2` | `Rule2` | (`Theme::button_border()`) | Borders of buttons and popovers | `oklch(80% 0.014 85)` `#c2bdb4` | `oklch(36% 0.012 80)` `#403d36` |
-| `--rule-3` | `Rule3` | `input` | Borders that identify a control | `oklch(62.5% 0.014 82)` `#8c877e` | `oklch(52% 0.012 80)` `#6d6861` |
-| `--ink` | `Ink` | `foreground`, `primary` | Text, primary button fill | `oklch(21% 0.012 70)` `#1c1712` | `oklch(93% 0.008 85)` `#eae7e2` |
-| `--ink-2` | `Ink2` | | Secondary text, margin-note body | `oklch(37% 0.012 70)` `#443f39` | `oklch(80% 0.008 85)` `#c0bdb8` |
-| `--ink-3` | `Ink3` | `muted_foreground` | Meta text, icons, placeholders | `oklch(49.5% 0.012 75)` `#66615a` | `oklch(66% 0.010 85)` `#95928b` |
-| `--ink-4` | `Ink4` | | Disabled and decorative only | `oklch(68% 0.012 80)` `#9c9890` | `oklch(48% 0.010 85)` `#605d57` |
-| `--hl` | `Hl` | | Pear: logo, Check me, callout glyph | `oklch(91% 0.17 108)` `#ede94e` | `oklch(88% 0.16 108)` `#e2df50` |
-| `--hl-edge` | `HlEdge` | | Pear border and hover | `oklch(80% 0.17 108)` `#c9c510` | `oklch(88% 0.16 108)` `#e2df50` |
-| `--hl-mark` | `HlMark` | | The writer's highlight fill | `oklch(92.5% 0.14 106)` `#f3ec76` | `oklch(44% 0.095 108)` `#585600` |
-| `--hl-ink` | `HlInk` | | Text on pear | `oklch(27% 0.05 108)` `#292807` | `oklch(24% 0.05 108)` `#222101` |
-| `--caret` | `Caret` | | Text caret, selection handles | same as `--ink` | same as `--hl` |
-| `--focus` | `Focus` | `ring` | Focus ring | same as `--ink` | same as `--hl` |
-| `--sel` | `delu_mobile::selection_fill()` | | Text selection (neutral) | `oklch(86% 0.022 85)` | `oklch(35% 0.018 80)` |
-| `--scrim` | `delu_palette::scrim_color()` | | Flat tint under palette, drawer | `oklch(21% 0.012 70 / 0.28)` | `oklch(8% 0.008 80 / 0.5)` |
+| CSS token | `Token` | `design::color` alias | Role | Light | Dark | Black |
+|---|---|---|---|---|---| --- |
+| `--paper` | `Paper` | `background`, `primary_foreground` | Editor surface | `oklch(97.5% 0.008 85)` `#f9f6f1` | `oklch(18.5% 0.008 80)` `#15120f` | `#000000` |
+| `--paper-2` | `Paper2` | (`Theme::window()`) | Sidebar, status strips, footers | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(15.5% 0.008 80)` `#0e0c08` | `#000000` |
+| `--paper-3` | `Paper3` | `muted`, `accent`, `secondary` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(24% 0.010 80)` `#221f1a` | Dark |
+| `--well` | `Well` | (`Theme::callout_fill()`) | Callout, quoted earlier note, code | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(22.5% 0.010 80)` `#1e1b17` | Dark |
+| `--raised` | `Raised` | `popover`, `card`, `field` | Popovers, open note, inputs | `oklch(99% 0.005 85)` `#fdfcf8` | `oklch(22.5% 0.010 80)` `#1e1b17` | Dark |
+| `--rule` | `Rule` | `border` | Hairline dividers | `oklch(89% 0.012 85)` `#dedad2` | `oklch(26.5% 0.010 80)` `#282520` | Dark |
+| `--rule-2` | `Rule2` | (`Theme::button_border()`) | Borders of buttons and popovers | `oklch(80% 0.014 85)` `#c2bdb4` | `oklch(36% 0.012 80)` `#403d36` | Dark |
+| `--rule-3` | `Rule3` | `input` | Borders that identify a control | `oklch(62.5% 0.014 82)` `#8c877e` | `oklch(52% 0.012 80)` `#6d6861` | Dark |
+| `--ink` | `Ink` | `foreground`, `primary` | Text, primary button fill | `oklch(21% 0.012 70)` `#1c1712` | `oklch(93% 0.008 85)` `#eae7e2` | Dark |
+| `--ink-2` | `Ink2` | | Secondary text, margin-note body | `oklch(37% 0.012 70)` `#443f39` | `oklch(80% 0.008 85)` `#c0bdb8` | Dark |
+| `--ink-3` | `Ink3` | `muted_foreground` | Meta text, icons, placeholders | `oklch(49.5% 0.012 75)` `#66615a` | `oklch(66% 0.010 85)` `#95928b` | Dark |
+| `--ink-4` | `Ink4` | | Disabled and decorative only | `oklch(68% 0.012 80)` `#9c9890` | `oklch(48% 0.010 85)` `#605d57` | Dark |
+| `--hl` | `Hl` | | Pear: logo, Check me, callout glyph | `oklch(91% 0.17 108)` `#ede94e` | `oklch(88% 0.16 108)` `#e2df50` | Dark |
+| `--hl-edge` | `HlEdge` | | Pear border and hover | `oklch(80% 0.17 108)` `#c9c510` | `oklch(88% 0.16 108)` `#e2df50` | Dark |
+| `--hl-mark` | `HlMark` | | The writer's highlight fill | `oklch(92.5% 0.14 106)` `#f3ec76` | `oklch(44% 0.095 108)` `#585600` | Dark |
+| `--hl-ink` | `HlInk` | | Text on pear | `oklch(27% 0.05 108)` `#292807` | `oklch(24% 0.05 108)` `#222101` | Dark |
+| `--caret` | `Caret` | | Text caret, selection handles | same as `--ink` | same as `--hl` | Dark |
+| `--focus` | `Focus` | `ring` | Focus ring | same as `--ink` | same as `--hl` | Dark |
+| `--sel` | `delu_mobile::selection_fill()` | | Text selection (neutral) | `oklch(86% 0.022 85)` | `oklch(35% 0.018 80)` | Dark |
+| `--scrim` | `delu_palette::scrim_color()` | | Flat tint under palette, drawer | `oklch(21% 0.012 70 / 0.28)` | `oklch(8% 0.008 80 / 0.5)` | Dark |
 
 A unit test in `delu_theme.rs` checks every OKLCH value against its hex.
 

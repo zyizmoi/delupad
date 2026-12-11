@@ -38,6 +38,7 @@ mod perf_hud_frame;
 
 mod phone;
 
+mod paper;
 mod phone_selection;
 
 mod reflow;

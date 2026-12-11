@@ -125,7 +125,11 @@ impl Editor {
                         page.scroll_to_estimated_offset(to);
                         window.refresh();
                     } else if !g.down {
-                        // Let go and settled: the estimate has the thumb again.
+                        // Let go and settled: the estimate has the thumb again. Under Paper
+                        // mode's paged scrolling the view lands on a page boundary.
+                        if crate::design::paper::paged() {
+                            page.snap_to_page();
+                        }
                         sb.held.set(None);
                         page.set_overdraw(px(OVERDRAW));
                         grab = None;

@@ -75,6 +75,7 @@ pub mod focus;
 pub mod measure;
 pub mod menu;
 pub mod motion;
+pub mod paper;
 pub mod scroll;
 #[cfg_attr(
     all(target_arch = "wasm32", not(feature = "dev-seed")),
