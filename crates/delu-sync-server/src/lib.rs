@@ -36,6 +36,7 @@
 
 pub mod adapter_support;
 mod handler;
+pub mod sql_store;
 mod store;
 
 #[cfg(feature = "axum")]

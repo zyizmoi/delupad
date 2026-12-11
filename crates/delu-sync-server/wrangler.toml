@@ -1,22 +1,28 @@
 # Delu Sync Worker (deploy doc §8–§9): workers-rs build into a
 # per-vault Durable Object (SQLite) + R2 blob bucket + Rate Limiting
-# bindings for the unauthenticated routes. Slice 5 ships this config for
-# dry runs only — nothing is deployed or provisioned until the owner
-# approves the first deploy, and only delu-sync-* resources in the
-# owner's account are ever touched.
+# bindings. Slice 5 ships this config for dry runs only — nothing is
+# deployed or provisioned until the owner approves the first deploy,
+# and only delu-sync-* resources in the owner's account are ever touched.
 name = "delu-sync"
-main = "src/worker.js"
+# worker-build (the [build] command below) writes build/index.js.
+main = "build/index.js"
 compatibility_date = "2025-09-03"
 
 [build]
 command = "worker-build --release --features worker"
 
+# Logging off (deploy doc §9): invocation logs would record method +
+# full URL, which carries the vault/blob ids the protocol promises
+# never to log. Console logs stay off too until a first-deploy check
+# proves a stored line carries no URL (slice-5 review M7).
 [observability]
-enabled = true
+enabled = false
 
-[observability.logs]
-enabled = true
-invocation_logs = false
+# The one Durable Object class, SQLite-backed (the only kind the Free
+# plan allows for new classes).
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VaultObject"]
 
 [[durable_objects.bindings]]
 name = "VAULTS"
@@ -26,9 +32,16 @@ class_name = "VaultObject"
 binding = "BLOBS"
 bucket_name = "delu-sync-blobs"
 
+# Per-source limiters for the unauthenticated classes, a per-source
+# limiter for shape-failing signed-route traffic + creation attempts,
+# and the per-vault limiter that bounds what one vault's object sees
+# from many sources (the binding alone is per-location approximate —
+# slice-5 review I2d). Namespace ids are this project's own, not the
+# documentation samples (bindings sharing an id share counters
+# account-wide).
 [[ratelimits]]
 name = "SLOT_CHALLENGE_LIMITER"
-namespace_id = "1001"
+namespace_id = "771001"
 
 [ratelimits.simple]
 limit = 60
@@ -36,14 +49,30 @@ period = 60
 
 [[ratelimits]]
 name = "PAIRING_LIMITER"
-namespace_id = "1002"
+namespace_id = "771002"
+
+[ratelimits.simple]
+limit = 120
+period = 60
+
+[[ratelimits]]
+name = "SIGNED_LIMITER"
+namespace_id = "771003"
+
+[ratelimits.simple]
+limit = 120
+period = 60
+
+[[ratelimits]]
+name = "VAULT_LIMITER"
+namespace_id = "771004"
 
 [ratelimits.simple]
 limit = 120
 period = 60
 
 # Non-secret vars only. The challenge secret and the optional creation
-# secret are secret bindings (wrangler secret put / cf secrets), never
-# values in this file. The origin defaults to the request host when
-# DELU_SYNC_ORIGIN is unset; set it once the public hostname exists.
+# secret are secret bindings (wrangler secret put), never values in
+# this file. DELU_SYNC_ORIGIN may be set here once the public hostname
+# exists; unset means the request scheme+host.
 [vars]
