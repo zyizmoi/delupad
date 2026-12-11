@@ -123,22 +123,34 @@ if launch app-first-run.log; then sleep 5; shot shot-01-first-run.png; step firs
 no_panic "$OUT/app-first-run.log" && step first-run-log 1 "" || step first-run-log 0 "panic in app-first-run.log"
 
 # --------------------------------------------------------------- portal open
-# Add Folder is Ctrl+Shift+O (OpenFolder). The GTK file chooser is a portal
-# window: Ctrl+L types a path, Enter confirms. The grant then persists.
+# The first-run tour traps keys until dismissed (Escape ends it, joyride.rs);
+# without this the shortcut below never reaches the app. Then Add Folder is
+# Ctrl+Shift+O (OpenFolder). The GTK file chooser is a portal window:
+# Ctrl+L types a path, Enter confirms. The grant then persists.
+wtype_key -k Escape
+sleep 2
+shot shot-02-tour-dismissed.png
+gdbus call --session --dest org.freedesktop.portal.Desktop \
+  --object-path /org/freedesktop/portal/desktop \
+  --method org.freedesktop.DBus.Properties.GetAll org.freedesktop.portal.FileChooser \
+  > "$OUT/portal-probe.log" 2>&1 || true
 wtype_key -M ctrl -M shift -k o -m shift -m ctrl
-sleep 3
-shot shot-02-portal-dialog.png
+for _ in $(seq 1 15); do
+  sleep 1
+  swaymsg -t get_tree 2>/dev/null | grep -qiE 'open folder|add to sidebar' && break
+done
+shot shot-03-portal-dialog.png
 wtype_key -M ctrl -k l -m ctrl
 sleep 1
 wtype "$LIB" 2>/dev/null
 sleep 1
 wtype_key -k Return
-sleep 4
-shot shot-03-portal-opened.png
+sleep 5
+shot shot-04-portal-opened.png
 if [ -d "$LIB/.delu" ] || swaymsg -t get_tree 2>/dev/null | grep -qi 'Probe'; then
   step portal-open 1 "$LIB opened through the file-chooser portal"
 else
-  step portal-open 0 "folder not opened (see shot-02/shot-03)"
+  step portal-open 0 "folder not opened (see shot-03/shot-04)"
 fi
 cleanup_app
 
