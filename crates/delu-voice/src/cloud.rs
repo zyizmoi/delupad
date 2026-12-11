@@ -6,6 +6,8 @@
 
 use delu_ports::{HttpMethod, HttpRequest, SecretValue};
 
+use crate::error::VoiceError;
+
 /// A transcription model. Transcription models only: never a chat model, which can paraphrase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -46,15 +48,45 @@ pub struct SttRequest<'a> {
     pub audio: &'a [u8],
     /// The file name with its extension, so the service knows the container.
     pub file_name: &'a str,
-    /// A language code such as `en`.
+    /// A language code such as `en` or `en-GB` (ASCII letters, digits and `-`, at most 35).
     pub language: &'a str,
     /// The transcription model.
     pub model: SttModel,
 }
 
+/// A BCP 47-shaped language tag: 1 to 35 ASCII letters, digits and hyphens. Anything else (a CR or
+/// LF above all) could add a header or a part to the multipart body.
+fn language_ok(language: &str) -> bool {
+    (1..=35).contains(&language.len())
+        && language
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// An RFC 2046 boundary (1 to 70 characters from its safe set, no trailing space) that does not
+/// occur in `audio`: a boundary inside the file would end the part early.
+fn boundary_ok(boundary: &str, audio: &[u8]) -> bool {
+    let bytes = boundary.as_bytes();
+    (1..=70).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || b"'()+_,-./:=?".contains(b))
+        && !audio.windows(bytes.len()).any(|w| w == bytes)
+}
+
 impl SttRequest<'_> {
     /// The multipart body: `model`, `language`, `response_format` and `file`. No `prompt`.
-    pub fn multipart_body(&self, boundary: &str) -> Vec<u8> {
+    ///
+    /// # Errors
+    /// [`VoiceError::BadSttRequest`] for a language that is not a plain language tag, or a
+    /// boundary that is not a valid one or occurs in the audio (pick another and retry).
+    pub fn multipart_body(&self, boundary: &str) -> Result<Vec<u8>, VoiceError> {
+        if !language_ok(self.language) {
+            return Err(VoiceError::BadSttRequest("language"));
+        }
+        if !boundary_ok(boundary, self.audio) {
+            return Err(VoiceError::BadSttRequest("boundary"));
+        }
         let mut out = Vec::with_capacity(self.audio.len() + 512);
         let mut field = |name: &str, value: &str| {
             out.extend_from_slice(
@@ -73,19 +105,23 @@ impl SttRequest<'_> {
         );
         out.extend_from_slice(self.audio);
         out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-        out
+        Ok(out)
     }
 
     /// The HTTP request, with the user's key in the header.
-    pub fn build(&self, key: &SecretValue, boundary: &str) -> HttpRequest {
-        HttpRequest::new(HttpMethod::Post, self.model.url())
+    ///
+    /// # Errors
+    /// As [`SttRequest::multipart_body`].
+    pub fn build(&self, key: &SecretValue, boundary: &str) -> Result<HttpRequest, VoiceError> {
+        let body = self.multipart_body(boundary)?;
+        Ok(HttpRequest::new(HttpMethod::Post, self.model.url())
             .header("authorization", format!("Bearer {}", key.expose()))
             .header(
                 "content-type",
                 format!("multipart/form-data; boundary={boundary}"),
             )
-            .body(self.multipart_body(boundary))
-            .timeout_ms(60_000)
+            .body(body)
+            .timeout_ms(60_000))
     }
 }
 
@@ -101,7 +137,7 @@ mod tests {
             language: "en",
             model: SttModel::OpenAiMiniTranscribe,
         };
-        let body = String::from_utf8(req.multipart_body("XX")).unwrap();
+        let body = String::from_utf8(req.multipart_body("XX").unwrap()).unwrap();
         let names: Vec<&str> = body
             .split("form-data; name=\"")
             .skip(1)
@@ -110,7 +146,50 @@ mod tests {
         assert_eq!(names, ["model", "language", "response_format", "file"]);
         assert!(!body.contains("prompt"));
         assert!(body.contains("AUDIO"));
-        let http = req.build(&SecretValue::new("k"), "XX");
+        let http = req.build(&SecretValue::new("k"), "XX").unwrap();
         assert!(http.url.contains("openai.com"));
+    }
+
+    #[test]
+    fn a_language_with_a_line_break_or_a_boundary_in_the_audio_is_refused() {
+        let long_language = "e".repeat(36);
+        let long_boundary = "b".repeat(71);
+        let req = |language, audio| SttRequest {
+            audio,
+            file_name: "a.m4a",
+            language,
+            model: SttModel::OpenAiWhisper1,
+        };
+        for bad in [
+            "en\r\nX-Injected: 1",
+            "en\n",
+            "",
+            "en gb",
+            "\"en\"",
+            &long_language,
+        ] {
+            assert_eq!(
+                req(bad, b"AUDIO").multipart_body("XX"),
+                Err(VoiceError::BadSttRequest("language")),
+                "{bad:?}"
+            );
+        }
+        assert!(req("en-GB", b"AUDIO").multipart_body("XX").is_ok());
+        assert_eq!(
+            req("en", b"..--XX--..").multipart_body("XX"),
+            Err(VoiceError::BadSttRequest("boundary"))
+        );
+        for bad in ["", "a\r\nb", "a\"b", &long_boundary] {
+            assert_eq!(
+                req("en", b"AUDIO").multipart_body(bad),
+                Err(VoiceError::BadSttRequest("boundary")),
+                "{bad:?}"
+            );
+        }
+        assert!(
+            req("en", b"AUDIO")
+                .build(&SecretValue::new("k"), "a\nb")
+                .is_err()
+        );
     }
 }

@@ -291,6 +291,7 @@ pub fn recovery_wrapping_key(
     salt: &[u8],
     params: SlotParams,
 ) -> Result<RecoveryWrappingKey, Error> {
+    params.validate()?;
     let argon_params = Params::new(params.memory_kib, params.iterations, params.lanes, Some(32))
         .map_err(|_| Error::SlotParamsOutOfRange)?;
     let mut derived = Zeroizing::new([0u8; 32]);
@@ -525,6 +526,28 @@ mod tests {
         iterations: 1,
         lanes: 1,
     };
+
+    #[test]
+    fn recovery_wrapping_key_refuses_hostile_params_before_argon2() {
+        let recovery = RecoveryKey::from_bytes([9; 16]);
+        let hostile = SlotParams {
+            memory_kib: 4_000_000,
+            iterations: 1,
+            lanes: 1,
+        };
+        assert!(matches!(
+            recovery_wrapping_key(&recovery, &[1u8; 16], hostile),
+            Err(Error::SlotParamsOutOfRange)
+        ));
+        let zero_passes = SlotParams {
+            iterations: 0,
+            ..CHEAP
+        };
+        assert!(matches!(
+            recovery_wrapping_key(&recovery, &[1u8; 16], zero_passes),
+            Err(Error::SlotParamsOutOfRange)
+        ));
+    }
 
     fn sealed() -> (VaultId, RecoveryKey, VaultKey, Vec<u8>) {
         let vault = VaultId::from_bytes([5; 16]);
