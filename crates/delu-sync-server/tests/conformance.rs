@@ -128,7 +128,17 @@ impl Harness {
     }
 
     fn create_body(&self, creator: &Client) -> Vec<u8> {
-        let enrol_pub = enrol_public_bytes(&self.vault_key).unwrap();
+        let wrapping = delu_crypt::recovery_wrapping_key(
+            &delu_crypt::RecoveryKey::from_bytes([9; 16]),
+            &(0u8..16).collect::<Vec<u8>>(),
+            delu_crypt::SlotParams {
+                memory_kib: 16 * 1024,
+                iterations: 1,
+                lanes: 1,
+            },
+        )
+        .unwrap();
+        let enrol_pub = enrol_public_bytes(&wrapping, self.vault_id).unwrap();
         serde_json::json!({
             "vault_id": self.vault_id.to_string(),
             "ed_pub": b64(&creator.ed_pub),
@@ -663,8 +673,18 @@ fn recovery_flow_slot_holder_enrols_nobody() {
     assert_eq!(resp.status, 200);
     let challenge = b64_decode(json(&resp)["challenge"].as_str().unwrap());
     let challenge: [u8; 32] = challenge.try_into().expect("32-byte challenge");
+    let wrapping = delu_crypt::recovery_wrapping_key(
+        &delu_crypt::RecoveryKey::from_bytes([9; 16]),
+        &(0u8..16).collect::<Vec<u8>>(),
+        delu_crypt::SlotParams {
+            memory_kib: 16 * 1024,
+            iterations: 1,
+            lanes: 1,
+        },
+    )
+    .unwrap();
     let signature = sign_enrolment(
-        &h.vault_key,
+        &wrapping,
         h.vault_id,
         &challenge,
         &recovered.ed_pub,
@@ -699,7 +719,7 @@ fn recovery_flow_slot_holder_enrols_nobody() {
     let mut stranger = Client::new(7);
     let challenge2: [u8; 32] = challenge2.try_into().expect("32-byte challenge");
     let bad_sig = sign_enrolment(
-        &VaultKey::from_bytes([4; 32]),
+        &[4u8; 32],
         h.vault_id,
         &challenge2,
         &stranger.ed_pub,
@@ -736,7 +756,7 @@ fn recovery_flow_slot_holder_enrols_nobody() {
     let challenge3 = b64_decode(json(&resp)["challenge"].as_str().unwrap());
     let challenge3: [u8; 32] = challenge3.try_into().expect("32-byte challenge");
     let sig3 = sign_enrolment(
-        &h.vault_key,
+        &wrapping,
         h.vault_id,
         &challenge3,
         &stranger.ed_pub,
