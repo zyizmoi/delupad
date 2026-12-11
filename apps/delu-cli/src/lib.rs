@@ -101,8 +101,9 @@ pub fn parse(raw: Vec<String>) -> R<Args> {
         match name {
             // `--name=value` too.
             Some(n) if n.contains('=') => {
-                let (k, v) = n.split_once('=').unwrap();
-                a.opt.entry(k.to_string()).or_default().push(v.to_string());
+                if let Some((k, v)) = n.split_once('=') {
+                    a.opt.entry(k.to_string()).or_default().push(v.to_string());
+                }
             }
             Some(n) if FLAGS.contains(&n.as_str()) => a.flags.push(n),
             Some(n) => {
@@ -444,7 +445,8 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             let write = WRITES.contains(&op.as_str());
             return Ok((vec![(op, args)], write));
         }
-        // Several operations, one commit: all are written, or (one failing) none.
+        // Several operations, one commit: one failing, none is written; a write failing at
+        // commit stops there and the error lists what was already written (partial_commit).
         "batch" => {
             let text = match a.pos.first().map(String::as_str) { Some("-") | None => input.text()?, Some(s) => s.to_string() };
             let list: Value = serde_json::from_str(&text).map_err(|e| fail("bad_args", format!("JSON: {e}")))?;
@@ -582,7 +584,7 @@ pub(crate) fn execute_as(
             .get("timeout")
             .and_then(|t| t.parse::<u64>().ok())
             .unwrap_or(60);
-        let (back, r) = js::run(s, &code, timeout, out);
+        let (back, r) = js::run(s, &code, timeout, out)?;
         s = back;
         s.sandbox = agent;
         r?;
@@ -606,7 +608,7 @@ pub(crate) fn execute_as(
         results.push(v);
     }
     let mut v = if results.len() == 1 {
-        results.pop().unwrap()
+        results.pop().unwrap_or_default()
     } else {
         json!(results)
     };
