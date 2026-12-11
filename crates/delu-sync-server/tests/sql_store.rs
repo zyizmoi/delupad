@@ -10,6 +10,7 @@
 mod common;
 
 use base64::Engine as _;
+use common::RusqliteExec;
 use delu_crypt::{
     BlobId, VaultId, canonical_request, device_fingerprint, device_fingerprint_text,
     enrol_public_bytes, generate_signing_key, generate_wrap_secret, nonce_text,
@@ -30,7 +31,6 @@ const NOW: i64 = 1_700_000_000_000;
 fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
-
 
 struct FailingExec;
 impl SqlExec for FailingExec {

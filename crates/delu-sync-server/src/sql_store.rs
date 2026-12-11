@@ -679,7 +679,9 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 vec![text(&vault_id.to_string()), text(&pairing_id.to_string())],
             );
         }
-        self.pairing_polls.retain(|(id, _), _| id != pairing_id);
+        self.pairing_polls
+            .borrow_mut()
+            .retain(|(id, _), _| id != pairing_id);
     }
 
     fn record_used_challenge(
