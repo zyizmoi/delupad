@@ -2188,11 +2188,11 @@ mod tests {
     /// A06-03: reloading an unchanged theme reuses its style instead of leaking a new one.
     #[test]
     fn reloading_a_theme_reuses_its_style() {
-        let css = ":root { --theme-name: t; }\np { color: #123456; font-family: Foo; }";
+        let css = ":root { --theme-name: t; }\nh1 { font-weight: 600; font-family: Foo; }";
         let a = super::theme_of("t".into(), css, None, None, super::parse(css, &[]).unwrap());
         let b = super::theme_of("t".into(), css, None, None, super::parse(css, &[]).unwrap());
         assert!(std::ptr::eq(a.style, b.style));
-        let other = ":root { --theme-name: t; }\np { color: #654321; }";
+        let other = ":root { --theme-name: t; }\nh1 { font-weight: 700; }";
         let c = super::theme_of(
             "t".into(),
             other,
