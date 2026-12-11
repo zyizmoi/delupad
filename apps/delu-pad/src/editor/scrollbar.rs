@@ -23,6 +23,9 @@ pub struct Scrollbar {
     hot: Cell<bool>,
     /// The page thumb while dragged.
     held: Cell<Option<Grab>>,
+    /// The one pending rest frame of a thumb drag, re-armed on each move
+    /// rather than one timer task per move (A01-15).
+    rest: std::cell::RefCell<Option<Task<()>>>,
     /// A wide table's thumb while dragged: pointer offset into the thumb, and
     /// its width (the middle is unused).
     grab: Cell<Option<(Pixels, Pixels, Pixels)>>,
@@ -225,12 +228,11 @@ impl Editor {
                                 page.scroll_to_estimated_offset(aim(f, content, view));
                                 window.refresh();
                                 // A frame once the pointer rests, to aim the page again.
-                                window
-                                    .spawn(cx, async move |cx| {
-                                        cx.background_executor().timer(REST).await;
-                                        let _ = cx.update(|window, _| window.refresh());
-                                    })
-                                    .detach();
+                                // Replacing the task drops (cancels) the previous one.
+                                *sb.rest.borrow_mut() = Some(window.spawn(cx, async move |cx| {
+                                    cx.background_executor().timer(REST).await;
+                                    let _ = cx.update(|window, _| window.refresh());
+                                }));
                             }
                             // The button went up somewhere we didn't see.
                             Some(g) => {
