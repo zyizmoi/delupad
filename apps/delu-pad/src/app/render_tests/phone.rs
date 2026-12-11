@@ -2442,6 +2442,12 @@ fn phone_sheet_glyph_tabs_move_between_notes(cx: &mut TestAppContext) {
         assert_eq!(cards.len(), 2, "two reader notes: {:?}", cards);
         (cards[0].clone(), cards[1].clone())
     });
+    // The sheet rises on the real clock over its SHEET span (360 ms): pin its age past
+    // that span so it is at rest when the tab is measured and tapped. Mid-rise the tab
+    // sits at the window's bottom edge, and whether its centre is inside the window
+    // (tappable) or below it (dropped) is decided by how fast the machine drew the
+    // frames — the flake this guards (cf. `phone_own_note_delete_tap_works_with_the_keyboard_up`).
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     ws.update_in(cx, |w, window, cx| {
         w.reader_select(Some(first.clone()), window, cx)
     });
@@ -2458,6 +2464,7 @@ fn phone_sheet_glyph_tabs_move_between_notes(cx: &mut TestAppContext) {
     );
     cx.simulate_click(tab.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    crate::design::motion::freeze(None);
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert_eq!(
