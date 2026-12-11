@@ -98,13 +98,19 @@ impl DisplayLink {
         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
     ) -> Retained<CADisplayLink> {
         let link = create(target, sel!(displayLinkFired:));
-        // delu: lock the link to the display's top rate. The default range lets the system
-        // drop a ProMotion panel to a divisor (60 Hz) mid-animation; GPUI pauses the link
-        // when idle, so pinning min=max=preferred to the panel maximum costs no idle power
-        // and keeps every demanded frame at the top rate on 120/144/180 Hz displays alike.
+        // delu: prefer the display's top rate. The default range lets the system drop a
+        // ProMotion panel to a divisor (60 Hz) mid-animation; GPUI pauses the link when
+        // idle (FrameDemand), so at rest the panel is free to idle and save power. The
+        // minimum stays low (30 Hz) so Low Power Mode and thermal caps can still lower
+        // the rate; the preferred/maximum keep every demanded frame at the top rate on
+        // 120/144/180 Hz displays alike.
         let top = link.preferredFrameRateRange().maximum;
         if top > 0. {
-            link.setPreferredFrameRateRange(objc2_quartz_core::CAFrameRateRange::new(top, top, top));
+            link.setPreferredFrameRateRange(objc2_quartz_core::CAFrameRateRange::new(
+                30f32.min(top),
+                top,
+                top,
+            ));
         }
         link.setPaused(paused);
         // SAFETY: `DisplayLinkTarget` is main-thread-only, so this runs on the
