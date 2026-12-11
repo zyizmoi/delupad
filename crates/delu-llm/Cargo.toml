@@ -40,7 +40,7 @@ delu-native = { path = "../delu-native", features = ["dev-keys"] }
 
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
 
 [lints]
 workspace = true

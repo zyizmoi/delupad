@@ -1541,8 +1541,8 @@ impl Workspace {
                                     .px(px(8.))
                                     .text_size(px(12.))
                                     .child(kbd_s("D", c(Token::Ink3)))
-                                    .on_click(cx.listener(move |w, _, _, cx| {
-                                        w.gx_dismiss(&id, cx);
+                                    .on_click(cx.listener(move |w, _, window, cx| {
+                                        w.gx_dismiss(&id, window, cx);
                                         w.gx.peek = None;
                                     })),
                             )

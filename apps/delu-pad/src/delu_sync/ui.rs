@@ -600,20 +600,27 @@ impl Workspace {
                 format!("{what} Matched passages can go with a Delu read to {target}.")
             }
         };
+        let download_pct =
+            super::embed::percent_of(self.sync.embed_received, self.sync.embed_total);
         let status = on.then(|| match &self.sync.embed {
-            EmbedPhase::Off | EmbedPhase::Downloading => {
-                ("Downloading from huggingface.co\u{2026}".to_owned(), false)
-            }
+            EmbedPhase::Off => ("Downloading from huggingface.co\u{2026}".to_owned(), false),
+            EmbedPhase::Downloading => (
+                match download_pct {
+                    Some(p) if self.sync.embed_verifying => {
+                        format!("Checking the model on this device\u{2026} {p}%")
+                    }
+                    Some(p) => format!("Downloading from huggingface.co\u{2026} {p}%"),
+                    None => "Downloading from huggingface.co\u{2026}".to_owned(),
+                },
+                false,
+            ),
+            EmbedPhase::Verifying => (
+                "Checking the model on this device\u{2026}".to_owned(),
+                false,
+            ),
             EmbedPhase::Loading => ("Loading the model on this device\u{2026}".to_owned(), false),
             EmbedPhase::Ready => (goes("Ready. Search runs on this device."), false),
-            EmbedPhase::Failed(e) => (
-                if e == super::embed::LOAD_FAILED_COPY {
-                    e.clone()
-                } else {
-                    format!("Could not download from huggingface.co. {e}")
-                },
-                true,
-            ),
+            EmbedPhase::Failed(e) => (super::embed::failed_copy(e), true),
         });
         div().flex().flex_col().gap(px(2.))
             .child(

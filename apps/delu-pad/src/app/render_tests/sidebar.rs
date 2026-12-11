@@ -18,7 +18,7 @@ use gpui::{TestAppContext, VisualTestContext, point, px};
 fn opening_the_graph_from_the_connections_sheet_clears_the_note_sheet(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| w.gx_show_connections(cx));
+    ws.update_in(cx, |w, window, cx| w.gx_show_connections(window, cx));
     draw(cx, &ws, (390., 844.));
     let b = cx
         .debug_bounds("cx-show-in-graph")

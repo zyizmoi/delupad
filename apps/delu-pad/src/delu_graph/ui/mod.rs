@@ -733,6 +733,13 @@ impl Workspace {
         if matches!(self.view, View::Graph | View::Doc) || self.gx.note_connections {
             cx.notify();
         }
+        // Readiness is a trigger the edit clock cannot give: when a build lands
+        // the similarity index (the model arrived while the sheet was shut, or
+        // while the writer sat still), arm the caret paragraph again so its
+        // hits appear in place — and light the Links dot — with no more typing.
+        if self.graph.read(cx).similar_ready() {
+            self.gx_live_arm(cx);
+        }
     }
 
     pub(crate) fn gx_select(&mut self, path: Option<String>, cx: &mut Context<Self>) {
@@ -1159,7 +1166,7 @@ impl Workspace {
                 if key == "a" {
                     self.gx_confirm(&card, scope.as_deref(), window, cx);
                 } else {
-                    self.gx_dismiss(&card.edge, cx);
+                    self.gx_dismiss(&card.edge, window, cx);
                 }
             }
             "enter" if matches!(self.gx.mode, Mode::Tensions | Mode::Proposed) => {
@@ -1265,9 +1272,11 @@ impl Workspace {
 
     /// Cmd+Shift+C.
     /// Shows the Connections of the open note: the panel beside it, or the Graph centred on it when no note is open.
-    pub(crate) fn gx_show_connections(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn gx_show_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.current.is_some() {
             self.gx.note_connections = true;
+            self.dismiss_soft_keyboard(window, cx);
+            self.gx_live_arm(cx);
             cx.notify();
         } else {
             self.gx_open(Mode::Graph, cx);
@@ -1276,9 +1285,16 @@ impl Workspace {
 
     /// The note's chip and ⌘⇧C toggle its panel, from any view, whenever a note is open;
     /// with no note open the same command opens the Graph the panel leads to.
-    pub(crate) fn gx_toggle_panel(&mut self, cx: &mut Context<Self>) {
+    /// Opening takes the soft keyboard down (the sheet needs the room) and
+    /// re-arms the live query, so a readiness that landed while the sheet was
+    /// shut is compared by the time the hits are read.
+    pub(crate) fn gx_toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.current.is_some() {
             self.gx.note_connections = !self.gx.note_connections;
+            if self.gx.note_connections {
+                self.dismiss_soft_keyboard(window, cx);
+                self.gx_live_arm(cx);
+            }
             cx.notify();
         } else {
             self.gx_open(Mode::Graph, cx);
@@ -1393,68 +1409,169 @@ mod live_panel_tests {
     #[test]
     fn live_state_covers_every_group_state() {
         let off = EmbedPhase::Off;
+        let state = |cap: MeaningSearch,
+                     pref: bool,
+                     consent: bool,
+                     phase: &EmbedPhase,
+                     pct: Option<u8>,
+                     verifying: bool,
+                     ready: bool,
+                     hits: usize| {
+            live_state(cap, pref, consent, phase, pct, verifying, ready, hits)
+        };
         assert_eq!(
-            live_state(MeaningSearch::DesktopOnly, true, false, &off, true, 3),
+            state(
+                MeaningSearch::DesktopOnly,
+                true,
+                false,
+                &off,
+                None,
+                false,
+                true,
+                3
+            ),
             LiveState::DesktopOnly
         );
         assert_eq!(
-            live_state(MeaningSearch::NeedsDownload, false, false, &off, false, 0),
+            state(
+                MeaningSearch::NeedsDownload,
+                false,
+                false,
+                &off,
+                None,
+                false,
+                false,
+                0
+            ),
             LiveState::Off
         );
         assert_eq!(
-            live_state(MeaningSearch::NeedsDownload, false, true, &off, false, 0),
+            state(
+                MeaningSearch::NeedsDownload,
+                false,
+                true,
+                &off,
+                None,
+                false,
+                false,
+                0
+            ),
             LiveState::Consent
         );
         assert_eq!(
-            live_state(
+            state(
                 MeaningSearch::NeedsDownload,
                 true,
                 false,
                 &EmbedPhase::Downloading,
+                None,
+                false,
                 false,
                 0
             ),
-            LiveState::Downloading
+            LiveState::Downloading(None)
         );
         assert_eq!(
-            live_state(
+            state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &EmbedPhase::Downloading,
+                Some(42),
+                false,
+                false,
+                0
+            ),
+            LiveState::Downloading(Some(42))
+        );
+        assert_eq!(
+            state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &EmbedPhase::Downloading,
+                Some(100),
+                true,
+                false,
+                0
+            ),
+            LiveState::Verifying,
+            "the check after the last byte is verifying, not downloading"
+        );
+        assert_eq!(
+            state(
+                MeaningSearch::NeedsDownload,
+                true,
+                false,
+                &EmbedPhase::Verifying,
+                None,
+                false,
+                false,
+                0
+            ),
+            LiveState::Verifying
+        );
+        assert_eq!(
+            state(
+                MeaningSearch::Ready,
+                true,
+                false,
+                &EmbedPhase::Loading,
+                None,
+                false,
+                true,
+                2
+            ),
+            LiveState::Loading,
+            "loading the model is its own state, never indexing"
+        );
+        assert_eq!(
+            state(
                 MeaningSearch::NeedsDownload,
                 true,
                 false,
                 &EmbedPhase::Failed("offline".into()),
+                None,
+                false,
                 false,
                 0
             ),
             LiveState::Failed("offline".into())
         );
         assert_eq!(
-            live_state(
+            state(
                 MeaningSearch::Ready,
                 true,
                 false,
                 &EmbedPhase::Ready,
+                None,
+                false,
                 false,
                 0
             ),
             LiveState::Indexing
         );
         assert_eq!(
-            live_state(
+            state(
                 MeaningSearch::Ready,
                 true,
                 false,
                 &EmbedPhase::Ready,
+                None,
+                false,
                 true,
                 0
             ),
             LiveState::Empty
         );
         assert_eq!(
-            live_state(
+            state(
                 MeaningSearch::Ready,
                 true,
                 false,
                 &EmbedPhase::Ready,
+                None,
+                false,
                 true,
                 2
             ),

@@ -285,20 +285,25 @@ pub(crate) fn key_saved(workspace: &mut Workspace, cx: &mut Context<Workspace>) 
 impl Workspace {
     /// Esc and ↩ on the root, before the editor, a menu or the voice card sees them. True when the
     /// sheet consumed the key.
-    pub(crate) fn consent_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn consent_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !is_open(cx, cx.entity_id()) {
             return false;
         }
         match key {
             "escape" => self.consent_dismiss(cx),
-            "enter" => self.consent_confirm(cx),
+            "enter" => self.consent_confirm(window, cx),
             _ => return false,
         }
         true
     }
 
     /// Records the once-ever answer, closes the sheet, and runs the request it held back, once.
-    pub(crate) fn consent_confirm(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn consent_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = cx.entity_id();
         let (pending, cadence) = {
             let Some(ui) = cx.try_global::<ConsentUi>() else {
@@ -333,7 +338,10 @@ impl Workspace {
         self.reader_sync_client(cx);
         let held_a_run = matches!(&pending, Some(Action::CheckMe | Action::Reply { .. }));
         match pending {
-            Some(Action::CheckMe) => self.reader_check_me(cx),
+            Some(Action::CheckMe) => {
+                self.dismiss_soft_keyboard(window, cx);
+                self.reader_check_me(cx)
+            }
             Some(Action::AutoRead) => self.reader_evaluate(cx),
             Some(Action::Relations(asked_by)) => {
                 self.graph
@@ -479,7 +487,7 @@ impl Workspace {
             div()
                 .id("consent-keys")
                 .key_context("Consent")
-                .on_key_down(cx.listener(|w, ev: &KeyDownEvent, _window, cx| {
+                .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                     let k = &ev.keystroke;
                     if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
                         return;
@@ -490,7 +498,7 @@ impl Workspace {
                             cx.stop_propagation();
                         }
                         "enter" => {
-                            w.consent_confirm(cx);
+                            w.consent_confirm(window, cx);
                             cx.stop_propagation();
                         }
                         _ => {}
@@ -718,7 +726,7 @@ impl Workspace {
             .bg(c(Token::Ink))
             .text_color(c(Token::Paper))
             .hover(|s| s.opacity(0.92))
-            .on_click(cx.listener(|w, _, _, cx| w.consent_confirm(cx)));
+            .on_click(cx.listener(|w, _, window, cx| w.consent_confirm(window, cx)));
         let secondary = enter("consent-not-now", "Not now")
             .border_1()
             .border_color(c(Token::Rule2))

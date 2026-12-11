@@ -2459,7 +2459,12 @@ impl Workspace {
                     }
                 }
                 EditorEvent::MarginHover(h) => this.reader_hover_span(h.clone(), cx),
-                EditorEvent::MarginSelect(h) => this.reader_select(h.clone(), window, cx),
+                EditorEvent::MarginSelect(h) => {
+                    if h.is_some() {
+                        this.dismiss_soft_keyboard(window, cx);
+                    }
+                    this.reader_select(h.clone(), window, cx)
+                }
                 EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
                 EditorEvent::Info(info) => this.set_info_row(*info),
                 EditorEvent::Save => {
@@ -3007,6 +3012,11 @@ impl Workspace {
         if !focus.is_focused(window) {
             window.focus(&focus, cx);
         }
+        // Returning to the caret is a readiness trigger too: a build that landed
+        // while another surface was up (Settings, a sheet) fired its change where
+        // the arm's Doc gate fails, and sitting idle here arms nothing. The hash
+        // guards make the extra attempt free when the paragraph already ran.
+        self.gx_live_arm(cx);
         true
     }
 
@@ -5063,7 +5073,10 @@ impl Workspace {
                 }),
             )
             .on_action(
-                cx.listener(|w, _: &crate::delu_reader::CheckMe, _, cx| w.reader_check_me(cx)),
+                cx.listener(|w, _: &crate::delu_reader::CheckMe, window, cx| {
+                    w.dismiss_soft_keyboard(window, cx);
+                    w.reader_check_me(cx)
+                }),
             )
             .on_action(
                 cx.listener(|w, _: &crate::voice::Speak, window, cx| w.voice_toggle(window, cx)),
@@ -5448,7 +5461,7 @@ impl Workspace {
                     return;
                 }
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
-                    && w.consent_key(k.key.as_str(), cx)
+                    && w.consent_key(k.key.as_str(), window, cx)
                 {
                     if k.key == "escape" {
                         w.esc_spend();
@@ -5583,8 +5596,8 @@ impl Workspace {
                 }
                 cx.stop_propagation();
             }))
-            .on_action(cx.listener(|w, _: &ToggleConnections, _, cx| {
-                w.gx_toggle_panel(cx);
+            .on_action(cx.listener(|w, _: &ToggleConnections, window, cx| {
+                w.gx_toggle_panel(window, cx);
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|w, _: &FocusSearch, window, cx| {

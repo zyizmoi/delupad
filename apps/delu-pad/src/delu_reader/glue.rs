@@ -1855,8 +1855,11 @@ impl Workspace {
             let ws = cx.entity().downgrade();
             let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why)
                 .worried()
-                .action("Try again", move |_window, cx| {
-                    let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
+                .action("Try again", move |window, cx| {
+                    let _ = ws.update(cx, |w, cx| {
+                        w.dismiss_soft_keyboard(window, cx);
+                        w.reader_check_me(cx)
+                    });
                 });
             self.show_toast_with(toast, cx);
         }
@@ -2373,7 +2376,8 @@ impl Workspace {
     }
 
     /// The margin column toggle for narrow windows.
-    pub(crate) fn reader_toggle_margin(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reader_toggle_margin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_soft_keyboard(window, cx);
         self.reader.margin_open = !self.reader.margin_open;
         cx.notify();
     }
@@ -2383,14 +2387,9 @@ impl Workspace {
     /// sheet (or shut the open one).
     pub(crate) fn reader_toggle_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.layout_seen != crate::delu_mobile::Layout::Compact {
-            return self.reader_toggle_margin(cx);
+            return self.reader_toggle_margin(window, cx);
         }
-        let first = self.reader.live().next().map(|c| c.id.clone());
-        if self.reader.selected.is_some() {
-            self.reader_select(None, window, cx);
-        } else if first.is_some() {
-            self.reader_select(first, window, cx);
-        }
+        self.dismiss_soft_keyboard(window, cx);
     }
 
     fn reader_notify_margin(&self, cx: &mut Context<Self>) {

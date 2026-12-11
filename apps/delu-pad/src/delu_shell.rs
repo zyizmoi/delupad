@@ -2369,7 +2369,7 @@ impl Workspace {
                 .child(crate::joyride::anchor_marker(
                     self.joyride.anchor_cell(crate::joyride::Anchor::Links),
                 ))
-                .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+                .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)))
         });
         div()
             .id("top-bar")
@@ -2428,6 +2428,7 @@ impl Workspace {
                                     .when_some(folder_page, |d, page| {
                                         d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
                                             cx.listener(move |w, _, window, cx| {
+                                                w.dismiss_soft_keyboard(window, cx);
                                                 w.open(&page, window, cx)
                                             }),
                                         )
@@ -2493,8 +2494,9 @@ impl Workspace {
                                 })),
                         )
                         .when(!wide, |d| {
-                            d.cursor_pointer()
-                                .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
+                            d.cursor_pointer().on_click(
+                                cx.listener(|w, _, window, cx| w.reader_toggle_margin(window, cx)),
+                            )
                         }),
                 )
                 // the design's order: status, Links, Check me, more (the schedule lives in
@@ -2528,7 +2530,10 @@ impl Workspace {
                         .cursor_pointer()
                         .opacity(if reading { 0.6 } else { 1. })
                         .hover(|s| s.bg(c(Token::HlEdge)))
-                        .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.dismiss_soft_keyboard(window, cx);
+                            w.reader_check_me(cx)
+                        }))
                         .child("Check me")
                         .children(
                             (!touch || env.layout.docked() || env.input.hardware_keyboard()).then(
@@ -2559,15 +2564,17 @@ impl Workspace {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |w, _, _, cx| {
+                            cx.listener(move |w, _, window, cx| {
                                 cx.stop_propagation();
+                                w.dismiss_soft_keyboard(window, cx);
                                 w.doc_menu = !w.doc_menu;
                                 w.doc_sub = None;
                                 cx.notify();
                             }),
                         )
                         .on_click(crate::design::focus::keyboard_click(cx.listener(
-                            move |w, _, _, cx| {
+                            move |w, _, window, cx| {
+                                w.dismiss_soft_keyboard(window, cx);
                                 w.doc_menu = !w.doc_menu;
                                 w.doc_sub = None;
                                 cx.notify();

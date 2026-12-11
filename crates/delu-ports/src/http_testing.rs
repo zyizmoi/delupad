@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use futures::future::ready;
 
 use crate::http::is_credential;
-use crate::{HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, PortFuture};
+use crate::{
+    HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, PortFuture, ProgressReporter,
+};
 
 /// A stable 64-bit hash of an [`HttpRequest`] (FNV-1a), ignoring credential headers and
 /// header order.
@@ -140,6 +142,24 @@ impl<H: HttpClient + Sync> HttpClient for RecordingHttp<H> {
         let hash = RequestHash::of(&request);
         let log = Arc::clone(&self.log);
         let fut = self.inner.send(request.clone());
+        Box::pin(async move {
+            let response = fut.await;
+            lock(&log).push(Recorded {
+                hash,
+                request,
+                response: response.clone(),
+            });
+            response
+        })
+    }
+    fn send_with_progress(
+        &self,
+        request: HttpRequest,
+        progress: ProgressReporter,
+    ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        let hash = RequestHash::of(&request);
+        let log = Arc::clone(&self.log);
+        let fut = self.inner.send_with_progress(request.clone(), progress);
         Box::pin(async move {
             let response = fut.await;
             lock(&log).push(Recorded {
