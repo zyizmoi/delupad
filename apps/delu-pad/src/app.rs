@@ -1579,7 +1579,7 @@ impl Workspace {
             // The tree isn't kept between launches: the window starts with the way to its page unfolded.
             Some(id) => {
                 self.reveal_in_tree(&id);
-                self.open(&id, window, cx);
+                self.try_open_at(&id, true, window, cx);
             }
             None => self.view = View::Default,
         }
@@ -2033,6 +2033,25 @@ impl Workspace {
         self.search.read(cx).text.trim().to_lowercase()
     }
 
+    /// Whether opening a note hands it the keys: the caret lands in the editor and, on a
+    /// phone, the soft keyboard rises with it.
+    ///
+    /// False while the user is typing a search (the palette owns the keys), on iOS (a
+    /// focused editor brings the keyboard up there too; a tap in the text does it), and on
+    /// an Android cold launch restoring the last note: that opens keyboard-down, and the
+    /// first tap in the text focuses the editor and requests the IME inside the gesture.
+    /// Every other open takes the focus as before: a note picked in the drawer, search or
+    /// at a link inside the app, and any launch away from Android. A warm resume never
+    /// reopens the note, so it is not decided here at all: the focus it left stands.
+    fn open_focuses_editor(
+        launch_restore: bool,
+        search_open: bool,
+        android: bool,
+        ios: bool,
+    ) -> bool {
+        !search_open && !ios && !(launch_restore && android)
+    }
+
     pub fn open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.try_open(id, window, cx);
     }
@@ -2092,6 +2111,7 @@ impl Workspace {
         &mut self,
         id: &str,
         path: std::path::PathBuf,
+        launch_restore: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2114,7 +2134,7 @@ impl Workspace {
                     Ok(()) if w.store.cloud_only(&target).is_none() => {
                         w.entries.set(w.store.list());
                         w.sort();
-                        w.open(&target, window, cx);
+                        w.try_open_at(&target, launch_restore, window, cx);
                     }
                     Ok(()) => w.show_toast_kind(
                         ToastKind::Error,
@@ -2180,6 +2200,7 @@ impl Workspace {
         &mut self,
         id: &str,
         job: crate::store::MarkdownLoad,
+        launch_restore: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2198,7 +2219,7 @@ impl Workspace {
                     return;
                 }
                 w.preloaded = Some((target.clone(), r));
-                w.open(&target, window, cx);
+                w.try_open_at(&target, launch_restore, window, cx);
                 cx.notify();
             });
         })
@@ -2209,6 +2230,16 @@ impl Workspace {
     /// Show `id`; false when it could not be opened (or the open document
     /// could not be saved first, see [`Self::save_before`]).
     pub fn try_open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.try_open_at(id, false, window, cx)
+    }
+
+    fn try_open_at(
+        &mut self,
+        id: &str,
+        launch_restore: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let _s = crate::devtools::span("try-open");
         #[cfg(feature = "perf-hud")]
         gpui::render_counts::set_trigger("note:open");
@@ -2234,7 +2265,7 @@ impl Workspace {
             .find(|e| e.id == id)
             .and_then(|e| e.note.clone())
         {
-            return self.try_open(&note, window, cx);
+            return self.try_open_at(&note, launch_restore, window, cx);
         }
         if self
             .entries
@@ -2268,12 +2299,14 @@ impl Workspace {
         // not where the library last saw it), and so does any page while this one has to be saved first.
         if (self.unsaved || self.awaits_tree_write(id)) && {
             let later = target.clone();
-            self.after_tree_writes(move |w, window, cx| w.open(&later, window, cx))
+            self.after_tree_writes(move |w, window, cx| {
+                w.try_open_at(&later, launch_restore, window, cx);
+            })
         } {
             return false;
         }
         if !self.save_before(cx, move |w, window, cx| {
-            w.open(&target, window, cx);
+            w.try_open_at(&target, launch_restore, window, cx);
         }) {
             return false;
         }
@@ -2281,7 +2314,7 @@ impl Workspace {
         // as long as the network does, so it is read off the main thread.
         if let Some(path) = self.store.cloud_only(id) {
             if self.downloading.as_deref() != Some(id) {
-                self.download_then_open(id, path, window, cx);
+                self.download_then_open(id, path, launch_restore, window, cx);
             }
             return false;
         }
@@ -2296,7 +2329,7 @@ impl Workspace {
             && let Some(job) = self.store.markdown_load(id)
         {
             if self.opening.as_deref() != Some(id) {
-                self.load_then_open(id, job, window, cx);
+                self.load_then_open(id, job, launch_restore, window, cx);
             }
             return false;
         }
@@ -2477,11 +2510,20 @@ impl Workspace {
         ));
         // Opening a document puts the caret in it, unless the user is typing a search.
         // Not on iOS, where a focused editor brings up the keyboard: a tap in the text does.
-        if !self.search_open && !cfg!(target_os = "ios") {
-            {
-                let f = editor.read(cx).focus.clone();
-                window.focus(&f, cx);
-            }
+        // Not on an Android cold launch either (owner, 11 Dec 2026): the restored note
+        // opens keyboard-down and caret-less, and a tap in the text focuses the editor
+        // and asks for the IME inside the gesture (the editor tap's B4 rule). The split
+        // is Android IME input only: desktop, web and a hardware keyboard keep the
+        // launch focus, and a warm resume never reopens the note, so the focus it left
+        // (keyboard up or down) is exactly the focus it finds.
+        if Self::open_focuses_editor(
+            launch_restore,
+            self.search_open,
+            cfg!(target_os = "android"),
+            cfg!(target_os = "ios"),
+        ) {
+            let f = editor.read(cx).focus.clone();
+            window.focus(&f, cx);
         }
         self.hold_visit(id);
         if let Some(m) = self.store.touch(id)
@@ -5864,5 +5906,66 @@ mod delete_neighbour_tests {
         let only_folder = [entry("f", true)];
         assert_eq!(neighbour_after_delete(&only_folder, Some(0)), None);
         assert_eq!(neighbour_after_delete(&[], None), None);
+    }
+}
+
+#[cfg(test)]
+mod launch_focus_tests {
+    use super::Workspace;
+
+    /// The launch-focus decision (owner, 11 Dec 2026): an Android cold launch restoring
+    /// the last note opens keyboard-down; every in-app open (drawer, search, a link)
+    /// and every non-Android launch keeps the focus it always had, and a search in
+    /// progress always keeps the keys. A warm resume never reopens the note, so it is
+    /// absent here by construction: no open, no focus change. A new note is an in-app
+    /// open (and `create_titled` focuses again after it), pinned in the render tests.
+    #[test]
+    fn cold_launch_on_android_is_the_only_keyboard_down_open() {
+        // (launch_restore, search_open, android, ios) -> the editor takes the focus
+        let cases = [
+            (
+                (true, false, true, false),
+                false,
+                "android cold launch: down",
+            ),
+            (
+                (true, true, true, false),
+                false,
+                "android cold launch, searching",
+            ),
+            (
+                (false, false, true, false),
+                true,
+                "android in-app open: focused",
+            ),
+            (
+                (false, false, true, true),
+                false,
+                "ios in-app open: tap raises it",
+            ),
+            (
+                (true, false, false, false),
+                true,
+                "desktop or web cold launch: focused",
+            ),
+            ((false, false, false, false), true, "desktop in-app open"),
+            (
+                (false, true, false, false),
+                false,
+                "search open: palette keeps keys",
+            ),
+            (
+                (true, false, false, true),
+                false,
+                "ios cold launch: as before",
+            ),
+        ];
+        for ((launch, search, android, ios), want, why) in cases {
+            assert_eq!(
+                Workspace::open_focuses_editor(launch, search, android, ios),
+                want,
+                "{why}"
+            );
+        }
     }
 }
