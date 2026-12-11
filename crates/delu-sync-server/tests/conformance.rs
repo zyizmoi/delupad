@@ -87,10 +87,27 @@ impl Client {
     }
 }
 
+/// Deterministic xorshift RNG (a cycling byte sequence repeats pairing ids).
+struct LcgRandom(u64);
+
+impl RandomSource for LcgRandom {
+    fn fill(&mut self, dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
+        for slot in dest.iter_mut() {
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            *slot = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 56) as u8;
+        }
+        Ok(())
+    }
+}
+
 struct Harness {
     store: MemoryStore,
     config: ServerConfig,
-    rng: SequenceRandomSource,
+    rng: LcgRandom,
     now_ms: i64,
     vault_id: VaultId,
     vault_key: VaultKey,
@@ -106,7 +123,7 @@ impl Harness {
                 limits: Limits::default(),
                 challenge_secret: [7u8; 32],
             },
-            rng: SequenceRandomSource::new((0u8..=255).cycle().take(4096).collect()),
+            rng: LcgRandom(0x5eed | 1),
             now_ms: NOW,
             vault_id: VaultId::from_bytes([1; 16]),
             vault_key: VaultKey::from_bytes([3; 32]),
@@ -1271,6 +1288,90 @@ fn join_status_poll_budget_is_per_session() {
         (resp.status, error_code(&resp).as_str()),
         (429, "rate_limited")
     );
+}
+
+#[test]
+fn manual_hello_and_pake_msg_flow() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let pairing_id = json(&h.call(&req))["pairing_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hello_path = h.vpath(&format!("/pairings/{pairing_id}/hello"));
+    // Nothing stored yet: waiting. The approver uploads once (signed).
+    let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
+    assert_eq!(json(&resp)["status"], "waiting");
+    let body = serde_json::json!({ "hello": b64(b"hello-bytes") })
+        .to_string()
+        .into_bytes();
+    let req = a.signed_at("POST", &hello_path, &body, h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    let req = a.signed_at("POST", &hello_path, &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "invalid_state")
+    );
+    // The joiner fetches it; a lost response retries the same read (the
+    // hello is not consumed by reading, review M3).
+    let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
+    assert_eq!(json(&resp)["status"], "ready");
+    assert_eq!(json(&resp)["hello"], b64(b"hello-bytes"));
+    let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
+    assert_eq!(json(&resp)["status"], "ready");
+    assert_eq!(json(&resp)["hello"], b64(b"hello-bytes"));
+
+    // Manual join: PAKE initiator message first, then the sealed join.
+    let join_path = h.vpath(&format!("/pairings/{pairing_id}/join"));
+    let body = serde_json::json!({ "pake_msg_a": b64(b"msg-a") })
+        .to_string()
+        .into_bytes();
+    let resp = h.call(&Client::unsigned("POST", &join_path, &body));
+    assert_eq!(json(&resp)["status"], "pake-started");
+    // The hello is cleared once the PAKE message arrives (session moved on).
+    let resp = h.call(&Client::unsigned("GET", &hello_path, b""));
+    assert_eq!(json(&resp)["status"], "waiting");
+    let resp = h.call(&Client::unsigned("POST", &join_path, &body));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    // The approver polls and sees the initiator message.
+    let poll_path = h.vpath(&format!("/pairings/{pairing_id}"));
+    let req = a.signed_at("GET", &poll_path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(json(&resp)["status"], "pake-started");
+    assert_eq!(json(&resp)["pake_msg_a"], b64(b"msg-a"));
+    // Then the sealed join lands; a second sealed join is refused.
+    let body = serde_json::json!({ "sealed": b64(b"sealed-join") })
+        .to_string()
+        .into_bytes();
+    let resp = h.call(&Client::unsigned("POST", &join_path, &body));
+    assert_eq!(json(&resp)["status"], "joined");
+    let resp = h.call(&Client::unsigned("POST", &join_path, &body));
+    assert_eq!(resp.status, 429);
+
+    // An expired session answers 410 gone for the hello fetch too.
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let resp = h.call(&req);
+    let pairing2 = json(&resp)["pairing_id"]
+        .as_str()
+        .unwrap_or_else(|| {
+            panic!(
+                "pairing create failed: {}",
+                String::from_utf8_lossy(&resp.body)
+            )
+        })
+        .to_string();
+    h.now_ms += 600_001;
+    let hello2 = h.vpath(&format!("/pairings/{pairing2}/hello"));
+    let resp = h.call(&Client::unsigned("GET", &hello2, b""));
+    assert_eq!((resp.status, error_code(&resp).as_str()), (410, "gone"));
 }
 
 fn b64_decode(text: &str) -> Vec<u8> {

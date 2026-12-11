@@ -728,13 +728,18 @@ fn handle_inner<S: Store, R: RandomSource>(
     if rest.len() == 3
         && rest[0] == "pairings"
         && (rest[2] == "join" && req.method == "POST"
-            || rest[2] == "join-status" && req.method == "GET")
+            || rest[2] == "join-status" && req.method == "GET"
+            || rest[2] == "hello" && (req.method == "POST" || req.method == "GET"))
     {
         let pairing_id: PairingId = rest[1].parse().map_err(|_| bad_request())?;
-        if rest[2] == "join" {
-            return pairing_join(store, req, vault_id, pairing_id, now_ms);
-        }
-        return pairing_join_status(store, cfg, vault_id, pairing_id, now_ms);
+        return match rest[2] {
+            "join" => pairing_join(store, req, vault_id, pairing_id, now_ms),
+            "join-status" => pairing_join_status(store, cfg, vault_id, pairing_id, now_ms),
+            "hello" if req.method == "POST" => {
+                pairing_hello_post(store, cfg, req, vault_id, pairing_id, now_ms)
+            }
+            _ => pairing_hello_get(store, cfg, vault_id, pairing_id, now_ms),
+        };
     }
     if rest.len() == 4
         && rest[0] == "pairings"
@@ -800,6 +805,8 @@ fn handle_inner<S: Store, R: RandomSource>(
                     expires_at_ms,
                     join_sealed: None,
                     wrap_sealed: None,
+                    hello: None,
+                    pake_msg_a: None,
                     state: PairingState::Open,
                 })
                 .map_err(|_| internal())?;
@@ -817,6 +824,7 @@ fn handle_inner<S: Store, R: RandomSource>(
             let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
             let status = match record.state {
                 PairingState::Open => "waiting",
+                PairingState::PakeStarted => "pake-started",
                 PairingState::Joined => "joined",
                 PairingState::Approved => "approved",
             };
@@ -825,6 +833,7 @@ fn handle_inner<S: Store, R: RandomSource>(
                 serde_json::json!({
                     "status": status,
                     "sealed": record.join_sealed.map(|b| b64_encode(&b)),
+                    "pake_msg_a": record.pake_msg_a.map(|b| b64_encode(&b)),
                     "expires_at_ms": record.expires_at_ms,
                 }),
             ))
@@ -1079,7 +1088,13 @@ fn live_pairing<S: Store>(
 
 #[derive(Debug, Deserialize)]
 struct SealedBody {
-    sealed: String,
+    sealed: Option<String>,
+    pake_msg_a: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HelloBody {
+    hello: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1096,28 +1111,73 @@ fn pairing_join<S: Store>(
 ) -> ApiResult<Response> {
     load_vault(store, vault_id, now_ms)?;
     let mut record = live_pairing(store, vault_id, pairing_id, now_ms)?;
-    if record.state != PairingState::Open {
-        return Err(ApiError::new(
+    let parsed: SealedBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    let sealed = match &parsed.sealed {
+        Some(text) => Some(b64_decode(text)?),
+        None => None,
+    };
+    let pake_msg_a = match &parsed.pake_msg_a {
+        Some(text) => Some(b64_decode(text)?),
+        None => None,
+    };
+    if sealed.as_ref().is_none_or(Vec::is_empty) && parsed.sealed.is_some() {
+        return Err(bad_request());
+    }
+    if pake_msg_a.as_ref().is_none_or(Vec::is_empty) && parsed.pake_msg_a.is_some() {
+        return Err(bad_request());
+    }
+    if sealed.is_none() && pake_msg_a.is_none() {
+        return Err(bad_request());
+    }
+    let already = || {
+        ApiError::new(
             429,
             "rate_limited",
             "This pairing session already has a join message.",
-        ));
-    }
-    let parsed: SealedBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
-    let sealed = b64_decode(&parsed.sealed)?;
-    if sealed.is_empty() {
-        return Err(bad_request());
-    }
-    if sealed.len() > MAX_JOIN_SEALED_LEN {
+        )
+    };
+    if sealed
+        .as_ref()
+        .is_some_and(|b| b.len() > MAX_JOIN_SEALED_LEN)
+    {
         return Err(ApiError::new(413, "too_large", "That object is too large."));
     }
-    record.join_sealed = Some(sealed);
-    record.state = PairingState::Joined;
+    if pake_msg_a
+        .as_ref()
+        .is_some_and(|b| b.len() > MAX_JOIN_SEALED_LEN)
+    {
+        return Err(ApiError::new(413, "too_large", "That object is too large."));
+    }
+    let status = match record.state {
+        PairingState::Open => {
+            if let Some(msg) = pake_msg_a {
+                if record.pake_msg_a.is_some() {
+                    return Err(already());
+                }
+                record.pake_msg_a = Some(msg);
+                record.hello = None;
+            }
+            if let Some(sealed) = sealed {
+                record.join_sealed = Some(sealed);
+                record.state = PairingState::Joined;
+                "joined"
+            } else {
+                record.state = PairingState::PakeStarted;
+                "pake-started"
+            }
+        }
+        PairingState::PakeStarted => {
+            let Some(sealed) = sealed else {
+                return Err(already());
+            };
+            record.join_sealed = Some(sealed);
+            record.state = PairingState::Joined;
+            "joined"
+        }
+        PairingState::Joined | PairingState::Approved => return Err(already()),
+    };
     store.update_pairing(record).map_err(|_| internal())?;
-    Ok(Response::json(
-        200,
-        serde_json::json!({ "status": "joined" }),
-    ))
+    Ok(Response::json(200, serde_json::json!({ "status": status })))
 }
 
 fn pairing_join_status<S: Store>(
@@ -1168,6 +1228,65 @@ fn pairing_ack<S: Store>(
     }
     store.delete_pairing(&vault_id, &pairing_id);
     Ok(Response::json(200, serde_json::json!({ "status": "done" })))
+}
+
+fn pairing_hello_post<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    load_vault(store, vault_id, now_ms)?;
+    let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+    let mut record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    if record.state != PairingState::Open || record.hello.is_some() {
+        return Err(ApiError::new(
+            409,
+            "invalid_state",
+            "This pairing session cannot take a hello now.",
+        ));
+    }
+    let parsed: HelloBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    let hello = b64_decode(&parsed.hello)?;
+    if hello.is_empty() || hello.len() > 4096 {
+        return Err(bad_request());
+    }
+    record.hello = Some(hello);
+    store.update_pairing(record).map_err(|_| internal())?;
+    Ok(Response::json(
+        200,
+        serde_json::json!({ "status": "hello-stored" }),
+    ))
+}
+
+fn pairing_hello_get<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    load_vault(store, vault_id, now_ms)?;
+    // Lookup first, then the session's own poll budget (verification N1,
+    // same rule as join-status): never a vault budget, never before lookup.
+    let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    if !store.pairing_poll_allow(&vault_id, &pairing_id, now_ms, cfg.limits.changes_per_min) {
+        return Ok(rate_limited(retry_after_secs(now_ms)));
+    }
+    // Reading does not consume (review M3): the hello stays until a PAKE
+    // message arrives or the session expires, so a lost response retries.
+    match &record.hello {
+        Some(hello) => Ok(Response::json(
+            200,
+            serde_json::json!({ "status": "ready", "hello": b64_encode(hello) }),
+        )),
+        None => Ok(Response::json(
+            200,
+            serde_json::json!({ "status": "waiting" }),
+        )),
+    }
 }
 
 fn pairing_approve<S: Store>(

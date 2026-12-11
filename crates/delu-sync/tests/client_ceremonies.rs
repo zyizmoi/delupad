@@ -1,0 +1,526 @@
+//! Client ceremony harness (§7.2 acceptance, slice 3): two simulated
+//! devices run the real `delu-sync` client ceremonies over ports against
+//! the slice-2 in-memory server behind a fake `HttpClient`. No sockets.
+
+use std::sync::{Arc, Mutex};
+
+use delu_crypt::{
+    Kind, RecoveryKey, VaultId, canonical_request, generate_manual_code, nonce_text, open,
+    sign_request,
+};
+use delu_ports::{
+    Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, MemorySecretStore, PortFuture,
+    SequenceRandomSource,
+};
+use delu_sync::client::{Client, ClientConfig, DeviceIdentity};
+use delu_sync::manifest::SnapshotManifest;
+use delu_sync::qr::PairingInvite;
+use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
+
+const ORIGIN: &str = "https://sync.example";
+const NOW: i64 = 1_700_000_000_000;
+
+struct FakeClock {
+    now: Arc<Mutex<i64>>,
+}
+
+fn b64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+impl Clock for FakeClock {
+    fn now_ms(&self) -> i64 {
+        *self.now.lock().unwrap()
+    }
+}
+
+struct FakeServer {
+    store: MemoryStore,
+    config: ServerConfig,
+    now: Arc<Mutex<i64>>,
+    rng: SequenceRandomSource,
+}
+
+struct FakeHttp {
+    server: Arc<Mutex<FakeServer>>,
+}
+
+impl HttpClient for FakeHttp {
+    fn send(
+        &self,
+        request: HttpRequest,
+    ) -> PortFuture<'_, Result<HttpResponse, delu_ports::PortError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let path = request
+                .url
+                .strip_prefix(ORIGIN)
+                .unwrap_or(&request.url)
+                .to_string();
+            let method = match request.method {
+                HttpMethod::Get => "GET",
+                HttpMethod::Post => "POST",
+                HttpMethod::Put => "PUT",
+                HttpMethod::Delete => "DELETE",
+                _ => "PATCH",
+            }
+            .to_string();
+            let mut guard = server.lock().unwrap();
+            let FakeServer {
+                store,
+                config,
+                now,
+                rng,
+            } = &mut *guard;
+            let now = *now.lock().unwrap();
+            let response = handle(
+                store,
+                config,
+                &delu_sync_server::Request {
+                    method,
+                    path,
+                    headers: request.headers,
+                    body: request.body,
+                },
+                now,
+                rng,
+            );
+            Ok(HttpResponse {
+                status: response.status,
+                headers: response.headers,
+                body: response.body,
+            })
+        })
+    }
+}
+
+struct Harness {
+    server: Arc<Mutex<FakeServer>>,
+    http: FakeHttp,
+    clock: FakeClock,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let now = Arc::new(Mutex::new(NOW));
+        let server = Arc::new(Mutex::new(FakeServer {
+            store: MemoryStore::new(),
+            config: ServerConfig {
+                origin: ORIGIN.into(),
+                creation_gate: CreationGate::Open,
+                limits: Limits::default(),
+                challenge_secret: [7u8; 32],
+            },
+            now: now.clone(),
+            rng: SequenceRandomSource::new((0u8..=255).cycle().take(8192).collect()),
+        }));
+        Self {
+            http: FakeHttp {
+                server: server.clone(),
+            },
+            server,
+            clock: FakeClock { now },
+        }
+    }
+
+    fn client<'a>(
+        &'a self,
+        secrets: &'a MemorySecretStore,
+        rng: &'a mut SequenceRandomSource,
+        device_name: &str,
+    ) -> Client<'a, SequenceRandomSource> {
+        Client::try_new(
+            &self.http,
+            secrets,
+            &self.clock,
+            ClientConfig {
+                server_origin: ORIGIN.into(),
+                device_name: device_name.into(),
+                creation_secret: None,
+            },
+            rng,
+        )
+        .expect("valid test origin")
+    }
+
+    fn stored_blob(&self, vault_id: &VaultId, blob: &delu_crypt::BlobId) -> Vec<u8> {
+        self.server
+            .lock()
+            .unwrap()
+            .store
+            .get_blob(vault_id, blob)
+            .expect("blob stored")
+    }
+
+    fn device_count(&self, vault_id: &VaultId) -> usize {
+        self.server.lock().unwrap().store.devices(vault_id).len()
+    }
+}
+
+/// prepare + commit, returning the prepared vault (session head pinned).
+fn create_sync(a: &mut Client<'_, SequenceRandomSource>) -> delu_sync::client::PreparedVault {
+    let mut prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
+    futures::executor::block_on(a.commit_create(&mut prepared)).expect("commit");
+    prepared
+}
+
+fn setup() -> (
+    Harness,
+    MemorySecretStore,
+    MemorySecretStore,
+    SequenceRandomSource,
+    SequenceRandomSource,
+) {
+    (
+        Harness::new(),
+        MemorySecretStore::new(),
+        MemorySecretStore::new(),
+        SequenceRandomSource::new((0u8..=255).cycle().take(4096).collect()),
+        SequenceRandomSource::new((0..255u8).rev().cycle().take(4096).collect()),
+    )
+}
+
+#[test]
+fn qr_pair_converges() {
+    let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut a);
+    // Committing again (lost response) resumes instead of failing (I2).
+    futures::executor::block_on(a.commit_create(&mut created)).expect("resume commit");
+    let vault_id = created.session.vault_id;
+
+    let invite =
+        futures::executor::block_on(a.open_pairing(&created.session)).expect("open pairing");
+    let qr = invite.encode();
+    assert!(qr.starts_with("delu-sync://pair?v=1&u="));
+    let decoded = PairingInvite::decode(&qr).expect("decode qr");
+    assert_eq!(decoded, invite);
+
+    let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+        &secrets_b, &mut rng_b, vault_id,
+    ))
+    .expect("identity b");
+    let mut b = h.client(&secrets_b, &mut rng_b, "Phone");
+    let progress =
+        futures::executor::block_on(b.join_pairing(&decoded, &identity_b, "Phone")).expect("join");
+    let join_payload = futures::executor::block_on(a.poll_pairing_join(&created.session, &decoded))
+        .expect("poll join");
+    assert_eq!(join_payload.device_name, "Phone");
+    assert_eq!(join_payload.ed_public, identity_b.ed_pub());
+    let head = created.session.head_manifest_id.expect("creator head");
+    futures::executor::block_on(a.approve_pairing(&created.session, &decoded, &join_payload, head))
+        .expect("approve");
+    let session_b =
+        futures::executor::block_on(b.collect_pairing(&progress, &identity_b)).expect("collect");
+    assert_eq!(
+        session_b.vault_key.as_bytes(),
+        created.session.vault_key.as_bytes()
+    );
+    assert_eq!(session_b.head_manifest_id, Some(head));
+    assert_eq!(h.device_count(&vault_id), 2);
+
+    // B publishes a snapshot with only its own verified roster entry (I4:
+    // never copied from the server device list).
+    let blob = futures::executor::block_on(
+        b.publish_roster_snapshot(&session_b, &std::collections::BTreeMap::new()),
+    )
+    .expect("publish roster");
+    let bytes = h.stored_blob(&vault_id, &blob);
+    let opened = open(
+        created.session.vault_key.as_bytes(),
+        Kind::SnapshotManifest,
+        vault_id,
+        blob,
+        &bytes,
+    )
+    .expect("open snapshot");
+    let manifest = SnapshotManifest::decode(&opened.plaintext).expect("snapshot");
+    assert_eq!(manifest.roster.len(), 1);
+    assert!(manifest.roster.iter().any(|r| r.name == "Phone"));
+    // The approver appends the joiner it opened and approved, then publishes.
+    created
+        .session
+        .roster
+        .push(delu_sync::client::approved_roster_entry(&join_payload));
+    let blob_a = futures::executor::block_on(
+        a.publish_roster_snapshot(&created.session, &std::collections::BTreeMap::new()),
+    )
+    .expect("publish approver roster");
+    let bytes_a = h.stored_blob(&vault_id, &blob_a);
+    let opened_a = open(
+        created.session.vault_key.as_bytes(),
+        Kind::SnapshotManifest,
+        vault_id,
+        blob_a,
+        &bytes_a,
+    )
+    .expect("open approver snapshot");
+    let manifest_a = SnapshotManifest::decode(&opened_a.plaintext).expect("snapshot a");
+    assert_eq!(manifest_a.roster.len(), 2);
+    assert!(manifest_a.roster.iter().any(|r| r.name == "Phone"));
+    assert!(manifest_a.roster.iter().any(|r| r.name == "Laptop"));
+
+    // B's persisted session reloads with the same vault key (self-wrap).
+    let mut b2 = h.client(&secrets_b, &mut rng_b, "Phone");
+    let loaded = futures::executor::block_on(b2.load_session(vault_id))
+        .expect("load")
+        .expect("stored session");
+    assert_eq!(
+        loaded.vault_key.as_bytes(),
+        created.session.vault_key.as_bytes()
+    );
+}
+
+#[test]
+fn recover_from_empty_converges_and_wrong_key_fails() {
+    let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut a);
+    let vault_id = created.session.vault_id;
+    let shown = created.recovery_key.to_string();
+
+    let mut c = h.client(&secrets_b, &mut rng_b, "Recovered");
+    let wrong = RecoveryKey::from_bytes([8; 16]);
+    let err = futures::executor::block_on(c.recover(vault_id, &wrong)).expect_err("wrong key");
+    assert!(matches!(
+        err,
+        delu_sync::client::ClientError::Crypto(delu_crypt::Error::Authentication)
+    ));
+    assert_eq!(
+        h.device_count(&vault_id),
+        1,
+        "wrong recovery key enrols nobody"
+    );
+
+    let parsed = RecoveryKey::parse(&shown).expect("parse shown key");
+    let session = futures::executor::block_on(c.recover(vault_id, &parsed)).expect("recover");
+    assert_eq!(
+        session.vault_key.as_bytes(),
+        created.session.vault_key.as_bytes()
+    );
+    assert_eq!(h.device_count(&vault_id), 2);
+    // A retry with the same identity (lost enrolment response) hits
+    // device_exists on the server and still finishes, storing the key (I3).
+    *h.clock.now.lock().unwrap() += 1000;
+    let session2 =
+        futures::executor::block_on(c.recover(vault_id, &parsed)).expect("recover retry");
+    assert_eq!(
+        session2.vault_key.as_bytes(),
+        created.session.vault_key.as_bytes()
+    );
+    assert_eq!(h.device_count(&vault_id), 2);
+}
+
+#[test]
+fn manual_pairing_over_http_and_wrong_code_fails() {
+    let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut a);
+    let vault_id = created.session.vault_id;
+    let head = created.session.head_manifest_id.expect("head");
+
+    let invite =
+        futures::executor::block_on(a.open_pairing(&created.session)).expect("open pairing");
+    let mut code_rng = SequenceRandomSource::new(vec![7u8, 0, 0, 0]);
+    let code = generate_manual_code(&mut code_rng).expect("code");
+    assert_eq!(code, "00000007");
+    let (hello, approver_state) = futures::executor::block_on(a.start_manual_approver(
+        &created.session,
+        invite.pairing_id,
+        head,
+        &code,
+    ))
+    .expect("start manual approver");
+    assert_eq!(hello.head_manifest_id, head);
+    let ctx = approver_state.ctx();
+
+    let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+        &secrets_b, &mut rng_b, vault_id,
+    ))
+    .expect("identity b");
+    let mut b = h.client(&secrets_b, &mut rng_b, "Phone");
+    // The joiner types the code with display spacing.
+    let progress = futures::executor::block_on(b.join_manual(
+        vault_id,
+        invite.pairing_id,
+        "0000 0007",
+        &identity_b,
+        "Phone",
+    ))
+    .expect("join manual");
+
+    let msg_a = futures::executor::block_on(a.poll_manual_msg_a(&created.session, ctx))
+        .expect("poll msg_a");
+    let pake_b = approver_state.finish(&msg_a).expect("finish pake");
+    let join_payload =
+        futures::executor::block_on(a.poll_manual_join(&created.session, ctx, &pake_b))
+            .expect("poll manual join");
+    assert_eq!(join_payload.ed_public, identity_b.ed_pub());
+    futures::executor::block_on(a.approve_manual(
+        &created.session,
+        ctx,
+        &pake_b,
+        &join_payload,
+        head,
+    ))
+    .expect("approve manual");
+    let session_b = futures::executor::block_on(b.collect_manual(&progress, &identity_b))
+        .expect("collect manual");
+    assert_eq!(
+        session_b.vault_key.as_bytes(),
+        created.session.vault_key.as_bytes()
+    );
+
+    // Wrong code: a second pairing where the joiner types a different code
+    // derives a different PAKE key and the approver cannot open its join.
+    let invite2 = futures::executor::block_on(a.open_pairing(&created.session)).expect("open 2");
+    let (_hello2, approver2) = futures::executor::block_on(a.start_manual_approver(
+        &created.session,
+        invite2.pairing_id,
+        head,
+        &code,
+    ))
+    .expect("start approver 2");
+    let ctx2 = approver2.ctx();
+    let progress2 = futures::executor::block_on(b.join_manual(
+        vault_id,
+        invite2.pairing_id,
+        "9999 9999",
+        &identity_b,
+        "Phone",
+    ))
+    .expect("wrong-code join still posts");
+    let msg_a2 = futures::executor::block_on(a.poll_manual_msg_a(&created.session, ctx2))
+        .expect("poll msg_a 2");
+    let pake_b2 = approver2.finish(&msg_a2).expect("finish 2");
+    assert!(
+        futures::executor::block_on(a.poll_manual_join(&created.session, ctx2, &pake_b2)).is_err(),
+        "approver must refuse a join sealed under the wrong code's key"
+    );
+    let _ = progress2;
+}
+
+#[test]
+fn forged_wrap_is_refused_by_joiner() {
+    // A wrap signed by an impostor (not the approver the QR fingerprint
+    // names) fails collect_open even if the server carried it: simulate by
+    // sealing with the impostor and attempting open_wrap directly through
+    // the client-visible path (collect requires the server-stored wrap, so
+    // assert at the crypt boundary the joiner uses).
+    let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut a);
+    let vault_id = created.session.vault_id;
+    let invite = futures::executor::block_on(a.open_pairing(&created.session)).expect("open");
+
+    let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+        &secrets_b, &mut rng_b, vault_id,
+    ))
+    .expect("identity b");
+    let mut b = h.client(&secrets_b, &mut rng_b, "Phone");
+    let progress =
+        futures::executor::block_on(b.join_pairing(&invite, &identity_b, "Phone")).expect("join");
+    let join_payload =
+        futures::executor::block_on(a.poll_pairing_join(&created.session, &invite)).expect("poll");
+
+    // Impostor approver seals a wrap naming the joiner correctly but signs
+    // with its own key; the server refuses it at approve (403), and the
+    // joiner's open of those bytes also fails the fingerprint check.
+    let impostor = DeviceIdentity::generate(&mut rng_b).expect("impostor");
+    let ctx = progress.ctx;
+    let key = delu_crypt::pair_key(&invite.secret, ctx).expect("pair key");
+    let payload = delu_crypt::WrapPayload {
+        vault_key: created.session.vault_key.clone(),
+        epoch: 1,
+        head_manifest_id: created.session.head_manifest_id.expect("head"),
+    };
+    let forged = delu_crypt::seal_wrap(
+        &mut rng_b,
+        &key,
+        ctx,
+        &impostor.signing,
+        &join_payload,
+        &payload,
+    )
+    .expect("forged seal");
+    let fingerprint = delu_crypt::device_fingerprint(&created.session.identity.ed_pub());
+    assert!(
+        delu_crypt::open_wrap(
+            &identity_b.x_secret,
+            &progress.ephemeral_secret,
+            &identity_b.ed_pub(),
+            &key,
+            ctx,
+            fingerprint,
+            &forged,
+        )
+        .is_err()
+    );
+    // Posting the forged wrap as the approver is refused by the server too.
+    let approve_path = format!(
+        "/v1/vaults/{vault_id}/pairings/{}/approve",
+        invite.pairing_id
+    );
+    let body = serde_json::json!({ "sealed_wrap": b64(&forged) })
+        .to_string()
+        .into_bytes();
+    let nonce = [3u8; 16];
+    let fp_text = delu_crypt::device_fingerprint_text(&created.session.identity.ed_pub());
+    let canonical =
+        canonical_request("POST", ORIGIN, &approve_path, &body, NOW, &nonce, &fp_text).unwrap();
+    let signature = sign_request(&created.session.identity.signing, &canonical);
+    let request = HttpRequest::new(HttpMethod::Post, format!("{ORIGIN}{approve_path}"))
+        .header("X-Delu-Device", fp_text)
+        .header("X-Delu-Timestamp", NOW.to_string())
+        .header("X-Delu-Nonce", nonce_text(&nonce))
+        .header("X-Delu-Signature", {
+            use base64::Engine as _;
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature)
+        })
+        .body(body);
+    let resp = futures::executor::block_on(h.http.send(request)).expect("send");
+    assert_eq!(resp.status, 403);
+}
+
+/// A clock that advances 1s on every read: a signed request that reads
+/// the clock twice gets a signature the server cannot verify (review I1).
+struct TickingClock {
+    now: Arc<Mutex<i64>>,
+}
+
+impl delu_ports::Clock for TickingClock {
+    fn now_ms(&self) -> i64 {
+        let mut guard = self.now.lock().unwrap();
+        let value = *guard;
+        *guard += 1000;
+        value
+    }
+}
+
+#[test]
+fn ticking_clock_signed_requests_verify() {
+    let h = Harness::new();
+    let secrets = MemorySecretStore::new();
+    let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(8192).collect());
+    let ticking = TickingClock {
+        now: Arc::new(Mutex::new(NOW)),
+    };
+    let mut client = Client::try_new(
+        &h.http,
+        &secrets,
+        &ticking,
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Laptop".into(),
+            creation_secret: None,
+        },
+        &mut rng,
+    )
+    .expect("client");
+    let mut prepared = futures::executor::block_on(client.prepare_vault()).expect("prepare");
+    futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+    let invite = futures::executor::block_on(client.open_pairing(&prepared.session))
+        .expect("signed call under ticking clock");
+    assert_eq!(invite.vault_id, prepared.session.vault_id);
+}
