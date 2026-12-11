@@ -648,6 +648,41 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         self.state_store.put(&key, &bytes).await?;
         Ok(bytes)
     }
+
+    /// Decodes a sealed manifest, refetching by id when the stored bytes
+    /// no longer decode (RC1/RM12). Unknown-version errors are returned
+    /// as-is for the caller's stopped-round handling; a 404 on the
+    /// refetch surfaces as the client's rejection.
+    async fn decode_manifest_refetch(
+        &mut self,
+        blob_id: BlobId,
+        kind_byte: u64,
+        sealed: &[u8],
+    ) -> Result<GraphManifest, EngineError> {
+        match self.decode_manifest(blob_id, kind_byte, sealed) {
+            Ok(node) => Ok(node),
+            Err(
+                e @ (EngineError::Manifest(ManifestError::UnknownVersion(_))
+                | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))),
+            ) => Err(e),
+            Err(_) => {
+                let key = sealed_key(self.session.vault_id, &blob_id.to_string());
+                self.state_store.delete(&key).await?;
+                let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+                let fresh = self.signed_get(&path).await?;
+                self.state_store.put(&key, &fresh).await?;
+                let kind_byte = if matches!(
+                    delu_crypt::parse_header(&fresh),
+                    Ok(h) if h.kind_byte == 3
+                ) {
+                    3
+                } else {
+                    kind_byte
+                };
+                self.decode_manifest(blob_id, kind_byte, &fresh)
+            }
+        }
+    }
 }
 
 impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
@@ -674,7 +709,10 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             } else {
                 2
             };
-            match self.decode_manifest(blob_id, kind_byte, &bytes) {
+            match self
+                .decode_manifest_refetch(blob_id, kind_byte, &bytes)
+                .await
+            {
                 Ok(node) => {
                     graph.insert(id.clone(), node);
                 }
@@ -686,6 +724,11 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     // the graph (push stays stopped via the feed pass below
                     // only if it is also ahead in the feed; locally it is
                     // simply not folded).
+                }
+                Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
+                    // Refetch found no copy: a gap the caller refills
+                    // from `since=0`.
+                    return Ok(None);
                 }
                 Err(e) => return Err(e),
             }
@@ -749,7 +792,10 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     let blob_id: BlobId = blob_text.parse().map_err(|_| EngineError::BadState)?;
                     if !graph.contains_key(&blob_text) {
                         let sealed = self.ensure_sealed(blob_id).await?;
-                        match self.decode_manifest(blob_id, kind_byte, &sealed) {
+                        match self
+                            .decode_manifest_refetch(blob_id, kind_byte, &sealed)
+                            .await
+                        {
                             Ok(node) => {
                                 graph.insert(blob_text.clone(), node);
                                 if !state.manifest_ids.contains(&blob_text) {
@@ -1225,6 +1271,35 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         report.pulled = pulled;
         report.stopped_unknown_version = stopped;
         let folded = fold(&graph)?;
+        // RC1: when the pin falls behind a pruned snapshot it moves to
+        // that snapshot instead of reporting rollback forever.
+        if let Some(pin) = state.head.clone()
+            && !graph.contains_key(&pin)
+        {
+            let reachable = reachable_from(&graph, &folded.heads);
+            if reachable.contains(&pin) {
+                let candidates: Vec<String> = graph
+                    .iter()
+                    .filter(|(id, node)| {
+                        node.snapshot.is_some()
+                            && reachable.contains(*id)
+                            && reachable_from(&graph, std::slice::from_ref(*id)).contains(&pin)
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                let satisfying = candidates.iter().find(|candidate| {
+                    !candidates.iter().any(|other| {
+                        other != *candidate
+                            && reachable_from(&graph, std::slice::from_ref(other))
+                                .contains(candidate.as_str())
+                    })
+                });
+                if let Some(snap_id) = satisfying.cloned() {
+                    state.head = Some(snap_id);
+                    self.save_state(&state).await?;
+                }
+            }
+        }
         if let Some(pin) = &state.head
             && !reachable_from(&graph, &folded.heads).contains(pin)
         {
