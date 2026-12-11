@@ -71,10 +71,6 @@
   a:hover { text-decoration-color: var(--ink); }
 
   figure { margin: 18px 0 8px; }
-  figcaption {
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-    font-size: 14px; color: var(--ink-3); margin-top: 8px;
-  }
   svg.diagram { display: block; width: 100%; height: auto; }
   svg.diagram .box { fill: var(--raised); stroke: var(--rule-2); stroke-width: 1.5; }
   svg.diagram .box-alt { fill: none; stroke: var(--rule-2); stroke-width: 1.5; stroke-dasharray: 7 5; }
@@ -202,12 +198,13 @@
   <text class="s" x="48" y="308">Client encrypts, decrypts</text>
   <text class="s" x="48" y="328">and merges. Server never does.</text>
 
-  <rect class="box" x="400" y="24" width="280" height="154" rx="10"></rect>
+  <rect class="box" x="400" y="24" width="280" height="210" rx="10"></rect>
   <text class="t" x="424" y="56">Worker</text>
   <text class="s" x="424" y="78">workers-rs (Rust)</text>
-  <text class="b" x="424" y="106">routing and CORS preflight</text>
-  <text class="b" x="424" y="128">signature checks for reads</text>
-  <text class="b" x="424" y="150">streams PUT and GET bodies</text>
+  <text class="b" x="424" y="108">routing and CORS preflight</text>
+  <text class="b" x="424" y="134">signature checks for reads</text>
+  <text class="b" x="424" y="160">streams PUT and GET bodies</text>
+  <text class="b" x="424" y="186">polls go through the library object</text>
 
   <rect class="box" x="776" y="24" width="360" height="154" rx="10"></rect>
   <text class="t" x="800" y="56">R2 bucket</text>
@@ -216,11 +213,11 @@
   <text class="b" x="800" y="128">One write per random blob id.</text>
   <text class="b" x="800" y="150">No file names. No plaintext.</text>
 
-  <rect class="box" x="400" y="210" width="280" height="124" rx="10"></rect>
-  <text class="t" x="424" y="242">VaultFactory DO</text>
-  <text class="s" x="424" y="264">singleton · SQLite</text>
-  <text class="b" x="424" y="292">library creation throttle</text>
-  <text class="b" x="424" y="314">signup open or closed</text>
+  <rect class="box" x="400" y="266" width="280" height="118" rx="10"></rect>
+  <text class="t" x="424" y="298">VaultFactory DO</text>
+  <text class="s" x="424" y="320">singleton · SQLite</text>
+  <text class="b" x="424" y="346">library creation throttle</text>
+  <text class="b" x="424" y="368">signup open or closed</text>
 
   <rect class="box" x="776" y="210" width="360" height="196" rx="10"></rect>
   <text class="t" x="800" y="242">Durable Object per library</text>
@@ -233,25 +230,24 @@
   <path class="line" d="M304,103 H398" marker-end="url(#arrW)"></path>
   <text class="al" x="352" y="76" text-anchor="middle">encrypted</text>
   <text class="al" x="352" y="94" text-anchor="middle">blob PUT</text>
-  <path class="line" d="M398,176 H306" marker-end="url(#arrW)"></path>
-  <text class="al" x="352" y="196" text-anchor="middle">GET envelope</text>
-  <path class="line" d="M304,251 H398" marker-end="url(#arrW)"></path>
-  <text class="al" x="352" y="224" text-anchor="middle">changes</text>
-  <text class="al" x="352" y="242" text-anchor="middle">poll</text>
-  <path class="line dash" d="M398,312 H306" marker-end="url(#arrW)"></path>
-  <text class="al" x="352" y="332" text-anchor="middle">nudge</text>
+  <path class="line" d="M398,140 H306" marker-end="url(#arrW)"></path>
+  <text class="al" x="352" y="160" text-anchor="middle">GET envelope</text>
+  <path class="line" d="M304,199 H398" marker-end="url(#arrW)"></path>
+  <text class="al" x="352" y="219" text-anchor="middle">changes poll</text>
+  <path class="line dash" d="M398,227 H306" marker-end="url(#arrW)"></path>
+  <text class="al" x="352" y="247" text-anchor="middle">nudge</text>
 
-  <path class="line" d="M680,100 H774" marker-end="url(#arrW)"></path>
-  <text class="al" x="728" y="78" text-anchor="middle">stream PUT</text>
-  <text class="al" x="728" y="96" text-anchor="middle">and GET</text>
-  <path class="line" d="M680,300 H774" marker-end="url(#arrW)"></path>
-  <text class="al" x="728" y="278" text-anchor="middle">sequence,</text>
-  <text class="al" x="728" y="296" text-anchor="middle">poll, admin</text>
-  <path class="line dash" d="M774,370 H682" marker-end="url(#arrW)"></path>
-  <text class="al" x="728" y="362" text-anchor="middle">nudge</text>
+  <path class="line" d="M680,84 H774" marker-end="url(#arrW)"></path>
+  <text class="al" x="728" y="62" text-anchor="middle">stream PUT</text>
+  <text class="al" x="728" y="80" text-anchor="middle">and GET</text>
+  <path class="line" d="M680,150 H764 V290 H774" marker-end="url(#arrW)"></path>
+  <text class="al" x="690" y="124">sequence,</text>
+  <text class="al" x="690" y="142">poll, admin</text>
+  <path class="line dash" d="M776,350 H712 V196 H682" marker-end="url(#arrW)"></path>
+  <text class="al" x="700" y="273" text-anchor="middle" transform="rotate(-90 700 273)">nudge</text>
 
-  <path class="line" d="M470,180 V208" marker-end="url(#arrW)"></path>
-  <text class="al" x="482" y="199">create library only</text>
+  <path class="line" d="M470,234 V264" marker-end="url(#arrW)"></path>
+  <text class="al" x="482" y="254">create library only</text>
 
   <path class="line" d="M164,346 V468" marker-end="url(#arrW)"></path>
   <text class="al" x="176" y="398">or your own server:</text>
@@ -331,7 +327,6 @@
   <text class="b" x="72" y="962">axum + SQLite + blob files</text>
   <text class="b" x="72" y="994">same protocol, your server URL</text>
 </svg>
-<figcaption>Hosted shape on Cloudflare, with the self-hosted alternative at the bottom. The two drawings show the same system at desktop and phone widths.</figcaption>
 </figure>
 
 <div class="legend">
@@ -379,17 +374,13 @@
 <p>Uploads wait for a sync round: app start, focus return, 2 minutes after edits settle, quit, a nudge, Sync now, or the browser coming back online. Nothing uploads per keystroke. The phone also polls changes when it returns to the foreground, so a missed nudge only delays the pull. If a laptop dies after the blob PUTs and before the manifest PUT, nothing is published. The orphan blobs wait for garbage collection.</p>
 
 <h2>Pairing and keys</h2>
-<p>Each device holds two key pairs that never leave it: an Ed25519 signing key for requests and an X25519 wrap key for receiving the library key. The library key itself is 256 bits of randomness. It encrypts every blob and manifest through HKDF. The passphrase never derives that key directly. Argon2id derives a wrapping key that unwraps it from a slot of at most 4 KiB, and the server also stores a 32 byte enrolment verifier key that cannot be reversed to the library key.</p>
-<p>Pairing needs an enrolled device and no account. Settings › Sync › Add a device opens a session that expires in 10 minutes and allows 5 code attempts. The new device joins with an 8 character code (XXXX-XXXX) or a QR code. The server stores only the SHA-256 hash of the code. Both screens then show the same compare code, made from the first 5 bytes of SHA-256(ed_pub || x25519_pub) in Crockford base32, grouped like 7K2Q-9M4. The person checks the codes match and approves. Only then does the existing device send the library key, wrapped to the new device. The server promotes the public keys and deletes the session. It learns that a device joined, when, and its public keys. Nothing else.</p>
-<p>Recovery has two shapes. With a passphrase set at creation, a new device with no enrolled device awake can fetch the slot, unwrap the library key, and enrol by answering a single-use server challenge. A wrong passphrase fails the same way a damaged slot fails. Recovery guesses are rate limited hardest: 5 an hour per library and 20 a day per IP. Without a passphrase, device keys are the only way in. Lose every enrolled device and the cloud copy cannot be opened again. Local files stay untouched either way.</p>
-<p>Removing a device stops its writes at once. Its blob reads stop within 60 seconds, from the cached device list. The removed device keeps the library key it already holds. Rotation gives the library a new key for new blobs only. Old envelopes keep the epoch in their header and stay readable to anyone who copied them. The copy in Settings says this plainly.</p>
-<p>Deleting a library follows a set schedule. The server soft-deletes at once and every call returns 410 vault_deleting, except a signed cancel from an admin device. Seven days later it purges blobs, device records, slot and change log for good. Nightly backups drop a deleted library within one backup cycle. An honest server keeps this schedule. A malicious operator can refuse, and the product copy never promises more.</p>
+<p>Each device holds its signing key and its wrap key. Neither key ever leaves the device. A random library key encrypts every blob and manifest, and the server never holds it in the clear. Pairing a new device needs an enrolled device. The new device joins with an 8 character code or a QR code. The session expires in 10 minutes and allows 5 tries. Both screens then show the same short compare code. Check the codes match, then approve. Only then does the existing device send the library key, wrapped to the new device. The server stores only a hash of the code. It learns the new public keys and the joining time, nothing else.</p>
+<p>A passphrase is a second way in. Set one at creation and the server keeps a scrambled slot. A new device with no enrolled device awake can unwrap the library key from that slot and enrol. Set no passphrase and device keys are the only way in. Lose every enrolled device and the cloud copy cannot be opened again. Local files stay untouched either way. Removing a device stops its writes at once and its reads within 60 seconds. The removed device keeps any key it already holds, so rotate after a loss: new blobs use a new key, and copied old blobs stay readable to it. Deleting a library follows a fixed schedule. The server soft-deletes at once, all calls return 410 vault_deleting except a signed cancel, and it purges blobs, device records, slot and change log 7 days later. Nightly backups drop the library within one cycle. An honest server keeps that schedule. A malicious operator can refuse, and the copy never promises more.</p>
 
 <h2>Costs</h2>
-<p>The table prices the hosted service on Cloudflare Paid, checked 11 Dec 2026. It uses the reference library from the first paragraph (2,000 notes, 20 MB, 200 edits a day, two devices) and the deploy doc §4 table. That library makes about 3,900 PUTs a month (3,000 data and 900 manifests), 3,900 GETs and 8,500 Worker requests. The $5 Paid base sits inside every total.</p>
 <div class="tablewrap">
 <table>
-  <caption>Hosted running cost a month, by number of libraries. The table counts operator cost on Cloudflare Paid. It does not set a user price (see Q1).</caption>
+  <caption>Hosted running cost a month, by number of libraries. Reference library: 2,000 notes, 20 MB, 200 edits a day, two devices (about 3,900 PUTs, 3,900 GETs and 8,500 Worker requests a month). Totals include the $5 Cloudflare Paid base and count operator cost, not a user price (see Q1).</caption>
   <thead>
     <tr><th>Libraries</th><th class="num">Total a month</th><th class="num">Per library</th><th class="num">R2 PUTs part</th></tr>
   </thead>
@@ -400,10 +391,9 @@
   </tbody>
 </table>
 </div>
-<p>R2 PUT operations dominate. One PUT per envelope costs $4.50 per million after the first million free. At scale that one line is 1.76 cents of the 2.4 cent marginal cost, about 73 percent. Packing small envelopes into one PUT could cut the PUT count several-fold. At 100,000 libraries the saving is about $1,700 a month. At 1,000 it is about $10. The specs leave packing as a later revision and build the simple version first.</p>
-<p>Egress costs $0 at every scale. Peer downloads roughly match PUT volume, so per-GB egress pricing elsewhere would add a second large line. If edits never collapse into fewer uploads, PUT lines roughly double and the marginal cost rises to about 4 cents per library a month.</p>
-<p>The free tier stops at about 250 libraries. R2 gives 1 million PUTs a month and 10 GB-month of storage free, and a reference library uses 3,900 PUTs and 40 MB a month. Workers Free allows 100,000 requests a day, which binds at about 350 libraries. The free tier can host a beta of about 200 libraries. Its 10 ms CPU cap stays unmeasured until build slice 0 measures Ed25519 verification plus hashing in wasm.</p>
-<p>Deploy doc §1 rounds the 100,000 total to $2,430 and calls 2.4 cents the cost at reference activity. This page uses the §4 table, where 2.4 cents is the marginal cost at scale and the per-library total runs from 2.0 cents at 1,000 libraries to 2.4 cents at 100,000.</p>
+<p>R2 PUT operations dominate. Each envelope PUT costs $4.50 per million after the first million free, and at scale that line is 1.76 cents of the 2.4 cent marginal cost, about 73 percent. Egress is $0 at every scale, which removes the second line other hosts charge for. If edits never collapse into fewer uploads, PUT lines roughly double.</p>
+<p>The free tier stops at about 250 libraries. R2 gives 1 million PUTs a month and 10 GB-month of storage free, and one reference library uses 3,900 PUTs and 40 MB a month. Workers Free binds later, at about 350 libraries. The free tier suits a beta of about 200 libraries. Its 10 ms CPU cap stays unmeasured until slice 0.</p>
+<p>Packing many small envelopes into one PUT is the lever. It could cut PUT counts several-fold, worth about $1,700 a month at 100,000 libraries and about $10 at 1,000. Packing complicates failure handling and garbage collection, so it waits as a later revision. The simple version ships first.</p>
 
 <h2>Limits that can bind</h2>
 <p>Most limits sit far from normal use. The table keeps only the ones that can bind in practice. Hosted defaults differ from self-hosted defaults where the table says so.</p>
@@ -413,13 +403,13 @@
     <tr><th>Limit</th><th>Value</th><th>Effect</th></tr>
   </thead>
   <tbody>
-    <tr><td>Hosted storage</td><td>256 MiB of envelopes per library</td><td>PUT returns 429 quota_exceeded. Reads and sync continue.</td></tr>
-    <tr><td>Rates per library</td><td>PUT 120 a minute, GET blobs 600 a minute, changes poll 60 a minute</td><td>429 rate_limited. The protocol puts reference use roughly two orders of magnitude under the PUT ceiling.</td></tr>
-    <tr><td>Envelope and file size</td><td>2 MiB per data envelope, 16 MiB per manifest. Largest file 1 GiB.</td><td>Oversize returns 413 too_large. Files over 1 MiB split into 1 MiB chunks.</td></tr>
-    <tr><td>Manifest chain</td><td>Snapshot after 100 manifests, or past 8 MiB reconstructed size</td><td>A library near 20,000 files needs manifest sharding, a later revision.</td></tr>
-    <tr><td>Change log</td><td>90 days of sequence entries</td><td>An older cursor returns 410. The client discards its base and resyncs from the latest snapshot.</td></tr>
-    <tr><td>Pairing, recovery, creation</td><td>Pairing session 10 minutes, 5 attempts. Recovery 5 an hour per library, 20 a day per IP. Creation 5 a day per IP (hosted)</td><td>429 rate_limited. A pairing session dies at 5 wrong codes.</td></tr>
-    <tr><td>Web keys and storage</td><td>Session keys until an encrypted browser store lands. Safari may evict OPFS storage</td><td>The web tab unlocks again after reload. An empty library re-downloads from the server.</td></tr>
+    <tr><td>Hosted storage</td><td>256 MiB of envelopes per library</td><td>PUT stops with a quota error (429 quota_exceeded). Reads and sync continue.</td></tr>
+    <tr><td>Rates per library</td><td>PUT 120 a minute, GET blobs 600 a minute, changes poll 60 a minute</td><td>Over the limit, requests get 429 rate_limited. Reference use sits far under the PUT ceiling.</td></tr>
+    <tr><td>Envelope and file size</td><td>2 MiB per data envelope, 16 MiB per manifest. Largest file 1 GiB.</td><td>An oversize PUT is refused (413 too_large). Files over 1 MiB split into 1 MiB chunks.</td></tr>
+    <tr><td>Manifest chain</td><td>Snapshot after 100 manifests, or past 8 MiB reconstructed size</td><td>A library near 20,000 files needs manifest sharding. That is a later revision.</td></tr>
+    <tr><td>Change log</td><td>90 days of sequence entries</td><td>The client throws its base away and resyncs from the latest snapshot manifest.</td></tr>
+    <tr><td>Pairing, recovery, creation</td><td>Pairing session 10 minutes, 5 attempts. Recovery 5 an hour per library, 20 a day per IP. Creation 5 a day per IP (hosted)</td><td>Too many tries get 429 rate_limited. A pairing session dies at 5 wrong codes.</td></tr>
+    <tr><td>Web keys and storage</td><td>Session keys until an encrypted browser store lands. Safari may evict OPFS storage</td><td>The web tab asks for the passphrase again after reload. An empty library downloads again from the server.</td></tr>
   </tbody>
 </table>
 </div>
@@ -458,7 +448,7 @@
 <p><span class="rec">Recommendation: decide nothing until slice 8 needs it.</span> Slices 0 to 7 run locally or in memory. Before slice 8, the owner picks the hostname (the deploy doc gives sync.delu.pad as an example), owns the Cloudflare account, and signs the network.md and allowlist rows. The hostname lands in shipped code, consent copy and the allowlist in one motion, so it gets chosen once and on purpose. Everywhere else the specs keep {host} symbolic, so this decision blocks nothing.</p>
 
 <footer>
-<p>Sources: <a href="../sync-protocol.md">sync-protocol.md §7</a> and <a href="delu-sync-deploy.md">delu-sync-deploy.md</a>, merged on main at 3bca6354. Prices and limits checked 11 Dec 2026. This page specifies Delu Sync. It does not build or deploy it.</p>
+<p>Sources: <a href="../sync-protocol.md">sync-protocol.md §7</a> and <a href="delu-sync-deploy.md">delu-sync-deploy.md</a>, merged on main at 3bca6354. Costs follow deploy doc §4. Prices and limits checked 11 Dec 2026. This page specifies Delu Sync. It does not build or deploy it.</p>
 </footer>
 
 </div>
