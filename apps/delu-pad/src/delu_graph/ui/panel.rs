@@ -605,9 +605,9 @@ impl Workspace {
                                 .h(px(28.))
                                 .px(px(10.))
                                 .text_size(px(12.5))
-                                .on_click(cx.listener(move |w, _, _, cx| {
+                                .on_click(cx.listener(move |w, _, window, cx| {
                                     w.gx.expanded = None;
-                                    w.gx_dismiss(&edge, cx);
+                                    w.gx_dismiss(&edge, window, cx);
                                 })),
                         )
                     })
@@ -618,9 +618,9 @@ impl Workspace {
                                 .h(px(28.))
                                 .px(px(10.))
                                 .text_size(px(12.5))
-                                .on_click(cx.listener(move |w, _, _, cx| {
+                                .on_click(cx.listener(move |w, _, window, cx| {
                                     w.gx.expanded = None;
-                                    w.gx_live_dismiss(idx, cx);
+                                    w.gx_live_dismiss(idx, window, cx);
                                 })),
                         )
                     })
@@ -876,9 +876,9 @@ impl Workspace {
                             .px(px(10.))
                             .text_size(px(12.5))
                             .debug_selector(|| "gx-compare-not-contradiction".into())
-                            .on_click(cx.listener(move |w, _, _, cx| {
+                            .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx.expanded = None;
-                                w.gx_dismiss(&edge_no, cx);
+                                w.gx_dismiss(&edge_no, window, cx);
                             })),
                     ),
             )
@@ -940,7 +940,13 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn gx_dismiss(&mut self, edge: &delu_graph::EdgeId, cx: &mut Context<Self>) {
+    pub(crate) fn gx_dismiss(
+        &mut self,
+        edge: &delu_graph::EdgeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_soft_keyboard(window, cx);
         if let Err(e) = self.graph_dismiss(edge, cx) {
             self.gx.toast = Some(UndoToast {
                 text: e.to_string(),
@@ -1176,7 +1182,9 @@ impl Workspace {
                             .px(px(8.))
                             .text_size(px(12.))
                             .child(kbd_s("D", c(Token::Ink3)))
-                            .on_click(cx.listener(move |w, _, _, cx| w.gx_dismiss(&e2, cx))),
+                            .on_click(
+                                cx.listener(move |w, _, window, cx| w.gx_dismiss(&e2, window, cx)),
+                            ),
                     )
                     .child(
                         btn(SharedString::from(format!("{id}-open")), "Open")
@@ -2495,7 +2503,10 @@ pub(crate) enum LiveState {
     DesktopOnly,
     Off,
     Consent,
-    Downloading,
+    /// The model is arriving; `Some(p)` is its whole percent when known.
+    Downloading(Option<u8>),
+    Verifying,
+    Loading,
     Failed(String),
     Indexing,
     Empty,
@@ -2509,6 +2520,8 @@ pub(crate) fn live_state(
     pref_on: bool,
     consent_open: bool,
     phase: &crate::delu_sync::EmbedPhase,
+    download_pct: Option<u8>,
+    verifying: bool,
     similar_ready: bool,
     hits: usize,
 ) -> LiveState {
@@ -2525,7 +2538,10 @@ pub(crate) fn live_state(
         };
     }
     match phase {
-        EmbedPhase::Downloading => return LiveState::Downloading,
+        EmbedPhase::Downloading if verifying => return LiveState::Verifying,
+        EmbedPhase::Downloading => return LiveState::Downloading(download_pct),
+        EmbedPhase::Verifying => return LiveState::Verifying,
+        EmbedPhase::Loading => return LiveState::Loading,
         EmbedPhase::Failed(e) => return LiveState::Failed(e.clone()),
         _ => {}
     }
@@ -2660,7 +2676,9 @@ impl Workspace {
             return false;
         }
         if let Some(for_) = &self.gx.live_for {
-            if for_.note_rel == note_rel && for_.hash == hash {
+            // A dropped query (a gate held: unfocused, battery, index not built) never ran, so its
+            // paragraph may arm again when the gates open: only a pending one blocks a duplicate.
+            if for_.note_rel == note_rel && for_.hash == hash && !for_.done {
                 return false;
             }
             if for_.note_rel != note_rel {
@@ -2777,6 +2795,14 @@ impl Workspace {
             self.gx_live_drop();
             return;
         };
+        if !self.graph.read(cx).similar_ready() {
+            // No index to query yet. Drop the arm without marking the words
+            // queried, so readiness re-arms them (gx_changed) instead of the
+            // paragraph looking checked while nothing was compared.
+            self.gx.live_wake = None;
+            self.gx.live_for = None;
+            return;
+        }
         let raw = self.graph.read(cx).live_query(&for_.text, &for_.note_rel);
         let mut keys: Vec<NoteKey> = Vec::new();
         for h in &raw {
@@ -2856,7 +2882,13 @@ impl Workspace {
     /// "Not related" on a live hit (slice D): log the passage-basis dismissal (the
     /// only write, to `.delu/graph/relations.jsonl`; no note is touched) and drop the
     /// hit. It sticks until a passage changes, which the query-time filter decides.
-    pub(crate) fn gx_live_dismiss(&mut self, idx: usize, cx: &mut Context<Self>) {
+    pub(crate) fn gx_live_dismiss(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_soft_keyboard(window, cx);
         let (Some(for_), Some(hit)) = (
             self.gx.live_for.clone(),
             self.gx.live_hits.get(idx).cloned(),
@@ -3022,8 +3054,8 @@ impl Workspace {
                             .px(px(8.))
                             .text_size(px(12.))
                             .debug_selector(move || format!("gx-live-no-{i}"))
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.gx_live_dismiss(i, cx);
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_live_dismiss(i, window, cx);
                             })),
                     ),
             )
@@ -3047,6 +3079,8 @@ impl Workspace {
             crate::delu_sync::prefs::get().meaning_search,
             self.gx.live_consent,
             &self.sync.embed.clone(),
+            crate::delu_sync::embed::percent_of(self.sync.embed_received, self.sync.embed_total),
+            self.sync.embed_verifying,
             self.graph.read(cx).similar_ready(),
             hits.len(),
         );
@@ -3196,10 +3230,29 @@ impl Workspace {
                         .into_any_element(),
                 );
             }
-            LiveState::Downloading => {
+            LiveState::Downloading(pct) => {
                 out.push(note(
                     "gx-live-downloading",
-                    "Downloading the search model on this device\u{2026}".to_owned(),
+                    match pct {
+                        Some(p) => {
+                            format!("Downloading the search model on this device\u{2026} {p}%")
+                        }
+                        None => "Downloading the search model on this device\u{2026}".to_owned(),
+                    },
+                    Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
+                ));
+            }
+            LiveState::Verifying => {
+                out.push(note(
+                    "gx-live-verifying",
+                    "Checking the search model on this device\u{2026}".to_owned(),
+                    Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
+                ));
+            }
+            LiveState::Loading => {
+                out.push(note(
+                    "gx-live-loading",
+                    "Loading the search model on this device\u{2026}".to_owned(),
                     Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
                 ));
             }
@@ -3214,11 +3267,7 @@ impl Workspace {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(c(Token::Ink2))
-                        .child(if e == crate::delu_sync::embed::LOAD_FAILED_COPY {
-                            e.clone()
-                        } else {
-                            format!("Could not download the search model. {e}")
-                        })
+                        .child(crate::delu_sync::embed::failed_copy(&e))
                         .child(
                             div().flex().gap(px(6.)).mt(px(2.)).child(
                                 btn("gx-live-retry", "Try again")

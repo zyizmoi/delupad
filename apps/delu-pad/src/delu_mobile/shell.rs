@@ -784,7 +784,7 @@ impl Workspace {
                     w.mobile.drawer = false;
                     w.mobile.notify_layer(cx);
                     if open_id == "all-connections" {
-                        w.gx_show_connections(cx);
+                        w.gx_show_connections(window, cx);
                     } else {
                         w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
                     }
@@ -1976,6 +1976,20 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// A note-page button was pressed: take the soft keyboard down when one
+    /// is up, so the tap's result (a sheet, a menu, the margin) has the room
+    /// the keyboard was covering. Typing-flow controls (the keyboard toolbar,
+    /// the selection bar, the slash menu, text fields) never call this: they
+    /// keep the IME. No-op with a hardware keyboard or on desktop.
+    pub(crate) fn dismiss_soft_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if super::hide_soft_keyboard(window, cx) {
+            #[cfg(test)]
+            {
+                self.mobile.keyboard_hides = self.mobile.keyboard_hides.wrapping_add(1);
+            }
+        }
+    }
+
     /// Once a frame, whatever the layout: notes the drawer opening or closing. Opening unfolds
     /// the current note's folders and takes the keys from the note: the editor blurs and the
     /// platform hides the soft keyboard, while the caret and selection stay in the document.
@@ -2486,7 +2500,11 @@ impl Workspace {
                                     .child(crate::joyride::anchor_marker(
                                         self.joyride.anchor_cell(crate::joyride::Anchor::Links),
                                     ))
-                                    .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+                                    .on_click(
+                                        cx.listener(|w, _, window, cx| {
+                                            w.gx_toggle_panel(window, cx)
+                                        }),
+                                    )
                             }),
                     )
                     .children(
@@ -2548,15 +2566,17 @@ impl Workspace {
                             // dismissal leaves a press on this button to it (`Popover::dismiss`)
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
-                                cx.listener(move |w, _, _, cx| {
+                                cx.listener(move |w, _, window, cx| {
                                     cx.stop_propagation();
+                                    w.dismiss_soft_keyboard(window, cx);
                                     w.doc_menu = !w.doc_menu;
                                     w.doc_sub = None;
                                     cx.notify();
                                 }),
                             )
                             .on_click(crate::design::focus::keyboard_click(cx.listener(
-                                move |w, _, _, cx| {
+                                move |w, _, window, cx| {
+                                    w.dismiss_soft_keyboard(window, cx);
                                     w.doc_menu = !w.doc_menu;
                                     w.doc_sub = None;
                                     cx.notify();
@@ -2589,8 +2609,11 @@ impl Workspace {
             notes: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w2.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
             }),
-            check: Rc::new(move |_: &mut Window, cx: &mut App| {
-                let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));
+            check: Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = w3.update(cx, |w, cx| {
+                    w.dismiss_soft_keyboard(window, cx);
+                    w.reader_check_me(cx)
+                });
             }),
             speak: Rc::new(move |pos, window: &mut Window, cx: &mut App| {
                 let _ = w4.update(cx, |w, cx| w.voice_press(pos, window, cx));

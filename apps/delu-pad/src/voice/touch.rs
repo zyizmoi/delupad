@@ -70,6 +70,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_soft_keyboard(window, cx);
         self.voice.pressed = true;
         if self.voice.listening() {
             // a press on a running note stops it on release

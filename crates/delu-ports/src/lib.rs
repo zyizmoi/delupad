@@ -38,7 +38,7 @@ pub use clock::{Clock, IdGen, ulid};
 pub use credential::{Credential, CredentialError, OAuthTokens, ProviderCredentials};
 pub use error::PortError;
 pub use future::PortFuture;
-pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
+pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse, ProgressReporter};
 #[cfg(any(test, feature = "testing"))]
 pub use http_testing::{Recorded, RecordingHttp, ReplayHttp, RequestHash};
 pub use oauth::{CallbackParams, OAuthRedirect};

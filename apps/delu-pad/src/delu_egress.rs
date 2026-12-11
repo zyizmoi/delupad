@@ -42,6 +42,15 @@ impl HttpClient for LazyFetch {
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
         self.0.get_or_init(delu_llm::FetchHttp::new).send(request)
     }
+    fn send_with_progress(
+        &self,
+        request: HttpRequest,
+        progress: delu_ports::ProgressReporter,
+    ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        self.0
+            .get_or_init(delu_llm::FetchHttp::new)
+            .send_with_progress(request, progress)
+    }
 }
 
 fn lazy_http() -> HttpArc {
@@ -198,6 +207,18 @@ impl HttpClient for Egress {
             ))));
         }
         self.http.send(request)
+    }
+    fn send_with_progress(
+        &self,
+        request: HttpRequest,
+        progress: delu_ports::ProgressReporter,
+    ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        if self.gate.held() {
+            return Box::pin(futures::future::ready(Err(PortError::Unsupported(
+                "Delu is waiting for you to confirm where your draft goes".to_owned(),
+            ))));
+        }
+        self.http.send_with_progress(request, progress)
     }
 }
 

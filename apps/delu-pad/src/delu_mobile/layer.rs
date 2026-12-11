@@ -296,6 +296,7 @@ impl TouchLayer {
         match spot {
             super::CheckSpot::Toolbar => self.press(ToolKey::CheckMe, window, cx),
             super::CheckSpot::Dock => {
+                self.hide_keyboard(window, cx);
                 let ws = self.ws.clone();
                 cx.defer(move |cx| {
                     let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
@@ -353,6 +354,7 @@ impl TouchLayer {
             ToolKey::Undo => window.dispatch_action(Box::new(k::Undo), cx),
             ToolKey::Redo => window.dispatch_action(Box::new(k::Redo), cx),
             ToolKey::CheckMe => {
+                self.hide_keyboard(window, cx);
                 let ws = self.ws.clone();
                 cx.defer(move |cx| {
                     let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));

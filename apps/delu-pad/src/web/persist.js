@@ -81,11 +81,30 @@ export async function writeModelFile(name, bytes) {
   await w.write(bytes);
   await w.close();
 }
-export async function fetchModelFile(url, maxBytes) {
+export async function fetchModelFile(url, maxBytes, onProgress) {
   const r = await fetch(url);
   if (!r.ok) throw new Error("the server answered " + r.status);
-  const b = new Uint8Array(await r.arrayBuffer());
-  if (b.length > maxBytes) throw new Error("the file is larger than expected (" + b.length + " bytes)");
+  const total = Number(r.headers.get("content-length")) || -1;
+  if (!r.body || !r.body.getReader) {
+    const b = new Uint8Array(await r.arrayBuffer());
+    if (b.length > maxBytes) throw new Error("the file is larger than expected (" + b.length + " bytes)");
+    if (onProgress) onProgress(b.length, b.length);
+    return b;
+  }
+  const reader = r.body.getReader();
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    if (received > maxBytes) throw new Error("the file is larger than expected (" + received + " bytes)");
+    if (onProgress) onProgress(received, total);
+  }
+  const b = new Uint8Array(received);
+  let at = 0;
+  for (const c of chunks) { b.set(c, at); at += c.length; }
   return b;
 }
 

@@ -66,7 +66,10 @@ pub(crate) enum EmbedPhase {
     #[default]
     Off,
     Downloading,
-    /// The files are on disk; checking and loading them on a background thread.
+    /// The files are being checked against their pins (size and SHA-256)
+    /// before use or after a download.
+    Verifying,
+    /// The files are on disk and verified; loading them into memory on a background thread.
     Loading,
     Ready,
     Failed(String),
@@ -82,6 +85,15 @@ pub(crate) struct SyncState {
     pub(crate) banner_hidden: bool,
     pub(crate) merge: Option<MergeView>,
     pub(crate) embed: EmbedPhase,
+    /// The model download's progress as last reported to the UI: bytes in of
+    /// the pinned total, and whether the checker holds the files right now.
+    /// Only meaningful while `embed` is Downloading or Verifying.
+    pub(crate) embed_received: u64,
+    pub(crate) embed_total: Option<u64>,
+    pub(crate) embed_verifying: bool,
+    /// Bumped on every download start and stop, so a progress ticker from an
+    /// older download never writes into a newer one.
+    pub(crate) embed_gen: u64,
     /// The web build's model embedder, once the OPFS load lands (slice E). Dropped
     /// with the switch, so the model costs 0 MB while off, as on desktop.
     #[cfg(target_family = "wasm")]
