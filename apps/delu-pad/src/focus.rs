@@ -169,7 +169,7 @@ fn lights(window: &Window, alpha: f32) {
 
 /// ✕ 退出: the button the strip shows at the right, on the header row's line (a ghost, as the
 /// header's buttons).
-#[cfg(not(target_family = "wasm"))] // only the native gallery shows it
+#[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))] // only the gallery shows it
 pub fn exit_button(id: impl Into<ElementId>) -> crate::design::Button {
     crate::design::Button::ghost(id)
         .sized(crate::design::ButtonSize::Sm)

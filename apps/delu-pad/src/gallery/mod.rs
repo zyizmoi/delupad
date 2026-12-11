@@ -23,7 +23,8 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use style::*;
 
-/// Is this launch the panel's?
+/// Is this launch the panel's? (The web build reaches the panel by URL.)
+#[cfg(not(target_family = "wasm"))]
 pub fn wanted() -> bool {
     std::env::args().any(|a| a == "--components") || std::env::var_os("DELU_COMPONENTS").is_some()
 }
@@ -31,9 +32,26 @@ pub fn wanted() -> bool {
 /// The panel's launch: field keys, Chinese labels and the bundled theme (never the library's
 /// preferences), then its window.
 pub fn run() {
+    // The web platform must match the app's (`web::run`): the default
+    // canvas fallback covers emoji only, so this panel's CJK labels would
+    // tofu-box instead of taking the browser's CJK fallback.
+    #[cfg(target_family = "wasm")]
+    let app = gpui::Application::with_platform(std::rc::Rc::new(
+        gpui_platform_web::WebPlatform::new_with_system_font(
+            false,
+            gpui_platform_web::WebBackendPreference::Auto,
+            gpui_platform_web::CanvasFontFallback::EmojiAndCjk,
+            crate::theme::SYSTEM_FONT,
+        ),
+    ))
+    .with_assets(crate::assets::Assets);
+    #[cfg(not(target_family = "wasm"))]
     let app = gpui_platform::application().with_assets(crate::assets::Assets);
     app.run(|cx: &mut App| {
         cx.set_cursor_hide_mode(CursorHideMode::Never);
+        // The bundled theme fonts: the desktop finds system faces anyway, but
+        // the web text system starts empty and panics resolving the theme font.
+        crate::delu_fonts::load(cx);
         crate::input::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, || {
             cx.text_system().all_font_names()
@@ -56,7 +74,7 @@ fn open(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("Delu Pad 组件库".into()),
+            title: Some("Delu Pad Components".into()),
             ..Default::default()
         }),
         window_min_size: Some(size(px(720.), px(480.))),
@@ -75,36 +93,48 @@ pub(crate) type K = (&'static str, usize);
 
 /// The pages: name, what is on it, how to draw it.
 type Page = fn(&mut Gallery, &mut Window, &mut Context<Gallery>) -> Div;
-const PAGES: [(&str, &str, Page); 13] = [
+const PAGES: [(&str, &str, Page); 14] = [
     (
-        "按钮",
-        "Button：六种变体、五种尺寸、图标按钮、工具按钮",
+        "Buttons",
+        "Button: six variants, five sizes, icon buttons, tool buttons",
         pages::buttons,
     ),
-    ("输入", "Field、Select、Textarea、Label", pages::fields),
+    ("Fields", "Field, Select, Textarea, Label", pages::fields),
     (
-        "选择控件",
-        "Checkbox、Radio、Switch、Segmented、Swatch、Slider",
+        "Choice controls",
+        "Checkbox, Radio, Switch, Segmented, Swatch, Slider",
         pages::toggles,
     ),
-    ("标签", "Badge、Kbd、KbdGroup、关联、人员", pages::badges),
     (
-        "菜单",
-        "Popover、MenuItem、MenuLabel、MenuSeparator；应用和字段的菜单",
+        "Badges",
+        "Badge, Kbd, KbdGroup, related, people",
+        pages::badges,
+    ),
+    (
+        "Menus",
+        "Popover, MenuItem, MenuLabel, MenuSeparator; app and field menus",
         pages::menus,
     ),
-    ("对话框", "Dialog；新增 / 修改字段", pages::dialogs),
-    ("卡片", "Card、Item、Separator、ScrollArea", pages::cards),
+    ("Dialogs", "Dialog; add / edit fields", pages::dialogs),
+    ("Cards", "Card, Item, Separator, ScrollArea", pages::cards),
     (
-        "提示",
-        "Toast：成功、出错、提示，带描述、带操作、带关闭按钮，长文案换行，堆叠",
+        "Toasts",
+        "Toast: success, error, hint, with description, action and close button, long text wrapping, stacking",
         pages::toasts,
     ),
-    ("面板", "筛选、排序、字段配置、填色", pages::panels),
-    ("工具栏", "视图工具栏、勾选操作条、表内搜索", pages::bars),
     (
-        "编辑器工具条",
-        "Toggle、ButtonGroup、Toolbar；选中文字工具条、块手柄",
+        "Panels",
+        "Filter, sort, field conditions, fill colour",
+        pages::panels,
+    ),
+    (
+        "Toolbars",
+        "View toolbar, selection action bar, in-table search",
+        pages::bars,
+    ),
+    (
+        "Editor toolbar",
+        "Toggle, ButtonGroup, Toolbar; selection toolbar, block handle",
         pages::toolbars,
     ),
     (
@@ -116,6 +146,11 @@ const PAGES: [(&str, &str, Page); 13] = [
         "Glyph transform",
         "0151: one line of text painted with a scale matrix, scaled by a slider",
         pages::glyph_transform,
+    ),
+    (
+        "History scrub",
+        "version_morph: old → new, words slide and fade (slider blend)",
+        pages::history_morph,
     ),
 ];
 
@@ -195,17 +230,17 @@ impl Gallery {
             e
         };
         let inputs = Inputs {
-            name: field("请输入标题", "", cx),
-            search: field("查找或创建选项", "", cx),
+            name: field("Enter a title", "", cx),
+            search: field("Search or create an option", "", cx),
             area: field("", "IF([Pages] > 300, \"long\", \"short\")", cx),
-            menu_search: field("查找或创建选项", "", cx),
-            title: field("字段名称", "Status", cx),
-            value: field("值", "300", cx),
-            find: field("搜索", "body", cx),
+            menu_search: field("Search or create an option", "", cx),
+            title: field("Field name", "Status", cx),
+            value: field("Value", "300", cx),
+            find: field("Search", "body", cx),
             pages: field("", "336", cx),
-            links: field("搜索记录", "", cx),
-            option: field("选项名称", "Reading", cx),
-            rename: field("文档标题", "周报 · 第 47 周", cx),
+            links: field("Search records", "", cx),
+            option: field("Option name", "Reading", cx),
+            rename: field("Document title", "Weekly report · week 47", cx),
         };
         inputs.area.update(cx, |t, _| {
             t.multiline = true;
@@ -322,7 +357,7 @@ pub(crate) fn says<E: 'static>(
     cx: &mut Context<Gallery>,
     msg: &'static str,
 ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
-    cx.listener(move |g, _: &E, _, cx| g.say(format!("点了「{msg}」"), cx))
+    cx.listener(move |g, _: &E, _, cx| g.say(format!("Clicked \"{msg}\""), cx))
 }
 
 pub(crate) fn t(s: &str) -> Div {
@@ -558,33 +593,33 @@ impl Render for Gallery {
                         div()
                             .text_size(px(15.))
                             .text_color(color::foreground())
-                            .child("组件库"),
+                            .child("Components"),
                     )
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(color::muted_foreground())
-                            .child(format!("点了 {} 次", self.clicks)),
+                            .child(format!("Clicked {} times", self.clicks)),
                     ),
             )
             .child(
                 Segmented::new()
                     .child(
-                        seg("light", "浅色", 0).on_click(cx.listener(|g, _, window, cx| {
+                        seg("light", "Light", 0).on_click(cx.listener(|g, _, window, cx| {
                             g.pair = false;
                             crate::theme::set_dark(false);
                             refresh(window, cx);
                         })),
                     )
                     .child(
-                        seg("dark", "深色", 1).on_click(cx.listener(|g, _, window, cx| {
+                        seg("dark", "Dark", 1).on_click(cx.listener(|g, _, window, cx| {
                             g.pair = false;
                             crate::theme::set_dark(true);
                             refresh(window, cx);
                         })),
                     )
                     .child(
-                        seg("pair", "浅深对照", 2).on_click(cx.listener(|g, _, window, cx| {
+                        seg("pair", "Pair", 2).on_click(cx.listener(|g, _, window, cx| {
                             g.pair = true;
                             refresh(window, cx);
                         })),
@@ -637,7 +672,7 @@ impl Render for Gallery {
                                 div()
                                     .text_size(px(13.))
                                     .text_color(color::muted_foreground())
-                                    .child(if dark { "深色" } else { "浅色" }),
+                                    .child(if dark { "Dark" } else { "Light" }),
                             )
                             .child(page(g, window, cx))
                             .into_any_element()

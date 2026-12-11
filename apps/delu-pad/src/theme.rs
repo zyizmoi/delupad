@@ -62,7 +62,7 @@ pub fn set_dark(on: bool) -> bool {
     DARK.swap(on, Ordering::Relaxed) != on
 }
 /// Run `f` in the dark look (`true`) or the light one, whatever the window shows.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
 pub fn with_dark<R>(on: bool, f: impl FnOnce() -> R) -> R {
     let was = SCHEME.with(|s| s.replace(Some(on)));
     let r = f();
