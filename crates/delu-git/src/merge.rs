@@ -3,18 +3,16 @@
 //! Git's own merge is not used: it would report conflicts and write markers into notes. Every
 //! path that both sides changed goes through [`delu_sync::classify`] instead.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use delu_sync::{
-    MergeStrategy, classify, conflict_copy_name, merge_annotation_logs, merge_format_files,
-    merge_markdown,
+use delu_sync::planner::{
+    FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, plan_paths,
 };
 use git2::build::TreeUpdateBuilder;
 use git2::{FileMode, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
 
 use crate::Error;
 use crate::report::{ConflictKind, ConflictNotice};
-
 /// A file in a tree: blob id and git file mode.
 type Entry = (Oid, i32);
 type Files = BTreeMap<String, Entry>;
@@ -74,26 +72,15 @@ fn text(repo: &Repository, id: Oid) -> Result<Option<String>, Error> {
     Ok(String::from_utf8(repo.find_blob(id)?.content().to_vec()).ok())
 }
 
-/// A copy name that no file in either tree already uses.
-fn free_copy_name(path: &str, names: &Names<'_>, taken: &BTreeSet<&str>) -> String {
-    let mut name = conflict_copy_name(path, names.their_device, names.date);
-    let mut n = 2;
-    while taken.contains(name.as_str()) {
-        name = conflict_copy_name(path, &format!("{} {n}", names.their_device), names.date);
-        n += 1;
-    }
-    name
-}
-
 enum Edit {
     Put(String, Oid, i32),
     Remove(String),
 }
 
 /// Three-way merges `ours` and `theirs` against `base` (`None` for unrelated histories, which
-/// merges as if both sides had added every file) and writes the result tree.
-// Reason: one pass over every path with one arm per rule reads better than split helpers.
-#[allow(clippy::too_many_lines)]
+/// merges as if both sides had added every file) and writes the result tree. The per-path
+/// decisions come from the pure planner in `delu-sync` (§7.4); this function only adapts
+/// git trees to planner states and applies the plans.
 pub(crate) fn merge_trees(
     repo: &Repository,
     base: Option<&Tree<'_>>,
@@ -102,107 +89,81 @@ pub(crate) fn merge_trees(
     names: &Names<'_>,
 ) -> Result<Merged, Error> {
     let (b, o, t) = (files(base)?, files(Some(ours))?, files(Some(theirs))?);
-    let all: BTreeSet<&str> = b
-        .keys()
-        .chain(o.keys())
-        .chain(t.keys())
-        .map(String::as_str)
-        .collect();
+    let states = |tree_files: &Files| -> Result<FileStates, Error> {
+        let mut out = FileStates::new();
+        for (path, (id, entry_mode)) in tree_files {
+            out.insert(
+                path.clone(),
+                FileState::new(format!("{id}:{entry_mode}"), text(repo, *id)?),
+            );
+        }
+        Ok(out)
+    };
+    let plans = plan_paths(
+        &states(&b)?,
+        &states(&o)?,
+        &states(&t)?,
+        &PlannerNames {
+            their_device: names.their_device,
+            date: names.date,
+        },
+    )
+    .map_err(|e| match e {
+        PlannerError::Annotation(inner) => Error::Merge(inner),
+    })?;
     let mut edits = Vec::new();
     let mut merged = Vec::new();
     let mut conflicts = Vec::new();
-    let mut new_copies: BTreeSet<String> = BTreeSet::new();
-
-    for path in &all {
-        let (pb, po, pt) = (b.get(*path), o.get(*path), t.get(*path));
-        if po == pt || pt == pb {
-            continue; // Identical, or only our side changed: ours already holds the answer.
-        }
-        if po == pb {
-            // Only their side changed: take it.
-            edits.push(match pt {
-                Some((id, m)) => Edit::Put((*path).to_owned(), *id, *m),
-                None => Edit::Remove((*path).to_owned()),
-            });
-            continue;
-        }
-        // Both sides changed it, differently.
-        let (Some(&(oid, omode)), Some(&(tid, tmode))) = (po, pt) else {
-            // One side deleted it and the other edited it: the edit wins.
-            if let Some((id, m)) = pt {
-                edits.push(Edit::Put((*path).to_owned(), *id, *m));
-            }
-            conflicts.push(ConflictNotice {
-                path: (*path).to_owned(),
-                kind: ConflictKind::EditedAndDeleted,
-                copy: None,
-            });
-            continue;
+    for plan in &plans {
+        let copy_path = match &plan.action {
+            PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
+            _ => None,
         };
-        let taken: BTreeSet<&str> = all
-            .iter()
-            .copied()
-            .chain(new_copies.iter().map(String::as_str))
-            .collect();
-        let strategy = classify(path);
-        let (ours_text, theirs_text) = (text(repo, oid)?, text(repo, tid)?);
-        let texts = ours_text.zip(theirs_text);
-        // The data format epoch: the larger one wins. A file that cannot be read falls through to a
-        // conflict copy, like any other file edited on both sides.
-        if strategy == MergeStrategy::EpochMax
-            && let Some(Ok(epoch)) = texts.as_ref().map(|(o, t)| merge_format_files(o, t))
-        {
-            edits.push(Edit::Put(
-                (*path).to_owned(),
-                repo.blob(epoch.as_bytes())?,
-                omode,
-            ));
-            merged.push((*path).to_owned());
-            continue;
+        if let Some(kind) = plan.conflict {
+            conflicts.push(ConflictNotice {
+                path: plan.path.clone(),
+                kind: match kind {
+                    PlannedConflict::EditedAndDeleted => ConflictKind::EditedAndDeleted,
+                    PlannedConflict::SameTextEdited => ConflictKind::SameTextEdited,
+                    PlannedConflict::FileEditedOnBoth | _ => ConflictKind::FileEditedOnBoth,
+                },
+                copy: copy_path,
+            });
         }
-        match (strategy, texts) {
-            (MergeStrategy::Markdown3Way, Some((ours_s, theirs_s))) => {
-                let base_s = match pb {
-                    Some((id, _)) => text(repo, *id)?.unwrap_or_default(),
-                    None => String::new(),
-                };
-                let out = merge_markdown(&base_s, &ours_s, &theirs_s);
-                let id = repo.blob(out.text.as_bytes())?;
-                edits.push(Edit::Put((*path).to_owned(), id, omode));
-                merged.push((*path).to_owned());
-                if !out.is_clean() {
-                    let copy = free_copy_name(path, names, &taken);
-                    edits.push(Edit::Put(copy.clone(), tid, tmode));
-                    new_copies.insert(copy.clone());
-                    conflicts.push(ConflictNotice {
-                        path: (*path).to_owned(),
-                        kind: ConflictKind::SameTextEdited,
-                        copy: Some(copy),
-                    });
-                }
-            }
-            (MergeStrategy::JsonlUnion, Some((ours_s, theirs_s))) => {
-                let union = merge_annotation_logs(&ours_s, &theirs_s)?;
+        match &plan.action {
+            PlannedAction::TakeTheirs => match t.get(&plan.path) {
+                Some((id, m)) => edits.push(Edit::Put(plan.path.clone(), *id, *m)),
+                None => edits.push(Edit::Remove(plan.path.clone())),
+            },
+            PlannedAction::Merged(content) => {
+                let omode = o.get(&plan.path).map_or(0o100_644, |e| e.1);
                 edits.push(Edit::Put(
-                    (*path).to_owned(),
-                    repo.blob(union.as_bytes())?,
+                    plan.path.clone(),
+                    repo.blob(content.as_bytes())?,
                     omode,
                 ));
-                merged.push((*path).to_owned());
+                merged.push(plan.path.clone());
             }
-            _ => {
-                let copy = free_copy_name(path, names, &taken);
-                edits.push(Edit::Put(copy.clone(), tid, tmode));
-                new_copies.insert(copy.clone());
-                conflicts.push(ConflictNotice {
-                    path: (*path).to_owned(),
-                    kind: ConflictKind::FileEditedOnBoth,
-                    copy: Some(copy),
-                });
+            PlannedAction::ConflictCopy {
+                merged_text,
+                copy_path,
+            } => {
+                if let Some(content) = merged_text {
+                    let omode = o.get(&plan.path).map_or(0o100_644, |e| e.1);
+                    edits.push(Edit::Put(
+                        plan.path.clone(),
+                        repo.blob(content.as_bytes())?,
+                        omode,
+                    ));
+                    merged.push(plan.path.clone());
+                }
+                if let Some((tid, tmode)) = t.get(&plan.path) {
+                    edits.push(Edit::Put(copy_path.clone(), *tid, *tmode));
+                }
             }
+            PlannedAction::KeepOurs | _ => {}
         }
     }
-
     let mut builder = TreeUpdateBuilder::new();
     for edit in &edits {
         match edit {
