@@ -98,26 +98,18 @@ if (( reuse )); then
   esac
   # Newest tarball of this kind: the stamp may predate a rebuild at the same minute.
   # A release bundle refuses -test and personal artefacts outright (the old template path's rule).
+  # (pattern ifs, not case: macOS bash 3.2 misparses case inside $())
   tarball=$(ls -t "$out"/*-"$arch".tar.gz 2>/dev/null | while read -r f; do
     b=$(basename "$f")
-    case "$mode" in
-      personal)
-        case "$b" in
-          *personal*) echo "$f" ;;
-        esac
-        ;;
-      release)
-        case "$b" in
-          *personal* | *-test-*) ;;
-          *) echo "$f" ;;
-        esac
-        ;;
-      test)
-        case "$b" in
-          *-test-*) echo "$f" ;;
-        esac
-        ;;
-    esac
+    keep=0
+    if [[ "$mode" == personal ]]; then
+      [[ "$b" == *personal* ]] && keep=1
+    elif [[ "$mode" == release ]]; then
+      if [[ "$b" != *personal* && "$b" != *-test-* ]]; then keep=1; fi
+    else
+      [[ "$b" == *-test-* ]] && keep=1
+    fi
+    [ "$keep" = 1 ] && echo "$f"
   done | head -1 || true)
   [ -n "$tarball" ] && [ -f "$tarball" ] || die "no reusable $arch tarball under $out (run without --reuse-binary)"
   echo "linux-flatpak: reusing binary tarball $tarball (expected $want)"
