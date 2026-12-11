@@ -1269,6 +1269,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
     /// Routes a fold-computation error to its refetch (design A, P4).
     async fn refetch_for_error(
         &mut self,
+        _site: &str,
         state: &mut SyncState,
         graph: &mut BTreeMap<String, GraphManifest>,
         error: crate::graph::GraphError,
@@ -1410,7 +1411,10 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 Err(EngineError::Graph(
                     error @ (crate::graph::GraphError::MissingParent(_)
                     | crate::graph::GraphError::NeedsRefetch(_)),
-                )) => match self.refetch_for_error(state, graph, error).await? {
+                )) => match self
+                    .refetch_for_error("resolve", state, graph, error)
+                    .await?
+                {
                     RefetchOutcome::Fetched(0) | RefetchOutcome::Gap => {
                         return Err(EngineError::BadState);
                     }
@@ -1995,7 +1999,12 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                                     | crate::graph::GraphError::NeedsRefetch(_)),
                                 ) => {
                                     match self
-                                        .refetch_for_error(&mut state, &mut resend_graph, error)
+                                        .refetch_for_error(
+                                            "resend-fold",
+                                            &mut state,
+                                            &mut resend_graph,
+                                            error,
+                                        )
                                         .await?
                                     {
                                         RefetchOutcome::Fetched(_) => {}
@@ -2008,7 +2017,12 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                                 | crate::graph::GraphError::NeedsRefetch(_)),
                             )) => {
                                 match self
-                                    .refetch_for_error(&mut state, &mut resend_graph, error)
+                                    .refetch_for_error(
+                                        "resend-delta",
+                                        &mut state,
+                                        &mut resend_graph,
+                                        error,
+                                    )
                                     .await?
                                 {
                                     RefetchOutcome::Fetched(_) => {}
@@ -2129,7 +2143,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     | crate::graph::GraphError::NeedsRefetch(_)),
                 ) => {
                     match self
-                        .refetch_for_error(&mut state, &mut graph, error)
+                        .refetch_for_error("fold", &mut state, &mut graph, error)
                         .await?
                     {
                         RefetchOutcome::Fetched(0) => return Err(EngineError::BadState),
@@ -2810,7 +2824,10 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     best = Some((key.0, key.1, drop_ids));
                 }
             }
-            prune_stalled = best.is_none() && folded.heads.len() > 1;
+            prune_stalled = folded.heads.len() > 1
+                && best
+                    .as_ref()
+                    .is_none_or(|(_, _, drop_ids)| drop_ids.is_empty());
             if let Some((_, snap_id, drop_ids)) = best {
                 let drop_set: BTreeSet<&str> = drop_ids.iter().map(String::as_str).collect();
                 let pin_moves = match &state.head {
@@ -2865,7 +2882,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     | crate::graph::GraphError::NeedsRefetch(_)),
                 ) => {
                     match self
-                        .refetch_for_error(&mut state, &mut graph, error)
+                        .refetch_for_error("push", &mut state, &mut graph, error)
                         .await?
                     {
                         RefetchOutcome::Fetched(_) => {}
