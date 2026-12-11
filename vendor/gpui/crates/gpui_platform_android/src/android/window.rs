@@ -77,6 +77,7 @@ struct WindowCallbacks {
     display_changed: Option<Box<dyn FnMut()>>,
     insets_changed: Option<Box<dyn FnMut(WindowInsets)>>,
     back: Option<Box<dyn FnMut()>>,
+    back_sync: Option<Box<dyn FnMut()>>,
 }
 
 struct WindowState {
@@ -615,6 +616,17 @@ impl AndroidWindow {
         if let Some(waker) = &self.waker {
             waker.wake();
         }
+    }
+
+    /// Re-evaluate the app's Back enablement now that the insets have been
+    /// re-read (delu 0152): the run loop calls this after every insets event,
+    /// on this thread, whether or not a frame follows.
+    pub(crate) fn invoke_back_sync(&self) {
+        invoke_callback(self, |callbacks| {
+            if let Some(sync) = callbacks.back_sync.as_mut() {
+                sync();
+            }
+        });
     }
 
     /// Translate an android-activity `TextInputState` (the IME's view of the
@@ -1642,6 +1654,10 @@ impl PlatformWindow for AndroidWindow {
         // gate — without this the framework never offers Back to the app,
         // and the system handles it (IME hide, back-to-home) instead.
         super::back_dispatch::set_activity_back_enabled(enabled);
+    }
+
+    fn set_back_sync_handler(&self, callback: Box<dyn FnMut()>) {
+        self.callbacks.borrow_mut().back_sync = Some(callback);
     }
 
     fn show_soft_keyboard(&self) {
