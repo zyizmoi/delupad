@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Sync on Cloudflare</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper: #f9f6f1;
+    --paper-2: #f1eee7;
+    --raised: #fdfcf8;
+    --rule: #dedad2;
+    --rule-2: #c2bdb4;
+    --ink: #1c1712;
+    --ink-2: #443f39;
+    --ink-3: #66615a;
+    --hl: #ede94e;
+    --hl-ink: #292807;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #15120f;
+      --paper-2: #0e0c08;
+      --raised: #1e1b17;
+      --rule: #282520;
+      --rule-2: #403d36;
+      --ink: #eae7e2;
+      --ink-2: #c0bdb8;
+      --ink-3: #95928b;
+      --hl: #e2df50;
+      --hl-ink: #222101;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: Georgia, "New York", "Times New Roman", serif;
+    font-size: 19px;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1128px; margin: 0 auto; padding: 48px 24px 72px; }
+  .eyebrow {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 13px; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--ink-3); margin: 0 0 10px;
+  }
+  h1 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-weight: 650; font-size: 38px; line-height: 1.15; letter-spacing: -.02em;
+    margin: 0 0 18px;
+  }
+  .lede { font-size: 21px; line-height: 1.55; max-width: 880px; margin: 0; }
+  h2 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-weight: 650; font-size: 24px; letter-spacing: -.015em;
+    margin: 54px 0 14px; padding-top: 28px; border-top: 1px solid var(--rule);
+  }
+  h3 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-weight: 650; font-size: 17px; margin: 26px 0 8px;
+  }
+  p { margin: 0 0 14px; max-width: 880px; }
+  .mono, code {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: .86em;
+  }
+  a { color: var(--ink); text-decoration-color: var(--rule-2); text-underline-offset: 3px; }
+  a:hover { text-decoration-color: var(--ink); }
+
+  figure { margin: 18px 0 8px; }
+  figcaption {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px; color: var(--ink-3); margin-top: 8px;
+  }
+  svg.diagram { display: block; width: 100%; height: auto; }
+  svg.diagram .box { fill: var(--raised); stroke: var(--rule-2); stroke-width: 1.5; }
+  svg.diagram .box-alt { fill: none; stroke: var(--rule-2); stroke-width: 1.5; stroke-dasharray: 7 5; }
+  svg.diagram .sub { fill: var(--paper-2); stroke: var(--rule); stroke-width: 1; }
+  svg.diagram .t { fill: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-weight: 650; font-size: 17px; }
+  svg.diagram .s { fill: var(--ink-2); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13.5px; }
+  svg.diagram .b { fill: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13.5px; }
+  svg.diagram .m { fill: var(--ink-2); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+  svg.diagram .al { fill: var(--ink-2); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12.5px; }
+  svg.diagram .line { stroke: var(--ink-2); stroke-width: 1.8; fill: none; }
+  svg.diagram .dash { stroke-dasharray: 6 5; }
+  svg.diagram .arrhead { fill: var(--ink-2); }
+  svg.narrow { display: none; }
+  svg.narrow .t { font-size: 26px; }
+  svg.narrow .s { font-size: 21px; }
+  svg.narrow .b { font-size: 22px; }
+  svg.narrow .m { font-size: 20px; }
+  svg.narrow .al { font-size: 19px; }
+  svg.narrow .line { stroke-width: 2.4; }
+
+  .legend {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 18px 0 20px;
+  }
+  .legend > div {
+    background: var(--paper-2); border: 1px solid var(--rule); border-radius: 10px;
+    padding: 14px 18px 6px;
+  }
+  .legend h3 { margin: 0 0 8px; font-size: 15px; }
+  .legend ul { margin: 0 0 10px; padding-left: 18px; font-size: 17px; }
+  .legend li { margin-bottom: 5px; }
+  .legend li:last-child { margin-bottom: 0; }
+
+  .steps {
+    list-style: none; margin: 18px 0 14px; padding: 0;
+    display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px;
+  }
+  .steps .step {
+    flex: 1 1 168px; background: var(--raised); border: 1px solid var(--rule-2);
+    border-radius: 10px; padding: 12px 14px 10px;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.45;
+  }
+  .steps .n {
+    display: block; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px; color: var(--ink-3); margin-bottom: 5px;
+  }
+  .steps .arr { align-self: center; color: var(--ink-3); font-size: 20px; flex: 0 0 auto; }
+  .steps .arr::before { content: "→"; }
+
+  .tablewrap { overflow-x: auto; margin: 16px 0 18px; }
+  table { border-collapse: collapse; width: 100%; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15.5px; line-height: 1.45; }
+  caption { text-align: left; font-size: 14px; color: var(--ink-3); padding-bottom: 8px; }
+  th, td { text-align: left; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 650; }
+  td.num, th.num { text-align: right; padding-right: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td:last-child, th:last-child { padding-right: 0; }
+  .slices { margin: 14px 0 0; padding-left: 0; list-style: none; counter-reset: slice; }
+  .slices li {
+    counter-increment: slice; padding: 11px 0 11px 52px; position: relative;
+    border-bottom: 1px solid var(--rule);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.5;
+    max-width: 880px;
+  }
+  .slices li::before {
+    content: counter(slice); position: absolute; left: 0; top: 11px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; color: var(--ink-3);
+    border: 1px solid var(--rule-2); border-radius: 50%; width: 28px; height: 28px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .slices li:last-child { border-bottom: 0; }
+  .rec { font-weight: 650; }
+  footer {
+    margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--rule);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; color: var(--ink-3);
+  }
+  footer p { max-width: none; }
+
+  @media (max-width: 760px) {
+    body { font-size: 17.5px; }
+    .wrap { padding: 30px 16px 56px; }
+    h1 { font-size: 29px; }
+    .lede { font-size: 19px; }
+    h2 { font-size: 21px; margin-top: 42px; }
+    svg.wide { display: none; }
+    svg.narrow { display: block; }
+    .legend { grid-template-columns: 1fr; }
+    .steps { flex-direction: column; }
+    .steps .step { flex: none; }
+    .steps .arr { align-self: center; transform: rotate(90deg); }
+    table { font-size: 14.5px; }
+    th, td { padding: 8px 10px 8px 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <p class="eyebrow">Delu Sync · spec summary · specified, not built</p>
+  <h1>Delu Sync on Cloudflare</h1>
+  <p class="lede">Delu Sync is an optional service that keeps an encrypted copy of a library (the protocol calls it a vault) on a server, so an edit on one device reaches your other devices. The hosted version runs on Cloudflare: one Rust Worker up front, one Durable Object per library, and R2 for the encrypted blobs. A self-hosted Rust binary speaks the same protocol for people who run their own server. For a reference library (2,000 notes, 20&nbsp;MB, 200 edits a day, two devices) the hosted running cost is about 2 cents per library per month at 1,000 libraries and 2.4 cents at 100,000, about $20 a month at 1,000 libraries in total. The specs recommend that libraries stay free to users within quota (Q1).</p>
+</header>
+
+<h2>Architecture</h2>
+<p>The same Rust client code runs on desktop, Android and the web. It encrypts, decrypts and merges. The server only stores, sequences and signals.</p>
+
+<figure>
+<svg class="diagram wide" viewBox="0 0 1160 640" role="img" aria-label="Delu Sync architecture: devices talk to a Worker, which sequences through a Durable Object per library and streams encrypted blobs to R2">
+  <defs>
+    <marker id="arrW" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="arrhead" d="M0,0 L10,5 L0,10 z"></path>
+    </marker>
+  </defs>
+
+  <rect class="box" x="24" y="24" width="280" height="320" rx="10"></rect>
+  <text class="t" x="48" y="56">Devices</text>
+  <rect class="sub" x="48" y="72" width="232" height="62" rx="6"></rect>
+  <text class="b" x="64" y="100" font-size="16">Desktop</text>
+  <text class="s" x="64" y="122">shared Rust client</text>
+  <rect class="sub" x="48" y="146" width="232" height="62" rx="6"></rect>
+  <text class="b" x="64" y="174" font-size="16">Android</text>
+  <text class="s" x="64" y="196">shared Rust client</text>
+  <rect class="sub" x="48" y="220" width="232" height="62" rx="6"></rect>
+  <text class="b" x="64" y="248" font-size="16">Web</text>
+  <text class="s" x="64" y="270">shared Rust client, in the browser</text>
+  <text class="s" x="48" y="308">Client encrypts, decrypts</text>
+  <text class="s" x="48" y="328">and merges. Server never does.</text>
+
+  <rect class="box" x="400" y="24" width="280" height="154" rx="10"></rect>
+  <text class="t" x="424" y="56">Worker</text>
+  <text class="s" x="424" y="78">workers-rs (Rust)</text>
+  <text class="b" x="424" y="106">routing and CORS preflight</text>
+  <text class="b" x="424" y="128">signature checks for reads</text>
+  <text class="b" x="424" y="150">streams PUT and GET bodies</text>
+
+  <rect class="box" x="776" y="24" width="360" height="154" rx="10"></rect>
+  <text class="t" x="800" y="56">R2 bucket</text>
+  <text class="s" x="800" y="78">encrypted envelopes</text>
+  <text class="m" x="800" y="106">{vault_id}/{blob_id}</text>
+  <text class="b" x="800" y="128">One write per random blob id.</text>
+  <text class="b" x="800" y="150">No file names. No plaintext.</text>
+
+  <rect class="box" x="400" y="210" width="280" height="124" rx="10"></rect>
+  <text class="t" x="424" y="242">VaultFactory DO</text>
+  <text class="s" x="424" y="264">singleton · SQLite</text>
+  <text class="b" x="424" y="292">library creation throttle</text>
+  <text class="b" x="424" y="314">signup open or closed</text>
+
+  <rect class="box" x="776" y="210" width="360" height="196" rx="10"></rect>
+  <text class="t" x="800" y="242">Durable Object per library</text>
+  <text class="s" x="800" y="264">SQLite inside the object</text>
+  <text class="b" x="800" y="292">device list and scopes</text>
+  <text class="b" x="800" y="318">change log (per-library sequence)</text>
+  <text class="b" x="800" y="344">quota counters and nonces</text>
+  <text class="b" x="800" y="370">nudge sockets (hibernating)</text>
+
+  <path class="line" d="M304,103 H398" marker-end="url(#arrW)"></path>
+  <text class="al" x="352" y="76" text-anchor="middle">encrypted</text>
+  <text class="al" x="352" y="94" text-anchor="middle">blob PUT</text>
+  <path class="line" d="M398,176 H306" marker-end="url(#arrW)"></path>
+  <text class="al" x="352" y="196" text-anchor="middle">GET envelope</text>
+  <path class="line" d="M304,251 H398" marker-end="url(#arrW)"></path>
+  <text class="al" x="352" y="224" text-anchor="middle">changes</text>
+  <text class="al" x="352" y="242" text-anchor="middle">poll</text>
+  <path class="line dash" d="M398,312 H306" marker-end="url(#arrW)"></path>
+  <text class="al" x="352" y="332" text-anchor="middle">nudge</text>
+
+  <path class="line" d="M680,100 H774" marker-end="url(#arrW)"></path>
+  <text class="al" x="728" y="78" text-anchor="middle">stream PUT</text>
+  <text class="al" x="728" y="96" text-anchor="middle">and GET</text>
+  <path class="line" d="M680,300 H774" marker-end="url(#arrW)"></path>
+  <text class="al" x="728" y="278" text-anchor="middle">sequence,</text>
+  <text class="al" x="728" y="296" text-anchor="middle">poll, admin</text>
+  <path class="line dash" d="M774,370 H682" marker-end="url(#arrW)"></path>
+  <text class="al" x="728" y="362" text-anchor="middle">nudge</text>
+
+  <path class="line" d="M470,180 V208" marker-end="url(#arrW)"></path>
+  <text class="al" x="482" y="199">create library only</text>
+
+  <path class="line" d="M164,346 V468" marker-end="url(#arrW)"></path>
+  <text class="al" x="176" y="398">or your own server:</text>
+  <text class="al" x="176" y="416">same signed calls</text>
+
+  <rect class="box-alt" x="24" y="470" width="1112" height="140" rx="10"></rect>
+  <text class="t" x="48" y="502">Self-hosted alternative · same protocol</text>
+  <text class="b" x="48" y="536" font-size="15">axum binary (Rust)</text>
+  <text class="s" x="48" y="560">one binary, Docker image</text>
+  <text class="s" x="48" y="582">config.toml · data directory</text>
+  <text class="b" x="400" y="536" font-size="15">SQLite + blob files</text>
+  <text class="s" x="400" y="560">meta.db plus envelopes on disk</text>
+  <text class="s" x="400" y="582">no Cloudflare account needed</text>
+  <text class="b" x="752" y="536" font-size="15">same signed calls</text>
+  <text class="s" x="752" y="560">clients point at your URL</text>
+  <text class="s" x="752" y="582">conformance suite must pass</text>
+</svg>
+
+<svg class="diagram narrow" viewBox="0 0 680 1042" role="img" aria-label="Delu Sync architecture, stacked: devices, Worker, Durable Object per library, R2, VaultFactory, self-hosted alternative">
+  <defs>
+    <marker id="arrN" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="arrhead" d="M0,0 L10,5 L0,10 z"></path>
+    </marker>
+  </defs>
+
+  <rect class="box" x="48" y="16" width="584" height="190" rx="10"></rect>
+  <text class="t" x="72" y="58">Devices</text>
+  <text class="b" x="72" y="104">Desktop · shared Rust client</text>
+  <text class="b" x="72" y="146">Android · shared Rust client</text>
+  <text class="b" x="72" y="188">Web · shared Rust client</text>
+
+  <path class="line" d="M340,208 V244" marker-end="url(#arrN)"></path>
+  <text class="al" x="326" y="220" text-anchor="end" style="font-size:21px">encrypted PUT/GET,</text>
+  <text class="al" x="326" y="240" text-anchor="end" style="font-size:21px">poll · nudge</text>
+
+  <rect class="box" x="48" y="246" width="584" height="160" rx="10"></rect>
+  <text class="t" x="72" y="288">Worker</text>
+  <text class="b" x="72" y="330">routing and CORS preflight</text>
+  <text class="b" x="72" y="362">signature checks for reads</text>
+  <text class="b" x="72" y="394">streams PUT and GET bodies</text>
+
+  <path class="line" d="M224,408 V464" marker-end="url(#arrN)"></path>
+  <text class="al" x="210" y="430" text-anchor="end" style="font-size:21px">sequence,</text>
+  <text class="al" x="210" y="454" text-anchor="end" style="font-size:21px">poll, admin</text>
+  <path class="line" d="M524,408 V464" marker-end="url(#arrN)"></path>
+  <text class="al" x="538" y="442" style="font-size:21px">stream bodies</text>
+
+  <rect class="box" x="48" y="466" width="352" height="216" rx="10"></rect>
+  <text class="t" x="72" y="506">Durable Object</text>
+  <text class="t" x="72" y="538">per library</text>
+  <text class="b" x="72" y="572">SQLite: device list and scopes</text>
+  <text class="b" x="72" y="602">change log, quota, nonces</text>
+  <text class="b" x="72" y="632">nudge sockets, hibernating</text>
+  <text class="b" x="72" y="662">no plaintext, no file names</text>
+
+  <rect class="box" x="416" y="466" width="216" height="216" rx="10"></rect>
+  <text class="t" x="440" y="506">R2 bucket</text>
+  <text class="b" x="440" y="542">envelopes</text>
+  <text class="m" x="440" y="574">{vault_id}/</text>
+  <text class="m" x="440" y="604">{blob_id}</text>
+  <text class="b" x="440" y="638">no file names</text>
+  <text class="b" x="440" y="668">no plaintext</text>
+
+  <path class="line" d="M48,326 H26 V779 H46" marker-end="url(#arrN)"></path>
+  <text class="al" x="14" y="552" text-anchor="middle" transform="rotate(-90 14 552)" style="font-size:21px">create library only</text>
+
+  <rect class="box" x="48" y="716" width="584" height="126" rx="10"></rect>
+  <text class="t" x="72" y="760">VaultFactory DO (singleton)</text>
+  <text class="b" x="72" y="798">SQLite · creation throttle</text>
+  <text class="b" x="72" y="828">signup open or closed</text>
+
+  <path class="line" d="M632,111 H654 V952 H634" marker-end="url(#arrN)"></path>
+  <text class="al" x="666" y="531" text-anchor="middle" transform="rotate(90 666 531)" style="font-size:21px">or your own server</text>
+
+  <rect class="box-alt" x="48" y="882" width="584" height="140" rx="10"></rect>
+  <text class="t" x="72" y="924">Self-hosted alternative</text>
+  <text class="b" x="72" y="962">axum + SQLite + blob files</text>
+  <text class="b" x="72" y="994">same protocol, your server URL</text>
+</svg>
+<figcaption>Hosted shape on Cloudflare, with the self-hosted alternative at the bottom. The two drawings show the same system at desktop and phone widths.</figcaption>
+</figure>
+
+<div class="legend">
+  <div>
+    <h3>The server never sees</h3>
+    <ul>
+      <li>Plaintext</li>
+      <li>File names</li>
+      <li>Manifest contents (paths live only inside encrypted manifests)</li>
+      <li>The library key, or the passphrase behind its slot</li>
+    </ul>
+  </div>
+  <div>
+    <h3>The server still sees</h3>
+    <ul>
+      <li>Blob sizes, padded to 16 KiB buckets (large files to the nearest 1 MiB chunk)</li>
+      <li>Sync times and counts</li>
+      <li>Library id and device public keys</li>
+      <li>One bit per blob saying manifest or data</li>
+      <li>IP address and when a device is online</li>
+    </ul>
+  </div>
+</div>
+
+<p>Reading the hosted path: a PUT streams through the Worker into R2, then the Worker asks the library object to sequence it. The object owns order, device records, quota and the nudge sockets for that one library. Blob reads skip the object after a cached device check (at most 60 seconds old) and stream straight from R2. The server never opens a manifest. Clients fetch manifest blobs, decrypt them and fold them in sequence order. VaultFactory sees one call per library creation and nothing else.</p>
+
+<h2>One edit, end to end</h2>
+<div class="steps">
+  <div class="step"><span class="n">1</span>Edit on laptop</div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">2</span>Encrypt on laptop (XChaCha20-Poly1305 envelope)</div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">3</span>PUT blobs, manifest last</div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">4</span>Server sequences the commit</div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">5</span>Nudge phone: <span class="mono">{"changed":&lt;seq&gt;}</span></div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">6</span>Phone pulls changes and blobs</div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">7</span>Phone decrypts manifests and blobs</div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">8</span>Phone merges (note three-way, logs union, edit beats delete)</div>
+</div>
+<p>Uploads wait for a sync round: app start, focus return, 2 minutes after edits settle, quit, a nudge, Sync now, or the browser coming back online. Nothing uploads per keystroke. The phone also polls changes when it returns to the foreground, so a missed nudge only delays the pull. If a laptop dies after the blob PUTs and before the manifest PUT, nothing is published. The orphan blobs wait for garbage collection.</p>
+
+<h2>Pairing and keys</h2>
+<p>Each device holds two key pairs that never leave it: an Ed25519 signing key for requests and an X25519 wrap key for receiving the library key. The library key itself is 256 bits of randomness. It encrypts every blob and manifest through HKDF. The passphrase never derives that key directly. Argon2id derives a wrapping key that unwraps it from a slot of at most 4 KiB, and the server also stores a 32 byte enrolment verifier key that cannot be reversed to the library key.</p>
+<p>Pairing needs an enrolled device and no account. Settings › Sync › Add a device opens a session that expires in 10 minutes and allows 5 code attempts. The new device joins with an 8 character code (XXXX-XXXX) or a QR code. The server stores only the SHA-256 hash of the code. Both screens then show the same compare code, made from the first 5 bytes of SHA-256(ed_pub || x25519_pub) in Crockford base32, grouped like 7K2Q-9M4. The person checks the codes match and approves. Only then does the existing device send the library key, wrapped to the new device. The server promotes the public keys and deletes the session. It learns that a device joined, when, and its public keys. Nothing else.</p>
+<p>Recovery has two shapes. With a passphrase set at creation, a new device with no enrolled device awake can fetch the slot, unwrap the library key, and enrol by answering a single-use server challenge. A wrong passphrase fails the same way a damaged slot fails. Recovery guesses are rate limited hardest: 5 an hour per library and 20 a day per IP. Without a passphrase, device keys are the only way in. Lose every enrolled device and the cloud copy cannot be opened again. Local files stay untouched either way.</p>
+<p>Removing a device stops its writes at once. Its blob reads stop within 60 seconds, from the cached device list. The removed device keeps the library key it already holds. Rotation gives the library a new key for new blobs only. Old envelopes keep the epoch in their header and stay readable to anyone who copied them. The copy in Settings says this plainly.</p>
+<p>Deleting a library follows a set schedule. The server soft-deletes at once and every call returns 410 vault_deleting, except a signed cancel from an admin device. Seven days later it purges blobs, device records, slot and change log for good. Nightly backups drop a deleted library within one backup cycle. An honest server keeps this schedule. A malicious operator can refuse, and the product copy never promises more.</p>
+
+<h2>Costs</h2>
+<p>The table prices the hosted service on Cloudflare Paid, checked 11 Dec 2026. It uses the reference library from the first paragraph (2,000 notes, 20 MB, 200 edits a day, two devices) and the deploy doc §4 table. That library makes about 3,900 PUTs a month (3,000 data and 900 manifests), 3,900 GETs and 8,500 Worker requests. The $5 Paid base sits inside every total.</p>
+<div class="tablewrap">
+<table>
+  <caption>Hosted running cost a month, by number of libraries. The table counts operator cost on Cloudflare Paid. It does not set a user price (see Q1).</caption>
+  <thead>
+    <tr><th>Libraries</th><th class="num">Total a month</th><th class="num">Per library</th><th class="num">R2 PUTs part</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>1,000</td><td class="num">about $20</td><td class="num">2.0 ¢</td><td class="num">$13.50</td></tr>
+    <tr><td>10,000</td><td class="num">about $235</td><td class="num">2.3 ¢</td><td class="num">$171.00</td></tr>
+    <tr><td>100,000</td><td class="num">about $2,431</td><td class="num">2.4 ¢</td><td class="num">$1,750.50</td></tr>
+  </tbody>
+</table>
+</div>
+<p>R2 PUT operations dominate. One PUT per envelope costs $4.50 per million after the first million free. At scale that one line is 1.76 cents of the 2.4 cent marginal cost, about 73 percent. Packing small envelopes into one PUT could cut the PUT count several-fold. At 100,000 libraries the saving is about $1,700 a month. At 1,000 it is about $10. The specs leave packing as a later revision and build the simple version first.</p>
+<p>Egress costs $0 at every scale. Peer downloads roughly match PUT volume, so per-GB egress pricing elsewhere would add a second large line. If edits never collapse into fewer uploads, PUT lines roughly double and the marginal cost rises to about 4 cents per library a month.</p>
+<p>The free tier stops at about 250 libraries. R2 gives 1 million PUTs a month and 10 GB-month of storage free, and a reference library uses 3,900 PUTs and 40 MB a month. Workers Free allows 100,000 requests a day, which binds at about 350 libraries. The free tier can host a beta of about 200 libraries. Its 10 ms CPU cap stays unmeasured until build slice 0 measures Ed25519 verification plus hashing in wasm.</p>
+<p>Deploy doc §1 rounds the 100,000 total to $2,430 and calls 2.4 cents the cost at reference activity. This page uses the §4 table, where 2.4 cents is the marginal cost at scale and the per-library total runs from 2.0 cents at 1,000 libraries to 2.4 cents at 100,000.</p>
+
+<h2>Limits that can bind</h2>
+<p>Most limits sit far from normal use. The table keeps only the ones that can bind in practice. Hosted defaults differ from self-hosted defaults where the table says so.</p>
+<div class="tablewrap">
+<table>
+  <thead>
+    <tr><th>Limit</th><th>Value</th><th>Effect</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Hosted storage</td><td>256 MiB of envelopes per library</td><td>PUT returns 429 quota_exceeded. Reads and sync continue.</td></tr>
+    <tr><td>Rates per library</td><td>PUT 120 a minute, GET blobs 600 a minute, changes poll 60 a minute</td><td>429 rate_limited. The protocol puts reference use roughly two orders of magnitude under the PUT ceiling.</td></tr>
+    <tr><td>Envelope and file size</td><td>2 MiB per data envelope, 16 MiB per manifest. Largest file 1 GiB.</td><td>Oversize returns 413 too_large. Files over 1 MiB split into 1 MiB chunks.</td></tr>
+    <tr><td>Manifest chain</td><td>Snapshot after 100 manifests, or past 8 MiB reconstructed size</td><td>A library near 20,000 files needs manifest sharding, a later revision.</td></tr>
+    <tr><td>Change log</td><td>90 days of sequence entries</td><td>An older cursor returns 410. The client discards its base and resyncs from the latest snapshot.</td></tr>
+    <tr><td>Pairing, recovery, creation</td><td>Pairing session 10 minutes, 5 attempts. Recovery 5 an hour per library, 20 a day per IP. Creation 5 a day per IP (hosted)</td><td>429 rate_limited. A pairing session dies at 5 wrong codes.</td></tr>
+    <tr><td>Web keys and storage</td><td>Session keys until an encrypted browser store lands. Safari may evict OPFS storage</td><td>The web tab unlocks again after reload. An empty library re-downloads from the server.</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Signups can close entirely on a hosted server. Self-hosted operators set their own quotas and rate limits in config.</p>
+
+<h2>Self-host vs hosted</h2>
+<p>Hosted swaps SQLite files and disk blobs for Durable Object SQLite and R2 behind the same handler core. Self-hosting runs that core as one Rust binary: axum serves requests over SQLite for devices, changes, nonces, pairings and quotas, plus blob files on disk in a data directory from config.toml. A Docker image is the normal install path, with Caddy in front for TLS or the binary serving TLS itself with the tls feature. The binary binds loopback or a unix socket by default. Fresh installs start with signup closed or token-only, and the default quota is 2 GiB per library.</p>
+<p>There is no account system, telemetry or phone-home in either deployment. The operator pays for their own box or VPS and nothing marginal for Delu Sync itself. A 20 MB library takes about 40 MB on disk with history headroom. Clients only ever speak the protocol in sync-protocol §7.5, so the hosted and self-hosted servers pass the same conformance suite. A hosted deploy also needs the owner OK first, and a shipped build that names a hosted host needs its network.md and allowlist rows signed before it ships.</p>
+
+<h2>Build slices</h2>
+<p>Each slice ships on its own with tests passing before merge. No test uses a real network. The protocol §7.2 calls passphrase recovery slice 3. Deploy §10 puts recovery in slice 7. This page uses the deploy numbering.</p>
+<ol class="slices">
+  <li>Spike (throwaway, local Miniflare only): hello Worker, one SQLite Durable Object, R2 put and get, hibernating echo socket. Measure Ed25519 and SHA-256 CPU in wasm.</li>
+  <li><span class="mono">delu-crypt</span>: envelope, passphrase slot, enrolment proof and pairing wraps, plus a RandomSource port and test vectors on native and wasm.</li>
+  <li>Server core and conformance suite: shared handler core with an in-memory store, covering pairing, PUT, GET, paging, revoke, quota and delete in CI.</li>
+  <li>Self-host binary: axum adapter with rusqlite and filesystem blobs, config, Docker image, Caddy example, signup closed by default.</li>
+  <li>Client engine: manifest fold, sync rounds, journal, debounce triggers, Settings block and pairing UI. Pass is two simulated devices converging through offline edits, concurrent edits, edit against delete, and an unknown annotation event preserved byte for byte.</li>
+  <li>Worker adapter: Durable Object SQLite and R2 adapters, creation gate object, spending limit, Miniflare conformance, measured cost against the §4 table.</li>
+  <li>Web hardening: OPFS state store, session unlock flow, foreground and nudge triggers, re-download after browser eviction.</li>
+  <li>Rotation, recovery and garbage collection: key rotation and device removal, passphrase recovery enrolment, delayed-delete collection that never deletes a referenced blob.</li>
+  <li>Hosted beta (owner OK first, nothing before): provision resources, add network rows, deploy with signup closed, then open. Backup and one restore drill done before opening.</li>
+</ol>
+
+<h2>Owner decisions</h2>
+
+<h3>Q1. Pricing: free within quota, or paid from the start?</h3>
+<p><span class="rec">Recommendation: free within the 256 MiB hosted quota, with abuse-gated signups.</span> Payment is an account, and Delu Sync has no account by design. Marginal cost stays near 2.4 cents per library a month, about $20 a month at 1,000 libraries. The real risk is creation spam, which the gate object, quotas and a spending limit bound. A paid tier for more space can bolt on later without a protocol change.</p>
+
+<h3>Q2. Quotas: 256 MiB hosted, 2 GiB self-hosted, 1 GiB max file?</h3>
+<p><span class="rec">Recommendation: yes, as proposed.</span> The maths starts from a 20 MB text library plus about 100 MB of attachments, doubled for retained superseded versions between garbage collections. That gives about 240 MB, rounded to 256 MiB, or about 128 MiB of current library. A library holding 100 phone photos carries roughly 200 to 400 MB of attachments, so a quota sized for text alone would break exactly those users. Storage at a full 256 MiB quota costs $0.0046 a month, and the PUT rate limit bounds operations, so the quota exists to bound abuse.</p>
+
+<h3>Q3. Passphrase: prompted-optional, required, or device keys only?</h3>
+<p><span class="rec">Recommendation: prompted-optional at creation, with a nudge and the consequences stated at the prompt.</span> Device keys only is the simplest story and the most forgiving day to day. One lost and reset phone later, the cloud copy stays dark for good, which is the worst failure mode for a backup-shaped feature. Required passphrase maximises recovery and maximises support load and web unlock friction. The slot costs one Argon2id run, about 100 ms, at unlock and rotation moments only.</p>
+
+<h3>Q4. Hosted hostname and operator?</h3>
+<p><span class="rec">Recommendation: decide nothing until slice 8 needs it.</span> Slices 0 to 7 run locally or in memory. Before slice 8, the owner picks the hostname (the deploy doc gives sync.delu.pad as an example), owns the Cloudflare account, and signs the network.md and allowlist rows. The hostname lands in shipped code, consent copy and the allowlist in one motion, so it gets chosen once and on purpose. Everywhere else the specs keep {host} symbolic, so this decision blocks nothing.</p>
+
+<footer>
+<p>Sources: <a href="../sync-protocol.md">sync-protocol.md §7</a> and <a href="delu-sync-deploy.md">delu-sync-deploy.md</a>, merged on main at 3bca6354. Prices and limits checked 11 Dec 2026. This page specifies Delu Sync. It does not build or deploy it.</p>
+</footer>
+
+</div>
+</body>
+</html>
