@@ -116,7 +116,12 @@ send() { echo "$1" >&3; log "sent: $1"; }
 send "tap 180 220"; sleep 2; screenshot "$OUT/shot-01-tap.png"
 send "drag 640 620 640 240"; sleep 2; screenshot "$OUT/shot-02-drag.png"
 send "hold 640 420 1200"; sleep 2; screenshot "$OUT/shot-03-hold.png"
-send "pinch 640 400 40 150"; sleep 2; screenshot "$OUT/shot-04-pinch.png"
+send "pinch 640 400 40 150"; sleep 2; screenshot "$OUT/shot-04-pinch-text.png"
+# The Graph is the one place touch pinch may zoom (design-notes 11.6):
+# open it with the keyboard path and pinch the canvas.
+WAYLAND_DISPLAY=$APP_DISPLAY wtype -M ctrl -M shift -k g -m shift -m ctrl 2>/dev/null || true
+sleep 3; screenshot "$OUT/shot-05-graph.png"
+send "pinch 640 400 40 170"; sleep 2; screenshot "$OUT/shot-06-graph-pinch.png"
 send "quit"
 
 kill "$app_pid" 2>/dev/null; sleep 1; kill -9 "$app_pid" 2>/dev/null; true
