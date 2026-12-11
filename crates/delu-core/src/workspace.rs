@@ -97,6 +97,24 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         self.notes().find(|n| n.id.as_ref() == Some(id))
     }
 
+    /// Note IDs held by more than one note (a file copied with its frontmatter), each with the
+    /// notes that hold it, sorted. Such notes share one annotation log, so they are not
+    /// re-anchored until the user gives one of them its own ID.
+    pub fn duplicate_note_ids(&self) -> Vec<(NoteId, Vec<VaultPath>)> {
+        let mut by_id: std::collections::BTreeMap<&NoteId, Vec<VaultPath>> =
+            std::collections::BTreeMap::new();
+        for n in self.notes() {
+            if let Some(id) = &n.id {
+                by_id.entry(id).or_default().push(n.path.clone());
+            }
+        }
+        by_id
+            .into_iter()
+            .filter(|(_, paths)| paths.len() > 1)
+            .map(|(id, paths)| (id.clone(), paths))
+            .collect()
+    }
+
     /// A note's current text, as last read or written.
     pub fn text(&self, path: &VaultPath) -> Option<&str> {
         self.index.get(path).map(|e| e.text.as_str())
@@ -182,7 +200,13 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         }
         self.vault.write(path, new.as_bytes()).await?;
         self.index.insert(path, new.clone());
-        self.reanchor(known_id, path, &old, &new).await
+        let result = self.reanchor(known_id, path, &old, &new).await;
+        if result.is_err() {
+            // The anchors were not moved: keep the text they still match, so the next change
+            // (an external one included) re-diffs from it and moves them then.
+            self.index.insert(path, old);
+        }
+        result
     }
 
     /// Handles a change made outside Delu (file watcher or poll): reindexes the note from
@@ -205,7 +229,14 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         let before = self.index.remove(path).map(|e| (e.text, e.meta.id));
         self.index.insert(path, new.clone());
         match before {
-            Some((old, id)) if old != new => self.reanchor(id, path, &old, &new).await,
+            Some((old, id)) if old != new => {
+                let result = self.reanchor(id, path, &old, &new).await;
+                if result.is_err() {
+                    // Keep the text the anchors still match, so the next call re-diffs from it.
+                    self.index.insert(path, old);
+                }
+                result
+            }
             _ => Ok(Vec::new()),
         }
     }
@@ -244,6 +275,14 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         let Some(id) = note_id.or_else(|| self.note(path).and_then(|n| n.id.clone())) else {
             return Ok(Vec::new());
         };
+        // Another note holds the same ID (a copy): the log is shared, so re-anchoring it from
+        // this note's text would move or detach the other note's annotations.
+        if self
+            .notes()
+            .any(|n| &n.path != path && n.id.as_ref() == Some(&id))
+        {
+            return Ok(Vec::new());
+        }
         let before = delu_annot::fold(&self.load_events(&id).await?);
         let after = delu_annot::reanchor_all(&before, old, new);
         let events = delu_annot::reanchor_events(&before, &after, self.clock.now_ms(), || {
