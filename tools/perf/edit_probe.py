@@ -13,7 +13,7 @@ import sys
 import tempfile
 from threading import Event, Thread
 
-from idle_probe import Usage
+from idle_probe import Usage, stop_app
 
 
 def main():
@@ -77,9 +77,7 @@ quit
         finally:
             stop.set()
             sampler.join()
-            if proc.poll() is None:
-                proc.terminate()
-                proc.wait(timeout=10)
+            stop_app(proc)
 
 
 if __name__ == '__main__':

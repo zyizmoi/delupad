@@ -4,10 +4,10 @@ gpui_apple: keep the sprite atlas sample half a texel inside the image's tile
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_apple/src/shaders.metal b/crates/gpui_platform_apple/src/shaders.metal
-index 4dfcce75d6d717574415ba8212a9acb6ec86b56e..a8e6b79730a8ed3d51ae46716521d5214aabfcb5 100644
+index 0575768472cb5a49325854d5ec342053d143b46b..e3fcc1af1ab2a5c9736bd8a7f4730f3887774db7 100644
 --- a/crates/gpui_platform_apple/src/shaders.metal
 +++ b/crates/gpui_platform_apple/src/shaders.metal
-@@ -750,13 +750,23 @@ fragment float4 polychrome_sprite_fragment(
+@@ -747,13 +747,23 @@ fragment float4 polychrome_sprite_fragment(
      texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]]) {
    constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                            min_filter::linear);

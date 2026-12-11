@@ -1,14 +1,35 @@
 #!/usr/bin/env bash
-# Build the Flatpak from a release tarball. The manifest is a template because the tarball's stamp is
-# decided by the build: this script fills $ARCHIVE with the newest release tarball for the architecture
-# and writes the resolved manifest under target/flatpak/<arch>/. It refuses a -test artefact.
+# Personal Flatpak bundle for the owner's Surface Go (Linux x86_64), packed
+# from the tarball scripts/linux-personal.sh built: same binary, same baked
+# opencode-go key, same stamp. The key never touches this script, a file or
+# a log: linux-personal.sh pipes it from the delu-pad-personal keychain
+# service into its build container's stdin, and only the finished tarball
+# (which carries the key by design, like every personal artefact) reaches
+# the packaging container on this host. Never run the personal bundle in a
+# VM guest: the guest would hold the key. VM behaviour tests use --test-arm64
+# (a non-personal aarch64 test bundle, mock provider) instead.
 #
-#   scripts/linux-flatpak.sh [--arch aarch64|x86_64]
+#   scripts/linux-flatpak.sh                 personal x86_64 bundle to target/dist/linux
+#   scripts/linux-flatpak.sh --release [--arch x86_64|aarch64]
+#                                            non-personal dist bundle (the Flathub-base proof;
+#                                            a fresh dist build, never a -test or personal tarball)
+#   scripts/linux-flatpak.sh --test-arm64    non-personal aarch64 test bundle for the Tart VM
+#   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest matching tarball
 #
-# flatpak-builder is not installed on the Mac used for the Linux builds, so this script writes the
-# manifest and stops unless the tool is present; the Flatpak is built on a Linux machine with the
-# org.freedesktop.Platform 24.08 SDK. The queued build is one task in the rust group like the other
-# heavy builds.
+# Packaging runs in the debian + flatpak-builder image
+# (platforms/linux/Dockerfile.flatpak, --privileged for bubblewrap) under
+# OrbStack/Docker on this Mac: x86_64 under Rosetta, aarch64 native. The
+# manifest is platforms/linux/flatpak/app.delu.pad.yml (committed; it is the
+# Flathub base). Runtime and SDK come from Flathub on first run and stay in
+# the delu-pad-flatpak-cache volume. The whole run is one pueue task in the
+# rust group (docs/development/build-queue.md) through scripts/queue.sh,
+# except --reuse-binary packaging, which still queues.
+#
+# Install on the Surface Go (one-time runtime, then the bundle):
+#   flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+#   flatpak install --user -y flathub org.freedesktop.Platform/x86_64/25.08 org.freedesktop.Sdk/x86_64/25.08
+#   flatpak install --user -y ./delu-pad-<version>+<stamp>-personal-x86_64.flatpak
+#   flatpak run app.delu.pad
 set -euo pipefail
 set +x
 
@@ -17,15 +38,27 @@ root=$(cd "$here/.." && pwd)
 if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
   exec "$root/scripts/queue.sh" "$here/linux-flatpak.sh" "$@"
 fi
+export PATH="$HOME/.cargo/bin:$PATH"
+. "$root/scripts/cargo-cache.sh"
 
+mode=personal
+reuse=0
 arch=x86_64
+platform=linux/amd64
 while (( $# )); do
   case $1 in
+    --test-arm64) mode="test"; platform="linux/arm64"; arch="aarch64" ;;
+    --release) mode="release" ;;
     --arch)
-      [ -n "${2:-}" ] || { echo "--arch needs a value" >&2; exit 2; }
-      arch=$2
+      [ -n "${2:-}" ] || { echo "--arch needs a value (x86_64 or aarch64)" >&2; exit 2; }
+      case $2 in
+        x86_64 | amd64) arch=x86_64; platform=linux/amd64 ;;
+        aarch64 | arm64) arch=aarch64; platform=linux/arm64 ;;
+        *) echo "--arch: x86_64 or aarch64, got '$2'" >&2; exit 2 ;;
+      esac
       shift
       ;;
+    --reuse-binary) reuse=1 ;;
     -h | --help)
       awk 'NR > 1 && /^set -/ { exit } NR > 1 && /^#/ { sub(/^# ?/, ""); print }' "$0"
       exit 0
@@ -34,31 +67,157 @@ while (( $# )); do
   esac
   shift
 done
-case $arch in
-  arm64 | aarch64) arch=aarch64 ;;
-  amd64 | x86_64) arch=x86_64 ;;
-  *) echo "--arch: aarch64 or x86_64, got '$arch'" >&2; exit 2 ;;
-esac
+[ "$mode" != personal ] || [ "$arch" = x86_64 ] \
+  || { echo "linux-flatpak: personal bundles are x86_64 only (scripts/linux-personal.sh builds no other arch)" >&2; exit 2; }
 
+die() { echo "linux-flatpak: $*" >&2; exit 1; }
+command -v docker >/dev/null 2>&1 || die "docker is not installed"
+docker info >/dev/null 2>&1 || die "docker is not running (start OrbStack or Docker Desktop)"
+
+channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/rust-toolchain.toml" | head -1)
+[ -n "$channel" ] || die "no channel in rust-toolchain.toml"
+dockerfile=$root/platforms/linux/Dockerfile.flatpak
+[ -f "$dockerfile" ] || die "no $dockerfile"
+df_hash=$(shasum -a 256 "$dockerfile" | awk '{print $1}' | cut -c1-12)
+image="delu-pad-flatpak:$channel-$arch-$df_hash"
+cache_volume=delu-pad-flatpak-cache
 out=$root/target/dist/linux
-archive=$(find "$out" -maxdepth 1 -type f -name "delu-pad-*-${arch}.tar.gz" -print 2>/dev/null \
-  | sort | tail -1)
-[ -n "$archive" ] || { echo "no release tarball for $arch in $out" >&2; exit 1; }
-case $(basename "$archive") in *-test-*) echo "refusing a test artefact: $archive" >&2; exit 1 ;; esac
+stage=$root/target/flatpak-build/$arch
+mkdir -p "$out" "$stage"
 
-work=$root/target/flatpak/$arch
-mkdir -p "$work"
-manifest=$work/org.delu.pad.DeluPad.json
-sed "s|\$ARCHIVE|$archive|" "$root/platforms/linux/org.delu.pad.DeluPad.json.in" > "$manifest"
-echo "linux-flatpak: manifest $manifest (source $archive)"
+stamp=$("$root/scripts/version.sh" stamp); export DELU_STAMP="$stamp"
+manifest=$root/platforms/linux/flatpak/app.delu.pad.yml
+[ -f "$manifest" ] || die "no $manifest"
 
-if ! command -v flatpak-builder >/dev/null 2>&1; then
-  echo "linux-flatpak: flatpak-builder is not installed; the manifest is ready but no Flatpak was built"
-  exit 0
+tarball=''
+if (( reuse )); then
+  case "$mode" in
+    personal) want=$("$root/scripts/version.sh" artifact linux --format tar --personal --arch "$arch") ;;
+    release) want=$("$root/scripts/version.sh" artifact linux --format tar --arch "$arch") ;;
+    *) want=$("$root/scripts/version.sh" artifact linux --format tar --profile test --arch "$arch") ;;
+  esac
+  # Newest tarball of this kind: the stamp may predate a rebuild at the same minute.
+  # A release bundle refuses -test and personal artefacts outright (the old template path's rule).
+  # (pattern ifs, not case: macOS bash 3.2 misparses case inside $())
+  tarball=$(ls -t "$out"/*-"$arch".tar.gz 2>/dev/null | while read -r f; do
+    b=$(basename "$f")
+    keep=0
+    if [[ "$mode" == personal ]]; then
+      [[ "$b" == *personal* ]] && keep=1
+    elif [[ "$mode" == release ]]; then
+      if [[ "$b" != *personal* && "$b" != *-test-* ]]; then keep=1; fi
+    else
+      [[ "$b" == *-test-* ]] && keep=1
+    fi
+    [ "$keep" = 1 ] && echo "$f"
+  done | head -1 || true)
+  [ -n "$tarball" ] && [ -f "$tarball" ] || die "no reusable $arch tarball under $out (run without --reuse-binary)"
+  echo "linux-flatpak: reusing binary tarball $tarball (expected $want)"
+else
+  case "$mode" in
+    personal)
+      "$root/scripts/linux-personal.sh"
+      want=$("$root/scripts/version.sh" artifact linux --format tar --personal --arch "$arch")
+      ;;
+    release)
+      "$root/scripts/linux-build.sh" --arch "$arch"
+      want=$("$root/scripts/version.sh" artifact linux --format tar --arch "$arch")
+      ;;
+    *)
+      "$root/scripts/linux-build.sh" --arch aarch64 --profile test
+      want=$("$root/scripts/version.sh" artifact linux --format tar --profile test --arch "$arch")
+      tarball=$(ls -t "$out"/*test*"$arch".tar.gz 2>/dev/null | head -1 || true)
+      [ -n "$tarball" ] && [ -f "$tarball" ] || die "test build produced no $arch tarball under $out"
+      ;;
+  esac
+  [ "$mode" = test ] || tarball="$out/$want"
+  [ -f "$tarball" ] || die "binary tarball missing: $tarball"
 fi
 
-repo=$work/repo
-rm -rf "$repo"
-flatpak-builder --force-clean --repo "$repo" "$work/build" "$manifest"
-flatpak-builder --user --install --force-clean "$work/build" "$manifest"
-echo "linux-flatpak: built and installed org.delu.pad.DeluPad for $arch"
+bundle_name="${tarball##*/}"
+bundle_name="${bundle_name%.tar.gz}.flatpak"
+
+echo "linux-flatpak: image $image ($platform, $arch)"
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  docker build --platform "$platform" -f "$dockerfile" -t "$image" "$root/platforms/linux" \
+    2>&1 | tee "$root/target/flatpak-image-$arch.log"
+else
+  echo "linux-flatpak: image present"
+fi
+
+# Stage the packaging inputs under target/flatpak-build/<arch>: the staged
+# tarball carries the key (personal), so it lives only there (git-ignored)
+# and in the packaging container on this host.
+rm -rf "$stage/build" "$stage/repo" "$stage/appdir"
+mkdir -p "$stage/build"
+cp "$tarball" "$stage/build/delu-pad-src.tar.gz"
+cp "$root/platforms/linux/flatpak/app.delu.pad.metainfo.xml" "$stage/build/"
+
+# Packing uses flatpak build-init/build-finish/build-export/build-bundle
+# directly, not flatpak-builder: in this nested OrbStack container the
+# builder's bubblewrap seccomp filter fails (prctl PR_SET_SECCOMP EINVAL),
+# while the build-* tools need no sandbox. The runtime version and the
+# finish-args (the sandbox permissions) are read from
+# platforms/linux/flatpak/app.delu.pad.yml, the canonical Flathub source, so
+# the two cannot drift; the file layout below mirrors its build-commands.
+manifest=$root/platforms/linux/flatpak/app.delu.pad.yml
+runtime_version=$(sed -n "s/^runtime-version: *['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\} *$/\1/p" "$manifest")
+finish_args=$(awk '/^finish-args:/ { f = 1; next } f && /^  - / { sub(/^  - /, ""); printf "%s ", $0; next } f { exit }' "$manifest")
+[ -n "$runtime_version" ] || die "no runtime-version in $manifest"
+case "$finish_args" in
+  *--share=*|*--socket=*) ;;
+  *) die "no finish-args read from $manifest" ;;
+esac
+if printf '%s' "$finish_args" | grep -q '[^-a-zA-Z0-9=.,_/: ]'; then die "unexpected characters in the finish-args of $manifest: $finish_args"; fi
+echo "linux-flatpak: packing $bundle_name (runtime $runtime_version from Flathub on first run; finish-args: $finish_args)"
+docker run --rm --platform "$platform" --privileged \
+  -v "$stage:/stage" \
+  -v "$cache_volume:/var/lib/flatpak" \
+  -e DELU_BUNDLE_NAME="$bundle_name" \
+  -e DELU_ARCH="$arch" \
+  -e DELU_RUNTIME="$runtime_version" \
+  -e DELU_FINISH_ARGS="$finish_args" \
+  "$image" bash -euc '
+    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak install --system -y flathub "org.freedesktop.Platform/$DELU_ARCH/$DELU_RUNTIME" "org.freedesktop.Sdk/$DELU_ARCH/$DELU_RUNTIME"
+    rm -rf /stage/appdir /stage/repo /tmp/src
+    flatpak build-init /stage/appdir app.delu.pad org.freedesktop.Sdk org.freedesktop.Platform
+    mkdir -p /tmp/src
+    tar -xzf /stage/build/delu-pad-src.tar.gz -C /tmp/src --strip-components=1
+    # build-init layout: payload lives under files/ (the /app of the manifest)
+    install -Dm755 /tmp/src/bin/delu-pad /stage/appdir/files/bin/delu-pad
+    install -Dm755 /tmp/src/bin/delu /stage/appdir/files/bin/delu
+    install -Dm644 /tmp/src/share/applications/app.delu.pad.desktop /stage/appdir/files/share/applications/app.delu.pad.desktop
+    mkdir -p /stage/appdir/files/share/icons /stage/appdir/files/share/doc/delu-pad
+    cp -a /tmp/src/share/icons/hicolor /stage/appdir/files/share/icons/
+    install -Dm644 /tmp/src/LICENSE /tmp/src/THIRD_PARTY_NOTICES.md /tmp/src/THIRD_PARTY.md /stage/appdir/files/share/doc/delu-pad/
+    install -Dm644 /stage/build/app.delu.pad.metainfo.xml /stage/appdir/files/share/metainfo/app.delu.pad.metainfo.xml
+    # shellcheck disable=SC2086 # the finish-args are separate words, checked on the host
+    flatpak build-finish --command=delu-pad $DELU_FINISH_ARGS /stage/appdir
+    flatpak build-export /stage/repo /stage/appdir
+    flatpak build-bundle /stage/repo "/stage/$DELU_BUNDLE_NAME" app.delu.pad
+    ls -la /stage/*.flatpak
+  ' 2>&1 | tee "$root/target/flatpak-pack-$arch.log"
+
+[ -f "$stage/$bundle_name" ] || die "packaging produced no $stage/$bundle_name (see $root/target/flatpak-pack-$arch.log)"
+cp "$stage/$bundle_name" "$out/$bundle_name"
+(cd "$out" && shasum -a 256 "$bundle_name" > "$bundle_name.sha256")
+echo "linux-flatpak: bundle $out/$bundle_name"
+ls -la "$out/$bundle_name" "$out/$bundle_name.sha256"
+case "$mode" in
+  personal)
+    cat <<EOF
+linux-flatpak: install on the Surface Go:
+  flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+  flatpak install --user -y flathub org.freedesktop.Platform/x86_64/$runtime_version org.freedesktop.Sdk/x86_64/$runtime_version
+  flatpak install --user -y ./$bundle_name
+  flatpak run app.delu.pad
+EOF
+    ;;
+  test)
+    echo "linux-flatpak: test bundle for the Tart VM (scripts/vm-flatpak-test.sh); never handed over"
+    ;;
+  release)
+    echo "linux-flatpak: release bundle $bundle_name (non-personal; install with flatpak install --user ./$bundle_name)"
+    ;;
+esac

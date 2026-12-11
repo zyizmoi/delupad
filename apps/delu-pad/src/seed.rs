@@ -66,7 +66,10 @@ pub(crate) fn seed_plan(
                 }
                 // Otherwise the writer edited it: keep it.
             }
-            // Nothing at the path: a new seed file (or the writer deleted an old one).
+            // Nothing at the path: a new seed file is added, but one the old
+            // manifest shipped and the library no longer has was deleted by
+            // the writer: stay deleted (A07-07).
+            None if old.is_some_and(|o| o.files.contains_key(path)) => {}
             None => ops.push(SeedOp::Add(path.clone())),
         }
     }
@@ -145,6 +148,21 @@ mod tests {
         assert_eq!(
             seed_plan(Some(&old), &new, &disk(&[("Welcome.md", "old")])),
             [SeedOp::Add("New.md".into())]
+        );
+    }
+
+    #[test]
+    fn a_seed_the_writer_deleted_stays_deleted() {
+        let old = manifest(&[("Welcome.md", "old")], "1");
+        let new = manifest(&[("Welcome.md", "new")], "2");
+        assert!(
+            seed_plan(Some(&old), &new, &disk(&[])).is_empty(),
+            "a missing file the old seed shipped was deleted, not lost"
+        );
+        // With no old manifest there is no deletion to respect: first take adds it.
+        assert_eq!(
+            seed_plan(None, &new, &disk(&[])),
+            [SeedOp::Add("Welcome.md".into())]
         );
     }
 

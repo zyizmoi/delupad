@@ -1,0 +1,962 @@
+linux-touch: raw wl_touch and XI2 touch contacts as PlatformInput::Touch (tracker, frame batching, X11 emulation suppression), Window::last_input_was_mouse
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 44e580b49dbe8ef26a94c394cfd458281ece4f6c..e4b4be8a124cbad04f88e1e2203454ba9cee3bf2 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -4331,6 +4331,16 @@ impl Window {
+         self.last_input_modality == InputModality::Touch
+     }
+ 
++    /// Returns whether the last input event came from a mouse or trackpad pointer.
++    ///
++    /// delu: 0158 linux-touch. Keyboard input leaves the previous modality's
++    /// answer in place only via [`Self::last_input_was_keyboard`], so after a
++    /// key press both this and [`Self::last_input_was_touch`] are false; the
++    /// app uses that to keep touch density while typing.
++    pub fn last_input_was_mouse(&self) -> bool {
++        self.last_input_modality == InputModality::Mouse
++    }
++
+     /// The current state of the keyboard's capslock
+     pub fn capslock(&self) -> Capslock {
+         self.capslock
+diff --git a/crates/gpui_platform_linux/src/linux.rs b/crates/gpui_platform_linux/src/linux.rs
+index f2f615d3c67ba7bd8f5222816dccc062cc4bf58b..5838a6d5a42e842f22451ff5d5deb1c76ab29eec 100644
+--- a/crates/gpui_platform_linux/src/linux.rs
++++ b/crates/gpui_platform_linux/src/linux.rs
+@@ -8,6 +8,8 @@ mod power;
+ mod system_notifications;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ mod text_system;
++#[cfg(any(feature = "wayland", feature = "x11"))]
++mod touch;
+ #[cfg(feature = "wayland")]
+ mod wayland;
+ #[cfg(feature = "x11")]
+@@ -24,6 +26,8 @@ pub(crate) use platform::*;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(crate) use text_system::*;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
++pub(crate) use touch::*;
++#[cfg(any(feature = "wayland", feature = "x11"))]
+ pub use text_system::system_ui_font_family;
+ #[cfg(feature = "wayland")]
+ pub(crate) use wayland::*;
+diff --git a/crates/gpui_platform_linux/src/linux/touch.rs b/crates/gpui_platform_linux/src/linux/touch.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..283517db36a74e4a8442a25cecabf054d12a9e39
+--- /dev/null
++++ b/crates/gpui_platform_linux/src/linux/touch.rs
+@@ -0,0 +1,314 @@
++//! Raw-contact tracking shared by Wayland `wl_touch` and X11 XI2 touch.
++//!
++//! delu: 0158 linux-touch. Both protocols hand GPUI raw per-contact events
++//! ([`PlatformInput::Touch`]) and let GPUI core's portable recognizer turn
++//! them into taps, pans, long presses and pinches — the same split the
++//! Android backend uses (`gpui_platform_android/src/android/input.rs`).
++//! The OS raw ids (Wayland i32, X11 `(sourceid, detail)`) are reused after
++//! a contact ends, while GPUI requires a [`TouchId`] that is never reused
++//! for a later contact, so [`TouchTracker`] allocates one per contact.
++//! State is bounded by the live contacts and freed on up/cancel: no
++//! timers, no idle cost.
++
++use gpui::{Pixels, PlatformInput, Point, TouchEvent, TouchId, TouchPhase};
++use gpui_util::collections::FxHashMap;
++
++/// One live contact: its GPUI id, latest position, and the platform's
++/// routing value (the window a Wayland contact started on, or the X11
++/// window id — X11 touch events name their window on every event, but the
++/// value is kept so a device-loss cancel can still be routed).
++pub(crate) struct ActiveTouch<V> {
++    pub(crate) id: TouchId,
++    pub(crate) position: Point<Pixels>,
++    pub(crate) value: V,
++}
++
++/// Maps OS raw contact keys to [`ActiveTouch`]es for their lifetime.
++pub(crate) struct TouchTracker<K, V> {
++    next: u64,
++    active: FxHashMap<K, ActiveTouch<V>>,
++}
++
++impl<K: Copy + Eq + std::hash::Hash, V> TouchTracker<K, V> {
++    pub(crate) fn new() -> Self {
++        Self {
++            next: 0,
++            active: FxHashMap::default(),
++        }
++    }
++
++    /// Starts tracking a contact. A key that is already active keeps its
++    /// id (callers cancel the old contact first when that can happen);
++    /// its position and routing value are replaced.
++    pub(crate) fn begin(&mut self, key: K, position: Point<Pixels>, value: V) -> TouchId {
++        if let Some(active) = self.active.get_mut(&key) {
++            active.position = position;
++            active.value = value;
++            return active.id;
++        }
++        self.next += 1;
++        let id = TouchId(self.next);
++        self.active.insert(
++            key,
++            ActiveTouch {
++                id,
++                position,
++                value,
++            },
++        );
++        id
++    }
++
++
++    pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut ActiveTouch<V>> {
++        self.active.get_mut(key)
++    }
++
++    /// Records a move and returns the contact's id, or `None` for a move
++    /// of a contact that was never begun (or already ended).
++    pub(crate) fn update_position(&mut self, key: &K, position: Point<Pixels>) -> Option<TouchId> {
++        let active = self.active.get_mut(key)?;
++        active.position = position;
++        Some(active.id)
++    }
++
++    /// Stops tracking a contact, returning it so the caller can route the
++    /// final event.
++    pub(crate) fn end(&mut self, key: &K) -> Option<ActiveTouch<V>> {
++        self.active.remove(key)
++    }
++
++
++    /// Removes and returns every contact matching `predicate`, in no
++    /// particular order.
++    pub(crate) fn drain_where(
++        &mut self,
++        predicate: impl Fn(&K, &ActiveTouch<V>) -> bool,
++    ) -> Vec<(K, ActiveTouch<V>)> {
++        let keys: Vec<K> = self
++            .active
++            .iter()
++            .filter(|(key, active)| predicate(key, active))
++            .map(|(key, _)| *key)
++            .collect();
++        keys.into_iter()
++            .filter_map(|key| self.active.remove(&key).map(|active| (key, active)))
++            .collect()
++    }
++
++    /// Removes and returns all contacts, in no particular order.
++    pub(crate) fn drain(&mut self) -> Vec<(K, ActiveTouch<V>)> {
++        self.active.drain().collect()
++    }
++}
++
++/// Builds the raw touch event GPUI's recognizer consumes. Neither Linux
++/// protocol offers a predicted position or (on Wayland) a force, so both
++/// stay `None`, as on the web backend.
++pub(crate) fn touch_input(
++    id: TouchId,
++    phase: TouchPhase,
++    position: Point<Pixels>,
++) -> PlatformInput {
++    PlatformInput::Touch(TouchEvent {
++        id,
++        phase,
++        position,
++        predicted_position: None,
++        force: None,
++    })
++}
++
++/// Converts an X11 `Fp1616` fixed-point value to pixels
++/// (`value / 2^16`). The existing X11 motion path divides by `u16::MAX`,
++/// which is the same conversion to within 0.002%.
++pub(crate) fn fixed1616_to_pixels(value: i32) -> f32 {
++    value as f32 / 65536.0
++}
++
++/// One buffered raw touch update, routed to the window its contact
++/// started on.
++pub(crate) struct QueuedTouch<W> {
++    pub(crate) window: W,
++    pub(crate) id: TouchId,
++    pub(crate) phase: TouchPhase,
++    pub(crate) position: Point<Pixels>,
++}
++
++/// Wayland frame batching for `wl_touch`: updates accumulate until the
++/// compositor's `frame` event, then flush in arrival order. Repeated
++/// moves of one contact within a frame coalesce to the latest position;
++/// every other phase is kept.
++#[derive(Default)]
++pub(crate) struct TouchFrameBuffer<W> {
++    queue: Vec<QueuedTouch<W>>,
++}
++
++impl<W> TouchFrameBuffer<W> {
++    pub(crate) fn new() -> Self {
++        Self { queue: Vec::new() }
++    }
++
++    pub(crate) fn push(
++        &mut self,
++        window: W,
++        id: TouchId,
++        phase: TouchPhase,
++        position: Point<Pixels>,
++    ) {
++        if phase == TouchPhase::Moved
++            && let Some(queued) = self
++                .queue
++                .iter_mut()
++                .rev()
++                .find(|queued| queued.id == id && queued.phase == TouchPhase::Moved)
++        {
++            queued.position = position;
++            return;
++        }
++        self.queue.push(QueuedTouch {
++            window,
++            id,
++            phase,
++            position,
++        });
++    }
++
++    pub(crate) fn flush(&mut self) -> Vec<QueuedTouch<W>> {
++        std::mem::take(&mut self.queue)
++    }
++
++    /// Removes and returns the queued updates matching `predicate`, in
++    /// arrival order; the rest stays buffered.
++    pub(crate) fn extract_where(
++        &mut self,
++        predicate: impl Fn(&QueuedTouch<W>) -> bool,
++    ) -> Vec<QueuedTouch<W>> {
++        let mut extracted = Vec::new();
++        let mut kept = Vec::with_capacity(self.queue.len());
++        for queued in std::mem::take(&mut self.queue) {
++            if predicate(&queued) {
++                extracted.push(queued);
++            } else {
++                kept.push(queued);
++            }
++        }
++        self.queue = kept;
++        extracted
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use gpui::{point, px};
++
++    fn at(x: f32, y: f32) -> Point<Pixels> {
++        point(px(x), px(y))
++    }
++
++    #[test]
++    fn ids_are_never_reused_for_a_later_contact_with_the_same_raw_key() {
++        let mut tracker: TouchTracker<i32, u32> = TouchTracker::new();
++        let first = tracker.begin(7, at(0., 0.), 1);
++        let ended = tracker.end(&7).expect("contact was begun");
++        assert_eq!(ended.id, first);
++        let second = tracker.begin(7, at(5., 5.), 1);
++        assert_ne!(first, second);
++    }
++
++    #[test]
++    fn begin_on_an_active_key_keeps_the_id() {
++        let mut tracker: TouchTracker<i32, u32> = TouchTracker::new();
++        let first = tracker.begin(3, at(0., 0.), 1);
++        let again = tracker.begin(3, at(9., 9.), 2);
++        assert_eq!(first, again);
++        let active = tracker.get_mut(&3).expect("still active");
++        assert_eq!(active.position, at(9., 9.));
++        assert_eq!(active.value, 2);
++    }
++
++    #[test]
++    fn unknown_contacts_end_and_update_to_nothing() {
++        let mut tracker: TouchTracker<(u16, u32), u32> = TouchTracker::new();
++        assert!(tracker.end(&(1, 2)).is_none());
++        assert_eq!(tracker.update_position(&(1, 2), at(1., 1.)), None);
++        let id = tracker.begin((1, 2), at(0., 0.), 9);
++        assert_eq!(tracker.update_position(&(1, 2), at(4., 4.)), Some(id));
++        assert_eq!(tracker.get_mut(&(1, 2)).expect("active").position, at(4., 4.));
++    }
++
++    #[test]
++    fn drain_where_removes_only_matching_sources() {
++        let mut tracker: TouchTracker<(u16, u32), u32> = TouchTracker::new();
++        tracker.begin((1, 0), at(0., 0.), 10);
++        tracker.begin((1, 1), at(1., 1.), 10);
++        tracker.begin((2, 0), at(2., 2.), 20);
++        let drained = tracker.drain_where(|(source, _), _| *source == 1);
++        assert_eq!(drained.len(), 2);
++        assert!(tracker.get_mut(&(1, 0)).is_none());
++        assert!(tracker.get_mut(&(2, 0)).is_some());
++    }
++
++    #[test]
++    fn frame_buffer_coalesces_moves_until_frame() {
++        let mut buffer: TouchFrameBuffer<u32> = TouchFrameBuffer::new();
++        let first = TouchId(1);
++        let second = TouchId(2);
++        buffer.push(10, first, TouchPhase::Started, at(0., 0.));
++        buffer.push(10, first, TouchPhase::Moved, at(5., 0.));
++        buffer.push(10, second, TouchPhase::Started, at(50., 50.));
++        buffer.push(10, first, TouchPhase::Moved, at(9., 0.));
++        buffer.push(10, first, TouchPhase::Ended, at(9., 0.));
++        let flushed = buffer.flush();
++        let summary: Vec<(TouchId, TouchPhase, Point<Pixels>)> = flushed
++            .iter()
++            .map(|q| (q.id, q.phase, q.position))
++            .collect();
++        assert_eq!(
++            summary,
++            vec![
++                (first, TouchPhase::Started, at(0., 0.)),
++                (first, TouchPhase::Moved, at(9., 0.)),
++                (second, TouchPhase::Started, at(50., 50.)),
++                (first, TouchPhase::Ended, at(9., 0.)),
++            ]
++        );
++        assert!(buffer.flush().is_empty());
++    }
++
++    #[test]
++    fn frame_buffer_extracts_one_windows_updates() {
++        let mut buffer: TouchFrameBuffer<u32> = TouchFrameBuffer::new();
++        buffer.push(1, TouchId(1), TouchPhase::Started, at(0., 0.));
++        buffer.push(2, TouchId(2), TouchPhase::Started, at(5., 5.));
++        buffer.push(1, TouchId(1), TouchPhase::Moved, at(1., 0.));
++        let extracted = buffer.extract_where(|q| q.window == 1);
++        assert_eq!(extracted.len(), 2);
++        let left = buffer.flush();
++        assert_eq!(left.len(), 1);
++        assert_eq!(left[0].window, 2);
++    }
++
++    #[test]
++    fn fixed1616_converts_to_pixels() {
++        assert_eq!(fixed1616_to_pixels(0), 0.0);
++        assert_eq!(fixed1616_to_pixels(65536), 1.0);
++        assert_eq!(fixed1616_to_pixels(65536 * 13 + 32768), 13.5);
++        assert_eq!(fixed1616_to_pixels(-65536), -1.0);
++    }
++
++    #[test]
++    fn touch_input_is_a_raw_touch_event() {
++        match touch_input(TouchId(4), TouchPhase::Moved, at(2., 3.)) {
++            PlatformInput::Touch(event) => {
++                assert_eq!(event.id, TouchId(4));
++                assert_eq!(event.phase, TouchPhase::Moved);
++                assert_eq!(event.position, at(2., 3.));
++                assert_eq!(event.predicted_position, None);
++                assert_eq!(event.force, None);
++            }
++            other => panic!("expected touch, got {}", other.kind_name()),
++        }
++    }
++}
+diff --git a/crates/gpui_platform_linux/src/linux/wayland/client.rs b/crates/gpui_platform_linux/src/linux/wayland/client.rs
+index 9c4eec6c9351b9aa846f47cc30510234c5b797a6..463e9bee58add858440033f40fce6788a459e44d 100644
+--- a/crates/gpui_platform_linux/src/linux/wayland/client.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/client.rs
+@@ -38,7 +38,7 @@ use wayland_client::{
+     Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
+     protocol::{
+         wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
+-        wl_shm_pool, wl_surface,
++        wl_shm_pool, wl_surface, wl_touch,
+     },
+ };
+ use wayland_protocols::ext::background_effect::v1::client::{
+@@ -92,6 +92,7 @@ use crate::linux::{
+     capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
+     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
+     open_uri_internal, read_fd_with_timeout, reveal_path_internal,
++    touch::{TouchFrameBuffer, TouchTracker, touch_input},
+     wayland::{
+         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, HTML_MIME_TYPE, TEXT_MIME_TYPES},
+         cursor::Cursor,
+@@ -364,6 +365,11 @@ pub(crate) struct WaylandClientState {
+     pub compositor_gpu: Option<CompositorGpuHint>,
+     wl_seat: wl_seat::WlSeat, // TODO: Multi seat support
+     wl_pointer: Option<wl_pointer::WlPointer>,
++    wl_touch: Option<wl_touch::WlTouch>,
++    // delu: 0158 linux-touch. Live wl_touch contacts by raw id, and the
++    // updates buffered until the next `frame` event.
++    touch_tracker: TouchTracker<i32, WaylandWindowStatePtr>,
++    touch_buffer: TouchFrameBuffer<WaylandWindowStatePtr>,
+     pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
+     pinch_scale: f32,
+     wl_keyboard: Option<wl_keyboard::WlKeyboard>,
+@@ -807,6 +813,10 @@ impl WaylandClientStatePtr {
+         let client = self.get_client();
+         let mut state = client.borrow_mut();
+         let closed_window = state.windows.remove(surface_id).unwrap();
++        // delu: 0158 linux-touch. A touch that began on this surface can
++        // never end normally now; cancel it (and anything buffered for
++        // it) before the window goes away.
++        let touch_inputs = state.cancel_touches_for_window(&closed_window);
+         if let Some(window) = state.mouse_focused_window.take()
+             && !window.ptr_eq(&closed_window)
+         {
+@@ -822,6 +832,10 @@ impl WaylandClientStatePtr {
+         {
+             state.cursor_hidden_window = Some(window);
+         }
++        drop(state);
++        for (window, input) in touch_inputs {
++            window.handle_input(input);
++        }
+     }
+ }
+ 
+@@ -877,6 +891,63 @@ impl WaylandClientState {
+             scale,
+         );
+     }
++
++    // delu: 0158 linux-touch. Converts buffered wl_touch updates into
++    // inputs routed to the window each contact started on.
++    fn flush_touch(&mut self) -> Vec<(WaylandWindowStatePtr, PlatformInput)> {
++        self.touch_buffer
++            .flush()
++            .into_iter()
++            .map(|queued| {
++                (
++                    queued.window,
++                    touch_input(queued.id, queued.phase, queued.position),
++                )
++            })
++            .collect()
++    }
++
++    /// Flushes buffered updates, then cancels every live contact at its
++    /// last position (seat capability loss, compositor `cancel`).
++    fn cancel_all_touches(&mut self) -> Vec<(WaylandWindowStatePtr, PlatformInput)> {
++        let mut inputs = self.flush_touch();
++        for (_raw_id, active) in self.touch_tracker.drain() {
++            inputs.push((
++                active.value,
++                touch_input(active.id, TouchPhase::Cancelled, active.position),
++            ));
++        }
++        inputs
++    }
++
++    /// Like [`Self::cancel_all_touches`] for one departing window; other
++    /// windows' buffered updates stay buffered.
++    fn cancel_touches_for_window(
++        &mut self,
++        window: &WaylandWindowStatePtr,
++    ) -> Vec<(WaylandWindowStatePtr, PlatformInput)> {
++        let mut inputs: Vec<(WaylandWindowStatePtr, PlatformInput)> = self
++            .touch_buffer
++            .extract_where(|queued| queued.window.ptr_eq(window))
++            .into_iter()
++            .map(|queued| {
++                (
++                    queued.window,
++                    touch_input(queued.id, queued.phase, queued.position),
++                )
++            })
++            .collect();
++        for (_raw_id, active) in self
++            .touch_tracker
++            .drain_where(|_, active| active.value.ptr_eq(window))
++        {
++            inputs.push((
++                active.value,
++                touch_input(active.id, TouchPhase::Cancelled, active.position),
++            ));
++        }
++        inputs
++    }
+ }
+ 
+ /// A connection to the Wayland compositor.
+@@ -903,6 +974,9 @@ impl Drop for WaylandConnection {
+         if let Some(wl_pointer) = &state.wl_pointer {
+             wl_pointer.release();
+         }
++        if let Some(wl_touch) = &state.wl_touch {
++            wl_touch.release();
++        }
+         if let Some(cursor_shape_device) = &state.cursor_shape_device {
+             cursor_shape_device.destroy();
+         }
+@@ -1070,6 +1144,9 @@ impl WaylandConnection {
+             compositor_gpu,
+             wl_seat: seat,
+             wl_pointer: None,
++            wl_touch: None,
++            touch_tracker: TouchTracker::new(),
++            touch_buffer: TouchFrameBuffer::new(),
+             wl_keyboard: None,
+             pinch_gesture: None,
+             pinch_scale: 1.0,
+@@ -2034,6 +2111,23 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
+ 
+                 state.wl_pointer = Some(pointer);
+             }
++            // delu: 0158 linux-touch. Touch is bound per seat capability;
++            // losing it mid-contact cancels every active touch (the
++            // pointer branch above only handles gain, which is fine for a
++            // cursor but would strand touch contacts).
++            let mut touch_cancels = Vec::new();
++            if capabilities.contains(wl_seat::Capability::Touch) {
++                if state.wl_touch.is_none() {
++                    state.wl_touch = Some(seat.get_touch(qh, ()));
++                }
++            } else if let Some(wl_touch) = state.wl_touch.take() {
++                touch_cancels = state.cancel_all_touches();
++                wl_touch.release();
++            }
++            drop(state);
++            for (window, input) in touch_cancels {
++                window.handle_input(input);
++            }
+         }
+     }
+ }
+@@ -2763,6 +2857,94 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
+     }
+ }
+ 
++impl Dispatch<wl_touch::WlTouch, ()> for WaylandClientStatePtr {
++    fn event(
++        this: &mut Self,
++        _: &wl_touch::WlTouch,
++        event: wl_touch::Event,
++        _: &(),
++        _: &Connection,
++        _: &QueueHandle<Self>,
++    ) {
++        let client = this.get_client();
++        let mut state = client.borrow_mut();
++
++        // delu: 0158 linux-touch. Raw contacts go to GPUI as
++        // PlatformInput::Touch; the portable recognizer in gpui core makes
++        // taps, pans (with momentum), long presses and pinches from them,
++        // the same as on Android. Updates buffer until `frame`.
++        match event {
++            wl_touch::Event::Down {
++                serial,
++                surface,
++                id,
++                x,
++                y,
++                ..
++            } => {
++                let position = point(px(x as f32), px(y as f32));
++                let Some(window) = get_window(&mut state, &surface.id()) else {
++                    return;
++                };
++                state.serial_tracker.update_with_focused_surface(
++                    SerialKind::TouchPress,
++                    serial,
++                    Some(surface.clone()),
++                );
++                // A reused raw id must not strand the previous contact.
++                if let Some(old) = state.touch_tracker.end(&id) {
++                    state.touch_buffer.push(
++                        old.value.clone(),
++                        old.id,
++                        TouchPhase::Cancelled,
++                        old.position,
++                    );
++                }
++                let touch_id = state.touch_tracker.begin(id, position, window.clone());
++                state
++                    .touch_buffer
++                    .push(window, touch_id, TouchPhase::Started, position);
++            }
++            wl_touch::Event::Motion { id, x, y, .. } => {
++                let position = point(px(x as f32), px(y as f32));
++                if let Some(active) = state.touch_tracker.get_mut(&id) {
++                    active.position = position;
++                    let (touch_id, window) = (active.id, active.value.clone());
++                    state
++                        .touch_buffer
++                        .push(window, touch_id, TouchPhase::Moved, position);
++                }
++            }
++            wl_touch::Event::Up { id, .. } => {
++                if let Some(active) = state.touch_tracker.end(&id) {
++                    state.touch_buffer.push(
++                        active.value,
++                        active.id,
++                        TouchPhase::Ended,
++                        active.position,
++                    );
++                }
++            }
++            wl_touch::Event::Frame => {
++                let inputs = state.flush_touch();
++                drop(state);
++                for (window, input) in inputs {
++                    window.handle_input(input);
++                }
++            }
++            wl_touch::Event::Cancel => {
++                let inputs = state.cancel_all_touches();
++                drop(state);
++                for (window, input) in inputs {
++                    window.handle_input(input);
++                }
++            }
++            // Shape/orientation (seat >= 6): no GPUI consumer.
++            _ => {}
++        }
++    }
++}
++
+ impl Dispatch<zwp_pointer_gestures_v1::ZwpPointerGesturesV1, ()> for WaylandClientStatePtr {
+     fn event(
+         _this: &mut Self,
+diff --git a/crates/gpui_platform_linux/src/linux/wayland/serial.rs b/crates/gpui_platform_linux/src/linux/wayland/serial.rs
+index 5d9e31bac0e8e1a96a32f19d1e7cab310164cb0e..595eb28d5206814e3077f08c47ea06d6c57708ae 100644
+--- a/crates/gpui_platform_linux/src/linux/wayland/serial.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/serial.rs
+@@ -7,6 +7,7 @@ pub(crate) enum SerialKind {
+     InputMethod,
+     MouseEnter,
+     MousePress,
++    TouchPress,
+     KeyPress,
+ }
+ 
+@@ -60,7 +61,7 @@ impl SerialTracker {
+         self.update_with_focused_surface(kind, value, None);
+     }
+ 
+-    /// Like [`Self::update`], but for key and pointer presses also records the surface
++    /// Like [`Self::update`], but for key, pointer and touch presses also records the surface
+     /// that had focus, which activation token requests must name alongside the serial.
+     pub fn update_with_focused_surface(
+         &mut self,
+@@ -70,13 +71,15 @@ impl SerialTracker {
+     ) {
+         let serial = Serial(value);
+ 
+-        if matches!(&kind, SerialKind::KeyPress | SerialKind::MousePress) {
++        if matches!(
++            &kind,
++            SerialKind::KeyPress | SerialKind::MousePress | SerialKind::TouchPress
++        ) {
+             self.latest_press = Some(Press {
+                 serial,
+                 focused_surface,
+             });
+         }
+-
+         self.serials.insert(kind, serial);
+     }
+ 
+diff --git a/crates/gpui_platform_linux/src/linux/x11/client.rs b/crates/gpui_platform_linux/src/linux/x11/client.rs
+index 592de2c1fe7ac79bdc7ab024fdbf6676fd2a6949..d26242bc045980eafc0ca18cd0d4b304d8a770c3 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/client.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/client.rs
+@@ -56,6 +56,7 @@ use crate::linux::{
+     log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context, open_uri_internal,
+     platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
+     reveal_path_internal,
++    touch::{TouchTracker, fixed1616_to_pixels, touch_input},
+     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
+ };
+ use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
+@@ -237,6 +238,11 @@ pub struct X11ClientState {
+ 
+     pub(crate) supports_xinput_gestures: bool,
+ 
++    // delu: 0158 linux-touch. XI >= 2.2 touch events were selected on
++    // every window; emulated pointer events are dropped while true.
++    pub(crate) supports_xinput_touch: bool,
++    touch_tracker: TouchTracker<(xinput::DeviceId, u32), xproto::Window>,
++
+     pub(crate) common: Rc<RefCell<LinuxCommon>>,
+     pub(crate) clipboard: Clipboard,
+     pub(crate) clipboard_item: Option<ClipboardItem>,
+@@ -256,6 +262,7 @@ impl X11ClientStatePtr {
+             return;
+         };
+         let mut state = client.0.borrow_mut();
++        let window_ptr = state.windows.get(&x_window).map(|w| w.window.clone());
+ 
+         if let Some(window_ref) = state.windows.remove(&x_window)
+             && let Some(RefreshState::PeriodicRefresh {
+@@ -274,6 +281,20 @@ impl X11ClientStatePtr {
+             state.cursor_hidden_window = None;
+         }
+         state.cursor_styles.remove(&x_window);
++        // delu: 0158 linux-touch. Contacts on this window can never end
++        // normally now; cancel them.
++        let touch_cancels: Vec<_> = state
++            .touch_tracker
++            .drain_where(|_, active| active.value == x_window)
++            .into_iter()
++            .map(|(_key, active)| (active.id, active.position))
++            .collect();
++        drop(state);
++        if let Some(window) = window_ptr {
++            for (touch_id, position) in touch_cancels {
++                window.handle_input(touch_input(touch_id, TouchPhase::Cancelled, position));
++            }
++        }
+     }
+ 
+     pub fn update_ime_position(&self, bounds: Bounds<Pixels>) {
+@@ -402,11 +423,14 @@ impl X11Connection {
+         );
+         let supports_xinput_gestures = xinput_version.major_version > 2
+             || (xinput_version.major_version == 2 && xinput_version.minor_version >= 4);
++        let supports_xinput_touch = xinput_version.major_version > 2
++            || (xinput_version.major_version == 2 && xinput_version.minor_version >= 2);
+         log::info!(
+-            "XInput version: {}.{}, gesture support: {}",
++            "XInput version: {}.{}, gesture support: {}, touch support: {}",
+             xinput_version.major_version,
+             xinput_version.minor_version,
+             supports_xinput_gestures,
++            supports_xinput_touch,
+         );
+ 
+         let pointer_device_states =
+@@ -552,6 +576,8 @@ impl X11Connection {
+                 pointer_device_states,
+ 
+                 supports_xinput_gestures,
++                supports_xinput_touch,
++                touch_tracker: TouchTracker::new(),
+ 
+                 clipboard,
+                 clipboard_item: None,
+@@ -1242,6 +1268,17 @@ impl X11Client {
+             Event::XinputButtonPress(event) => {
+                 let window = self.get_window(event.event)?;
+                 let mut state = self.0.borrow_mut();
++                // delu: 0158 linux-touch. The server synthesizes pointer
++                // events flagged POINTER_EMULATED for touchscreen taps;
++                // with XI2 touch selected they would double every tap.
++                // Genuine devices are never flagged.
++                if state.supports_xinput_touch
++                    && event
++                        .flags
++                        .contains(xinput::PointerEventFlags::POINTER_EMULATED)
++                {
++                    return Some(());
++                }
+ 
+                 let modifiers = modifiers_from_xinput_info(event.mods);
+                 state.modifiers = modifiers;
+@@ -1321,6 +1358,14 @@ impl X11Client {
+             Event::XinputButtonRelease(event) => {
+                 let window = self.get_window(event.event)?;
+                 let mut state = self.0.borrow_mut();
++                // delu: 0158 linux-touch. See XinputButtonPress.
++                if state.supports_xinput_touch
++                    && event
++                        .flags
++                        .contains(xinput::PointerEventFlags::POINTER_EMULATED)
++                {
++                    return Some(());
++                }
+                 let modifiers = modifiers_from_xinput_info(event.mods);
+                 state.modifiers = modifiers;
+ 
+@@ -1346,6 +1391,14 @@ impl X11Client {
+             Event::XinputMotion(event) => {
+                 let window = self.get_window(event.event)?;
+                 let mut state = self.0.borrow_mut();
++                // delu: 0158 linux-touch. See XinputButtonPress.
++                if state.supports_xinput_touch
++                    && event
++                        .flags
++                        .contains(xinput::PointerEventFlags::POINTER_EMULATED)
++                {
++                    return Some(());
++                }
+                 state.restore_cursor_after_hide();
+                 if window.is_blocked() {
+                     // We want to set the cursor to the default arrow
+@@ -1436,6 +1489,24 @@ impl X11Client {
+             }
+             Event::XinputHierarchy(event) => {
+                 let mut state = self.0.borrow_mut();
++                // delu: 0158 linux-touch. A disabled touch device strands
++                // its contacts; cancel them (the window id kept per
++                // contact routes the cancel).
++                let disabled: Vec<xinput::DeviceId> = event
++                    .infos
++                    .iter()
++                    .filter(|info| !info.enabled)
++                    .map(|info| info.deviceid)
++                    .collect();
++                let mut touch_cancels = Vec::new();
++                if !disabled.is_empty() {
++                    for (_key, active) in state
++                        .touch_tracker
++                        .drain_where(|(source, _), _| disabled.contains(source))
++                    {
++                        touch_cancels.push((active.value, active.id, active.position));
++                    }
++                }
+                 // Temporarily use `state.pointer_device_states` to only store pointers that still have valid scroll values.
+                 // Any change to a device invalidates its scroll values.
+                 for info in event.infos {
+@@ -1449,6 +1520,12 @@ impl X11Client {
+                 ) {
+                     state.pointer_device_states = pointer_device_states;
+                 }
++                drop(state);
++                for (x_window, touch_id, position) in touch_cancels {
++                    if let Some(window) = self.get_window(x_window) {
++                        window.handle_input(touch_input(touch_id, TouchPhase::Cancelled, position));
++                    }
++                }
+             }
+             Event::XinputDeviceChanged(event) => {
+                 let mut state = self.0.borrow_mut();
+@@ -1514,6 +1591,78 @@ impl X11Client {
+                     phase: gpui::TouchPhase::Ended,
+                 }));
+             }
++            // delu: 0158 linux-touch. Raw XI2 contacts become
++            // PlatformInput::Touch, like wl_touch and Android; GPUI core
++            // recognizes taps, pans, long presses and pinches.
++            Event::XinputTouchBegin(event) => {
++                let window = self.get_window(event.event)?;
++                let mut state = self.0.borrow_mut();
++                state.modifiers = modifiers_from_xinput_info(event.mods);
++                let position = point(
++                    px(fixed1616_to_pixels(event.event_x) / state.scale_factor),
++                    px(fixed1616_to_pixels(event.event_y) / state.scale_factor),
++                );
++
++                if state.composing && state.ximc.is_some() {
++                    drop(state);
++                    self.reset_ime();
++                    window.handle_ime_unmark();
++                    state = self.0.borrow_mut();
++                } else if let Some(text) = state.pre_edit_text.take() {
++                    if let Some(compose_state) = state.compose_state.as_mut() {
++                        compose_state.reset();
++                    }
++                    drop(state);
++                    window.handle_ime_commit(text);
++                    state = self.0.borrow_mut();
++                }
++
++                let key = (event.sourceid, event.detail);
++                let old = state.touch_tracker.end(&key);
++                drop(state);
++                if let Some(old) = old
++                    && let Some(old_window) = self.get_window(old.value)
++                {
++                    old_window.handle_input(touch_input(
++                        old.id,
++                        TouchPhase::Cancelled,
++                        old.position,
++                    ));
++                }
++                state = self.0.borrow_mut();
++                let touch_id = state.touch_tracker.begin(key, position, event.event);
++                drop(state);
++                window.handle_input(touch_input(touch_id, TouchPhase::Started, position));
++            }
++            Event::XinputTouchUpdate(event) => {
++                let window = self.get_window(event.event)?;
++                let mut state = self.0.borrow_mut();
++                state.modifiers = modifiers_from_xinput_info(event.mods);
++                let position = point(
++                    px(fixed1616_to_pixels(event.event_x) / state.scale_factor),
++                    px(fixed1616_to_pixels(event.event_y) / state.scale_factor),
++                );
++                let key = (event.sourceid, event.detail);
++                if let Some(touch_id) = state.touch_tracker.update_position(&key, position) {
++                    drop(state);
++                    window.handle_input(touch_input(touch_id, TouchPhase::Moved, position));
++                }
++            }
++            Event::XinputTouchEnd(event) => {
++                let window = self.get_window(event.event)?;
++                let mut state = self.0.borrow_mut();
++                state.modifiers = modifiers_from_xinput_info(event.mods);
++                let position = point(
++                    px(fixed1616_to_pixels(event.event_x) / state.scale_factor),
++                    px(fixed1616_to_pixels(event.event_y) / state.scale_factor),
++                );
++                let key = (event.sourceid, event.detail);
++                if let Some(active) = state.touch_tracker.end(&key) {
++                    let touch_id = active.id;
++                    drop(state);
++                    window.handle_input(touch_input(touch_id, TouchPhase::Ended, position));
++                }
++            }
+             _ => {}
+         };
+ 
+@@ -1718,6 +1867,7 @@ impl X11Client {
+         let appearance = state.common.borrow().appearance;
+         let compositor_gpu = state.compositor_gpu.take();
+         let supports_xinput_gestures = state.supports_xinput_gestures;
++        let supports_xinput_touch = state.supports_xinput_touch;
+         let is_bgr = state
+             .resource_database
+             .get_string("Xft.rgba", "Xft.Rgba")
+@@ -1738,6 +1888,7 @@ impl X11Client {
+             appearance,
+             parent_window,
+             supports_xinput_gestures,
++            supports_xinput_touch,
+             is_bgr,
+         )?;
+         check_reply(
+diff --git a/crates/gpui_platform_linux/src/linux/x11/window.rs b/crates/gpui_platform_linux/src/linux/x11/window.rs
+index 63affe0731430cee90b6c53cc9997830102fa41f..59e6f92013b9c48f2f87621b3bc7f7e1c5ad3c28 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/window.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/window.rs
+@@ -476,6 +476,7 @@ impl X11WindowState {
+         appearance: WindowAppearance,
+         parent_window: Option<X11WindowStatePtr>,
+         supports_xinput_gestures: bool,
++        supports_xinput_touch: bool,
+         is_bgr: bool,
+     ) -> anyhow::Result<Self> {
+         // Native popups are not implemented on X11 yet. Rejecting lets callers fall back to
+@@ -734,6 +735,12 @@ impl X11WindowState {
+                         | xinput::XIEventMask::from(1u32 << xinput::GESTURE_PINCH_UPDATE_EVENT)
+                         | xinput::XIEventMask::from(1u32 << xinput::GESTURE_PINCH_END_EVENT);
+             }
++            if supports_xinput_touch {
++                // delu: 0158 linux-touch. XI2 touch contacts.
++                xi_event_mask |= xinput::XIEventMask::TOUCH_BEGIN
++                    | xinput::XIEventMask::TOUCH_UPDATE
++                    | xinput::XIEventMask::TOUCH_END;
++            }
+             check_reply(
+                 || "X11 XiSelectEvents failed.",
+                 xcb.xinput_xi_select_events(
+@@ -938,6 +945,7 @@ impl X11Window {
+         appearance: WindowAppearance,
+         parent_window: Option<X11WindowStatePtr>,
+         supports_xinput_gestures: bool,
++        supports_xinput_touch: bool,
+         is_bgr: bool,
+     ) -> anyhow::Result<Self> {
+         let ptr = X11WindowStatePtr {
+@@ -957,6 +965,7 @@ impl X11Window {
+                 appearance,
+                 parent_window,
+                 supports_xinput_gestures,
++                supports_xinput_touch,
+                 is_bgr,
+             )?)),
+             callbacks: Rc::new(RefCell::new(Callbacks::default())),

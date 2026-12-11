@@ -909,6 +909,79 @@ fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
     );
 }
 
+/// The same open note refused a second time in one session still parks its unsaved tail:
+/// the once-per-session toast is not a once-per-session rescue (A07-01).
+#[gpui::test]
+fn a_second_non_utf8_refusal_still_parks_the_unsaved_tail(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    const ORIGINAL: &[u8] = b"# Parking\n\nCities copy the same parking quota.\n";
+    let (ws, cx) = open_bytes_with(cx, &[("Parking.md", ORIGINAL)], true);
+    cx.simulate_keystrokes("x");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| assert!(w.unsaved, "a change is pending"));
+    let path = ws.read_with(cx, |w, _| {
+        w.current
+            .as_deref()
+            .and_then(|id| w.store.file_path(id))
+            .expect("the open note's file")
+    });
+    let first_bytes = utf16("Parking");
+    std::fs::write(&path, &first_bytes).expect("another program wrote it");
+    assert!(ws.update(cx, |w, cx| w.flush(cx)));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.unsaved, "the first refusal parked the tail")
+    });
+    // Converted back to UTF-8: the note unlocks, though its path stays announced.
+    std::fs::write(&path, ORIGINAL).expect("converted back");
+    assert!(ws.update(cx, |w, cx| w.refresh_external(None, cx)));
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert!(!ed.locked && !ed.read_only, "the note is editable again");
+    });
+    // Type again, then the file turns non-UTF-8 a second time.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut last = None;
+            e.core.doc.for_each_block(|b| {
+                if b.kind.has_text() {
+                    last = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = last.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            e.core.insert_text("secondtail");
+        });
+        w.unsaved = true;
+        w.schedule_save(window, cx);
+    });
+    let second_bytes = utf16("# Parking again\n");
+    std::fs::write(&path, &second_bytes).expect("another program wrote it again");
+    assert!(ws.update(cx, |w, cx| w.flush(cx)));
+    ws.read_with(cx, |w, cx| {
+        assert!(!w.unsaved, "the second refusal parked the tail too");
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert!(ed.read_only && ed.locked, "the editor is read only again");
+        let id = w.current.clone().expect("the open note");
+        let versions = w.store.versions(&id);
+        let newest = versions.first().expect("a kept version");
+        let text = w
+            .store
+            .version_document(&id, &newest.name)
+            .expect("the kept version")
+            .plain_text();
+        assert!(
+            text.contains("secondtail"),
+            "the unsaved tail is in version history: {text:?}"
+        );
+    });
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        second_bytes,
+        "the file is untouched"
+    );
+}
+
 /// The four effects have a Playful path and an instant one; these tests take the
 /// Playful path. Another test running beside this one may leave the process-wide
 /// level elsewhere, so each sets it here.
@@ -2024,5 +2097,122 @@ fn the_folder_fold_waits_for_the_first_listing(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.view),
         View::Folder,
         "the fold applies once the listing has landed"
+    );
+}
+
+/// Design-notes 11.6: pinch belongs to the Graph, never to text (text size
+/// is a setting). There is no pinch handler on the editor at all, so the
+/// touch recognizer's two-finger pinch — the same `PinchEvent` a trackpad
+/// sends — zooms nothing either.
+#[gpui::test]
+fn a_touch_pinch_on_text_does_not_zoom_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Title\n\nFirst paragraph for the pinch test, long enough to lay out over several lines in the editor pane today.\n\nSecond paragraph follows here with more words to fill the page out.\n",
+    );
+    draw(cx, &ws, (1280., 800.));
+    draw(cx, &ws, (1280., 800.));
+    let before = crate::settings::prefs().doc_size.clone();
+    let (block, _) = text_block(&ws, cx);
+    let centre = caret_point(&ws, cx, block, 10);
+    let (cx0, cy0) = (f32::from(centre.x), f32::from(centre.y));
+    let touch = |id: u64, phase, x: f32, y: f32| gpui::TouchEvent {
+        id: gpui::TouchId(id),
+        phase,
+        position: gpui::point(px(x), px(y)),
+        predicted_position: None,
+        force: None,
+    };
+    cx.simulate_event(touch(1, gpui::TouchPhase::Started, cx0 - 30., cy0));
+    cx.simulate_event(touch(2, gpui::TouchPhase::Started, cx0 + 30., cy0));
+    // Spread the fingers 60 -> 380 px: unguarded, the accumulated pinch
+    // delta would zoom the text in several steps.
+    for i in 1..=8 {
+        let spread = 30. + 20. * i as f32;
+        cx.simulate_event(touch(1, gpui::TouchPhase::Moved, cx0 - spread, cy0));
+        cx.simulate_event(touch(2, gpui::TouchPhase::Moved, cx0 + spread, cy0));
+    }
+    cx.simulate_event(touch(1, gpui::TouchPhase::Ended, cx0 - 190., cy0));
+    cx.simulate_event(touch(2, gpui::TouchPhase::Ended, cx0 + 190., cy0));
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(
+        crate::settings::prefs().doc_size,
+        before,
+        "a touch pinch on text zooms nothing: text size is a setting"
+    );
+}
+
+/// The same gesture from a trackpad (a plain `PinchEvent`, no touch
+/// modality) does nothing either: the handler is gone, not gated.
+#[gpui::test]
+fn a_trackpad_pinch_on_text_does_not_zoom_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Title\n\nFirst paragraph for the pinch test, long enough to lay out over several lines in the editor pane today.\n\nSecond paragraph follows here with more words to fill the page out.\n",
+    );
+    draw(cx, &ws, (1280., 800.));
+    draw(cx, &ws, (1280., 800.));
+    let before = crate::settings::prefs().doc_size.clone();
+    let (block, _) = text_block(&ws, cx);
+    let centre = caret_point(&ws, cx, block, 10);
+    cx.simulate_event(gpui::PinchEvent {
+        position: centre,
+        delta: 0.4,
+        modifiers: gpui::Modifiers::default(),
+        phase: gpui::TouchPhase::Moved,
+    });
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(
+        crate::settings::prefs().doc_size,
+        before,
+        "a trackpad pinch over the note zooms nothing: text size is a setting"
+    );
+}
+
+/// The web form of the same gesture: a browser reports a trackpad pinch as
+/// a Ctrl+wheel `ScrollEvent`. Over text it must do nothing — no zoom, and
+/// no scroll either (the Capture swallow in the editor's paint; the page
+/// itself is gpui_web's preventDefault at the platform layer).
+#[gpui::test]
+fn a_ctrl_wheel_over_text_neither_zooms_nor_scrolls_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Title\n\nFirst paragraph for the pinch test, long enough to lay out over several lines in the editor pane today.\n\nSecond paragraph follows here with more words to fill the page out.\n\nThird paragraph piling on words so the note runs past the bottom of the pane today.\n\nFourth paragraph with still more words, and a fifth clause to keep the page full.\n\nFifth paragraph piling on, so a wheel that fell through would have somewhere to scroll.\n\nSixth paragraph, seventh sentence's worth of words to fill the last of the pane.\n",
+    );
+    draw(cx, &ws, (1280., 800.));
+    draw(cx, &ws, (1280., 800.));
+    let before = crate::settings::prefs().doc_size.clone();
+    let (block, _) = text_block(&ws, cx);
+    let centre = caret_point(&ws, cx, block, 10);
+    for modifiers in [
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+        gpui::Modifiers {
+            platform: true,
+            ..Default::default()
+        },
+    ] {
+        for _ in 0..6 {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: centre,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-480.))),
+                modifiers,
+                ..Default::default()
+            });
+        }
+        draw(cx, &ws, (1280., 800.));
+    }
+    let after = caret_point(&ws, cx, block, 10);
+    assert_eq!(
+        crate::settings::prefs().doc_size,
+        before,
+        "a modifier wheel over the note zooms nothing: text size is a setting"
+    );
+    assert!(
+        (f32::from(after.x) - f32::from(centre.x)).abs() < 0.01
+            && (f32::from(after.y) - f32::from(centre.y)).abs() < 0.01,
+        "a modifier wheel over the note scrolls nothing either: {centre:?} -> {after:?}"
     );
 }

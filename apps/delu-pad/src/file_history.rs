@@ -284,28 +284,6 @@ impl Workspace {
         token
     }
 
-    /// A step that only places things (`Places`): undone and redone at once, without the libraries' file history.
-    pub(crate) fn remember_places(&mut self, places: Places, label: &'static str) {
-        if places.pins.is_empty() && places.tops.is_none() {
-            return;
-        }
-        self.file_history.next += 1;
-        let token = self.file_history.next;
-        self.file_history.undo.push(Record {
-            token,
-            label,
-            changes: vec![],
-            entries: vec![],
-            across: vec![],
-            tops: vec![],
-            places,
-        });
-        if self.file_history.undo.len() > 100 {
-            self.file_history.undo.remove(0);
-        }
-        self.file_history.redo.clear();
-    }
-
     /// `Places` back (undo) or again (redo): a pin no longer pinned stays as it is.
     fn apply_places(
         &mut self,
@@ -480,26 +458,20 @@ impl Workspace {
             return;
         }
         if self.tree_writes_pending() {
+            // Woken by the queue landing instead of a 12 ms timer poll (A07-10):
+            // `after_tree_writes` runs this once nothing is pending.
             self.file_history.busy = true;
-            cx.spawn_in(window, async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(12))
-                        .await;
-                    let ready = this.update(cx, |w, _| !w.tree_writes_pending());
-                    match ready {
-                        Ok(false) => continue,
-                        Err(_) => return,
-                        Ok(true) => break,
-                    }
-                }
-                let _ = this.update_in(cx, |w, window, cx| {
-                    w.file_history.busy = false;
-                    w.run_file_history(window, cx);
-                    cx.notify();
-                });
-            })
-            .detach();
+            let queued = self.after_tree_writes(|w, window, cx| {
+                w.file_history.busy = false;
+                w.run_file_history(window, cx);
+                cx.notify();
+            });
+            if !queued {
+                // Landed between the check and the queue (same thread: only a
+                // re-entrant settle could), so go on now.
+                self.file_history.busy = false;
+                return self.run_file_history(window, cx);
+            }
             cx.notify();
             return;
         }

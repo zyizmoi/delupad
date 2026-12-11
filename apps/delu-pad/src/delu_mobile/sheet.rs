@@ -71,6 +71,19 @@ pub(crate) fn release(from: Detent, dy: f32, h: f32, content_h: f32) -> Release 
     }
 }
 
+/// Predictive Back preview (delu 0154): how far a sheet travels down at gesture
+/// `progress` (0..=1) through its own `height`. Commit closes it; cancel returns
+/// it (the caller drops the offset).
+pub(crate) fn back_dy(progress: f32, height: f32) -> f32 {
+    progress.clamp(0., 1.) * height.max(0.)
+}
+
+/// Predictive Back preview for the drawer (delu 0154): how far out it is (0 shut,
+/// 1 open) at gesture `progress` — the mirror image, since Back closes it.
+pub(crate) fn back_p(progress: f32) -> f32 {
+    (1. - progress).clamp(0., 1.)
+}
+
 /// Which part of a drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DragPhase {
@@ -300,5 +313,25 @@ mod tests {
             release(Detent::Content, -10., 400., 400.),
             Release::Settle(Detent::Content)
         );
+    }
+
+    #[test]
+    fn predictive_preview_maps_progress_through_the_surface() {
+        // Sheets travel their own height; the drawer mirrors between shut and open.
+        assert_eq!(back_dy(0., 300.), 0.);
+        assert_eq!(back_dy(0.5, 300.), 150.);
+        assert_eq!(back_dy(1., 300.), 300.);
+        assert_eq!(back_p(0.), 1.);
+        assert_eq!(back_p(1.), 0.);
+        assert_eq!(back_p(0.25), 0.75);
+    }
+
+    #[test]
+    fn predictive_preview_clamps_out_of_range_progress() {
+        assert_eq!(back_dy(1.5, 300.), 300.);
+        assert_eq!(back_dy(-0.5, 300.), 0.);
+        assert_eq!(back_dy(0.5, -10.), 0.);
+        assert_eq!(back_p(2.), 0.);
+        assert_eq!(back_p(-1.), 1.);
     }
 }

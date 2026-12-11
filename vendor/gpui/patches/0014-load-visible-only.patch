@@ -8,10 +8,10 @@ longer decoded up front; pixels, sizes and animation are unchanged.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/elements/image_cache.rs b/crates/gpui/src/elements/image_cache.rs
-index 3d9d4ce6113ad88d4658f8eef770c2bc20937699..566a6d64c56a8c70a1d656e4d0acda6534683f13 100644
+index 615b6826ebae8e84c81ec960e16defadd6c3494c..afcffa3172bbbbf93322cf729680d26201cc302f 100644
 --- a/crates/gpui/src/elements/image_cache.rs
 +++ b/crates/gpui/src/elements/image_cache.rs
-@@ -23,6 +23,7 @@ pub fn image_cache(image_cache_provider: impl ImageCacheProvider) -> ImageCacheE
+@@ -24,6 +24,7 @@ pub fn image_cache(image_cache_provider: impl ImageCacheProvider) -> ImageCacheE
  #[derive(Clone)]
  pub struct AnyImageCache {
      image_cache: AnyEntity,
@@ -19,7 +19,7 @@ index 3d9d4ce6113ad88d4658f8eef770c2bc20937699..566a6d64c56a8c70a1d656e4d0acda65
      load_fn: fn(
          image_cache: &AnyEntity,
          resource: &Resource,
-@@ -36,11 +37,21 @@ impl<I: ImageCache> From<Entity<I>> for AnyImageCache {
+@@ -37,11 +38,21 @@ impl<I: ImageCache> From<Entity<I>> for AnyImageCache {
          Self {
              image_cache: image_cache.into_any(),
              load_fn: any_image_cache::load::<I>,
@@ -41,7 +41,7 @@ index 3d9d4ce6113ad88d4658f8eef770c2bc20937699..566a6d64c56a8c70a1d656e4d0acda65
      /// Load an image given a resource
      /// returns the result of loading the image if it has finished loading, or None if it is still loading
      pub fn load(
-@@ -56,6 +67,14 @@ impl AnyImageCache {
+@@ -57,6 +68,14 @@ impl AnyImageCache {
  mod any_image_cache {
      use super::*;
  
@@ -56,7 +56,7 @@ index 3d9d4ce6113ad88d4658f8eef770c2bc20937699..566a6d64c56a8c70a1d656e4d0acda65
      pub(crate) fn load<I: 'static + ImageCache>(
          image_cache: &AnyEntity,
          resource: &Resource,
-@@ -187,6 +206,11 @@ impl ImageCacheItem {
+@@ -188,6 +207,11 @@ impl ImageCacheItem {
  /// An object that can handle the caching and unloading of images.
  /// Implementations of this trait should ensure that images are removed from all windows when they are no longer needed.
  pub trait ImageCache: 'static {
@@ -69,10 +69,10 @@ index 3d9d4ce6113ad88d4658f8eef770c2bc20937699..566a6d64c56a8c70a1d656e4d0acda65
      /// returns the result of loading the image if it has finished loading, or None if it is still loading
      fn load(
 diff --git a/crates/gpui/src/elements/img.rs b/crates/gpui/src/elements/img.rs
-index 6cc5db89ab0e80be3440b9b1c3883fae563a245a..612d8e73294821872a1412b13ccb832bc9ba18e4 100644
+index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..1abfbe16c379e4e8b9c8f555e2e25ad601a9daef 100644
 --- a/crates/gpui/src/elements/img.rs
 +++ b/crates/gpui/src/elements/img.rs
-@@ -190,6 +190,7 @@ pub struct Img {
+@@ -205,6 +205,7 @@ pub struct Img {
      source: ImageSource,
      style: ImageStyle,
      image_cache: Option<AnyImageCache>,
@@ -80,7 +80,7 @@ index 6cc5db89ab0e80be3440b9b1c3883fae563a245a..612d8e73294821872a1412b13ccb832b
  }
  
  /// Create a new image element.
-@@ -200,10 +201,18 @@ pub fn img(source: impl Into<ImageSource>) -> Img {
+@@ -215,10 +216,18 @@ pub fn img(source: impl Into<ImageSource>) -> Img {
          source: source.into(),
          style: ImageStyle::default(),
          image_cache: None,
@@ -99,7 +99,7 @@ index 6cc5db89ab0e80be3440b9b1c3883fae563a245a..612d8e73294821872a1412b13ccb832b
      /// A list of all format extensions currently supported by this img element
      pub fn extensions() -> &'static [&'static str] {
          // This is the list in [image::ImageFormat::from_extension] + `svg`
-@@ -301,13 +310,19 @@ impl Element for Img {
+@@ -316,13 +325,19 @@ impl Element for Img {
                  |mut style, window, cx| {
                      let mut replacement_id = None;
  
@@ -126,7 +126,7 @@ index 6cc5db89ab0e80be3440b9b1c3883fae563a245a..612d8e73294821872a1412b13ccb832b
                          Some(Ok(data)) => {
                              let frame_count = data.frame_count();
                              let max_frame_index = frame_count.saturating_sub(1);
-@@ -473,6 +488,12 @@ impl Element for Img {
+@@ -488,6 +503,12 @@ impl Element for Img {
              window,
              cx,
              |style, window, cx| {
@@ -139,7 +139,7 @@ index 6cc5db89ab0e80be3440b9b1c3883fae563a245a..612d8e73294821872a1412b13ccb832b
                  if let Some(Ok(data)) = source.use_data(
                      self.image_cache
                          .clone()
-@@ -550,7 +571,7 @@ impl ImageSource {
+@@ -565,7 +586,7 @@ impl ImageSource {
          match self {
              ImageSource::Resource(resource) => {
                  if let Some(cache) = cache {

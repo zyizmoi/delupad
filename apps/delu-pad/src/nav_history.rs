@@ -775,20 +775,25 @@ pub fn menu() -> Menu {
     }
 }
 
+/// Whether `p` is still in `entries` to open: a note that is a note, a
+/// folder that is a folder. The one existence test behind `nav_exists`,
+/// `step` and the arrow tooltips (A13-11).
+fn place_exists(entries: &[crate::store::Entry], p: &Place) -> bool {
+    match p {
+        Place::Note(id) => entries
+            .iter()
+            .any(|e| e.id == *id && e.meta.folder.is_none()),
+        Place::Folder(id) => entries
+            .iter()
+            .any(|e| e.id == *id && e.meta.folder.is_some()),
+        _ => true,
+    }
+}
+
 impl Workspace {
-    /// Whether `p` is still there to open: a note that is a note, a folder that is a folder.
+    /// Whether `p` is still there to open (see [`place_exists`]).
     pub(crate) fn nav_exists(&self, p: &Place) -> bool {
-        match p {
-            Place::Note(id) => self
-                .entries
-                .iter()
-                .any(|e| e.id == *id && e.meta.folder.is_none()),
-            Place::Folder(id) => self
-                .entries
-                .iter()
-                .any(|e| e.id == *id && e.meta.folder.is_some()),
-            _ => true,
-        }
+        place_exists(&self.entries, p)
     }
 
     /// What the main pane shows now.
@@ -1100,16 +1105,7 @@ impl Workspace {
     fn step(&mut self, dir: Dir, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.nav_menu = None;
         let entries = &self.entries;
-        let exists = |p: &Place| match p {
-            Place::Note(id) => entries
-                .iter()
-                .any(|e| e.id == *id && e.meta.folder.is_none()),
-            Place::Folder(id) => entries
-                .iter()
-                .any(|e| e.id == *id && e.meta.folder.is_some()),
-            _ => true,
-        };
-        let target = self.nav.target(dir, n, exists);
+        let target = self.nav.target(dir, n, |p| place_exists(entries, p));
         // the browser's history is the stack on the web: it steps, popstate tells the app. With no
         // entry of ours before it, the step is the default page, an in-app move: a browser step
         // would leave the app (QA 54 B: a fresh note's Back did nothing).
@@ -1613,7 +1609,18 @@ impl Workspace {
                 let _ = me.update(cx, |w, cx| w.android_back(window, cx));
             });
         });
-        // Enablement is state, synced every render (`sync_android_back_enabled`): enabled
+        // delu 0152: the same sync on every insets change (IME edges), so re-enabling
+        // after the keyboard hides does not wait for a frame to render.
+        let me = cx.entity().downgrade();
+        let handle = window.window_handle();
+        let mut app = cx.to_async();
+        window.set_back_sync_handler(move || {
+            let me = me.clone();
+            let _ = app.update_window(handle, move |_, window, cx| {
+                let _ = me.update(cx, |w, cx| w.sync_android_back_enabled(window, cx));
+            });
+        });
+        // Enablement is state (`sync_android_back_enabled`, from render and from the insets sync above): enabled
         // while Back has in-app work and the IME is down, disabled at the root and under
         // the keyboard, where the system owns Back (IME hide, predictive back-to-home).
         // The always-enabled handler this replaced existed because an unhandled legacy
@@ -1661,7 +1668,9 @@ impl Workspace {
     /// Push the current Back enablement to the platform when it changed (delu 0151): one
     /// pure decision (`back_callback_enabled`) over the step, a held drag and the IME's
     /// inset, so the system is only ever offered Back the app would not handle. Called
-    /// from install and every render; the cached value keeps the JNI call to real changes.
+    /// from install, every render, and every insets change (delu 0152: the IME edge must
+    /// re-evaluate without waiting for a frame); the cached value keeps the JNI call to
+    /// real changes.
     pub(crate) fn sync_android_back_enabled(
         &mut self,
         window: &mut Window,
@@ -2269,6 +2278,26 @@ mod tests {
                 "{step:?} drag={drag} ime={ime}"
             );
         }
+    }
+
+    /// The IME edge (delu 0152): with a note on screen, enablement must flip off the
+    /// moment the keyboard rises and back on the moment it hides — the second Back in a
+    /// quick Back, Back must land in the app (the library step), not fall through to the
+    /// system. The sync that pushes these edges runs on insets changes as well as renders;
+    /// this pins the decision at each edge of the transition.
+    #[test]
+    fn back_enablement_flips_at_the_ime_edge() {
+        use super::back_callback_enabled;
+        use BackStep::*;
+        // Keyboard rises over a note: Back is the IME's (hide it), ours goes off.
+        assert!(!back_callback_enabled(Library, false, true));
+        assert!(!back_callback_enabled(CloseLayer, false, true));
+        // Keyboard hides: the very next Back is ours again, at every step.
+        assert!(back_callback_enabled(Library, false, false));
+        assert!(back_callback_enabled(CloseLayer, false, false));
+        assert!(back_callback_enabled(History, false, false));
+        // And at the root the edge changes nothing: still the system's.
+        assert!(!back_callback_enabled(Unhandled, false, false));
     }
 
     #[test]

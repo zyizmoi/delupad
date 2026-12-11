@@ -1,4 +1,5 @@
-//! 设置: preferences (`.delu/library/preferences.json` in the library) and the
+//! 设置: preferences (`preferences.json` in `Store::settings_dir()`, this computer's app settings
+//! folder; the document theme, font and size go with the top-level folder's own look) and the
 //! settings view — a category list in the sidebar, one page per category,
 //! each page a column of grouped rows. Only what a
 //! user really needs to change lives here.
@@ -96,6 +97,11 @@ pub fn paragraph_focus() -> bool {
     {
         PARAGRAPH_FOCUS.load(Ordering::Relaxed)
     }
+}
+/// Titles travel is on (empty is the default; "off" turns it off). The Motion level
+/// gates it separately (Playful only, in `title_travel::eligible`).
+pub fn title_travel_on() -> bool {
+    prefs().title_travel != "off"
 }
 /// A UI string: Delu Pad is English-only, so this is `en`. The first argument is the upstream
 /// (Delu Pad) Chinese key, kept so call sites stay mergeable.
@@ -200,6 +206,11 @@ pub struct Preferences {
     /// black; empty (the default) is today's warm dark. A new key: no schema bump.
     #[serde(default)]
     pub dark_style: String,
+    /// Title travels (docs/plans/title-travels.md): empty (the default) is on, "off" is off.
+    /// A new key needs no schema bump: a missing key takes this default. Playful only
+    /// either way (the Motion level gates it in `title_travel::eligible`).
+    #[serde(default)]
+    pub title_travel: String,
     /// 快捷新建 (⌘N) 的默认类型: "doc", "markdown", or empty to repeat the last one.
     pub new_default: String,
     /// The type last created from the 新建 menu: "doc" or "markdown" (empty before any).
@@ -340,6 +351,7 @@ impl Default for Preferences {
             motion: String::new(),
             paper: String::new(),
             dark_style: String::new(),
+            title_travel: String::new(),
             new_default: String::new(),
             last_new: String::new(),
             search_engine: String::new(),
@@ -434,13 +446,46 @@ fn page_consent(cleared: &AtomicBool, page: bool, loaded: &mut bool) {
     }
 }
 
+/// Reads a JSON settings file. A missing file is `None`. A file that cannot be read or parsed is
+/// logged, and one that does not parse is moved aside to `<name>.bad` (replacing an older one),
+/// so the defaults used in its place never overwrite it on the next save (A06-02).
+pub(crate) fn read_json_or_set_aside<T: serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
+    let bytes = match delu_doc::vfs::read(p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            log::warn!("settings: reading {}: {e}", p.display());
+            return None;
+        }
+    };
+    match serde_json::from_slice::<T>(&bytes) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let bad = p.with_file_name(format!("{name}.bad"));
+            match delu_doc::vfs::rename(p, &bad) {
+                Ok(()) => log::warn!(
+                    "settings: {} does not parse ({e}); kept as {} and using defaults",
+                    p.display(),
+                    bad.display()
+                ),
+                Err(r) => log::warn!(
+                    "settings: {} does not parse ({e}); could not set it aside: {r}",
+                    p.display()
+                ),
+            }
+            None
+        }
+    }
+}
+
 /// The preferences: this computer's (应用级), the document theme, font and
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
 pub fn load() {
-    let mut p = delu_doc::vfs::read(path())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Preferences>(&b).ok())
-        .unwrap_or_default();
+    let mut p = read_json_or_set_aside::<Preferences>(&path()).unwrap_or_default();
     if let Some(root) = look_dir() {
         let look = crate::store::Store::look_at(&root);
         let d = Preferences::default();
@@ -582,7 +627,7 @@ fn load_downloaded(family: &str, cx: &App) {
         return;
     }
     if fd::on_disk(&e.id) {
-        fd::want(&e.id, fd::Mode::Cache);
+        fd::want(&e.id);
     }
 }
 
@@ -610,12 +655,8 @@ pub fn font_changed(cx: &mut App) {
         .active_window()
         .or_else(|| cx.windows().first().copied())
         .and_then(|w| w.downcast::<Workspace>());
-    // Picked from a cache that turned out damaged: download it after all.
-    if !c.ok && c.error.is_none() && pending.is_some() {
-        *PENDING_DOC.lock().unwrap() = pending;
-        fd::want(&c.id, fd::Mode::Now);
-        return;
-    }
+    // A cache that turned out damaged or gone is not retried: nothing downloads (A06-06), and
+    // asking again would loop. The pick is dropped with the toast below.
     if !c.ok {
         if pending.is_some()
             && let Some(w) = ws
@@ -658,6 +699,11 @@ pub fn font_changed(cx: &mut App) {
 /// and dialogs follow it); empty follows the system.
 pub fn apply_appearance(pref: &str) {
     #[cfg(target_os = "macos")]
+    // SAFETY: called on the main thread (startup and settings handlers), where AppKit may be
+    // used. NSApplication.sharedApplication is the process singleton; NSString and
+    // NSAppearance class methods take a valid NUL-terminated C string (a `c""` literal) and
+    // return autoreleased objects or nil; setAppearance: accepts nil (follow the system), and a
+    // message to a nil receiver is a no-op in Objective-C.
     unsafe {
         use objc::runtime::Object;
         use objc::{class, msg_send, sel, sel_impl};
@@ -905,6 +951,29 @@ pub(crate) fn clear_prefs_for_test() {
     TEST_PREFS.with(|t| *t.borrow_mut() = None);
 }
 
+/// Reads the preferences without copying them: for paint paths that need one field (A06-07).
+/// `f` must not call [`set_prefs_for_test`], [`save`] or anything that writes them.
+pub fn with_prefs<R>(f: impl FnOnce(&Preferences) -> R) -> R {
+    #[cfg(test)]
+    {
+        TEST_PREFS.with(|t| match t.borrow().as_ref() {
+            Some(p) => f(p),
+            None => f(&Preferences::default()),
+        })
+    }
+    #[cfg(not(test))]
+    {
+        if PREFS.read().unwrap().is_none() {
+            load();
+        }
+        let guard = PREFS.read().unwrap();
+        match guard.as_ref() {
+            Some(p) => f(p),
+            None => f(&Preferences::default()),
+        }
+    }
+}
+
 pub fn prefs() -> Preferences {
     #[cfg(test)]
     {
@@ -987,11 +1056,29 @@ pub(crate) fn refresh_all(this: &mut Workspace, cx: &mut Context<Workspace>) {
 /// A theme file in the user's editor; scripted runs only log it (they must
 /// not start other apps).
 fn open_in_editor(p: &std::path::Path, cx: &mut App) {
+    // Android rejects file:// URIs from apps (V02-13); its Edit CSS button is hidden.
+    if cfg!(target_os = "android") {
+        return;
+    }
     if crate::devtools::scripted() {
         eprintln!("devtools: open {}", p.display());
         return;
     }
-    cx.open_url(&format!("file://{}", p.display()));
+    cx.open_url(&file_url(p));
+}
+
+/// A `file://` URL for `p`, percent-encoded so a space or other reserved character in the path
+/// survives (A06-11).
+fn file_url(p: &std::path::Path) -> String {
+    let mut url = String::from("file://");
+    for b in p.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            url.push(char::from(b));
+        } else {
+            let _ = std::fmt::Write::write_fmt(&mut url, format_args!("%{b:02X}"));
+        }
+    }
+    url
 }
 
 // ---- the view
@@ -1494,8 +1581,9 @@ fn font_row(
     }
     let picked = family.eq_ignore_ascii_case(current);
     let status = match e {
+        // Read from the cache, never downloaded: there is no progress to show.
         Some(e) if fd::pending(&e.id) => {
-            small(format!("{:.0}%", fd::progress(&e.id) * 100.)).into_any_element()
+            small(tr("读取中…", "Loading…").to_string()).into_any_element()
         }
         Some(e) if !here => {
             let mb = e.size() as f64 / 1e6;
@@ -2483,7 +2571,7 @@ impl Workspace {
                 if crate::font_downloads::on_disk(&e.id)
                     && crate::font_downloads::fonts(&e.id).is_none()
                 {
-                    crate::font_downloads::want(&e.id, crate::font_downloads::Mode::Cache);
+                    crate::font_downloads::want(&e.id);
                 }
             }
         }
@@ -2872,14 +2960,7 @@ impl Workspace {
             return self.pick_font(family, FontTarget::Doc, window, cx);
         }
         *PENDING_DOC.lock().unwrap() = Some(id.to_string());
-        fd::want(
-            id,
-            if fd::on_disk(id) {
-                fd::Mode::Cache
-            } else {
-                fd::Mode::Now
-            },
-        );
+        fd::want(id);
         cx.notify();
     }
 
@@ -3486,7 +3567,9 @@ impl Workspace {
     }
 
     fn appearance_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let current = prefs().theme_id();
+        // One copy of the preferences per draw, not one per row (A06-07).
+        let pr = prefs();
+        let current = pr.theme_id();
         let list = themes::themes();
         let sel = list
             .iter()
@@ -3548,12 +3631,12 @@ impl Workspace {
                 .or_else(|| list.first())
                 .map(|t| sample_page(t, PAGE_S))
         };
-        let size_label = if prefs().doc_size.is_empty() || prefs().doc_size == "default" {
+        let size_label = if pr.doc_size.is_empty() || pr.doc_size == "default" {
             "default".to_owned()
         } else {
             format!(
                 "{} pt",
-                themes::doc_size_pt(&prefs().doc_size, themes::active().num("page.size"))
+                themes::doc_size_pt(&pr.doc_size, themes::active().num("page.size"))
             )
         };
         let sample = div()
@@ -3588,13 +3671,13 @@ impl Workspace {
             .gap(px(SECTION_GAP))
             .child(group("group-appearance", None, vec![
                 row(tr("外观", "Appearance"), None, {
-                    let at = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
+                    let at = match pr.appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
                     segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
                         |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
                 }).into_any_element(),
                 {
                     let dark_look = resolved_look(
-                        &prefs().appearance,
+                        &pr.appearance,
                         matches!(
                             cx.window_appearance(),
                             WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -3605,7 +3688,7 @@ impl Workspace {
                     } else {
                         tr("浅色外观时不用。", "Used when the look is dark.").into()
                     }),
-                        segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if prefs().dark_style == "black" { 1 } else { 0 },
+                        segmented_off("dark-style", &[tr("暖色", "Warm"), tr("纯黑", "Black")], if pr.dark_style == "black" { 1 } else { 0 },
                             !dark_look,
                             |w, i, cx| w.set_pref(|p| p.dark_style = ["", "black"][i].into(), cx), cx)).into_any_element()
                 },
@@ -3614,11 +3697,11 @@ impl Workspace {
                 } else {
                     tr("关闭：界面不动。柔和：短暂淡入淡出，没有弹簧。活泼：有弹簧，Delu 也会有反应。", "Off: nothing moves. Gentle: short fades, no springs. Playful: springs, and Delu reacts.").into()
                 }),
-                    segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
+                    segmented_off("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match pr.motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
                         crate::design::paper::still(),
                         |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
-                row(tr("纸面模式", "Paper mode"), Some(tr("开启：界面不动、光标静止、滚动整页翻、黑白墨色。自动：设备省电或过热时停动画和光标闪烁。", "On: nothing moves, the caret holds still, scrolling turns whole pages and ink is black on white. Auto: motion and the caret stop while the device saves power or runs hot.").into()), {
-                    let pref = crate::design::paper::PaperPref::from_setting(&prefs().paper);
+                row(tr("纸面模式", "Paper mode"), Some(tr("开启：界面不动、光标静止、滚动整页翻、黑白墨色。自动：设备省电或过热时停动画和光标闪烁。", "On: nothing moves, the caret holds still, scrolling turns whole pages and ink is black on white. Auto: motion and the device saves power or runs hot.").into()), {
+                    let pref = crate::design::paper::PaperPref::from_setting(&pr.paper);
                     let words = paper_setting_words();
                     let sel = words.iter().position(|w| *w == pref.to_setting()).unwrap_or(0);
                     #[cfg(target_family = "wasm")]
@@ -3629,12 +3712,30 @@ impl Workspace {
                         |w, i, cx| w.set_pref(|p| p.paper = words[i].into(), cx), cx);
                     control
                 }).into_any_element(),
+                row(tr("标题随行", "Titles travel"), Some(tr(if crate::design::motion::level() == crate::design::motion::Level::Playful {
+                    "打开笔记时，标题会从列表滑到页面上。"
+                } else {
+                    "需要把动画设为活泼。"
+                }, if crate::design::motion::level() == crate::design::motion::Level::Playful {
+                    "A note's title glides from the list to the page when you open it."
+                } else {
+                    "Needs Motion set to Playful."
+                }).into()), {
+                    let on = title_travel_on();
+                    let enabled = crate::design::motion::level() == crate::design::motion::Level::Playful;
+                    switch("pref-title-travel", on)
+                        .disabled(!enabled)
+                        .when(enabled, |s| s.on_click(cx.listener(|w, _, _, cx| {
+                            let next = if title_travel_on() { "off" } else { "" };
+                            w.set_pref(|p| p.title_travel = next.into(), cx);
+                        })))
+                }).into_any_element(),
             ]))
             // 界面, then 文档: each font before its size, and the document theme last.
             .child(group("group-interface", Some(tr("界面", "Interface")), vec![
                 self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"), "", cx).into_any_element(),
                 row(tr("界面字号", "Interface size"), None, {
-                    let sel = match prefs().ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
+                    let sel = match pr.ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
                     segmented("ui-font", &[tr("小", "Small"), tr("标准", "System font"), tr("大", "Large")], sel,
                         |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx)
                 }).into_any_element(),
@@ -3650,7 +3751,7 @@ impl Workspace {
                 row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
                 row_wrapped(tr("正文字号", "Text size"), None, {
                     let body = themes::active().num("page.size");
-                    let pref = prefs().doc_size.clone();
+                    let pref = pr.doc_size.clone();
                     let pt = themes::doc_size_pt(&pref, body);
                     let preset = themes::DOC_PRESETS.iter().position(|n| themes::doc_size_pt(n, body) == pt);
                     let custom = DOC_CUSTOM.with(|c| c.get()) || preset.is_none();
@@ -3671,14 +3772,14 @@ impl Workspace {
                             .child(button("doc-size-plus", "+").on_click(cx.listener(step(1.))))))
                 }).into_any_element(),
                 row(tr("文档大纲", "Outline"), None,
-                    switch("pref-outline", !prefs().hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
+                    switch("pref-outline", !pr.hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
             ].into_iter().chain(THEME_CSS.then(|| {
                 row(tr("主题 CSS", "Theme CSS"), Some(where_),
                     div().flex().items_center().gap(px(8.))
                         .when(customized || own, |d| d.child(link_button("theme-remove", if customized { tr("恢复默认", "Restore") } else { tr("删除", "Delete") })
                             .on_click(cx.listener(move |w, _, _, cx| w.remove_theme(&rm_id, cx)))))
                         .child(button("theme-duplicate", tr("复制为新主题", "Duplicate")).on_click(cx.listener(move |w, _, _, cx| w.duplicate_theme(&dup_id, cx))))
-                        .child(button("theme-edit", tr("编辑 CSS", "Edit CSS")).on_click(cx.listener(move |w, _, _, cx| w.edit_theme(&edit_id, cx))))).into_any_element()
+                        .when(!cfg!(target_os = "android"), |d| d.child(button("theme-edit", tr("编辑 CSS", "Edit CSS")).on_click(cx.listener(move |w, _, _, cx| w.edit_theme(&edit_id, cx)))))).into_any_element()
             })).collect()))
             .children(errors.into_iter().chain(warnings.into_iter().take(8).map(|w| format!("{}：{w}", tr("未生效", "Ignored")))).map(|e| div().px(px(4.)).text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.)).text_color(Theme::danger()).child(e)));
         if compact {
@@ -3775,13 +3876,17 @@ impl Workspace {
                         .flex_none()
                         .flex()
                         .gap(px(8.))
-                        // a browser tab has no file manager to show it in
-                        .when(!cfg!(target_family = "wasm"), |d| {
-                            d.child(
-                                button(SharedString::from(format!("reveal-{key}")), reveal)
-                                    .on_click(move |_, _, cx| cx.reveal_path(&p)),
-                            )
-                        })
+                        // a browser tab has no file manager to show it in, and Android
+                        // cannot be handed a file:// path (V02-13)
+                        .when(
+                            !cfg!(target_family = "wasm") && !cfg!(target_os = "android"),
+                            |d| {
+                                d.child(
+                                    button(SharedString::from(format!("reveal-{key}")), reveal)
+                                        .on_click(move |_, _, cx| cx.reveal_path(&p)),
+                                )
+                            },
+                        )
                         // A test run's one top-level folder (`DELU_HOME`) is fixed.
                         // and the only folder stays: a library with none is a dead end
                         .when(
@@ -4660,12 +4765,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "关注文档更新" => "Follow note updates",
         "刚刚" => "just now",
         "文档不存在" => "Note not found",
-        "文档文件已不在原处，可能已被移动或删除" => {
-            "The note's file is no longer where it was. It may have been moved or deleted."
-        }
-        "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本" => {
-            "Another instance modified this note. The file was not overwritten. Save a copy or reload the version on disk."
-        }
         "这个文档库由更新版本的 Delu Pad 创建，部分内容可能无法正确显示，请升级后再编辑" => {
             "These notes were created by a newer version of Delu Pad. Update the app before editing them."
         }
@@ -4697,73 +4796,9 @@ pub fn display_title(title: &str) -> String {
 /// are translated here; captured paths, document IDs and OS errors are preserved.
 pub fn diagnostic(message: &str) -> String {
     const TEMPLATES: &[(&str, &str)] = &[
-        ("无法读取文档索引：{}", "Could not read note index: {}"),
-        ("无法读取回收站索引：{}", "Could not read Trash index: {}"),
-        (
-            "文档索引已损坏，已从备份恢复（原文件保留为 {}）",
-            "Note index was damaged and restored from backup (original retained as {}).",
-        ),
-        (
-            "回收站索引已损坏，已从备份恢复（原文件保留为 {}）",
-            "Trash index was damaged and restored from backup (original retained as {}).",
-        ),
-        (
-            "文档索引已损坏且没有可用备份，部分文档的置顶、层级等信息已重置（原文件保留为 {}）",
-            "Note index was damaged with no usable backup. Some pins and note hierarchy were reset (original retained as {}).",
-        ),
-        (
-            "回收站索引已损坏且没有可用备份，部分文档的置顶、层级等信息已重置（原文件保留为 {}）",
-            "Trash index was damaged with no usable backup. Some metadata was reset (original retained as {}).",
-        ),
-        (
-            "回收站已存在同名文档，未覆盖：{}",
-            "A note with this ID already exists in Trash and was not overwritten: {}",
-        ),
-        (
-            "文档库已存在同名文档，未覆盖：{}",
-            "A note with this ID already exists in Documents and was not overwritten: {}",
-        ),
-        (
-            "文档已移入回收站，文档索引清理失败：{}",
-            "Note moved to Trash, but the note index could not be cleaned up: {}",
-        ),
-        (
-            "回收站目录读取不完整：{}",
-            "Could not fully read the Trash directory: {}",
-        ),
-        (
-            "无法清理过期回收站文档 {}：{}",
-            "Could not remove expired Trash note {}: {}",
-        ),
-        ("回收站索引保存失败：{}", "Could not save Trash index: {}"),
-        ("无效的文档编号", "Invalid note ID"),
-        (
-            "回收站中的这项内容指向文档库以外，未恢复",
-            "This Trash item points outside the library and was not restored",
-        ),
-        (
-            "恢复的文档原是文档库以外的文件，已放进文档库",
-            "The restored note was a file outside the library; it was put in the library",
-        ),
         (
             "上次未完成的格式升级留下的记录无效，没有按它清理（记录保留为 {}）",
             "The record left by an unfinished format upgrade is invalid and was not used for cleanup (kept as {})",
-        ),
-        (
-            "{}还在 iCloud 上没有下载，这次没有读取",
-            "{} is still only in iCloud and wasn't read this time",
-        ),
-        (
-            "{}还在 iCloud 上没有下载，没有写入，以免覆盖其他设备的内容",
-            "{} is still only in iCloud and wasn't written, so as not to overwrite another device's data",
-        ),
-        (
-            "恢复文档 {} 失败，已恢复的文档保留在文档库",
-            "Could not restore note {}. Notes already restored remain in Documents.",
-        ),
-        (
-            "文档已恢复，回收站索引清理失败：{}",
-            "Note restored, but the Trash index could not be cleaned up: {}",
         ),
         // 移到另一个顶层文件夹（core across.rs）
         ("已在这个文件夹里", "Already in this folder"),
@@ -4975,13 +5010,15 @@ mod localization_tests {
 
     #[test]
     fn diagnostics_preserve_paths_and_identifiers() {
-        let source = "无法清理过期回收站文档 我的笔记.xml：Permission denied";
+        let source = "Could not remove expired Trash note 我的笔记.xml: Permission denied";
         assert_eq!(
             diagnostic(source),
             "Could not remove expired Trash note 我的笔记.xml: Permission denied"
         );
         assert_eq!(
-            diagnostic("文档索引已损坏，已从备份恢复（原文件保留为 index.json.bad）"),
+            diagnostic(
+                "Note index was damaged and restored from backup (original retained as index.json.bad)."
+            ),
             "Note index was damaged and restored from backup (original retained as index.json.bad)."
         );
         assert_eq!(
@@ -5446,6 +5483,54 @@ pub(crate) fn mac_reduce_motion() -> bool {
         }
         let on: objc::runtime::BOOL = msg_send![ws, accessibilityDisplayShouldReduceMotion];
         on != objc::runtime::NO
+    }
+}
+
+#[cfg(test)]
+mod file_url_tests {
+    #[test]
+    fn a_path_with_spaces_is_encoded() {
+        assert_eq!(
+            super::file_url(std::path::Path::new("/a b/c#d/é.css")),
+            "file:///a%20b/c%23d/%C3%A9.css"
+        );
+    }
+}
+
+#[cfg(test)]
+mod set_aside_tests {
+    use super::read_json_or_set_aside;
+    use std::collections::BTreeMap;
+
+    /// A06-02: a file that does not parse is kept as `.bad`, not left to be overwritten.
+    #[test]
+    fn a_file_that_does_not_parse_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("delu-set-aside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("shortcuts.json");
+        let bad = dir.join("shortcuts.json.bad");
+        let _ = std::fs::remove_file(&bad);
+        assert_eq!(read_json_or_set_aside::<BTreeMap<String, String>>(&p), None);
+        assert!(!bad.exists(), "a missing file is not set aside");
+        std::fs::write(&p, br#"{"a":"cmd-k"}"#).unwrap();
+        let m = read_json_or_set_aside::<BTreeMap<String, String>>(&p).unwrap();
+        assert_eq!(m.get("a").map(String::as_str), Some("cmd-k"));
+        std::fs::write(&p, br#"{"a":"cmd-k""#).unwrap();
+        assert_eq!(read_json_or_set_aside::<BTreeMap<String, String>>(&p), None);
+        assert!(!p.exists(), "the broken file moved");
+        assert_eq!(std::fs::read(&bad).unwrap(), br#"{"a":"cmd-k""#);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A06-02: a provider this build does not know (a newer build's) keeps the rest of the file.
+    #[test]
+    fn an_unknown_provider_keeps_the_other_preferences() {
+        let p: super::Preferences = serde_json::from_str(
+            r#"{"prefs_schema":1,"reader":{"provider":"martian","max_notes":3}}"#,
+        )
+        .unwrap();
+        assert_eq!(p.reader.provider, crate::delu_settings::Provider::Mock);
+        assert_eq!(p.reader.max_notes, 3);
     }
 }
 

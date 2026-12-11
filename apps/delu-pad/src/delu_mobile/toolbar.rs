@@ -26,6 +26,13 @@ pub(crate) const HEIGHT: f32 = 48.;
 pub(crate) enum ToolbarMode {
     /// In the note: blocks, inline marks, structure, history, Check me.
     Full,
+    #[cfg_attr(
+        all(target_family = "wasm", not(feature = "dev-seed"), not(test)),
+        expect(
+            dead_code,
+            reason = "web-only: the reduced reply toolbar is shown by the phone demo (A12-10)"
+        )
+    )]
     /// In a reply or your own margin note: bold, italic, link, undo, redo, Done.
     Reduced,
 }

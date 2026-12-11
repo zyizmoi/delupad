@@ -3,8 +3,7 @@
 //! download site (delu) and its curl fetch were removed (docs/architecture/network.md).
 //!
 //! A font that is in the catalog and already verified in the app's data folder is still
-//! read from there (`obtain`). `Changed` says a font arrived (or failed); `Tick` repaints
-//! progress. `DELU_FONT_DIR` replaces the cache folder, `DELU_TRIAL_FONTS=1` lists
+//! read from there (`want`, `obtain`). `Changed` says a font arrived (or was not there). `DELU_FONT_DIR` replaces the cache folder, `DELU_TRIAL_FONTS=1` lists
 //! the trial fonts.
 //!
 //! TODO(fonts): to offer fonts again, bundle them with the app (assets/fonts) rather than
@@ -16,8 +15,6 @@ use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, OnceLock};
-use std::time::Duration;
-use web_time::Instant;
 
 /// Whether release builds list the fonts marked `trial` (being tried out
 /// before they are offered to everyone).
@@ -128,29 +125,9 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// When a failed fetch may be tried again: 15 s, doubling to an hour.
-#[derive(Default)]
-pub struct Gate {
-    failures: u32,
-    next: Option<Instant>,
-}
-impl Gate {
-    pub fn open(&self, now: Instant) -> bool {
-        self.next.is_none_or(|t| now >= t)
-    }
-    pub fn failed(&mut self, now: Instant) {
-        self.failures += 1;
-        self.next = Some(
-            now + Duration::from_secs(15u64 << (self.failures - 1).min(8))
-                .min(Duration::from_secs(3600)),
-        );
-    }
-}
-
 #[derive(Default)]
 struct Slot {
     busy: bool,
-    gate: Gate,
     fonts: Option<Vec<&'static [u8]>>,
     on_disk: Option<bool>,
 }
@@ -196,41 +173,6 @@ pub fn on_disk(id: &str) -> bool {
     d
 }
 
-/// How much of a fetch has arrived, 0–1 (read off the cache folder).
-pub fn progress(id: &str) -> f32 {
-    let Some(e) = entry(id) else { return 0. };
-    let dir = cache_dir();
-    let got: u64 = e
-        .files
-        .iter()
-        .map(|f| {
-            std::fs::metadata(dir.join(&f.name))
-                .map(|m| m.len())
-                .ok()
-                .filter(|&n| n == f.size)
-                .unwrap_or_else(|| {
-                    std::fs::metadata(part_path(&dir.join(&f.name))).map_or(0, |m| m.len())
-                })
-        })
-        .sum();
-    if e.size() == 0 {
-        0.
-    } else {
-        (got as f32 / e.size() as f32).clamp(0., 1.)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Mode {
-    /// Only what the cache holds (a document font at launch: a missing one is
-    /// offered again, not fetched behind the reader's back).
-    Cache,
-    /// The cache, else the download site, unless a recent attempt failed.
-    Fetch,
-    /// `Fetch` for something the user asked for: a recent failure doesn't hold it back.
-    Now,
-}
-
 /// A font arrived (`ok`), or could not be had (`error`: a failed fetch;
 /// None: not in the cache, `Mode::Cache`). `n` counts the events.
 #[derive(Clone, Debug)]
@@ -242,71 +184,34 @@ pub struct Changed {
 }
 impl gpui::Global for Changed {}
 
-/// Set every 250 ms while a font downloads (progress shown).
-pub struct Tick;
-impl gpui::Global for Tick {}
-
-/// Get font `id`'s files unless they are here, on their way, or (`Fetch`) a
-/// recent attempt failed. Main thread only (elsewhere a no-op).
-pub fn want(id: &str, mode: Mode) {
+/// Read font `id`'s files from the cache unless they are here or on their way. Nothing is
+/// downloaded (the catalog is empty, see the module doc). Main thread only (elsewhere a no-op).
+pub fn want(id: &str) {
     if cfg!(target_family = "wasm") || fonts(id).is_some() || entry(id).is_none() {
         return;
     }
     let Some(app) = APP.with(|a| a.borrow().clone()) else {
         return;
     };
-    let go = with(id, |s| {
-        if s.busy || mode == Mode::Fetch && !s.gate.open(Instant::now()) {
-            return false;
-        }
-        s.busy = true;
-        true
-    });
+    let go = with(id, |s| !std::mem::replace(&mut s.busy, true));
     if !go {
         return;
     }
     use gpui::AppContext as _;
     let id = id.to_string();
-    let fetch = mode != Mode::Cache;
     app.spawn(async move |cx| {
         let task = {
             let id = id.clone();
             cx.background_spawn(async move { obtain(&id) })
         };
         let got = task.await;
-        cx.update(|cx| arrived(&id, got, fetch, cx));
-    })
-    .detach();
-    if fetch {
-        tick(&app);
-    }
-}
-
-/// Repaints progress (`Tick`) while anything downloads.
-fn tick(app: &gpui::AsyncApp) {
-    static TICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if TICKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
-    app.spawn(async move |cx| {
-        while SLOTS.lock().unwrap().values().any(|s| s.busy) {
-            cx.background_executor()
-                .timer(Duration::from_millis(250))
-                .await;
-            cx.update(|cx| cx.set_global(Tick));
-        }
-        TICKING.store(false, std::sync::atomic::Ordering::Relaxed);
+        cx.update(|cx| arrived(&id, got, cx));
     })
     .detach();
 }
 
 /// Back on the main thread: publish the font, or note the failure.
-fn arrived(
-    id: &str,
-    got: Result<Vec<&'static [u8]>, Option<String>>,
-    fetch: bool,
-    cx: &mut gpui::App,
-) {
+fn arrived(id: &str, got: Result<Vec<&'static [u8]>, Option<String>>, cx: &mut gpui::App) {
     let ok = got.is_ok();
     let error = with(id, |s| {
         s.busy = false;
@@ -317,9 +222,6 @@ fn arrived(
                 None
             }
             Err(e) => {
-                if e.is_some() && fetch {
-                    s.gate.failed(Instant::now());
-                }
                 if e.is_none() {
                     s.on_disk = Some(false);
                 }
@@ -394,10 +296,6 @@ pub fn cache_dir() -> PathBuf {
     delu_doc::app_dirs::data_dir().join("fonts")
 }
 
-fn part_path(path: &Path) -> PathBuf {
-    path.with_extension(format!("{}.part", delu_doc::vfs::process_id()))
-}
-
 /// The cached file if it still verifies (else it is deleted).
 pub fn cached(f: &File, path: &Path) -> Option<Vec<u8>> {
     let b = std::fs::read(path).ok()?;
@@ -410,17 +308,35 @@ pub fn cached(f: &File, path: &Path) -> Option<Vec<u8>> {
 
 /// Every file of font `id` from the cache, verified and unpacked (off the main
 /// thread). Nothing is downloaded. Err(None): not cached.
+///
+/// GPUI keeps a font's bytes for the life of the process, so they are leaked once per file and
+/// reused: deleting a font and reading it back again does not leak a second copy (A06-06).
 fn obtain(id: &str) -> Result<Vec<&'static [u8]>, Option<String>> {
+    static LEAKED: LazyLock<Mutex<FxHashMap<String, &'static [u8]>>> =
+        LazyLock::new(Mutex::default);
     let e = entry(id).ok_or(None)?;
     let dir = cache_dir();
     let mut out = vec![];
     for f in &e.files {
         let path = dir.join(&f.name);
-        let b = match cached(f, &path) {
-            Some(b) => b,
-            None => return Err(None),
+        let kept = LEAKED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&f.sha256)
+            .copied();
+        let b = match kept {
+            // The same bytes (same digest) are already in memory; the file must still be here.
+            Some(b) if std::fs::metadata(&path).is_ok_and(|m| m.len() == f.size) => b,
+            _ => {
+                let b: &'static [u8] = Box::leak(cached(f, &path).ok_or(None)?.into_boxed_slice());
+                LEAKED
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(f.sha256.clone(), b);
+                b
+            }
         };
-        out.push(&*Box::leak(b.into_boxed_slice()));
+        out.push(b);
     }
     Ok(out)
 }
@@ -478,20 +394,5 @@ mod tests {
         std::fs::write(&path, &bytes()[..4]).unwrap();
         assert!(cached(&f, &path).is_none() && !path.exists());
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn failures_back_off() {
-        let t0 = Instant::now();
-        let mut g = Gate::default();
-        assert!(g.open(t0));
-        g.failed(t0);
-        assert!(!g.open(t0 + Duration::from_secs(14)) && g.open(t0 + Duration::from_secs(15)));
-        g.failed(t0);
-        assert!(!g.open(t0 + Duration::from_secs(29)) && g.open(t0 + Duration::from_secs(30)));
-        for _ in 0..20 {
-            g.failed(t0);
-        }
-        assert!(!g.open(t0 + Duration::from_secs(3599)) && g.open(t0 + Duration::from_secs(3600)));
     }
 }

@@ -592,6 +592,19 @@ impl WrappedLine {
         }
     }
 
+    /// delu: this line unwrapped, as a [`ShapedLine`] (0155). The layout is the
+    /// caller's own — positions a caller adjusted (the editor's letter-spacing)
+    /// are kept — so a transformed paint of it lands glyph for glyph where the
+    /// wrapped paint puts them. Wrapping is the caller's to redo (`split_at` for
+    /// a prefix).
+    pub fn shaped_line(&self) -> ShapedLine {
+        ShapedLine {
+            layout: self.layout.unwrapped_layout.clone(),
+            text: self.text.clone(),
+            decoration_runs: self.decoration_runs.iter().cloned().collect(),
+        }
+    }
+
     /// The length of the underlying, unwrapped layout, in utf-8 bytes.
     pub fn len(&self) -> usize {
         self.layout.len()
@@ -629,6 +642,41 @@ impl WrappedLine {
         )?;
 
         Ok(())
+    }
+
+    /// delu (0156): [`Self::paint`] with every glyph sprite carrying
+    /// `transformation` (device pixels; see 0153's `ShapedLine::paint_transformed`).
+    /// Colours come from the decoration runs; underlines and strikethroughs are not
+    /// drawn. Returns how many emoji glyphs were skipped.
+    pub fn paint_transformed(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        align: TextAlign,
+        bounds: Option<Bounds<Pixels>>,
+        transformation: TransformationMatrix,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<usize> {
+        let align = self.rtl_align(align);
+        let align_width = match bounds {
+            Some(bounds) => Some(bounds.size.width),
+            None => self.layout.wrap_width,
+        };
+        paint_line(
+            origin,
+            &self.layout.unwrapped_layout,
+            line_height,
+            align,
+            align_width,
+            &self.decoration_runs,
+            &self.wrap_boundaries, None,
+            None,
+            None,
+            Some(transformation),
+            window,
+            &mut |_, _, _, _, _| {},
+        )
     }
 
     /// Paint the background of line of text to the window.
@@ -1017,7 +1065,10 @@ fn paint_line(
         let mut anchor_position = start.2;
         let mut max_glyph_size = size(px(0.), px(0.));
         let first_glyph_x = glyph_origin.x;
-        let mut last_at: Option<Point<Pixels>> = None;
+        // delu: the last painted glyph's paint offset. A decoration open at the line's end runs
+        // to the layout's end moved by that offset: the glyph's left origin (what 0117 kept)
+        // stopped it one glyph short (repo review V02-11).
+        let mut last_by = Point::<Pixels>::default();
         'rows: for (run_ix, run) in layout.runs.iter().enumerate() {
             if run_ix < start.0 {
                 continue;
@@ -1203,7 +1254,7 @@ fn paint_line(
                     origin: at,
                     size: max_glyph_size,
                 };
-                last_at = Some(at);
+                last_by = by;
 
                 let content_mask = window.content_mask();
                 if max_glyph_bounds.intersects(&content_mask.bounds) {
@@ -1275,13 +1326,11 @@ fn paint_line(
             let glyph = &run.glyphs[boundary.glyph_ix];
             last_line_end_x -= glyph.position.x;
         }
+        last_line_end_x += last_by.x;
 
         if let Some((mut underline_start, underline_style, underline_range)) =
             current_underline.take()
         {
-            if let Some(at) = last_at {
-                last_line_end_x = at.x;
-            }
             if last_line_end_x == underline_start.x {
                 underline_start.x -= max_glyph_size.width.half()
             };
@@ -1756,6 +1805,56 @@ mod tests {
         });
     }
 
+    /// Repo review V02-11: an underline open at the end of the line runs to the line's end
+    /// (the last glyph's right edge), with or without paint offsets; recording the last
+    /// glyph's left origin cut it one glyph short.
+    #[gpui::test]
+    fn trailing_underline_reaches_the_line_end(cx: &mut TestAppContext) {
+        test_underline_handler_at_scales(cx, |window, _cx| {
+            let style = UnderlineStyle {
+                thickness: px(1.),
+                color: Some(black()),
+                wavy: false,
+            };
+            let decoration = DecorationRun {
+                len: 2,
+                color: black(),
+                background_color: None,
+                underline: Some(style),
+                strikethrough: None,
+            };
+            let line = make_shaped_line(
+                "ab",
+                &[(0, 0.), (1, 8.)],
+                16.,
+                std::slice::from_ref(&decoration),
+            );
+            let origin = point(px(10.), px(10.));
+            let shift = |_| point(px(5.), px(3.));
+            for offsets in [None, Some(&shift as &GlyphOffsetFn<'_>)] {
+                let mut strokes = Vec::new();
+                paint_line(
+                    origin,
+                    &line.layout,
+                    px(20.),
+                    TextAlign::Left,
+                    None,
+                    &line.decoration_runs,
+                    &[],
+                    None,
+                    offsets,
+                    None,
+                    None,
+                    window,
+                    &mut |range, origin, width, _, _| strokes.push((range, origin.x, width)),
+                )
+                .unwrap();
+                let dx = if offsets.is_some() { px(5.) } else { px(0.) };
+                assert_eq!(strokes, [(0..2, origin.x + dx, px(16.))]);
+            }
+        });
+    }
+
     /// delu (0153): a transformed paint carries the matrix into every glyph sprite,
     /// a plain paint carries the unit matrix, and an emoji glyph is skipped and
     /// counted instead of painted untransformed.
@@ -1827,6 +1926,34 @@ mod tests {
                 assert_eq!(carried.len(), 1, "only the non-emoji glyph is painted");
                 assert_eq!(carried[0].8, matrix);
             }
+        });
+    }
+
+    /// delu (0155): a wrapped line's shaped form keeps its text, decorations and
+    /// the unwrapped layout, and splits at a byte index like any shaped line.
+    #[gpui::test]
+    fn a_wrapped_line_converts_to_its_shaped_line(cx: &mut TestAppContext) {
+        test_underline_handler_at_scales(cx, |window, _cx| {
+            let line = underline_test_line("abcd", &[], false, window);
+            let wrapped = WrappedLine {
+                layout: Arc::new(WrappedLineLayout {
+                    unwrapped_layout: line.layout.clone(),
+                    wrap_boundaries: SmallVec::from_buf([WrapBoundary {
+                        run_ix: 0,
+                        glyph_ix: 2,
+                    }]),
+                    wrap_width: Some(px(16.)),
+                }),
+                text: line.text.clone(),
+                decoration_runs: line.decoration_runs.clone().into_vec(),
+            };
+            let shaped = wrapped.shaped_line();
+            assert_eq!(shaped.text, wrapped.text);
+            assert_eq!(shaped.width(), line.width());
+            assert_eq!(shaped.len(), line.len());
+            let (prefix, _) = shaped.split_at(2);
+            assert_eq!(prefix.text.as_ref(), "ab");
+            assert_eq!(prefix.len(), 2);
         });
     }
 

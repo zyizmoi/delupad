@@ -5,7 +5,7 @@
 //!
 //! | Command | What it does |
 //! | --- | --- |
-//! | `guard <name>` | a repo gate: `brand`, `network`, `no-dev-keys [--web [--web-built]] [files]`, `no-hotpatch`, `no-perf-hud`, `secrets [--staged] [files]`, `version`, `size`, `screenshots` |
+//! | `guard <name>` | a repo gate: `brand`, `network`, `no-dev-keys [--web [--web-built]] [files]`, `no-hotpatch`, `no-perf-hud`, `patches`, `secrets [--staged] [files]`, `version`, `size`, `screenshots` |
 //! | `fmt [--check]` | rustfmt over the tracked .rs files outside vendor/ (works in nested worktrees, unlike cargo fmt --all) |
 //! | `core-wasm <build\|clippy>` | the core crates for wasm32-unknown-unknown |
 //! | `vendor <sync\|check\|save\|refresh>` | the vendored GPUI tree (vendor/PATCHES.md) |
@@ -42,7 +42,7 @@ fn run(args: &[String]) -> Result<()> {
         Some("vendor") => vendor::run(rest),
         Some("links") => links::run(),
         _ => bail!(
-            "usage: cargo xtask <guard <brand|network|no-dev-keys|no-hotpatch|no-perf-hud|secrets|version|size> | fmt [--check] | core-wasm <build|clippy> | vendor <sync|check|save|refresh> | links>"
+            "usage: cargo xtask <guard <brand|network|no-dev-keys|no-hotpatch|no-perf-hud|patches|secrets|version|size|screenshots> | fmt [--check] | core-wasm <build|clippy> | vendor <sync|check|save|refresh> | links>"
         ),
     }
 }

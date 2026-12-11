@@ -95,6 +95,22 @@ async fn write_text<V: Vault>(vault: &V, path: &VaultPath, text: &str) -> Result
     Ok(())
 }
 
+/// Puts a note back to `original` after the log append failed, but only when the file
+/// still holds exactly what this call wrote (`written`): an edit made since then is
+/// never overwritten. A failed restore leaves the note as it is; the caller still sees
+/// the append error.
+async fn restore_after_failed_append<V: Vault>(
+    vault: &V,
+    note: &NoteKey,
+    written: &str,
+    original: &str,
+) {
+    if let Ok(current) = read_text(vault, note).await
+        && current == written
+    {
+        let _ = write_text(vault, note.path(), original).await;
+    }
+}
 /// Confirms a relation: edits one note's frontmatter, then appends `confirmed` to the log.
 ///
 /// The note written is `a` for directed relations (`supports`, `expands_on`) and `from_note` for
@@ -150,9 +166,14 @@ pub async fn confirm_relation<V: Vault>(
     } else {
         add_relation(&text, key, &target)?
     };
-    if let Some(edit) = &edit {
-        write_text(vault, note.path(), &edit.apply(&text)?).await?;
-    }
+    let written = match &edit {
+        Some(edit) => {
+            let out = edit.apply(&text)?;
+            write_text(vault, note.path(), &out).await?;
+            Some(out)
+        }
+        None => None,
+    };
     let event = RelationEvent::Confirmed {
         eid: req.eid.clone(),
         edge: req.edge.clone(),
@@ -167,7 +188,14 @@ pub async fn confirm_relation<V: Vault>(
         by: Actor::User,
         at: req.now,
     };
-    store.append(&event).await?;
+    if let Err(e) = store.append(&event).await {
+        // The note already carries the key but the log does not: put the note back so
+        // the file and the log never disagree about a confirmation nobody can undo.
+        if let Some(out) = &written {
+            restore_after_failed_append(vault, note, out, &text).await;
+        }
+        return Err(e);
+    }
     Ok(Confirmed { event, edit })
 }
 
@@ -208,6 +236,7 @@ pub async fn take_back_relation<V: Vault>(
         what: "key",
         why: format!("{} is not a relation key", wrote.key),
     })?;
+    let mut written_back: Option<(String, String)> = None;
     if edit.is_some() || !undo {
         let text = read_text(vault, &wrote.note).await?;
         let restored = match edit.map(|e| e.undo(&text)) {
@@ -219,6 +248,7 @@ pub async fn take_back_relation<V: Vault>(
         };
         if let Some(t) = restored {
             write_text(vault, wrote.note.path(), &t).await?;
+            written_back = Some((t, text));
         }
     }
     let event = RelationEvent::Removed {
@@ -231,6 +261,11 @@ pub async fn take_back_relation<V: Vault>(
         undo,
         at: now,
     };
-    store.append(&event).await?;
+    if let Err(e) = store.append(&event).await {
+        if let Some((written, original)) = &written_back {
+            restore_after_failed_append(vault, &wrote.note, written, original).await;
+        }
+        return Err(e);
+    }
     Ok(event)
 }

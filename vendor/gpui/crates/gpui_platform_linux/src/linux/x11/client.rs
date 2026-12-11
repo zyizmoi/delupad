@@ -56,6 +56,7 @@ use crate::linux::{
     log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context, open_uri_internal,
     platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
     reveal_path_internal,
+    touch::{TouchTracker, fixed1616_to_pixels, touch_input},
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
 };
 use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
@@ -237,6 +238,11 @@ pub struct X11ClientState {
 
     pub(crate) supports_xinput_gestures: bool,
 
+    // delu: 0158 linux-touch. XI >= 2.2 touch events were selected on
+    // every window; emulated pointer events are dropped while true.
+    pub(crate) supports_xinput_touch: bool,
+    touch_tracker: TouchTracker<(xinput::DeviceId, u32), xproto::Window>,
+
     pub(crate) common: Rc<RefCell<LinuxCommon>>,
     pub(crate) clipboard: Clipboard,
     pub(crate) clipboard_item: Option<ClipboardItem>,
@@ -256,6 +262,7 @@ impl X11ClientStatePtr {
             return;
         };
         let mut state = client.0.borrow_mut();
+        let window_ptr = state.windows.get(&x_window).map(|w| w.window.clone());
 
         if let Some(window_ref) = state.windows.remove(&x_window)
             && let Some(RefreshState::PeriodicRefresh {
@@ -274,6 +281,20 @@ impl X11ClientStatePtr {
             state.cursor_hidden_window = None;
         }
         state.cursor_styles.remove(&x_window);
+        // delu: 0158 linux-touch. Contacts on this window can never end
+        // normally now; cancel them.
+        let touch_cancels: Vec<_> = state
+            .touch_tracker
+            .drain_where(|_, active| active.value == x_window)
+            .into_iter()
+            .map(|(_key, active)| (active.id, active.position))
+            .collect();
+        drop(state);
+        if let Some(window) = window_ptr {
+            for (touch_id, position) in touch_cancels {
+                window.handle_input(touch_input(touch_id, TouchPhase::Cancelled, position));
+            }
+        }
     }
 
     pub fn update_ime_position(&self, bounds: Bounds<Pixels>) {
@@ -402,11 +423,14 @@ impl X11Connection {
         );
         let supports_xinput_gestures = xinput_version.major_version > 2
             || (xinput_version.major_version == 2 && xinput_version.minor_version >= 4);
+        let supports_xinput_touch = xinput_version.major_version > 2
+            || (xinput_version.major_version == 2 && xinput_version.minor_version >= 2);
         log::info!(
-            "XInput version: {}.{}, gesture support: {}",
+            "XInput version: {}.{}, gesture support: {}, touch support: {}",
             xinput_version.major_version,
             xinput_version.minor_version,
             supports_xinput_gestures,
+            supports_xinput_touch,
         );
 
         let pointer_device_states =
@@ -552,6 +576,8 @@ impl X11Connection {
                 pointer_device_states,
 
                 supports_xinput_gestures,
+                supports_xinput_touch,
+                touch_tracker: TouchTracker::new(),
 
                 clipboard,
                 clipboard_item: None,
@@ -1242,6 +1268,17 @@ impl X11Client {
             Event::XinputButtonPress(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
+                // delu: 0158 linux-touch. The server synthesizes pointer
+                // events flagged POINTER_EMULATED for touchscreen taps;
+                // with XI2 touch selected they would double every tap.
+                // Genuine devices are never flagged.
+                if state.supports_xinput_touch
+                    && event
+                        .flags
+                        .contains(xinput::PointerEventFlags::POINTER_EMULATED)
+                {
+                    return Some(());
+                }
 
                 let modifiers = modifiers_from_xinput_info(event.mods);
                 state.modifiers = modifiers;
@@ -1321,6 +1358,14 @@ impl X11Client {
             Event::XinputButtonRelease(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
+                // delu: 0158 linux-touch. See XinputButtonPress.
+                if state.supports_xinput_touch
+                    && event
+                        .flags
+                        .contains(xinput::PointerEventFlags::POINTER_EMULATED)
+                {
+                    return Some(());
+                }
                 let modifiers = modifiers_from_xinput_info(event.mods);
                 state.modifiers = modifiers;
 
@@ -1346,6 +1391,14 @@ impl X11Client {
             Event::XinputMotion(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
+                // delu: 0158 linux-touch. See XinputButtonPress.
+                if state.supports_xinput_touch
+                    && event
+                        .flags
+                        .contains(xinput::PointerEventFlags::POINTER_EMULATED)
+                {
+                    return Some(());
+                }
                 state.restore_cursor_after_hide();
                 if window.is_blocked() {
                     // We want to set the cursor to the default arrow
@@ -1436,6 +1489,24 @@ impl X11Client {
             }
             Event::XinputHierarchy(event) => {
                 let mut state = self.0.borrow_mut();
+                // delu: 0158 linux-touch. A disabled touch device strands
+                // its contacts; cancel them (the window id kept per
+                // contact routes the cancel).
+                let disabled: Vec<xinput::DeviceId> = event
+                    .infos
+                    .iter()
+                    .filter(|info| !info.enabled)
+                    .map(|info| info.deviceid)
+                    .collect();
+                let mut touch_cancels = Vec::new();
+                if !disabled.is_empty() {
+                    for (_key, active) in state
+                        .touch_tracker
+                        .drain_where(|(source, _), _| disabled.contains(source))
+                    {
+                        touch_cancels.push((active.value, active.id, active.position));
+                    }
+                }
                 // Temporarily use `state.pointer_device_states` to only store pointers that still have valid scroll values.
                 // Any change to a device invalidates its scroll values.
                 for info in event.infos {
@@ -1448,6 +1519,12 @@ impl X11Client {
                     &state.pointer_device_states,
                 ) {
                     state.pointer_device_states = pointer_device_states;
+                }
+                drop(state);
+                for (x_window, touch_id, position) in touch_cancels {
+                    if let Some(window) = self.get_window(x_window) {
+                        window.handle_input(touch_input(touch_id, TouchPhase::Cancelled, position));
+                    }
                 }
             }
             Event::XinputDeviceChanged(event) => {
@@ -1513,6 +1590,78 @@ impl X11Client {
                     modifiers,
                     phase: gpui::TouchPhase::Ended,
                 }));
+            }
+            // delu: 0158 linux-touch. Raw XI2 contacts become
+            // PlatformInput::Touch, like wl_touch and Android; GPUI core
+            // recognizes taps, pans, long presses and pinches.
+            Event::XinputTouchBegin(event) => {
+                let window = self.get_window(event.event)?;
+                let mut state = self.0.borrow_mut();
+                state.modifiers = modifiers_from_xinput_info(event.mods);
+                let position = point(
+                    px(fixed1616_to_pixels(event.event_x) / state.scale_factor),
+                    px(fixed1616_to_pixels(event.event_y) / state.scale_factor),
+                );
+
+                if state.composing && state.ximc.is_some() {
+                    drop(state);
+                    self.reset_ime();
+                    window.handle_ime_unmark();
+                    state = self.0.borrow_mut();
+                } else if let Some(text) = state.pre_edit_text.take() {
+                    if let Some(compose_state) = state.compose_state.as_mut() {
+                        compose_state.reset();
+                    }
+                    drop(state);
+                    window.handle_ime_commit(text);
+                    state = self.0.borrow_mut();
+                }
+
+                let key = (event.sourceid, event.detail);
+                let old = state.touch_tracker.end(&key);
+                drop(state);
+                if let Some(old) = old
+                    && let Some(old_window) = self.get_window(old.value)
+                {
+                    old_window.handle_input(touch_input(
+                        old.id,
+                        TouchPhase::Cancelled,
+                        old.position,
+                    ));
+                }
+                state = self.0.borrow_mut();
+                let touch_id = state.touch_tracker.begin(key, position, event.event);
+                drop(state);
+                window.handle_input(touch_input(touch_id, TouchPhase::Started, position));
+            }
+            Event::XinputTouchUpdate(event) => {
+                let window = self.get_window(event.event)?;
+                let mut state = self.0.borrow_mut();
+                state.modifiers = modifiers_from_xinput_info(event.mods);
+                let position = point(
+                    px(fixed1616_to_pixels(event.event_x) / state.scale_factor),
+                    px(fixed1616_to_pixels(event.event_y) / state.scale_factor),
+                );
+                let key = (event.sourceid, event.detail);
+                if let Some(touch_id) = state.touch_tracker.update_position(&key, position) {
+                    drop(state);
+                    window.handle_input(touch_input(touch_id, TouchPhase::Moved, position));
+                }
+            }
+            Event::XinputTouchEnd(event) => {
+                let window = self.get_window(event.event)?;
+                let mut state = self.0.borrow_mut();
+                state.modifiers = modifiers_from_xinput_info(event.mods);
+                let position = point(
+                    px(fixed1616_to_pixels(event.event_x) / state.scale_factor),
+                    px(fixed1616_to_pixels(event.event_y) / state.scale_factor),
+                );
+                let key = (event.sourceid, event.detail);
+                if let Some(active) = state.touch_tracker.end(&key) {
+                    let touch_id = active.id;
+                    drop(state);
+                    window.handle_input(touch_input(touch_id, TouchPhase::Ended, position));
+                }
             }
             _ => {}
         };
@@ -1718,6 +1867,7 @@ impl X11Client {
         let appearance = state.common.borrow().appearance;
         let compositor_gpu = state.compositor_gpu.take();
         let supports_xinput_gestures = state.supports_xinput_gestures;
+        let supports_xinput_touch = state.supports_xinput_touch;
         let is_bgr = state
             .resource_database
             .get_string("Xft.rgba", "Xft.Rgba")
@@ -1738,6 +1888,7 @@ impl X11Client {
             appearance,
             parent_window,
             supports_xinput_gestures,
+            supports_xinput_touch,
             is_bgr,
         )?;
         check_reply(

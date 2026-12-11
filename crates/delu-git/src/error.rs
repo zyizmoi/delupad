@@ -37,9 +37,18 @@ pub enum Error {
     /// changed. Nothing was sent. Fix `~/.ssh/known_hosts` (or the server) and try again.
     #[error("the server's identity could not be verified: {0}")]
     HostKey(String),
-    /// The remote address is empty or has no host.
+    /// The remote address is empty, has no host, is not encrypted (`http://`, `git://`) or
+    /// holds a password. The text never holds the password.
     #[error("not a usable remote address: {0:?}")]
     BadRemote(String),
+    /// A lock file in the repository is held (another git program is working on the folder, or
+    /// one stopped half-way). Stale locks are cleared when the vault is opened.
+    #[error("the repository is locked: {0}")]
+    Locked(String),
+    /// The repository is in the middle of something started by hand (a merge, rebase or
+    /// cherry-pick), or its HEAD is detached. Nothing is committed or synced until it is finished.
+    #[error("the repository is busy with an unfinished operation: {0}")]
+    Unfinished(String),
 }
 
 impl From<git2::Error> for Error {
@@ -50,7 +59,8 @@ impl From<git2::Error> for Error {
             (ErrorCode::Certificate, _) => Self::HostKey(e.message().to_owned()),
             (ErrorCode::Auth, _) => Self::Auth,
             (ErrorCode::NotFastForward, _) => Self::Rejected,
-            (ErrorCode::Conflict | ErrorCode::Locked, _) => Self::Busy,
+            (ErrorCode::Locked, _) => Self::Locked(e.message().to_owned()),
+            (ErrorCode::Conflict, _) => Self::Busy,
             (_, ErrorClass::Net | ErrorClass::Http | ErrorClass::Ssl | ErrorClass::Ssh) => {
                 Self::Network(e.message().to_owned())
             }
@@ -74,6 +84,12 @@ impl Error {
             }
             Self::NoRemote | Self::BadRemote(_) => "Sync is not set up yet.",
             Self::Rejected | Self::Busy => "Your notes changed while syncing. Trying again later.",
+            Self::Locked(_) => {
+                "Another program is using the sync folder. Sync will start again once it is done."
+            }
+            Self::Unfinished(_) => {
+                "Another program left the sync folder half-way through a change. Finish or undo it there to sync again."
+            }
             Self::Secret(_) => "Could not read the saved sign-in details.",
             Self::Path(_) | Self::Merge(_) | Self::Git(_) => {
                 "Sync stopped because of a problem. Your notes are safe here."

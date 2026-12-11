@@ -698,7 +698,11 @@ impl Workspace {
         match (want, self.sync.embed.clone()) {
             (false, EmbedPhase::Off) => {}
             (false, _) => {
+                self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
                 self.sync.embed = EmbedPhase::Off;
+                self.sync.embed_received = 0;
+                self.sync.embed_total = None;
+                self.sync.embed_verifying = false;
                 self.sync.native.embedder = None;
                 self.sync_embed_push();
                 self.graph_push_embedder(cx);
@@ -709,81 +713,32 @@ impl Workspace {
                 // loading the model all run on the background executor: the foreground
                 // thread must never wait on any of them, and a model that cannot load
                 // must not take the app down with it. The embedder is installed only
-                // once it loads, so no caller can trigger a load on this thread.
-                enum Done {
-                    Loaded(Arc<dyn delu_embed::Embedder>),
-                    Downloaded,
-                    Failed(String),
-                }
+                // once it loads, so no caller can trigger a load on this thread. Each
+                // hop is one labelled phase (Verifying, Downloading with its percent,
+                // Loading) so the sheet and Settings can say what is happening.
                 let dir = embed::cache_dir();
-                let load_dir = dir.clone();
-                self.sync.embed = EmbedPhase::Downloading;
+                self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
+                let generation = self.sync.embed_gen;
+                self.sync.embed = EmbedPhase::Verifying;
                 cx.spawn(async move |this, cx| {
-                    let first = cx
+                    let present = cx
                         .background_executor()
-                        .spawn(async move {
-                            if embed::present(&dir, &MODEL_FILES) {
-                                match embed::load_model(&dir) {
-                                    Ok(m) => Done::Loaded(m),
-                                    Err(e) => Done::Failed(e),
-                                }
-                            } else {
-                                match embed::ensure(&dir, &MODEL_FILES, &HttpFetch) {
-                                    Ok(()) => Done::Downloaded,
-                                    Err(e) => Done::Failed(e),
-                                }
-                            }
-                        })
+                        .spawn(async move { embed::present(&dir, &MODEL_FILES) })
                         .await;
                     let _ = this.update(cx, |w, cx| {
-                        let still_wanted = prefs::get().meaning_search;
-                        match first {
-                            Done::Loaded(model) if still_wanted => {
-                                w.sync.native.embedder = Some(model);
-                                w.sync.embed = EmbedPhase::Ready;
-                                w.sync_embed_push();
-                                w.graph_push_embedder(cx);
-                            }
-                            Done::Loaded(_) => w.sync.embed = EmbedPhase::Off,
-                            Done::Failed(e) => {
-                                w.sync.embed = if still_wanted {
-                                    EmbedPhase::Failed(e)
-                                } else {
-                                    EmbedPhase::Off
-                                };
-                            }
-                            Done::Downloaded if still_wanted => {
-                                w.sync.embed = EmbedPhase::Loading;
-                                cx.spawn(async move |this, cx| {
-                                    let r = cx
-                                        .background_executor()
-                                        .spawn(async move { embed::load_model(&load_dir) })
-                                        .await;
-                                    let _ = this.update(cx, |w, cx| {
-                                        let still_wanted = prefs::get().meaning_search;
-                                        match r {
-                                            Ok(model) if still_wanted => {
-                                                w.sync.native.embedder = Some(model);
-                                                w.sync.embed = EmbedPhase::Ready;
-                                                w.sync_embed_push();
-                                                w.graph_push_embedder(cx);
-                                            }
-                                            Ok(_) => w.sync.embed = EmbedPhase::Off,
-                                            Err(e) => {
-                                                w.sync.embed = if still_wanted {
-                                                    EmbedPhase::Failed(e)
-                                                } else {
-                                                    EmbedPhase::Off
-                                                };
-                                            }
-                                        }
-                                        w.sync_poke();
-                                        cx.notify();
-                                    });
-                                })
-                                .detach();
-                            }
-                            Done::Downloaded => w.sync.embed = EmbedPhase::Off,
+                        if !w.sync_embed_still(generation) {
+                            return;
+                        }
+                        if present {
+                            let dir = embed::cache_dir();
+                            w.sync_spawn_load(dir, generation, cx);
+                        } else {
+                            w.sync.embed = EmbedPhase::Downloading;
+                            w.sync.embed_received = 0;
+                            w.sync.embed_total = None;
+                            w.sync.embed_verifying = false;
+                            let progress = embed::DownloadProgress::new();
+                            w.sync_spawn_download(progress.clone(), generation, cx);
                         }
                         w.sync_poke();
                         cx.notify();
@@ -798,6 +753,128 @@ impl Workspace {
             }
             (true, _) => {}
         }
+    }
+
+    /// Whether the download generation `generation` is still the wanted one: the
+    /// switch is on and no newer start or stop superseded it.
+    fn sync_embed_still(&self, generation: u64) -> bool {
+        prefs::get().meaning_search && self.sync.embed_gen == generation
+    }
+
+    /// The model failed to arrive while the person is waiting on it: say so
+    /// once, wherever they are, in the copy the sheet and Settings use.
+    pub(crate) fn sync_embed_failed(&mut self, e: String, cx: &mut Context<Self>) {
+        self.sync.embed_verifying = false;
+        let text = embed::failed_copy(&e);
+        self.sync.embed = EmbedPhase::Failed(e);
+        self.show_toast_kind(crate::ui::ToastKind::Error, &text, cx);
+    }
+
+    /// Loads the verified model in `dir` on the background executor and
+    /// installs it under generation `generation`.
+    fn sync_spawn_load(&mut self, dir: PathBuf, generation: u64, cx: &mut Context<Self>) {
+        self.sync.embed = EmbedPhase::Loading;
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move { embed::load_model(&dir) })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                if w.sync.embed_gen != generation {
+                    return;
+                }
+                match r {
+                    Ok(model) if w.sync_embed_still(generation) => {
+                        w.sync.native.embedder = Some(model);
+                        w.sync.embed = EmbedPhase::Ready;
+                        w.sync_embed_push();
+                        w.graph_push_embedder(cx);
+                    }
+                    Ok(_) => w.sync.embed = EmbedPhase::Off,
+                    Err(e) => {
+                        if w.sync_embed_still(generation) {
+                            w.sync_embed_failed(e, cx);
+                        } else {
+                            w.sync.embed = EmbedPhase::Off;
+                        }
+                    }
+                }
+                w.sync_poke();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Downloads the missing model files under generation `generation`, reporting
+    /// the percent to the UI from `progress` while it runs.
+    fn sync_spawn_download(
+        &mut self,
+        progress: embed::DownloadProgress,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        // The ticker: while this download runs, copy its newest report into
+        // the sync state and repaint only when the percent (or the verifying
+        // flag) actually changed. It stops with the download: no timer at rest.
+        let tick_progress = progress.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let (received, total, verifying) = tick_progress.snapshot();
+                let cont = this.update(cx, |w, cx| {
+                    if w.sync.embed_gen != generation || w.sync.embed != EmbedPhase::Downloading {
+                        return false;
+                    }
+                    let old_pct = embed::percent_of(w.sync.embed_received, w.sync.embed_total);
+                    let old_verifying = w.sync.embed_verifying;
+                    w.sync.embed_received = received;
+                    w.sync.embed_total = total;
+                    w.sync.embed_verifying = verifying;
+                    if embed::percent_of(received, total) != old_pct || verifying != old_verifying {
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(cont, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let dir = embed::cache_dir();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    embed::ensure_with_progress(&dir, &MODEL_FILES, &HttpFetch, &progress)
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                if w.sync.embed_gen != generation {
+                    return;
+                }
+                match r {
+                    Ok(()) if w.sync_embed_still(generation) => {
+                        let dir = embed::cache_dir();
+                        w.sync_spawn_load(dir, generation, cx);
+                    }
+                    Ok(()) => w.sync.embed = EmbedPhase::Off,
+                    Err(e) => {
+                        if w.sync_embed_still(generation) {
+                            w.sync_embed_failed(e, cx);
+                        } else {
+                            w.sync.embed = EmbedPhase::Off;
+                        }
+                    }
+                }
+                w.sync_poke();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ---- the merge view
@@ -993,7 +1070,7 @@ fn apply_choice(root: &std::path::Path, item: &Item, choice: Choice) -> Result<A
                 Choice::Other => delu_sync::Keep::OtherDevice,
                 Choice::Both => delu_sync::Keep::Both,
             };
-            std::fs::write(&path, delu_sync::resolve_conflict(&text, c, keep))
+            delu_doc::vfs::write_atomic(&path, delu_sync::resolve_conflict(&text, c, keep))
                 .map_err(|e| e.to_string())?;
             Ok(Applied::Changed)
         }
@@ -1007,7 +1084,7 @@ fn apply_choice(root: &std::path::Path, item: &Item, choice: Choice) -> Result<A
                 }
                 Choice::Other => {
                     let theirs = std::fs::read(&copy_path).map_err(|e| e.to_string())?;
-                    std::fs::write(&path, theirs).map_err(|e| e.to_string())?;
+                    delu_doc::vfs::write_atomic(&path, theirs).map_err(|e| e.to_string())?;
                     std::fs::remove_file(&copy_path).map_err(|e| e.to_string())?;
                     Ok(Applied::Changed)
                 }

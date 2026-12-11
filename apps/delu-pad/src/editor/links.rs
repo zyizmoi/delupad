@@ -93,7 +93,10 @@ pub(crate) fn wiki_parts(title: &str) -> (String, String) {
 }
 
 impl Editor {
-    pub fn set_links(&mut self, me: String, docs: Vec<DocRef>, cx: &mut Context<Self>) {
+    /// Hands the editor the library's titles as a shared list: the same `Rc` again is
+    /// known unchanged without comparing every entry, and the live-title map
+    /// indexes into it instead of copying every title (X04-09).
+    pub fn set_links_shared(&mut self, me: String, docs: Rc<Vec<DocRef>>, cx: &mut Context<Self>) {
         let l = &mut self.links;
         if l.me != me {
             *l = Links {
@@ -102,13 +105,19 @@ impl Editor {
             };
             l.me = me;
         }
-        if *l.docs != docs {
-            let titles = docs
+        if !Rc::ptr_eq(&l.docs, &docs) && *l.docs != *docs {
+            let by_id = docs
                 .iter()
-                .map(|d| (d.id.clone(), (d.title.clone(), d.icon.clone())))
+                .enumerate()
+                .map(|(i, d)| (d.id.clone(), i))
                 .collect();
-            super::text::DOC_TITLES.with(|t| *t.borrow_mut() = titles);
-            l.docs = Rc::new(docs);
+            super::text::DOC_TITLES.with(|t| {
+                *t.borrow_mut() = super::text::DocTitles {
+                    docs: docs.clone(),
+                    by_id,
+                }
+            });
+            l.docs = docs;
             l.generation += 1;
         }
         cx.notify();
@@ -247,22 +256,21 @@ impl Editor {
             .mention
             .as_ref()
             .is_some_and(|m| m.kind == MentionKind::At);
-        let mut out: Vec<DocRef> = self
+        // Filtered and ordered by reference; only the 20 shown are cloned (A03-14).
+        let mut out: Vec<&DocRef> = self
             .links
             .docs
             .iter()
             // A wiki link names a note; the @ panel links folders too.
             .filter(|d| d.id != self.links.me && (folders || !d.folder))
-            .cloned()
+            .filter(|d| q.is_empty() || display_title(&d.title).to_lowercase().contains(&q))
             .collect();
         if q.is_empty() {
             out.sort_by(|a, b| b.opened.cmp(&a.opened).then(b.modified.cmp(&a.modified)));
         } else {
-            out.retain(|d| display_title(&d.title).to_lowercase().contains(&q));
             out.sort_by_key(|e| std::cmp::Reverse(e.modified));
         }
-        out.truncate(20);
-        out
+        out.into_iter().take(20).cloned().collect()
     }
 
     /// Keys while the link picker is open. Returns true when consumed.

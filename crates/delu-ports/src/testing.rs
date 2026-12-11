@@ -269,6 +269,55 @@ impl IdGen for SeqIdGen {
     }
 }
 
+/// A [`RandomSource`](crate::RandomSource) that hands out a fixed byte sequence in order,
+/// wrapping at the end. For tests and test vectors only: never in shipped code.
+///
+/// ```
+/// use delu_ports::{RandomSource, SequenceRandomSource};
+/// let mut src = SequenceRandomSource::new(vec![1, 2, 3]);
+/// let mut out = [0u8; 5];
+/// src.fill(&mut out)?;
+/// assert_eq!(out, [1, 2, 3, 1, 2]);
+/// # Ok::<(), delu_ports::PortError>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct SequenceRandomSource {
+    bytes: Vec<u8>,
+    pos: usize,
+}
+
+impl SequenceRandomSource {
+    /// A source handing out `bytes` in order, wrapping at the end.
+    #[must_use]
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    /// A source handing out one repeated byte (for nonce-reuse tests).
+    #[must_use]
+    pub fn repeated(byte: u8) -> Self {
+        Self {
+            bytes: vec![byte],
+            pos: 0,
+        }
+    }
+}
+
+impl crate::RandomSource for SequenceRandomSource {
+    fn fill(&mut self, dest: &mut [u8]) -> Result<(), PortError> {
+        if self.bytes.is_empty() {
+            return Err(PortError::Unsupported(
+                "sequence random source is empty".into(),
+            ));
+        }
+        for slot in dest.iter_mut() {
+            *slot = self.bytes[self.pos % self.bytes.len()];
+            self.pos += 1;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

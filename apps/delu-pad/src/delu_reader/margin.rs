@@ -1237,11 +1237,14 @@ fn card(
     }
     let (a, d, p, rpl) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let act = |action: Action, id: String| {
-        cx.listener(move |this, _, _, cx| {
+        cx.listener(move |this, _, window, cx| {
             // The card's own click would toggle it shut under the button (QA 50 P2-2).
             cx.stop_propagation();
             let id = id.clone();
-            let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx));
+            let _ = this.ws.update(cx, |w, cx| {
+                w.dismiss_soft_keyboard(window, cx);
+                w.reader_act(&id, action, cx)
+            });
         })
     };
     let pinned = c.state == State::Pinned;

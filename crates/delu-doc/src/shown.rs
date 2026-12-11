@@ -189,6 +189,11 @@ pub fn skips_dir(name: &str, parent: &str, beside: &[String]) -> bool {
 
 // ---------------------------------------------------------------- .gitignore
 
+/// Caps on what one ignore file can make a scan do: its size, its rules, one pattern's length.
+const MAX_IGNORE_BYTES: u64 = 1 << 20;
+const MAX_IGNORE_RULES: usize = 10_000;
+const MAX_IGNORE_PATTERN: usize = 1_024;
+
 /// One `.gitignore` (or `.git/info/exclude`) and the folder it is in. Supported:
 /// `#` comments, `!` to take a path back, a trailing `/` for folders only, a
 /// pattern with a `/` in it relative to its folder (else matching a name at any
@@ -210,6 +215,7 @@ impl Ignore {
     pub fn parse(base: &str, text: &str) -> Self {
         let rules = text
             .lines()
+            .take(MAX_IGNORE_RULES)
             .filter_map(|l| {
                 let mut l = l.trim_end_matches('\r');
                 // Trailing spaces go unless escaped.
@@ -234,7 +240,7 @@ impl Ignore {
                 };
                 let anchored = l.contains('/');
                 let l = l.strip_prefix('/').unwrap_or(l);
-                (!l.is_empty()).then(|| Rule {
+                (!l.is_empty() && l.len() <= MAX_IGNORE_PATTERN).then(|| Rule {
                     pat: l.chars().collect(),
                     neg,
                     dir_only,
@@ -252,7 +258,9 @@ impl Ignore {
     pub fn read(dir: &Path, rel: &str, has_git: bool, has_ignore: bool) -> Vec<Ignore> {
         let mut out = vec![];
         let mut add = |p: std::path::PathBuf| {
-            if let Ok(t) = crate::vfs::read_to_string(p) {
+            // A file past the cap is not a hand-written ignore list: it is left out.
+            let small = crate::vfs::metadata(&p).is_ok_and(|m| m.len() <= MAX_IGNORE_BYTES);
+            if small && let Ok(t) = crate::vfs::read_to_string(p) {
                 out.push(Ignore::parse(rel, &t))
             }
         };
@@ -297,22 +305,43 @@ pub fn ignored(stack: &[Ignore], rel: &str, dir: bool) -> bool {
 }
 
 /// gitignore's wildcards: `*` and `?` within a name, `**` across folders.
+/// Each (pattern place, path place) is tried at most once, so a pattern of many
+/// stars costs at most about |pattern| × |path|², never exponential time.
 fn glob(p: &[char], s: &[char]) -> bool {
-    match p.first() {
-        None => s.is_empty(),
-        Some('*') if p.get(1) == Some(&'*') => {
-            let rest = &p[2..];
+    let mut failed = vec![false; (p.len() + 1) * (s.len() + 1)];
+    glob_at(p, s, 0, 0, &mut failed)
+}
+
+/// `glob` of `p[pi..]` against `s[si..]`; `failed` remembers the pairs that did not match.
+fn glob_at(p: &[char], s: &[char], pi: usize, si: usize, failed: &mut [bool]) -> bool {
+    let key = pi * (s.len() + 1) + si;
+    if failed.get(key).copied().unwrap_or(true) {
+        return false;
+    }
+    let hit = glob_step(p, s, pi, si, failed);
+    if !hit && let Some(f) = failed.get_mut(key) {
+        *f = true;
+    }
+    hit
+}
+
+fn glob_step(p: &[char], s: &[char], pi: usize, si: usize, failed: &mut [bool]) -> bool {
+    let (pr, sr) = (
+        p.get(pi..).unwrap_or_default(),
+        s.get(si..).unwrap_or_default(),
+    );
+    match pr.first() {
+        None => sr.is_empty(),
+        Some('*') if pr.get(1) == Some(&'*') => {
             // `**/` is also no folder at all.
-            if let Some(after) = rest.strip_prefix(&['/'])
-                && glob(after, s)
-            {
+            if pr.get(2) == Some(&'/') && glob_at(p, s, pi + 3, si, failed) {
                 return true;
             }
-            (0..=s.len()).any(|i| glob(rest, &s[i..]))
+            (si..=s.len()).any(|i| glob_at(p, s, pi + 2, i, failed))
         }
         Some('*') => {
-            for i in 0..=s.len() {
-                if glob(&p[1..], &s[i..]) {
+            for i in si..=s.len() {
+                if glob_at(p, s, pi + 1, i, failed) {
                     return true;
                 }
                 if s.get(i) == Some(&'/') {
@@ -321,33 +350,40 @@ fn glob(p: &[char], s: &[char]) -> bool {
             }
             false
         }
-        Some('?') => s.first().is_some_and(|c| *c != '/') && glob(&p[1..], &s[1..]),
+        Some('?') => sr.first().is_some_and(|c| *c != '/') && glob_at(p, s, pi + 1, si + 1, failed),
         Some('[') => {
-            let Some(&c) = s.first().filter(|c| **c != '/') else {
+            let Some(&c) = sr.first().filter(|c| **c != '/') else {
                 return false;
             };
-            let neg = matches!(p.get(1), Some('!' | '^'));
+            let neg = matches!(pr.get(1), Some('!' | '^'));
             let mut i = if neg { 2 } else { 1 };
             let mut hit = false;
             let mut first = true;
-            while i < p.len() && (first || p[i] != ']') {
+            while let Some(&at) = pr.get(i)
+                && (first || at != ']')
+            {
                 first = false;
-                if p.get(i + 1) == Some(&'-') && p.get(i + 2).is_some_and(|e| *e != ']') {
-                    hit |= p[i] <= c && c <= p[i + 2];
-                    i += 3;
-                } else {
-                    hit |= p[i] == c;
-                    i += 1;
+                match (pr.get(i + 1), pr.get(i + 2)) {
+                    (Some('-'), Some(&end)) if end != ']' => {
+                        hit |= at <= c && c <= end;
+                        i += 3;
+                    }
+                    _ => {
+                        hit |= at == c;
+                        i += 1;
+                    }
                 }
             }
             // No `]`: a plain `[`.
-            if i >= p.len() {
-                return c == '[' && glob(&p[1..], &s[1..]);
+            if i >= pr.len() {
+                return c == '[' && glob_at(p, s, pi + 1, si + 1, failed);
             }
-            hit != neg && glob(&p[i + 1..], &s[1..])
+            hit != neg && glob_at(p, s, pi + i + 1, si + 1, failed)
         }
-        Some('\\') if p.len() > 1 => s.first() == Some(&p[1]) && glob(&p[2..], &s[1..]),
-        Some(c) => s.first() == Some(c) && glob(&p[1..], &s[1..]),
+        Some('\\') if pr.len() > 1 => {
+            sr.first() == pr.get(1) && glob_at(p, s, pi + 2, si + 1, failed)
+        }
+        Some(c) => sr.first() == Some(c) && glob_at(p, s, pi + 1, si + 1, failed),
     }
 }
 
@@ -505,6 +541,45 @@ pub fn survey(dir: &Path) -> Survey {
         }
     }
     Survey::Plain
+}
+
+/// What a clone of a library should leave alone; mostly older layouts'
+/// local files, since FORMAT 5 keeps them outside the library.
+const GITIGNORE: &[&str] = &[
+    ".delu/library/.lock",
+    ".delu/library/index.json",
+    ".delu/library/index.json.bak",
+    ".delu/library/*.corrupt-*",
+    ".delu/library/settings.json",
+    ".delu/library/history/",
+    ".delu/library/history-trash/",
+    ".delu/library/before-folders-*/",
+    ".delu/library/trash/index.json",
+    ".delu/library/trash/index.json.v5",
+    ".assets/thumbs/",
+    ".delu/library/meta/*.json.single",
+    ".delu/library/meta/*.tmp/",
+    ".delu/library/moving/",
+    ".delu/library/removed-assets/",
+    ".delu/library/migration.json",
+    ".delu/library/migration.json.rejected",
+    "*.tmp",
+    ".DS_Store",
+    "Thumbs.db",
+];
+
+/// `.delu/library/.gitignore`, written once when a library is made: `GITIGNORE`'s
+/// rules for `.delu/library/` and for any folder, so a vault already in git (an
+/// Obsidian one) keeps Delu Pad's local files out without a rule of its own.
+pub fn library_gitignore() -> String {
+    let rules = GITIGNORE.iter().filter_map(|r| {
+        r.strip_prefix(".delu/library/")
+            .or((!r.contains('/')).then_some(*r))
+    });
+    format!(
+        "# Delu Pad: this computer's files, kept out of git\n{}\n",
+        rules.collect::<Vec<_>>().join("\n")
+    )
 }
 
 #[cfg(test)]
@@ -711,5 +786,53 @@ mod tests {
         ] {
             assert_eq!(kind_of_name(n), None, "{n}");
         }
+    }
+    #[test]
+    fn the_librarys_own_gitignore() {
+        let g = library_gitignore();
+        for r in [
+            "history/",
+            "index.json",
+            "settings.json",
+            ".lock",
+            "trash/index.json",
+            "moving/",
+            "migration.json",
+            "*.tmp",
+            ".DS_Store",
+        ] {
+            assert!(g.lines().any(|l| l == r), "{r}: {g}")
+        }
+        // Only rules for .delu/library/ and for any folder; the trash itself is synced.
+        assert!(
+            !g.contains(".delu/library/")
+                && !g.contains(".assets")
+                && !g.lines().any(|l| l == "trash/"),
+            "{g}"
+        );
+        assert!(g.ends_with('\n'));
+    }
+
+    #[test]
+    fn many_stars_cost_no_more_than_a_few() {
+        let p: Vec<char> = "*a*a*a*a*a*a*a*a*a*a*a*a*b".chars().collect();
+        let s: Vec<char> = "a".repeat(200).chars().collect();
+        let t = web_time::Instant::now();
+        assert!(!glob(&p, &s));
+        let p: Vec<char> = "**/**/**/**/**/**/**/**/x".chars().collect();
+        let s: Vec<char> = "a/".repeat(100).chars().collect();
+        assert!(!glob(&p, &s));
+        assert!(t.elapsed().as_secs() < 2, "{:?}", t.elapsed());
+        // Still the same answers.
+        let g = |p: &str, s: &str| {
+            glob(
+                &p.chars().collect::<Vec<_>>(),
+                &s.chars().collect::<Vec<_>>(),
+            )
+        };
+        assert!(
+            g("*a*b", "xxaxxb") && !g("*a*b", "xxaxx/b") && g("**/b", "a/c/b") && g("**/b", "b")
+        );
+        assert!(g("[a-c]?", "bz") && !g("[!a-c]?", "bz") && g("a[", "a[") && g("\\*", "*"));
     }
 }

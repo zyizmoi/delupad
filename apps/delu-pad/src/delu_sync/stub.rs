@@ -40,28 +40,69 @@ thread_local! {
 /// (the shared core the native build runs): the browser's storage answers
 /// asynchronously, so the loop cannot be the synchronous one; the pins, the checks
 /// and the errors are the same.
-async fn load_web_model() -> Result<Arc<delu_embed::StaticModel>, String> {
+async fn load_web_model(
+    progress: &embed::DownloadProgress,
+) -> Result<Arc<delu_embed::StaticModel>, String> {
+    let total_all: u64 = embed::MODEL_FILES.iter().map(|f| f.bytes).sum();
+    let mut done: u64 = 0;
     let mut weights = None;
     let mut vocab = None;
     for f in embed::MODEL_FILES {
         let kept = crate::web::storage::read_model_file(f.name)
             .await
             .map_err(|e| e.to_string())?;
+        // A file stored after its check carries a marker naming its pin: a later visit trusts
+        // it by size instead of hashing 30 MB on the page's only thread before every search.
+        // Only checked bytes are ever stored, and the marker is cleared before a file is
+        // replaced, so a torn write is never marked.
+        let marker = format!("{}.verified", f.name);
+        let pin = format!("{} {}", f.sha256, f.bytes);
+        let marked = crate::web::storage::read_model_file(&marker)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|m| m == pin.as_bytes());
+        let kept_ok = match &kept {
+            Some(b) if marked => b.len() as u64 == f.bytes,
+            Some(b) => {
+                progress.set_verifying(true);
+                let ok = embed::verified(&f, b);
+                progress.set_verifying(false);
+                if ok {
+                    let _ = crate::web::storage::write_model_file(&marker, pin.as_bytes()).await;
+                }
+                ok
+            }
+            None => false,
+        };
         let bytes = match kept {
-            Some(b) if embed::verified(&f, &b) => b,
+            Some(b) if kept_ok => {
+                done = done.saturating_add(f.bytes);
+                progress.report(done, Some(total_all));
+                b
+            }
             _ => {
-                let fetched = crate::web::storage::fetch_model_file(f.url, f.bytes)
-                    .await
-                    .map_err(|e| format!("Could not download the model: {e}"))?;
-                if !embed::verified(&f, &fetched) {
+                let fetched = crate::web::storage::fetch_model_file(
+                    f.url, f.bytes, progress, done, total_all,
+                )
+                .await
+                .map_err(|e| format!("Could not download the model: {e}"))?;
+                progress.set_verifying(true);
+                let ok = embed::verified(&f, &fetched);
+                progress.set_verifying(false);
+                if !ok {
                     return Err(format!(
                         "The downloaded {} did not match the expected file, so it was thrown away.",
                         f.name
                     ));
                 }
+                let _ = crate::web::storage::write_model_file(&marker, b"").await;
                 crate::web::storage::write_model_file(f.name, &fetched)
                     .await
                     .map_err(|e| e.to_string())?;
+                let _ = crate::web::storage::write_model_file(&marker, pin.as_bytes()).await;
+                done = done.saturating_add(f.bytes);
+                progress.report(done, Some(total_all));
                 fetched
             }
         };
@@ -125,6 +166,10 @@ impl Workspace {
             WEB_MODEL_GEN.with(|g| g.set(g.get() + 1));
             self.sync.embed = EmbedPhase::Off;
             self.sync.web_embedder = None;
+            self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
+            self.sync.embed_received = 0;
+            self.sync.embed_total = None;
+            self.sync.embed_verifying = false;
         }
         let _ = crate::delu_sync::prefs::update(|p| p.meaning_search = on);
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
@@ -148,10 +193,45 @@ impl Workspace {
         {
             return;
         }
+        self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
+        let generation = self.sync.embed_gen;
         self.sync.embed = EmbedPhase::Downloading;
+        self.sync.embed_received = 0;
+        self.sync.embed_total = None;
+        self.sync.embed_verifying = false;
         let ticket = WEB_MODEL_GEN.with(|g| g.get());
+        let progress = embed::DownloadProgress::new();
+        // The ticker, as native: copy the newest report into the sync state
+        // while this download runs, repainting only on a percent change.
+        let tick_progress = progress.clone();
         cx.spawn(async move |this, cx| {
-            let loaded = load_web_model().await;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let (received, total, verifying) = tick_progress.snapshot();
+                let cont = this.update(cx, |w, cx| {
+                    if w.sync.embed_gen != generation || w.sync.embed != EmbedPhase::Downloading {
+                        return false;
+                    }
+                    let old_pct = embed::percent_of(w.sync.embed_received, w.sync.embed_total);
+                    let old_verifying = w.sync.embed_verifying;
+                    w.sync.embed_received = received;
+                    w.sync.embed_total = total;
+                    w.sync.embed_verifying = verifying;
+                    if embed::percent_of(received, total) != old_pct || verifying != old_verifying {
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(cont, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let loaded = load_web_model(&progress).await;
             let _ = this.update(cx, |w, cx| {
                 if WEB_MODEL_GEN.with(|g| g.get()) != ticket
                     || !crate::delu_sync::prefs::get().meaning_search
@@ -167,7 +247,12 @@ impl Workspace {
                         w.sync.embed = EmbedPhase::Ready;
                         w.graph_push_embedder(cx);
                     }
-                    Err(e) => w.sync.embed = EmbedPhase::Failed(e),
+                    Err(e) => {
+                        w.sync.embed_verifying = false;
+                        let text = embed::failed_copy(&e);
+                        w.sync.embed = EmbedPhase::Failed(e);
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &text, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -212,8 +297,19 @@ impl Workspace {
         } else {
             match &self.sync.embed {
                 EmbedPhase::Ready => "Ready. Search runs on this device.".to_owned(),
-                EmbedPhase::Failed(e) => format!("Could not download from huggingface.co. {e}"),
-                _ => "Downloading from huggingface.co\u{2026}".to_owned(),
+                EmbedPhase::Failed(e) => embed::failed_copy(e),
+                EmbedPhase::Verifying => "Checking the model on this device\u{2026}".to_owned(),
+                EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
+                EmbedPhase::Downloading => {
+                    match embed::percent_of(self.sync.embed_received, self.sync.embed_total) {
+                        Some(p) if self.sync.embed_verifying => {
+                            format!("Checking the model on this device\u{2026} {p}%")
+                        }
+                        Some(p) => format!("Downloading from huggingface.co\u{2026} {p}%"),
+                        None => "Downloading from huggingface.co\u{2026}".to_owned(),
+                    }
+                }
+                EmbedPhase::Off => "Downloading from huggingface.co\u{2026}".to_owned(),
             }
         };
         div()

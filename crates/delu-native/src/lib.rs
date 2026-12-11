@@ -16,6 +16,12 @@
 //! - `DevKeys` (only with the `dev-keys` feature in a debug build): API keys added with
 //!   `scripts/keys.sh`, read from the OS keychain for development. A release build has no code for it.
 //!
+//! [`FsVault`], [`SystemClock`], [`UlidGen`], [`OsRandomSource`], [`lazy_static_model`] and
+//! [`apply`] are the native side of the ports the app is moving onto (`delu-ports`): the app
+//! does not call them yet. They are kept, tested, as the reserved adapters for that move rather
+//! than deleted and rewritten later. [`EncryptedFileStore`] is live through
+//! [`NativeSecretStore`]; it derives its key once per file salt and writes the file owner-only.
+//!
 //! The crate is native only. On `wasm32` it compiles to an empty library, so the workspace
 //! still builds for the web.
 //!
@@ -54,6 +60,7 @@ mod fs_vault;
 mod ids;
 mod keychain;
 mod loopback;
+mod random;
 mod resolve;
 mod secrets;
 mod walk;
@@ -73,6 +80,7 @@ pub use fs_vault::FsVault;
 pub use ids::UlidGen;
 pub use keychain::KeyringSecretStore;
 pub use loopback::{LoopbackRedirect, parse_redirect_request};
+pub use random::OsRandomSource;
 pub use secrets::{FileFallback, NativeSecretStore, SecretBackend};
 pub use watch::{
     Change, ChangeKind, PathBatch, PathWatcher, ScriptedEvents, VaultWatcher, WatchBatch,

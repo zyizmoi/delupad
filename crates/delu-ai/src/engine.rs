@@ -330,6 +330,11 @@ impl ReaderEngine {
         self.gate_skipped.iter().map(|(id, (_, r))| (id, *r))
     }
 
+    /// The text `block` had when a run last read it, if one did.
+    pub fn reviewed_text(&self, block: &BlockId) -> Option<&str> {
+        self.ledger.get(block).map(String::as_str)
+    }
+
     /// Current settings.
     pub fn settings(&self) -> &ReaderSettings {
         &self.settings
@@ -691,7 +696,9 @@ impl ReaderEngine {
         if let Some(&last) = self.run_starts.last()
             && now_ms.saturating_sub(last) < self.settings.cooldown_ms
         {
-            return Err(EngineError::WaitUntil(last + self.settings.cooldown_ms));
+            return Err(EngineError::WaitUntil(
+                last.saturating_add(self.settings.cooldown_ms),
+            ));
         }
         if self.run_starts.len() >= self.settings.hourly_cap as usize {
             return Err(EngineError::NotNow("hourly limit reached"));

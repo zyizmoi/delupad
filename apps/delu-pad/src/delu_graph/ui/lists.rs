@@ -503,9 +503,9 @@ impl Workspace {
                                         let name = format!("tn-dis-{idx}");
                                         d.debug_selector(move || name.clone())
                                     })
-                                    .on_click(
-                                        cx.listener(move |w, _, _, cx| w.gx_dismiss(&id2, cx)),
-                                    ),
+                                    .on_click(cx.listener(
+                                        move |w, _, window, cx| w.gx_dismiss(&id2, window, cx),
+                                    )),
                                 )
                                 .child(
                                     btn(SharedString::from(format!("tn-pin-{idx}")), "Pin")
@@ -724,9 +724,9 @@ impl Workspace {
                                 .child(
                                     btn(SharedString::from(format!("pq-no-{idx}")), "Not related")
                                         .child(kbd_s("D", c(Token::Ink3)))
-                                        .on_click(
-                                            cx.listener(move |w, _, _, cx| w.gx_dismiss(&e2, cx)),
-                                        ),
+                                        .on_click(cx.listener(move |w, _, window, cx| {
+                                            w.gx_dismiss(&e2, window, cx)
+                                        })),
                                 )
                                 .child(
                                     btn(SharedString::from(format!("pq-open-{idx}")), "Open both")
@@ -1040,6 +1040,7 @@ fn group_tensions(
         ep.note()
             .map_or_else(String::new, |k| k.as_str().to_owned())
     };
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut groups: Vec<(String, TensionGroup)> = Vec::new();
     for t in list {
         let areas = t.areas.map(|(a, b)| (a.0, b.0));
@@ -1070,9 +1071,10 @@ fn group_tensions(
                 )
             }
         };
-        if let Some((_, g)) = groups.iter_mut().find(|(k, _)| *k == key) {
-            g.items.push(t.clone());
+        if let Some(&i) = at.get(&key) {
+            groups[i].1.items.push(t.clone());
         } else {
+            at.insert(key.clone(), groups.len());
             groups.push((
                 key,
                 TensionGroup {

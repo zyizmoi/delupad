@@ -1532,6 +1532,19 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// back action (e.g. navigation depth > 0).
     fn set_back_enabled(&self, _enabled: bool) {}
 
+    /// delu 0152: registers a callback invoked on the platform's main thread
+    /// whenever the window insets change (Android: every IME/safe-area
+    /// animation step and at rest), so app state that keys off the IME can
+    /// re-evaluate without waiting for a frame. No-op elsewhere.
+    fn set_back_sync_handler(&self, _callback: Box<dyn FnMut()>) {}
+
+    /// delu 0154: the in-flight predictive Back gesture's progress (0..=1),
+    /// `Some` between started and committed/cancelled. `None` on platforms
+    /// without predictive Back, and for a button press once it settles.
+    fn back_progress(&self) -> Option<f32> {
+        None
+    }
+
     /// Requests that the soft keyboard be shown.
     fn show_soft_keyboard(&self) {}
 

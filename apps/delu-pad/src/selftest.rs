@@ -128,7 +128,7 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
             .env(PHASE_ENV, phase.to_string())
             .env(DIR_ENV, &dir)
             .env("DELU_HOME", &library)
-            .env("DELU_LOG_DIR", dir.join("logs"))
+            .env("DELU_LOG_DIR", library.join("logs"))
             .env_remove("FDL_SCRIPT")
             .stdin(std::process::Stdio::null())
             .stdout(out.try_clone()?)
@@ -156,7 +156,7 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
                 None => format!("launch {phase} hung for {timeout}s"),
                 Some(s) => format!("launch {phase} ended ({s}) before finishing"),
             };
-            let tail = log_tail(&dir.join("logs"));
+            let tail = log_tail(&library.join("logs"));
             let name = got
                 .running
                 .take()
@@ -445,7 +445,7 @@ impl Run {
 
     // ---- the scenarios
 
-    /// An empty library is seeded with the Demo library (152 notes), the window draws, and it
+    /// An empty library is seeded with the Demo library, the window draws, and it
     /// opens on its first note.
     async fn first_launch(&mut self) -> Step {
         self.until("the notes in the list", 30, |w, _, _| !w.entries.is_empty())
@@ -461,8 +461,12 @@ impl Run {
                 .map(|e| e.id.clone())
                 .collect()
         })?;
-        if ids.len() != 152 {
-            return Err(format!("{} notes in the demo library, not 152", ids.len()));
+        let expected = crate::welcome::demo_note_count();
+        if ids.len() != expected {
+            return Err(format!(
+                "{} notes in the demo library, not {expected}",
+                ids.len()
+            ));
         }
         for id in &ids {
             let f = self.file_of(id)?;
@@ -571,6 +575,12 @@ impl Run {
     /// (put back afterwards).
     async fn copy_markdown(&mut self) -> Step {
         let kept = self.cx.update(|cx| cx.read_from_clipboard());
+        // Never clobber non-text clipboard content (an image, files): only a
+        // text item can be saved and put back whole (A05-07).
+        if kept.as_ref().is_some_and(|item| item.text().is_none()) {
+            eprintln!("copy-as-markdown: clipboard holds non-text content; scenario skipped");
+            return Ok(());
+        }
         self.cx
             .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(String::new())));
         // A collapsed caret copies the whole document.
@@ -595,8 +605,12 @@ impl Run {
                 !got.is_empty()
             })
             .await;
-        if let Some(item) = kept {
-            self.cx.update(|cx| cx.write_to_clipboard(item));
+        match kept {
+            Some(item) => self.cx.update(|cx| cx.write_to_clipboard(item)),
+            // It was empty (or unreadable): leave it empty, not the test copy.
+            None => self
+                .cx
+                .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(String::new()))),
         }
         if r.is_err()
             && std::env::var_os("WAYLAND_DISPLAY").is_some()

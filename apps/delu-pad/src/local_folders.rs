@@ -269,7 +269,36 @@ impl Workspace {
         }) {
             return;
         }
-        let _ = window;
+        // Every other window lets go of what it shows from there too, saved
+        // first: a peer still editing there would keep unsaveable text once
+        // the folder left the shared store (A07-03), as `follow_folder_list_now`
+        // already does for a removal made elsewhere.
+        let me = window.window_handle().window_id();
+        let peers: Vec<WindowHandle<Workspace>> = cx
+            .windows()
+            .into_iter()
+            .filter(|w| w.window_id() != me)
+            .filter_map(|w| w.downcast::<Workspace>())
+            .collect();
+        let left: Vec<bool> = peers
+            .iter()
+            .map(|h| {
+                h.update(cx, |w, _, cx| w.leave_folder(key, cx, |_, _, _| {}))
+                    .unwrap_or(true)
+            })
+            .collect();
+        if !left.iter().all(|l| *l) {
+            self.show_toast_kind(
+                ToastKind::Error,
+                crate::settings::tr(
+                    "另一个窗口还有改动没保存，文件夹先留着",
+                    "Another window still has unsaved changes there; the folder stays for now",
+                ),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         if let Err(e) = self.store.remove_folder(key) {
             self.show_toast_kind(
                 ToastKind::Error,
@@ -278,7 +307,12 @@ impl Workspace {
             );
         }
         cx.defer(crate::settings::top_switched);
-        self.entries.set(self.store.list());
+        let entries = self.store.list();
+        self.entries.set(entries.clone());
+        #[cfg(not(target_family = "wasm"))]
+        for h in &peers {
+            let _ = h.update(cx, |w, _, cx| w.folders_relisted(entries.clone(), cx));
+        }
         self.trash = self.store.list_trash();
         self.sort();
         cx.notify();

@@ -640,6 +640,10 @@ pub struct Workspace {
     /// on OS events; this is only a nudge.
     #[cfg(not(target_family = "wasm"))]
     library_wake: Option<futures::channel::mpsc::Sender<()>>,
+    /// The watcher task itself: dropped (aborted) on quit so its executor
+    /// clones go away and the platform dispatcher can close (V02-12).
+    #[cfg(not(target_family = "wasm"))]
+    library_task: Option<Task<()>>,
     /// The open note the library watcher last saw: a change may bring another top-level
     /// folder's theme files into play, so the watcher re-points.
     #[cfg(not(target_family = "wasm"))]
@@ -731,6 +735,16 @@ pub struct Workspace {
     /// first frame that happens to draw the editor (a tab whose first frame lands after a freeze
     /// restarted the fade, web QA 74 N1).
     note_arrive: Option<(String, Instant)>,
+    /// Title travels: where the last row open came from, set by the row's handler
+    /// just before `open` and consumed when the note lands; `None` at rest.
+    pub(crate) title_seed: Option<crate::design::title_travel::TitleSeed>,
+    /// A title travel in progress (240 ms), cleared when it lands or is cancelled.
+    title_travel: Option<crate::design::title_travel::TitleTravel>,
+    /// Row label boxes by note id, recorded by each visible row's prepaint canvas
+    /// (bounded: cleared whole past 512 entries, rows re-record as drawn).
+    pub(crate) title_labels: std::rc::Rc<
+        std::cell::RefCell<std::collections::HashMap<String, (Bounds<Pixels>, String, Pixels)>>,
+    >,
     /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
     pub(crate) chrome_epoch: u32,
     /// The traffic lights have been put on the header row's middle after the window showed.
@@ -765,7 +779,6 @@ pub struct Workspace {
     pub create_nav: crate::folders::CreateNav,
     /// A breadcrumb's "…" open: the crumbs it folds, where its menu hangs.
     pub crumb_menu: Option<(Vec<crate::folders::Crumb>, Point<Pixels>, Anchor)>,
-    pub folder_drag: crate::sidebar_drag::SidebarDrag,
     /// Moves and renames shown before they are on disk (`tree_writes.rs`).
     pub(crate) tree_writes: crate::tree_writes::TreeWrites,
     /// This window, for what comes back from the background and needs it.
@@ -838,6 +851,13 @@ pub struct Workspace {
     /// 命名版本: the row's name being typed.
     pub version_rename: Option<crate::history::VersionRename>,
     pub(crate) synced_note_generation: u64,
+    /// The (entries generation, note, top folder, editor) `sync_links` last
+    /// built for: unchanged, the vault walk is skipped (X04-09). The editor
+    /// is in the key because reopening a note makes a new editor entity.
+    pub(crate) links_key: Option<(u64, String, String, EntityId)>,
+    /// The `sync_links` list shared with the editor (B04's set_links_shared):
+    /// one Rc for the workspace list and the editor's title map (X04-09).
+    pub(crate) links_docs: std::rc::Rc<Vec<crate::editor::links::DocRef>>,
     pub list_scroll: ScrollHandle,
     pub search_scroll: ScrollHandle,
     /// The Pinned page's list scroll (the page starts at its top again when it opens).
@@ -846,8 +866,8 @@ pub struct Workspace {
     pub search_cache: std::cell::RefCell<crate::search::SearchCache>,
     /// The palette's rows for the last (query, entries generation, case option); see `palette_rows`.
     pub palette_memo: std::cell::RefCell<Option<crate::delu_palette::RowsMemo>>,
-    /// The library's tags with note counts for the palette's "#", for one entries generation.
-    pub palette_tags: std::cell::RefCell<Option<(u64, Rc<crate::delu_palette::TagIndex>)>>,
+    /// The library's tags for the palette's "#", cached per entry; see `palette_tags`.
+    pub palette_tags: std::cell::RefCell<Option<crate::delu_palette::TagCache>>,
     /// Last-frame bounds of the row menu's 下载 submenu.
     pub row_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// 批量操作 mode: the checked docs of 我的文档, in check order.
@@ -1101,13 +1121,8 @@ impl Workspace {
         #[cfg(feature = "perf-hud")]
         crate::perf_hud::init(cx);
         crate::settings::check_fonts(cx);
-        // 文档字体's download list shows progress and what arrived.
-        cx.observe_global::<crate::font_downloads::Tick>(|ws, cx| {
-            if ws.font_menu.is_some() {
-                cx.notify()
-            }
-        })
-        .detach();
+        // 文档字体's download list shows progress and what arrived. (The Tick
+        // observer is gone with the empty catalog's download pipeline, A06-06.)
         cx.observe_global::<crate::font_downloads::Changed>(|_, cx| cx.notify())
             .detach();
         if !cx.has_global::<SharedStore>() {
@@ -1235,7 +1250,6 @@ impl Workspace {
                     cx.notify();
                 } else if !this.store.file_task_busy() {
                     this.cancel_card_drag(cx);
-                    this.end_folder_drag(true, cx);
                     this.cancel_shortcut_recording(cx);
                     if !this.tree_writes_pending() {
                         this.flush(cx);
@@ -1274,6 +1288,13 @@ impl Workspace {
             cx.on_app_quit(|this, cx| {
                 crate::quick_note::persist(cx);
                 this.flush_view_state();
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    // Drop the watcher task (V02-12): its executor clones
+                    // keep the platform dispatcher alive past exit.
+                    this.library_task = None;
+                    this.library_wake = None;
+                }
                 // A rename or move still on its way is made before the app goes.
                 if !this.store.file_task_busy() {
                     this.settle_tree_writes(cx);
@@ -1320,7 +1341,9 @@ impl Workspace {
         // the open note changed, a theme file saved), so a calm window sleeps instead of polling;
         // a missing top-level folder (an unplugged disk) keeps the old 2 s cadence until it is
         // back. See `fs_watch` and `library_watch_start`.
-        Self::library_watch_start(cx);
+        let watch_task = Self::library_watch_start(cx);
+        #[cfg(target_family = "wasm")]
+        let _ = &watch_task;
         // 日期提醒: one wake-up at the next due time (`sync_reminders`), not a look every 15 s.
         let settings = store.settings();
         let (sidebar_open, sidebar_width) = if quick {
@@ -1347,6 +1370,8 @@ impl Workspace {
             perf_hud: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             library_wake: None,
+            #[cfg(not(target_family = "wasm"))]
+            library_task: watch_task,
             #[cfg(not(target_family = "wasm"))]
             watch_seen_note: None,
             external_stamp: None,
@@ -1381,6 +1406,11 @@ impl Workspace {
             last_viewport: None,
             margin_shape: crate::delu_mobile::metrics::MarginShape::Column,
             note_arrive: None,
+            title_seed: None,
+            title_travel: None,
+            title_labels: std::rc::Rc::new(std::cell::RefCell::new(
+                std::collections::HashMap::new(),
+            )),
             font_menu_closing: false,
             theme_menu_last: Default::default(),
             pref_menu_last: Default::default(),
@@ -1405,7 +1435,6 @@ impl Workspace {
             create_menu: None,
             create_nav: Default::default(),
             crumb_menu: None,
-            folder_drag: Default::default(),
             tree_writes: Default::default(),
             window: window.window_handle(),
             search_open: false,
@@ -1447,6 +1476,8 @@ impl Workspace {
             preview: None,
             version_rename: None,
             synced_note_generation: 0,
+            links_key: None,
+            links_docs: Default::default(),
             list_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
             pinned_scroll: UniformListScrollHandle::new(),
@@ -1672,11 +1703,34 @@ impl Workspace {
         };
         if !lost.is_empty() {
             if in_lost(self, &self.current) {
+                // Unsaved text gets a recovery copy before the editor goes
+                // (A05-06): the folder is gone, so the save cannot land.
+                let mut kept = false;
+                if self.unsaved
+                    && let Some(ed) = &self.editor
+                {
+                    match self.store.recover_later(&ed.read(cx).core.doc) {
+                        Ok(()) => kept = true,
+                        Err(e) => crate::logging::write(&format!(
+                            "Could not preserve unsaved note: {e:#}"
+                        )),
+                    }
+                }
                 self.current = None;
                 self.editor = None;
                 self.editor_sub = None;
                 if self.view == View::Doc {
                     self.view = View::Default;
+                }
+                if kept {
+                    self.show_toast_kind(
+                        crate::ui::ToastKind::Info,
+                        crate::settings::tr(
+                            "文件夹不见了，你的修改已存为恢复副本",
+                            "That folder is gone — your changes were kept as a recovery copy",
+                        ),
+                        cx,
+                    );
                 }
             }
             if in_lost(self, &self.folder_current)
@@ -1711,12 +1765,13 @@ impl Workspace {
     /// Starts this window's library watcher: OS events for each top-level folder and the theme
     /// folder, plus the 2 s fallback while a top-level folder is missing. Replaces the old 2 s
     /// shape/folder/open-file poll and the 800 ms theme poll.
-    fn library_watch_start(cx: &mut Context<Self>) {
+    fn library_watch_start(cx: &mut Context<Self>) -> Option<Task<()>> {
         #[cfg(target_family = "wasm")]
         {
             // The browser has no other programs writing the library or theme folders; the
             // in-app paths reload as they change.
             let _ = cx;
+            None
         }
         #[cfg(not(target_family = "wasm"))]
         {
@@ -1733,7 +1788,7 @@ impl Workspace {
                 })
                 .detach();
             }
-            cx.spawn(async move |this, cx| {
+            let task = cx.spawn(async move |this, cx| {
                 let bg = cx.background_executor().clone();
                 let shape =
                     |mut previous: HashMap<std::path::PathBuf, crate::store::FolderShape>,
@@ -1763,6 +1818,9 @@ impl Workspace {
                 // wakes a task it spawned (Zed's tests use a fake FS the same way). They keep the
                 // old 2 s cadence on the test clock, without the OS watcher.
                 let mut fallback = cfg!(test);
+                // Fallback poll cadence (X04-05): 2 s while things change,
+                // backing off to 30 s while a folder stays missing.
+                let mut poll = Duration::from_secs(2);
                 if this
                     .update(cx, |w, _| w.library_wake = Some(tx.clone()))
                     .is_err()
@@ -1791,9 +1849,14 @@ impl Workspace {
                         .update(cx, |w, _| w.any_top_folder_missing())
                         .unwrap_or(false);
                     if fallback || missing {
-                        let timer = bg.timer(Duration::from_secs(2));
+                        let timer = bg.timer(poll);
                         futures::pin_mut!(timer);
-                        let _ = futures::future::select(rx.next(), timer).await;
+                        if matches!(
+                            futures::future::select(rx.next(), timer).await,
+                            futures::future::Either::Left(_)
+                        ) {
+                            poll = Duration::from_secs(2);
+                        }
                     } else if rx.next().await.is_none() {
                         break;
                     }
@@ -1864,9 +1927,12 @@ impl Workspace {
                         last_file = if settled { file } else { None };
                     }
                     if now == last {
+                        if !cfg!(test) {
+                            poll = (poll * 2).min(Duration::from_secs(30));
+                        }
                         continue;
                     }
-                    // Only what changed; a top-level folder just added is listed as it is added.
+                    poll = Duration::from_secs(2);
                     let changed: Vec<String> = now
                         .iter()
                         .filter(|(k, s)| last.iter().any(|(l, t)| l == k && t != s))
@@ -1890,8 +1956,8 @@ impl Workspace {
                         Err(_) => break,
                     }
                 }
-            })
-            .detach();
+            });
+            Some(task)
         }
     }
 
@@ -2244,6 +2310,13 @@ impl Workspace {
         let _s = crate::devtools::span("try-open");
         #[cfg(feature = "perf-hud")]
         gpui::render_counts::set_trigger("note:open");
+        // Title travels: a seed for another note, or one left over from a deferred
+        // open that landed late, never travels. (Back/Forward and links set no seed.)
+        if self.title_seed.as_ref().is_some_and(|s| {
+            s.note != id || crate::design::motion::since(s.at) > std::time::Duration::from_secs(2)
+        }) {
+            self.title_seed = None;
+        }
         // Another page asked for while a big one is read (the one on screen included): that one
         // is not opened when it is ready.
         if self.opening.as_deref().is_some_and(|o| o != id) {
@@ -2459,7 +2532,12 @@ impl Workspace {
                     }
                 }
                 EditorEvent::MarginHover(h) => this.reader_hover_span(h.clone(), cx),
-                EditorEvent::MarginSelect(h) => this.reader_select(h.clone(), window, cx),
+                EditorEvent::MarginSelect(h) => {
+                    if h.is_some() {
+                        this.dismiss_soft_keyboard(window, cx);
+                    }
+                    this.reader_select(h.clone(), window, cx)
+                }
                 EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
                 EditorEvent::Info(info) => this.set_info_row(*info),
                 EditorEvent::Save => {
@@ -2544,6 +2622,9 @@ impl Workspace {
         // draw the editor: a tab whose first editor frame lands after a resize (or a pinned
         // clock) must not fade the note in again (web QA 74 N1).
         self.note_arrive = Some((id.to_string(), crate::design::motion::now()));
+        if let Some(ed) = self.editor.clone() {
+            self.begin_title_travel(id, &ed, cx);
+        }
         self.reader_open(window, cx);
         self.graph_open(cx);
         // Pasted images belong to this document's top-level folder, and it has its own look.
@@ -3007,6 +3088,11 @@ impl Workspace {
         if !focus.is_focused(window) {
             window.focus(&focus, cx);
         }
+        // Returning to the caret is a readiness trigger too: a build that landed
+        // while another surface was up (Settings, a sheet) fired its change where
+        // the arm's Doc gate fails, and sitting idle here arms nothing. The hash
+        // guards make the extra attempt free when the paragraph already ran.
+        self.gx_live_arm(cx);
         true
     }
 
@@ -3645,7 +3731,10 @@ impl Workspace {
 
     /// What a save that landed changes in the window: the entry's row, the graph, links, the open editor's
     /// modified time and the status. `clean`: nothing was typed since the text that was written was taken.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per saved fact the window refresh touches"
+    )]
     pub(crate) fn saved_ok(
         &mut self,
         id: String,
@@ -3890,6 +3979,16 @@ impl Workspace {
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
         if self.store.file_task_busy() {
+            // Not silent (A05-01): quit/close/open used to do nothing at all
+            // while a file task ran, with no sign anything was wrong.
+            self.show_toast_kind(
+                crate::ui::ToastKind::Info,
+                crate::settings::tr(
+                    "正在处理文件，请稍候再试",
+                    "Still working on files — please try again in a moment",
+                ),
+                cx,
+            );
             return false;
         }
         if self.flush(cx) {
@@ -3997,11 +4096,23 @@ impl Workspace {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             return;
         };
+        let top = self.store.top_of(&id).unwrap_or_default();
+        // Unchanged library, note and top folder: the vault walk and the
+        // title-list rebuild would only reproduce the editor's lists (X04-09).
+        let key = (
+            self.entries.generation(),
+            id.clone(),
+            top.clone(),
+            ed.entity_id(),
+        );
+        if self.links_key.as_ref() == Some(&key) {
+            self.shell_sync_props(cx);
+            return;
+        }
+        self.links_key = Some(key);
         // A file in two nested top-level folders is offered once, as the open document's top-level folder has it.
-        let twins = self
-            .store
-            .twins(&self.entries, &self.store.top_of(&id).unwrap_or_default());
-        let docs = self
+        let twins = self.store.twins(&self.entries, &top);
+        let docs: Vec<crate::editor::links::DocRef> = self
             .entries
             .iter()
             .zip(&twins)
@@ -4017,7 +4128,9 @@ impl Workspace {
                 opened: e.meta.opened,
             })
             .collect();
-        ed.update(cx, |e, cx| e.set_links(id, docs, cx));
+        let docs = std::rc::Rc::new(docs);
+        self.links_docs = docs.clone();
+        ed.update(cx, |e, cx| e.set_links_shared(id, docs, cx));
         self.shell_sync_props(cx);
     }
 
@@ -4174,6 +4287,8 @@ impl Workspace {
             column_at: reflow.column_at,
             width_at: reflow.width_at,
             over_ms: reflow.over_ms,
+            streaming: reflow.streaming,
+            since_last_ms: reflow.since_last_ms,
             note_arrival,
             note_age_ms,
             fade,
@@ -4198,6 +4313,203 @@ impl Workspace {
                 at
             }
         }
+    }
+
+    /// Title travels: a row handler records where its open came from, just before
+    /// `open` (the unit tests in `design/title_travel.rs` cover the eligibility).
+    pub(crate) fn seed_title(&mut self, label_id: &str, note_id: &str, window: &Window) {
+        use crate::design::motion;
+        self.title_seed = self
+            .title_labels
+            .borrow()
+            .get(label_id)
+            .map(
+                |(bounds, text, size)| crate::design::title_travel::TitleSeed {
+                    note: note_id.to_string(),
+                    label: *bounds,
+                    size: *size,
+                    shown: crate::design::title_travel::shown_text(
+                        text,
+                        *size,
+                        bounds.size.width,
+                        window,
+                    ),
+                    at: motion::now(),
+                },
+            );
+    }
+
+    /// Title travels: at the note's landing (where `note_arrive` is set), start the
+    /// travel when the seed is fresh, matches this note and is eligible; the editor
+    /// hides the travelling prefix from its first frame.
+    fn begin_title_travel(&mut self, id: &str, editor: &Entity<Editor>, cx: &mut Context<Self>) {
+        use crate::design::motion;
+        self.title_travel = None;
+        let Some(seed) = self.title_seed.take() else {
+            return;
+        };
+        if seed.note != id {
+            return;
+        }
+        let ed = editor.read(cx);
+        let title = ed.core.doc.title.text.clone();
+        let Some(bytes) = crate::design::title_travel::eligible(
+            &seed,
+            &title,
+            motion::level(),
+            crate::settings::title_travel_on(),
+        ) else {
+            return;
+        };
+        let dim = if self.focus_mode.on() && ed.core.sel.head.block != delu_doc::editor::core::TITLE
+        {
+            0.4
+        } else {
+            1.
+        };
+        let travel = crate::design::title_travel::TitleTravel {
+            note: id.to_string(),
+            title,
+            from: seed.label,
+            from_size: seed.size,
+            bytes,
+            start: motion::now(),
+            land: std::rc::Rc::new(std::cell::Cell::new(None)),
+            line: std::rc::Rc::new(std::cell::RefCell::new(None)),
+            last_land: None,
+            frames: 0,
+            dim,
+        };
+        let paint = crate::editor::text::TitleTravelPaint {
+            bytes,
+            late: 0.,
+            land: travel.land.clone(),
+            line: travel.line.clone(),
+        };
+        editor.update(cx, |e, cx| {
+            e.set_title_travel(paint);
+            cx.notify();
+        });
+        self.title_travel = Some(travel);
+    }
+
+    /// Title travels: end the travel (landed, cancelled, or superseded) and let the
+    /// header paint the whole title again on this frame.
+    fn end_title_travel(&mut self, cx: &mut Context<Self>) {
+        self.title_travel = None;
+        if let Some(e) = &self.editor {
+            e.update(cx, |e, cx| {
+                e.clear_title_travel();
+                cx.notify();
+            });
+        }
+    }
+
+    /// Title travels, once per frame: cancel on time, note change, a title typed
+    /// over, a moved landing (resize, scroll, sidebar) or an off-screen destination;
+    /// else advance the editor's late fade and hand back the overlay element.
+    fn title_travel_step(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::design::motion;
+        let travel = self.title_travel.as_mut()?;
+        let title_moved = self
+            .editor
+            .as_ref()
+            .is_none_or(|e| e.read(cx).core.doc.title.text != travel.title);
+        let land = travel.land.get();
+        // The first frames may still be laying out (a view switch's first frame
+        // measures from the last pane, and its room lands a few frames in): a
+        // landing that moves in the first six frames is settling, not a resize
+        // or scroll. After that, only a jump (a resize's new column, a scroll's
+        // notch) ends the travel; a continuous glide of a few px a frame (the
+        // sidebar room landing) is tracked.
+        let moved = travel.frames >= 6
+            && match (land, travel.last_land) {
+                (Some(p), Some(last)) => {
+                    (p.x - last.x).abs() > px(8.) || (p.y - last.y).abs() > px(8.)
+                }
+                _ => false,
+            };
+        if travel.done()
+            || self.current.as_deref() != Some(travel.note.as_str())
+            || title_moved
+            || moved
+            || (land.is_none() && travel.frames > 0)
+        {
+            self.end_title_travel(cx);
+            return None;
+        }
+        if let Some(p) = land {
+            travel.last_land = Some(p);
+        }
+        travel.frames += 1;
+        let t = travel.progress();
+        let late = crate::design::title_travel::late_opacity(t);
+        if let Some(e) = &self.editor {
+            e.update(cx, |e, cx| {
+                e.set_title_travel_late(late);
+                cx.notify();
+            });
+        }
+        let (from, from_size, start, bytes, dim) = (
+            travel.from,
+            travel.from_size,
+            travel.start,
+            travel.bytes,
+            travel.dim,
+        );
+        let land_cell = travel.land.clone();
+        let line_cell = travel.line.clone();
+        let computed = std::rc::Rc::new(std::cell::Cell::new((
+            gpui::TransformationMatrix::unit(),
+            0f32,
+        )));
+        let to_size = px(crate::editor_theme::title().size);
+        let lh = px(crate::editor_theme::title().line_height);
+        let overlay = canvas(
+            {
+                let computed = computed.clone();
+                let land_cell = land_cell.clone();
+                move |_, window, _| {
+                    let Some(origin) = land_cell.get() else {
+                        return;
+                    };
+                    let t = (motion::since(start).as_secs_f32() / motion::MEDIUM.as_secs_f32())
+                        .clamp(0., 1.);
+                    computed.set(crate::design::title_travel::frame(
+                        from,
+                        from_size,
+                        origin,
+                        to_size,
+                        t,
+                        window.scale_factor(),
+                    ));
+                }
+            },
+            move |_, _, window, cx| {
+                window.request_animation_frame();
+                let Some(origin) = land_cell.get() else {
+                    return;
+                };
+                let Some(shaped) = line_cell.borrow().clone() else {
+                    return;
+                };
+                let (matrix, opacity) = computed.get();
+                if opacity <= 0. {
+                    return;
+                }
+                let (prefix, _) = shaped.split_at(bytes.min(shaped.len()));
+                window.with_element_opacity(Some(opacity * dim), |w| {
+                    let _ = prefix.paint_transformed(origin, lh, matrix, w, cx);
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        Some(deferred(overlay).with_priority(10).into_any_element())
     }
 
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4563,7 +4875,6 @@ impl Workspace {
             && !self.sidebar_progress.moving())
         .then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
-        let folder_drag_overlay = self.render_folder_drag_overlay(cx);
         let card_drag_overlay = self.render_card_drag_overlay(window, cx);
         let file_drop = self.render_file_drop(window, cx);
         let create_menu = self.render_create_menu(window, cx);
@@ -4719,6 +5030,9 @@ impl Workspace {
         }
         // the note's opening fade start, before the editor's element borrows it (one per note)
         let arrive_at = self.editor.is_some().then(|| self.note_arrive_at());
+        // Title travels: advance or cancel the copy before the editor element is
+        // built, so this frame's header paint already hides the travelling prefix.
+        let travel_overlay = self.title_travel_step(window, cx);
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
@@ -4825,7 +5139,7 @@ impl Workspace {
                                         (!compact).then(|| self.reader_focus_footer(cx)).flatten(),
                                     ),
                             )
-                            .children(self.gx_panel(pane_w, cx))
+                            .children(self.gx_panel(pane_w, window, cx))
                             .children(self.render_shortcuts(cx)),
                     )
                 })
@@ -5009,13 +5323,6 @@ impl Workspace {
             .text_color(Theme::text())
             // Window keys act on the window they were pressed in, not on
             // whichever window macOS considers active.
-            .on_mouse_move(cx.listener(|w, ev: &MouseMoveEvent, window, cx| {
-                w.track_sidebar_press(ev, window, cx)
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|w, _, window, cx| w.finish_sidebar_click(window, cx)),
-            )
             .on_action(cx.listener(|w, _: &CloseWindow, window, cx| w.close_window(window, cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
@@ -5061,7 +5368,10 @@ impl Workspace {
                 }),
             )
             .on_action(
-                cx.listener(|w, _: &crate::delu_reader::CheckMe, _, cx| w.reader_check_me(cx)),
+                cx.listener(|w, _: &crate::delu_reader::CheckMe, window, cx| {
+                    w.dismiss_soft_keyboard(window, cx);
+                    w.reader_check_me(cx)
+                }),
             )
             .on_action(
                 cx.listener(|w, _: &crate::voice::Speak, window, cx| w.voice_toggle(window, cx)),
@@ -5446,7 +5756,7 @@ impl Workspace {
                     return;
                 }
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
-                    && w.consent_key(k.key.as_str(), cx)
+                    && w.consent_key(k.key.as_str(), window, cx)
                 {
                     if k.key == "escape" {
                         w.esc_spend();
@@ -5501,14 +5811,6 @@ impl Workspace {
                 }
                 if ev.keystroke.key == "escape" && w.has_card_drag() {
                     w.cancel_card_drag(cx);
-                    w.esc_spend();
-                    cx.stop_propagation();
-                    return;
-                }
-                if ev.keystroke.key == "escape"
-                    && (w.folder_drag.active.is_some() || w.folder_drag.pins.active.is_some())
-                {
-                    w.end_folder_drag(true, cx);
                     w.esc_spend();
                     cx.stop_propagation();
                     return;
@@ -5581,8 +5883,8 @@ impl Workspace {
                 }
                 cx.stop_propagation();
             }))
-            .on_action(cx.listener(|w, _: &ToggleConnections, _, cx| {
-                w.gx_toggle_panel(cx);
+            .on_action(cx.listener(|w, _: &ToggleConnections, window, cx| {
+                w.gx_toggle_panel(window, cx);
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|w, _: &FocusSearch, window, cx| {
@@ -5630,7 +5932,6 @@ impl Workspace {
             .children(network_guide)
             .children(search)
             .children(resize_overlay)
-            .children(folder_drag_overlay)
             .when(self.file_history.busy || self.store.file_task_busy(), |d| {
                 d.child(
                     deferred(
@@ -5651,6 +5952,7 @@ impl Workspace {
             .children(mobile_layer)
             .children(outline_sheet)
             .children(toast)
+            .children(travel_overlay)
             // the theme blink (design/motion.md): a flat veil for 240 ms after a theme change, then nothing
             .children(crate::design::motion::veil(window))
             .children(perf_hud)

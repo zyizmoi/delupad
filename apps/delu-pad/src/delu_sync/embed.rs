@@ -8,8 +8,6 @@
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 /// One file of the model.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelFile {
@@ -43,6 +41,17 @@ pub(crate) const MODEL_FILES: [ModelFile; 2] = [
 /// deleted, so "Try again" fetches a fresh copy instead of failing on the same bytes forever.
 pub(crate) const LOAD_FAILED_COPY: &str = "Similar passages are off: the model didn't load";
 
+/// The words for a failed model arrival: the load copy itself when the files
+/// would not load, else the download error. One wording for the sheet, the
+/// Settings row and the toast.
+pub(crate) fn failed_copy(e: &str) -> String {
+    if e == LOAD_FAILED_COPY {
+        e.to_owned()
+    } else {
+        format!("Could not download the search model. {e}")
+    }
+}
+
 /// The app's cache folder for the model (native; the web build keeps the model in
 /// the browser's private storage instead — `cache_dir()` on wasm32 resolves to the
 /// in-memory temp fallback, where no real file can live).
@@ -52,11 +61,84 @@ pub(crate) fn cache_dir() -> PathBuf {
         .join("models")
         .join("potion-base-8M")
 }
+/// One download's progress, shared between the fetching thread and the UI: the
+/// newest report wins. `total` is the pinned size of every file together, so
+/// the percent is over the whole model, not one file. The verifying flag marks
+/// the SHA-256 check after a file arrives.
+#[derive(Clone, Default)]
+pub(crate) struct DownloadProgress {
+    inner: std::sync::Arc<DownloadProgressInner>,
+}
+
+#[derive(Default)]
+struct DownloadProgressInner {
+    received: std::sync::atomic::AtomicU64,
+    total: std::sync::atomic::AtomicU64,
+    verifying: std::sync::atomic::AtomicBool,
+}
+
+impl DownloadProgress {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn report(&self, received: u64, total: Option<u64>) {
+        self.inner
+            .received
+            .store(received, std::sync::atomic::Ordering::Relaxed);
+        self.inner.total.store(
+            total.unwrap_or(u64::MAX),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    pub(crate) fn set_verifying(&self, verifying: bool) {
+        self.inner
+            .verifying
+            .store(verifying, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// (received, total, verifying) as of now.
+    pub(crate) fn snapshot(&self) -> (u64, Option<u64>, bool) {
+        let total = self.inner.total.load(std::sync::atomic::Ordering::Relaxed);
+        (
+            self.inner
+                .received
+                .load(std::sync::atomic::Ordering::Relaxed),
+            (total != 0 && total != u64::MAX).then_some(total),
+            self.inner
+                .verifying
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+}
+
+/// `received` as a whole percent of `total` (100 once everything is in).
+pub(crate) fn percent_of(received: u64, total: Option<u64>) -> Option<u8> {
+    let total = total.filter(|t| *t > 0)?;
+    let pct = (received as u128).saturating_mul(100) / total as u128;
+    Some(pct.min(100) as u8)
+}
 
 /// The network, as the downloader sees it: the bytes at an address, or why not.
 pub(crate) trait Fetch {
     /// Fetches `url`; refuses more than `max_bytes`.
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String>;
+    /// Fetches `url`, reporting the whole download's progress to `progress`
+    /// (`base` bytes already in of `total`) as the bytes arrive. The buffered
+    /// default reports once, with the whole file.
+    fn get_with_progress(
+        &self,
+        url: &str,
+        max_bytes: u64,
+        progress: &DownloadProgress,
+        base: u64,
+        total: u64,
+    ) -> Result<Vec<u8>, String> {
+        let bytes = self.get(url, max_bytes)?;
+        progress.report(base.saturating_add(bytes.len() as u64), Some(total));
+        Ok(bytes)
+    }
 }
 
 /// The real network (native): the reqwest client of `delu-llm` (rustls), on a short-lived runtime of its
@@ -69,6 +151,36 @@ pub(crate) struct HttpFetch;
 #[cfg(not(target_family = "wasm"))]
 impl Fetch for HttpFetch {
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+        self.fetch(url, max_bytes, std::sync::Arc::new(|_, _| {}))
+    }
+
+    fn get_with_progress(
+        &self,
+        url: &str,
+        max_bytes: u64,
+        progress: &DownloadProgress,
+        base: u64,
+        total: u64,
+    ) -> Result<Vec<u8>, String> {
+        let progress = progress.clone();
+        self.fetch(
+            url,
+            max_bytes,
+            std::sync::Arc::new(move |received, _server_total| {
+                progress.report(base.saturating_add(received), Some(total));
+            }),
+        )
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl HttpFetch {
+    fn fetch(
+        &self,
+        url: &str,
+        max_bytes: u64,
+        progress: delu_ports::ProgressReporter,
+    ) -> Result<Vec<u8>, String> {
         use delu_ports::{HttpMethod, HttpRequest};
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -76,7 +188,9 @@ impl Fetch for HttpFetch {
             .map_err(|e| e.to_string())?;
         let req = HttpRequest::new(HttpMethod::Get, url).timeout_ms(900_000);
         let http = crate::delu_egress::model_http();
-        let res = rt.block_on(http.send(req)).map_err(|e| e.to_string())?;
+        let res = rt
+            .block_on(http.send_with_progress(req, progress))
+            .map_err(|e| e.to_string())?;
         check_response(res.status, res.body.len() as u64, max_bytes)?;
         Ok(res.body)
     }
@@ -94,24 +208,19 @@ fn check_response(status: u16, len: u64, max_bytes: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Lower-case hex SHA-256.
+/// Lower-case hex SHA-256 (delu-crypt's, the one helper every crate shares).
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
+    delu_crypt::sha256_hex(bytes)
 }
 
 pub(crate) fn verified(f: &ModelFile, bytes: &[u8]) -> bool {
     bytes.len() as u64 == f.bytes && sha256_hex(bytes) == f.sha256
 }
 
-/// Where model files are kept, by name: a folder on disk natively, the browser's
-/// private storage (OPFS) on the web. One loop serves both: a file that checks out
-/// stays, the others are fetched, checked and stored — a bad download is never kept.
+/// Where model files are kept, by name: a folder on disk (native). A file that checks
+/// out stays, the others are fetched, checked and stored — a bad download is never kept.
+/// The web build keeps the same pins and checks in its own asynchronous loop
+/// (`stub.rs` `load_web_model`), because the browser's storage answers asynchronously.
 pub(crate) trait ModelStore {
     /// The bytes kept under `name`, if any.
     fn read(&self, name: &str) -> Option<Vec<u8>>;
@@ -121,25 +230,47 @@ pub(crate) trait ModelStore {
 
 /// Makes sure the model is in `store`: files that check out stay, the others are
 /// fetched, checked and stored (a bad download is never kept).
+#[cfg(test)]
 pub(crate) fn ensure_in(
     store: &dyn ModelStore,
     files: &[ModelFile],
     net: &dyn Fetch,
 ) -> Result<(), String> {
+    ensure_in_progress(store, files, net, &DownloadProgress::new())
+}
+
+/// [`ensure_in`] with progress: `progress` counts every file's pinned bytes
+/// (kept files whole at once, fetched files as they stream in), and its
+/// verifying flag is set around each SHA-256 check.
+pub(crate) fn ensure_in_progress(
+    store: &dyn ModelStore,
+    files: &[ModelFile],
+    net: &dyn Fetch,
+    progress: &DownloadProgress,
+) -> Result<(), String> {
+    let total: u64 = files.iter().map(|f| f.bytes).sum();
+    let mut done: u64 = 0;
     for f in files {
         if store.read(f.name).is_some_and(|b| verified(f, &b)) {
+            done = done.saturating_add(f.bytes);
+            progress.report(done, Some(total));
             continue;
         }
         let bytes = net
-            .get(f.url, f.bytes)
+            .get_with_progress(f.url, f.bytes, progress, done, total)
             .map_err(|e| format!("Could not download the model: {e}"))?;
-        if !verified(f, &bytes) {
+        progress.set_verifying(true);
+        let ok = verified(f, &bytes);
+        progress.set_verifying(false);
+        if !ok {
             return Err(format!(
                 "The downloaded {} did not match the expected file, so it was thrown away.",
                 f.name
             ));
         }
         store.write(f.name, &bytes)?;
+        done = done.saturating_add(f.bytes);
+        progress.report(done, Some(total));
     }
     Ok(())
 }
@@ -163,10 +294,19 @@ impl ModelStore for FolderStore<'_> {
         std::fs::read(self.0.join(name)).ok()
     }
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        use std::io::Write as _;
         let part = self
             .0
             .join(format!("{name}.{}.part", delu_doc::vfs::process_id()));
-        std::fs::write(&part, bytes).map_err(|e| e.to_string())?;
+        // On disk before the rename, so a power cut never leaves a short file under the name.
+        let written = std::fs::File::create(&part).and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        });
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&part);
+            return Err(e.to_string());
+        }
         std::fs::rename(&part, self.0.join(name)).map_err(|e| {
             let _ = std::fs::remove_file(&part);
             e.to_string()
@@ -174,12 +314,22 @@ impl ModelStore for FolderStore<'_> {
     }
 }
 
-/// Makes sure the model is in `dir`: files that check out stay, the others are fetched, checked
-/// and then moved into place (a bad download is never kept).
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) fn ensure(dir: &Path, files: &[ModelFile], net: &dyn Fetch) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     ensure_in(&FolderStore(dir), files, net)
+}
+
+/// Makes sure the model is in `dir`, reporting progress as the bytes arrive.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn ensure_with_progress(
+    dir: &Path,
+    files: &[ModelFile],
+    net: &dyn Fetch,
+    progress: &DownloadProgress,
+) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    ensure_in_progress(&FolderStore(dir), files, net, progress)
 }
 
 /// Loads the model in `dir` for use. A model that cannot be loaded (truncated, corrupt or
@@ -308,6 +458,85 @@ mod tests {
         let dir = temp();
         let e = ensure(&dir, &[file_for(b"x")], &Down).unwrap_err();
         assert!(e.contains("offline"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn progress_snapshot_counts_and_caps() {
+        let progress = DownloadProgress::new();
+        assert_eq!(progress.snapshot(), (0, None, false));
+        assert_eq!(percent_of(0, None), None);
+        progress.report(5, Some(10));
+        assert_eq!(progress.snapshot(), (5, Some(10), false));
+        assert_eq!(percent_of(5, Some(10)), Some(50));
+        progress.report(50, Some(10));
+        assert_eq!(percent_of(50, Some(10)), Some(100), "never over 100");
+        progress.set_verifying(true);
+        assert!(progress.snapshot().2);
+    }
+
+    /// A fetch that streams: reports half of its file, then the whole, exactly
+    /// as the chunked adapters do.
+    struct Trickle {
+        bodies: Vec<Vec<u8>>,
+        next: RefCell<usize>,
+        seen: RefCell<Vec<u64>>,
+    }
+
+    impl Fetch for Trickle {
+        fn get(&self, _url: &str, _max: u64) -> Result<Vec<u8>, String> {
+            unreachable!("the progress entry point is used")
+        }
+
+        fn get_with_progress(
+            &self,
+            _url: &str,
+            _max: u64,
+            progress: &DownloadProgress,
+            base: u64,
+            total: u64,
+        ) -> Result<Vec<u8>, String> {
+            let i = {
+                let mut next = self.next.borrow_mut();
+                let i = *next;
+                *next += 1;
+                i
+            };
+            let body = self.bodies[i].clone();
+            progress.report(base.saturating_add(body.len() as u64 / 2), Some(total));
+            self.seen.borrow_mut().push(progress.snapshot().0);
+            Ok(body)
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn ensure_reports_each_file_halfway_then_the_whole() {
+        fn named(name: &'static str, url: &'static str, body: &[u8]) -> ModelFile {
+            let mut f = file_for(body);
+            f.name = name;
+            f.url = url;
+            f
+        }
+        let dir = temp();
+        let files = [
+            named("a.bin", "https://example.test/a", b"aaaa"),
+            named("b.bin", "https://example.test/b", b"bbbbbb"),
+        ];
+        let net = Trickle {
+            bodies: vec![b"aaaa".to_vec(), b"bbbbbb".to_vec()],
+            next: RefCell::default(),
+            seen: RefCell::default(),
+        };
+        let progress = DownloadProgress::new();
+        ensure_with_progress(&dir, &files, &net, &progress).unwrap();
+        assert_eq!(
+            net.seen.borrow().as_slice(),
+            [2, 7],
+            "half of the first file, then half of the second on top of it"
+        );
+        assert_eq!(progress.snapshot(), (10, Some(10), false));
+        assert_eq!(percent_of(10, Some(10)), Some(100));
         let _ = std::fs::remove_dir_all(dir);
     }
 

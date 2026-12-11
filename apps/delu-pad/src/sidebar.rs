@@ -28,16 +28,7 @@ const _: () = assert!(row_menu_height(ROW_ITEMS, ROW_DIVIDERS) == 377.);
 const _: () = assert!(row_sub_top(0.) == 232.5);
 
 pub(crate) const ROW_H: f32 = 30.;
-
-/// How far each level of the tree steps in (rows, and dragging a row across levels): 14 (the
-/// maintainer's pick, 2026-11-25, after trying 12, 14 and 18).
-pub(crate) const INDENT: f32 = 14.;
-
-pub(crate) const ROW_R: f32 = 9.;
-pub(crate) const ROW_GAP: f32 = crate::design::G.sidebar_gap;
 pub(crate) const ROW_ICON: f32 = 18.;
-/// Room above each top-level folder's heading after the first: the groups stand apart.
-pub(crate) const TOP_GAP: f32 = 12.;
 
 /// 批量操作 caps at 50 pages.
 pub(crate) const BATCH_LIMIT: usize = 50;
@@ -134,7 +125,13 @@ impl Workspace {
             ws.sidebar_drag = false;
             let mut s = ws.store.settings();
             s.sidebar_width = Some(ws.sidebar_width);
-            let _ = ws.store.save_settings(&s);
+            if ws.store.save_settings(&s).is_err() {
+                ws.show_toast_kind(
+                    crate::ui::ToastKind::Error,
+                    crate::settings::tr("无法保存侧栏宽度", "Could not save the sidebar width"),
+                    cx,
+                );
+            }
             cx.notify();
         };
         Some(
@@ -424,19 +421,22 @@ impl Workspace {
                         })),
                 )
                 // the file (or folder) picked out in Finder, and its path: the system's files, so
-                // not on the web (QA 48 D1)
+                // not on the web (QA 48 D1). Show in Files is not on Android either:
+                // it sends a file:// URI Android rejects (V02-13).
                 .when(crate::local_folders::PATHS_ON_DISK, |d| {
-                    d.child(
-                        item("rm-reveal", "folder", crate::local_folders::show_in_files())
-                            .on_hover(set_sub(false))
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.row_menu = None;
-                                if let Some(path) = w.store.file_path(&path) {
-                                    cx.reveal_path(&path);
-                                }
-                                cx.notify();
-                            })),
-                    )
+                    d.when(!cfg!(target_os = "android"), |d| {
+                        d.child(
+                            item("rm-reveal", "folder", crate::local_folders::show_in_files())
+                                .on_hover(set_sub(false))
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    w.row_menu = None;
+                                    if let Some(path) = w.store.file_path(&path) {
+                                        cx.reveal_path(&path);
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     // 复制路径, 复制相对路径 (#549): the file an AI tool opens
                     .children(
                         crate::copy_path::items(&m.id, true, cx)

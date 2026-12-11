@@ -238,17 +238,75 @@ struct PreviewData {
     meta: String,
 }
 
-impl Workspace {
-    /// Opens a note by its library-relative path (case-insensitive).
-    pub(crate) fn gx_open_note(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self
-            .entries
+/// The entry at `rel`: an exact path match first, then case-insensitive. Two notes
+/// whose paths differ only by case are distinct files on most stores; resolving
+/// case-insensitively first would open the wrong one.
+fn entry_by_rel<'a>(
+    entries: &'a crate::entries::Entries,
+    rel: &str,
+) -> Option<&'a crate::store::Entry> {
+    entries.iter().find(|e| e.meta.rel == rel).or_else(|| {
+        entries
             .iter()
             .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
-            .map(|e| e.id.clone());
+    })
+}
+impl Workspace {
+    /// Opens a note by its library-relative path (exact match first, then case-insensitive).
+    pub(crate) fn gx_open_note(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = entry_by_rel(&self.entries, rel).map(|e| e.id.clone());
         if let Some(id) = id {
+            self.seed_title_from_graph_label(&id, window);
             self.open(&id, window, cx);
         }
+    }
+
+    /// Title travels: seed from this note's label on the canvas, as last painted
+    /// (the anchor is its left middle; the box is its shaped width at 12 px).
+    /// No painted label (decluttered away) means no seed: the open is unseeded.
+    fn seed_title_from_graph_label(&mut self, id: &str, window: &Window) {
+        let Some(title) = self
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| crate::settings::display_title(&e.title))
+        else {
+            return;
+        };
+        let origin = self.gx.origin.get();
+        let anchor = self.gx.frame.borrow().as_ref().and_then(|f| {
+            f.labels
+                .iter()
+                .find(|l| {
+                    matches!(
+                        l.style,
+                        super::scene::LabelStyle::Note
+                            | super::scene::LabelStyle::NoteBold
+                            | super::scene::LabelStyle::NoteDim
+                    ) && l.text == title
+                })
+                .map(|l| l.p)
+        });
+        let Some([x, y]) = anchor else { return };
+        let label_size = px(12.);
+        let mut style = window.text_style();
+        style.font_family = crate::theme::ui_family().into();
+        style.font_size = label_size.into();
+        let run = style.to_run(title.len());
+        let w = window
+            .text_system()
+            .shape_line(title.clone().into(), label_size, &[run], None)
+            .width();
+        self.title_seed = Some(crate::design::title_travel::TitleSeed {
+            note: id.to_string(),
+            label: Bounds::new(
+                point(px(origin[0] + x), px(origin[1] + y) - px(8.5)),
+                size(w, px(17.)),
+            ),
+            size: label_size,
+            shown: title,
+            at: crate::design::motion::now(),
+        });
     }
 
     /// The preview's Open: open `rel` at its `block_ordinal`th block with `needle`
@@ -267,14 +325,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
-            .map(|e| e.id.clone());
+        let id = entry_by_rel(&self.entries, rel).map(|e| e.id.clone());
         let Some(id) = id else {
             return;
         };
+        self.seed_title_from_graph_label(&id, window);
         if !self.try_open(&id, window, cx) {
             return;
         }
@@ -310,12 +365,8 @@ impl Workspace {
                 .trim()
                 .to_owned()
         };
-        let entry = |rel: &str| {
-            self.entries
-                .iter()
-                .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
-                .map(|e| (e.id.clone(), e.title.clone()))
-        };
+        let entry =
+            |rel: &str| entry_by_rel(&self.entries, rel).map(|e| (e.id.clone(), e.title.clone()));
         let (other_id, _) = entry(other_rel)?;
         if let Some((me_id, _)) = entry(me) {
             let outgoing = self
@@ -349,9 +400,7 @@ impl Workspace {
     ) -> Option<PreviewData> {
         let me = self.reader.path.clone()?;
         let title_for = |entries: &crate::entries::Entries, rel: &str| {
-            entries
-                .iter()
-                .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
+            entry_by_rel(entries, rel)
                 .map(|e| e.title.clone())
                 .unwrap_or_else(|| {
                     rel.rsplit('/')
@@ -605,9 +654,9 @@ impl Workspace {
                                 .h(px(28.))
                                 .px(px(10.))
                                 .text_size(px(12.5))
-                                .on_click(cx.listener(move |w, _, _, cx| {
+                                .on_click(cx.listener(move |w, _, window, cx| {
                                     w.gx.expanded = None;
-                                    w.gx_dismiss(&edge, cx);
+                                    w.gx_dismiss(&edge, window, cx);
                                 })),
                         )
                     })
@@ -618,9 +667,9 @@ impl Workspace {
                                 .h(px(28.))
                                 .px(px(10.))
                                 .text_size(px(12.5))
-                                .on_click(cx.listener(move |w, _, _, cx| {
+                                .on_click(cx.listener(move |w, _, window, cx| {
                                     w.gx.expanded = None;
-                                    w.gx_live_dismiss(idx, cx);
+                                    w.gx_live_dismiss(idx, window, cx);
                                 })),
                         )
                     })
@@ -716,11 +765,8 @@ impl Workspace {
         let theirs_q = h.edge.quotes.iter().find(|q| q.note.as_str() != me);
         let mine_block = mine_q.map_or(0, |q| q.block as usize);
         let theirs_block = theirs_q.map_or(0, |q| q.block as usize);
-        let me_title = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(&me))
-            .map_or_else(|| me.clone(), |e| e.title.clone());
+        let me_title =
+            entry_by_rel(&self.entries, &me).map_or_else(|| me.clone(), |e| e.title.clone());
         let this_who = match self.note_date(&me) {
             d if d.is_empty() => format!("This note \u{b7} {me_title}"),
             d => format!("This note \u{b7} {d}"),
@@ -876,9 +922,9 @@ impl Workspace {
                             .px(px(10.))
                             .text_size(px(12.5))
                             .debug_selector(|| "gx-compare-not-contradiction".into())
-                            .on_click(cx.listener(move |w, _, _, cx| {
+                            .on_click(cx.listener(move |w, _, window, cx| {
                                 w.gx.expanded = None;
-                                w.gx_dismiss(&edge_no, cx);
+                                w.gx_dismiss(&edge_no, window, cx);
                             })),
                     ),
             )
@@ -940,7 +986,13 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn gx_dismiss(&mut self, edge: &delu_graph::EdgeId, cx: &mut Context<Self>) {
+    pub(crate) fn gx_dismiss(
+        &mut self,
+        edge: &delu_graph::EdgeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_soft_keyboard(window, cx);
         if let Err(e) = self.graph_dismiss(edge, cx) {
             self.gx.toast = Some(UndoToast {
                 text: e.to_string(),
@@ -966,18 +1018,20 @@ impl Workspace {
         cx.notify();
     }
 
-    /// One wake-up, 8 seconds after the toast appears, and nothing in between.
+    /// One wake-up, 8 seconds after the toast appears, and nothing in between. The
+    /// task is stored and replaced by the next toast, so a second toast always
+    /// gets its full 8 seconds (and only one timer is ever armed).
     fn gx_toast_timer(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+        self.gx.toast_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(8))
                 .await;
             let _ = this.update(cx, |w, cx| {
                 w.gx.toast = None;
+                w.gx.toast_task = None;
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// The toast: check icon, one line, Undo.
@@ -1176,7 +1230,9 @@ impl Workspace {
                             .px(px(8.))
                             .text_size(px(12.))
                             .child(kbd_s("D", c(Token::Ink3)))
-                            .on_click(cx.listener(move |w, _, _, cx| w.gx_dismiss(&e2, cx))),
+                            .on_click(
+                                cx.listener(move |w, _, window, cx| w.gx_dismiss(&e2, window, cx)),
+                            ),
                     )
                     .child(
                         btn(SharedString::from(format!("{id}-open")), "Open")
@@ -1947,19 +2003,14 @@ impl Workspace {
     /// lines included) and `[[wiki]]` links, which parsed docs carry as `delu-wiki:` marks
     /// rather than DocLinks — the listing named the linking notes
     /// (`SharedStore::wiki_backlinks`, the sidebar's scan, no file read), and each such note
-    /// is parsed here once for its quoted lines. Cached per note and entries generation in
-    /// the Memo, so a draw never re-reads files.
+    /// is parsed here once for its quoted lines. Cached per note in the Memo,
+    /// keyed by the linking notes and their modified stamps (not the entries
+    /// generation, which moves on every entries change and used to re-parse
+    /// every linker in a render), so a draw never re-reads files.
     pub(crate) fn gx_linked_lines(&mut self) -> Rc<Vec<crate::editor::links::Backlink>> {
         let Some(id) = self.current.clone() else {
             return Rc::new(Vec::new());
         };
-        let generation = self.entries.generation();
-        if let Some((at, g, list)) = &self.gx.memo.borrow().linked
-            && at == &id
-            && g == &generation
-        {
-            return list.clone();
-        }
         let stem = self
             .entries
             .iter()
@@ -1971,9 +2022,44 @@ impl Workspace {
                     .map(str::to_owned)
             })
             .unwrap_or_default();
+        let wiki_linkers: Vec<String> = self
+            .store
+            .wiki_backlinks(&stem)
+            .into_iter()
+            .filter(|l| l != &id)
+            .collect();
+        let mention_list = self.linked_here(&id);
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let stamps: std::collections::HashMap<&str, u64> = self
+                .entries
+                .iter()
+                .map(|e| (e.id.as_str(), e.meta.modified))
+                .collect();
+            let mut wiki_sorted = wiki_linkers.clone();
+            wiki_sorted.sort();
+            let mut mention_ids: Vec<&str> = mention_list.iter().map(|b| b.id.as_str()).collect();
+            mention_ids.sort_unstable();
+            let mut h = std::hash::DefaultHasher::new();
+            for l in &wiki_sorted {
+                l.hash(&mut h);
+                stamps.get(l.as_str()).hash(&mut h);
+            }
+            for m in &mention_ids {
+                m.hash(&mut h);
+                stamps.get(*m).hash(&mut h);
+            }
+            h.finish()
+        };
+        if let Some((at, k, list)) = &self.gx.memo.borrow().linked
+            && at == &id
+            && k == &key
+        {
+            return list.clone();
+        }
         let mut wiki_lines: std::collections::HashMap<String, Vec<crate::model::DocLink>> =
             std::collections::HashMap::new();
-        for linker in self.store.wiki_backlinks(&stem) {
+        for linker in wiki_linkers {
             if linker == id {
                 continue;
             }
@@ -2020,11 +2106,8 @@ impl Workspace {
                 wiki_lines.insert(linker, lines);
             }
         }
-        let mentions: std::collections::HashMap<String, Vec<crate::model::DocLink>> = self
-            .linked_here(&id)
-            .into_iter()
-            .map(|b| (b.id, b.lines))
-            .collect();
+        let mentions: std::collections::HashMap<String, Vec<crate::model::DocLink>> =
+            mention_list.into_iter().map(|b| (b.id, b.lines)).collect();
         let mut out: Vec<crate::editor::links::Backlink> = Vec::new();
         for e in self.entries.iter() {
             if e.id == id {
@@ -2047,7 +2130,7 @@ impl Workspace {
             }
         }
         let out = Rc::new(out);
-        self.gx.memo.borrow_mut().linked = Some((id, generation, out.clone()));
+        self.gx.memo.borrow_mut().linked = Some((id, key, out.clone()));
         out
     }
 
@@ -2153,7 +2236,12 @@ impl Workspace {
     /// `pane_w` is the page pane (the window less the sidebar). Where the panel would leave less than
     /// the text measure's side of the pane it is the phone's sheet instead (owner, 5 Dec 2026), so the
     /// measure never shrinks for the panel.
-    pub(crate) fn gx_panel(&mut self, pane_w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn gx_panel(
+        &mut self,
+        pane_w: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.gx.note_connections {
             return None;
         }
@@ -2310,6 +2398,17 @@ impl Workspace {
                     .text_color(c(Token::Ink3))
                     .child("found on this device \u{b7} updated just now"),
             );
+        // delu 0154: a predictive Back gesture in flight carries the sheet down by
+        // its progress through its own height (62% of the window); Motion Off never
+        // follows. Without a gesture the sheet keeps its bottom-anchored placement.
+        let back_top = if sheet && crate::design::motion::animating() {
+            window.back_progress().map(|p| {
+                let vh = f32::from(window.viewport_size().height);
+                vh * (1. - 0.62) + crate::delu_mobile::sheet::back_dy(p, vh * 0.62)
+            })
+        } else {
+            None
+        };
         Some(
             div()
                 .id("gx-panel")
@@ -2323,7 +2422,8 @@ impl Workspace {
                         .absolute()
                         .left_0()
                         .right_0()
-                        .bottom_0()
+                        .when(back_top.is_none(), |d| d.bottom_0())
+                        .when_some(back_top, |d, top| d.top(px(top)))
                         .h(gpui::relative(0.62))
                         .rounded_t(px(16.))
                         .border_t_1()
@@ -2478,7 +2578,10 @@ pub(crate) enum LiveState {
     DesktopOnly,
     Off,
     Consent,
-    Downloading,
+    /// The model is arriving; `Some(p)` is its whole percent when known.
+    Downloading(Option<u8>),
+    Verifying,
+    Loading,
     Failed(String),
     Indexing,
     Empty,
@@ -2492,6 +2595,8 @@ pub(crate) fn live_state(
     pref_on: bool,
     consent_open: bool,
     phase: &crate::delu_sync::EmbedPhase,
+    download_pct: Option<u8>,
+    verifying: bool,
     similar_ready: bool,
     hits: usize,
 ) -> LiveState {
@@ -2508,7 +2613,10 @@ pub(crate) fn live_state(
         };
     }
     match phase {
-        EmbedPhase::Downloading => return LiveState::Downloading,
+        EmbedPhase::Downloading if verifying => return LiveState::Verifying,
+        EmbedPhase::Downloading => return LiveState::Downloading(download_pct),
+        EmbedPhase::Verifying => return LiveState::Verifying,
+        EmbedPhase::Loading => return LiveState::Loading,
         EmbedPhase::Failed(e) => return LiveState::Failed(e.clone()),
         _ => {}
     }
@@ -2538,7 +2646,11 @@ pub(crate) fn live_hit_dismissed(
         delu_graph::content_hash(query_text),
         delu_graph::content_hash(hit_text),
     );
+    // Passage bases carry the `p:` prefix; the raw form is still matched so a
+    // dismissal logged before the prefix existed keeps filtering.
     let now = [
+        crate::delu_graph::build::passage_basis(q, h),
+        crate::delu_graph::build::passage_basis(h, q),
         crate::delu_graph::build::basis(q, h),
         crate::delu_graph::build::basis(h, q),
     ];
@@ -2643,7 +2755,9 @@ impl Workspace {
             return false;
         }
         if let Some(for_) = &self.gx.live_for {
-            if for_.note_rel == note_rel && for_.hash == hash {
+            // A dropped query (a gate held: unfocused, battery, index not built) never ran, so its
+            // paragraph may arm again when the gates open: only a pending one blocks a duplicate.
+            if for_.note_rel == note_rel && for_.hash == hash && !for_.done {
                 return false;
             }
             if for_.note_rel != note_rel {
@@ -2760,6 +2874,14 @@ impl Workspace {
             self.gx_live_drop();
             return;
         };
+        if !self.graph.read(cx).similar_ready() {
+            // No index to query yet. Drop the arm without marking the words
+            // queried, so readiness re-arms them (gx_changed) instead of the
+            // paragraph looking checked while nothing was compared.
+            self.gx.live_wake = None;
+            self.gx.live_for = None;
+            return;
+        }
         let raw = self.graph.read(cx).live_query(&for_.text, &for_.note_rel);
         let mut keys: Vec<NoteKey> = Vec::new();
         for h in &raw {
@@ -2798,6 +2920,8 @@ impl Workspace {
                 score: h.score,
                 quote: ev.anchor.exact,
                 hit_text: hit_text.to_owned(),
+                query_note: me.clone(),
+                query_hash: delu_graph::content_hash(&for_.text),
                 cut: ev.cut,
             });
             if hits.len() >= 5 {
@@ -2839,18 +2963,22 @@ impl Workspace {
     /// "Not related" on a live hit (slice D): log the passage-basis dismissal (the
     /// only write, to `.delu/graph/relations.jsonl`; no note is touched) and drop the
     /// hit. It sticks until a passage changes, which the query-time filter decides.
-    pub(crate) fn gx_live_dismiss(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let (Some(for_), Some(hit)) = (
-            self.gx.live_for.clone(),
-            self.gx.live_hits.get(idx).cloned(),
-        ) else {
+    pub(crate) fn gx_live_dismiss(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_soft_keyboard(window, cx);
+        let Some(hit) = self.gx.live_hits.get(idx).cloned() else {
             return;
         };
-        let Ok(a) = NoteKey::new(&for_.note_rel) else {
-            return;
-        };
-        let basis_now = crate::delu_graph::build::basis(
-            delu_graph::content_hash(&for_.text),
+        // Logged against the note and paragraph that produced the hit, captured
+        // with it: `live_for` may since have been re-armed to other text, and
+        // dismissing against that would log a pair the user never saw.
+        let a = hit.query_note.clone();
+        let basis_now = crate::delu_graph::build::passage_basis(
+            hit.query_hash,
             delu_graph::content_hash(&hit.hit_text),
         );
         match self.graph_dismiss_passage(&a, &hit.key, basis_now, cx) {
@@ -2884,10 +3012,7 @@ impl Workspace {
             .hue()
             .ink;
         let rel = hit.key.as_str().to_owned();
-        let title = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(&rel))
+        let title = entry_by_rel(&self.entries, &rel)
             .map(|e| e.title.clone())
             .unwrap_or_else(|| hit.key.title_hint().to_owned());
         let row_ref = ExpandedRow::Live {
@@ -3005,8 +3130,8 @@ impl Workspace {
                             .px(px(8.))
                             .text_size(px(12.))
                             .debug_selector(move || format!("gx-live-no-{i}"))
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.gx_live_dismiss(i, cx);
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_live_dismiss(i, window, cx);
                             })),
                     ),
             )
@@ -3030,6 +3155,8 @@ impl Workspace {
             crate::delu_sync::prefs::get().meaning_search,
             self.gx.live_consent,
             &self.sync.embed.clone(),
+            crate::delu_sync::embed::percent_of(self.sync.embed_received, self.sync.embed_total),
+            self.sync.embed_verifying,
             self.graph.read(cx).similar_ready(),
             hits.len(),
         );
@@ -3179,10 +3306,29 @@ impl Workspace {
                         .into_any_element(),
                 );
             }
-            LiveState::Downloading => {
+            LiveState::Downloading(pct) => {
                 out.push(note(
                     "gx-live-downloading",
-                    "Downloading the search model on this device\u{2026}".to_owned(),
+                    match pct {
+                        Some(p) => {
+                            format!("Downloading the search model on this device\u{2026} {p}%")
+                        }
+                        None => "Downloading the search model on this device\u{2026}".to_owned(),
+                    },
+                    Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
+                ));
+            }
+            LiveState::Verifying => {
+                out.push(note(
+                    "gx-live-verifying",
+                    "Checking the search model on this device\u{2026}".to_owned(),
+                    Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
+                ));
+            }
+            LiveState::Loading => {
+                out.push(note(
+                    "gx-live-loading",
+                    "Loading the search model on this device\u{2026}".to_owned(),
                     Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
                 ));
             }
@@ -3197,11 +3343,7 @@ impl Workspace {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(c(Token::Ink2))
-                        .child(if e == crate::delu_sync::embed::LOAD_FAILED_COPY {
-                            e.clone()
-                        } else {
-                            format!("Could not download the search model. {e}")
-                        })
+                        .child(crate::delu_sync::embed::failed_copy(&e))
                         .child(
                             div().flex().gap(px(6.)).mt(px(2.)).child(
                                 btn("gx-live-retry", "Try again")

@@ -465,9 +465,17 @@ impl Workspace {
             let host = host_of(&p.remote);
             let token_host = host.clone().unwrap_or_else(|| "the host".to_owned());
             let remote_note = match &host {
-                Some(h) if p.remote.trim_start().starts_with("http://") => format!(
-                    "Plain http sends your notes and token unencrypted. Use https. {h} receives this folder, including .delu/, when sync runs."
-                ),
+                // Sync refuses plain http and git:// (they would send the notes and the token
+                // unencrypted); the note says so before the first sync fails.
+                Some(h)
+                    if ["http://", "git://"]
+                        .iter()
+                        .any(|s| p.remote.trim_start().to_ascii_lowercase().starts_with(s)) =>
+                {
+                    format!(
+                        "{h} would get your notes and token unencrypted, so sync will not use this address. Use an https or ssh address."
+                    )
+                }
                 Some(h) => format!(
                     "{h} \u{b7} the host receives this folder, including .delu/, when sync runs."
                 ),
@@ -600,20 +608,27 @@ impl Workspace {
                 format!("{what} Matched passages can go with a Delu read to {target}.")
             }
         };
+        let download_pct =
+            super::embed::percent_of(self.sync.embed_received, self.sync.embed_total);
         let status = on.then(|| match &self.sync.embed {
-            EmbedPhase::Off | EmbedPhase::Downloading => {
-                ("Downloading from huggingface.co\u{2026}".to_owned(), false)
-            }
+            EmbedPhase::Off => ("Downloading from huggingface.co\u{2026}".to_owned(), false),
+            EmbedPhase::Downloading => (
+                match download_pct {
+                    Some(p) if self.sync.embed_verifying => {
+                        format!("Checking the model on this device\u{2026} {p}%")
+                    }
+                    Some(p) => format!("Downloading from huggingface.co\u{2026} {p}%"),
+                    None => "Downloading from huggingface.co\u{2026}".to_owned(),
+                },
+                false,
+            ),
+            EmbedPhase::Verifying => (
+                "Checking the model on this device\u{2026}".to_owned(),
+                false,
+            ),
             EmbedPhase::Loading => ("Loading the model on this device\u{2026}".to_owned(), false),
             EmbedPhase::Ready => (goes("Ready. Search runs on this device."), false),
-            EmbedPhase::Failed(e) => (
-                if e == super::embed::LOAD_FAILED_COPY {
-                    e.clone()
-                } else {
-                    format!("Could not download from huggingface.co. {e}")
-                },
-                true,
-            ),
+            EmbedPhase::Failed(e) => (super::embed::failed_copy(e), true),
         });
         div().flex().flex_col().gap(px(2.))
             .child(
