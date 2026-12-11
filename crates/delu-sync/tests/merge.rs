@@ -497,3 +497,26 @@ fn property_merge_never_loses_a_side() {
         }
     }
 }
+
+/// Merge asymmetry (found by the prune property leg, inj5): both
+/// sides insert different lines at the same anchor against a
+/// one-line base. One order (superset as `ours`) merges cleanly;
+/// the other (superset as `theirs`) conflicts — the result depends
+/// on which head sorts first, which a merge must never do. Logged
+/// as a separate merge-quality question; NOT fixed in the prune
+/// round (no merge code changes there).
+#[test]
+#[ignore = "merge asymmetry: superset same-chunk insert"]
+fn superset_same_chunk_insert_agrees_both_orders() {
+    let base = "keep header\n";
+    let subset = "keep header\nPR-line-one\n";
+    let superset = "keep header\nPR-line-one\nPR-line-two\n";
+    let ours_superset = merge_markdown(base, superset, subset);
+    let theirs_superset = merge_markdown(base, subset, superset);
+    assert!(
+        ours_superset.conflicts.is_empty() && theirs_superset.conflicts.is_empty(),
+        "superset insert merges clean either way: ours={ours_superset:?} theirs={theirs_superset:?}"
+    );
+    assert_eq!(ours_superset.text, superset);
+    assert_eq!(theirs_superset.text, superset);
+}
