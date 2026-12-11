@@ -2395,10 +2395,7 @@ impl Store {
                     // A vault already in git keeps Delu Pad's local files out of it; once, so the person's edits stay.
                     let ignore = internal.join(".gitignore");
                     if !ignore.fs_exists() {
-                        let _ = write_atomic(
-                            &ignore,
-                            crate::remote::engine::library_gitignore().as_bytes(),
-                        );
+                        let _ = write_atomic(&ignore, crate::shown::library_gitignore().as_bytes());
                     }
                 }
             }
