@@ -1254,7 +1254,6 @@ fn assert_pin_stored(store: &dyn SyncStateStore, vault_id: &VaultId, label: &str
 /// Post-fix: no manifest a kept delta names is dropped (K excepted),
 /// the prune falls back or waits, and every device keeps syncing.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x1_prune_behind_snapshot_with_sibling_delta() {
     let _g = serial();
@@ -1424,7 +1423,6 @@ fn x1_prune_behind_snapshot_with_sibling_delta() {
 /// refetched when its absence is detected — never an empty base), so
 /// the edit stands and the delete stays deleted on every device.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x2_prune_two_snapshot_heads_then_merge() {
     let _g = serial();
@@ -1576,7 +1574,6 @@ fn x2_prune_two_snapshot_heads_then_merge() {
 /// prunes. Post-fix: the prune either keeps the pin reachable or moves
 /// the pin to the snapshot in the same state save, and B syncs on.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x3_pin_two_behind_pruned_snapshot_two_heads_failed_push() {
     let _g = serial();
@@ -1745,7 +1742,6 @@ fn x3_pin_two_behind_pruned_snapshot_two_heads_failed_push() {
 /// the pin moves to the snapshot in that same save (or stays reachable
 /// because its chain is kept), and B pulls forever without `Rollback`.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x3b_read_only_pin_behind_pruned_snapshot_never_rolls_back() {
     let _g = serial();
@@ -2240,7 +2236,6 @@ fn x5_future_snapshot_fork_merges_against_refetched_base() {
 /// Post-fix: K1 is not dropped while P names it — K2's map is not K1's
 /// map, so P cannot replay without it.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x6_pruned_snapshot_is_parent_of_kept_delta() {
     let _g = serial();
@@ -2412,7 +2407,6 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
 /// merge has three parents; the prune drops D1 behind one snapshot.
 /// Post-fix: the three-way entry-merge runs against D1's real snapshot.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x7_three_snapshot_fork_merges_against_real_base() {
     let _g = serial();
@@ -3934,7 +3928,6 @@ fn x12_refetch_attempt(n: usize) -> bool {
 /// require clean rounds with the pin stored. A fix that saves the pin
 /// in a second put fails here while passing x3/x4.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x12_kill_at_each_state_put_in_a_pruning_round() {
     let _g = serial();
@@ -3966,7 +3959,6 @@ fn x12_kill_at_each_state_put_in_a_pruning_round() {
 /// prune ran, a truncated history that no longer reaches the pin must
 /// still be refused with `Rollback`.
 #[test]
-#[ignore = "prune root cause"]
 #[allow(clippy::too_many_lines)]
 fn x13_rollback_still_detected_after_the_pin_moved() {
     let _g = serial();
