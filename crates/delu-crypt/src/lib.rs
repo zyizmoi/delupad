@@ -41,11 +41,12 @@ pub use envelope::{
     SHARE_LABEL, SYNC_LABEL, Sealer, TAG_LEN, open, parse_header, seal,
 };
 pub use error::Error;
-pub use hash::{ContentHash, content_hash};
+pub use hash::{ContentHash, content_hash, hex_decode, hex_encode, sha256_hex};
 pub use ids::{BlobId, PairingId, VaultId};
 pub use keychain::{
-    KEYCHAIN_LABEL, KEYCHAIN_VERSION, KeyChainLink, ROTATION_WRAP_VERSION, adopt_rotated_key,
-    open_key_chain_link, open_vault_key_at_epoch, seal_key_chain_link, wrap_vault_key,
+    KEYCHAIN_LABEL, KEYCHAIN_VERSION, KeyChainLink, ROTATION_WRAP_VERSION, VAULT_WRAP_LABEL,
+    VAULT_WRAP_VERSION, adopt_rotated_key, open_key_chain_link, open_vault_key_at_epoch,
+    seal_key_chain_link, unwrap_vault_key_self, wrap_vault_key, wrap_vault_key_self,
 };
 pub use keys::{
     ENROL_LABEL, VaultKey, device_fingerprint, device_fingerprint_text, enrol_public_bytes,

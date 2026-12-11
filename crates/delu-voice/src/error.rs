@@ -27,6 +27,10 @@ pub enum VoiceError {
     /// A Markdown splice failed.
     #[error("could not edit the note: {0}")]
     Markdown(String),
+    /// A cloud speech request field that would corrupt the multipart body (`"language"` or
+    /// `"boundary"`).
+    #[error("bad speech request field: {0}")]
+    BadSttRequest(&'static str),
     /// A title that Delu proposed was about to be used without the user's tap.
     #[error("a suggested title needs the user's tap")]
     TitleNotAdopted,
