@@ -1,6 +1,7 @@
 //! THROWAWAY spike for the graph-zoom gate (slice 2, `docs/plans/graph-zoom-into-note.md`
 //! section 4): one note's first screen painted in the Graph at a zoom-tied scale, through
-//! the four raster steps, using patch 0151's transformed glyph paint. Behind `dev-seed`
+//! the four raster steps, using patch 0153's transformed glyph paint (plus 0156's
+//! wrapped-line form). Behind `dev-seed`
 //! (and in tests); deleted or kept out of release once the gate is decided. No landing,
 //! no editor: the card is inert text on the canvas.
 //!
@@ -261,7 +262,6 @@ mod tests {
         scale: Cell<f32>,
         cjk: Cell<bool>,
         mode: Cell<u8>,
-        atlas: Cell<usize>,
         prepared: RefCell<Option<(SpikeText, SpikeText)>>,
     }
 
@@ -295,22 +295,13 @@ mod tests {
                             2 => {
                                 let line = probe_line(window, "HandOff glyphs stay put 0123");
                                 let m = card_matrix(origin, window.scale_factor(), 1.);
-                                let _ = line.paint_transformed(
-                                    origin,
-                                    px(LINE_PX),
-                                    TextAlign::Left,
-                                    None,
-                                    m,
-                                    window,
-                                    cx,
-                                );
+                                let _ = line.paint_transformed(origin, px(LINE_PX), m, window, cx);
                             }
                             _ => {
                                 let shown = if shared.cjk.get() { cjk } else { latin };
                                 paint_card(shown, origin, shared.scale.get(), bounds, window, cx);
                             }
                         }
-                        shared.atlas.set(window.atlas_texture_bytes());
                     },
                 )
                 .absolute()
@@ -330,8 +321,8 @@ mod tests {
     }
 
     /// Gate rows 1 and 2 (native): frame p95 while sweeping the card scale, and atlas
-    /// payload growth over the four steps (headless atlas: sum of tile textures).
-    /// Prints the numbers; asserts the spec's Latin/CJK growth caps at test scale.
+    /// payload growth over the four steps (bounded from the texts; the test text
+    /// system rasterizes nothing).
     #[gpui::test]
     fn spike_frame_p95_and_atlas_growth(cx: &mut TestAppContext) {
         cx.update(|_cx| {
@@ -341,7 +332,6 @@ mod tests {
             scale: Cell::new(0.35),
             cjk: Cell::new(false),
             mode: Cell::new(0),
-            atlas: Cell::new(0),
             prepared: RefCell::new(None),
         });
         let view_shared = shared.clone();
@@ -416,7 +406,6 @@ mod tests {
             scale: Cell::new(1.),
             cjk: Cell::new(false),
             mode: Cell::new(1),
-            atlas: Cell::new(0),
             prepared: RefCell::new(None),
         });
         let view_shared = shared.clone();
@@ -425,22 +414,31 @@ mod tests {
         let _ = draw_timed(vcx, &view);
         gpui::start_glyph_probe();
         let _ = draw_timed(vcx, &view);
-        let plain: std::collections::HashMap<usize, Point<Pixels>> = gpui::take_glyph_probe()
-            .into_iter()
-            .map(|(_, _, _, _, index, origin, _, _)| (index, origin))
-            .collect();
+        let plain: std::collections::HashMap<usize, (Point<Pixels>, TransformationMatrix)> =
+            gpui::take_glyph_probe()
+                .into_iter()
+                .map(|(_, _, _, _, index, origin, _, _, matrix)| (index, (origin, matrix)))
+                .collect();
         shared.mode.set(2);
         gpui::start_glyph_probe();
         let _ = draw_timed(vcx, &view);
-        let moved: std::collections::HashMap<usize, Point<Pixels>> = gpui::take_glyph_probe()
-            .into_iter()
-            .map(|(_, _, _, _, index, origin, _, _)| (index, origin))
-            .collect();
+        let moved: std::collections::HashMap<usize, (Point<Pixels>, TransformationMatrix)> =
+            gpui::take_glyph_probe()
+                .into_iter()
+                .map(|(_, _, _, _, index, origin, _, _, matrix)| (index, (origin, matrix)))
+                .collect();
         assert!(!plain.is_empty(), "probe saw the plain line");
         assert_eq!(plain.len(), moved.len(), "same glyphs through the matrix");
+        assert!(
+            plain
+                .values()
+                .chain(moved.values())
+                .all(|(_, m)| *m == TransformationMatrix::unit()),
+            "at scale 1 both paints carry the unit matrix (0153 probe)"
+        );
         let mut worst = 0f32;
-        for (index, origin) in &plain {
-            let other = moved[index];
+        for (index, (origin, _)) in &plain {
+            let (other, _) = moved[index];
             let d = (f32::from(origin.x - other.x))
                 .abs()
                 .max(f32::from(origin.y - other.y).abs());
