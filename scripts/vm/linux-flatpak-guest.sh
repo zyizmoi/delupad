@@ -35,7 +35,7 @@ SUDO=(); [ "$(id -u)" -ne 0 ] && SUDO=(sudo -n)
 # --------------------------------------------------------------- prereqs
 log "installing flatpak, portals and keyring in the guest clone"
 "${SUDO[@]}" dnf install -y -q flatpak xdg-desktop-portal xdg-desktop-portal-gtk \
-  gnome-keyring grim wtype ydotool seatd dbus-daemon tesseract \
+  gnome-keyring grim wtype ydotool seatd dbus-daemon tesseract desktop-file-utils \
   || { step install-prereqs 0 "dnf failed"; cat "$RESULTS"; exit 1; }
 step install-prereqs 1 ""
 
@@ -51,6 +51,23 @@ if ! "${SUDO[@]}" flatpak install --system -y "$DIST/bundle.flatpak" > "$OUT/bun
   step install-bundle 0 "see bundle-install.log"; cat "$RESULTS"; exit 1
 fi
 step install-bundle 1 "flatpak info: $(flatpak info --show-ref app.delu.pad 2>/dev/null)"
+
+# Exported desktop entry + icons after a --user install (the Surface path):
+# ~/.local/share/flatpak/exports/share/applications/app.delu.pad.desktop
+# must exist, validate, and carry exported icons.
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
+flatpak install --user -y "$DIST/bundle.flatpak" > "$OUT/bundle-install-user.log" 2>&1 || true
+exp="$HOME/.local/share/flatpak/exports/share/applications/app.delu.pad.desktop"
+if [ -f "$exp" ]; then
+  step exports-desktop 1 "$exp"
+  if desktop-file-validate "$exp" > "$OUT/desktop-validate.log" 2>&1; then step desktop-validate 1 ""; else step desktop-validate 0 "see desktop-validate.log"; cat "$OUT/desktop-validate.log"; fi
+  cp "$exp" "$OUT/exported-app.delu.pad.desktop" || true
+else
+  step exports-desktop 0 "missing $exp"
+fi
+icon_count=$(ls "$HOME"/.local/share/flatpak/exports/share/icons/hicolor/*/apps/app.delu.pad.png 2>/dev/null | wc -l)
+if [ "$icon_count" -ge 1 ]; then step exports-icons 1 "$icon_count icon sizes exported"; else step exports-icons 0 "no exported app.delu.pad.png icons"; fi
+ls -R "$HOME/.local/share/flatpak/exports/share" > "$OUT/exports-tree.txt" 2>&1 || true
 
 # --------------------------------------------------------------- session
 # Sway first (pixman headless recipe from scripts/vm/linux-guest.sh), then
