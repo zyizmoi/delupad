@@ -461,9 +461,9 @@ pub fn open_slot(
             )
             .map_err(|_| Error::Authentication)?,
     );
-    let mut vk = [0u8; 32];
+    let mut vk = Zeroizing::new([0u8; 32]);
     vk.copy_from_slice(&plaintext);
-    Ok((parsed.epoch, VaultKey::from_bytes(vk), key))
+    Ok((parsed.epoch, VaultKey::from_zeroizing(vk), key))
 }
 
 #[cfg(test)]

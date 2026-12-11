@@ -56,7 +56,7 @@ fn envelope_vector() {
     assert_eq!(hex_of(&sealed[..28]), ENVELOPE_HEADER);
     assert_eq!(content_hash(&sealed).to_string(), ENVELOPE_SHA256);
     let opened = open(&[7u8; 32], Kind::DataBlob, vault, blob, &sealed).unwrap();
-    assert_eq!(opened.plaintext, b"note text");
+    assert_eq!(opened.plaintext.as_slice(), b"note text");
 
     let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
     let empty = seal(
@@ -202,6 +202,7 @@ fn pairing_join_and_wrap_vectors() {
     let opened = open_wrap(
         &recipient,
         &recipient_eph,
+        &joiner.ed_public,
         &key,
         ctx,
         fingerprint,
