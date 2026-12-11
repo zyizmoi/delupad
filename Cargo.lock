@@ -1689,6 +1689,7 @@ dependencies = [
  "delu-ai",
  "delu-annot",
  "delu-core",
+ "delu-crypt",
  "delu-doc",
  "delu-embed",
  "delu-git",
