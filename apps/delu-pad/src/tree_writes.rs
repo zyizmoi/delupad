@@ -21,7 +21,9 @@ use crate::{
     ui::ToastKind,
 };
 use gpui::*;
-use std::{collections::VecDeque, time::Duration};
+use std::collections::VecDeque;
+#[cfg(feature = "devtools")]
+use std::time::Duration;
 
 #[derive(Clone)]
 pub(crate) struct PendingMove {
@@ -171,6 +173,11 @@ impl Workspace {
 
     /// The next of `after`, with nothing pending: one at a time, as each may queue a write of its own.
     fn run_after_tree_writes(&mut self, cx: &mut Context<Self>) {
+        if !self.tree_writes_pending() {
+            // An autosave may be awaiting exactly this (A07-10): wake it now,
+            // whether or not any `after` callback is queued.
+            self.store.wake_file_task_waiters();
+        }
         if self.tree_writes_pending() || self.tree_writes.after.is_empty() {
             return;
         }
@@ -780,16 +787,23 @@ impl Workspace {
     }
 
     /// The open document's autosave holds off while a write is on its way (it may move the file).
+    /// Woken by completion, not a timer: a guard drop calls
+    /// `SharedStore::wake_file_task_waiters`, and a window whose tree writes land calls it
+    /// too (`run_after_tree_writes`), so this awaits that signal and re-checks (A07-10).
     pub(crate) async fn tree_writes_landed(this: &WeakEntity<Self>, cx: &mut AsyncWindowContext) {
-        while this
-            .update(cx, |w, _| {
-                w.store.file_task_busy() || w.tree_writes_pending()
-            })
-            .unwrap_or(false)
-        {
-            cx.background_executor()
-                .timer(Duration::from_millis(50))
-                .await;
+        loop {
+            let registered = this.update(cx, |w, _| {
+                if !(w.store.file_task_busy() || w.tree_writes_pending()) {
+                    return None;
+                }
+                Some(w.store.file_task_waiter())
+            });
+            let Some(waiter) = registered.ok().flatten() else {
+                return;
+            };
+            if waiter.await.is_err() {
+                return;
+            }
         }
     }
 }

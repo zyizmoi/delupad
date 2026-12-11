@@ -41,12 +41,32 @@ struct Shared {
 }
 
 #[derive(Clone)]
-pub struct SharedStore(Rc<RefCell<Shared>>, Arc<AtomicBool>);
-pub struct FileTaskGuard(Arc<AtomicBool>);
+pub struct SharedStore(
+    Rc<RefCell<Shared>>,
+    Arc<AtomicBool>,
+    /// Tasks waiting for the file-task flag (and tree writes) to clear, woken
+    /// when a guard drops or a window reports its tree writes landed: no timer
+    /// polling (A07-10).
+    Arc<std::sync::Mutex<Vec<futures::channel::oneshot::Sender<()>>>>,
+);
+pub struct FileTaskGuard(
+    Arc<AtomicBool>,
+    Arc<std::sync::Mutex<Vec<futures::channel::oneshot::Sender<()>>>>,
+);
 
 impl Drop for FileTaskGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
+        let waiters: Vec<futures::channel::oneshot::Sender<()>> = {
+            let mut w = self
+                .1
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::take(&mut *w)
+        };
+        for tx in waiters {
+            let _ = tx.send(());
+        }
     }
 }
 
@@ -89,6 +109,7 @@ impl SharedStore {
                 moved: vec![],
             })),
             Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::Mutex::new(vec![])),
         );
         if let Some(r) = s.0.borrow().tops.first() {
             Store::set_active_dir(&r.path);
@@ -107,7 +128,34 @@ impl SharedStore {
         self.1
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
             .is_ok()
-            .then(|| FileTaskGuard(self.1.clone()))
+            .then(|| FileTaskGuard(self.1.clone(), self.2.clone()))
+    }
+    /// A receiver woken when the current file task ends (its guard drops) or a
+    /// window reports its tree writes landed (`wake_file_task_waiters`): the
+    /// completion signal `tree_writes_landed` awaits instead of polling.
+    pub fn file_task_waiter(&self) -> futures::channel::oneshot::Receiver<()> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let mut w = self
+            .2
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        w.push(tx);
+        rx
+    }
+    /// Wake every file-task waiter: a window calls this when its tree writes
+    /// land, so an autosave waiting on tree writes plus a file task re-checks
+    /// both instead of waking on a timer (A07-10).
+    pub fn wake_file_task_waiters(&self) {
+        let waiters: Vec<futures::channel::oneshot::Sender<()>> = {
+            let mut w = self
+                .2
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::take(&mut *w)
+        };
+        for tx in waiters {
+            let _ = tx.send(());
+        }
     }
 
     // ---- top-level folders
@@ -785,6 +833,17 @@ impl SharedStore {
     }
     pub fn recover_later(&self, doc: &Document) -> Result<()> {
         self.put(None, |s, _| s.recover_later(doc))
+    }
+    /// `recover_later` in `id`'s own top-level folder's store, so the recovery
+    /// copy lands in that folder's recovery dir even while another folder is
+    /// active (A05-06's shared-store side; the caller is `check_folders`).
+    #[allow(
+        dead_code,
+        reason = "A05-06's caller in check_folders is B23's side, landing separately"
+    )]
+    pub fn recover_later_for(&self, id: &str, doc: &Document) -> Result<()> {
+        self.on_res(id, |s| s.recover_later(doc))
+            .or_else(|_| self.recover_later(doc))
     }
     pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> {
         self.on_res(id, |s| s.save(id, doc))

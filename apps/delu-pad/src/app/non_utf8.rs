@@ -196,11 +196,9 @@ impl Workspace {
             ed.update(cx, |e, cx| e.set_locked(true, cx));
             self.refused_ro = Some(id.to_string());
         }
-        if !first {
-            cx.notify();
-            return;
-        }
-        self.announced_not_utf8.insert(path.clone());
+        // The tail is parked on every refusal, first or later: a note converted
+        // back to UTF-8, typed in again and refused again keeps its unsaved text
+        // in 版本历史 too (A07-01). Only the toast is once per session.
         if self.unsaved
             && let Some(ed) = &self.editor
         {
@@ -213,6 +211,11 @@ impl Workspace {
             self.dirty_since = None;
             self.save_task = None;
         }
+        if !first {
+            cx.notify();
+            return;
+        }
+        self.announced_not_utf8.insert(path.clone());
         let ws = cx.entity().downgrade();
         let target = path.clone();
         self.show_toast_with(
