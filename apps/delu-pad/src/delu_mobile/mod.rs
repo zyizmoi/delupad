@@ -10,10 +10,10 @@
 
 pub(crate) mod bottom_bar;
 #[cfg_attr(
-    not(target_family = "wasm"),
+    any(not(target_family = "wasm"), not(feature = "dev-seed")),
     expect(
         dead_code,
-        reason = "web-only: the phone demo screen is part of the browser shell"
+        reason = "web-only: the phone demo screen is part of the dev-seed browser shell (A12-10)"
     )
 )]
 pub(crate) mod demo;
@@ -25,7 +25,7 @@ pub(crate) mod metrics;
 mod responsive_tests;
 pub(crate) mod selection;
 #[cfg_attr(
-    not(target_family = "wasm"),
+    any(not(target_family = "wasm"), not(feature = "dev-seed")),
     expect(
         dead_code,
         reason = "web-only: the bottom sheet is the phone UI, native uses desktop panels"
@@ -35,7 +35,7 @@ pub(crate) mod sheet;
 pub(crate) mod shell;
 pub(crate) mod size_class;
 #[cfg_attr(
-    not(target_family = "wasm"),
+    any(not(target_family = "wasm"), not(feature = "dev-seed")),
     expect(
         dead_code,
         reason = "web-only: swipe cards and their undo strip are phone UI"
