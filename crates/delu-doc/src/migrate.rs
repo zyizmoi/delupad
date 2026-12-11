@@ -733,13 +733,13 @@ fn migrate(
     let internal = root.join(INTERNAL);
     let docs_dir = root.join("docs");
     let mut index: HashMap<String, Meta> =
-        load_json(&root.join("index.json"), "文档索引", warnings);
+        load_json(&root.join("index.json"), "Note index", warnings);
     // `Attached::of` writes no 收藏: it goes over as the 置顶 it is now.
     index.retain(|id, _| safe_entry_id(id));
     index.values_mut().for_each(Meta::take_star);
     let trash = checked_trash(load_json(
         &root.join("trash").join("index.json"),
-        "回收站索引",
+        "Trash index",
         warnings,
     ));
     let file_of = |id: &str| -> Option<PathBuf> {
