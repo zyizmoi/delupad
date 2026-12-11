@@ -214,17 +214,50 @@ pub fn common_ancestor(
         .cloned()
 }
 
-/// Computes every manifest's snapshot by parentage (§7.4 replay):
+/// Computes the snapshots for `targets` by parentage (§7.4 replay):
 /// snapshots carry their map, one-parent deltas apply to their parent's
 /// snapshot, merge deltas apply to the entry-merge of their parents'
 /// snapshots. Topo order only schedules computation; the result is
 /// independent of writer clocks and delivery order.
-fn compute_snapshots(
+///
+/// Bounded work (RC6): a computed snapshot is evicted once its last
+/// user (a child, or a merge node that needs it as common ancestor)
+/// has been processed — one running map per chain, one per head, and
+/// one per common ancestor, never one map per manifest.
+fn snapshots_for(
     graph: &BTreeMap<String, GraphManifest>,
+    targets: &[String],
 ) -> Result<BTreeMap<String, NodeSnap>, GraphError> {
+    for target in targets {
+        if !graph.contains_key(target) {
+            return Err(GraphError::MissingParent(target.clone()));
+        }
+    }
     let order = topo_order(graph)?;
+    // Last topo index at which each node's snapshot is read.
+    let mut last_use: HashMap<String, usize> = HashMap::new();
+    for (index, id) in order.iter().enumerate() {
+        let Some(node) = graph.get(id) else { continue };
+        if node.snapshot.is_some() {
+            continue;
+        }
+        let mut parents_sorted = node.parents.clone();
+        parents_sorted.sort();
+        parents_sorted.dedup();
+        if parents_sorted.len() > 1 {
+            if let Some(anc) = common_ancestor(graph, &parents_sorted)
+                && graph.contains_key(&anc)
+            {
+                last_use.insert(anc, index);
+            }
+        }
+        for parent in &parents_sorted {
+            last_use.insert(parent.clone(), index);
+        }
+    }
+    let target_set: BTreeSet<&str> = targets.iter().map(String::as_str).collect();
     let mut memo: BTreeMap<String, NodeSnap> = BTreeMap::new();
-    for id in &order {
+    for (index, id) in order.iter().enumerate() {
         let Some(node) = graph.get(id) else { continue };
         let snap = if let Some(snapshot) = &node.snapshot {
             NodeSnap {
@@ -295,8 +328,23 @@ fn compute_snapshots(
             NodeSnap::empty()
         };
         memo.insert(id.clone(), snap);
+        // Evict every snapshot whose last user was just processed.
+        let evict: Vec<String> = memo
+            .keys()
+            .filter(|key| {
+                !target_set.contains(key.as_str())
+                    && last_use.get(key.as_str()).copied().unwrap_or(0) <= index
+            })
+            .cloned()
+            .collect();
+        for key in evict {
+            memo.remove(&key);
+        }
     }
-    Ok(memo)
+    Ok(targets
+        .iter()
+        .filter_map(|target| memo.get(target).map(|snap| (target.clone(), snap.clone())))
+        .collect())
 }
 
 /// Folds a whole graph to the snapshot(s) at its heads. With one head
@@ -307,7 +355,6 @@ fn compute_snapshots(
 /// # Errors
 /// [`GraphError::MissingParent`] or [`GraphError::Cycle`].
 pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, GraphError> {
-    let snaps = compute_snapshots(graph)?;
     let named_as_parent: BTreeSet<&str> = graph
         .values()
         .flat_map(|n| n.parents.iter().map(String::as_str))
@@ -317,6 +364,22 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
         .filter(|id| !named_as_parent.contains(id.as_str()))
         .cloned()
         .collect();
+    // Bounded fold (RC6): compute only head snapshots (plus the common
+    // ancestor for the entry-merge), evicting everything else by last
+    // use. An empty graph still runs the topo check via snapshots_for.
+    let anc = if heads.len() > 1 {
+        common_ancestor(graph, &heads)
+    } else {
+        None
+    };
+    let mut targets = heads.clone();
+    if let Some(anc_id) = &anc
+        && graph.contains_key(anc_id)
+        && !targets.contains(anc_id)
+    {
+        targets.push(anc_id.clone());
+    }
+    let snaps = snapshots_for(graph, &targets)?;
     let epoch = snaps.values().map(|s| s.epoch).max().unwrap_or(0);
     let Some(first_head) = heads.first() else {
         return Ok(FoldedGraph {
@@ -331,10 +394,6 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
     let first = snaps.get(first_head).cloned().unwrap_or_default();
     let mut files = first.files.clone();
     if heads.len() > 1 {
-        // Entry-merge against the heads' common ancestor, pairwise in
-        // id order (heads come from the sorted map keys) — the same
-        // pre-delta snapshot a merge manifest's readers compute (RC5).
-        let anc = common_ancestor(graph, &heads);
         let base_files = anc
             .as_ref()
             .and_then(|a| snaps.get(a))
@@ -368,7 +427,7 @@ pub fn snapshot_at(
     if !graph.contains_key(target) {
         return Err(GraphError::MissingParent(target.to_string()));
     }
-    let snaps = compute_snapshots(graph)?;
+    let snaps = snapshots_for(graph, &[target.to_string()])?;
     Ok(snaps
         .get(target)
         .map_or_else(BTreeMap::new, |s| s.files.clone()))
@@ -487,13 +546,25 @@ pub fn entry_merge_snapshot(
         1 => snapshot_at(graph, &sorted[0]),
         _ => {
             let anc = common_ancestor(graph, &sorted);
-            let base_files = match &anc {
-                Some(id) => snapshot_at(graph, id)?,
-                None => BTreeMap::new(),
-            };
-            let mut acc = snapshot_at(graph, &sorted[0])?;
+            let mut targets = sorted.clone();
+            if let Some(anc_id) = &anc
+                && graph.contains_key(anc_id)
+                && !targets.contains(anc_id)
+            {
+                targets.push(anc_id.clone());
+            }
+            let snaps = snapshots_for(graph, &targets)?;
+            let base_files = anc
+                .as_ref()
+                .and_then(|a| snaps.get(a))
+                .map_or_else(BTreeMap::new, |s| s.files.clone());
+            let mut acc = snaps
+                .get(&sorted[0])
+                .map_or_else(BTreeMap::new, |s| s.files.clone());
             for parent in &sorted[1..] {
-                let parent_files = snapshot_at(graph, parent)?;
+                let parent_files = snaps
+                    .get(parent)
+                    .map_or_else(BTreeMap::new, |s| s.files.clone());
                 acc = merge_head_entries(&base_files, &acc, &parent_files).files;
             }
             Ok(acc)

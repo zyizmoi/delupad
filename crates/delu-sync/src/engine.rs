@@ -181,7 +181,12 @@ pub struct JournalUpload {
     pub done_chunks: Vec<bool>,
 }
 
-/// The append-only (rewritten whole, it is small) upload journal.
+/// The upload/apply journal mirror (RC6, decision 1): durable state is
+/// an append-only log of small [`JournalRecord`]s (`journal/<vault>/log/<n>`
+/// plus a `journal/<vault>/seq` counter), replayed into this mirror at
+/// round start and compacted whenever the full state is saved. The old
+/// whole-journal key is no longer read; in-flight uploads simply
+/// restart under fresh ids (safe: nothing has shipped).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UploadJournal {
     /// Data uploads in flight or done-not-yet-committed.
@@ -192,6 +197,67 @@ pub struct UploadJournal {
     /// writing a path, committed per path, resumed after a crash.
     #[serde(default)]
     pub apply_intents: Vec<ApplyIntent>,
+    /// Next journal sequence number (mirror only, never serialized).
+    #[serde(skip)]
+    pub seq: u64,
+}
+
+/// One durable journal record (RC6 append-only journal): one small
+/// record per intent, commit, upload start/progress, or sealed manifest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+enum JournalRecord {
+    /// An apply intent, recorded before the path is written.
+    Intent(ApplyIntent),
+    /// A per-path commit: base text stored, path applied as one unit.
+    Commit {
+        /// The committed path.
+        path: String,
+    },
+    /// An intent dropped without committing (refused or superseded).
+    DropIntent {
+        /// The dropped path.
+        path: String,
+    },
+    /// An upload entry (start, or progress after a chunk ack).
+    Upload(JournalUpload),
+    /// A sealed manifest prepared and about to be PUT.
+    Sealed {
+        /// Its blob id.
+        blob: String,
+    },
+}
+
+impl UploadJournal {
+    /// Applies one replayed (or freshly appended) record to the mirror.
+    fn apply_record(&mut self, record: JournalRecord) {
+        match record {
+            JournalRecord::Intent(intent) => {
+                self.apply_intents.retain(|i| i.path != intent.path);
+                self.apply_intents.push(intent);
+            }
+            JournalRecord::Commit { path } => {
+                if let Some(intent) = self.apply_intents.iter_mut().find(|i| i.path == path) {
+                    intent.committed = true;
+                }
+            }
+            JournalRecord::DropIntent { path } => {
+                self.apply_intents.retain(|i| i.path != path);
+            }
+            JournalRecord::Upload(upload) => {
+                match self
+                    .uploads
+                    .iter_mut()
+                    .find(|u| u.path == upload.path && u.hash == upload.hash)
+                {
+                    Some(existing) => *existing = upload,
+                    None => self.uploads.push(upload),
+                }
+            }
+            JournalRecord::Sealed { blob } => {
+                self.sealed_manifest = Some(blob);
+            }
+        }
+    }
 }
 /// One in-flight apply intent: the resulting content hash the file will
 /// have (empty for a delete), the conflict-copy path when planned, the
@@ -211,6 +277,10 @@ pub struct ApplyIntent {
     /// Content hash the conflict copy will have, when planned.
     #[serde(default)]
     pub copy_hash: Option<String>,
+    /// The per-path commit record reached the journal (in-memory replay
+    /// flag; the commit record itself is what makes it durable).
+    #[serde(default)]
+    pub committed: bool,
 }
 
 /// One conflict the round produced, for the status line / merge view.
@@ -300,8 +370,12 @@ fn state_key(vault: delu_crypt::VaultId) -> String {
     format!("state/{vault}")
 }
 
-fn journal_key(vault: delu_crypt::VaultId) -> String {
-    format!("journal/{vault}")
+fn journal_seq_key(vault: delu_crypt::VaultId) -> String {
+    format!("journal/{vault}/seq")
+}
+
+fn journal_log_key(vault: delu_crypt::VaultId, seq: u64) -> String {
+    format!("journal/{vault}/log/{seq:020}")
 }
 
 fn sealed_key(vault: delu_crypt::VaultId, blob: &str) -> String {
@@ -411,30 +485,141 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
         }
     }
 
+    /// Saves the full state, skipping the write when nothing but the
+    /// scan timestamp changed (RC6: idle rounds write nothing).
     async fn save_state(&self, state: &SyncState) -> Result<(), EngineError> {
         let bytes = serde_json::to_vec(state).map_err(|_| EngineError::BadState)?;
+        if let Some(existing) = self
+            .state_store
+            .get(&state_key(self.session.vault_id))
+            .await?
+            && let Ok(mut previous) = serde_json::from_slice::<SyncState>(&existing)
+        {
+            let mut current = state.clone();
+            previous.last_scan_ms = 0;
+            current.last_scan_ms = 0;
+            if previous == current {
+                return Ok(());
+            }
+        }
         self.state_store
             .put(&state_key(self.session.vault_id), &bytes)
             .await?;
         Ok(())
     }
 
-    async fn load_journal(&self) -> Result<UploadJournal, EngineError> {
-        match self
-            .state_store
-            .get(&journal_key(self.session.vault_id))
-            .await?
-        {
-            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState),
-            None => Ok(UploadJournal::default()),
-        }
+    /// Saves state, then compacts the journal to its live records
+    /// (decision 1: kill safety rides on the journal between saves).
+    async fn save_state_and_compact(
+        &self,
+        state: &SyncState,
+        journal: &mut UploadJournal,
+    ) -> Result<(), EngineError> {
+        self.save_state(state).await?;
+        self.compact_journal(journal).await
     }
 
-    async fn save_journal(&self, journal: &UploadJournal) -> Result<(), EngineError> {
-        let bytes = serde_json::to_vec(journal).map_err(|_| EngineError::BadState)?;
+    /// Replays the append-only journal into its mirror (RC6).
+    async fn load_journal(&self) -> Result<UploadJournal, EngineError> {
+        let mut mirror = UploadJournal::default();
+        let counter = match self
+            .state_store
+            .get(&journal_seq_key(self.session.vault_id))
+            .await?
+        {
+            Some(bytes) => std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|text| text.trim().parse::<u64>().ok())
+                .ok_or(EngineError::BadState)?,
+            None => 0,
+        };
+        for seq in 0..counter {
+            let Some(bytes) = self
+                .state_store
+                .get(&journal_log_key(self.session.vault_id, seq))
+                .await?
+            else {
+                continue;
+            };
+            let record: JournalRecord =
+                serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState)?;
+            mirror.apply_record(record);
+        }
+        mirror.seq = counter;
+        Ok(mirror)
+    }
+
+    /// Appends one small record to the journal and mirrors it (RC6):
+    /// the record lands at `seq`, then the counter advances past it. A
+    /// crash between the two leaves an orphan the replay ignores.
+    async fn append_journal(
+        &self,
+        journal: &mut UploadJournal,
+        record: JournalRecord,
+    ) -> Result<(), EngineError> {
+        let bytes = serde_json::to_vec(&record).map_err(|_| EngineError::BadState)?;
+        let seq = journal.seq;
         self.state_store
-            .put(&journal_key(self.session.vault_id), &bytes)
+            .put(&journal_log_key(self.session.vault_id, seq), &bytes)
             .await?;
+        journal.apply_record(record);
+        journal.seq = seq + 1;
+        self.state_store
+            .put(
+                &journal_seq_key(self.session.vault_id),
+                journal.seq.to_string().as_bytes(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Compacts the journal after a state save (RC6, decision 1):
+    /// resets the counter, deletes the old log keys, and re-appends
+    /// only live records (open intents, in-flight uploads, a pending
+    /// sealed manifest). A crash mid-compaction loses live references
+    /// only — uploads restart and a pending manifest is republished
+    /// fresh, never corrupted state (the state save already landed).
+    async fn compact_journal(&self, journal: &mut UploadJournal) -> Result<(), EngineError> {
+        let live_intents: Vec<ApplyIntent> = journal
+            .apply_intents
+            .iter()
+            .filter(|intent| !intent.committed)
+            .cloned()
+            .collect();
+        let live_uploads = journal.uploads.clone();
+        let live_sealed = journal.sealed_manifest.clone();
+        let old_seq = journal.seq;
+        if old_seq == 0
+            && live_intents.is_empty()
+            && live_uploads.is_empty()
+            && live_sealed.is_none()
+        {
+            return Ok(());
+        }
+        self.state_store
+            .put(&journal_seq_key(self.session.vault_id), b"0")
+            .await?;
+        for seq in 0..old_seq {
+            self.state_store
+                .delete(&journal_log_key(self.session.vault_id, seq))
+                .await?;
+        }
+        journal.seq = 0;
+        journal.apply_intents = live_intents.clone();
+        journal.uploads = Vec::new();
+        journal.sealed_manifest = None;
+        for intent in live_intents {
+            self.append_journal(journal, JournalRecord::Intent(intent))
+                .await?;
+        }
+        for upload in live_uploads {
+            self.append_journal(journal, JournalRecord::Upload(upload))
+                .await?;
+        }
+        if let Some(blob) = live_sealed {
+            self.append_journal(journal, JournalRecord::Sealed { blob })
+                .await?;
+        }
         Ok(())
     }
 
@@ -561,10 +746,10 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
     }
 }
 
-/// One locally scanned file: hash always known, bytes only when read.
+/// One locally scanned file: only its content hash is retained (RC6);
+/// bytes are read on demand, one file at a time, never held whole-vault.
 struct LocalFile {
     hash: String,
-    bytes: Option<Vec<u8>>,
 }
 
 /// Text loader backed by a pre-fetched map (both-changed paths only).
@@ -654,17 +839,19 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             // Stat-skip only with a safely-old mtime: a file modified
             // within the filesystem granularity of the last scan is
             // always rehashed (racy timestamps, §7.4 revision).
-            let (hash, bytes) = match indexed {
+            let hash = match indexed {
                 Some(ix)
                     if ix.size == meta.len
                         && ix.modified_ms == meta.modified_ms
                         && meta.modified_ms < last_scan_ms - 2000 =>
                 {
-                    (ix.hash.clone(), None)
+                    ix.hash.clone()
                 }
                 _ => {
+                    // Read only to hash; the bytes are dropped at once
+                    // (RC6: the scan never retains file contents).
                     let bytes = self.vault.read(&path).await?;
-                    (content_hash(&bytes).to_string(), Some(bytes))
+                    content_hash(&bytes).to_string()
                 }
             };
             new_index.insert(
@@ -675,20 +862,14 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     modified_ms: meta.modified_ms,
                 },
             );
-            files.insert(text, LocalFile { hash, bytes });
+            files.insert(text, LocalFile { hash });
         }
         Ok((files, new_index, started_ms))
     }
 
-    /// Reads one local file's bytes (stat-skipped files load on demand).
-    async fn local_bytes(
-        &self,
-        path: &str,
-        scanned: &BTreeMap<String, LocalFile>,
-    ) -> Result<Vec<u8>, EngineError> {
-        if let Some(Some(bytes)) = scanned.get(path).map(|f| f.bytes.as_ref()) {
-            return Ok(bytes.clone());
-        }
+    /// Reads one local file's bytes on demand (RC6: one file at a time,
+    /// never from a retained scan copy).
+    async fn local_bytes(&self, path: &str) -> Result<Vec<u8>, EngineError> {
         let vault_path = VaultPath::new(path).map_err(|_| EngineError::BadState)?;
         Ok(self.vault.read(&vault_path).await?)
     }
@@ -1204,9 +1385,27 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             self.delete_base_text(&old_hash).await?;
         }
         working.insert(path.to_string(), entry.clone());
-        let bytes = self.remote_bytes(path, entry, remote).await?;
-        self.store_base_text(&entry.h, &bytes).await?;
+        // Base copies are kept for notes only (RC6): only `.md` merges
+        // read a base text. A stored copy hashing to the entry is
+        // reused without refetching (kill-resume progress, n7).
+        if crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
+            && self.base_text(&entry.h).await?.is_none()
+        {
+            let bytes = self.remote_bytes(path, entry, remote).await?;
+            self.store_base_text(&entry.h, &bytes).await?;
+        }
+        self.evict_entry(entry);
         Ok(())
+    }
+
+    /// Drops one entry's blob ids from the per-round cache (RC6): a
+    /// blob leaves the cache when its path commits.
+    fn evict_entry(&mut self, entry: &ManifestEntry) {
+        for chunk in &entry.b {
+            if let Ok(blob_id) = chunk.parse::<BlobId>() {
+                self.blob_cache.remove(&blob_id);
+            }
+        }
     }
 
     /// Applies one planner decision. Skipped paths are recorded and keep
@@ -1339,16 +1538,10 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         if entry.done_chunks.len() != chunks.len() {
             entry.done_chunks = vec![false; chunks.len()];
         }
-        // Journal before the first PUT, so a crash mid-upload resumes by id.
-        match journal
-            .uploads
-            .iter_mut()
-            .find(|u| u.path == path && u.hash == hash)
-        {
-            Some(existing) => *existing = entry.clone(),
-            None => journal.uploads.push(entry.clone()),
-        }
-        self.save_journal(journal).await?;
+        // Journal before the first PUT (RC6 append): one small record,
+        // so a crash mid-upload resumes by id.
+        self.append_journal(journal, JournalRecord::Upload(entry.clone()))
+            .await?;
         for (index, chunk) in chunks.iter().enumerate() {
             if entry.done_chunks.get(index).copied().unwrap_or(false) {
                 continue;
@@ -1381,15 +1574,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 }
             }
             entry.done_chunks[index] = true;
-            match journal
-                .uploads
-                .iter_mut()
-                .find(|u| u.path == path && u.hash == hash)
-            {
-                Some(existing) => *existing = entry.clone(),
-                None => journal.uploads.push(entry.clone()),
-            }
-            self.save_journal(journal).await?;
+            self.append_journal(journal, JournalRecord::Upload(entry.clone()))
+                .await?;
         }
         Ok(crate::manifest::ManifestEntry {
             b: entry.blob_ids,
@@ -1461,7 +1647,6 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             match self.signed_put(&path, &bytes).await {
                 Ok(()) => {
                     journal.sealed_manifest = None;
-                    self.save_journal(&journal).await?;
                     // Resend commit (RC2): pin, base snapshot, roster/epoch and
                     // the snapshot counter advance exactly as if the first PUT
                     // had succeeded. Base texts are refetched by blob id when a
@@ -1484,7 +1669,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         }
                         _ => {}
                     }
-                    self.save_state(&state).await?;
+                    self.save_state_and_compact(&state, &mut journal).await?;
                     report.published = existing.parse().ok();
                 }
                 Err(_) => {
@@ -1597,9 +1782,16 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             if ours_hash == theirs_hash || theirs_hash == base_hash || ours_hash == base_hash {
                 continue;
             }
-            let ours_bytes = self.local_bytes(path, &local).await?;
-            if let Ok(text) = String::from_utf8(ours_bytes) {
-                loader.insert(Side::Ours, path, text);
+            // Ours may be absent (local delete vs remote edit): no ours
+            // text loads then — the planner decides from the hashes.
+            match self.local_bytes(path).await {
+                Ok(ours_bytes) => {
+                    if let Ok(text) = String::from_utf8(ours_bytes) {
+                        loader.insert(Side::Ours, path, text);
+                    }
+                }
+                Err(EngineError::Port(PortError::NotFound(_))) => {}
+                Err(error) => return Err(error),
             }
             // Base text (RC2): stored copy checked against its entry
             // hash; a missing/mismatched copy is refetched by blob id
@@ -1695,7 +1887,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 .filter(|intent| !planned.contains(intent.path.as_str()))
                 .cloned()
                 .collect();
-            let intent_count = journal.apply_intents.len();
+            let mut resolved_any = false;
             for intent in &pending {
                 let file_done = if intent.hash.is_empty() {
                     !local.contains_key(&intent.path)
@@ -1733,23 +1925,45 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 };
                 match committed {
                     Ok(()) => {
-                        state.snapshot = working.clone();
-                        self.save_state(&state).await?;
+                        // Commit record first (RC6 journal): kill safety
+                        // rides on intent+commit until the batched save.
+                        self.append_journal(
+                            &mut journal,
+                            JournalRecord::Commit {
+                                path: intent.path.clone(),
+                            },
+                        )
+                        .await?;
+                        resolved_any = true;
                     }
                     Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
                     Err(error) => return Err(error),
                 }
             }
+            if resolved_any {
+                state.snapshot = working.clone();
+                self.save_state_and_compact(&state, &mut journal).await?;
+            }
             // Drop every remaining no-plan intent (remote moved, file
             // differs, or uncommittable): the planner or the equal-path
             // rule owns the path from here.
-            journal
-                .apply_intents
-                .retain(|intent| planned.contains(intent.path.as_str()));
-            if journal.apply_intents.len() != intent_count {
-                self.save_journal(&journal).await?;
+            for intent in &pending {
+                if journal
+                    .apply_intents
+                    .iter()
+                    .any(|i| i.path == intent.path && !i.committed)
+                {
+                    self.append_journal(
+                        &mut journal,
+                        JournalRecord::DropIntent {
+                            path: intent.path.clone(),
+                        },
+                    )
+                    .await?;
+                }
             }
         }
+        let mut commits_since_save = 0usize;
         for plan in &plans {
             let copy_path = match &plan.action {
                 PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
@@ -1842,7 +2056,6 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             };
             let writes = !matches!(plan.action, PlannedAction::KeepOurs);
             if !resumed && writes {
-                journal.apply_intents.retain(|i| i.path != plan.path);
                 let copy_hash = copy_path.as_ref().and_then(|cp| {
                     remote
                         .files
@@ -1850,14 +2063,18 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         .or_else(|| remote.files.get(&plan.path))
                         .map(|e| e.h.clone())
                 });
-                journal.apply_intents.push(ApplyIntent {
-                    path: plan.path.clone(),
-                    hash: resulting_hash.clone(),
-                    copy_path: copy_path.clone(),
-                    remote: remote.files.get(&plan.path).cloned(),
-                    copy_hash,
-                });
-                self.save_journal(&journal).await?;
+                self.append_journal(
+                    &mut journal,
+                    JournalRecord::Intent(ApplyIntent {
+                        path: plan.path.clone(),
+                        hash: resulting_hash.clone(),
+                        copy_path: copy_path.clone(),
+                        remote: remote.files.get(&plan.path).cloned(),
+                        copy_hash,
+                        committed: false,
+                    }),
+                )
+                .await?;
                 let skipped_before = report.skipped_dirty.len();
                 self.apply_plan(
                     plan,
@@ -1869,8 +2086,13 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 )
                 .await?;
                 if report.skipped_dirty.len() > skipped_before {
-                    journal.apply_intents.retain(|i| i.path != plan.path);
-                    self.save_journal(&journal).await?;
+                    self.append_journal(
+                        &mut journal,
+                        JournalRecord::DropIntent {
+                            path: plan.path.clone(),
+                        },
+                    )
+                    .await?;
                     continue;
                 }
             }
@@ -1905,10 +2127,24 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 }
                 PlannedAction::KeepOurs => {}
             }
-            journal.apply_intents.retain(|i| i.path != plan.path);
-            state.snapshot = working.clone();
-            self.save_state(&state).await?;
-            self.save_journal(&journal).await?;
+            // Per-path commit record (RC6 journal); the full state is
+            // saved per batch of 64 applied paths (decision 1), with
+            // kill safety between saves riding on intent+commit records.
+            if journal.apply_intents.iter().any(|i| i.path == plan.path) {
+                self.append_journal(
+                    &mut journal,
+                    JournalRecord::Commit {
+                        path: plan.path.clone(),
+                    },
+                )
+                .await?;
+                commits_since_save += 1;
+                if commits_since_save >= 64 {
+                    state.snapshot = working.clone();
+                    self.save_state_and_compact(&state, &mut journal).await?;
+                    commits_since_save = 0;
+                }
+            }
         }
         // RC2/RI1: a path whose local hash equals the remote entry gets
         // the remote entry as its base, plan or no plan (the planner
@@ -1916,7 +2152,6 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         // files already match). Base text from the local bytes, which
         // hash to the entry by construction here.
         {
-            let mut entered = false;
             for (path, entry) in &remote.files {
                 if report.skipped_dirty.iter().any(|p| p == path) {
                     continue;
@@ -1927,9 +2162,6 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 if file.hash != entry.h {
                     continue;
                 }
-                let already = working
-                    .get(path)
-                    .is_some_and(|old| old.h == entry.h && old.sz == entry.sz && old.b == entry.b);
                 if let Some(old) = working.get(path)
                     && old.h != entry.h
                 {
@@ -1937,13 +2169,12 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     self.delete_base_text(&old_hash).await?;
                 }
                 working.insert(path.clone(), entry.clone());
-                let bytes = self.local_bytes(path, &local).await?;
-                self.store_base_text(&entry.h, &bytes).await?;
-                entered = entered || !already;
-            }
-            if entered {
-                state.snapshot = working.clone();
-                self.save_state(&state).await?;
+                // Notes-only base copies (RC6); evict the path's blobs.
+                if crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way {
+                    let bytes = self.local_bytes(path).await?;
+                    self.store_base_text(&entry.h, &bytes).await?;
+                }
+                self.evict_entry(entry);
             }
         }
         let (post_local, post_index, scan2_ms) = self.scan_local(&new_index, scan1_ms).await?;
@@ -1996,7 +2227,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         state.since_snapshot = folded.since_snapshot;
         state.local_index = post_index.clone();
         state.last_scan_ms = scan2_ms;
-        self.save_state(&state).await?;
+        self.save_state_and_compact(&state, &mut journal).await?;
         if stopped || report.stopped_unknown_version || report.pending_push || self.read_only {
             report.head = state.head.as_ref().and_then(|h| h.parse().ok());
             return Ok(report);
@@ -2028,7 +2259,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             if already {
                 continue;
             }
-            let bytes = self.local_bytes(path, &post_local).await?;
+            let bytes = self.local_bytes(path).await?;
             let entry = self.upload_file(path, &bytes, &mut journal).await?;
             // No base text yet (RC2): it is stored only at the push
             // commit, after the manifest PUT succeeds.
@@ -2120,8 +2351,11 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     let old_hash = old.h.clone();
                     self.delete_base_text(&old_hash).await?;
                 }
-                let bytes = self.local_bytes(path, &post_local).await?;
-                self.store_base_text(&entry.h, &bytes).await?;
+                // Notes-only base copies (RC6).
+                if crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way {
+                    let bytes = self.local_bytes(path).await?;
+                    self.store_base_text(&entry.h, &bytes).await?;
+                }
             }
             for path in &deleted {
                 if let Some(old) = pull_snapshot.get(path) {
@@ -2139,7 +2373,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             state.since_snapshot = folded.since_snapshot;
         }
         state.local_index = post_index;
-        self.save_state(&state).await?;
+        self.save_state_and_compact(&state, &mut journal).await?;
         report.head = state.head.as_ref().and_then(|h| h.parse().ok());
         Ok(report)
     }
@@ -2229,12 +2463,20 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         };
         let key = sealed_key(self.session.vault_id, &blob_id.to_string());
         self.state_store.put(&key, &sealed).await?;
-        journal.sealed_manifest = Some(blob_id.to_string());
-        self.save_journal(journal).await?;
+        self.append_journal(
+            journal,
+            JournalRecord::Sealed {
+                blob: blob_id.to_string(),
+            },
+        )
+        .await?;
         let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
         self.signed_put(&path, &sealed).await?;
-        *journal = UploadJournal::default();
-        self.save_journal(journal).await?;
+        // Published: mirror clears pending state; the final state save
+        // compacts the records away. A crash before that save resends
+        // the sealed bytes (ExistsSame) and replays the uploads.
+        journal.sealed_manifest = None;
+        journal.uploads.clear();
         Ok((blob_id, roster, since))
     }
 }
