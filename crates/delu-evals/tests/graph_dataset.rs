@@ -92,3 +92,41 @@ fn a_gold_row_naming_an_unknown_note_is_an_error() {
     i.gold = parse_gold(r#"{"kind":"link","a":"nope.md","b":"also-nope.md"}"#).unwrap();
     assert!(run_graph(&i).is_err());
 }
+
+/// Every `.rs` file under `dir`, joined.
+fn sources(dir: &Path, out: &mut String) {
+    let mut es: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    es.sort();
+    for p in es {
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|e| e == "rs") {
+            out.push_str(&std::fs::read_to_string(&p).unwrap());
+            out.push('\n');
+        }
+    }
+}
+
+#[test]
+fn no_crate_the_reader_reaches_has_a_public_api_that_writes_its_words_into_a_note() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut src = String::new();
+    for c in [
+        "delu-graph",
+        "delu-md",
+        "delu-ai",
+        "delu-reader",
+        "delu-annot",
+        "delu-core",
+    ] {
+        sources(&root.join("crates").join(c).join("src"), &mut src);
+    }
+    assert_eq!(delu_evals::api_violations(&src), Vec::<String>::new());
+    let mut i = input();
+    i.api_source = Some(src);
+    let r = run_graph(&i).unwrap();
+    assert_eq!(r.metrics["no_write.violations"].value, 0.0);
+}
