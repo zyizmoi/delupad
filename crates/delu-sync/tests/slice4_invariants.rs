@@ -1998,9 +1998,16 @@ fn p9_bad_sz_skips_one_path_not_the_round() {
         4,
     );
     round(&mut ea);
-    round(&mut ea);
+    let report = round(&mut ea);
     assert_eq!(read_text(&vault_a, "fine.md"), "x\n");
     assert!(read(&vault_a, "big.md").is_none(), "bad-sz path skipped");
+    assert!(
+        report
+            .skip_reasons
+            .iter()
+            .any(|r| r.path == "big.md" && r.reason == delu_sync::engine::SkipReason::BadEntry),
+        "bad-sz skip carries the BadEntry reason: {report:?}"
+    );
 }
 
 /// N1 (RC4 + RI5 anchor part): the history hook receives the current
@@ -3656,6 +3663,14 @@ fn rm7_hook_not_called_when_guard_refuses_write() {
     armed.store(true, Ordering::SeqCst);
     let report = round(&mut ea);
     assert!(report.skipped_dirty.iter().any(|p| p == "a.md"));
+    assert!(
+        report
+            .skip_reasons
+            .iter()
+            .any(|r| r.path == "a.md"
+                && r.reason == delu_sync::engine::SkipReason::ChangedDuringRound),
+        "skip reason is changed-during-round: {report:?}"
+    );
     assert!(
         hist_a.for_path("overwrite", "a.md").is_empty(),
         "no version recorded for a refused write: {:?}",

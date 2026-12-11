@@ -295,6 +295,47 @@ pub struct ConflictRecord {
     pub copy_path: Option<String>,
 }
 
+/// Why a path was skipped this round (FM4): the status line can tell
+/// "retry later" from "this file never syncs".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SkipReason {
+    /// The file changed during the round (hash guard or history-hook
+    /// refusal): left dirty, retried next round.
+    ChangedDuringRound,
+    /// Entry bytes failed size, chunk-count, or hash checks: this
+    /// entry never syncs as-is.
+    BadEntry,
+    /// An unknown envelope/manifest/data version was met (the push
+    /// also stops, §7.3).
+    UnknownVersion,
+    /// The path itself cannot be written here (refused by the vault
+    /// port): skipped with this reason, round continues (FI5).
+    UnwritablePath,
+}
+
+/// One skipped path with its reason (FM4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkipRecord {
+    /// The skipped path.
+    pub path: String,
+    /// Why it was skipped.
+    pub reason: SkipReason,
+}
+
+/// Records one skipped path in both report lists (FM4).
+fn record_skip(
+    skipped_dirty: &mut Vec<String>,
+    skip_reasons: &mut Vec<SkipRecord>,
+    path: &str,
+    reason: SkipReason,
+) {
+    skipped_dirty.push(path.to_string());
+    skip_reasons.push(SkipRecord {
+        path: path.to_string(),
+        reason,
+    });
+}
 /// What one sync round did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RoundReport {
@@ -306,6 +347,8 @@ pub struct RoundReport {
     pub conflicts: Vec<ConflictRecord>,
     /// Paths skipped because they changed while applying (left dirty).
     pub skipped_dirty: Vec<String>,
+    /// Every skipped path with why it was skipped (FM4).
+    pub skip_reasons: Vec<SkipRecord>,
     /// An unknown envelope/manifest version stopped the push (§7.3).
     pub stopped_unknown_version: bool,
     /// A sealed manifest is still pending resend (the server refused
@@ -1457,6 +1500,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         local: &BTreeMap<String, LocalFile>,
         remote: &ResolvedRemote,
         skipped_dirty: &mut Vec<String>,
+        skip_reasons: &mut Vec<SkipRecord>,
         stopped_unknown_version: &mut bool,
         skip_copy_write: bool,
     ) -> Result<(), EngineError> {
@@ -1471,23 +1515,38 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     let bytes = match self.remote_bytes(path, entry, remote).await {
                         Ok(bytes) => bytes,
                         Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
-                            skipped_dirty.push(path.to_string());
+                            record_skip(skipped_dirty, skip_reasons, path, SkipReason::BadEntry);
                             return Ok(());
                         }
                         Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
                             // Unknown data version (RC7): path skipped
                             // whole, push stops, rest of pull commits.
                             *stopped_unknown_version = true;
-                            skipped_dirty.push(path.to_string());
+                            record_skip(
+                                skipped_dirty,
+                                skip_reasons,
+                                path,
+                                SkipReason::UnknownVersion,
+                            );
                             return Ok(());
                         }
                         Err(e) => return Err(e),
                     };
                     if !self.write_path(path, &bytes, &expected, had_old).await? {
-                        skipped_dirty.push(path.to_string());
+                        record_skip(
+                            skipped_dirty,
+                            skip_reasons,
+                            path,
+                            SkipReason::ChangedDuringRound,
+                        );
                     }
                 } else if old_file.is_some() && !self.remove_path(path, &expected).await? {
-                    skipped_dirty.push(path.to_string());
+                    record_skip(
+                        skipped_dirty,
+                        skip_reasons,
+                        path,
+                        SkipReason::ChangedDuringRound,
+                    );
                 }
                 Ok(())
             }
@@ -1496,7 +1555,12 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     .write_path(path, text.as_bytes(), &expected, had_old)
                     .await?
                 {
-                    skipped_dirty.push(path.to_string());
+                    record_skip(
+                        skipped_dirty,
+                        skip_reasons,
+                        path,
+                        SkipReason::ChangedDuringRound,
+                    );
                 }
                 Ok(())
             }
@@ -1508,14 +1572,29 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     let copy_bytes = match self.remote_bytes(path, entry, remote).await {
                         Ok(bytes) => bytes,
                         Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
-                            skipped_dirty.push(path.to_string());
-                            skipped_dirty.push(copy_path.clone());
+                            record_skip(skipped_dirty, skip_reasons, path, SkipReason::BadEntry);
+                            record_skip(
+                                skipped_dirty,
+                                skip_reasons,
+                                copy_path,
+                                SkipReason::BadEntry,
+                            );
                             return Ok(());
                         }
                         Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
                             *stopped_unknown_version = true;
-                            skipped_dirty.push(path.to_string());
-                            skipped_dirty.push(copy_path.clone());
+                            record_skip(
+                                skipped_dirty,
+                                skip_reasons,
+                                path,
+                                SkipReason::UnknownVersion,
+                            );
+                            record_skip(
+                                skipped_dirty,
+                                skip_reasons,
+                                copy_path,
+                                SkipReason::UnknownVersion,
+                            );
                             return Ok(());
                         }
                         Err(e) => return Err(e),
@@ -1524,8 +1603,18 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         // Refused copy write skips the whole unit (RC7/RM10):
                         // note and copy are one plan; the note is never
                         // pushed over the remote version.
-                        skipped_dirty.push(path.to_string());
-                        skipped_dirty.push(copy_path.clone());
+                        record_skip(
+                            skipped_dirty,
+                            skip_reasons,
+                            path,
+                            SkipReason::ChangedDuringRound,
+                        );
+                        record_skip(
+                            skipped_dirty,
+                            skip_reasons,
+                            copy_path,
+                            SkipReason::ChangedDuringRound,
+                        );
                         return Ok(());
                     }
                 }
@@ -1534,7 +1623,12 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         .write_path(path, text.as_bytes(), &expected, had_old)
                         .await?
                 {
-                    skipped_dirty.push(path.to_string());
+                    record_skip(
+                        skipped_dirty,
+                        skip_reasons,
+                        path,
+                        SkipReason::ChangedDuringRound,
+                    );
                 }
                 Ok(())
             }
@@ -2150,6 +2244,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     &local,
                     &remote,
                     &mut report.skipped_dirty,
+                    &mut report.skip_reasons,
                     &mut report.stopped_unknown_version,
                     copy_reused,
                 )
