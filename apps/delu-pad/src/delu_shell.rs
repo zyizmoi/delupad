@@ -1205,6 +1205,7 @@ impl Workspace {
         let search = div()
             .id("dl-search")
             .debug_selector(|| "dl-search".into())
+            .relative()
             .flex_none()
             .mx(px(12.))
             .mb(px(8.))
@@ -1239,6 +1240,9 @@ impl Workspace {
                     .text_color(ink3)
                     .child(crate::shortcuts::keys("\u{2318}K").to_string()),
             )
+            .child(crate::joyride::anchor_marker(
+                self.joyride.anchor_cell(crate::joyride::Anchor::Search),
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, window, cx| {
@@ -1327,6 +1331,7 @@ impl Workspace {
                 None,
                 cx,
             )
+            .debug_selector(|| "dl-graph-row".into())
             .child(div().children(crate::shortcuts::show_hints().then(|| {
                 crate::design::badge::key_hint_style(div())
                     .flex_none()
@@ -1338,6 +1343,9 @@ impl Workspace {
                     ))
                     .debug_selector(|| "sidebar-shortcut-graph".into())
             })))
+            .child(crate::joyride::anchor_marker(
+                self.joyride.anchor_cell(crate::joyride::Anchor::Graph),
+            ))
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
             }));
@@ -2059,6 +2067,7 @@ impl Workspace {
     pub(crate) fn shell_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // the phone's home is its library screen
         if self.view != View::Default
+            || self.nav.landed_by_step()
             || crate::settings::prefs().start_folder
             || self.entries.is_empty()
             || self.shell.home_tries >= 3
@@ -2357,6 +2366,9 @@ impl Workspace {
                             .border_color(c(Token::Rule3)),
                     )
                 })
+                .child(crate::joyride::anchor_marker(
+                    self.joyride.anchor_cell(crate::joyride::Anchor::Links),
+                ))
                 .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
         });
         div()
@@ -2526,7 +2538,10 @@ impl Workspace {
                                     )
                                 },
                             ),
-                        ),
+                        )
+                        .child(crate::joyride::anchor_marker(
+                            self.joyride.anchor_cell(crate::joyride::Anchor::CheckMe),
+                        )),
                 )
             })
             .when(self.current.is_some(), |d| {

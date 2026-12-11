@@ -21,6 +21,11 @@ use std::collections::HashMap;
 /// The drawer sits inside the note, flush with its right edge.
 pub const DRAWER_W: f32 = 300.;
 pub const BANNER_H: f32 = 40.;
+/// The compact (phone-width) banner stacks the title over its buttons and the
+/// drawer starts below it, so Restore this version is not buried under the
+/// drawer (the wide banner reserves DRAWER_W at its right; at phone width that
+/// leaves the buttons no room and they drew underneath the panel).
+pub const COMPACT_BANNER_H: f32 = 66.;
 
 pub struct HistoryView {
     pub id: String,
@@ -535,7 +540,11 @@ impl Workspace {
     }
 
     /// The mode bar above the page while a snapshot is on screen.
-    pub(crate) fn render_history_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_history_banner(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let h = self.history.as_ref()?;
         let p = self.preview.as_ref()?;
         let v = h.versions.iter().find(|v| v.name == p.name);
@@ -561,6 +570,70 @@ impl Workspace {
             .position(|x| x.name == p.name)
             .is_some_and(|i| i + 1 < h.versions.len());
         let on = h.marks && has_marks;
+        let show_changes = Button::ghost("history-marks")
+            .selected(on)
+            .disabled(!has_marks)
+            .when(has_marks, |d| {
+                d.on_click(cx.listener(|w, _, _, cx| w.toggle_history_marks(cx)))
+            })
+            .label(crate::settings::tr("显示改动", "Show changes"))
+            .into_any_element();
+        let back_now = Button::outline("history-back")
+            .sized(ButtonSize::Tool)
+            .label(crate::settings::tr("返回当前", "Back to now"))
+            .on_click(cx.listener(|w, _, _, cx| w.exit_preview(cx)))
+            .into_any_element();
+        let restore = Button::primary("history-restore")
+            .sized(ButtonSize::Tool)
+            .label(crate::settings::tr("恢复此版本", "Restore this version"))
+            .on_click(cx.listener(|w, _, window, cx| w.restore_selected(window, cx)))
+            .debug_name("history-restore")
+            .into_any_element();
+        let title_el = div()
+            .flex_none()
+            .text_size(px(12.))
+            .text_color(Theme::text())
+            .child(title);
+        let delta_el = div()
+            .flex_none()
+            .text_size(px(11.))
+            .text_color(Theme::text_caption())
+            .child(delta);
+        let compact =
+            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        if compact {
+            // Stacked, full width, and the drawer starts below it (render_history):
+            // the wide row's DRAWER_W reserve would squeeze the buttons under the
+            // drawer at phone width, leaving Restore unreachable.
+            return Some(
+                div()
+                    .id("history-banner")
+                    .flex_none()
+                    .h(px(COMPACT_BANNER_H))
+                    .px(px(16.))
+                    .py(px(6.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .bg(theme::ca(crate::theme::craft::O50, 0.6))
+                    .border_b_1()
+                    .border_color(Theme::line_divider())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(title_el)
+                            .child(delta_el),
+                    )
+                    .child(div().flex().items_center().gap(px(10.)).children([
+                        show_changes,
+                        back_now,
+                        restore,
+                    ]))
+                    .into_any_element(),
+            );
+        }
         Some(
             div()
                 .id("history-banner")
@@ -574,42 +647,10 @@ impl Workspace {
                 .bg(theme::ca(crate::theme::craft::O50, 0.6))
                 .border_b_1()
                 .border_color(Theme::line_divider())
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(12.))
-                        .text_color(Theme::text())
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(11.))
-                        .text_color(Theme::text_caption())
-                        .child(delta),
-                )
+                .child(title_el)
+                .child(delta_el)
                 .child(div().flex_1())
-                .child(
-                    Button::ghost("history-marks")
-                        .selected(on)
-                        .disabled(!has_marks)
-                        .when(has_marks, |d| {
-                            d.on_click(cx.listener(|w, _, _, cx| w.toggle_history_marks(cx)))
-                        })
-                        .label(crate::settings::tr("显示改动", "Show changes")),
-                )
-                .child(
-                    Button::outline("history-back")
-                        .sized(ButtonSize::Tool)
-                        .label(crate::settings::tr("返回当前", "Back to now"))
-                        .on_click(cx.listener(|w, _, _, cx| w.exit_preview(cx))),
-                )
-                .child(
-                    Button::primary("history-restore")
-                        .sized(ButtonSize::Tool)
-                        .label(crate::settings::tr("恢复此版本", "Restore this version"))
-                        .on_click(cx.listener(|w, _, window, cx| w.restore_selected(window, cx))),
-                )
+                .children([show_changes, back_now, restore])
                 .into_any_element(),
         )
     }
@@ -617,7 +658,11 @@ impl Workspace {
     /// The 版本历史 drawer: a floating card like the app's other panels (popover surface, 13pt text,
     /// rows as menu rows). Header: title, count, 全部 / 已命名; then the versions by day; at the foot,
     /// 保存当前版本 and, for the version being previewed, 另存副本 and 删除.
-    pub(crate) fn render_history(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_history(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let h = self.history.as_ref()?;
         let selected = h.selected.clone();
         let renaming = self
@@ -893,10 +938,25 @@ impl Workspace {
                         ),
                 )
             });
+        // At phone width the preview banner stacks (COMPACT_BANNER_H) and keeps
+        // its buttons; the drawer starts below it instead of over them. The
+        // banner's top is the safe-area inset plus the phone top bar, not
+        // HEADER_H (the desktop bar): 51.8 + 48 on the Pixel 7, measured.
+        let top = if self.preview.is_some()
+            && f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX
+        {
+            f32::from(window.insets().safe_area.top)
+                + crate::shell::chrome::bar_h()
+                + COMPACT_BANNER_H
+                + 8.
+        } else {
+            HEADER_H + 8.
+        };
         Some(
             Popover::new("history-drawer")
+                .debug_selector("history-drawer")
                 .absolute()
-                .top(px(HEADER_H + 8.))
+                .top(px(top))
                 .right(px(8.))
                 .bottom(px(8.))
                 .w(px(DRAWER_W))

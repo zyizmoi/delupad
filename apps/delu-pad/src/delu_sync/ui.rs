@@ -56,7 +56,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
             f.mono = mono;
             f.size = 12.5;
             f.line_height = 18.;
-            f.placeholder_color = delu::color(Token::Ink4);
+            f.placeholder_color = delu::color(Token::Ink3);
             f.set_text(&text, cx);
             f
         })

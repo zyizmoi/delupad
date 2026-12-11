@@ -260,6 +260,50 @@ fn settings_esc_closes_the_tablet_section_list_first(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
 }
 
+/// F07 (desktop audit): at 900 wide (the Linux floating size) Settings has no section rail;
+/// the bar's toggle is the way to the sections, and it must be there and open the list.
+#[gpui::test]
+fn settings_sections_are_reachable_at_900_wide(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::General, cx);
+    });
+    draw(cx, &ws, (900., 700.));
+    assert!(
+        cx.debug_bounds("settings-page-General").is_some(),
+        "the General page drew at 900"
+    );
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sections toggle at 900");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (900., 700.));
+    assert!(
+        cx.update(|_, cx| crate::delu_settings::pages_popup_open(cx)),
+        "the toggle opens the section list at 900"
+    );
+}
+
+/// F12 (desktop audit): the global shortcut rows show on every platform, and where the
+/// system cannot register the key (Wayland) the reason stands under its row in one line.
+#[gpui::test]
+fn the_global_shortcut_row_carries_its_failure_reason(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Shortcuts, cx);
+        w.shortcut_error = Some((
+            "global".to_owned(),
+            "Global shortcuts are not supported on this platform yet".to_owned(),
+        ));
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 900.));
+    assert!(
+        cx.debug_bounds("shortcut-error-global").is_some(),
+        "the reason stands under the Quick note row"
+    );
+}
+
 /// Settings opened from the Trash or the Graph closes back there, not to a note; the next close
 /// (the Trash's or the Graph's own) goes to the note. The tooltip names that place.
 #[gpui::test]

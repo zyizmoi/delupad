@@ -79,6 +79,82 @@ pub(crate) fn shown_quote(quote: &str, cut: bool) -> String {
     }
 }
 
+/// Evidence as shown: stored quotes are exact source slices, link syntax included
+/// (`[label](url)`, `[[page|label]]`); the panel shows the words only. Display
+/// only — a preview's needle stays verbatim (see `shown_quote`). Unbalanced
+/// brackets are left as written.
+pub(crate) fn plain_evidence(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        // An embed/image marker belongs to the link it introduces, not the words.
+        let link_at = if let Some(tail) = rest.strip_prefix("![[") {
+            Some(("![[", tail, true))
+        } else if let Some(tail) = rest.strip_prefix("![") {
+            Some(("![", tail, false))
+        } else if let Some(tail) = rest.strip_prefix("[[") {
+            Some(("[[", tail, true))
+        } else {
+            rest.strip_prefix('[').map(|tail| ("[", tail, false))
+        };
+        let Some((prefix, tail, wiki)) = link_at else {
+            let c = rest.chars().next().expect("non-empty");
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        };
+        if wiki {
+            match tail.find("]]") {
+                Some(end) => {
+                    let inner = &tail[..end];
+                    let (_, label) = inner.split_once('|').unwrap_or((inner, inner));
+                    out.push_str(label);
+                    rest = &tail[end + 2..];
+                }
+                None => {
+                    out.push_str(prefix);
+                    rest = tail;
+                }
+            }
+        } else {
+            match (tail.find("]("), tail.find(')')) {
+                (Some(mid), Some(end)) if end >= mid + 2 => {
+                    out.push_str(&tail[..mid]);
+                    rest = &tail[end + 1..];
+                }
+                _ => {
+                    out.push_str(prefix);
+                    rest = tail;
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod plain_evidence_tests {
+    use super::plain_evidence;
+
+    #[test]
+    fn links_show_their_words_only() {
+        assert_eq!(
+            plain_evidence("See [The Lisbon trip](../../Projects/The%20Lisbon%20trip.md) now"),
+            "See The Lisbon trip now"
+        );
+        assert_eq!(plain_evidence("a [[Ines|Inês]] b"), "a Inês b");
+        assert_eq!(plain_evidence("a [[Ines]] b"), "a Ines b");
+        assert_eq!(plain_evidence("![alt text](img.png)"), "alt text");
+        assert_eq!(plain_evidence("![[Ines]]"), "Ines");
+        assert_eq!(plain_evidence("plain words only"), "plain words only");
+        assert_eq!(
+            plain_evidence("a [bracket with no link"),
+            "a [bracket with no link"
+        );
+        assert_eq!(plain_evidence("a [[unclosed"), "a [[unclosed");
+    }
+}
+
 pub(crate) fn title_of(h: &Hop) -> String {
     match &h.other {
         Endpoint::Note { title, .. } => title.clone(),
@@ -350,7 +426,7 @@ impl Workspace {
                     rel: other.clone(),
                     title: title_for(&self.entries, other),
                     needle: quote.clone(),
-                    quote: shown_quote(&quote, cut),
+                    quote: shown_quote(&plain_evidence(&quote), cut),
                     block,
                     edge: Some(
                         hop.as_ref()
@@ -404,7 +480,7 @@ impl Workspace {
                     rel: note.clone(),
                     title: title_for(&self.entries, note),
                     needle: hit.quote.clone(),
-                    quote: shown_quote(&hit.quote, hit.cut),
+                    quote: shown_quote(&plain_evidence(&hit.quote), hit.cut),
                     block: Some(*block as usize),
                     edge: None,
                     similar: false,
@@ -1753,6 +1829,7 @@ impl Workspace {
         let sel = self.gx.expanded.as_ref().is_some_and(|p| p.row == row);
         let name = id.to_owned();
         let pick = row.clone();
+        let evidence = plain_evidence(evidence);
         let bare = evidence.is_empty();
         div()
             .id(SharedString::from(id.to_owned()))
@@ -2264,7 +2341,6 @@ impl Workspace {
 impl Workspace {
     /// Whether the Connections panel is drawn as the phone's sheet this frame: on a compact layout,
     /// or where the 340 px column would take room from the text measure (B2-12).
-    #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn gx_panel_is_sheet(&self, window: &Window) -> bool {
         let layout = crate::delu_mobile::metrics::current();
         let vw = f32::from(window.viewport_size().width);
@@ -2294,7 +2370,6 @@ impl Workspace {
 
     /// Esc closes the Connections sheet before the note behind it: the sheet is the top layer, so a
     /// block selection is cleared only on the next Esc (QA 52 F4). True when it closed one.
-    #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn close_connections_sheet(
         &mut self,
         window: &Window,

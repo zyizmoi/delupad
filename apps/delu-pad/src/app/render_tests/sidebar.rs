@@ -1332,6 +1332,63 @@ fn the_phone_links_button_toggles_connections(cx: &mut TestAppContext) {
     );
 }
 
+/// F6 (android sweep): on the phone, taps on the Connections sheet's header buttons
+/// (Show in graph, Close) did nothing — the touch layer claimed the sheet's touches
+/// before the buttons. A touch tap on Show in graph must open the Graph page.
+#[gpui::test]
+fn the_phone_sheet_graph_button_opens_the_graph(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files: Vec<_> = [
+        ("A", "# A\n\nA note about A.\n"),
+        ("B", "# B\n\nSee [[A]].\n"),
+    ]
+    .iter()
+    .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
+    .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let touch_tap = |cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+        for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(5),
+                phase,
+                position: at,
+                predicted_position: None,
+                force: None,
+            });
+        }
+    };
+    let btn = cx
+        .debug_bounds("phone-conn")
+        .expect("the phone's Links button on a connected note");
+    touch_tap(cx, btn.center());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the tap opened Connections as the sheet"
+    );
+    let show = cx
+        .debug_bounds("cx-show-in-graph")
+        .expect("the sheet header's Show in graph button");
+    touch_tap(cx, show.center());
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.view,
+            crate::app::View::Graph,
+            "Show in graph opens the Graph page"
+        );
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Ux-simplify slice 9: Today and Inbox are capped sections in the desktop sidebar — a
 /// header (title + count), five note rows, then "Show all" expanding in place. A section
 /// note row opens its note; no page is involved.

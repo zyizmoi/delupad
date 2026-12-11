@@ -165,6 +165,7 @@ mod fonts;
 #[cfg(not(target_family = "wasm"))]
 mod gallery;
 mod hot;
+mod joyride;
 mod loading;
 mod local_files;
 mod local_folders;

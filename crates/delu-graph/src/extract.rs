@@ -234,6 +234,49 @@ mod tests {
             Some("Talent.md")
         );
     }
+
+    /// A dangling `[[…]]` gets its edge on the build after its note appears (added, or
+    /// renamed onto the name), and loses it when the note is renamed away: ingestion reads
+    /// the linking note's text and resolves against the notes of that build, so no cached
+    /// resolution can strand it.
+    #[test]
+    fn a_dangling_wikilink_gets_its_edge_when_its_note_appears() {
+        let src = |key: &str, text: &str| NoteSource::new(NoteKey::new(key).unwrap(), text);
+        let links = |notes: &[NoteSource]| -> Vec<(String, String)> {
+            let resolver = StemResolver::new(notes.iter().map(|n| &n.key));
+            let mut data = GraphData::default();
+            ingest(notes, &resolver, &ExtractConfig::default(), 0, &mut data);
+            data.edges()
+                .iter()
+                .filter(|e| e.ty == EdgeType::LinksTo)
+                .map(|e| {
+                    (
+                        data.note(e.from).unwrap().key.as_str().to_owned(),
+                        data.note(e.to).unwrap().key.as_str().to_owned(),
+                    )
+                })
+                .collect()
+        };
+        let b = src("乙.md", "See [[丙]] and [[丁]].\n");
+        assert!(links(std::slice::from_ref(&b)).is_empty(), "both dangling");
+        let added = [b.clone(), src("丙.md", "# C\n")];
+        assert_eq!(
+            links(&added),
+            vec![("乙.md".to_owned(), "丙.md".to_owned())],
+            "added: resolves to the new note"
+        );
+        let renamed_to = [b.clone(), src("丁.md", "# D\n")];
+        assert_eq!(
+            links(&renamed_to),
+            vec![("乙.md".to_owned(), "丁.md".to_owned())],
+            "renamed onto the name: resolves"
+        );
+        let renamed_away = [src("乙.md", "See [[丙]].\n"), src("丁.md", "# D\n")];
+        assert!(
+            links(&renamed_away).is_empty(),
+            "renamed away: dangles again, no edge to the new name"
+        );
+    }
 }
 
 /// Settings for reading relations out of notes.

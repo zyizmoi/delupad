@@ -1250,3 +1250,61 @@ fn the_palette_asks_for_the_keyboard_the_drawer_took_away(cx: &mut TestAppContex
     cx.simulate_keystrokes("a b c");
     ws.read_with(cx, |w, cx| assert_eq!(w.search.read(cx).text, "abc"));
 }
+
+/// F4 (android sweep): design-notes 11.8 field settings — autocorrect, suggestions and
+/// sentence capitals on for prose, all off for search. Both handlers used the GPUI
+/// default (everything off), so the distinction never reached the platform.
+#[gpui::test]
+fn prose_and_search_declare_their_keyboard_assistance(cx: &mut TestAppContext) {
+    use gpui::AppContext as _;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    cx.update(|window, cx| {
+        let ed = ws.read_with(cx, |w, _| w.editor.clone()).expect("the note");
+        let c = cx.update_entity(&ed, |e, cx| {
+            gpui::EntityInputHandler::text_input_configuration(e, window, cx)
+        });
+        assert!(c.autocorrect, "prose: autocorrect on");
+        assert!(c.suggestions, "prose: suggestions on");
+        assert_eq!(c.autocapitalize, gpui::Autocapitalize::Sentences);
+        let search = ws.read_with(cx, |w, _| w.search.clone());
+        let c = cx.update_entity(&search, |f, cx| {
+            gpui::EntityInputHandler::text_input_configuration(f, window, cx)
+        });
+        assert!(!c.autocorrect, "search: autocorrect off");
+        assert!(!c.suggestions, "search: suggestions off");
+        assert_eq!(c.autocapitalize, gpui::Autocapitalize::None);
+    });
+}
+/// F09 (desktop audit): with no matches the footer must not advertise move/run — there is
+/// nothing to move between or run. The hints return with the first result.
+#[gpui::test]
+fn the_empty_palette_hides_the_move_and_run_hints(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("pal-foot-move").is_some(),
+        "results show the move hint"
+    );
+    ws.update(cx, |w, cx| {
+        w.search.update(cx, |f, cx| f.set_text("zzznomatch", cx));
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, cx| w.palette_rows(cx).is_empty()),
+        "the query matches nothing"
+    );
+    assert!(
+        cx.debug_bounds("pal-foot-move").is_none(),
+        "no move hint with nothing to move between"
+    );
+    assert!(
+        cx.debug_bounds("pal-foot-run").is_none(),
+        "no run hint with nothing to run"
+    );
+    assert!(
+        cx.debug_bounds("pal-footer").is_some(),
+        "the footer itself (esc close) still draws"
+    );
+}
