@@ -98,5 +98,25 @@ class Quiescence(unittest.TestCase):
         self.assertGreater(clock.t, 5)
 
 
+class StopApp(unittest.TestCase):
+    """`stop_app` ends the child it is given, killing it when terminate is ignored."""
+
+    def test_a_child_that_ignores_terminate_is_killed(self):
+        import subprocess, sys
+        code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(60)"
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        self.assertEqual(p.stdout.readline().strip(), "ready")
+        idle_probe.stop_app(p, grace=0.5)
+        self.assertIsNotNone(p.poll())
+        p.stdout.close()
+
+    def test_a_finished_child_is_left_alone(self):
+        import subprocess, sys
+        p = subprocess.Popen([sys.executable, "-c", "pass"])
+        p.wait()
+        idle_probe.stop_app(p)
+        self.assertEqual(p.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
