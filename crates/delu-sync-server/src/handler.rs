@@ -32,12 +32,34 @@ use delu_crypt::{
     verify_request, verify_wrap_signature,
 };
 use delu_ports::RandomSource;
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 
 use crate::store::{
-    ChallengeRecord, ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass,
-    Store, StoreError, VaultRecord, VaultState,
+    ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass, Store,
+    StoreError, VaultRecord, VaultState,
 };
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Domain label for stateless recovery challenges (verification N2).
+const CHALLENGE_LABEL: &[u8] = b"delu-sync-recovery-challenge-v1";
+
+fn challenge_mac(
+    secret: &[u8; 32],
+    vault_id: VaultId,
+    expires_at_ms: i64,
+) -> Result<[u8; 32], ApiError> {
+    let mut mac = HmacSha256::new_from_slice(secret).map_err(|_| internal())?;
+    mac.update(CHALLENGE_LABEL);
+    mac.update(&vault_id.as_bytes());
+    mac.update(&expires_at_ms.to_be_bytes());
+    let tag = mac.finalize().into_bytes();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&tag);
+    Ok(out)
+}
 
 /// One parsed HTTP-shaped request. Adapters fill this from their native
 /// request and pass the full path **including the query string**, because
@@ -156,8 +178,9 @@ pub struct Limits {
     pub get_blob_per_min: u32,
     /// Changes polls per vault per minute.
     pub changes_per_min: u32,
-    /// Recovery enrolment attempts per vault per hour.
-    pub recovery_per_hour: u32,
+    /// (Recovery has no core rate limit: unauthenticated callers cannot be
+    /// told apart in the core, so throttling is the adapter's per-source
+    /// job — verification N2.)
     /// Largest data-kind envelope (bytes) accepted on PUT.
     pub data_envelope_max: usize,
     /// Largest manifest-kind envelope (bytes) accepted on PUT.
@@ -170,7 +193,6 @@ impl Default for Limits {
             put_per_min: 120,
             get_blob_per_min: 600,
             changes_per_min: 60,
-            recovery_per_hour: 60,
             data_envelope_max: 2 * 1024 * 1024,
             manifest_envelope_max: 16 * 1024 * 1024,
         }
@@ -188,6 +210,10 @@ pub struct ServerConfig {
     pub creation_gate: CreationGate,
     /// Rate and size limits.
     pub limits: Limits,
+    /// Operator secret keying stateless recovery challenges (verification
+    /// N2): adapters generate it from their RNG at boot and never store it
+    /// with vault data. An all-zero secret refuses challenge issuance.
+    pub challenge_secret: [u8; 32],
 }
 
 const CLOCK_WINDOW_MS: i64 = 5 * 60 * 1000;
@@ -427,6 +453,12 @@ fn check_clock_skew(timestamp: i64, now_ms: i64) -> ApiResult<()> {
     Ok(())
 }
 
+fn retry_after_secs(now_ms: i64) -> i64 {
+    let window_end = (now_ms.div_euclid(60_000) + 1) * 60_000;
+    let remaining_ms = window_end.saturating_sub(now_ms);
+    remaining_ms.div_euclid(1000) + i64::from(remaining_ms.rem_euclid(1000) > 0)
+}
+
 fn rate_check<S: Store>(
     store: &mut S,
     vault_id: VaultId,
@@ -437,10 +469,7 @@ fn rate_check<S: Store>(
     if store.rate_allow(&vault_id, class, now_ms, limit) {
         return None;
     }
-    let window_end = (now_ms.div_euclid(60_000) + 1) * 60_000;
-    let remaining_ms = window_end.saturating_sub(now_ms);
-    let retry = remaining_ms.div_euclid(1000) + i64::from(remaining_ms.rem_euclid(1000) > 0);
-    Some(rate_limited(retry))
+    Some(rate_limited(retry_after_secs(now_ms)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -657,16 +686,13 @@ fn handle_inner<S: Store, R: RandomSource>(
     }
     if rest == ["recovery-challenge"] && req.method == "GET" {
         load_vault(store, vault_id, now_ms)?;
-        let mut challenge = [0u8; 32];
-        rng.fill(&mut challenge).map_err(|_| internal())?;
+        if cfg.challenge_secret == [0u8; 32] {
+            return Err(internal());
+        }
+        // Stateless (verification N2): the server stores nothing for a
+        // challenge, so unauthenticated GETs cannot evict the owner's.
         let expires_at_ms = now_ms.saturating_add(CHALLENGE_TTL_MS);
-        store.set_challenge(
-            &vault_id,
-            ChallengeRecord {
-                challenge,
-                expires_at_ms,
-            },
-        );
+        let challenge = challenge_mac(&cfg.challenge_secret, vault_id, expires_at_ms)?;
         return Ok(Response::json(
             200,
             serde_json::json!({
@@ -931,6 +957,7 @@ struct RecoveryBody {
     ed_pub: String,
     x25519_pub: String,
     signature: String,
+    expires_at_ms: i64,
     #[serde(default)]
     scope: Option<String>,
 }
@@ -943,8 +970,8 @@ fn recovery_enrol<S: Store>(
     now_ms: i64,
 ) -> ApiResult<Response> {
     let record = load_vault(store, vault_id, now_ms)?;
-    if !store.recovery_allow(&vault_id, now_ms, cfg.limits.recovery_per_hour) {
-        return Ok(rate_limited(3600));
+    if cfg.challenge_secret == [0u8; 32] {
+        return Err(internal());
     }
     let parsed: RecoveryBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
     if let Some(scope) = &parsed.scope
@@ -960,35 +987,34 @@ fn recovery_enrol<S: Store>(
         return Err(bad_signature());
     }
     signature.copy_from_slice(&sig_bytes);
-    // Any outstanding unexpired challenge may answer (M1): junk attempts
-    // consume nothing, and a verified signature consumes only its challenge.
-    let outstanding: Vec<_> = store
-        .challenges(&vault_id)
-        .into_iter()
-        .filter(|c| now_ms <= c.expires_at_ms)
-        .collect();
-    if outstanding.is_empty() {
+    // Stateless challenge (verification N2): recompute the MAC for the
+    // claimed expiry, verify the enrolment signature over it, then consume
+    // it in the used-set. Junk attempts consume nothing; there is no
+    // per-vault counter for a vault-id holder to exhaust.
+    if now_ms > parsed.expires_at_ms {
         return Err(ApiError::new(
             401,
             "challenge_expired",
             "The recovery challenge has expired. Ask for a new one.",
         ));
     }
-    let matched = outstanding.iter().find(|c| {
-        verify_enrolment(
-            vault_id,
-            &record.enrol_pub,
-            &c.challenge,
-            &ed_pub,
-            &x25519_pub,
-            &signature,
-        )
-        .is_ok()
-    });
-    let Some(matched) = matched else {
-        return Err(bad_signature());
-    };
-    store.consume_challenge(&vault_id, &matched.challenge);
+    let challenge = challenge_mac(&cfg.challenge_secret, vault_id, parsed.expires_at_ms)?;
+    verify_enrolment(
+        vault_id,
+        &record.enrol_pub,
+        &challenge,
+        &ed_pub,
+        &x25519_pub,
+        &signature,
+    )
+    .map_err(|_| bad_signature())?;
+    if !store.record_used_challenge(&vault_id, &challenge, parsed.expires_at_ms, now_ms) {
+        return Err(ApiError::new(
+            401,
+            "challenge_expired",
+            "The recovery challenge has expired. Ask for a new one.",
+        ));
+    }
     let device = DeviceRecord {
         fingerprint: device_fingerprint(&ed_pub),
         ed_pub,
@@ -1081,16 +1107,12 @@ fn pairing_join_status<S: Store>(
     now_ms: i64,
 ) -> ApiResult<Response> {
     load_vault(store, vault_id, now_ms)?;
-    if let Some(limited) = rate_check(
-        store,
-        vault_id,
-        RateClass::Changes,
-        cfg.limits.changes_per_min,
-        now_ms,
-    ) {
-        return Ok(limited);
-    }
+    // Lookup first (verification N1): only a holder of a live pairing id
+    // spends that session's poll budget, never the vault's changes budget.
     let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    if !store.pairing_poll_allow(&vault_id, &pairing_id, now_ms, cfg.limits.changes_per_min) {
+        return Ok(rate_limited(retry_after_secs(now_ms)));
+    }
     match record.state {
         // Reading does not delete (M3): the wrap stays collectable until
         // the joiner acknowledges or the approved lifetime runs out.
@@ -1155,6 +1177,21 @@ fn pairing_approve<S: Store>(
         | delu_crypt::Error::UnknownVersion(_) => bad_request(),
         _ => ApiError::new(403, "bad_signature", "The wrap signature did not verify."),
     })?;
+    // In Approved state only the identical pending device may re-approve
+    // (verification N3): a wrap for a different joiner must not replace
+    // the stored wrap and strand the first joiner.
+    if record.state == PairingState::Approved {
+        let stored_wrap = record.wrap_sealed.clone().ok_or_else(internal)?;
+        let stored = verify_wrap_signature(&auth.record.ed_pub, ctx, &stored_wrap)
+            .map_err(|_| internal())?;
+        if stored != pending {
+            return Err(ApiError::new(
+                409,
+                "invalid_state",
+                "This pairing session was already approved for a different device.",
+            ));
+        }
+    }
     let device = DeviceRecord {
         fingerprint: device_fingerprint(&pending.ed_public),
         ed_pub: pending.ed_public,
