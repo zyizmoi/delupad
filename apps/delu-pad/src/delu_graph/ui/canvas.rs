@@ -21,7 +21,10 @@ use super::HoverFade;
 use super::atoms::{c, mono};
 use super::excerpts::{self, Entry, Excerpts};
 use super::paint::{self, Detail, PaintStats, PathCache, View};
-use super::scene::{Camera, Depth, Frame, Params, PathMark, Scene, hit_area, hit_edge, hit_node};
+use super::scene::{
+    Camera, Depth, ExcerptParams, ExcerptReady, Frame, Params, PathMark, Scene, hit_area, hit_edge,
+    hit_excerpt, hit_node,
+};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::motion;
@@ -211,6 +214,22 @@ pub(crate) struct GraphCanvas {
     last: Option<(Key, Rc<Frame>)>,
     focus: Option<((u64, u32, u8, u16), Rc<HashSet<u32>>)>,
     near: Option<((u64, u32, u16), Rc<HashSet<u32>>)>,
+    /// Close-zoom excerpts (slice 1): the cache and its in-flight reads. Dropped when
+    /// the Graph closes; saves and moves drop single entries through the input.
+    excerpts: Excerpts,
+    excerpt_tasks: Vec<(u64, Task<()>)>,
+    excerpt_seq: u64,
+    /// THROWAWAY spike (slice 2 gate): shaped card text + sweep start. Dev-seed/test only.
+    #[cfg(any(test, feature = "dev-seed"))]
+    spike_cache: Option<(
+        super::card_spike::SpikeText,
+        super::card_spike::SpikeText,
+        bool,
+    )>,
+    #[cfg(any(test, feature = "dev-seed"))]
+    spike_started: Option<web_time::Instant>,
+    #[cfg(test)]
+    spike_static: Option<f32>,
     /// Tests: stroke the lines again on every paint, as before the cache.
     #[cfg(test)]
     pub(crate) uncached: bool,
@@ -269,6 +288,204 @@ impl GraphCanvas {
             .as_ref()
             .map(|(_, f)| f.labels.iter().map(|l| l.text.clone()).collect())
             .unwrap_or_default()
+    }
+
+    /// Tests and the web QA probe: the excerpt lines of the frame this canvas last
+    /// painted (empty before the first paint, or when none were placed).
+    #[cfg(any(test, all(target_family = "wasm", feature = "debug-api")))]
+    pub(crate) fn painted_excerpts(&self) -> Vec<String> {
+        self.last
+            .as_ref()
+            .map(|(_, f)| {
+                f.labels
+                    .iter()
+                    .filter(|l| l.style == super::scene::LabelStyle::Excerpt)
+                    .map(|l| l.text.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Drops every cached excerpt (the Graph closed): nothing is held after it.
+    pub(crate) fn clear_excerpts(&mut self) {
+        self.excerpts.clear();
+    }
+
+    /// THROWAWAY (slice 2 gate): whether the card spike sweeps its scale by itself
+    /// (web `?cardspike`, Android dev-seed). Never in release builds.
+    #[cfg(any(test, feature = "dev-seed"))]
+    fn spike_auto(&self) -> bool {
+        #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
+        {
+            if super::card_spike::static_query_scale().is_some() {
+                return false;
+            }
+            if crate::web::query_flag("cardspike") {
+                return true;
+            }
+        }
+        #[cfg(all(feature = "dev-seed", target_os = "android"))]
+        {
+            return true;
+        }
+        false
+    }
+
+    /// THROWAWAY: the spike's scale this frame, if it is showing. Static (tests),
+    /// sweep (web/Android measurement), else the zoom mapping past zoom 4.
+    #[cfg(any(test, feature = "dev-seed"))]
+    fn spike_scale(&mut self, _zoom: f32) -> Option<f32> {
+        #[cfg(test)]
+        if let Some(s) = self.spike_static {
+            return Some(s);
+        }
+        #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
+        if let Some(s) = super::card_spike::static_query_scale() {
+            return Some(s);
+        }
+        if self.spike_auto() {
+            let start = *self
+                .spike_started
+                .get_or_insert_with(web_time::Instant::now);
+            let t = (crate::design::motion::since(start).as_secs_f32() % 12.) / 12.;
+            return Some(0.35 + 0.65 * t);
+        }
+        if _zoom >= 4. {
+            return Some(super::card_spike::scale_from_zoom(_zoom));
+        }
+        None
+    }
+
+    /// THROWAWAY: tests pin the spike at one scale (frame/atlas/idle measures).
+    #[cfg(test)]
+    pub(crate) fn set_spike_static(&mut self, scale: Option<f32>) {
+        self.spike_static = scale;
+    }
+
+    /// THROWAWAY: paints the spike card over the graph frame (Latin, or CJK under
+    /// `?cjk` on the web), clipped to the canvas.
+    #[cfg(any(test, feature = "dev-seed"))]
+    fn paint_spike(
+        &mut self,
+        b: Bounds<Pixels>,
+        zoom: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(scale) = self.spike_scale(zoom) else {
+            return;
+        };
+        let dark = crate::theme::dark();
+        if self
+            .spike_cache
+            .as_ref()
+            .is_none_or(|(_, _, prepared_dark)| *prepared_dark != dark)
+        {
+            let (latin, cjk) = super::card_spike::prepare(window);
+            self.spike_cache = Some((latin, cjk, dark));
+        }
+        let cjk = {
+            #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
+            {
+                crate::web::query_flag("cjk")
+            }
+            #[cfg(not(all(feature = "dev-seed", target_family = "wasm")))]
+            {
+                false
+            }
+        };
+        let (latin, cjk_text, _) = self.spike_cache.as_ref().expect("prepared above");
+        let shown = if cjk { cjk_text } else { latin };
+        let origin = point(
+            (b.right() - px(664.)).max(b.origin.x + px(24.)),
+            b.origin.y + px(24.),
+        );
+        super::card_spike::paint_card(shown, origin, scale, b, window, cx);
+    }
+
+    /// THROWAWAY: frames are requested only while the spike sweeps (measurement mode).
+    fn spike_sweeping(&self) -> bool {
+        #[cfg(any(test, feature = "dev-seed"))]
+        {
+            self.spike_auto()
+        }
+        #[cfg(not(any(test, feature = "dev-seed")))]
+        {
+            false
+        }
+    }
+
+    /// Tests: seed a ready excerpt with its lines already wrapped.
+    #[cfg(test)]
+    pub(crate) fn put_excerpt_for_test(&mut self, key: &str, lines: [String; 2]) {
+        let text = lines.join(" ");
+        self.excerpts.insert_read(
+            key,
+            Some(text),
+            web_time::Instant::now() - std::time::Duration::from_secs(1),
+        );
+        if let Some(Entry::Ready { lines: slot, .. }) = self.excerpts.get_mut_entry(key) {
+            *slot = Some(lines);
+        }
+    }
+
+    /// Asks once for each wanted note not yet held: live text first when the note is
+    /// open in the editor (its unsaved text, as `Workspace::reader_note` reads it),
+    /// else the head of its file. The read and the excerpt run off the UI thread; the
+    /// result lands on this entity and notifies once, and its fade is the only frame
+    /// drawn without input.
+    fn ask_excerpts(
+        &mut self,
+        wants: &[(String, String)],
+        root: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        for (rel, title) in wants {
+            if !self.excerpts.ask(rel) {
+                continue;
+            }
+            let live = self.live_excerpt_text(rel, cx);
+            let seq = self.excerpt_seq;
+            self.excerpt_seq = self.excerpt_seq.wrapping_add(1);
+            let rel_read = rel.clone();
+            let title_read = title.clone();
+            let root = root.clone();
+            let task = cx.spawn(async move |this, cx| {
+                let rel_bg = rel_read.clone();
+                let text = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let md = match live {
+                            Some(md) => Some(md),
+                            None => root.and_then(|r| {
+                                super::super::library::read_note_head(&r, &rel_bg, 4096)
+                            }),
+                        };
+                        md.and_then(|md| {
+                            delu_graph::excerpt(&md, &title_read, delu_graph::EXCERPT_CHARS)
+                        })
+                    })
+                    .await;
+                let _ = this.update(cx, |t, cx| {
+                    t.excerpt_tasks.retain(|(id, _)| *id != seq);
+                    t.excerpts
+                        .insert_read(&rel_read, text, web_time::Instant::now());
+                    cx.notify();
+                });
+            });
+            self.excerpt_tasks.push((seq, task));
+        }
+    }
+
+    /// The open note's live Markdown head, when `rel` is the note in the editor.
+    fn live_excerpt_text(&self, rel: &str, cx: &mut Context<Self>) -> Option<String> {
+        let ws = self.ws.as_ref().and_then(WeakEntity::upgrade)?;
+        let w = ws.read(cx);
+        if w.reader.path.as_deref() != Some(rel) {
+            return None;
+        }
+        let (_, md) = w.reader_note(cx)?;
+        Some(head_text(&md, 4096))
     }
 
     /// The web QA probe: the node indexes the last painted frame drew (folded areas are

@@ -1326,6 +1326,88 @@ impl Scene {
         self.place_excerpts(&mut f, p, &occupied);
         f
     }
+
+    /// The second declutter pass (graph-zoom slice 1): after the labels are placed, up to
+    /// [`MAX_EXCERPTS`] excerpt boxes under them, in the order selected, hovered, focused
+    /// neighbourhood, then most connections. A box is placed only where it fits the canvas
+    /// and meets no kept label, tile or other excerpt (the same `fit_block` the labels
+    /// use). Placed nodes land in `Frame::excerpt_wants` whether or not their text is
+    /// ready yet, except nodes known to have none, which free their slot. Nothing travels:
+    /// the alpha is the stage band's, times a late excerpt's own fade.
+    fn place_excerpts(&self, f: &mut Frame, p: &Params<'_>, occupied: &[[f32; 4]]) {
+        let Some(ex) = &p.excerpts else { return };
+        if baseline_frame_on() || p.cam.zoom < EXCERPT_ZOOM {
+            return;
+        }
+        let stage_alpha = stage(p.cam.zoom, EXCERPT_ZOOM);
+        let tier = |node: u32| -> u8 {
+            if p.selected == Some(node) {
+                0
+            } else if ex.hover == Some(node) {
+                1
+            } else if p.focus.is_some_and(|s| s.contains(&node)) {
+                2
+            } else {
+                3
+            }
+        };
+        let mut cands: Vec<(u8, u16, u32, usize)> = Vec::new();
+        for (ix, l) in f.labels.iter().enumerate() {
+            let Some(node) = l.node else { continue };
+            if !matches!(
+                l.style,
+                LabelStyle::Note | LabelStyle::NoteBold | LabelStyle::NoteDim
+            ) {
+                continue;
+            }
+            let deg = self.nodes.get(node as usize).map_or(0, |n| n.deg);
+            cands.push((tier(node), u16::MAX - deg, node, ix));
+        }
+        cands.sort_unstable();
+        let mut kept: Vec<[f32; 4]> = occupied.to_vec();
+        kept.extend(f.labels.iter().map(label_rect));
+        let bounds = [0., 0., p.size[0], p.size[1]];
+        let mut extra: Vec<DrawLabel> = Vec::new();
+        for (_, _, node, ix) in cands {
+            if f.excerpt_wants.len() >= MAX_EXCERPTS {
+                break;
+            }
+            if ex.unavailable.contains(&node) {
+                continue;
+            }
+            let label = &f.labels[ix];
+            let lr = label_rect(label);
+            let top = lr[3] + EXCERPT_GAP;
+            let bx = [lr[0], top, lr[0] + EXCERPT_W, top + EXCERPT_H];
+            let Some(dx) = fit_block(bx, bounds, &kept) else {
+                continue;
+            };
+            let ready = ex.ready.get(&node);
+            let alpha = stage_alpha * label.alpha * ready.map_or(1., |r| r.fade);
+            f.labels[ix].excerpt = Some(node);
+            f.labels[ix].excerpt_alpha = alpha;
+            f.excerpt_wants.push(node);
+            kept.push([bx[0] + dx, bx[1], bx[2] + dx, bx[3]]);
+            if let Some(ready) = ready {
+                for (k, line) in ready.lines.iter().enumerate() {
+                    if line.is_empty() {
+                        continue;
+                    }
+                    extra.push(DrawLabel {
+                        text: line.clone(),
+                        p: [lr[0] + dx, top + 8. + k as f32 * 16.],
+                        style: LabelStyle::Excerpt,
+                        scoped: false,
+                        alpha,
+                        node: Some(node),
+                        excerpt: None,
+                        excerpt_alpha: alpha,
+                    });
+                }
+            }
+        }
+        f.labels.extend(extra);
+    }
 }
 
 /// True when two rectangles `[x0, y0, x1, y1]` overlap, each grown by `pad`.
@@ -2591,5 +2673,230 @@ mod tests {
         assert!(far[0].abs() <= crate::design::motion::GRAPH_PARALLAX);
         assert!(far[1].abs() <= crate::design::motion::GRAPH_PARALLAX);
         assert!(Depth::default().is_zero());
+    }
+
+    /// A ring scaled to a quarter radius, so zoom 2 still frames it in `params`' canvas.
+    fn ring_close(n: usize, chords: usize) -> Scene {
+        let mut s = ring(n, chords);
+        for node in &mut s.nodes {
+            node.p = [node.p[0] * 0.25, node.p[1] * 0.25];
+        }
+        s
+    }
+
+    fn excerpt_ready(nodes: &[u32], fade: f32) -> HashMap<u32, ExcerptReady> {
+        nodes
+            .iter()
+            .map(|&n| {
+                (
+                    n,
+                    ExcerptReady {
+                        lines: std::rc::Rc::new([
+                            "the first line of it".to_owned(),
+                            "and the second line".to_owned(),
+                        ]),
+                        fade,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn excerpts_appear_past_the_close_zoom() {
+        let s = ring_close(6, 0);
+        let ready = excerpt_ready(&[0, 1, 2, 3, 4, 5], 1.);
+        let none: HashSet<u32> = HashSet::new();
+        let mut p = params(1.);
+        p.excerpts = Some(ExcerptParams {
+            ready: &ready,
+            unavailable: &none,
+            hover: None,
+        });
+        let f = s.frame(&p);
+        assert!(
+            !f.labels.iter().any(|l| l.style == LabelStyle::Excerpt),
+            "under 1.6, as today"
+        );
+        assert!(f.excerpt_wants.is_empty());
+        p.cam.zoom = 2.;
+        let f = s.frame(&p);
+        let lines: Vec<&DrawLabel> = f
+            .labels
+            .iter()
+            .filter(|l| l.style == LabelStyle::Excerpt)
+            .collect();
+        assert!(
+            !lines.is_empty(),
+            "two lines under a placed label: {:?}",
+            f.labels
+        );
+        assert!(lines.iter().all(|l| l.alpha == 1.));
+        assert!(!f.excerpt_wants.is_empty() && f.excerpt_wants.len() <= MAX_EXCERPTS);
+        assert!(
+            f.labels
+                .iter()
+                .any(|l| l.excerpt.is_some() && l.excerpt_alpha == 1.),
+            "the note label points at its excerpt"
+        );
+    }
+
+    #[test]
+    fn excerpt_alpha_follows_the_stage_band() {
+        let s = ring_close(6, 0);
+        let ready = excerpt_ready(&[0, 1, 2, 3, 4, 5], 1.);
+        let none: HashSet<u32> = HashSet::new();
+        let mut p = params(EXCERPT_ZOOM);
+        p.excerpts = Some(ExcerptParams {
+            ready: &ready,
+            unavailable: &none,
+            hover: None,
+        });
+        let at = |p: &Params<'_>| {
+            s.frame(p)
+                .labels
+                .iter()
+                .filter(|l| l.style == LabelStyle::Excerpt)
+                .map(|l| l.alpha)
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            at(&p).iter().all(|a| *a == 0.),
+            "at the threshold, nothing yet"
+        );
+        p.cam.zoom = EXCERPT_ZOOM + STAGE_BAND / 2.;
+        let mid = at(&p);
+        assert!(
+            !mid.is_empty() && mid.iter().all(|a| *a > 0. && *a < 1.),
+            "{mid:?}"
+        );
+        p.cam.zoom = EXCERPT_ZOOM + STAGE_BAND;
+        assert!(at(&p).iter().all(|a| *a == 1.));
+        // A late arrival's own fade multiplies the band.
+        let ready = excerpt_ready(&[0, 1, 2, 3, 4, 5], 0.5);
+        p.excerpts = Some(ExcerptParams {
+            ready: &ready,
+            unavailable: &none,
+            hover: None,
+        });
+        assert!(at(&p).iter().all(|a| *a == 0.5));
+    }
+
+    #[test]
+    fn no_more_than_twelve_excerpts() {
+        let s = ring_close(30, 1);
+        let ready = excerpt_ready(&(0..30).collect::<Vec<_>>(), 1.);
+        let none: HashSet<u32> = HashSet::new();
+        let mut p = params(2.);
+        p.excerpts = Some(ExcerptParams {
+            ready: &ready,
+            unavailable: &none,
+            hover: None,
+        });
+        let f = s.frame(&p);
+        assert!(
+            f.excerpt_wants.len() <= MAX_EXCERPTS,
+            "{:?}",
+            f.excerpt_wants
+        );
+        let placed = f.labels.iter().filter(|l| l.excerpt.is_some()).count();
+        assert_eq!(placed, f.excerpt_wants.len());
+        assert!(placed <= MAX_EXCERPTS);
+    }
+
+    #[test]
+    fn an_excerpt_never_overlaps_a_label() {
+        let mut s = ring(12, 0);
+        // A tight column: excerpt boxes would run into the labels below them.
+        for (i, n) in s.nodes.iter_mut().enumerate() {
+            n.p = [100. + (i % 2) as f32 * 260., 80. + i as f32 * 34.];
+        }
+        let ready = excerpt_ready(&(0..12).collect::<Vec<_>>(), 1.);
+        let none: HashSet<u32> = HashSet::new();
+        let mut p = params(2.);
+        p.size = [700., 700.];
+        p.cam = Camera {
+            x: 230.,
+            y: 260.,
+            zoom: 1.,
+        };
+        p.excerpts = Some(ExcerptParams {
+            ready: &ready,
+            unavailable: &none,
+            hover: None,
+        });
+        // The camera above is in world units after `to_screen`; rebuild at the zoom the
+        // pass gates on by framing through `frame` at zoom 2 centred on the column.
+        p.cam.zoom = 2.;
+        p.cam.x = 115.;
+        p.cam.y = 130.;
+        let f = s.frame(&p);
+        assert!(
+            f.labels.iter().any(|l| l.style == LabelStyle::Excerpt),
+            "some excerpts fit: {:?}",
+            f.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>()
+        );
+        // Reserved boxes: excerpt labels at their lines, every other label at its rect.
+        let rects: Vec<[f32; 4]> = f
+            .labels
+            .iter()
+            .filter(|l| l.style != LabelStyle::Count)
+            .map(label_rect)
+            .collect();
+        for (i, a) in rects.iter().enumerate() {
+            for b in &rects[i + 1..] {
+                assert!(!rects_meet(*a, *b, 0.), "{a:?} meets {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_selected_note_gets_its_excerpt_first() {
+        let mut s = ring(8, 0);
+        for (i, n) in s.nodes.iter_mut().enumerate() {
+            n.p = [0., i as f32 * 30.];
+        }
+        let ready = excerpt_ready(&(0..8).collect::<Vec<_>>(), 1.);
+        let none: HashSet<u32> = HashSet::new();
+        let mut p = params(2.);
+        p.size = [600., 500.];
+        p.cam = Camera {
+            x: 0.,
+            y: 120.,
+            zoom: 2.,
+        };
+        p.selected = Some(7);
+        p.excerpts = Some(ExcerptParams {
+            ready: &ready,
+            unavailable: &none,
+            hover: Some(6),
+        });
+        let f = s.frame(&p);
+        assert_eq!(f.excerpt_wants.first(), Some(&7), "{:?}", f.excerpt_wants);
+        assert_eq!(f.excerpt_wants.get(1), Some(&6), "then the hovered note");
+    }
+
+    #[test]
+    fn an_unavailable_note_frees_its_excerpt_slot() {
+        let s = ring_close(6, 0);
+        let ready = HashMap::new();
+        let unavail: HashSet<u32> = [0].into_iter().collect();
+        let mut p = params(2.);
+        p.selected = Some(0);
+        p.excerpts = Some(ExcerptParams {
+            ready: &ready,
+            unavailable: &unavail,
+            hover: None,
+        });
+        let f = s.frame(&p);
+        assert!(!f.excerpt_wants.contains(&0), "{:?}", f.excerpt_wants);
+        assert!(
+            !f.excerpt_wants.is_empty(),
+            "the next candidate takes the slot"
+        );
+        assert!(
+            !f.labels.iter().any(|l| l.style == LabelStyle::Excerpt),
+            "pending excerpts draw nothing yet"
+        );
     }
 }

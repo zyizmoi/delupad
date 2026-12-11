@@ -2762,3 +2762,211 @@ the valley does differently at all.";
     crate::delu_sync::prefs::set_meaning_for_test(None);
     set_for_test(None);
 }
+
+// ---- close-zoom excerpts (graph-zoom slice 1) ----
+
+fn excerpt_files(first_line: &str) -> Vec<(String, String)> {
+    (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\n{first_line} for note {i}. See [[Note {}]].\n",
+                    (i + 1) % 8
+                ),
+            )
+        })
+        .collect()
+}
+
+fn painted_excerpts(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    let canvas = ws.read_with(cx, |w, _| w.gx.canvas.clone());
+    match canvas {
+        Some(c) => c.read_with(cx, |c, _| c.painted_excerpts()),
+        None => Vec::new(),
+    }
+}
+
+/// Centres the camera on `rel` at `zoom` (a direct set, as the canvas's own zoom leaves it).
+fn zoom_graph_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str, zoom: f32) {
+    use crate::delu_graph::ui::scene::Camera;
+    ws.update(cx, |w, cx| {
+        let scene = w.gx.scene.clone().expect("a scene");
+        let ix = scene.by_path.get(rel).copied().expect("the note is drawn");
+        let p = scene.nodes[ix as usize].p;
+        w.gx.selected = Some(rel.to_owned());
+        w.gx.touched.set(true);
+        w.gx.cam.set(Some(Camera {
+            x: p[0],
+            y: p[1],
+            zoom,
+        }));
+        cx.notify();
+    });
+}
+
+/// Draws until an excerpt line containing `needle` is painted (the read is background).
+fn poll_excerpt(ws: &Entity<Workspace>, cx: &mut VisualTestContext, needle: &str) -> Vec<String> {
+    for _ in 0..200 {
+        draw(cx, ws, (1440., 900.));
+        cx.run_until_parked();
+        let shown = painted_excerpts(ws, cx);
+        if shown.iter().any(|l| l.contains(needle)) {
+            return shown;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    painted_excerpts(ws, cx)
+}
+
+#[gpui::test]
+fn zooming_in_shows_two_lines_under_a_label(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Note 0.md", 1.);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        painted_excerpts(&ws, cx).is_empty(),
+        "no excerpts under the close zoom"
+    );
+    zoom_graph_on(&ws, cx, "Note 0.md", 2.2);
+    let shown = poll_excerpt(&ws, cx, "Quarrylights shine for note 0");
+    assert!(
+        shown
+            .iter()
+            .any(|l| l.contains("Quarrylights shine for note 0")),
+        "the selected note's first line under its label: {shown:?}"
+    );
+    assert!(shown.len() >= 2, "excerpt lines are drawn: {shown:?}");
+}
+
+#[gpui::test]
+fn an_excerpt_follows_a_saved_edit(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Amberharbours glow"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    // Note 1 is not the open note, so its excerpt comes from its file.
+    zoom_graph_on(&ws, cx, "Note 1.md", 2.2);
+    let shown = poll_excerpt(&ws, cx, "Amberharbours glow for note 1");
+    assert!(
+        shown.iter().any(|l| l.contains("Amberharbours")),
+        "{shown:?}"
+    );
+    let root = ws.read_with(cx, |w, cx| {
+        w.graph.read(cx).library().expect("a library").to_path_buf()
+    });
+    std::fs::write(
+        root.join("Note 1.md"),
+        "# Note 1\n\nZebra crossings stripe the avenue. See [[Note 2]].\n",
+    )
+    .expect("rewrite the note");
+    ws.update(cx, |w, cx| {
+        w.graph
+            .update(cx, |g, cx| g.note_saved("Note 1.md".into(), cx))
+    });
+    let shown = poll_excerpt(&ws, cx, "Zebra crossings stripe");
+    assert!(
+        shown.iter().any(|l| l.contains("Zebra crossings stripe")),
+        "the excerpt is re-read after the save: {shown:?}"
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|l| l.contains("Amberharbours glow for note 1")),
+        "the stale excerpt is gone: {shown:?}"
+    );
+}
+
+#[gpui::test]
+fn motion_off_shows_the_excerpt_with_no_fade(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    // After `open_files`: opening a library resets the thread's motion switches.
+    crate::design::motion::set_level(crate::design::motion::Level::Off);
+    zoom_graph_on(&ws, cx, "Note 0.md", 2.2);
+    let shown = poll_excerpt(&ws, cx, "Quarrylights shine for note 0");
+    let alphas: Vec<f32> = ws.read_with(cx, |w, _| {
+        let frame = w.gx.frame.borrow();
+        frame
+            .as_ref()
+            .map(|f| {
+                f.labels
+                    .iter()
+                    .filter(|l| l.style == crate::delu_graph::ui::scene::LabelStyle::Excerpt)
+                    .map(|l| l.alpha)
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    crate::design::motion::set_level(crate::design::motion::Level::Playful);
+    assert!(
+        shown
+            .iter()
+            .any(|l| l.contains("Quarrylights shine for note 0")),
+        "{shown:?}"
+    );
+    assert!(
+        !alphas.is_empty() && alphas.iter().all(|a| *a == 1.),
+        "Off: no fade, excerpts at full alpha: {alphas:?}"
+    );
+}
+
+#[gpui::test]
+fn the_excerpt_switch_turns_them_off(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.excerpts = false, cx);
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Note 0.md", 2.2);
+    for _ in 0..10 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+    }
+    assert!(
+        painted_excerpts(&ws, cx).is_empty(),
+        "the switch off draws no excerpt lines"
+    );
+}
+
+#[gpui::test]
+fn excerpt_text_is_not_written_to_the_graph_folder(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Note 0.md", 2.2);
+    let shown = poll_excerpt(&ws, cx, "Quarrylights shine");
+    assert!(
+        shown.iter().any(|l| l.contains("Quarrylights")),
+        "{shown:?}"
+    );
+    let root = ws.read_with(cx, |w, cx| {
+        w.graph.read(cx).library().expect("a library").to_path_buf()
+    });
+    fn walk(dir: &std::path::Path, needle: &str, hits: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, needle, hits);
+            } else if std::fs::read(&p)
+                .map(|b| String::from_utf8_lossy(&b).contains(needle))
+                .unwrap_or(false)
+            {
+                hits.push(p);
+            }
+        }
+    }
+    let mut hits = Vec::new();
+    walk(&root.join(".delu/graph"), "Quarrylights", &mut hits);
+    assert!(
+        hits.is_empty(),
+        "excerpt text on disk under .delu/graph: {hits:?}"
+    );
+}
