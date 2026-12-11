@@ -29,6 +29,7 @@ mod path;
 mod random;
 mod secret;
 mod speech;
+mod sync_state;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 mod vault;
@@ -49,6 +50,7 @@ pub use speech::{
     Availability, EndReason, MockSpeechEngine, SpeechEngine, SpeechEngineKind, SpeechError,
     SpeechEvent, SpeechOptions, SpeechSegment, SpeechWake, Unavailable,
 };
+pub use sync_state::SyncStateStore;
 #[cfg(any(test, feature = "testing"))]
-pub use testing::{FixedClock, MemoryVault, SeqIdGen, SequenceRandomSource};
+pub use testing::{FixedClock, MemorySyncStateStore, MemoryVault, SeqIdGen, SequenceRandomSource};
 pub use vault::{Meta, Vault};
