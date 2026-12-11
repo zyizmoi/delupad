@@ -77,6 +77,7 @@ struct WindowCallbacks {
     display_changed: Option<Box<dyn FnMut()>>,
     insets_changed: Option<Box<dyn FnMut(WindowInsets)>>,
     back: Option<Box<dyn FnMut()>>,
+    back_sync: Option<Box<dyn FnMut()>>,
 }
 
 struct WindowState {
@@ -156,6 +157,9 @@ struct WindowState {
     ime_resynced_at: Option<Instant>,
     /// Whether the app would handle the system Back action (navigation depth > 0).
     back_enabled: bool,
+    /// Predictive Back gesture progress while one is in flight (delu 0154):
+    /// `Some(0..=1)` between started and committed/cancelled, else `None`.
+    back_progress: Option<f32>,
     /// Whether frames drawn now are shown (a surface is alive).
     visibility: WindowVisibility,
     /// The IME descriptor the focused text region asked for, applied by
@@ -312,6 +316,7 @@ impl AndroidWindow {
                 focused_field_bottom_y: None,
                 insets: WindowInsets::default(),
                 back_enabled: false,
+                back_progress: None,
                 visibility: WindowVisibility::Hidden,
                 pending_editor_info: None,
             }),
@@ -600,9 +605,22 @@ impl AndroidWindow {
         if events.is_empty() {
             return;
         }
+        let mut progress_changed = false;
         for event in events {
             match event {
+                // delu 0154: progress is level-triggered — the latest value
+                // wins and a forced frame (demanded below) renders it.
+                super::back_dispatch::BackEvent::Started(progress)
+                | super::back_dispatch::BackEvent::Progressed(progress) => {
+                    self.state.borrow_mut().back_progress = Some(progress.clamp(0., 1.));
+                    progress_changed = true;
+                }
+                super::back_dispatch::BackEvent::Cancelled => {
+                    self.state.borrow_mut().back_progress = None;
+                    progress_changed = true;
+                }
                 super::back_dispatch::BackEvent::Invoked => {
+                    self.state.borrow_mut().back_progress = None;
                     invoke_callback(self, |callbacks| {
                         if let Some(back) = callbacks.back.as_mut() {
                             back();
@@ -611,10 +629,34 @@ impl AndroidWindow {
                 }
             }
         }
+        if progress_changed {
+            // GPUI only draws when its invalidator is dirty; a progress
+            // change lives in platform state it cannot see, so force the
+            // frame (delu 0154): bounded to gestures in flight.
+            invoke_callback(self, |callbacks| {
+                if let Some(request_frame) = callbacks.request_frame.as_mut() {
+                    request_frame(RequestFrameOptions {
+                        force_render: true,
+                        ..Default::default()
+                    });
+                }
+            });
+        }
         self.frame_demand.store(true, Ordering::Release);
         if let Some(waker) = &self.waker {
             waker.wake();
         }
+    }
+
+    /// Re-evaluate the app's Back enablement now that the insets have been
+    /// re-read (delu 0152): the run loop calls this after every insets event,
+    /// on this thread, whether or not a frame follows.
+    pub(crate) fn invoke_back_sync(&self) {
+        invoke_callback(self, |callbacks| {
+            if let Some(sync) = callbacks.back_sync.as_mut() {
+                sync();
+            }
+        });
     }
 
     /// Translate an android-activity `TextInputState` (the IME's view of the
@@ -1642,6 +1684,14 @@ impl PlatformWindow for AndroidWindow {
         // gate — without this the framework never offers Back to the app,
         // and the system handles it (IME hide, back-to-home) instead.
         super::back_dispatch::set_activity_back_enabled(enabled);
+    }
+
+    fn set_back_sync_handler(&self, callback: Box<dyn FnMut()>) {
+        self.callbacks.borrow_mut().back_sync = Some(callback);
+    }
+
+    fn back_progress(&self) -> Option<f32> {
+        self.state.borrow().back_progress
     }
 
     fn show_soft_keyboard(&self) {
