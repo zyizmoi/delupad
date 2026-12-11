@@ -4712,6 +4712,85 @@ fn fault_at_each_save_point_never_doubles_conflict() {
     }
 }
 
+/// FM1/X9: a kill at the batched state save (intent + commit records
+/// journaled), then a local edit of the same line — the replayed
+/// commit entry restores the base, so the edit is a plain local change.
+#[test]
+fn x9_kill_before_batched_save_then_local_edit() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"line one\n\npara\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    seed(
+        &vault_a,
+        "a.md",
+        b"line one, edited on the laptop\n\npara\n",
+    );
+    round(&mut ea);
+    state_b.fail_next_state_put.store(true, Ordering::SeqCst);
+    tick(&h, 5_000);
+    assert!(try_round(&mut eb).is_err(), "killed at the state save");
+    assert_eq!(
+        read_text(&vault_b, "a.md"),
+        "line one, edited on the laptop\n\npara\n"
+    );
+    seed(
+        &vault_b,
+        "a.md",
+        b"line one, edited on the laptop, then on the phone\n\npara\n",
+    );
+    for _ in 0..2 {
+        tick(&h, 5_000);
+        let report = round(&mut eb);
+        assert!(
+            report.conflicts.is_empty(),
+            "no false conflict after replayed commit: {report:?}"
+        );
+        assert_eq!(
+            read_text(&vault_b, "a.md"),
+            "line one, edited on the laptop, then on the phone\n\npara\n"
+        );
+        assert!(copy_paths(&vault_b).is_empty());
+    }
+}
+
 /// FC4/X15 (binary): a stale take-theirs intent with no copy must not
 /// suppress the keep-both copy when the next plan is keep-both.
 #[test]

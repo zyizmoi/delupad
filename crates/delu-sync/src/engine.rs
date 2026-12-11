@@ -201,6 +201,11 @@ pub struct UploadJournal {
     /// Next journal sequence number (mirror only, never serialized).
     #[serde(skip)]
     pub seq: u64,
+    /// Base entries established by commit records, replayed onto the
+    /// loaded base at round start (FM1; mirror only, cleared when the
+    /// journal compacts after a state save that includes them).
+    #[serde(skip)]
+    pub committed_bases: Vec<(String, Option<ManifestEntry>)>,
 }
 
 /// One durable journal record (RC6 append-only journal): one small
@@ -210,9 +215,13 @@ enum JournalRecord {
     /// An apply intent, recorded before the path is written.
     Intent(ApplyIntent),
     /// A per-path commit: base text stored, path applied as one unit.
+    /// `entry` is the base entry the commit establishes (none for a
+    /// delete commit), replayed onto the base after a kill (FM1).
     Commit {
         /// The committed path.
         path: String,
+        /// The base entry established by the commit, if any.
+        entry: Option<ManifestEntry>,
     },
     /// An intent dropped without committing (refused or superseded).
     DropIntent {
@@ -236,10 +245,11 @@ impl UploadJournal {
                 self.apply_intents.retain(|i| i.path != intent.path);
                 self.apply_intents.push(intent);
             }
-            JournalRecord::Commit { path } => {
+            JournalRecord::Commit { path, entry } => {
                 if let Some(intent) = self.apply_intents.iter_mut().find(|i| i.path == path) {
                     intent.committed = true;
                 }
+                self.committed_bases.push((path, entry));
             }
             JournalRecord::DropIntent { path } => {
                 self.apply_intents.retain(|i| i.path != path);
@@ -649,6 +659,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
                 .await?;
         }
         journal.seq = 0;
+        journal.committed_bases.clear();
         journal.apply_intents.clone_from(&live_intents);
         journal.uploads = Vec::new();
         journal.sealed_manifest = None;
@@ -1725,8 +1736,20 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let mut report = RoundReport::default();
         self.blob_cache.clear();
         let mut state = self.load_state().await?;
-        let mut old_snapshot = state.snapshot.clone();
         let mut journal = self.load_journal().await?;
+        // FM1: commit records replayed onto the base — a kill inside a
+        // 64-commit batch restores each committed entry before planning.
+        for (path, entry) in journal.committed_bases.clone() {
+            match entry {
+                Some(entry) => {
+                    state.snapshot.insert(path, entry);
+                }
+                None => {
+                    state.snapshot.remove(&path);
+                }
+            }
+        }
+        let mut old_snapshot = state.snapshot.clone();
         // Resend a sealed-but-unpublished manifest before anything else.
         if let Some(existing) = journal.sealed_manifest.clone() {
             let key = sealed_key(self.session.vault_id, &existing);
@@ -2069,6 +2092,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                             &mut journal,
                             JournalRecord::Commit {
                                 path: intent.path.clone(),
+                                entry: intent.remote.clone(),
                             },
                         )
                         .await?;
@@ -2289,6 +2313,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         &mut journal,
                         JournalRecord::Commit {
                             path: plan.path.clone(),
+                            entry: working.get(&plan.path).cloned(),
                         },
                     )
                     .await?;
