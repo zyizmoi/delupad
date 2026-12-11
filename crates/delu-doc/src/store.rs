@@ -437,7 +437,9 @@ pub(crate) fn rewrite_folder_order(
     if text.ends_with('\n') {
         out.push(String::new());
     }
-    (out.join("\n"), changed)
+    // A file written with Windows line endings keeps them (C04-16).
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    (out.join(eol), changed)
 }
 
 /// A document in the 回收站, as kept in `.delu/library/trash/index.json`.
@@ -697,6 +699,57 @@ struct CachedDoc {
     links: Vec<(String, usize, Vec<(String, Option<String>)>)>,
     #[serde(default)]
     files: Vec<String>,
+}
+
+/// `ParsedCache` as written: the same JSON, borrowed from `Store::parsed` (`Store::save_parsed`).
+#[derive(Serialize)]
+struct ParsedCacheRef<'a> {
+    version: String,
+    docs: DocsRef<'a>,
+}
+
+/// `ParsedCache::docs`, each entry serialized as it is reached.
+struct DocsRef<'a>(&'a Store);
+
+impl Serialize for DocsRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.collect_map(self.0.parsed.iter().map(|(id, (modified, len, p))| {
+            (
+                self.0.path(id),
+                CachedDocRef {
+                    modified: *modified,
+                    len: *len,
+                    title: &p.title,
+                    icon: p.icon.as_deref(),
+                    body: &p.body,
+                    reminders: p
+                        .reminders
+                        .iter()
+                        .map(|r| (r.expire, r.notify, r.should_notify, r.whole_day))
+                        .collect(),
+                    links: p
+                        .links
+                        .iter()
+                        .map(|l| (l.target.as_str(), l.block, l.line.as_slice()))
+                        .collect(),
+                    files: &p.files,
+                },
+            )
+        }))
+    }
+}
+
+/// `CachedDoc`, borrowed.
+#[derive(Serialize)]
+struct CachedDocRef<'a> {
+    modified: web_time::SystemTime,
+    len: u64,
+    title: &'a str,
+    icon: Option<&'a str>,
+    body: &'a str,
+    reminders: Vec<(i64, i64, bool, bool)>,
+    links: Vec<(&'a str, usize, &'a [(String, Option<String>)])>,
+    files: &'a [String],
 }
 
 /// A document's plain links to files, and its `[[…]]` links (`delu-wiki:`, which a move may
@@ -1031,6 +1084,22 @@ fn replace(tmp: &Path, path: &Path) -> std::io::Result<()> {
     crate::vfs::rename(tmp, path)
 }
 
+/// Whether `a` and `b` name one file on disk: the same path, or the same file number (a name in
+/// another case on a case-insensitive disk). Where the system does not number its files (the web's
+/// in-memory files, which tell case apart) only the same path is.
+pub(crate) fn same_file_at(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let (Ok(ma), Ok(mb)) = (a.fs_symlink_metadata(), b.fs_symlink_metadata()) else {
+        return false;
+    };
+    match (crate::file_ids::of(a, &ma), crate::file_ids::of(b, &mb)) {
+        (Some(x), Some(y)) => x.dev == y.dev && x.ino == y.ino,
+        _ => false,
+    }
+}
+
 /// Write `bytes` to `path` through a temporary file, so a crash leaves
 /// either the old or the new contents.
 pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
@@ -1077,6 +1146,56 @@ pub(crate) fn sync_file(file: &crate::vfs::File, flush: Flush) -> std::io::Resul
     file.sync_all()
 }
 
+/// `vfs::copy`, the copy pushed to the disk before what is written next: a picture a note names is
+/// never left empty by a power cut that the note survives (C04-14). The barrier where the system has
+/// one (`Flush::Ordered`), so a big paste does not wait for the drive's cache.
+fn copy_synced(from: &Path, to: &Path) -> Result<()> {
+    crate::vfs::copy(from, to)?;
+    #[cfg(not(target_family = "wasm"))]
+    // Opened for writing: Windows flushes only a handle that may write.
+    sync_file(
+        &crate::vfs::OpenOptions::new().write(true).open(to)?,
+        Flush::Ordered,
+    )?;
+    Ok(())
+}
+
+/// `from`'s extended attributes and ACL laid on `to` (`copyfile`), best effort.
+#[cfg(target_vendor = "apple")]
+#[allow(
+    unsafe_code,
+    reason = "copyfile(3) has no std equivalent; the call carries a SAFETY note"
+)]
+fn copy_extended_attributes(from: &Path, to: &Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+    unsafe extern "C" {
+        fn copyfile(
+            from: *const std::ffi::c_char,
+            to: *const std::ffi::c_char,
+            state: *mut std::ffi::c_void,
+            flags: u32,
+        ) -> i32;
+    }
+    const COPYFILE_ACL: u32 = 1 << 0;
+    const COPYFILE_XATTR: u32 = 1 << 2;
+    let (Ok(a), Ok(b)) = (
+        std::ffi::CString::new(from.as_os_str().as_bytes()),
+        std::ffi::CString::new(to.as_os_str().as_bytes()),
+    ) else {
+        return;
+    };
+    // SAFETY: two NUL-terminated paths that live across the call, no state, and flags that copy
+    // only metadata (never the data or the mode).
+    let _ = unsafe {
+        copyfile(
+            a.as_ptr(),
+            b.as_ptr(),
+            std::ptr::null_mut(),
+            COPYFILE_ACL | COPYFILE_XATTR,
+        )
+    };
+}
+
 /// `write_atomic`; without `sync_dir` the folder's entry is left for the
 /// caller to sync (a batch syncs each folder once, before its index).
 fn write_atomic_then(path: &std::path::Path, bytes: &[u8], sync_dir: bool) -> Result<()> {
@@ -1103,6 +1222,15 @@ pub(crate) fn write_atomic_with(
             .write(true)
             .create_new(true)
             .open(&tmp)?;
+        // The file it replaces keeps what the user set on it: its mode (a note made private stays
+        // private) and, on Apple systems, its extended attributes and ACL (Finder tags) (C04-06).
+        #[cfg(unix)]
+        if let Ok(was) = path.fs_metadata() {
+            // Best effort: a disk without modes (exFAT, some shares) refuses it, and the save goes on.
+            let _ = file.set_permissions(was.permissions());
+            #[cfg(target_vendor = "apple")]
+            copy_extended_attributes(path, &tmp);
+        }
         file.write_all(bytes)?;
         sync_file(&file, flush)?;
         drop(file);
@@ -1207,7 +1335,9 @@ pub(crate) fn hold_dataless(path: &Path) -> bool {
     if !crate::vfs::is_dataless(path) {
         return false;
     }
-    let mut h = HELD.lock().unwrap();
+    let mut h = HELD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if !h.iter().any(|p| p == path) {
         h.push(path.to_path_buf());
     }
@@ -1215,7 +1345,10 @@ pub(crate) fn hold_dataless(path: &Path) -> bool {
 }
 
 fn held(path: &Path) -> bool {
-    HELD.lock().unwrap().iter().any(|p| p == path)
+    HELD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|p| p == path)
 }
 
 /// The warning for a file of the library's own passed over by `hold_dataless`.
@@ -1310,6 +1443,12 @@ pub fn image_path(src: &str) -> Option<PathBuf> {
 pub fn image_path_in(root: &Path, src: &str) -> Option<PathBuf> {
     // `file://` decoded, without the `?lastModify=…` Obsidian adds (`markdown::file_url`).
     let p = crate::markdown::file_url(src).unwrap_or_else(|| PathBuf::from(src));
+    // A path on another computer (`\\host\share`, `file:////host/…`) is never looked at: on
+    // Windows that alone opens a connection to the host, with no click (X05-07). Only the same
+    // name in this library's images folder can stand for it.
+    if network_path(src) || network_path(&p.to_string_lossy()) {
+        return in_assets(root, &p.to_string_lossy());
+    }
     if p.fs_is_absolute() {
         return Some(moved_asset(root, &p).unwrap_or(p));
     }
@@ -1320,6 +1459,21 @@ pub fn image_path_in(root: &Path, src: &str) -> Option<PathBuf> {
     // Relative to the library (`.assets/…`, either separator); not a URI or a cloud token.
     (!src.is_empty() && !src.contains(':') && src.contains(['/', '\\']))
         .then(|| crate::paths::resolve(src, root))
+}
+
+/// Whether `s` names a file on another computer: a UNC path (`\\host\share`, `//host/share`,
+/// `\\?\UNC\host`), not a local path written the long way (`\\?\C:\…`).
+pub fn network_path(s: &str) -> bool {
+    let s = s.replace('\\', "/");
+    let Some(rest) = s.strip_prefix("//") else {
+        return false;
+    };
+    match rest.strip_prefix("?/").or_else(|| rest.strip_prefix("./")) {
+        Some(verbatim) => verbatim
+            .get(..4)
+            .is_some_and(|u| u.eq_ignore_ascii_case("unc/")),
+        None => true,
+    }
 }
 
 /// Pages from before docs/architecture/FORMAT.md's path rule keep images and attachments by
@@ -1387,7 +1541,23 @@ pub fn read_bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>> {
 /// A short stable name for a library folder, for data kept about it elsewhere:
 /// a lone `Store`'s (tests, `DELU_HOME`). A top-level folder's is its key in
 /// `folders.json` instead, which a rename leaves alone (`Store::open_at_as`).
+///
+/// A SHA-1 of the path's parts, so the name is the same from build to build (C04-04): `std`'s
+/// `DefaultHasher`, which named it before, may change with the toolchain.
 pub fn library_key(root: &Path) -> String {
+    let mut hash = sha1_smol::Sha1::new();
+    for part in root.components() {
+        hash.update(part.as_os_str().as_encoded_bytes());
+        hash.update(b"\0");
+    }
+    let mut key = hash.digest().to_string();
+    key.truncate(16);
+    key
+}
+
+/// The name `library_key` gave before it was stable (`DefaultHasher`, as this toolchain has it):
+/// what was kept under it is taken over once (`Store::adopt_path_data`).
+fn legacy_library_key(root: &Path) -> String {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     root.hash(&mut hash);
@@ -1520,7 +1690,11 @@ impl Store {
     /// and its 画板 files resolve against. Before any is chosen,
     /// the library builds before top-level folders used (`legacy_dir`).
     pub fn active_dir() -> PathBuf {
-        if let Some(p) = ROOT.read().unwrap().clone() {
+        if let Some(p) = ROOT
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+        {
             return p;
         }
         Self::legacy_dir()
@@ -1536,7 +1710,9 @@ impl Store {
 
     /// Make `root` the one `active_dir` names: the top-level folder of the document in front.
     pub fn set_active_dir(root: &Path) {
-        let mut r = ROOT.write().unwrap();
+        let mut r = ROOT
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if r.as_deref() != Some(root) {
             *r = Some(root.to_path_buf());
         }
@@ -1648,8 +1824,11 @@ impl Store {
             let _ = crate::vfs::create_dir_all(&d);
             return d;
         }
-        let d = crate::app_dirs::data_dir().join("settings");
-        if !d.fs_is_dir() {
+        let done = crate::app_dirs::data_dir().join("settings");
+        if !done.fs_is_dir() {
+            // Made beside it and renamed into place whole: a quit midway leaves no half-copied
+            // folder that would stop the copy from ever being made again (C04-15).
+            let d = done.with_file_name(format!("settings.{}.partial", uuid::Uuid::new_v4()));
             let from = legacy();
             let _ = crate::vfs::create_dir_all(&d);
             for name in [
@@ -1672,8 +1851,9 @@ impl Store {
             }
             // The window's place was this computer's state about that library.
             let legacy = Self::legacy_dir();
-            let local: Local =
-                reread(&local_file_for(&legacy, &library_key(&legacy))).unwrap_or_default();
+            let local: Local = reread(&local_file_for(&legacy, &library_key(&legacy)))
+                .or_else(|| reread(&local_file_for(&legacy, &legacy_library_key(&legacy))))
+                .unwrap_or_default();
             let mut s: Settings = reread(&d.join("settings.json")).unwrap_or_default();
             (
                 s.window_size,
@@ -1689,8 +1869,13 @@ impl Store {
             if let Ok(b) = serde_json::to_vec_pretty(&s) {
                 let _ = write_atomic(&d.join("settings.json"), &b);
             }
+            // Another process may have put its copy there first: that one is kept.
+            if crate::vfs::rename(&d, &done).is_err() {
+                let _ = crate::vfs::remove_dir_all(&d);
+            }
+            let _ = crate::vfs::create_dir_all(&done);
         }
-        d
+        done
     }
 
     /// Top-level folder `root`'s look: its `look` in `.delu/library/settings.json`, else what its
@@ -1966,12 +2151,22 @@ impl Store {
             anyhow::bail!("{} is not downloaded from iCloud", p.display())
         }
         let mut used = std::collections::HashSet::new();
+        // A name in another case or Unicode form still finds the file on a disk that folds them
+        // (macOS, Windows): compared folded too, so such a picture is never offered (C04-12).
+        fn fold(s: &str) -> String {
+            use unicode_normalization::UnicodeNormalization as _;
+            s.nfc().collect::<String>().to_lowercase()
+        }
+        let folded: HashMap<&str, String> =
+            sizes.iter().map(|(n, _)| (n.as_str(), fold(n))).collect();
+        let mut live_folded: HashSet<String> = HashSet::new();
         // An open editor's sources are paths (`.assets/a b.png`), already in the
         // form the block holds them; a name is what the asset folder lists.
         for src in &live {
             for written in [src.clone(), decoded(src)] {
                 if let Some(name) = Path::new(&written).file_name().and_then(|n| n.to_str()) {
                     used.insert(name.to_string());
+                    live_folded.insert(fold(name));
                 }
             }
         }
@@ -1980,6 +2175,14 @@ impl Store {
         // is on disk is tried first; only when a name is not there is the
         // decoded copy made, once per page. Bytes that are not UTF-8 (a stray
         // `.DS_Store`) are replaced, which cannot hide a name that is.
+        for (name, _) in &sizes {
+            if folded
+                .get(name.as_str())
+                .is_some_and(|f| live_folded.contains(f))
+            {
+                used.insert(name.clone());
+            }
+        }
         pages.sort();
         pages.dedup();
         for page in &pages {
@@ -2004,8 +2207,12 @@ impl Store {
                     used.insert(name.clone());
                     continue;
                 }
-                let loose = loose.get_or_insert_with(|| decoded(&text));
-                if loose.contains(name.as_str()) {
+                // Decoded, then case- and form-folded: one copy per page, made only when needed.
+                let loose = loose.get_or_insert_with(|| fold(&decoded(&text)));
+                if folded
+                    .get(name.as_str())
+                    .is_some_and(|f| loose.contains(f.as_str()))
+                {
                     used.insert(name.clone());
                 }
             }
@@ -2104,13 +2311,17 @@ impl Store {
         } else if Self::needs_no_pointer(&root, &Self::documents()) {
             let _ = crate::vfs::remove_file(&file);
         } else {
-            crate::vfs::create_dir_all(file.parent().unwrap())?;
+            if let Some(dir) = file.parent() {
+                crate::vfs::create_dir_all(dir)?;
+            }
             write_atomic(
                 &file,
                 &serde_json::to_vec_pretty(&Location { path: root.clone() })?,
             )?;
         }
-        *ROOT.write().unwrap() = Some(root);
+        *ROOT
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(root);
         Ok(())
     }
 
@@ -2286,7 +2497,9 @@ impl Store {
         }
         let _lock = self.begin_write()?;
         for old in clash {
-            let m = self.index.remove(&old).unwrap();
+            let Some(m) = self.index.remove(&old) else {
+                continue;
+            };
             self.index.insert(uuid::Uuid::new_v4().to_string(), m);
         }
         derive_tree(&mut self.index);
@@ -2354,16 +2567,37 @@ impl Store {
             // nothing that would rewrite it (moving on, a new id) runs now.
             warnings.push(not_downloaded("format.json"));
         } else {
-            match crate::vfs::read(&marker)
-                .ok()
-                .and_then(|b| serde_json::from_slice::<FormatMarker>(&b).ok())
-            {
+            // Only a marker that is not there makes a new library. One that cannot be read or does
+            // not parse (a sync conflict, an empty file) is never stamped over: that would skip the
+            // newer-build refusal and the upgrade, and change the library's id and lock (C04-11).
+            let found = match crate::vfs::read(&marker) {
+                Ok(b) => Some(serde_json::from_slice::<FormatMarker>(&b).map_err(|e| {
+                    anyhow::anyhow!(
+                        "文档库的格式文件已损坏，未打开：{}（{e}）",
+                        marker.display()
+                    )
+                })?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    return Err(anyhow::anyhow!(
+                        "无法读取文档库的格式文件：{}（{e}）",
+                        marker.display()
+                    ));
+                }
+            };
+            match found {
                 Some(m) if m.format > FORMAT => {
                     anyhow::bail!("这个文档库由更新版本的 Delu Pad 创建，请升级后再打开")
                 }
                 // Moved to the new layout; what was left of the old one is set aside.
                 Some(m) => {
-                    if migrate::legacy(&root) {
+                    // Only what an old library left (its own top-level marker, FORMAT 3 or older)
+                    // is set aside: a folder of the user's that happens to be named `docs` beside an
+                    // `index.json` of theirs is not one (C05-01; `migrate::legacy` is loose).
+                    if migrate::legacy(&root)
+                        && reread::<FormatMarker>(&root.join("format.json"))
+                            .is_some_and(|old| old.format <= 3)
+                    {
                         migrate::finish(&root, &mut warnings);
                     }
                     if m.id.is_empty() {
@@ -3050,7 +3284,7 @@ impl Store {
             None => uuid::Uuid::new_v4().to_string(),
         };
         crate::vfs::create_dir_all(&dir)?;
-        crate::vfs::copy(src, dir.join(&name))?;
+        copy_synced(src, &dir.join(&name))?;
         Ok(format!(
             "{}/{name}",
             dir.file_name().unwrap_or_default().to_string_lossy()
@@ -3062,20 +3296,22 @@ impl Store {
     /// 最近打开 is copied, so an older build still finds it; recovery copies
     /// move (they would come back twice), and so does the parse cache.
     fn adopt_path_data(root: &Path, key: &str) {
-        let old = library_key(root);
-        if old == key {
-            return;
-        }
-        let (from, to) = (local_file_for(root, &old), local_file_for(root, key));
-        if from.fs_is_file() && !to.fs_exists() {
-            let _ = crate::vfs::copy(&from, &to);
-        }
-        for (from, to) in [
-            (parsed_cache_path(root, &old), parsed_cache_path(root, key)),
-            (recovery_dir_for(&old), recovery_dir_for(key)),
-        ] {
-            if from.fs_exists() && !to.fs_exists() {
-                let _ = crate::vfs::rename(&from, &to);
+        // By path as builds before folder keys named it, and as builds before a stable hash did.
+        for old in [library_key(root), legacy_library_key(root)] {
+            if old == key {
+                continue;
+            }
+            let (from, to) = (local_file_for(root, &old), local_file_for(root, key));
+            if from.fs_is_file() && !to.fs_exists() {
+                let _ = crate::vfs::copy(&from, &to);
+            }
+            for (from, to) in [
+                (parsed_cache_path(root, &old), parsed_cache_path(root, key)),
+                (recovery_dir_for(&old), recovery_dir_for(key)),
+            ] {
+                if from.fs_exists() && !to.fs_exists() {
+                    let _ = crate::vfs::rename(&from, &to);
+                }
             }
         }
     }
@@ -3222,7 +3458,9 @@ impl Store {
         if crate::vfs::read(&path).is_ok_and(|b| b == bytes) {
             return Ok(());
         }
-        crate::vfs::create_dir_all(path.parent().unwrap())?;
+        if let Some(dir) = path.parent() {
+            crate::vfs::create_dir_all(dir)?;
+        }
         write_atomic(&path, &bytes)
     }
 
@@ -3955,14 +4193,17 @@ impl Store {
     fn free_name(&self, dir: &str, base: &str, ext: Option<&str>, own: Option<&str>) -> String {
         let own_rel = own
             .and_then(|id| self.index.get(id))
-            .map(|m| m.rel.to_lowercase());
+            .map(|m| m.rel.as_str());
+        // Other entries, case-folded: two names that differ only in case are one name on macOS and
+        // Windows. The entry being renamed is left out (its own name in another case is free), but
+        // only it: on a case-sensitive disk another entry may hold that case variant (C04-10).
         let taken: HashSet<String> = self
             .index
-            .values()
-            .filter(|m| !m.local() && parent_rel(&m.rel) == dir)
-            .map(|m| m.rel.to_lowercase())
+            .iter()
+            .filter(|(k, m)| own != Some(k.as_str()) && !m.local() && parent_rel(&m.rel) == dir)
+            .map(|(_, m)| m.rel.to_lowercase())
             .collect();
-        for n in 1.. {
+        for n in 1..=u32::MAX {
             let stem = if n == 1 {
                 base.to_string()
             } else {
@@ -3974,17 +4215,24 @@ impl Store {
             };
             let rel = join_rel(dir, &name);
             let low = rel.to_lowercase();
-            if own_rel.as_deref() == Some(low.as_str()) {
+            if own_rel == Some(rel.as_str()) {
                 return name;
             }
             let path = self.abs(&rel);
-            let on_disk = path.fs_symlink_metadata().is_ok()
+            // A file at the name counts unless it is the entry itself, seen in another case.
+            let on_disk = (path.fs_symlink_metadata().is_ok()
+                && !own_rel.is_some_and(|o| same_file_at(&self.abs(o), &path)))
                 || layout::placeholder(&path).is_some_and(|p| p.fs_exists());
             if !taken.contains(&low) && !on_disk {
                 return name;
             }
         }
-        unreachable!()
+        // Four billion names taken: one no other can have.
+        let stem = format!("{base} {}", uuid::Uuid::new_v4());
+        match ext {
+            Some(e) => format!("{stem}.{e}"),
+            None => stem,
+        }
     }
 
     /// The old layout's marker raised to 3 before its first Markdown document
@@ -4456,14 +4704,20 @@ impl Store {
                 if let Some(p) = dest.parent() {
                     crate::vfs::create_dir_all(p)?;
                 }
-                // A change of case only is the same file on macOS and Windows.
-                let same =
-                    from.to_string_lossy().to_lowercase() == dest.to_string_lossy().to_lowercase();
-                anyhow::ensure!(
-                    same || dest.fs_symlink_metadata().is_err(),
-                    "已存在同名文件：{to}"
-                );
-                crate::vfs::rename(&from, &dest)?;
+                // A change of case only is the same file on macOS and Windows; on a case-sensitive
+                // disk (Linux, Android, the web) the other name may be another file (C04-10).
+                if same_file_at(&from, &dest) {
+                    // Its own name in another case: the same file, renamed in place.
+                    crate::vfs::rename(&from, &dest)?;
+                } else {
+                    crate::vfs::rename_new(&from, &dest).map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::AlreadyExists {
+                            anyhow::anyhow!("已存在同名文件：{to}")
+                        } else {
+                            e.into()
+                        }
+                    })?;
+                }
                 Ok(())
             })();
             if let Err(e) = r {
@@ -4584,12 +4838,16 @@ impl Store {
                 return Ok(());
             }
             crate::vfs::rename(&old, &new)?;
-            self.index.get_mut(id).unwrap().path = Some(new.to_string_lossy().into_owned());
+            if let Some(m) = self.index.get_mut(id) {
+                m.path = Some(new.to_string_lossy().into_owned());
+            }
             return Ok(());
         }
         if self.flat {
             // The old layout: names live in the index.
-            let m = self.index.get_mut(id).unwrap();
+            let Some(m) = self.index.get_mut(id) else {
+                return Ok(());
+            };
             if m.folder.is_some() {
                 m.folder = Some(title.to_string());
             } else if m.named_by_file() {
@@ -5610,44 +5868,33 @@ impl Store {
     }
 
     fn save_parsed(&self) -> Result<()> {
-        let docs = self
-            .parsed
-            .iter()
-            .map(|(id, (modified, len, p))| {
-                (
-                    self.path(id),
-                    CachedDoc {
-                        modified: *modified,
-                        len: *len,
-                        title: p.title.clone(),
-                        icon: p.icon.clone(),
-                        body: p.body.to_string(),
-                        reminders: p
-                            .reminders
-                            .iter()
-                            .map(|r| (r.expire, r.notify, r.should_notify, r.whole_day))
-                            .collect(),
-                        links: p
-                            .links
-                            .iter()
-                            .map(|l| (l.target.clone(), l.block, l.line.clone()))
-                            .collect(),
-                        files: p.files.clone(),
-                    },
-                )
-            })
-            .collect();
         let path = parsed_cache_path(&self.top_dir, &self.key);
         if let Some(dir) = path.parent() {
             crate::vfs::create_dir_all(dir)?;
         }
+        // Serialized from what `parsed` holds, borrowed: no note's text is copied on the way (C04-05).
         write_cache(
             &path,
-            &serde_json::to_vec(&ParsedCache {
+            &serde_json::to_vec(&ParsedCacheRef {
                 version: parsed_cache_version(),
-                docs,
+                docs: DocsRef(self),
             })?,
         )
+    }
+
+    /// `read_doc_text`, a file that is not there reading as empty. Any other failure (not UTF-8,
+    /// still in iCloud, unreadable) is an error: read as empty it would pass a changed-on-disk
+    /// check and be overwritten with only an empty snapshot kept (C04-01).
+    fn read_doc_text_or_empty(&self, id: &str) -> Result<String> {
+        match self.read_doc_text(id) {
+            Err(e)
+                if e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                Ok(String::new())
+            }
+            r => r,
+        }
     }
 
     fn read_doc_text(&self, id: &str) -> Result<String> {
@@ -6094,7 +6341,7 @@ impl Store {
                         if let Some(dir) = to.parent() {
                             crate::vfs::create_dir_all(dir)?;
                         }
-                        crate::vfs::copy(src, &to)?;
+                        copy_synced(src, &to)?;
                     }
                     self.copied
                         .borrow_mut()
@@ -6176,12 +6423,13 @@ impl Store {
             m.table_widths = w;
         }
         let m = m.clone();
-        self.save_index()?;
         // What `list` read of it is stale (a link added, for `relocate`); it reads it again anyway.
         if !same {
             self.parsed.remove(id);
             self.note_file(id);
         }
+        // The file is written: it is the baseline now, before the index (which can fail on its own,
+        // a full disk, a held sync file) is, or every later save would refuse as changed (C04-02).
         self.loaded
             .borrow_mut()
             .insert(id.to_string(), if same { disk.unwrap_or(xml) } else { xml });
@@ -6190,6 +6438,7 @@ impl Store {
         } else {
             self.written.borrow_mut().insert(id.to_string(), true);
         }
+        self.save_index()?;
         Ok(m)
     }
 
@@ -6365,7 +6614,9 @@ impl Store {
         }) && let Some((id, _)) = self.index.iter().find(|(_, m)| !m.local() && m.rel == rel)
         {
             let id = id.clone();
-            self.index.get_mut(&id).unwrap().opened = now();
+            if let Some(m) = self.index.get_mut(&id) {
+                m.opened = now();
+            }
             self.save_local(&self.local_state())?;
             return Ok(id);
         }
@@ -6907,7 +7158,10 @@ impl Store {
         let src = self.trash_path(id);
         let root = self.top_dir.fs_canonicalize()?;
         anyhow::ensure!(
-            src.parent().unwrap().fs_canonicalize()?.starts_with(&root)
+            src.parent()
+                .ok_or_else(|| anyhow::anyhow!("文档不存在"))?
+                .fs_canonicalize()?
+                .starts_with(&root)
                 && !src
                     .fs_symlink_metadata()
                     .is_ok_and(|m| m.file_type().is_symlink()),
@@ -6934,7 +7188,7 @@ impl Store {
                         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
                     "文档库已存在同名文档，未覆盖：{id}"
                 );
-                crate::vfs::rename(&src, &to)?;
+                crate::vfs::rename_new(&src, &to)?;
             }
             self.index.insert(id.to_string(), meta);
             self.trash.remove(id);
@@ -6985,7 +7239,7 @@ impl Store {
                 &self.free_name(&dir, &file_name_for(name), None, None),
             );
             if src.fs_is_dir() {
-                crate::vfs::rename(&src, self.abs(&rel))?;
+                crate::vfs::rename_new(&src, &self.abs(&rel))?;
             } else {
                 crate::vfs::create_dir_all(self.abs(&rel))?;
             }
@@ -7013,7 +7267,7 @@ impl Store {
                 &dir,
                 &self.free_name(&dir, &base, Some(ext_of(&meta)), None),
             );
-            crate::vfs::rename(&src, self.abs(&rel))?;
+            crate::vfs::rename_new(&src, &self.abs(&rel))?;
             rel
         };
         meta.rel = rel;
@@ -7283,7 +7537,7 @@ impl Store {
         let _lock = self.begin_write()?;
         anyhow::ensure!(self.index.contains_key(id), "文档不存在");
         anyhow::ensure!(self.kind(id) == DocKind::Doc, "该条目不是文档");
-        let current = self.read_doc_text(id).unwrap_or_default();
+        let current = self.read_doc_text_or_empty(id)?;
         if current != expect_current {
             return Err(ChangedOnDisk.into());
         }
@@ -7333,13 +7587,14 @@ impl Store {
         if let Some(w) = widths {
             m.table_widths = w;
         }
-        self.save_index()?;
+        // The file is the baseline from here, even when the index write below fails (C04-02).
         self.parsed.remove(id);
         self.note_file(id);
         self.loaded
             .borrow_mut()
             .insert(id.to_string(), text.to_string());
         self.written.borrow_mut().insert(id.to_string(), true);
+        self.save_index()?;
         Ok(doc)
     }
 
@@ -7353,7 +7608,7 @@ impl Store {
     /// present, parse the snapshot, and let `save` write it.
     pub fn restore_version(&mut self, id: &str, name: &str) -> Result<Document> {
         let text = self.version_text(id, name)?;
-        let current = crate::vfs::read_to_string(self.path(id)).unwrap_or_default();
+        let current = self.read_doc_text_or_empty(id)?;
         if name.ends_with(".md") && self.is_markdown(id) {
             return self.replace_text(id, &text, &current);
         }
@@ -7548,7 +7803,10 @@ impl Store {
         {
             // A Markdown file or a 画板 is left as it is: only its name changes.
             self.follow_title(id, title, true)?;
-            let m = self.index.get_mut(id).unwrap();
+            let m = self
+                .index
+                .get_mut(id)
+                .ok_or_else(|| anyhow::anyhow!("文档不存在"))?;
             m.modified = now();
             let meta = m.clone();
             self.save_index()?;
@@ -7630,8 +7888,15 @@ impl Store {
             self.warnings.push(format!("保存版本历史失败：{e}"));
         }
         // The old file, under an id of its own, for the 回收站; its 置顶 stays with the converted page.
+        // The conversion is done by now: a failure here (a full disk) is a warning, the old text
+        // being in the version history above; written in one step so no half file is left (C04-03).
         let old = uuid::Uuid::new_v4().to_string();
-        crate::vfs::write(self.abs(&m.rel), text.as_bytes())?;
+        if let Err(e) = write_atomic(&self.abs(&m.rel), text.as_bytes()) {
+            self.warnings.push(format!(
+                "未能把转换前的文件放进回收站（已在版本历史中）：{e}"
+            ));
+            return Ok(());
+        }
         self.index.insert(
             old.clone(),
             Meta {
@@ -7644,7 +7909,12 @@ impl Store {
             },
         );
         derive_tree(&mut self.index);
-        self.trash_one(&old, None)
+        if let Err(e) = self.trash_one(&old, None) {
+            self.warnings.push(format!(
+                "未能把转换前的文件放进回收站（已在版本历史中）：{e}"
+            ));
+        }
+        Ok(())
     }
 
     /// Note that `id` was just opened (this computer only); on disk at the
@@ -8108,6 +8378,51 @@ mod tests {
             "Edited elsewhere.\n"
         );
         assert!(s.versions(&id).is_empty(), "nothing written, no snapshot");
+    }
+
+    /// C04-06: a save replaces the note's file but keeps the mode the user gave it.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_keeps_the_file_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let lib = Lib::new("keep-mode");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Body.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let before = crate::vfs::read_to_string(&file).unwrap();
+        s.replace_text(&id, "Changed.\n", &before).unwrap();
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), "Changed.\n");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    /// C04-02: the note's file is written but the index write after it fails; the next save of the
+    /// page is not refused as "changed by another instance".
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_index_write_does_not_block_the_next_save() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let lib = Lib::new("index-write-fails");
+        let mut s = lib.open();
+        let id = s.create_from(&doc("Page")).unwrap();
+        let mut d = s.load(&id).unwrap();
+        let shards = lib
+            .dev_file(&device().id, &id)
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        // A save in the same second as the create changes nothing in the index: one second later it does.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::set_permissions(&shards, std::fs::Permissions::from_mode(0o555)).unwrap();
+        d.blocks.push(crate::model::Block::text("first edit"));
+        let first = s.save(&id, &d);
+        std::fs::set_permissions(&shards, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(first.is_err(), "the index write fails: {first:?}");
+        d.blocks.push(crate::model::Block::text("second edit"));
+        s.save(&id, &d).expect("the next save goes through");
+        assert!(s.load(&id).unwrap().blocks.len() >= 2);
     }
 
     #[test]
@@ -14318,6 +14633,12 @@ mod tests {
             "# order\nEssays +\nEssays/New name\n- Essays/New name.md\nNew name\nOther\n"
         );
         assert!(!rewrite_folder_order("Other\n", &moved, &[]).1);
+        // C04-16: a file with Windows line endings keeps them.
+        let crlf = "# order\r\nEssays/Old name\r\nOther\r\n";
+        assert_eq!(
+            rewrite_folder_order(crlf, &moved, &[]).0,
+            "# order\r\nEssays/New name\r\nOther\r\n"
+        );
     }
 
     /// QA 33: a folder's own line is rewritten where it stands, with its marks, and so are the
@@ -14902,6 +15223,112 @@ mod tests {
             layout::rebase_link("", "", "./a%20b.pdf", &moved).as_deref(),
             Some("./夹/a%20b.pdf")
         );
+    }
+
+    /// X05-07: a source on another computer is never resolved to a path that would be looked at.
+    #[test]
+    fn network_image_sources_are_not_resolved() {
+        assert!(network_path("\\\\host\\share\\a.png"));
+        assert!(network_path("//host/share/a.png"));
+        assert!(network_path("\\\\?\\UNC\\host\\s\\a.png"));
+        assert!(!network_path("\\\\?\\C:\\x\\a.png"));
+        assert!(!network_path("/Users/x/a.png"));
+        assert!(!network_path(".assets/a.png"));
+        let root = Path::new("/lib");
+        assert_eq!(
+            image_path_in(root, "file:////attacker.example/s/a.png"),
+            None
+        );
+        assert_eq!(image_path_in(root, "\\\\attacker.example\\s\\a.png"), None);
+    }
+
+    /// C04-04: the key is a fixed hash of the path, the same in every build; data kept under the
+    /// old key is taken over on open.
+    #[test]
+    fn library_key_is_stable_and_old_data_is_adopted() {
+        let p = Path::new("/Users/x/Notes");
+        assert_eq!(library_key(p), library_key(Path::new("/Users/x/Notes/")));
+        assert_eq!(library_key(p).len(), 16);
+        assert_ne!(library_key(p), library_key(Path::new("/Users/x/Notes 2")));
+        let lib = Lib::new("key-adopt");
+        crate::vfs::create_dir_all(&lib.0).unwrap();
+        let old = parsed_cache_path(&lib.0, &legacy_library_key(&lib.0));
+        crate::vfs::create_dir_all(old.parent().unwrap()).unwrap();
+        crate::vfs::write(&old, b"{}").unwrap();
+        drop(lib.open());
+        assert!(!old.fs_exists(), "moved from the old name");
+        assert!(parsed_cache_path(&lib.0, &library_key(&lib.0)).fs_exists());
+    }
+
+    /// C05-01: a library of this layout whose top holds the user's own `docs` folder and an
+    /// `index.json` keeps them where they are on every open.
+    #[test]
+    fn user_files_named_like_the_old_layout_stay() {
+        let lib = Lib::new("old-names");
+        drop(lib.open());
+        crate::vfs::create_dir_all(lib.0.join("docs")).unwrap();
+        crate::vfs::write(lib.0.join("docs").join("mine.md"), "Mine.\n").unwrap();
+        crate::vfs::write(lib.0.join("index.json"), "{\"mine\": true}").unwrap();
+        drop(lib.open());
+        assert!(lib.0.join("docs").join("mine.md").fs_is_file());
+        assert!(lib.0.join("index.json").fs_is_file());
+    }
+
+    /// C04-11: a format marker that does not parse is not stamped over as a new library.
+    #[test]
+    fn a_damaged_format_marker_is_not_replaced() {
+        let lib = Lib::new("damaged-marker");
+        drop(lib.open());
+        let marker = lib.0.join(INTERNAL).join("format.json");
+        assert!(marker.fs_is_file());
+        crate::vfs::write(&marker, b"{\"format\": 4, \"id\"").unwrap();
+        let opened = Store::open_at(lib.0.clone());
+        assert!(opened.is_err(), "refused");
+        assert_eq!(
+            crate::vfs::read(&marker).unwrap(),
+            b"{\"format\": 4, \"id\"",
+            "left as it was"
+        );
+    }
+
+    /// C04-10: where the disk tells case apart, `Plan.md` retitled to 「plan」 beside another note
+    /// `plan.md` is numbered; it never replaces the other note. (On a case-insensitive disk the pair
+    /// cannot exist, and the test only checks a case-only retitle still renames.)
+    #[test]
+    fn case_only_retitle_beside_a_case_twin_keeps_the_twin() {
+        let lib = Lib::new("case-twin");
+        crate::vfs::create_dir_all(&lib.0).unwrap();
+        crate::vfs::write(lib.0.join("Plan.md"), "Note A.\n").unwrap();
+        let twin = !lib.0.join("plan.md").fs_exists();
+        if twin {
+            crate::vfs::write(lib.0.join("plan.md"), "Note B.\n").unwrap();
+        }
+        let mut s = lib.open();
+        let a = id_of(&mut s, "Plan.md");
+        let b = twin.then(|| id_of(&mut s, "plan.md"));
+        s.rename(&a, "plan").unwrap();
+        if let Some(b) = b {
+            assert_eq!(
+                crate::vfs::read_to_string(lib.0.join("plan.md")).unwrap(),
+                "Note B.\n",
+                "the other note is untouched"
+            );
+            assert_eq!(s.index[&b].rel, "plan.md");
+            assert_eq!(
+                s.index[&a].rel, "plan (2).md",
+                "the renamed note is numbered"
+            );
+            assert!(
+                crate::vfs::read_to_string(lib.0.join("plan (2).md"))
+                    .unwrap()
+                    .contains("Note A.")
+            );
+        } else {
+            assert_eq!(
+                s.index[&a].rel, "plan.md",
+                "a change of case renames the file"
+            );
+        }
     }
 
     /// #358: renaming 「AAA (2)」 back to 「AAA」 once 「AAA」 is gone takes the
@@ -16059,6 +16486,28 @@ mod tests {
         assert_eq!(
             Store::unused_assets_at(lib.0.clone(), vec![], vec![]).unwrap(),
             vec![("spare.png".to_string(), 3)]
+        );
+    }
+
+    /// C04-12: a reference in another case or Unicode form (which still finds the file on macOS and
+    /// Windows) keeps the picture out of the sweep.
+    #[test]
+    fn unused_assets_match_names_in_another_case_or_form() {
+        let lib = Lib::new("sweep-fold");
+        asset(&lib, "photo.png");
+        asset(&lib, "caf\u{e9}.png");
+        asset(&lib, "spare.png");
+        page_at(
+            &lib,
+            "note.md",
+            "![](.assets/Photo.PNG)\n\n![](.assets/cafe\u{301}.png)",
+        );
+        assert_eq!(spare_assets(&lib, vec![]), ["spare.png"]);
+        // An open editor's source in another case, too.
+        page_at(&lib, "note.md", "nothing");
+        assert_eq!(
+            spare_assets(&lib, vec![".assets/PHOTO.png".into()]),
+            ["caf\u{e9}.png", "spare.png"]
         );
     }
 
