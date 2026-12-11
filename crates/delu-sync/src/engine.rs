@@ -864,6 +864,25 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
             .await?;
         Ok(())
     }
+
+    /// Drops a base text only when no remaining base entry references
+    /// its hash (FM6): two paths with identical content share one
+    /// record, so one path leaving the base must not delete the
+    /// other's copy.
+    async fn delete_base_text_unref(
+        &self,
+        entry_hash: &str,
+        base: &BTreeMap<String, ManifestEntry>,
+        except: Option<&str>,
+    ) -> Result<(), EngineError> {
+        if base
+            .iter()
+            .any(|(p, e)| Some(p.as_str()) != except && e.h == entry_hash)
+        {
+            return Ok(());
+        }
+        self.delete_base_text(entry_hash).await
+    }
 }
 
 /// One locally scanned file: only its content hash is retained (RC6);
@@ -1553,7 +1572,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             && old.h != entry.h
         {
             let old_hash = old.h.clone();
-            self.delete_base_text(&old_hash).await?;
+            self.delete_base_text_unref(&old_hash, working, Some(path))
+                .await?;
         }
         working.insert(path.to_string(), entry.clone());
         // Base copies are kept for notes only (RC6): only `.md` merges
@@ -2142,7 +2162,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     }
                     None => {
                         if let Some(old) = working.remove(&intent.path) {
-                            self.delete_base_text(&old.h).await
+                            self.delete_base_text_unref(&old.h, &working, None).await
                         } else {
                             Ok(())
                         }
@@ -2347,7 +2367,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         self.commit_remote_base(&mut working, &plan.path, &entry, &remote)
                             .await?;
                     } else if let Some(old) = working.remove(&plan.path) {
-                        self.delete_base_text(&old.h).await?;
+                        self.delete_base_text_unref(&old.h, &working, None).await?;
                     }
                 }
                 PlannedAction::Merged(_) | PlannedAction::ConflictCopy { .. } => {
@@ -2363,7 +2383,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     {
                         // No base entry for a conflict copy until a
                         // manifest carries it.
-                        self.delete_base_text(&old.h).await?;
+                        self.delete_base_text_unref(&old.h, &working, None).await?;
                     }
                 }
                 PlannedAction::KeepOurs => {}
@@ -2429,7 +2449,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     && old.h != entry.h
                 {
                     let old_hash = old.h.clone();
-                    self.delete_base_text(&old_hash).await?;
+                    self.delete_base_text_unref(&old_hash, &working, Some(path))
+                        .await?;
                 }
                 working.insert(path.clone(), entry.clone());
                 // Notes-only base copies (RC6); evict the path's blobs.
@@ -2612,7 +2633,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     && old.h != entry.h
                 {
                     let old_hash = old.h.clone();
-                    self.delete_base_text(&old_hash).await?;
+                    self.delete_base_text_unref(&old_hash, &pushed_snapshot, None)
+                        .await?;
                 }
                 // Notes-only base copies (RC6).
                 if crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way {
@@ -2623,7 +2645,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             for path in &deleted {
                 if let Some(old) = pull_snapshot.get(path) {
                     let old_hash = old.h.clone();
-                    self.delete_base_text(&old_hash).await?;
+                    self.delete_base_text_unref(&old_hash, &pushed_snapshot, None)
+                        .await?;
                 }
             }
             state.snapshot = pushed_snapshot;
