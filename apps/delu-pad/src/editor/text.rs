@@ -3584,6 +3584,15 @@ impl RichTextElement {
     /// One caret quad: recorded for the blink overlay when this element
     /// feeds it (the note's primary elements), painted here otherwise.
     fn caret_quad(&self, bounds: Bounds<Pixels>, block: bool, window: &mut Window) {
+        // Paper mode's still caret is 1 px wider, easier to find without the blink.
+        let bounds = if crate::design::paper::still() {
+            Bounds::new(
+                bounds.origin,
+                size(bounds.size.width + px(1.), bounds.size.height),
+            )
+        } else {
+            bounds
+        };
         if let Some(sink) = &self.caret_sink {
             sink.borrow_mut().rects.push(CaretRect { bounds, block });
             return;

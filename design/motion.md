@@ -78,6 +78,7 @@ A sheet and the drawer travel their own size. Nothing else travels further than 
 | Level | When | What plays |
 |---|---|---|
 | Off | The OS asks for reduced motion (`prefers-reduced-motion` on the web, Reduce Motion on macOS), over any setting; or Settings › Motion is "Off" | The static end state. No fade, no travel, no spring, no stagger, no Delu moment, no underline draw, and no frame scheduled. The graph appears settled. Finger-following stays |
+| Off (Paper mode) | Paper mode (On, or Auto while the device saves power or runs hot) holds the level at Off, the same hard override as the system's reduced motion |
 | Gentle | Settings › Motion is "Gentle" and the OS does not ask for less | Short ease-outs on `--ease-out`: a fade and at most an 8 px nudge, 90 to 200 ms. No spring, no stagger, no Delu moment, no underline draw (it fades instead). The graph appears settled and a released sheet eases back. Finger-following stays |
 | Playful | Settings › Motion is "Playful" (the default) and the OS does not ask for less | Everything in this file: springs, stagger, Delu's moments, the graph settle |
 
@@ -576,6 +577,7 @@ Exits: GPUI drops an element the frame its state says it is gone, so an exit nee
 ### The caret
 
 The caret blinks for 10 blinks (10 s) after a key, a click or focus, then stays on. It stops at once when the editor loses focus, and focus restarts it (the same shape as Zed's `BlinkManager`). A settled editor, an unfocused one and a page with no caret ask for no frames. Measured on the web build, idle animation frames per second: 1.4 before, 0.00 after the blink ends (8.7 s sample, rAF counter).
+In Paper mode the caret does not blink and is 1 px wider.
 
 ### Checking motion deterministically (dev builds)
 
