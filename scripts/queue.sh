@@ -155,8 +155,8 @@ lane_for() {
       --profile=*)
         if [ "${lf_a#*=}" = release ]; then lf_release=1; fi
         ;;
-      --jobs | -j | --target | --target-dir | --manifest-path | --color | --config | --features | \
-        --bin | --test | --bench | --example)
+      --jobs | -j | --target | --target-dir | --manifest-path | --color | --config | --features | -F | \
+        --exclude | --bin | --test | --bench | --example)
         if [ "$#" -gt 0 ]; then shift; fi
         ;;
       -*) ;;
@@ -384,10 +384,14 @@ case $id in
     ;;
 esac
 
-# Ctrl-C, a stopped agent or a closing terminal kills the task, not just this client.
+# Ctrl-C, a stopped agent or a closing terminal kills the task, not just this client. A task still
+# waiting for a slot (Queued or Stashed) is removed, so it never starts later on its own; kill alone
+# may report success on such a task and leave it queued. A running task is killed; remove then fails
+# harmlessly and its log stays.
 interrupted() {
   trap - INT TERM HUP
-  pueue kill "$id" > /dev/null 2>&1 || pueue remove "$id" > /dev/null 2>&1 || true
+  pueue kill "$id" > /dev/null 2>&1 || true
+  pueue remove "$id" > /dev/null 2>&1 || true
   exit "$1"
 }
 trap 'interrupted 130' INT
@@ -395,9 +399,10 @@ trap 'interrupted 143' TERM
 trap 'interrupted 129' HUP
 
 pueue follow "$id"
-trap - INT TERM HUP
 
-# Follow returns when the task is done; the wait is cheap insurance if it returned early. pueue
+# Follow returns when the task is done; the wait is cheap insurance if it returned early (a task
+# still queued, for one). The interrupt traps stay set until the exit code is read, so a Ctrl-C
+# during the wait still removes the task. pueue
 # stores the exit code in the task status (Success, Failed(n), Killed), so read it back exactly.
 pueue wait -q "$id" > /dev/null 2>&1 || true
 code=$(pueue status --json 2> /dev/null | python3 -c '
@@ -421,6 +426,7 @@ elif isinstance(result, dict) and isinstance(result.get("Failed"), int):
 else:
     sys.exit(1)
 ' "$id" 2> /dev/null)
+trap - INT TERM HUP
 if [ -z "$code" ]; then
   echo "queue: cannot read the exit code of task $id; exiting 1" >&2
   exit 1
