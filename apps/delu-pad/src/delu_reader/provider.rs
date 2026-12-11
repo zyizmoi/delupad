@@ -63,24 +63,12 @@ pub(crate) struct Target {
     pub(crate) auth: ProviderAuth,
 }
 
-/// The development options that carry the local fake server are compiled in (the tests have it too).
-const FAKE_COMPILED: bool = cfg!(any(
-    test,
-    feature = "dev-seed",
-    feature = "dev-proxy",
-    all(feature = "dev-keys", debug_assertions)
-));
-
 /// The harness target of a choice, or why it cannot run.
 pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
     let kind = match c.provider {
         Provider::Mock => return Ok(None),
-        // A release build has no fake server (X05-03): a LocalFake choice saved by a dev build would
-        // otherwise post passages over plain http to whatever listens on 127.0.0.1:8819, and the
-        // consent hold does not cover it (it is not remote).
-        Provider::LocalFake if !FAKE_COMPILED => {
-            return Err("The local fake server is only in development builds.".to_owned());
-        }
+        // A saved LocalFake reaches here only with the dev options on: reader_choice maps it to the
+        // mock otherwise (delu_settings::effective_provider, X05-03).
         Provider::LocalFake => {
             // The model names the dialect the fake server speaks.
             return Ok(Some(if c.model.contains("openai") {

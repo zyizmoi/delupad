@@ -467,8 +467,6 @@ pub(crate) struct DeluReader {
     pub(crate) spend: super::runtime::SharedSpend,
     /// The provider and model the session runs on now (rebuilt when the settings change).
     pub(crate) choice: Option<super::provider::Choice>,
-    /// The app's choice epoch when `choice` was read from the key store (glue.rs `ChoiceEpoch`).
-    pub(crate) choice_epoch: u64,
     /// Why the chosen provider cannot run (no key, ...), shown by Check me.
     pub(crate) refusal: Option<String>,
     /// The decision gate's host (Jev), when the provider has one.
@@ -553,7 +551,6 @@ impl DeluReader {
                 std::rc::Rc::new(std::cell::RefCell::new(s))
             },
             choice: None,
-            choice_epoch: 0,
             refusal: None,
             decider: None,
             mock: true,
