@@ -3182,24 +3182,39 @@ fn excerpt_text_is_not_written_to_the_graph_folder(cx: &mut TestAppContext) {
     let root = ws.read_with(cx, |w, cx| {
         w.graph.read(cx).library().expect("a library").to_path_buf()
     });
-    fn walk(dir: &std::path::Path, needle: &str, hits: &mut Vec<std::path::PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
+    fn walk(
+        dir: &std::path::Path,
+        needle: &str,
+        hits: &mut Vec<std::path::PathBuf>,
+        walked: &mut usize,
+    ) {
+        // A missing folder or an unreadable file fails here (A16-03): a walk that
+        // silently reached nothing would pass with the excerpt unchecked.
+        let entries = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("the graph folder {} is walked: {e}", dir.display()));
+        for e in entries {
+            let p = e.expect("a directory entry").path();
             if p.is_dir() {
-                walk(&p, needle, hits);
-            } else if std::fs::read(&p)
-                .map(|b| String::from_utf8_lossy(&b).contains(needle))
-                .unwrap_or(false)
-            {
-                hits.push(p);
+                walk(&p, needle, hits, walked);
+            } else {
+                *walked += 1;
+                let bytes =
+                    std::fs::read(&p).unwrap_or_else(|e| panic!("{} is read: {e}", p.display()));
+                if String::from_utf8_lossy(&bytes).contains(needle) {
+                    hits.push(p);
+                }
             }
         }
     }
     let mut hits = Vec::new();
-    walk(&root.join(".delu/graph"), "Quarrylights", &mut hits);
+    let mut walked = 0usize;
+    walk(
+        &root.join(".delu/graph"),
+        "Quarrylights",
+        &mut hits,
+        &mut walked,
+    );
+    assert!(walked > 0, "the walk read files under .delu/graph");
     assert!(
         hits.is_empty(),
         "excerpt text on disk under .delu/graph: {hits:?}"

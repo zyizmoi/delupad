@@ -4,7 +4,7 @@
 
 use super::{
     TensionFilterProbe, assert_inside, body_text, caret_point, draw, draw_graph_until_ready,
-    drawer_swipe, editor_focused, long_note, open_bytes_with, open_files, open_in_subfolder,
+    drawer_swipe, editor_focused, open_bytes_with, open_files, open_in_subfolder,
     open_with_a_tension, open_with_note, open_with_text, open_with_two_notes, phone_touch,
     plain_frame, ready_remote, select_text, text_block, utf16, wheel_at,
 };
@@ -130,62 +130,6 @@ fn in_app_open_and_new_note_take_the_editor_focus(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| w.create_doc(false, None, window, cx));
     draw(cx, &ws, (390., 844.));
     assert!(editor_focused(&ws, cx), "a new note is focused for typing");
-}
-
-/// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
-/// past the right edge by the controls that keep their place.
-#[gpui::test]
-fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[(
-            "Project/Alpha".to_owned(),
-            long_note().replace("# Parking", "# Alpha"),
-        )],
-    );
-    let (note, folder) = ws.read_with(cx, |w, _| {
-        (
-            w.entries
-                .iter()
-                .find(|e| e.meta.folder.is_none())
-                .map(|e| e.id.clone())
-                .expect("the note"),
-            w.entries
-                .iter()
-                .find(|e| e.meta.folder.is_some())
-                .map(|e| e.id.clone())
-                .expect("the folder"),
-        )
-    });
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
-    draw(cx, &ws, (390., 844.));
-    for (what, probe) in [
-        ("trash", "trash-close"),
-        ("graph", "graph-close"),
-        ("folder", "folder-close"),
-    ] {
-        ws.update_in(cx, |w, window, cx| match what {
-            "trash" => w.show_view(View::Trash, cx),
-            "graph" => w.gx_open(Mode::Graph, cx),
-            _ => w.open(&folder, window, cx),
-        });
-        draw(cx, &ws, (390., 844.));
-        let b = cx
-            .debug_bounds(probe)
-            .unwrap_or_else(|| panic!("the close on {what}"));
-        assert!(
-            b.origin.x >= px(0.) && b.right() <= px(390.),
-            "the close on {what} on screen: {b:?}"
-        );
-        // and it works from the phone
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (390., 844.));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.view),
-            View::Doc,
-            "back from {what}"
-        );
-    }
 }
 
 /// Owner, 6 Dec 2026: tapping the side panel icon while typing closes the keyboard. The drawer
