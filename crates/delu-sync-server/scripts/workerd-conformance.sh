@@ -2,10 +2,23 @@
 # Runs the conformance client against the real Rust Worker in LOCAL
 # workerd (wrangler dev --local): no deploy, no account resource.
 # Usage: scripts/workerd-conformance.sh [PORT]   (default 8841)
+#
+# The whole run (worker-build included) is ONE build-queue task, the
+# way platforms/web/build.sh queues itself (m6); state lives in a
+# per-run --persist-to directory, never in the crate.
 set -eu
 
-cd "$(dirname "$0")/.."
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+crate=$(dirname -- "$here")
+repo=$(CDPATH= cd -- "$crate/../.." && pwd)
+
+if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
+  exec "$repo/scripts/queue.sh" sh "$here/workerd-conformance.sh" "$@"
+fi
+
+cd "$crate"
 export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_INCREMENTAL=0
 PORT="${1:-${PORT:-8841}}"
 
 command -v worker-build >/dev/null 2>&1 || {
@@ -34,14 +47,16 @@ DELU_SYNC_ORIGIN=http://127.0.0.1:$PORT
 EOF
 
 LOG_FILE="$(mktemp -t delu-sync-workerd.XXXXXX.log)"
+PERSIST_DIR="$(mktemp -d -t delu-sync-workerd-state.XXXXXX)"
 cleanup() {
   [ -n "${WPID:-}" ] && kill "$WPID" 2>/dev/null || true
   rm -f .dev.vars
+  rm -rf "$PERSIST_DIR"
 }
 trap cleanup EXIT INT TERM
 
 # shellcheck disable=SC2086
-$WRANGLER dev --local --port "$PORT" --ip 127.0.0.1 >"$LOG_FILE" 2>&1 &
+$WRANGLER dev --local --port "$PORT" --ip 127.0.0.1 --persist-to "$PERSIST_DIR" >"$LOG_FILE" 2>&1 &
 WPID=$!
 
 # Wait (bounded) for the local server to answer.
