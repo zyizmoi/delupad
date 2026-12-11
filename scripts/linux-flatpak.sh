@@ -156,18 +156,30 @@ cp "$root/platforms/linux/flatpak/app.delu.pad.metainfo.xml" "$stage/build/"
 # Packing uses flatpak build-init/build-finish/build-export/build-bundle
 # directly, not flatpak-builder: in this nested OrbStack container the
 # builder's bubblewrap seccomp filter fails (prctl PR_SET_SECCOMP EINVAL),
-# while the build-* tools need no sandbox. The file layout and finish-args
-# below mirror platforms/linux/flatpak/app.delu.pad.yml exactly; keep them
-# in sync (the manifest stays the canonical Flathub source).
-echo "linux-flatpak: packing $bundle_name (runtime 25.08 from Flathub on first run)"
+# while the build-* tools need no sandbox. The runtime version and the
+# finish-args (the sandbox permissions) are read from
+# platforms/linux/flatpak/app.delu.pad.yml, the canonical Flathub source, so
+# the two cannot drift; the file layout below mirrors its build-commands.
+manifest=$root/platforms/linux/flatpak/app.delu.pad.yml
+runtime_version=$(sed -n "s/^runtime-version: *['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\} *$/\1/p" "$manifest")
+finish_args=$(awk '/^finish-args:/ { f = 1; next } f && /^  - / { sub(/^  - /, ""); printf "%s ", $0; next } f { exit }' "$manifest")
+[ -n "$runtime_version" ] || die "no runtime-version in $manifest"
+case "$finish_args" in
+  *--share=*|*--socket=*) ;;
+  *) die "no finish-args read from $manifest" ;;
+esac
+if printf '%s' "$finish_args" | grep -q '[^-a-zA-Z0-9=.,_/: ]'; then die "unexpected characters in the finish-args of $manifest: $finish_args"; fi
+echo "linux-flatpak: packing $bundle_name (runtime $runtime_version from Flathub on first run; finish-args: $finish_args)"
 docker run --rm --platform "$platform" --privileged \
   -v "$stage:/stage" \
   -v "$cache_volume:/var/lib/flatpak" \
   -e DELU_BUNDLE_NAME="$bundle_name" \
   -e DELU_ARCH="$arch" \
+  -e DELU_RUNTIME="$runtime_version" \
+  -e DELU_FINISH_ARGS="$finish_args" \
   "$image" bash -euc '
     flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    flatpak install --system -y flathub "org.freedesktop.Platform/$DELU_ARCH/25.08" "org.freedesktop.Sdk/$DELU_ARCH/25.08"
+    flatpak install --system -y flathub "org.freedesktop.Platform/$DELU_ARCH/$DELU_RUNTIME" "org.freedesktop.Sdk/$DELU_ARCH/$DELU_RUNTIME"
     rm -rf /stage/appdir /stage/repo /tmp/src
     flatpak build-init /stage/appdir app.delu.pad org.freedesktop.Sdk org.freedesktop.Platform
     mkdir -p /tmp/src
@@ -180,11 +192,8 @@ docker run --rm --platform "$platform" --privileged \
     cp -a /tmp/src/share/icons/hicolor /stage/appdir/files/share/icons/
     install -Dm644 /tmp/src/LICENSE /tmp/src/THIRD_PARTY_NOTICES.md /tmp/src/THIRD_PARTY.md /stage/appdir/files/share/doc/delu-pad/
     install -Dm644 /stage/build/app.delu.pad.metainfo.xml /stage/appdir/files/share/metainfo/app.delu.pad.metainfo.xml
-    flatpak build-finish --command=delu-pad \
-      --share=ipc --share=network \
-      --socket=wayland --socket=fallback-x11 --socket=pulseaudio \
-      --device=dri --talk-name=org.freedesktop.secrets \
-      /stage/appdir
+    # shellcheck disable=SC2086 # the finish-args are separate words, checked on the host
+    flatpak build-finish --command=delu-pad $DELU_FINISH_ARGS /stage/appdir
     flatpak build-export /stage/repo /stage/appdir
     flatpak build-bundle /stage/repo "/stage/$DELU_BUNDLE_NAME" app.delu.pad
     ls -la /stage/*.flatpak
@@ -200,7 +209,7 @@ case "$mode" in
     cat <<EOF
 linux-flatpak: install on the Surface Go:
   flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-  flatpak install --user -y flathub org.freedesktop.Platform/x86_64/25.08 org.freedesktop.Sdk/x86_64/25.08
+  flatpak install --user -y flathub org.freedesktop.Platform/x86_64/$runtime_version org.freedesktop.Sdk/x86_64/$runtime_version
   flatpak install --user -y ./$bundle_name
   flatpak run app.delu.pad
 EOF

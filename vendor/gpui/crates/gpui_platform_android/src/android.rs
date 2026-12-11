@@ -13,6 +13,7 @@ mod display;
 mod fonts;
 pub mod ime;
 mod input;
+mod ime_edit;
 mod insets;
 mod jni_cache;
 mod performance_hint;

@@ -2,10 +2,10 @@ gpui_web: browser focus / blur events can fire synchronously inside GPUI's handl
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_web/src/events.rs b/crates/gpui_platform_web/src/events.rs
-index 96fb38361732f081bfb4765adef968740300f2a0..fce1f64e5530a17214b0c996e509bf5b7e00e107 100644
+index bec38cc5c596bab25e56699d2e360bdd11d32376..275659c8908569b84f92403aaf3901f12b2949b9 100644
 --- a/crates/gpui_platform_web/src/events.rs
 +++ b/crates/gpui_platform_web/src/events.rs
-@@ -1182,7 +1182,10 @@ impl WebWindowInner {
+@@ -1192,7 +1192,10 @@ impl WebWindowInner {
                  if this.suppress_focus_status_events.get() {
                      return;
                  }
@@ -17,7 +17,7 @@ index 96fb38361732f081bfb4765adef968740300f2a0..fce1f64e5530a17214b0c996e509bf5b
              },
          )
      }
-@@ -1196,7 +1199,10 @@ impl WebWindowInner {
+@@ -1206,7 +1209,10 @@ impl WebWindowInner {
                  if this.suppress_focus_status_events.get() {
                      return;
                  }
@@ -30,10 +30,10 @@ index 96fb38361732f081bfb4765adef968740300f2a0..fce1f64e5530a17214b0c996e509bf5b
          )
      }
 diff --git a/crates/gpui_platform_web/src/window.rs b/crates/gpui_platform_web/src/window.rs
-index ddd9095040c0a6e80939654798a25eac1fbca387..2469b81f583f765e97a05c918bbb52fb74d3de9f 100644
+index 01b0374f5c94cdf8b232bd799dcfab87e08ca20f..73b5e90aa4b58613b64af97f95413bb1660349b9 100644
 --- a/crates/gpui_platform_web/src/window.rs
 +++ b/crates/gpui_platform_web/src/window.rs
-@@ -419,6 +419,20 @@ impl WebWindowInner {
+@@ -420,6 +420,20 @@ impl WebWindowInner {
          );
      }
  

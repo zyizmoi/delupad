@@ -4,7 +4,7 @@
 
 use delu_doc::editor::core::{Core, Pos, Selection};
 use delu_doc::model::{BlockKind, Document};
-use delu_doc::store::Store;
+use delu_doc::store::{Store, Superseded};
 use std::path::PathBuf;
 
 fn open_note(name: &str) -> (PathBuf, Store, String, Document) {
@@ -103,5 +103,67 @@ fn the_title_key_a_background_save_wrote_is_still_delus() {
         !text.contains("Fruit: Salad"),
         "the key Delu wrote stayed after the title moved on: {text:?}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// C04-17: the overtaken save runs on its own thread, as the window's background writer does. It
+/// reports `Superseded` and the newer bytes stay.
+#[test]
+fn an_overtaken_save_on_another_thread_is_superseded() {
+    let (dir, mut s, id, doc) = open_note("threads");
+    let older = typed(&doc, "1");
+    let newer = typed(&doc, "12");
+    let mut job = s.save_writer(&id);
+    s.save_editor(&id, &newer).expect("the newer save");
+    let after = on_disk(&dir);
+    let job_id = id.clone();
+    let superseded = std::thread::spawn(move || {
+        let r = job.save_editor_naming_later(&job_id, &older);
+        r.is_err_and(|e| e.downcast_ref::<Superseded>().is_some())
+    })
+    .join()
+    .expect("the writer's thread");
+    assert!(superseded, "the overtaken save says so");
+    assert_eq!(on_disk(&dir), after, "the newer bytes stay");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// C04-17: the same order for a DocxXML page, whose save also checks the file against what was loaded.
+#[test]
+fn an_overtaken_docxml_save_does_not_write() {
+    let dir = std::env::temp_dir().join(format!("delu-save-order-{}-docxml", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut s = Store::open_at(dir.clone()).expect("open");
+    let mut page = Document::default();
+    page.title.text = "Page".to_string();
+    page.blocks = vec![delu_doc::model::Block::text("AAA")];
+    let id = s.create_from(&page).expect("a page");
+    let doc = s.load_for_edit(&id, false).expect("load");
+    // Where the page's file is now (a save may rename it after its title).
+    let file_of = |s: &mut Store| {
+        let rel = s
+            .list()
+            .into_iter()
+            .find(|e| e.id == id)
+            .expect("listed")
+            .meta
+            .rel;
+        dir.join(rel)
+    };
+    let older = typed(&doc, "1");
+    let newer = typed(&doc, "12");
+    let mut job = s.save_writer(&id);
+    s.save_editor(&id, &newer).expect("the newer save");
+    let file = file_of(&mut s);
+    let after = std::fs::read_to_string(&file).expect("read");
+    assert!(after.contains("AAA12"), "{after:?}");
+    let r = job.save_editor_naming_later(&id, &older);
+    assert!(
+        r.is_err_and(|e| e.downcast_ref::<Superseded>().is_some()),
+        "superseded"
+    );
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), after);
+    drop(job);
     let _ = std::fs::remove_dir_all(&dir);
 }

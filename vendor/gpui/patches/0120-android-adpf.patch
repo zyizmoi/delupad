@@ -2,7 +2,7 @@ The frame loop opens an ADPF performance-hint session while it animates
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
-index 917dae980cdc4ec47a598daec411ae29bacbded7..39e60f25695d76962cd25cec5edf47a541569532 100644
+index ca26fe1451ab1e03b9f9be3c6d6d6019f6f73469..838324639ddfc050f2da2a85ebb2dbb740159be2 100644
 --- a/crates/gpui_platform_android/src/android.rs
 +++ b/crates/gpui_platform_android/src/android.rs
 @@ -12,6 +12,7 @@ pub mod ime;
@@ -238,10 +238,10 @@ index 0000000000000000000000000000000000000000..c46e876b4b01b5e7e8a2156dd4f5cbfe
 +    unsafe { gettid() }
 +}
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index 380f5e7f49e4870075d8e8b99fee6ab6216cc532..095f13ec6c73b44d9ff6b6061db72b2ff0f58f14 100644
+index 7a61935fcc869f92b9581f64aaf44c4a67cfd3b4..5fa335c071d2f21350aa63ba06429d14c642435c 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
-@@ -317,6 +317,13 @@ impl Platform for AndroidPlatform {
+@@ -320,6 +320,13 @@ impl Platform for AndroidPlatform {
          // LTPO panel can idle down. This is what a 60 Hz lock on a 120 Hz phone needs: the panel
          // only goes to 120 when the app asks, and asking once at surface attach is not enough.
          let mut fast_until: Option<Instant> = None;
@@ -255,7 +255,7 @@ index 380f5e7f49e4870075d8e8b99fee6ab6216cc532..095f13ec6c73b44d9ff6b6061db72b2f
          // When the active panel rate was last sampled. The loop only runs while something is
          // happening, so a resting app asks nothing (delu 0115).
          let mut panel_checked: Option<Instant> = None;
-@@ -397,6 +404,7 @@ impl Platform for AndroidPlatform {
+@@ -400,6 +407,7 @@ impl Platform for AndroidPlatform {
                  break;
              }
  
@@ -263,7 +263,7 @@ index 380f5e7f49e4870075d8e8b99fee6ab6216cc532..095f13ec6c73b44d9ff6b6061db72b2f
              let draw = due || (had_input && !drew_since_vsync);
              if draw && let Some(window) = self.window.borrow().as_ref() {
                  // One frame per display frame. GPUI skips the draw when nothing is dirty, and
-@@ -410,6 +418,10 @@ impl Platform for AndroidPlatform {
+@@ -413,6 +421,10 @@ impl Platform for AndroidPlatform {
                  // every paint; only the post-frame state is real focus).
                  window.reconcile_keyboard();
                  drew_since_vsync = true;
@@ -274,7 +274,7 @@ index 380f5e7f49e4870075d8e8b99fee6ab6216cc532..095f13ec6c73b44d9ff6b6061db72b2f
              }
  
              // The display rate follows the work, with a second of slack so a gesture that pauses
-@@ -431,6 +443,19 @@ impl Platform for AndroidPlatform {
+@@ -434,6 +446,19 @@ impl Platform for AndroidPlatform {
                  if !fast {
                      fast_until = None;
                  }

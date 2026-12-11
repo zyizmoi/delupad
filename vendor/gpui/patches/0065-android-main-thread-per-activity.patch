@@ -2,7 +2,7 @@ gpui_android: record the main thread per platform, not once per process. Android
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
-index fc3089b083934882fa5ca3805b75cd0ddba49f13..5241247342327be64d20c63691efca7d942283aa 100644
+index 9d07654bbb50c9bc8e56c3321a9904384b40e0da..c33690c46e835202f3c3bfc60e15bec3b27c6cc3 100644
 --- a/crates/gpui_platform_android/src/android.rs
 +++ b/crates/gpui_platform_android/src/android.rs
 @@ -52,8 +52,11 @@ use std::rc::Rc;
@@ -94,7 +94,7 @@ index 5616bb66b35294f12809bead8f9aa93b53ab65f8..2462446ec83bdb369401e7c841786e59
  
      fn dispatch(&self, runnable: RunnableVariant, priority: Priority) {
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index 5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5..c3933f47d329439585e93a5a46501369567dd842 100644
+index 98c74a3ba5af203831c5d03f65ac851631fd12b0..3cdf7f5c9ae99e720124acc2c7bea130850d58aa 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
 @@ -65,9 +65,12 @@ struct PlatformCallbacks {
