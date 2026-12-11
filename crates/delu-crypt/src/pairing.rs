@@ -961,6 +961,8 @@ mod tests {
     }
 
     #[test]
+    // Reason: one forgery sequence scripted in verification order; splitting it would scatter the order it pins.
+    #[allow(clippy::too_many_lines)]
     fn wrap_verification_order_and_forgeries() {
         let f = fixture();
         let sealed = sealed_wrap(&f);

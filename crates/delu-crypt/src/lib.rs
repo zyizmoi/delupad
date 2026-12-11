@@ -65,6 +65,6 @@ pub use pake::{
 };
 pub use signing::{canonical_request, nonce_text, parse_nonce_text, sign_request, verify_request};
 pub use slot::{
-    RecoveryKey, SLOT_LABEL, SLOT_MAX_LEN, SLOT_VERSION, SlotParams, open_slot,
-    recovery_wrapping_key, seal_slot, seal_slot_with_enrol_pub,
+    RecoveryKey, RecoveryWrappingKey, SLOT_LABEL, SLOT_MAX_LEN, SLOT_VERSION, SlotParams,
+    open_slot, recovery_wrapping_key, seal_slot, seal_slot_with_enrol_pub,
 };

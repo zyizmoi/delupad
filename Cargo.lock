@@ -1796,8 +1796,10 @@ dependencies = [
  "delu-crypt",
  "delu-ports",
  "ed25519-dalek",
+ "hmac 0.12.1",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "x25519-dalek",
 ]

@@ -104,6 +104,7 @@ impl Harness {
                 origin: ORIGIN.into(),
                 creation_gate: gate,
                 limits: Limits::default(),
+                challenge_secret: [7u8; 32],
             },
             rng: SequenceRandomSource::new((0u8..=255).cycle().take(4096).collect()),
             now_ms: NOW,
@@ -627,6 +628,34 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret() {
             .device(&h.vault_id, &device_fingerprint(&joiner.ed_pub))
             .is_some()
     );
+    // A wrap for a different joiner cannot replace the approved one (N3).
+    let other = Client::new(9);
+    let mut other_rng = SequenceRandomSource::new(vec![0xE3u8; 32]);
+    let other_eph = generate_wrap_secret(&mut other_rng).unwrap();
+    let other_payload = JoinPayload {
+        ed_public: other.ed_pub,
+        x25519_public: other.x_pub,
+        ephemeral_public: wrap_public_bytes(&other_eph),
+        device_name: "Other".into(),
+    };
+    let other_wrap = seal_wrap(
+        &mut joiner_rng,
+        &key,
+        ctx,
+        &a.signing,
+        &other_payload,
+        &wrap_payload,
+    )
+    .unwrap();
+    let other_body = serde_json::json!({ "sealed_wrap": b64(&other_wrap) })
+        .to_string()
+        .into_bytes();
+    let req = a.signed_at("POST", &path, &other_body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "invalid_state")
+    );
 
     // The joiner collects the wrap once and unwraps it; a wrong pairing
     // secret fails the MAC; reads do not delete, the ack does (M3).
@@ -640,6 +669,7 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret() {
         open_wrap(
             &joiner.x_secret,
             &eph_secret,
+            &joiner.ed_pub,
             &wrong_key,
             ctx,
             fingerprint,
@@ -650,6 +680,7 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret() {
     let opened = open_wrap(
         &joiner.x_secret,
         &eph_secret,
+        &joiner.ed_pub,
         &key,
         ctx,
         fingerprint,
@@ -721,6 +752,7 @@ fn recovery_flow_slot_holder_enrols_nobody() {
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     assert_eq!(resp.status, 200);
     let challenge = b64_decode(json(&resp)["challenge"].as_str().unwrap());
+    let expires1 = json(&resp)["expires_at_ms"].as_i64().unwrap();
     let challenge: [u8; 32] = challenge.try_into().expect("32-byte challenge");
     let wrapping = delu_crypt::recovery_wrapping_key(
         &delu_crypt::RecoveryKey::from_bytes([9; 16]),
@@ -744,6 +776,7 @@ fn recovery_flow_slot_holder_enrols_nobody() {
         "ed_pub": b64(&recovered.ed_pub),
         "x25519_pub": b64(&recovered.x_pub),
         "signature": b64(&signature),
+        "expires_at_ms": expires1,
         "scope": "admin",
     })
     .to_string()
@@ -764,13 +797,25 @@ fn recovery_flow_slot_holder_enrols_nobody() {
     // A signature from the wrong wrapping key fails, and junk attempts
     // consume nothing (M1): the same challenge still answers a good
     // signature afterwards, and only that success consumes it.
+    h.now_ms += 1;
     let path = h.vpath("/recovery-challenge");
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     let challenge2 = b64_decode(json(&resp)["challenge"].as_str().unwrap());
+    let expires2 = json(&resp)["expires_at_ms"].as_i64().unwrap();
     let mut stranger = Client::new(7);
     let challenge2: [u8; 32] = challenge2.try_into().expect("32-byte challenge");
+    let wrong_wrapping = delu_crypt::recovery_wrapping_key(
+        &delu_crypt::RecoveryKey::from_bytes([8; 16]),
+        &(0u8..16).collect::<Vec<u8>>(),
+        delu_crypt::SlotParams {
+            memory_kib: 16 * 1024,
+            iterations: 1,
+            lanes: 1,
+        },
+    )
+    .unwrap();
     let bad_sig = sign_enrolment(
-        &[4u8; 32],
+        &wrong_wrapping,
         h.vault_id,
         &challenge2,
         &stranger.ed_pub,
@@ -781,6 +826,7 @@ fn recovery_flow_slot_holder_enrols_nobody() {
         "ed_pub": b64(&stranger.ed_pub),
         "x25519_pub": b64(&stranger.x_pub),
         "signature": b64(&bad_sig),
+        "expires_at_ms": expires2,
     })
     .to_string()
     .into_bytes();
@@ -809,6 +855,7 @@ fn recovery_flow_slot_holder_enrols_nobody() {
         "ed_pub": b64(&stranger.ed_pub),
         "x25519_pub": b64(&stranger.x_pub),
         "signature": b64(&good_sig),
+        "expires_at_ms": expires2,
     })
     .to_string()
     .into_bytes();
@@ -824,6 +871,7 @@ fn recovery_flow_slot_holder_enrols_nobody() {
     let path = h.vpath("/recovery-challenge");
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     let challenge3 = b64_decode(json(&resp)["challenge"].as_str().unwrap());
+    let expires3 = json(&resp)["expires_at_ms"].as_i64().unwrap();
     let challenge3: [u8; 32] = challenge3.try_into().expect("32-byte challenge");
     let sig3 = sign_enrolment(
         &wrapping,
@@ -838,6 +886,7 @@ fn recovery_flow_slot_holder_enrols_nobody() {
         "ed_pub": b64(&stranger.ed_pub),
         "x25519_pub": b64(&stranger.x_pub),
         "signature": b64(&sig3),
+        "expires_at_ms": expires3,
     })
     .to_string()
     .into_bytes();
@@ -1009,8 +1058,8 @@ fn unknown_and_later_endpoints_answer_not_found() {
 
 #[test]
 fn recovery_challenges_outstanding_survive_junk() {
-    // M1: several challenges can be outstanding; junk attempts and extra
-    // challenge fetches do not strand the owner's recovery.
+    // Stateless challenges (verification N2): nothing stored server-side to
+    // evict, junk attempts consume nothing, each challenge answers once.
     let mut h = Harness::new(CreationGate::Open);
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -1024,20 +1073,28 @@ fn recovery_challenges_outstanding_survive_junk() {
         },
     )
     .unwrap();
-    let get_challenge = |h: &mut Harness| -> [u8; 32] {
+    let get_challenge = |h: &mut Harness| -> ([u8; 32], i64) {
         let path = h.vpath("/recovery-challenge");
         let resp = h.call(&Client::unsigned("GET", &path, b""));
         assert_eq!(resp.status, 200);
-        b64_decode(json(&resp)["challenge"].as_str().unwrap())
-            .try_into()
-            .expect("32-byte challenge")
+        (
+            b64_decode(json(&resp)["challenge"].as_str().unwrap())
+                .try_into()
+                .expect("32-byte challenge"),
+            json(&resp)["expires_at_ms"].as_i64().unwrap(),
+        )
     };
-    let c1 = get_challenge(&mut h);
-    let c2 = get_challenge(&mut h);
+    let (c1, e1) = get_challenge(&mut h);
+    h.now_ms += 1;
+    let (c2, e2) = get_challenge(&mut h);
     assert_ne!(c1, c2);
     let mut d1 = Client::new(6);
     let mut d2 = Client::new(7);
-    let enrol = |h: &mut Harness, device: &Client, challenge: &[u8; 32], wrapping: &[u8; 32]| {
+    let enrol = |h: &mut Harness,
+                 device: &Client,
+                 challenge: &[u8; 32],
+                 wrapping: &delu_crypt::RecoveryWrappingKey,
+                 expires_at_ms: i64| {
         let sig = sign_enrolment(
             wrapping,
             h.vault_id,
@@ -1050,20 +1107,31 @@ fn recovery_challenges_outstanding_survive_junk() {
             "ed_pub": b64(&device.ed_pub),
             "x25519_pub": b64(&device.x_pub),
             "signature": b64(&sig),
+            "expires_at_ms": expires_at_ms,
         })
         .to_string()
         .into_bytes();
         let path = h.vpath("/devices/recovery");
         h.call(&Client::unsigned("POST", &path, &body))
     };
+    let wrong_wrapping = delu_crypt::recovery_wrapping_key(
+        &delu_crypt::RecoveryKey::from_bytes([8; 16]),
+        &(0u8..16).collect::<Vec<u8>>(),
+        delu_crypt::SlotParams {
+            memory_kib: 16 * 1024,
+            iterations: 1,
+            lanes: 1,
+        },
+    )
+    .unwrap();
     // Junk first: wrong-key signature over c1 consumes nothing.
-    assert_eq!(enrol(&mut h, &d1, &c1, &[4u8; 32]).status, 401);
+    assert_eq!(enrol(&mut h, &d1, &c1, &wrong_wrapping, e1).status, 401);
     // Both outstanding challenges still answer, in either order.
-    assert_eq!(enrol(&mut h, &d1, &c2, &wrapping).status, 201);
-    assert_eq!(enrol(&mut h, &d2, &c1, &wrapping).status, 201);
+    assert_eq!(enrol(&mut h, &d1, &c2, &wrapping, e2).status, 201);
+    assert_eq!(enrol(&mut h, &d2, &c1, &wrapping, e1).status, 201);
     // And both are now consumed.
     assert_eq!(
-        error_code(&enrol(&mut h, &d1, &c1, &wrapping)).as_str(),
+        error_code(&enrol(&mut h, &d1, &c1, &wrapping, e1)).as_str(),
         "challenge_expired"
     );
     let _ = (&mut d1, &mut d2);
@@ -1131,6 +1199,42 @@ fn join_body_over_cap_is_too_large() {
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
         (413, "too_large")
+    );
+}
+
+#[test]
+fn join_status_poll_budget_is_per_session() {
+    // Verification N1: unauthenticated polls of made-up pairing ids must
+    // not spend the vault's authenticated changes budget, and one session's
+    // poll budget does not starve another session or the changes feed.
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    h.config.limits.changes_per_min = 2;
+    for i in 0..10u8 {
+        let fake = delu_crypt::PairingId::from_bytes([100 + i; 16]);
+        let path = h.vpath(&format!("/pairings/{fake}/join-status"));
+        let resp = h.call(&Client::unsigned("GET", &path, b""));
+        assert_eq!(resp.status, 404);
+    }
+    // The authenticated changes budget is untouched by the spam above.
+    let path = h.vpath("/changes?since=0");
+    let req = a.signed_at("GET", &path, b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    // A real session gets its own budget: two polls pass, the third is 429.
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let pairing_id = json(&h.call(&req))["pairing_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let poll = h.vpath(&format!("/pairings/{pairing_id}/join-status"));
+    assert_eq!(h.call(&Client::unsigned("GET", &poll, b"")).status, 200);
+    assert_eq!(h.call(&Client::unsigned("GET", &poll, b"")).status, 200);
+    let resp = h.call(&Client::unsigned("GET", &poll, b""));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
     );
 }
 

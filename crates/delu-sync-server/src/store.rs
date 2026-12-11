@@ -125,15 +125,6 @@ pub struct PairingRecord {
     pub state: PairingState,
 }
 
-/// A single-use recovery challenge (§7.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChallengeRecord {
-    /// Random challenge bytes the recovered device signs.
-    pub challenge: [u8; 32],
-    /// Expiry, Unix milliseconds (10 minutes after issue).
-    pub expires_at_ms: i64,
-}
-
 /// Outcome of a create-only blob put (§7.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PutOutcome {
@@ -236,13 +227,26 @@ pub trait Store {
     /// Deletes a pairing session (expiry, or after the wrap is collected).
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId);
 
-    /// Outstanding recovery challenges for this vault (a few at most; junk
-    /// attempts never consume them — only a verified signature does, M1).
-    fn challenges(&self, vault_id: &VaultId) -> Vec<ChallengeRecord>;
-    /// Adds a challenge, keeping at most the newest four outstanding.
-    fn set_challenge(&mut self, vault_id: &VaultId, record: ChallengeRecord);
-    /// Consumes the matching outstanding challenge after a verified signature.
-    fn consume_challenge(&mut self, vault_id: &VaultId, challenge: &[u8; 32]) -> bool;
+    /// Records a stateless recovery challenge as used (verification N2).
+    /// Returns true the first time a challenge is recorded, false on replay.
+    /// Entries expire with their challenge and are pruned on access.
+    fn record_used_challenge(
+        &mut self,
+        vault_id: &VaultId,
+        challenge: &[u8; 32],
+        expires_at_ms: i64,
+        now_ms: i64,
+    ) -> bool;
+
+    /// Counts one unauthenticated pairing poll against that session's own
+    /// fixed-window budget (verification N1) — never a vault budget.
+    fn pairing_poll_allow(
+        &mut self,
+        vault_id: &VaultId,
+        pairing_id: &PairingId,
+        now_ms: i64,
+        limit: u32,
+    ) -> bool;
 
     /// Whether this device already used `nonce_text` on an admin-class call
     /// within the retention window; expired records are pruned on access (M4).
@@ -266,9 +270,8 @@ pub trait Store {
     /// (and does not count further) when `limit` is already reached.
     fn rate_allow(&mut self, vault_id: &VaultId, class: RateClass, now_ms: i64, limit: u32)
     -> bool;
-    /// Counts one recovery-enrolment attempt in the trailing hour; returns
-    /// false when `limit` attempts already happened in that hour.
-    fn recovery_allow(&mut self, vault_id: &VaultId, now_ms: i64, limit: u32) -> bool;
+    // (Recovery attempts have no core counter: throttling unauthenticated
+    // callers is the adapter's per-source job, verification N2.)
 }
 
 #[derive(Debug, Clone)]
@@ -291,10 +294,10 @@ pub struct MemoryStore {
     last_seq: HashMap<VaultId, u64>,
     changes: HashMap<VaultId, Vec<ChangeEntry>>,
     pairings: HashMap<(VaultId, PairingId), PairingRecord>,
-    challenges: HashMap<VaultId, Vec<ChallengeRecord>>,
+    used_challenges: HashMap<(VaultId, [u8; 32]), i64>,
     replay: ReplayLog,
     rate: HashMap<(VaultId, RateClass, i64), u32>,
-    recovery_attempts: HashMap<VaultId, Vec<i64>>,
+    pairing_polls: HashMap<(VaultId, PairingId, i64), u32>,
 }
 
 impl MemoryStore {
@@ -320,9 +323,6 @@ impl MemoryStore {
 }
 
 const MINUTE_MS: i64 = 60_000;
-const HOUR_MS: i64 = 3_600_000;
-/// Newest recovery challenges kept outstanding per vault (M1).
-pub const MAX_OUTSTANDING_CHALLENGES: usize = 4;
 /// How long an admin-call nonce record is kept: twice the 5-minute clock
 /// window, after which the same signed request is stale anyway (M4).
 pub const REPLAY_RETENTION_MS: i64 = 600_000;
@@ -357,10 +357,10 @@ impl Store for MemoryStore {
         self.last_seq.remove(vault_id);
         self.changes.remove(vault_id);
         self.pairings.retain(|(v, _), _| v != vault_id);
-        self.challenges.remove(vault_id);
+        self.used_challenges.retain(|(v, _), _| v != vault_id);
         self.replay.retain(|(v, _), _| v != vault_id);
         self.rate.retain(|(v, _, _), _| v != vault_id);
-        self.recovery_attempts.remove(vault_id);
+        self.pairing_polls.retain(|(v, _, _), _| v != vault_id);
     }
 
     fn device(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<DeviceRecord> {
@@ -497,30 +497,42 @@ impl Store for MemoryStore {
         self.pairings.remove(&(*vault_id, *pairing_id));
     }
 
-    fn challenges(&self, vault_id: &VaultId) -> Vec<ChallengeRecord> {
-        self.challenges.get(vault_id).cloned().unwrap_or_default()
-    }
-
-    fn set_challenge(&mut self, vault_id: &VaultId, record: ChallengeRecord) {
-        let outstanding = self.challenges.entry(*vault_id).or_default();
-        outstanding.push(record);
-        // Keep at most the newest four outstanding challenges (M1).
-        let excess = outstanding.len().saturating_sub(MAX_OUTSTANDING_CHALLENGES);
-        if excess > 0 {
-            outstanding.drain(..excess);
-        }
-    }
-
-    fn consume_challenge(&mut self, vault_id: &VaultId, challenge: &[u8; 32]) -> bool {
-        let Some(outstanding) = self.challenges.get_mut(vault_id) else {
+    fn record_used_challenge(
+        &mut self,
+        vault_id: &VaultId,
+        challenge: &[u8; 32],
+        expires_at_ms: i64,
+        now_ms: i64,
+    ) -> bool {
+        self.used_challenges
+            .retain(|(_, _), expiry| *expiry >= now_ms);
+        let key = (*vault_id, *challenge);
+        if self.used_challenges.contains_key(&key) {
             return false;
-        };
-        if let Some(pos) = outstanding.iter().position(|c| &c.challenge == challenge) {
-            outstanding.remove(pos);
-            true
-        } else {
-            false
         }
+        self.used_challenges.insert(key, expires_at_ms);
+        true
+    }
+
+    fn pairing_poll_allow(
+        &mut self,
+        vault_id: &VaultId,
+        pairing_id: &PairingId,
+        now_ms: i64,
+        limit: u32,
+    ) -> bool {
+        let bucket = now_ms.div_euclid(MINUTE_MS);
+        self.pairing_polls.retain(|(_, _, b), _| *b + 1 >= bucket);
+        if limit == 0 {
+            return false;
+        }
+        let key = (*vault_id, *pairing_id, bucket);
+        let count = self.pairing_polls.entry(key).or_insert(0);
+        if *count >= limit {
+            return false;
+        }
+        *count += 1;
+        true
     }
 
     fn replay_seen(
@@ -568,16 +580,6 @@ impl Store for MemoryStore {
             return false;
         }
         *count += 1;
-        true
-    }
-
-    fn recovery_allow(&mut self, vault_id: &VaultId, now_ms: i64, limit: u32) -> bool {
-        let attempts = self.recovery_attempts.entry(*vault_id).or_default();
-        attempts.retain(|t| now_ms.saturating_sub(*t) < HOUR_MS);
-        if u32::try_from(attempts.len()).unwrap_or(u32::MAX) >= limit {
-            return false;
-        }
-        attempts.push(now_ms);
         true
     }
 }
@@ -642,17 +644,18 @@ mod tests {
     }
 
     #[test]
-    fn rate_windows_roll_and_recovery_prunes() {
+    fn rate_windows_roll() {
         let mut store = MemoryStore::new();
         let vid = VaultId::from_bytes([1; 16]);
         assert!(store.rate_allow(&vid, RateClass::Put, 0, 2));
         assert!(store.rate_allow(&vid, RateClass::Put, 1_000, 2));
         assert!(!store.rate_allow(&vid, RateClass::Put, 2_000, 2));
         assert!(store.rate_allow(&vid, RateClass::Put, 60_000, 2));
-        assert!(store.recovery_allow(&vid, 0, 2));
-        assert!(store.recovery_allow(&vid, 1, 2));
-        assert!(!store.recovery_allow(&vid, 2, 2));
-        assert!(store.recovery_allow(&vid, 3_600_001, 2));
+        // Per-pairing poll budgets are independent of the vault's (N1).
+        let pairing = PairingId::from_bytes([3; 16]);
+        assert!(store.pairing_poll_allow(&vid, &pairing, 0, 1));
+        assert!(!store.pairing_poll_allow(&vid, &pairing, 1_000, 1));
+        assert!(store.pairing_poll_allow(&vid, &PairingId::from_bytes([4; 16]), 1_000, 1));
     }
 
     #[test]
@@ -670,24 +673,12 @@ mod tests {
     }
 
     #[test]
-    fn challenges_cap_at_four_outstanding() {
+    fn used_challenges_record_once_and_expire() {
         let mut store = MemoryStore::new();
         let vid = VaultId::from_bytes([1; 16]);
-        for i in 0..6u8 {
-            store.set_challenge(
-                &vid,
-                ChallengeRecord {
-                    challenge: [i; 32],
-                    expires_at_ms: 1000,
-                },
-            );
-        }
-        let outstanding = store.challenges(&vid);
-        assert_eq!(outstanding.len(), MAX_OUTSTANDING_CHALLENGES);
-        // The oldest two fell off; the newest four remain, consumable once.
-        assert!(!store.consume_challenge(&vid, &[0u8; 32]));
-        assert!(store.consume_challenge(&vid, &[5u8; 32]));
-        assert!(!store.consume_challenge(&vid, &[5u8; 32]));
-        assert_eq!(store.challenges(&vid).len(), 3);
+        assert!(store.record_used_challenge(&vid, &[5u8; 32], 1000, 0));
+        assert!(!store.record_used_challenge(&vid, &[5u8; 32], 1000, 1));
+        // After expiry the record is pruned and the same bytes record again.
+        assert!(store.record_used_challenge(&vid, &[5u8; 32], 2000, 1001));
     }
 }

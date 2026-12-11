@@ -239,6 +239,44 @@ fn slot_aad(vault_id: VaultId, epoch: u16, params: SlotParams, salt: &[u8]) -> V
     out
 }
 
+/// The recovery wrapping key, typed so it cannot be confused with vault
+/// key bytes at enrolment call sites (slice-2 verification note). Wiped on
+/// drop; never store it — a device that keeps it can re-enrol after removal,
+/// which is exactly what deriving enrolment from the recovery key avoids
+/// for vault-key holders.
+#[derive(Clone)]
+pub struct RecoveryWrappingKey(Zeroizing<[u8; 32]>);
+
+impl RecoveryWrappingKey {
+    pub(crate) fn from_zeroizing(bytes: Zeroizing<[u8; 32]>) -> Self {
+        Self(bytes)
+    }
+
+    /// The wrapping key bytes. Callers must not persist these.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl PartialEq for RecoveryWrappingKey {
+    fn eq(&self, other: &Self) -> bool {
+        let (a, b) = (self.0.as_slice(), other.0.as_slice());
+        let mut diff: u8 = 0;
+        for (x, y) in a.iter().zip(b.iter()) {
+            diff |= x ^ y;
+        }
+        diff == 0
+    }
+}
+impl Eq for RecoveryWrappingKey {}
+
+impl core::fmt::Debug for RecoveryWrappingKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("RecoveryWrappingKey(REDACTED)")
+    }
+}
+
 /// The recovery wrapping key: `HKDF(Argon2id(recovery_key, salt), "delu-sync-slot-v1")`
 /// at `params`. This is the slot-unwrap key, and also the root from which
 /// the enrolment key derives (§7.2 review I1: enrolment authority comes
@@ -252,14 +290,16 @@ pub fn recovery_wrapping_key(
     recovery: &RecoveryKey,
     salt: &[u8],
     params: SlotParams,
-) -> Result<Zeroizing<[u8; 32]>, Error> {
+) -> Result<RecoveryWrappingKey, Error> {
     let argon_params = Params::new(params.memory_kib, params.iterations, params.lanes, Some(32))
         .map_err(|_| Error::SlotParamsOutOfRange)?;
     let mut derived = Zeroizing::new([0u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
         .hash_password_into(&recovery.0[..], salt, &mut *derived)
         .map_err(|_| Error::Kdf)?;
-    Ok(Zeroizing::new(hkdf32(&*derived, SLOT_LABEL)?))
+    Ok(RecoveryWrappingKey::from_zeroizing(Zeroizing::new(hkdf32(
+        &*derived, SLOT_LABEL,
+    )?)))
 }
 
 fn wrap_key(
@@ -267,7 +307,7 @@ fn wrap_key(
     salt: &[u8],
     params: SlotParams,
 ) -> Result<Zeroizing<[u8; 32]>, Error> {
-    recovery_wrapping_key(recovery, salt, params)
+    Ok(recovery_wrapping_key(recovery, salt, params)?.0)
 }
 
 fn seal_with_params<R: RandomSource>(
@@ -368,7 +408,8 @@ pub fn seal_slot_with_enrol_pub<R: RandomSource>(
         vault_key,
         SlotParams::CREATION,
     )?;
-    let enrol_pub = crate::keys::enrol_public_bytes(&wrapping, vault_id)?;
+    let enrol_pub =
+        crate::keys::enrol_public_bytes(&RecoveryWrappingKey::from_zeroizing(wrapping), vault_id)?;
     Ok((slot, enrol_pub))
 }
 
@@ -433,7 +474,11 @@ fn parse_slot(slot: &[u8]) -> Result<ParsedSlot, Error> {
     })
 }
 
-/// Unwraps the vault key from a slot with the recovery key the person enters.
+/// Unwraps the vault key from a slot with the recovery key the person enters,
+/// returning `(epoch, vault_key, wrapping_key)`. The wrapping key is the
+/// enrolment root: keep it only in memory for the enrolment signature and
+/// never persist it — a stored copy would restore exactly the re-enrolment
+/// path revocation is meant to close.
 ///
 /// # Errors
 /// [`Error::SlotTooLarge`], [`Error::TooShort`], [`Error::UnknownVersion`] and
@@ -444,7 +489,7 @@ pub fn open_slot(
     vault_id: VaultId,
     recovery: &RecoveryKey,
     slot: &[u8],
-) -> Result<(u16, VaultKey, Zeroizing<[u8; 32]>), Error> {
+) -> Result<(u16, VaultKey, RecoveryWrappingKey), Error> {
     let parsed = parse_slot(slot)?;
     parsed.params.validate()?;
     let key = wrap_key(recovery, &parsed.salt, parsed.params)?;
@@ -463,7 +508,11 @@ pub fn open_slot(
     );
     let mut vk = Zeroizing::new([0u8; 32]);
     vk.copy_from_slice(&plaintext);
-    Ok((parsed.epoch, VaultKey::from_zeroizing(vk), key))
+    Ok((
+        parsed.epoch,
+        VaultKey::from_zeroizing(vk),
+        RecoveryWrappingKey::from_zeroizing(key),
+    ))
 }
 
 #[cfg(test)]

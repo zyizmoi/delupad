@@ -204,11 +204,14 @@ pub fn parse_fingerprint_text(text: &str) -> Result<[u8; 16], Error> {
 ///
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails (an internal-lengths error).
-pub fn enrol_signing_key(wrapping_key: &[u8; 32], vault_id: VaultId) -> Result<SigningKey, Error> {
+pub fn enrol_signing_key(
+    wrapping_key: &crate::slot::RecoveryWrappingKey,
+    vault_id: VaultId,
+) -> Result<SigningKey, Error> {
     let mut info = Vec::with_capacity(ENROL_LABEL.len() + 16);
     info.extend_from_slice(ENROL_LABEL);
     info.extend_from_slice(&vault_id.as_bytes());
-    let seed = Zeroizing::new(hkdf32(wrapping_key, &info)?);
+    let seed = Zeroizing::new(hkdf32(wrapping_key.as_bytes(), &info)?);
     Ok(SigningKey::from_bytes(&seed))
 }
 
@@ -216,7 +219,10 @@ pub fn enrol_signing_key(wrapping_key: &[u8; 32], vault_id: VaultId) -> Result<S
 ///
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails (an internal-lengths error).
-pub fn enrol_public_bytes(wrapping_key: &[u8; 32], vault_id: VaultId) -> Result<[u8; 32], Error> {
+pub fn enrol_public_bytes(
+    wrapping_key: &crate::slot::RecoveryWrappingKey,
+    vault_id: VaultId,
+) -> Result<[u8; 32], Error> {
     Ok(signing_public_bytes(&enrol_signing_key(
         wrapping_key,
         vault_id,
@@ -248,7 +254,7 @@ pub fn enrolment_message(
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails.
 pub fn sign_enrolment(
-    wrapping_key: &[u8; 32],
+    wrapping_key: &crate::slot::RecoveryWrappingKey,
     vault_id: VaultId,
     challenge: &[u8; 32],
     ed_pub: &[u8; 32],

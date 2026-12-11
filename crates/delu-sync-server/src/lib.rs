@@ -17,6 +17,7 @@
 //!     origin: "https://sync.example".into(),
 //!     creation_gate: CreationGate::Open,
 //!     limits: Limits::default(),
+//!     challenge_secret: [7u8; 32],
 //! };
 //! let mut store = MemoryStore::new();
 //! let mut rng = SequenceRandomSource::repeated(3);
@@ -38,6 +39,6 @@ mod store;
 
 pub use handler::{CreationGate, Limits, Request, Response, ServerConfig, handle, purge_if_due};
 pub use store::{
-    ChallengeRecord, ChangeEntry, DeviceRecord, MemoryStore, PairingRecord, PairingState,
-    PutOutcome, RateClass, Store, StoreError, VaultRecord, VaultState,
+    ChangeEntry, DeviceRecord, MemoryStore, PairingRecord, PairingState, PutOutcome, RateClass,
+    Store, StoreError, VaultRecord, VaultState,
 };
