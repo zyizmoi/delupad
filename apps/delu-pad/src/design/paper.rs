@@ -135,10 +135,6 @@ impl Paper {
     }
 
     /// Paged scrolling (Full only).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "slice 2 (paged scrolling) uses this")
-    )]
     pub fn paged(self) -> bool {
         self == Paper::Full
     }
@@ -234,10 +230,6 @@ pub fn still() -> bool {
 }
 
 /// Paged scrolling of the note (Paper On).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "slice 2 (paged scrolling) uses this")
-)]
 pub fn paged() -> bool {
     current().paged()
 }

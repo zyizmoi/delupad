@@ -17,6 +17,8 @@ use gpui::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::Duration;
+use web_time::Instant;
 
 /// A row's offset pending a remeasure, applied once the row is measured again.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,6 +73,18 @@ struct PageInner {
     /// The mark column width the decoration pass measured for the row being built this frame:
     /// a page-root list item reserves it with a plain spacer and shapes no number itself.
     mark_width: Option<Pixels>,
+    /// Body text's line height, set by the editor each frame: a page step is the viewport
+    /// less two of these (paper-mode spec section 1).
+    body_line: Pixels,
+    /// Paged scrolling's wheel gesture: deltas add up to one page step per gesture, and the
+    /// rest of the gesture is ignored until 150 ms pass with no wheel event.
+    wheel_accum: f32,
+    wheel_at: Option<Instant>,
+    wheel_ignore_until: Option<Instant>,
+    /// Paged scrolling's touch pan: deltas add up while the finger is down and turn one page
+    /// on release past 48 px; `touch_done` swallows the fling steps that follow.
+    touch_accum: f32,
+    touch_done: bool,
 }
 
 impl Default for PageState {
@@ -174,6 +188,29 @@ impl PageState {
         let y = (state.prefix(top.item_ix).0 + top.offset_in_item + distance).max(px(0.));
         state.top = Some(state.at_y(y));
         state.pending = None;
+    }
+
+    /// Body text's line height this frame (the editor sets it in its render): a page step
+    /// is the viewport height less two of these.
+    pub fn set_body_line(&self, line: Pixels) {
+        self.0.borrow_mut().body_line = line;
+    }
+
+    /// Steps one page (+1 forward, -1 back) under Paper mode's paged scrolling.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the page tests drive it; the paint path steps through paged_scroll"
+        )
+    )]
+    pub fn page_step(&self, dir: i32) {
+        self.0.borrow_mut().step_page(dir);
+    }
+
+    /// Lands the view on a page boundary (the scrollbar drag's end, under paged scrolling).
+    pub fn snap_to_page(&self) {
+        self.0.borrow_mut().snap_page();
     }
 
     /// The page's bounds in the window from the last prepaint.
@@ -410,6 +447,117 @@ impl PageInner {
         self.top = Some(self.at_y(y));
         self.pending = None;
         true
+    }
+
+    /// One page step: the viewport height less two body lines, so the last line read stays
+    /// on screen as the first of the next page (paper-mode spec section 1). Half the viewport
+    /// on a page too short for that.
+    fn page_step(&self) -> Pixels {
+        let h = self.viewport.size.height;
+        if h <= px(0.) {
+            return px(0.);
+        }
+        let step = h - self.body_line * 2.;
+        if step <= px(0.) { h / 2. } else { step }
+    }
+
+    /// Steps one page in `dir` (+1 forward, -1 back), clamped to the note's ends; true when
+    /// the view moved.
+    fn step_page(&mut self, dir: i32) -> bool {
+        let step = self.page_step();
+        if step <= px(0.) || dir == 0 {
+            return false;
+        }
+        let top = self.top.unwrap_or_default();
+        let y = self.prefix(top.item_ix).0 + top.offset_in_item;
+        let (content, _) = self.total();
+        let max = (content - self.viewport.size.height).max(px(0.));
+        let ny = (y + step * dir as f32).clamp(px(0.), max);
+        if ny == y {
+            return false;
+        }
+        self.top = Some(self.at_y(ny));
+        self.pending = None;
+        true
+    }
+
+    /// Lands the view on a page boundary (a scrollbar drag's end, in Paper mode).
+    fn snap_page(&mut self) {
+        let step = self.page_step();
+        if step <= px(0.) {
+            return;
+        }
+        let top = self.top.unwrap_or_default();
+        let y = self.prefix(top.item_ix).0 + top.offset_in_item;
+        let (content, _) = self.total();
+        let max = (content - self.viewport.size.height).max(px(0.));
+        let ny = (step * (f32::from(y) / f32::from(step)).round()).clamp(px(0.), max);
+        self.top = Some(self.at_y(ny));
+        self.pending = None;
+    }
+
+    /// One scroll event under Paper mode's paged scrolling (spec section 1): the page never
+    /// follows a wheel notch or a finger; a gesture turns one page. Wheel and trackpad deltas
+    /// add up to 40 px, then the rest of the gesture is ignored until 150 ms pass with no
+    /// wheel event. A touch pan adds up while the finger is down and turns one page on
+    /// release past 48 px, with no fling. True when the view stepped.
+    fn paged_scroll(&mut self, event: &ScrollEvent, now: Instant) -> bool {
+        const GESTURE_GAP: Duration = Duration::from_millis(150);
+        const WHEEL_PX: f32 = 40.;
+        const SWIPE_PX: f32 = 48.;
+        let dy = f32::from(event.delta.pixel_delta(px(20.)).y);
+        if event.source == ScrollSource::Touch {
+            return match event.touch_phase {
+                TouchPhase::Cancelled => {
+                    self.touch_accum = 0.;
+                    self.touch_done = true;
+                    false
+                }
+                TouchPhase::Started => {
+                    self.touch_accum = 0.;
+                    self.touch_done = false;
+                    false
+                }
+                TouchPhase::Ended if !self.touch_done => {
+                    let acc = self.touch_accum;
+                    self.touch_accum = 0.;
+                    self.touch_done = true;
+                    // dy<0 is a forward (upward) swipe: the next page.
+                    if acc.abs() >= SWIPE_PX {
+                        self.step_page(if acc < 0. { 1 } else { -1 })
+                    } else {
+                        false
+                    }
+                }
+                _ => {
+                    if !self.touch_done {
+                        self.touch_accum += dy;
+                    }
+                    false
+                }
+            };
+        }
+        if self.wheel_ignore_until.is_some_and(|u| now < u) {
+            self.wheel_ignore_until = Some(now + GESTURE_GAP);
+            self.wheel_at = Some(now);
+            return false;
+        }
+        if self
+            .wheel_at
+            .is_some_and(|t| now.duration_since(t) >= GESTURE_GAP)
+        {
+            self.wheel_accum = 0.;
+        }
+        self.wheel_at = Some(now);
+        self.wheel_accum += dy;
+        if self.wheel_accum.abs() >= WHEEL_PX {
+            let dir = if self.wheel_accum < 0. { 1 } else { -1 };
+            self.wheel_accum = 0.;
+            self.wheel_ignore_until = Some(now + GESTURE_GAP);
+            self.step_page(dir)
+        } else {
+            false
+        }
     }
 }
 
@@ -771,10 +919,16 @@ impl Element for NotePageElement {
         // block) handles the wheel in its own paint and stops it here.
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
-                accumulated = accumulated.coalesce(event.delta);
-                let delta = accumulated.pixel_delta(px(20.));
-                if state.0.borrow_mut().scroll(from, height, delta.y) {
-                    cx.notify(current_view);
+                if crate::design::paper::paged() {
+                    if state.0.borrow_mut().paged_scroll(event, Instant::now()) {
+                        cx.notify(current_view);
+                    }
+                } else {
+                    accumulated = accumulated.coalesce(event.delta);
+                    let delta = accumulated.pixel_delta(px(20.));
+                    if state.0.borrow_mut().scroll(from, height, delta.y) {
+                        cx.notify(current_view);
+                    }
                 }
             }
         });
@@ -984,5 +1138,150 @@ mod tests {
         // by the row it is in.
         assert_eq!(pending_offset(Pending::Share(0.25), px(400.)), px(100.));
         assert_eq!(pending_offset(Pending::Absolute(px(50.)), px(20.)), px(20.));
+    }
+
+    /// Twenty 100px rows through a 300px viewport, body lines 25px: a page step is 250px.
+    fn paged_page() -> PageState {
+        let state = page(&[100f32; 20]);
+        {
+            let mut inner = state.0.borrow_mut();
+            inner.viewport = Bounds::new(point(px(0.), px(0.)), size(px(600.), px(300.)));
+            inner.body_line = px(25.);
+        }
+        state
+    }
+    fn scroll_event(
+        dy: f32,
+        source: gpui::ScrollSource,
+        phase: gpui::TouchPhase,
+    ) -> gpui::ScrollEvent {
+        gpui::ScrollEvent {
+            position: point(px(0.), px(0.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: phase,
+            source,
+        }
+    }
+
+    #[test]
+    fn a_page_step_is_the_viewport_less_two_lines_and_clamps() {
+        let state = paged_page();
+        state.page_step(1);
+        assert_eq!(state.scroll_top_px(), px(250.));
+        state.page_step(1);
+        assert_eq!(state.scroll_top_px(), px(500.));
+        state.page_step(-1);
+        assert_eq!(state.scroll_top_px(), px(250.));
+        // The last page clamps to the note's end (2000 of rows, 300 seen: 1700).
+        state.page_step(1);
+        state.page_step(1);
+        state.page_step(1);
+        state.page_step(1);
+        state.page_step(1);
+        state.page_step(1);
+        state.page_step(1);
+        assert_eq!(state.scroll_top_px(), px(1700.));
+        state.page_step(1);
+        assert_eq!(
+            state.scroll_top_px(),
+            px(1700.),
+            "a step past the end moved"
+        );
+        state.scroll_to(ListOffset::default());
+        state.page_step(-1);
+        assert_eq!(
+            state.scroll_top_px(),
+            px(0.),
+            "a step before the start moved"
+        );
+    }
+
+    #[test]
+    fn snap_to_page_lands_on_a_boundary() {
+        let state = paged_page();
+        state.scroll_by(px(300.));
+        state.snap_to_page();
+        assert_eq!(state.scroll_top_px(), px(250.));
+        state.scroll_by(px(200.));
+        state.snap_to_page();
+        assert_eq!(state.scroll_top_px(), px(500.));
+    }
+
+    #[test]
+    fn the_wheel_accumulator_steps_once_per_gesture() {
+        use gpui::{ScrollSource, TouchPhase};
+        use std::time::Duration;
+        let state = paged_page();
+        let t0 = web_time::Instant::now();
+        let wheel = |dy: f32, at: web_time::Instant| {
+            state.0.borrow_mut().paged_scroll(
+                &scroll_event(dy, ScrollSource::Pointer, TouchPhase::Moved),
+                at,
+            )
+        };
+        assert!(!wheel(-39., t0), "39px stepped");
+        assert_eq!(state.scroll_top_px(), px(0.));
+        assert!(wheel(-1., t0), "40px did not step");
+        assert_eq!(state.scroll_top_px(), px(250.));
+        // The rest of the gesture is ignored, however large.
+        assert!(!wheel(-400., t0 + Duration::from_millis(10)));
+        assert_eq!(state.scroll_top_px(), px(250.));
+        // 150 ms still ends the gesture (the -400 renewed the still window to +160 ms):
+        // a fresh accumulation steps again.
+        assert!(!wheel(-30., t0 + Duration::from_millis(200)));
+        assert!(
+            wheel(-20., t0 + Duration::from_millis(210)),
+            "the second gesture did not step"
+        );
+        assert_eq!(state.scroll_top_px(), px(500.));
+        // And back up.
+        assert!(wheel(50., t0 + Duration::from_millis(500)));
+        assert_eq!(state.scroll_top_px(), px(250.));
+    }
+
+    #[test]
+    fn a_touch_swipe_turns_one_page_on_release_and_never_flings() {
+        use gpui::{ScrollSource, TouchPhase};
+        let state = paged_page();
+        let t0 = web_time::Instant::now();
+        let touch = |dy: f32, phase: TouchPhase| {
+            state
+                .0
+                .borrow_mut()
+                .paged_scroll(&scroll_event(dy, ScrollSource::Touch, phase), t0)
+        };
+        assert!(!touch(0., TouchPhase::Started));
+        assert!(!touch(-30., TouchPhase::Moved));
+        assert!(!touch(-30., TouchPhase::Moved));
+        assert_eq!(
+            state.scroll_top_px(),
+            px(0.),
+            "the page followed the finger"
+        );
+        assert!(
+            touch(0., TouchPhase::Ended),
+            "the release did not turn the page"
+        );
+        assert_eq!(state.scroll_top_px(), px(250.));
+        // The fling steps after the finger lifts move nothing.
+        assert!(!touch(-200., TouchPhase::Moved));
+        assert_eq!(state.scroll_top_px(), px(250.));
+        // A short swipe turns nothing.
+        assert!(!touch(0., TouchPhase::Started));
+        assert!(!touch(-20., TouchPhase::Moved));
+        assert!(!touch(0., TouchPhase::Ended));
+        assert_eq!(state.scroll_top_px(), px(250.));
+        // A cancelled pan commits nothing.
+        assert!(!touch(0., TouchPhase::Started));
+        assert!(!touch(-100., TouchPhase::Moved));
+        assert!(!touch(0., TouchPhase::Cancelled));
+        assert!(!touch(0., TouchPhase::Ended));
+        assert_eq!(state.scroll_top_px(), px(250.));
+        // A downward swipe turns back.
+        assert!(!touch(0., TouchPhase::Started));
+        assert!(!touch(60., TouchPhase::Moved));
+        assert!(touch(0., TouchPhase::Ended));
+        assert_eq!(state.scroll_top_px(), px(0.));
     }
 }

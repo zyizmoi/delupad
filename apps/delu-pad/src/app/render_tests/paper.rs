@@ -160,3 +160,142 @@ fn nothing_animates_in_paper_mode(cx: &mut TestAppContext) {
     );
     restore();
 }
+
+/// A long note of short paragraphs, for paging.
+fn long_note() -> String {
+    let mut text = String::from("# Parking\n");
+    for i in 0..80 {
+        text.push_str(&format!("\nParagraph {i} about parking quotas and rent.\n"));
+    }
+    text.push_str("\nThe last word.\n");
+    text
+}
+
+fn scroll_top(ws: &gpui::Entity<crate::app::Workspace>, cx: &mut gpui::VisualTestContext) -> f32 {
+    f32::from(ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("a note is open")
+            .read(cx)
+            .page
+            .scroll_top_px()
+    }))
+}
+
+fn wheel(cx: &mut gpui::VisualTestContext, dy: f32) {
+    cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(gpui::px(600.), gpui::px(500.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    cx.run_until_parked();
+}
+
+/// Paper On: a wheel gesture turns exactly one page, however hard it flings; the rest of
+/// the gesture moves nothing.
+#[gpui::test]
+fn a_wheel_gesture_turns_one_page(cx: &mut TestAppContext) {
+    let (ws, cx) = crate::app::render_tests::open_with_text(cx, &long_note());
+    draw(cx, &ws, (1000., 900.));
+    crate::design::paper::set(PaperPref::On, PowerSignals::NONE);
+    let at0 = scroll_top(&ws, cx);
+    wheel(cx, -30.);
+    assert_eq!(scroll_top(&ws, cx), at0, "30px turned a page");
+    wheel(cx, -30.);
+    let at1 = scroll_top(&ws, cx);
+    assert!(at1 > at0, "60px in one gesture did not turn a page");
+    wheel(cx, -400.);
+    assert_eq!(
+        scroll_top(&ws, cx),
+        at1,
+        "the same gesture turned a second page"
+    );
+    restore();
+}
+
+/// Paper On: a finger pan does not follow the finger; on release past 48px one page turns,
+/// and the fling steps after it move nothing.
+#[gpui::test]
+fn a_swipe_turns_one_page(cx: &mut TestAppContext) {
+    let (ws, cx) = crate::app::render_tests::open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    crate::design::paper::set(PaperPref::On, PowerSignals::NONE);
+    let at0 = scroll_top(&ws, cx);
+    let touch = |cx: &mut gpui::VisualTestContext, dy: f32, phase: gpui::TouchPhase| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(gpui::px(150.), gpui::px(500.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: phase,
+            source: gpui::ScrollSource::Touch,
+        });
+        cx.run_until_parked();
+    };
+    touch(cx, 0., gpui::TouchPhase::Started);
+    touch(cx, -30., gpui::TouchPhase::Moved);
+    touch(cx, -30., gpui::TouchPhase::Moved);
+    assert_eq!(scroll_top(&ws, cx), at0, "the page followed the finger");
+    touch(cx, 0., gpui::TouchPhase::Ended);
+    let at1 = scroll_top(&ws, cx);
+    assert!(at1 > at0, "the release did not turn a page");
+    touch(cx, -200., gpui::TouchPhase::Moved);
+    assert_eq!(scroll_top(&ws, cx), at1, "the fling turned another page");
+    restore();
+}
+
+/// Paper On: typing (here, a caret move) that takes the caret off the page steps the view
+/// so the caret's line is the second line of the page.
+#[gpui::test]
+fn typing_off_the_page_steps_the_view(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection};
+    let (ws, cx) = crate::app::render_tests::open_with_text(cx, &long_note());
+    draw(cx, &ws, (1000., 900.));
+    crate::design::paper::set(PaperPref::On, PowerSignals::NONE);
+    let ed = ws
+        .read_with(cx, |w, _| w.editor.clone())
+        .expect("a note is open");
+    // A paragraph well inside the note (the last page clamps to the note's end instead:
+    // its caret line cannot be second while the page fills from above).
+    let target = ed.update_in(cx, |e, window, cx| {
+        let mut blocks = Vec::new();
+        e.core.doc.for_each_block(|b| blocks.push(b.id));
+        let target = blocks[55];
+        let end = e.core.text_of(target).map_or(0, |t| t.text.chars().count());
+        e.core.sel = Selection::caret(Pos::new(target, end));
+        e.changed(window, cx);
+        target
+    });
+    draw(cx, &ws, (1000., 900.));
+    // The harness replays the cached editor between draws; notify so each refine frame
+    // re-lays the page at the new scroll (the real frame loop re-renders on refresh).
+    for _ in 0..6 {
+        ed.update(cx, |_, cx| cx.notify());
+        draw(cx, &ws, (1000., 900.));
+    }
+    ed.read_with(cx, |e, _| {
+        assert!(
+            e.page.scroll_top_px() > gpui::px(0.),
+            "the view did not step"
+        );
+        let view = e.page.viewport_bounds();
+        let bounds = e
+            .block_bounds
+            .borrow()
+            .get(&target)
+            .copied()
+            .expect("the target block is laid out");
+        let line = f32::from(bounds.size.height);
+        let below_top = f32::from(bounds.top() - view.top());
+        assert!(
+            below_top >= -1. && below_top < line * 2. + 4.,
+            "the caret line is not second on the page: {below_top}px under the top \
+             (bounds top {}, view top {}, scroll {}, line {line})",
+            f32::from(bounds.top()),
+            f32::from(view.top()),
+            f32::from(e.page.scroll_top_px())
+        );
+    });
+    restore();
+}
