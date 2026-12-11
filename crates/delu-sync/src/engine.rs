@@ -288,14 +288,14 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
         &self.session
     }
 
-    fn client(&mut self) -> Client<'_, R> {
-        Client::new(
+    fn client(&mut self) -> Result<Client<'_, R>, EngineError> {
+        Ok(Client::try_new(
             self.http,
             self.secrets,
             self.clock,
             self.config.clone(),
             self.rng,
-        )
+        )?)
     }
 
     async fn load_state(&self) -> Result<SyncState, EngineError> {
@@ -340,7 +340,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
     async fn signed_get(&mut self, path: &str) -> Result<Vec<u8>, EngineError> {
         let identity = self.session.identity.cloned();
         let response = self
-            .client()
+            .client()?
             .call_for_engine("GET", path, b"", Some(&identity), false)
             .await?;
         Ok(response.body)
@@ -349,7 +349,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
     /// One signed PUT of envelope bytes.
     async fn signed_put(&mut self, path: &str, body: &[u8]) -> Result<(), EngineError> {
         let identity = self.session.identity.cloned();
-        self.client()
+        self.client()?
             .call_for_engine("PUT", path, body, Some(&identity), false)
             .await?;
         Ok(())

@@ -167,7 +167,7 @@ impl Harness {
         rng: &'a mut R,
         device_name: &str,
     ) -> Client<'a, R> {
-        Client::new(
+        Client::try_new(
             &self.http,
             secrets,
             &self.clock,
@@ -178,6 +178,7 @@ impl Harness {
             },
             rng,
         )
+        .expect("valid test origin")
     }
 
     fn arm_manifest_failure(&self) {
@@ -291,6 +292,12 @@ fn pair_b(
         .expect("approve");
     futures::executor::block_on(b.collect_pairing(&progress, &identity_b)).expect("collect")
 }
+/// prepare + commit, returning the prepared vault (session head pinned).
+fn create_sync<R: RandomSource>(a: &mut Client<'_, R>) -> delu_sync::client::PreparedVault {
+    let mut prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
+    futures::executor::block_on(a.commit_create(&mut prepared)).expect("commit");
+    prepared
+}
 
 #[test]
 fn offline_edits_converge_and_clean_merge() {
@@ -302,7 +309,7 @@ fn offline_edits_converge_and_clean_merge() {
     let mut rng_b = LcgRandom::new(22);
     seed(&vault_a, "a.md", b"start\nmid\nend\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
@@ -360,7 +367,7 @@ fn concurrent_same_line_conflict_copy() {
     let mut rng_b = LcgRandom::new(22);
     seed(&vault_a, "a.md", b"line\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
@@ -420,7 +427,7 @@ fn edit_beats_delete() {
     let mut rng_b = LcgRandom::new(22);
     seed(&vault_a, "a.md", b"keep me\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
@@ -481,7 +488,7 @@ fn jsonl_union_preserves_unknown_event() {
         b"{\"event_id\":\"a\",\"type\":\"created\",\"at\":1}\n",
     );
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
@@ -608,7 +615,7 @@ fn typing_during_round_is_skipped_then_uploads() {
     let mut rng_b = LcgRandom::new(22);
     seed(&vault_a.inner, "a.md", b"v1\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
@@ -696,7 +703,7 @@ fn unknown_manifest_version_stops_push_and_rollback_is_refused() {
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let vault_id = created.session.vault_id;
     let session_b = pair_b(
         &h,
@@ -791,7 +798,7 @@ fn unknown_manifest_field_survives_next_publish() {
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let vault_id = created.session.vault_id;
     let session_b = pair_b(
         &h,
@@ -894,7 +901,7 @@ fn kill_resume_resends_sealed_manifest_once() {
     let vault_a = MemoryVault::new();
     let mut rng_a = LcgRandom::new(11);
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let vault_id = created.session.vault_id;
     let mut ea = engine(
         &h,
@@ -950,7 +957,7 @@ fn rename_duplicate_id_and_epoch_max() {
     seed(&vault_a, "note.md", b"---\nid: abc\n---\nbody\n");
     seed(&vault_a, ".delu/format.json", b"{\"epoch\":5}\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
@@ -1014,7 +1021,7 @@ fn both_added_identical_no_conflict_copy() {
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
-    let created = futures::executor::block_on(client_a.create_vault()).expect("create");
+    let created = create_sync(&mut client_a);
     let session_b = pair_b(
         &h,
         &secrets_a,
