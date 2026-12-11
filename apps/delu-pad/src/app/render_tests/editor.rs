@@ -1071,10 +1071,10 @@ fn assert_title_full_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext, siz
     draw(cx, ws, size);
     let glyphs: Vec<(usize, gpui::Bounds<gpui::Pixels>)> = gpui::take_glyph_probe()
         .into_iter()
-        .filter(|(tag, _, _, _, index, _, _, _)| {
+        .filter(|(tag, _, _, _, index, ..)| {
             *tag == delu_doc::editor::core::TITLE.0 && *index != usize::MAX
         })
-        .map(|(_, _, _, _, index, origin, advance, line_height)| {
+        .map(|(_, _, _, _, index, origin, advance, line_height, ..)| {
             (
                 index,
                 gpui::Bounds::new(origin, gpui::size(advance, line_height)),

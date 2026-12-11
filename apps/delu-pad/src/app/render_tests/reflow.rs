@@ -547,7 +547,7 @@ fn the_first_frame_of_a_rewrap_paints_the_old_wrap(cx: &mut TestAppContext) {
         }
     }
     let mut checked = 0;
-    for (tag, _, _, _, index, origin, _, _) in entries {
+    for (tag, _, _, _, index, origin, ..) in entries {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
@@ -608,7 +608,7 @@ fn motion_off_snaps_the_words_to_their_new_places(cx: &mut TestAppContext) {
         }
     }
     let mut checked = 0;
-    for (tag, _, _, _, index, origin, _, _) in entries {
+    for (tag, _, _, _, index, origin, ..) in entries {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
@@ -684,7 +684,7 @@ fn a_viewport_change_paints_its_first_frame_where_the_last_one_was(cx: &mut Test
         "the change frame did not take the new column: {old_box:?} -> {new_box:?}"
     );
     let mut checked = 0;
-    for (tag, _, _, _, index, origin, _, _) in entries {
+    for (tag, _, _, _, index, origin, ..) in entries {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
@@ -3036,7 +3036,7 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
             // last paint of a glyph wins (a resize frame may paint the column twice)
             let mut by_index: std::collections::HashMap<(u64, usize), (f32, f32)> =
                 std::collections::HashMap::new();
-            for (tag, _, _, _, index, origin, advance, _) in &taken {
+            for (tag, _, _, _, index, origin, advance, ..) in &taken {
                 if *index != usize::MAX {
                     by_index.insert((*tag, *index), (f32::from(origin.x), f32::from(*advance)));
                 }
@@ -3102,7 +3102,7 @@ fn a_resize_streams_without_piling_or_dropping_blocks(cx: &mut TestAppContext) {
         gpui::start_glyph_probe();
         draw(cx, ws, size);
         let mut by_tag: GlyphMap = std::collections::BTreeMap::new();
-        for (tag, _, _, _, index, origin, advance, lh) in gpui::take_glyph_probe() {
+        for (tag, _, _, _, index, origin, advance, lh, ..) in gpui::take_glyph_probe() {
             if index != usize::MAX {
                 by_tag
                     .entry(tag)
