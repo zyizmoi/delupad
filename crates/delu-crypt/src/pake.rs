@@ -82,10 +82,45 @@ pub trait ManualPake {
     ) -> Result<Zeroizing<[u8; 32]>, Error>;
 }
 
+/// Length of a generated manual-entry code, in digits (review M4).
+pub const MANUAL_CODE_LEN: usize = 8;
+
+fn check_code(code: &[u8]) -> Result<(), Error> {
+    if code.len() < MANUAL_CODE_LEN {
+        return Err(Error::BadPakeMessage);
+    }
+    Ok(())
+}
+
+/// Generates a manual-entry code: [`MANUAL_CODE_LEN`] decimal digits drawn
+/// from `rng` with rejection sampling (no modulo bias). The existing device
+/// shows it (grouped for reading, e.g. `1234 5678`); the joiner types it and
+/// both sides [`normalize_manual_code`] and start the PAKE with it. Codes
+/// below [`MANUAL_CODE_LEN`] bytes are refused by both PAKE starts.
+///
+/// # Errors
+/// [`Error::Random`] if the entropy source fails or keeps landing in the
+/// rejection range.
+pub fn generate_manual_code<R: RandomSource>(rng: &mut R) -> Result<String, Error> {
+    // Largest multiple of 10^8 in u32 range: draws at or above it retry.
+    const BOUND: u32 = 4_294_000_000;
+    for _ in 0..1000 {
+        let mut bytes = Zeroizing::new([0u8; 4]);
+        rng.fill(&mut *bytes)?;
+        let value = u32::from_le_bytes(*bytes);
+        if value < BOUND {
+            return Ok(format!("{:08}", value % 100_000_000));
+        }
+    }
+    Err(Error::Random(delu_ports::PortError::Unsupported(
+        "manual code draw kept rejecting".into(),
+    )))
+}
+
 /// Normalizes a typed manual-entry code for use as the PAKE password:
-/// removes ASCII whitespace and `-`, and nothing else. Both devices must
-/// normalize identically; the comparison the person makes is against the
-/// code the existing device shows, separators and all.
+/// ASCII-uppercase folding, then removes whitespace and `-`. Both devices
+/// must normalize identically; the comparison the person makes is against
+/// the code the existing device shows, separators and all.
 ///
 /// ```
 /// use delu_crypt::normalize_manual_code;
@@ -94,6 +129,7 @@ pub trait ManualPake {
 #[must_use]
 pub fn normalize_manual_code(code: &str) -> Vec<u8> {
     code.bytes()
+        .map(|b| b.to_ascii_uppercase())
         .filter(|b| !b.is_ascii_whitespace() && *b != b'-')
         .collect()
 }
@@ -186,6 +222,7 @@ impl ManualPake for Spake2Pake {
         code: &[u8],
         ctx: PairContext,
     ) -> Result<(Self::InitiatorState, Vec<u8>), Error> {
+        check_code(code)?;
         let failed = Cell::new(None::<PortError>);
         let (id_a, id_b) = identities(ctx);
         let (state, message) = Spake2::<Ed25519Group>::start_a_with_rng(
@@ -208,6 +245,7 @@ impl ManualPake for Spake2Pake {
         code: &[u8],
         ctx: PairContext,
     ) -> Result<(Self::ResponderState, Vec<u8>), Error> {
+        check_code(code)?;
         let failed = Cell::new(None::<PortError>);
         let (id_a, id_b) = identities(ctx);
         let (state, message) = Spake2::<Ed25519Group>::start_b_with_rng(
@@ -291,12 +329,14 @@ mod tests {
     fn wrong_sides_and_tampered_messages_fail() {
         let mut rng_a = SequenceRandomSource::repeated(3);
         let mut rng_b = SequenceRandomSource::repeated(4);
-        let (state_a, msg_a) = Spake2Pake::start_initiator(&mut rng_a, b"code", ctx()).expect("a");
-        let (state_b, msg_b) = Spake2Pake::start_responder(&mut rng_b, b"code", ctx()).expect("b");
+        let (state_a, msg_a) =
+            Spake2Pake::start_initiator(&mut rng_a, b"code1234", ctx()).expect("a");
+        let (state_b, msg_b) =
+            Spake2Pake::start_responder(&mut rng_b, b"code1234", ctx()).expect("b");
         // Feeding each side its own message (wrong side byte) is refused.
         let saved_a = state_a;
         let (state_a2, _again) =
-            Spake2Pake::start_initiator(&mut SequenceRandomSource::repeated(5), b"code", ctx())
+            Spake2Pake::start_initiator(&mut SequenceRandomSource::repeated(5), b"code1234", ctx())
                 .expect("a2");
         assert_eq!(
             Spake2Pake::finish_initiator(saved_a, &msg_a),
@@ -309,7 +349,7 @@ mod tests {
         let _ = state_a2;
         // Truncated message.
         let (state_a3, _) =
-            Spake2Pake::start_initiator(&mut SequenceRandomSource::repeated(6), b"code", ctx())
+            Spake2Pake::start_initiator(&mut SequenceRandomSource::repeated(6), b"code1234", ctx())
                 .expect("a3");
         assert_eq!(
             Spake2Pake::finish_initiator(state_a3, &msg_b[..10]),
@@ -321,7 +361,7 @@ mod tests {
     fn empty_source_is_refused_not_zero_filled() {
         let mut rng = SequenceRandomSource::new(Vec::<u8>::new());
         assert!(matches!(
-            Spake2Pake::start_initiator(&mut rng, b"code", ctx()),
+            Spake2Pake::start_initiator(&mut rng, b"code1234", ctx()),
             Err(Error::Random(_))
         ));
     }
@@ -330,5 +370,18 @@ mod tests {
     fn normalize_code() {
         assert_eq!(normalize_manual_code("12 34-56\t78"), b"12345678");
         assert_eq!(normalize_manual_code(""), b"");
+    }
+
+    #[test]
+    fn short_codes_are_refused_and_generated_codes_parse() {
+        let mut rng = SequenceRandomSource::repeated(3);
+        assert!(matches!(
+            Spake2Pake::start_initiator(&mut rng, b"short", ctx()),
+            Err(Error::BadPakeMessage)
+        ));
+        let mut rng = SequenceRandomSource::new(vec![0x2Au8, 0, 0, 0]);
+        let code = generate_manual_code(&mut rng).expect("code");
+        assert_eq!(code, "00000042");
+        assert_eq!(normalize_manual_code("0000 0042"), code.as_bytes());
     }
 }
