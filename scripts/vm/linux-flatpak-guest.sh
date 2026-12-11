@@ -80,9 +80,13 @@ for _ in $(seq 1 15); do
   sleep 1
 done
 export WAYLAND_DISPLAY
+export XDG_CURRENT_DESKTOP=sway
 DBUS_ADDR=$(dbus-daemon --session --fork --print-address 2>/dev/null || true)
 export DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR"
 gnome-keyring-daemon --start --components=secrets > "$OUT/keyring.log" 2>&1 || true
+# Portal frontend up front (activation races were flaky in this session).
+/usr/libexec/xdg-desktop-portal > "$OUT/xdg-portal.log" 2>&1 &
+sleep 2
 log "display $WAYLAND_DISPLAY sway $SWAY_PID sock $SWAY_SOCK"
 
 ydotoold -s "$WORK/yd.sock" > "$OUT/ydotoold.log" 2>&1 &
@@ -138,7 +142,9 @@ for attempt in 1 2; do
   [ "$attempt" = 1 ] || wtype_key -M ctrl -M shift -k o -m shift -m ctrl
   for _ in $(seq 1 45); do
     sleep 1
-    if swaymsg -t get_tree 2>/dev/null | grep -qiE 'open folder|add to sidebar'; then dlg_seen=1; break; fi
+    tree=$(swaymsg -t get_tree 2>/dev/null || true)
+    printf '%s' "$tree" | grep -o '"name": "[^"]*"' >> "$OUT/tree-names.log" || true
+    if printf '%s' "$tree" | grep -qiE 'open folder|add to sidebar'; then dlg_seen=1; break; fi
   done
   [ "$dlg_seen" = 1 ] && break
   warn "portal dialog not seen (attempt $attempt)"
