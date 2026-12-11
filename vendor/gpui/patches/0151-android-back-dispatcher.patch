@@ -1,0 +1,193 @@
+android-back-dispatcher
+
+TODO: describe what this changes and why.
+
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index 6a0d64c50901605304415cb0f3e632d046a19fe6..aa4572c3c24a4411464b6db7ee09a0bd7fb3e7ea 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -3,6 +3,7 @@
+ // them under `crate::android::*` so the `Platform` impl in `platform.rs` can
+ // say `super::AndroidWindow` etc.
+ mod app;
++mod back_dispatch;
+ #[cfg(feature = "trace-slices")]
+ mod atrace;
+ mod bell;
+diff --git a/crates/gpui_platform_android/src/android/back_dispatch.rs b/crates/gpui_platform_android/src/android/back_dispatch.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0cf274bd9c8b905962a37909e25b08a16e527cb4
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/back_dispatch.rs
+@@ -0,0 +1,88 @@
++//! System Back ingress (delu 0151): the host Activity's single
++//! `OnBackPressedCallback` (registered in its `onCreate`; see the app's
++//! `MainActivity`) forwards each committed Back here over JNI, and the
++//! enabled flag travels the other way. The callback runs on the JVM main
++//! thread while GPUI's window lives on the `android_main` thread, so events
++//! queue process-wide (the pickers' registry precedent — one window per
++//! process in practice) and the run loop drains them on the app thread;
++//! the push wakes that loop through android-activity's waker. Phase 1
++//! carries commits only; predictive progress events join this queue in a
++//! later step without changing the drain.
++
++use std::collections::VecDeque;
++use std::sync::Mutex;
++
++use anyhow::{Context as _, Result};
++use jni::{
++    EnvUnowned, jni_sig, jni_str,
++    objects::{JClass, JValue},
++};
++
++use super::android_app;
++use super::jni_glue::with_activity;
++
++/// One committed system Back, delivered on the app thread by the run loop.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum BackEvent {
++    Invoked,
++}
++
++static QUEUE: Mutex<VecDeque<BackEvent>> = Mutex::new(VecDeque::new());
++
++/// Queue one event from any thread and wake the app thread's looper.
++pub(crate) fn push(event: BackEvent) {
++    QUEUE
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner())
++        .push_back(event);
++    if let Some(app) = android_app() {
++        app.create_waker().wake();
++    }
++}
++
++/// Take every queued event, oldest first. Called on the app thread.
++pub(crate) fn take_all() -> Vec<BackEvent> {
++    QUEUE
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner())
++        .drain(..)
++        .collect()
++}
++
++/// Tell the host callback whether the app would handle Back now. The host
++/// method hops to the UI thread itself (`Activity.runOnUiThread`).
++pub(crate) fn set_activity_back_enabled(enabled: bool) {
++    let Some(app) = android_app() else {
++        return;
++    };
++    let result: Result<()> = with_activity(&app, |env, activity| {
++        env.call_method(
++            activity,
++            jni_str!("setDeluBackEnabled"),
++            jni_sig!((enabled: jboolean) -> void),
++            &[JValue::Bool(enabled)],
++        )
++        .context("Activity.setDeluBackEnabled")?;
++        Ok(())
++    });
++    if let Err(error) = result {
++        log::warn!("android back: enabling the host callback failed: {error:#}");
++    }
++}
++
++/// JNI entry point invoked by the host Activity's `OnBackPressedCallback`
++/// (`handleOnBackPressed`), forwarded through
++/// `dev.zed.gpui.NativeBridge.onBackPressed`.
++///
++/// # Safety
++///
++/// Only ever called by the JVM through the matching `native` declaration in
++/// `dev.zed.gpui.NativeBridge`; we touch no JNI objects, so the
++/// `EnvUnowned` needs no `with_env` round-trip.
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onBackPressed<'caller>(
++    _unowned_env: EnvUnowned<'caller>,
++    _class: JClass<'caller>,
++) {
++    push(BackEvent::Invoked);
++}
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index f65cd9f0784932db4e87236866011fbf4ebfa9f8..dfa37ae0f28af6fe4120869a5d2b4f53619fed15 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -364,6 +364,10 @@ impl Platform for AndroidPlatform {
+             // to android-activity, so user code that wraps blocking work in
+             // `cx.spawn(...)` makes progress promptly.
+             self.main_mailbox.drain();
++            // delu 0151: system Back commits queued from the JVM main thread.
++            if let Some(window) = self.window.borrow().as_ref() {
++                window.drain_back_events();
++            }
+ 
+             // Surface is alive: run the user's launch closure before the loop can block, in
+             // case `InitWindow` was delivered before `run` started.
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index 493e314784f7ce531cb865736415c3ac22593211..3fe207f4d36ff870683ec93a7fc7c3f6c244876e 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -580,20 +580,41 @@ impl AndroidWindow {
+         true
+     }
+ 
+-    /// The system Back action: the app's back handler when it declared one is enabled
+-    /// (acted on at press), else not handled.
+-    fn dispatch_back(&self, pressed: bool) -> bool {
+-        if !self.state.borrow().back_enabled {
+-            return false;
++    /// The system Back action no longer arrives as a key event: the host
++    /// Activity's `OnBackPressedCallback` owns it (delu 0151, queued through
++    /// `back_dispatch` and run by [`Self::drain_back_events`]). A Back key
++    /// that still reaches the glue (pre-dispatcher delivery on API < 33,
++    /// hardware keys) stays unhandled so the framework continues to
++    /// `ComponentActivity.onBackPressed()` and the dispatcher; consuming it
++    /// here would swallow the press before the callback — and, at the root,
++    /// the system's own handling — ever sees it.
++    fn dispatch_back(&self, _pressed: bool) -> bool {
++        false
++    }
++
++    /// Run queued system Back events (delu 0151) on this thread: the host
++    /// callback queued them from the JVM main thread; the run loop calls
++    /// this after each wake.
++    pub(crate) fn drain_back_events(&self) {
++        let events = super::back_dispatch::take_all();
++        if events.is_empty() {
++            return;
+         }
+-        if pressed {
+-            invoke_callback(self, |callbacks| {
+-                if let Some(back) = callbacks.back.as_mut() {
+-                    back();
++        for event in events {
++            match event {
++                super::back_dispatch::BackEvent::Invoked => {
++                    invoke_callback(self, |callbacks| {
++                        if let Some(back) = callbacks.back.as_mut() {
++                            back();
++                        }
++                    });
+                 }
+-            });
++            }
++        }
++        self.frame_demand.store(true, Ordering::Release);
++        if let Some(waker) = &self.waker {
++            waker.wake();
+         }
+-        true
+     }
+ 
+     /// Translate an android-activity `TextInputState` (the IME's view of the
+@@ -1617,6 +1638,10 @@ impl PlatformWindow for AndroidWindow {
+ 
+     fn set_back_enabled(&self, enabled: bool) {
+         self.state.borrow_mut().back_enabled = enabled;
++        // delu 0151: the host Activity's OnBackPressedCallback is the real
++        // gate — without this the framework never offers Back to the app,
++        // and the system handles it (IME hide, back-to-home) instead.
++        super::back_dispatch::set_activity_back_enabled(enabled);
+     }
+ 
+     fn show_soft_keyboard(&self) {

@@ -580,20 +580,41 @@ impl AndroidWindow {
         true
     }
 
-    /// The system Back action: the app's back handler when it declared one is enabled
-    /// (acted on at press), else not handled.
-    fn dispatch_back(&self, pressed: bool) -> bool {
-        if !self.state.borrow().back_enabled {
-            return false;
+    /// The system Back action no longer arrives as a key event: the host
+    /// Activity's `OnBackPressedCallback` owns it (delu 0151, queued through
+    /// `back_dispatch` and run by [`Self::drain_back_events`]). A Back key
+    /// that still reaches the glue (pre-dispatcher delivery on API < 33,
+    /// hardware keys) stays unhandled so the framework continues to
+    /// `ComponentActivity.onBackPressed()` and the dispatcher; consuming it
+    /// here would swallow the press before the callback — and, at the root,
+    /// the system's own handling — ever sees it.
+    fn dispatch_back(&self, _pressed: bool) -> bool {
+        false
+    }
+
+    /// Run queued system Back events (delu 0151) on this thread: the host
+    /// callback queued them from the JVM main thread; the run loop calls
+    /// this after each wake.
+    pub(crate) fn drain_back_events(&self) {
+        let events = super::back_dispatch::take_all();
+        if events.is_empty() {
+            return;
         }
-        if pressed {
-            invoke_callback(self, |callbacks| {
-                if let Some(back) = callbacks.back.as_mut() {
-                    back();
+        for event in events {
+            match event {
+                super::back_dispatch::BackEvent::Invoked => {
+                    invoke_callback(self, |callbacks| {
+                        if let Some(back) = callbacks.back.as_mut() {
+                            back();
+                        }
+                    });
                 }
-            });
+            }
         }
-        true
+        self.frame_demand.store(true, Ordering::Release);
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
     }
 
     /// Translate an android-activity `TextInputState` (the IME's view of the
@@ -1617,6 +1638,10 @@ impl PlatformWindow for AndroidWindow {
 
     fn set_back_enabled(&self, enabled: bool) {
         self.state.borrow_mut().back_enabled = enabled;
+        // delu 0151: the host Activity's OnBackPressedCallback is the real
+        // gate — without this the framework never offers Back to the app,
+        // and the system handles it (IME hide, back-to-home) instead.
+        super::back_dispatch::set_activity_back_enabled(enabled);
     }
 
     fn show_soft_keyboard(&self) {

@@ -48,6 +48,9 @@ pub(crate) struct TouchLayer {
     /// The on-screen keyboard was up at the last frame. It coming back is the "next tap in the
     /// text" that clears `dismissed` (the tap that shows the IME again).
     kbd: bool,
+    /// The keyboard toolbar's scrolling part, tracked so its edges can fade where keys
+    /// remain beyond them (design-notes 11.8).
+    kb_toolbar_scroll: gpui::ScrollHandle,
     /// The selection's ends as of the last paint: the editor's layout exists only after it paints.
     geo: Rc<Cell<Option<TouchGeometry>>>,
     /// The check controls: where they painted, which one the finger is on, and the reader's state.
@@ -74,6 +77,13 @@ pub(crate) struct MobileUi {
     /// the drawer had taken it down). Same reason as [`Self::keyboard_hides`].
     #[cfg(test)]
     pub(crate) keyboard_requests: u32,
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "Android Back enablement cache (delu 0151)")
+    )]
+    /// Android Back enablement last pushed to the platform (delu 0151): `None` until the
+    /// first sync, so install always sends once.
+    pub(crate) back_enabled: Option<bool>,
     /// The drawer was open at the last frame: it opens onto the current note's row once.
     pub(crate) drawer_shown: bool,
     /// The drawer is in its first frame of opening.
@@ -191,6 +201,7 @@ impl TouchLayer {
             lift_token: 0,
             dismissed: false,
             kbd: false,
+            kb_toolbar_scroll: gpui::ScrollHandle::new(),
             geo: Rc::default(),
             check,
             check_touch: None,
@@ -991,7 +1002,13 @@ impl Render for TouchLayer {
                     .left_0()
                     .w_full()
                     .top(px(toolbar::top_for(bottom_y)))
-                    .child(toolbar::toolbar(mode, &[], check, press)),
+                    .child(toolbar::toolbar(
+                        mode,
+                        &[],
+                        check,
+                        press,
+                        self.kb_toolbar_scroll.clone(),
+                    )),
             );
         }
         root

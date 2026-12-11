@@ -364,6 +364,10 @@ impl Platform for AndroidPlatform {
             // to android-activity, so user code that wraps blocking work in
             // `cx.spawn(...)` makes progress promptly.
             self.main_mailbox.drain();
+            // delu 0151: system Back commits queued from the JVM main thread.
+            if let Some(window) = self.window.borrow().as_ref() {
+                window.drain_back_events();
+            }
 
             // Surface is alive: run the user's launch closure before the loop can block, in
             // case `InitWindow` was delivered before `run` started.

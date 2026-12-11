@@ -22,6 +22,11 @@ public class MainActivity extends GameActivity {
         System.loadLibrary("delu_pad");
     }
 
+    // The one system-Back callback (delu 0151): enabled from Rust exactly while the app has
+    // in-app Back work and the IME is down; while disabled the system owns Back (IME hide,
+    // predictive back-to-home). Commits forward to native; see NativeBridge.onBackPressed.
+    private androidx.activity.OnBackPressedCallback deluBackCallback;
+
 
 
     @Override
@@ -36,8 +41,28 @@ public class MainActivity extends GameActivity {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
         super.onCreate(savedInstanceState);
+        // System Back (delu 0151): one callback, added last so it wins over the fragment
+        // manager's; starts disabled — Rust enables it while the app has Back work of its
+        // own (and the IME is down). Disabled, the system runs Back itself.
+        deluBackCallback = new androidx.activity.OnBackPressedCallback(false) {
+            @Override
+            public void handleOnBackPressed() {
+                NativeBridge.onBackPressed();
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, deluBackCallback);
         // A display handed over during onCreate (fold, rotation) reports again.
         reportDisplayRefreshRate();
+    }
+
+    // delu 0151: called from Rust (gpui_platform_android back_dispatch) with the app's current
+    // Back enablement. The dispatcher wants main-thread calls, so hop unconditionally.
+    public void setDeluBackEnabled(boolean enabled) {
+        androidx.activity.OnBackPressedCallback callback = deluBackCallback;
+        if (callback == null) {
+            return;
+        }
+        runOnUiThread(() -> callback.setEnabled(enabled));
     }
 
     /**

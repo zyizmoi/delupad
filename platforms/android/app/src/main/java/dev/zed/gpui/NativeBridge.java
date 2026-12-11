@@ -30,6 +30,25 @@ public final class NativeBridge {
     public static native void onActivityResult(int requestCode, int resultCode, Intent data);
 
     /**
+     * Forwarded from the host Activity's single `OnBackPressedCallback`
+     * (`handleOnBackPressed`) — delu 0151. The native implementation lives
+     * in `gpui_platform_android` (`back_dispatch`) and queues the commit for
+     * the app thread. The host wires it in its `onCreate`, e.g.:
+     *
+     *     getOnBackPressedDispatcher().addCallback(this,
+     *         new OnBackPressedCallback(false) {
+     *             @Override public void handleOnBackPressed() {
+     *                 NativeBridge.onBackPressed();
+     *             }
+     *         });
+     *
+     * Enablement travels the other way: native calls the host's
+     * `setDeluBackEnabled(boolean)`, which flips that callback's enabled
+     * state on the UI thread.
+     */
+    public static native void onBackPressed();
+
+    /**
      * Reports the display's maximum supported refresh rate in Hz (from
      * `Display.getSupportedModes()`). The native implementation lives in
      * `gpui_platform_android` (`delu` patch 0107): it paces frames at that rate while

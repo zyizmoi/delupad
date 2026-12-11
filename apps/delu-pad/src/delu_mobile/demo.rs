@@ -93,12 +93,14 @@ fn toolbar_stills() -> AnyElement {
             &[super::toolbar::ToolKey::Redo],
             super::toolbar::CheckKey::default(),
             noop(),
+            crate::design::scroll::handle("kb-toolbar-demo-full"),
         ))
         .child(toolbar(
             ToolbarMode::Reduced,
             &[super::toolbar::ToolKey::Redo],
             super::toolbar::CheckKey::default(),
             noop(),
+            crate::design::scroll::handle("kb-toolbar-demo-reduced"),
         ))
         .into_any_element()
 }
