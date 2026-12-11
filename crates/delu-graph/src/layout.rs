@@ -495,7 +495,7 @@ impl Layout {
         let saved_mask: Vec<bool> = pos.iter().map(Option::is_some).collect();
 
         // Area centres: the mean of the members' saved positions, or the area level's layout.
-        let areas = Self::area_centres(input, &edges, &pos, &cfg, &mut rng);
+        let areas = Self::area_centres(input, &edges, &pos, &cfg);
         let area_of = |i: usize| input.area_of.get(i).copied().flatten().map(|a| a as usize);
 
         // Place the notes with no saved position: near their placed neighbours, else in their area.
@@ -603,7 +603,6 @@ impl Layout {
         edges: &[(u32, u32, f32)],
         pos: &[Option<Point>],
         cfg: &LayoutConfig,
-        rng: &mut Rng,
     ) -> Vec<Point> {
         let count = input
             .area_of
@@ -703,8 +702,14 @@ impl Layout {
             settled: false,
             tree: Tree::default(),
         };
-        let _ = rng;
-        while upper.step(16) != Progress::Settled {}
+        // Bounded: at most 512 steps of 16 ticks. The area count is already capped
+        // (cfg.max_areas), and an unsettled upper level still gives usable centres;
+        // running to settled here would make `start` unbounded work.
+        for _ in 0..512 {
+            if upper.step(16) == Progress::Settled {
+                break;
+            }
+        }
         upper.pos
     }
 
