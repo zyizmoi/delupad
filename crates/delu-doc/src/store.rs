@@ -1300,7 +1300,7 @@ fn decoded(text: &str) -> String {
 /// crash can leave an old, empty or torn copy, which its reader discards.
 fn not_written(path: &Path) -> anyhow::Error {
     anyhow::anyhow!(
-        "{}还在 iCloud 上没有下载，没有写入，以免覆盖其他设备的内容",
+        "{} is still only in iCloud and wasn't written, so as not to overwrite another device's data",
         path.file_name()
             .map(|n| n.to_string_lossy())
             .unwrap_or_default()
@@ -1353,7 +1353,7 @@ fn held(path: &Path) -> bool {
 
 /// The warning for a file of the library's own passed over by `hold_dataless`.
 pub(crate) fn not_downloaded(what: &str) -> String {
-    format!("{what}还在 iCloud 上没有下载，这次没有读取")
+    format!("{what} is still only in iCloud and wasn't read this time")
 }
 
 /// Read a JSON index written by `save_json`. A file that exists but does not
@@ -1373,7 +1373,7 @@ fn load_json<T: serde::de::DeserializeOwned + Default>(
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
         Err(e) => {
-            warnings.push(format!("无法读取{what}：{e}"));
+            warnings.push(format!("Could not read {what}: {e}"));
             return T::default();
         }
     };
@@ -1391,11 +1391,13 @@ fn load_json<T: serde::de::DeserializeOwned + Default>(
         .and_then(|b| serde_json::from_slice(&b).ok())
     {
         Some(v) => {
-            warnings.push(format!("{what}已损坏，已从备份恢复（原文件保留为 {name}）"));
+            warnings.push(format!(
+                "{what} was damaged and restored from backup (original retained as {name})."
+            ));
             v
         }
         None => {
-            warnings.push(format!("{what}已损坏且没有可用备份，部分文档的置顶、排序等信息已重置（原文件保留为 {name}）"));
+            warnings.push(format!("{what} was damaged with no usable backup. Some pins, order and other information were reset (original retained as {name})."));
             T::default()
         }
     }
@@ -1531,10 +1533,16 @@ pub const EXPORT_FILE_LIMIT: u64 = 256 * 1024 * 1024;
 pub fn read_bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>> {
     use std::io::Read;
     let file = crate::vfs::File::open(path)?;
-    anyhow::ensure!(file.metadata()?.len() <= limit, "文件超过导出大小限制");
+    anyhow::ensure!(
+        file.metadata()?.len() <= limit,
+        "File exceeds the export size limit"
+    );
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;
-    anyhow::ensure!(bytes.len() as u64 <= limit, "文件超过导出大小限制");
+    anyhow::ensure!(
+        bytes.len() as u64 <= limit,
+        "File exceeds the export size limit"
+    );
     Ok(bytes)
 }
 
@@ -1598,10 +1606,11 @@ fn local_base(root: &Path) -> PathBuf {
     }
 }
 
-const BAD_ID: &str = "无效的文档编号";
-const FROM_OUTSIDE: &str = "恢复的文档原是文档库以外的文件，已放进文档库";
+const BAD_ID: &str = "Invalid note ID";
+const FROM_OUTSIDE: &str =
+    "The restored note was a file outside the library; it was put in the library";
 /// A 回收站 entry, or where it would go back to, that leads out of the library.
-const OUTSIDE: &str = "回收站中的这项内容指向文档库以外，未恢复";
+const OUTSIDE: &str = "This Trash item points outside the library and was not restored";
 
 /// Whether `id` (read from an index or a 回收站 record another copy wrote) can name a
 /// file: a UUID, or one plain file name (no separator, no `.`, no device name).
@@ -2402,7 +2411,7 @@ impl Store {
 
     /// `open_top_folder` for top-level folder `key` (see `open_at_as`).
     pub fn open_top_folder_as(root: &Path, key: &str) -> Result<Self> {
-        anyhow::ensure!(root.fs_is_dir(), "找不到这个文件夹");
+        anyhow::ensure!(root.fs_is_dir(), "Folder not found");
         Self::open_at_as(root.to_path_buf(), key)
     }
 
@@ -2551,7 +2560,7 @@ impl Store {
             let format = reread::<FormatMarker>(&root.join("format.json")).map_or(0, |m| m.format);
             anyhow::ensure!(
                 format <= FORMAT,
-                "这个文档库由更新版本的 Delu Pad 创建，请升级后再打开"
+                "This library was created by a newer version of Delu Pad; please upgrade before opening it"
             );
             if !root.join("format.json").fs_exists() {
                 write_atomic(
@@ -2573,21 +2582,23 @@ impl Store {
             let found = match crate::vfs::read(&marker) {
                 Ok(b) => Some(serde_json::from_slice::<FormatMarker>(&b).map_err(|e| {
                     anyhow::anyhow!(
-                        "文档库的格式文件已损坏，未打开：{}（{e}）",
+                        "The library's format file is damaged and was not opened: {} ({e})",
                         marker.display()
                     )
                 })?),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => {
                     return Err(anyhow::anyhow!(
-                        "无法读取文档库的格式文件：{}（{e}）",
+                        "Could not read the library's format file: {} ({e})",
                         marker.display()
                     ));
                 }
             };
             match found {
                 Some(m) if m.format > FORMAT => {
-                    anyhow::bail!("这个文档库由更新版本的 Delu Pad 创建，请升级后再打开")
+                    anyhow::bail!(
+                        "This library was created by a newer version of Delu Pad; please upgrade before opening it"
+                    )
                 }
                 // Moved to the new layout; what was left of the old one is set aside.
                 Some(m) => {
@@ -2613,7 +2624,7 @@ impl Store {
                         && sync_of(&root) == SyncService::Local
                         && let Err(e) = Self::upgrade_meta(&root, &me, &mut warnings)
                     {
-                        warnings.push(format!("无法升级文档索引：{e}"));
+                        warnings.push(format!("Could not upgrade the note index: {e}"));
                     }
                 }
                 None => {
@@ -2642,12 +2653,12 @@ impl Store {
             && Self::format_at(&root) >= 6
             && let Err(e) = Self::tend_meta(&root, &me, key, &mut warnings)
         {
-            warnings.push(format!("无法整理文档索引：{e}"));
+            warnings.push(format!("Could not clean up the note index: {e}"));
         }
         let base = if flat { root.clone() } else { internal.clone() };
         let trash = checked_trash(load_json(
             &base.join("trash").join("index.json"),
-            "回收站索引",
+            "Trash index",
             &mut warnings,
         ));
         let v5 = !flat && Self::format_at(&root) >= 5;
@@ -2700,7 +2711,7 @@ impl Store {
             v4_stars: Default::default(),
         };
         if flat {
-            store.index = load_json(&base.join("index.json"), "文档索引", &mut store.warnings);
+            store.index = load_json(&base.join("index.json"), "Note index", &mut store.warnings);
             store.index.retain(|id, _| safe_entry_id(id));
             store.index.values_mut().for_each(Meta::take_star);
             store.flat_folders()?;
@@ -2718,7 +2729,7 @@ impl Store {
         } else {
             let disk: DiskIndex = load_json(
                 &internal.join("index.json"),
-                "文档索引",
+                "Note index",
                 &mut store.warnings,
             );
             let local = store.read_local();
@@ -2746,8 +2757,10 @@ impl Store {
                     Ok(())
                 })();
                 store.warnings.push(match restored {
-                    Ok(()) => "已恢复上次退出时未保存的文档副本".into(),
-                    Err(e) => format!("恢复副本仍保留在 {}：{e}", path.display()),
+                    Ok(()) => {
+                        "Recovered an unsaved note copy left over from the last session".into()
+                    }
+                    Err(e) => format!("The recovered copy is still at {}: {e}", path.display()),
                 });
             }
         }
@@ -3258,8 +3271,11 @@ impl Store {
     /// device's, stamps unchanged, and its file goes; the merged view stays
     /// as it was. This device cannot remove itself.
     pub fn retire_device(&mut self, id: &str) -> Result<()> {
-        anyhow::ensure!(self.v5, "这个文档库还没有按设备记录元数据");
-        anyhow::ensure!(id != self.me.id, "不能移除当前设备");
+        anyhow::ensure!(
+            self.v5,
+            "This library doesn't record per-device metadata yet"
+        );
+        anyhow::ensure!(id != self.me.id, "Cannot remove this device");
         let _lock = self.begin_write()?;
         *self.merged.get_mut() = meta::retire(&self.top_dir, &self.me, id, &mut vec![])?;
         let before = std::mem::take(&mut self.index);
@@ -3274,7 +3290,11 @@ impl Store {
     /// `截图.png` each never meet. Returns its path in the library
     /// (`.assets/<uuid>.png`); the original name is the caller's to keep in `name=`.
     pub fn import_attachment(&self, src: &Path) -> Result<String> {
-        anyhow::ensure!(src.fs_is_file(), "找不到要导入的文件：{}", src.display());
+        anyhow::ensure!(
+            src.fs_is_file(),
+            "Could not find the file to import: {}",
+            src.display()
+        );
         let dir = Self::assets_in(&self.top_dir);
         let ext = src.extension().and_then(|e| e.to_str()).filter(|e| {
             !e.is_empty() && e.len() <= 16 && e.chars().all(|c| c.is_ascii_alphanumeric())
@@ -3739,7 +3759,7 @@ impl Store {
     ) -> Result<Document> {
         anyhow::ensure!(
             self.index.contains_key(id) && self.path(id) == read.path,
-            "文档在读取时被移动或删除了"
+            "The note was moved or deleted while it was being read"
         );
         let doc = self.markdown_after_parse(id, &read.text, read.doc);
         if !shared {
@@ -3974,17 +3994,17 @@ impl Store {
         // Another copy moved it to the new layout meanwhile: nothing more is written here.
         anyhow::ensure!(
             !self.flat || !self.top_dir.join(INTERNAL).join("format.json").fs_exists(),
-            "文档库已升级到新格式，请重新打开 Delu Pad"
+            "The library was upgraded to a new format; please reopen Delu Pad"
         );
         let marker: FormatMarker =
             serde_json::from_slice(&crate::vfs::read(self.internal().join("format.json"))?)?;
         anyhow::ensure!(
             marker.format <= FORMAT,
-            "这个文档库由更新版本的 Delu Pad 创建，请升级后再打开"
+            "This library was created by a newer version of Delu Pad; please upgrade before opening it"
         );
         anyhow::ensure!(
             (self.v5 || marker.format < 5) && (self.v6 || marker.format < 6),
-            "文档库已升级到新格式，请重新打开 Delu Pad"
+            "The library was upgraded to a new format; please reopen Delu Pad"
         );
         // An unreadable index is not judged here (that is `open`'s job): the
         // version in memory is written back unchanged.
@@ -4149,7 +4169,7 @@ impl Store {
     }
 
     pub fn end_batch(&mut self) -> Result<()> {
-        anyhow::ensure!(self.batch.depth > 0, "没有进行中的批量写入");
+        anyhow::ensure!(self.batch.depth > 0, "No batch write is in progress");
         self.batch.depth -= 1;
         if self.batch.depth > 0 {
             return Ok(());
@@ -4333,7 +4353,7 @@ impl Store {
                     ..Default::default()
                 });
                 m.markdown = true;
-                m.name = m.name.take().or(Some("未命名".into()));
+                m.name = m.name.take().or(Some("Untitled".into()));
                 dirty = true;
             }
             let stamp = md
@@ -4472,7 +4492,7 @@ impl Store {
     /// first, then the paths of what is inside moved folders, then the links
     /// that pointed at them or out of them, so no mention breaks.
     fn relocate(&mut self, moves: &[(String, String)]) -> Result<()> {
-        anyhow::ensure!(!self.flat, "旧格式的文档库没有真实文件夹");
+        anyhow::ensure!(!self.flat, "An old-format library has no real folders");
         let left: Vec<String> = moves
             .iter()
             .filter_map(|(id, _)| self.index.get(id)?.parent.clone())
@@ -4483,12 +4503,15 @@ impl Store {
             let m = self
                 .index
                 .get(id)
-                .ok_or_else(|| anyhow::anyhow!("文档或文件夹不存在"))?;
-            anyhow::ensure!(!m.local(), "单独打开的文件只能复制进文件夹");
+                .ok_or_else(|| anyhow::anyhow!("This page or folder is no longer here"))?;
+            anyhow::ensure!(
+                !m.local(),
+                "A file opened on its own is copied into a folder, not moved"
+            );
             if m.folder.is_some() {
                 anyhow::ensure!(
                     *to != m.rel && !to.starts_with(&format!("{}/", m.rel)),
-                    "不能移动到自身或后代文件夹中"
+                    "A folder can't move into itself or a folder inside it"
                 );
                 let prefix = format!("{}/", m.rel);
                 for (k, c) in &self.index {
@@ -4712,7 +4735,7 @@ impl Store {
                 } else {
                     crate::vfs::rename_new(&from, &dest).map_err(|e| {
                         if e.kind() == std::io::ErrorKind::AlreadyExists {
-                            anyhow::anyhow!("已存在同名文件：{to}")
+                            anyhow::anyhow!("A file with this name is already there: {to}")
                         } else {
                             e.into()
                         }
@@ -4778,7 +4801,8 @@ impl Store {
         };
         let (out, changed) = rewrite_folder_order(&text, moved, dirs);
         if changed && let Err(e) = write_atomic_then(&path, out.as_bytes(), false) {
-            self.warnings.push(format!("无法更新文件夹顺序：{e}"));
+            self.warnings
+                .push(format!("Could not update folder order: {e}"));
         }
     }
 
@@ -4887,13 +4911,15 @@ impl Store {
         if self.clean_due == Some(true) && self.batch.lock.is_none() {
             self.clean_due = None;
             if let Err(e) = self.clean_meta() {
-                self.warnings.push(format!("无法整理文档索引：{e}"));
+                self.warnings
+                    .push(format!("Could not clean up the note index: {e}"));
             }
         }
         match self.begin_write() {
             Ok(lock) => Some(lock),
             Err(e) => {
-                self.warnings.push(format!("无法锁定文档库：{e}"));
+                self.warnings
+                    .push(format!("Could not lock the library: {e}"));
                 None
             }
         }
@@ -5959,7 +5985,7 @@ impl Store {
         // So does an empty DocxXML file as an empty page (a save never writes one), which a save would then keep (#488).
         anyhow::ensure!(
             self.is_markdown(id) || !disk.trim().is_empty(),
-            "文档文件是空的，可能正在写入"
+            "The note file is empty; it may still be being written"
         );
         let doc = self.parse_doc(id, &disk)?;
         // What the editor showed goes into 版本历史 first: an older copy a sync service put back, a
@@ -6208,7 +6234,7 @@ impl Store {
 
     fn follow_name_locked(&mut self, id: &str, title: &str) -> Result<()> {
         let _lock = self.begin_write()?;
-        anyhow::ensure!(self.index.contains_key(id), "文档不存在");
+        anyhow::ensure!(self.index.contains_key(id), "Note not found");
         let title = if self.named_by_file(id) {
             title.trim().to_string()
         } else {
@@ -6302,13 +6328,15 @@ impl Store {
     ) -> Result<Meta> {
         let (xml, copies) = self.serialize_with_copies(id, doc, disk.as_deref());
         if !overwrite && let Some(previous) = self.loaded.borrow().get(id) {
-            let disk = disk
-                .as_deref()
-                .ok_or_else(|| anyhow::anyhow!("文档文件已不在原处，可能已被移动或删除"))?;
+            let disk = disk.as_deref().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "The note's file is no longer where it was; it may have been moved or deleted"
+                )
+            })?;
             let message = if self.index.get(id).is_some_and(Meta::local) {
-                "文件已在别处被修改，未覆盖磁盘内容。请另存副本或重新打开文件"
+                "The file was changed elsewhere; the version on disk was not overwritten. Save a copy or reopen the file"
             } else {
-                "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本"
+                "Another instance changed this note; the version on disk was not overwritten. Save a copy or reload the version on disk"
             };
             anyhow::ensure!(disk == previous || disk == xml, "{message}");
         }
@@ -6388,7 +6416,8 @@ impl Store {
                     limit,
                     !ours,
                 ) {
-                    self.warnings.push(format!("保存版本历史失败：{e}"));
+                    self.warnings
+                        .push(format!("Could not save version history: {e}"));
                 }
             }
         }
@@ -6406,7 +6435,8 @@ impl Store {
             if self.name_later.get().is_some() && self.title_moves(id, &title, renamed) {
                 self.name_later.set(Some(true));
             } else if let Err(e) = self.follow_title(id, &title, renamed) {
-                self.warnings.push(format!("未能按标题重命名文件：{e}"));
+                self.warnings
+                    .push(format!("Could not rename the file to match the title: {e}"));
             }
         }
         let t = now();
@@ -6416,7 +6446,7 @@ impl Store {
         let m = self
             .index
             .get_mut(id)
-            .ok_or_else(|| anyhow::anyhow!("文档不存在"))?;
+            .ok_or_else(|| anyhow::anyhow!("Note not found"))?;
         m.modified = t;
         // A column resized in a Markdown file leaves its text as it was: the widths go here.
         if let Some(w) = widths {
@@ -6602,7 +6632,7 @@ impl Store {
             Some(p) => PathBuf::from(p),
             None => path,
         };
-        anyhow::ensure!(path.fs_is_file(), "文件不存在");
+        anyhow::ensure!(path.fs_is_file(), "File not found");
         let _lock = self.begin_write()?;
         if let Some(rel) = self.top_dir.fs_canonicalize().ok().and_then(|r| {
             path.strip_prefix(r).ok().map(|p| {
@@ -6720,7 +6750,8 @@ impl Store {
                 continue;
             }
             if !self.index.contains_key(id) {
-                self.warnings.push("文档或文件夹不存在".into());
+                self.warnings
+                    .push("This page or folder is no longer here".into());
                 continue;
             }
             let ride = root.clone().unwrap_or_else(|| id.clone());
@@ -6748,9 +6779,9 @@ impl Store {
                 .iter()
                 .find(|(k, _)| self.trash_path(k).fs_try_exists().unwrap_or(true))
             {
-                Some((k, _)) => self
-                    .warnings
-                    .push(format!("回收站已存在同名文档，未覆盖：{k}")),
+                Some((k, _)) => self.warnings.push(format!(
+                    "A note with this ID already exists in Trash and was not overwritten: {k}"
+                )),
                 None => {
                     items.extend(group);
                     gone.push(id.clone());
@@ -6792,7 +6823,7 @@ impl Store {
             let target = self.trash_path(id);
             anyhow::ensure!(
                 !target.fs_try_exists()? && !targets.contains(&target),
-                "回收站已存在同名文档，未覆盖：{id}"
+                "A note with this ID already exists in Trash and was not overwritten: {id}"
             );
             let meta = self.index.get(id).cloned().unwrap_or_default();
             trash.insert(
@@ -6846,8 +6877,9 @@ impl Store {
         if (failed.is_none() || failed.as_ref().is_some_and(|(n, _)| *n > 0))
             && let Err(e) = self.save_index()
         {
-            self.warnings
-                .push(format!("文档已移入回收站，文档索引清理失败：{e}"));
+            self.warnings.push(format!(
+                "Note moved to Trash, but the note index could not be cleaned up: {e}"
+            ));
         }
         match failed {
             Some((_, e)) => Err(e.into()),
@@ -6945,7 +6977,8 @@ impl Store {
         let _lock = match self.begin_write() {
             Ok(lock) => Some(lock),
             Err(e) => {
-                self.warnings.push(format!("无法锁定文档库：{e}"));
+                self.warnings
+                    .push(format!("Could not lock the library: {e}"));
                 None
             }
         };
@@ -6962,7 +6995,8 @@ impl Store {
                     Ok(e) => e,
                     Err(e) => {
                         readable = false;
-                        self.warnings.push(format!("回收站目录读取不完整：{e}"));
+                        self.warnings
+                            .push(format!("Could not fully read the Trash directory: {e}"));
                         continue;
                     }
                 };
@@ -7002,7 +7036,7 @@ impl Store {
                         modified: t,
                         markdown,
                         kind,
-                        name: (markdown || !kind.is_doc()).then(|| "未命名".into()),
+                        name: (markdown || !kind.is_doc()).then(|| "Untitled".into()),
                         ..Default::default()
                     };
                     self.trash.insert(
@@ -7054,14 +7088,15 @@ impl Store {
                 }
                 Err(e) => self
                     .warnings
-                    .push(format!("无法清理过期回收站文档 {id}：{e}")),
+                    .push(format!("Could not remove expired Trash note {id}: {e}")),
             }
         }
         if dirty
             && _lock.is_some()
             && let Err(e) = self.save_trash()
         {
-            self.warnings.push(format!("回收站索引保存失败：{e}"));
+            self.warnings
+                .push(format!("Could not save Trash index: {e}"));
         }
         let mut out: Vec<TrashEntry> = self
             .trash
@@ -7105,7 +7140,7 @@ impl Store {
     /// when its parent page is gone, so it landed at the top of 我的文档库.
     pub fn restore(&mut self, id: &str) -> Result<bool> {
         let _lock = self.begin_write()?;
-        anyhow::ensure!(self.trash.contains_key(id), "回收站中没有这篇文档");
+        anyhow::ensure!(self.trash.contains_key(id), "This note is not in Trash");
         let mut group = self.trash_group(id);
         // Folders before what is in them.
         let depth = |k: &String| {
@@ -7130,12 +7165,14 @@ impl Store {
                     .clone()
                     .filter(|p| self.index.get(p).is_some_and(|m| m.folder.is_some()))
             };
-            self.untrash(k, parent, None)
-                .with_context(|| format!("恢复文档 {k} 失败，已恢复的文档保留在文档库"))?;
+            self.untrash(k, parent, None).with_context(|| {
+                format!("Could not restore note {k}. Notes already restored remain in Documents.")
+            })?;
         }
         if let Err(e) = self.save_trash() {
-            self.warnings
-                .push(format!("文档已恢复，回收站索引清理失败：{e}"));
+            self.warnings.push(format!(
+                "Note restored, but the Trash index could not be cleaned up: {e}"
+            ));
         }
         Ok(moved)
     }
@@ -7153,13 +7190,13 @@ impl Store {
             .trash
             .get(id)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("恢复内容已不在回收站"))?;
+            .ok_or_else(|| anyhow::anyhow!("The item to restore is no longer in Trash"))?;
         anyhow::ensure!(safe_entry_id(id), BAD_ID);
         let src = self.trash_path(id);
         let root = self.top_dir.fs_canonicalize()?;
         anyhow::ensure!(
             src.parent()
-                .ok_or_else(|| anyhow::anyhow!("文档不存在"))?
+                .ok_or_else(|| anyhow::anyhow!("Note not found"))?
                 .fs_canonicalize()?
                 .starts_with(&root)
                 && !src
@@ -7186,7 +7223,7 @@ impl Store {
                 anyhow::ensure!(
                     to.fs_symlink_metadata()
                         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
-                    "文档库已存在同名文档，未覆盖：{id}"
+                    "A note with this ID already exists in Documents and was not overwritten: {id}"
                 );
                 crate::vfs::rename_new(&src, &to)?;
             }
@@ -7288,7 +7325,8 @@ impl Store {
                     self.keep_version(id, t, true, true);
                 }
                 if let Err(e) = write_atomic(&self.path(id), out.as_bytes()) {
-                    self.warnings.push(format!("未能更新恢复文档中的链接：{e}"));
+                    self.warnings
+                        .push(format!("Could not update links in the restored note: {e}"));
                 }
             }
         }
@@ -7535,8 +7573,8 @@ impl Store {
     /// `write_doc_against` here so that save sees a clean baseline).
     pub fn replace_text(&mut self, id: &str, text: &str, expect_current: &str) -> Result<Document> {
         let _lock = self.begin_write()?;
-        anyhow::ensure!(self.index.contains_key(id), "文档不存在");
-        anyhow::ensure!(self.kind(id) == DocKind::Doc, "该条目不是文档");
+        anyhow::ensure!(self.index.contains_key(id), "Note not found");
+        anyhow::ensure!(self.kind(id) == DocKind::Doc, "This entry is not a note");
         let current = self.read_doc_text_or_empty(id)?;
         if current != expect_current {
             return Err(ChangedOnDisk.into());
@@ -7556,7 +7594,8 @@ impl Store {
                 self.settings().history_limit(),
                 true,
             ) {
-                self.warnings.push(format!("保存版本历史失败：{e}"));
+                self.warnings
+                    .push(format!("Could not save version history: {e}"));
             }
         }
         self.write_file(&self.path(id), text.as_bytes())?;
@@ -7582,7 +7621,7 @@ impl Store {
         let m = self
             .index
             .get_mut(id)
-            .ok_or_else(|| anyhow::anyhow!("文档不存在"))?;
+            .ok_or_else(|| anyhow::anyhow!("Note not found"))?;
         m.modified = t;
         if let Some(w) = widths {
             m.table_widths = w;
@@ -7806,7 +7845,7 @@ impl Store {
             let m = self
                 .index
                 .get_mut(id)
-                .ok_or_else(|| anyhow::anyhow!("文档不存在"))?;
+                .ok_or_else(|| anyhow::anyhow!("Note not found"))?;
             m.modified = now();
             let meta = m.clone();
             self.save_index()?;
@@ -7841,10 +7880,10 @@ impl Store {
             .index
             .get(id)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("文档不存在"))?;
+            .ok_or_else(|| anyhow::anyhow!("Note not found"))?;
         anyhow::ensure!(
             !self.flat && m.folder.is_none() && m.kind.is_doc() && !m.local() && !m.rel.is_empty(),
-            "这篇文档不能转换格式"
+            "This note cannot be converted"
         );
         if m.markdown == markdown {
             return Ok(());
@@ -7852,7 +7891,7 @@ impl Store {
         // A folder's 正文 is DocxXML (`subdocs::note_shape`): as Markdown it would be a page of its own.
         anyhow::ensure!(
             !(markdown && subdocs::note_shape(&m)),
-            "文件夹的正文不能转换为 Markdown"
+            "A folder's own page cannot be converted to Markdown"
         );
         let text = self.read_doc_text(id)?;
         let doc = self.parse_doc(id, &text)?;
@@ -7861,7 +7900,7 @@ impl Store {
         let name = self.free_name(&dir, &stem, Some(DocKind::Doc.ext(markdown)), None);
         anyhow::ensure!(
             base_name(&dir) != stem || stem_of(&name) == stem,
-            "文件夹里已有同名文件：{stem}.{}",
+            "A file with this name is already in the folder: {stem}.{}",
             DocKind::Doc.ext(markdown)
         );
         // A move to the new name, as a rename is: mentions, links and `[[…]]` naming its file
@@ -7885,7 +7924,8 @@ impl Store {
             limit,
             true,
         ) {
-            self.warnings.push(format!("保存版本历史失败：{e}"));
+            self.warnings
+                .push(format!("Could not save version history: {e}"));
         }
         // The old file, under an id of its own, for the 回收站; its 置顶 stays with the converted page.
         // The conversion is done by now: a failure here (a full disk) is a warning, the old text
@@ -7893,7 +7933,7 @@ impl Store {
         let old = uuid::Uuid::new_v4().to_string();
         if let Err(e) = write_atomic(&self.abs(&m.rel), text.as_bytes()) {
             self.warnings.push(format!(
-                "未能把转换前的文件放进回收站（已在版本历史中）：{e}"
+                "Could not move the pre-conversion file to Trash (it is in the version history): {e}"
             ));
             return Ok(());
         }
@@ -7911,7 +7951,7 @@ impl Store {
         derive_tree(&mut self.index);
         if let Err(e) = self.trash_one(&old, None) {
             self.warnings.push(format!(
-                "未能把转换前的文件放进回收站（已在版本历史中）：{e}"
+                "Could not move the pre-conversion file to Trash (it is in the version history): {e}"
             ));
         }
         Ok(())
@@ -11209,7 +11249,7 @@ mod tests {
             old.set_pinned(&x, true)
                 .unwrap_err()
                 .to_string()
-                .contains("新格式")
+                .contains("new format")
         );
     }
 
@@ -11325,7 +11365,7 @@ mod tests {
             old.set_pinned(&x, true)
                 .unwrap_err()
                 .to_string()
-                .contains("新格式")
+                .contains("new format")
         );
         // … and one opening it refuses it (`format > FORMAT`, as 5 would see it).
         let marker = lib5.0.join(".delu/library/format.json");
@@ -12478,7 +12518,7 @@ mod tests {
         crate::vfs::write(&shard, b"{ not json").unwrap();
         let mut s = lib.open();
         assert_eq!(s.warnings.len(), 1, "{:?}", s.warnings);
-        assert!(s.warnings[0].contains("已从备份恢复"));
+        assert!(s.warnings[0].contains("restored from backup"));
         assert!(s.list()[0].meta.pinned);
         // The damaged file is kept for inspection, not overwritten.
         let name = shard.file_name().unwrap().to_string_lossy().into_owned();
@@ -12505,7 +12545,7 @@ mod tests {
         crate::vfs::write(&shard, b"garbage").unwrap();
         let _ = crate::vfs::remove_file(with_suffix(&shard, ".bak"));
         let mut s = lib.open();
-        assert!(s.warnings[0].contains("没有可用备份"));
+        assert!(s.warnings[0].contains("no usable backup"));
         assert_eq!(s.list().len(), 1);
     }
 
@@ -12571,7 +12611,7 @@ mod tests {
         let err = Store::open_at(lib.0.clone())
             .err()
             .expect("a newer library must not open");
-        assert!(err.to_string().contains("更新版本"));
+        assert!(err.to_string().contains("newer version"));
     }
 
     #[test]
@@ -16729,7 +16769,12 @@ mod tests {
             crate::vfs::set_dataless(f, true);
         }
         let mut s = lib.open();
-        for what in ["文档索引", "other-device.json", "回收站索引", "format.json"] {
+        for what in [
+            "Note index",
+            "other-device.json",
+            "Trash index",
+            "format.json",
+        ] {
             assert!(
                 s.warnings.iter().any(|w| w == &not_downloaded(what)),
                 "{what}: {:?}",
@@ -16739,7 +16784,7 @@ mod tests {
         assert!(
             s.warnings
                 .iter()
-                .all(|w| !w.contains("备份") && !w.contains("损坏")),
+                .all(|w| !w.contains("backup") && !w.contains("damaged")),
             "{:?}",
             s.warnings
         );
