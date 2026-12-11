@@ -134,6 +134,13 @@ impl DeviceIdentity {
             x_secret: generate_wrap_secret(&mut Fwd(rng))?,
         })
     }
+    /// A copy of this identity from its seed bytes (same-crate use).
+    pub(crate) fn cloned(&self) -> Self {
+        Self {
+            signing: ed25519_dalek::SigningKey::from_bytes(&self.signing.to_bytes()),
+            x_secret: StaticSecret::from(self.x_secret.to_bytes()),
+        }
+    }
 
     /// Loads this vault's identity from `secrets`, generating and storing a
     /// fresh one when none exists yet. A partial record is `BadResponse`.
@@ -563,6 +570,17 @@ impl<'a, R: RandomSource> Client<'a, R> {
         })
     }
 
+    /// Signed-call entry point for the sync engine (same crate).
+    pub(crate) async fn call_for_engine(
+        &mut self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        signer: Option<&DeviceIdentity>,
+        creation_secret: bool,
+    ) -> Result<HttpResponse, ClientError> {
+        self.call(method, path, body, signer, creation_secret).await
+    }
     async fn call_json(
         &mut self,
         method: &str,
