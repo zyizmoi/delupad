@@ -19,7 +19,7 @@
 //! let mut rng = SequenceRandomSource::repeated(9);
 //! let sealed = seal(&mut rng, vault_key.as_bytes(), Kind::DataBlob, 1, vault, blob, b"# Plan\n")?;
 //! // The same sealed bytes reopen identically (write-ahead, §7.3).
-//! assert_eq!(open(vault_key.as_bytes(), Kind::DataBlob, vault, blob, &sealed)?.plaintext, b"# Plan\n");
+//! assert_eq!(open(vault_key.as_bytes(), Kind::DataBlob, vault, blob, &sealed)?.plaintext.as_slice(), b"# Plan\n");
 //! # Ok::<(), delu_crypt::Error>(())
 //! ```
 #![forbid(unsafe_code)]

@@ -34,6 +34,13 @@ impl VaultKey {
         Self(Zeroizing::new(bytes))
     }
 
+    /// The key from a zeroized buffer, taking ownership so the copy is wiped
+    /// with the key itself (review N3).
+    #[must_use]
+    pub fn from_zeroizing(bytes: Zeroizing<[u8; 32]>) -> Self {
+        Self(bytes)
+    }
+
     /// The key's 32 raw bytes. Callers must not log or persist these in the clear.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; 32] {
