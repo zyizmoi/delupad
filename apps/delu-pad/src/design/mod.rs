@@ -77,6 +77,7 @@ pub mod menu;
 pub mod motion;
 pub mod paper;
 pub mod scroll;
+pub mod title_travel;
 #[cfg_attr(
     all(target_arch = "wasm32", not(feature = "dev-seed")),
     expect(

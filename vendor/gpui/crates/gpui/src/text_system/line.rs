@@ -592,6 +592,19 @@ impl WrappedLine {
         }
     }
 
+    /// delu: this line unwrapped, as a [`ShapedLine`] (0155). The layout is the
+    /// caller's own — positions a caller adjusted (the editor's letter-spacing)
+    /// are kept — so a transformed paint of it lands glyph for glyph where the
+    /// wrapped paint puts them. Wrapping is the caller's to redo (`split_at` for
+    /// a prefix).
+    pub fn shaped_line(&self) -> ShapedLine {
+        ShapedLine {
+            layout: self.layout.unwrapped_layout.clone(),
+            text: self.text.clone(),
+            decoration_runs: self.decoration_runs.iter().cloned().collect(),
+        }
+    }
+
     /// The length of the underlying, unwrapped layout, in utf-8 bytes.
     pub fn len(&self) -> usize {
         self.layout.len()
@@ -1862,6 +1875,34 @@ mod tests {
                 assert_eq!(carried.len(), 1, "only the non-emoji glyph is painted");
                 assert_eq!(carried[0].8, matrix);
             }
+        });
+    }
+
+    /// delu (0155): a wrapped line's shaped form keeps its text, decorations and
+    /// the unwrapped layout, and splits at a byte index like any shaped line.
+    #[gpui::test]
+    fn a_wrapped_line_converts_to_its_shaped_line(cx: &mut TestAppContext) {
+        test_underline_handler_at_scales(cx, |window, _cx| {
+            let line = underline_test_line("abcd", &[], false, window);
+            let wrapped = WrappedLine {
+                layout: Arc::new(WrappedLineLayout {
+                    unwrapped_layout: line.layout.clone(),
+                    wrap_boundaries: SmallVec::from_buf([WrapBoundary {
+                        run_ix: 0,
+                        glyph_ix: 2,
+                    }]),
+                    wrap_width: Some(px(16.)),
+                }),
+                text: line.text.clone(),
+                decoration_runs: line.decoration_runs.clone().into_vec(),
+            };
+            let shaped = wrapped.shaped_line();
+            assert_eq!(shaped.text, wrapped.text);
+            assert_eq!(shaped.width(), line.width());
+            assert_eq!(shaped.len(), line.len());
+            let (prefix, _) = shaped.split_at(2);
+            assert_eq!(prefix.text.as_ref(), "ab");
+            assert_eq!(prefix.len(), 2);
         });
     }
 

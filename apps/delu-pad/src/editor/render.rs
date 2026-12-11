@@ -814,6 +814,11 @@ impl R<'_> {
             } else {
                 self.ed.text_reflow_hidden(id)
             },
+            travel: if id == TITLE && !self.ghost && preview.is_none() {
+                self.ed.title_travel.clone()
+            } else {
+                None
+            },
             cache_id: preview.map(|_| super::text_drag::preview_cache_id(id)),
             paint_glyphs: true,
             place_equations: true,

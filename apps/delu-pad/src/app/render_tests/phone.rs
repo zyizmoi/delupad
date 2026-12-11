@@ -3067,3 +3067,65 @@ fn the_outline_sheet_is_transient(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.view), View::Folder);
     crate::design::motion::freeze(None);
 }
+
+/// Title travels slice 2: a drawer tap seeds the travel from the row's label at
+/// the tap; the drawer slides away under the copy and the note opens a frame
+/// after it, typable, with the title landing at `--dur-medium`.
+#[gpui::test]
+fn a_phone_row_open_carries_the_title(cx: &mut TestAppContext) {
+    use super::title_travel::{playful, title_glyphs, travelling, unfreeze};
+    let files: Vec<(String, String)> = (0..2)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let here = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("a note is open");
+    let other = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.id != here)
+            .map(|e| e.id.clone())
+            .expect("another note")
+    });
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    draw(cx, &ws, (390., 844.));
+    playful(cx);
+    let other_title = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.id == other)
+            .map(|e| e.title.clone())
+            .expect("the other note")
+    });
+    let (_, box_) = super::title_travel::row_box(&ws, cx, &other_title);
+    let at = box_.center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(other.clone()),
+        "the picked note opened"
+    );
+    assert_eq!(
+        travelling(&ws, cx),
+        Some(other),
+        "the travel runs from the drawer row"
+    );
+    assert!(
+        title_glyphs(&ws, cx).is_empty(),
+        "the editor hides the travelling title at t=0"
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+    assert!(
+        title_glyphs(&ws, cx).len() >= 4,
+        "at 240 ms the phone title is painted in place"
+    );
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(travelling(&ws, cx), None, "the travel ended at landing");
+    unfreeze();
+}

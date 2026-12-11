@@ -902,6 +902,20 @@ pub struct CaretSink {
     pub rects: Vec<CaretRect>,
 }
 
+/// Title travels (design/title_travel.rs): what the title element hides and fades
+/// while its copy travels, plus the sinks its prepaint fills for the overlay.
+#[derive(Clone)]
+pub struct TitleTravelPaint {
+    /// Bytes of the title hidden in the editor (the travelling prefix).
+    pub bytes: usize,
+    /// Opacity of the rest of the title (the last-40% fade), set per frame.
+    pub late: f32,
+    /// Line 1's paint origin in window coordinates, reported by prepaint.
+    pub land: Rc<Cell<Option<Point<Pixels>>>>,
+    /// The laid-out first line, filled by prepaint on the first travel frame.
+    pub line: Rc<RefCell<Option<gpui::ShapedLine>>>,
+}
+
 pub struct RichTextElement {
     pub id: BlockId,
     pub text: RichText,
@@ -934,6 +948,11 @@ pub struct RichTextElement {
     /// The animated re-wrap of a width change (`reflow_anim`): registered in the measured layout,
     /// painted with the same per-unit table the drag uses.
     pub reflow_anim: Option<Rc<RefCell<super::reflow_anim::ReflowAnim>>>,
+    /// Title travels: the first `bytes` of the title are hidden (the travelling
+    /// copy paints them) and the rest fades in at `late`. Only the title element
+    /// carries it, and only while a travel runs; `land`/`line` are filled by
+    /// prepaint for the workspace overlay.
+    pub travel: Option<TitleTravelPaint>,
     pub hidden: Option<Range<usize>>,
     /// The key this element's layout is cached under, when it differs from the
     /// block id: a same-block drag paints the preview under a synthetic key
@@ -2772,6 +2791,15 @@ impl Element for RichTextElement {
         // Text coordinates start `sx` to the left of the visible box; the
         // cached layout then answers hit-testing and IME in window coords.
         let text_origin = point(bounds.left() - sx, bounds.top());
+        // Title travels: report line 1's paint origin and hand the workspace the
+        // laid-out line, so its overlay copy is this element's own glyphs.
+        if let Some(travel) = &self.travel {
+            travel.land.set(Some(text_origin));
+            let mut slot = travel.line.borrow_mut();
+            if slot.is_none() {
+                *slot = p.lines.first().map(|l| l.1.shaped_line());
+            }
+        }
         let lh = p.line_height;
         let cache_block = self.cache_id.unwrap_or(self.id);
         let showing_placeholder = self.text.is_empty();
@@ -3314,7 +3342,41 @@ impl Element for RichTextElement {
             let at = tops_at.min(tops.len());
             let count = count.min(tops.len() - at);
             let rows = &tops[at..at + count];
-            if let Some(reflow) = reflow {
+            if let Some(travel) = &self.travel {
+                // Title travels: the travelling prefix is hidden here (the overlay
+                // paints it) and the rest fades in over the last 40 %.
+                let base = *start;
+                let hide = travel.bytes;
+                let late = travel.late;
+                let by = |_: usize| Point::default();
+                let opacity = |byte: usize| if base + byte < hide { 0. } else { late };
+                let _ = if windowed {
+                    line.paint_rows_with_offsets_and_fade_window(
+                        o,
+                        lh,
+                        first,
+                        rows,
+                        gpui_align(line),
+                        Some(bounds),
+                        &by,
+                        &opacity,
+                        window,
+                        cx,
+                    )
+                } else {
+                    line.paint_rows_with_offsets_and_fade(
+                        o,
+                        lh,
+                        tops,
+                        gpui_align(line),
+                        Some(bounds),
+                        &by,
+                        &opacity,
+                        window,
+                        cx,
+                    )
+                };
+            } else if let Some(reflow) = reflow {
                 let units = reflow.units.borrow();
                 let glyphs = reflow.glyphs.borrow();
                 let base = *start;
