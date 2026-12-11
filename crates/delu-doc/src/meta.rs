@@ -909,7 +909,7 @@ pub(super) fn load(root: &Path, me: &str, warnings: &mut Vec<String>) -> Merged 
                 let f: DeviceFile = if stem == me {
                     // Recovered from its backup: put back, or the next read finds nothing.
                     let n = warnings.len();
-                    let f = load_json(&p, "文档索引", warnings);
+                    let f = load_json(&p, "Note index", warnings);
                     if warnings.len() > n && !p.fs_exists() {
                         let _ = save_json(&p, &f);
                     }
@@ -950,7 +950,7 @@ fn read_shard(root: &Path, me: &str, rel: &str, merged: &mut Merged, warnings: &
     let f: ShardFile = if dev == me {
         // Recovered from its backup: put back, as a whole file is.
         let n = warnings.len();
-        let f = load_json(&p, "文档索引", warnings);
+        let f = load_json(&p, "Note index", warnings);
         if warnings.len() > n
             && !p.fs_exists()
             && let Ok(b) = serde_json::to_vec_pretty(&f)
@@ -1346,7 +1346,7 @@ pub(super) fn to_shards(root: &Path, me: &Device, warnings: &mut Vec<String>) ->
     if crate::vfs::read(&keep).ok().as_deref() != Some(&bytes[..]) {
         write_atomic(&keep, &bytes)?;
     }
-    let f: DeviceFile = load_json(&whole, "文档索引", warnings);
+    let f: DeviceFile = load_json(&whole, "Note index", warnings);
     let mut shards: BTreeMap<u8, BTreeMap<String, Fields>> = BTreeMap::new();
     for (item, fields) in f.items {
         shards
@@ -1688,7 +1688,7 @@ fn own_items(root: &Path, me: &str, warnings: &mut Vec<String>) -> BTreeMap<Stri
     if !own.fs_is_dir() {
         return load_json::<DeviceFile>(
             &dir(root).join(format!("{me}.json")),
-            "文档索引",
+            "Note index",
             warnings,
         )
         .items;
@@ -1697,7 +1697,7 @@ fn own_items(root: &Path, me: &str, warnings: &mut Vec<String>) -> BTreeMap<Stri
     for n in 0..SHARDS {
         let p = own.join(shard_name(n));
         if p.fs_exists() {
-            items.extend(load_json::<ShardFile>(&p, "文档索引", warnings).items);
+            items.extend(load_json::<ShardFile>(&p, "Note index", warnings).items);
         }
     }
     items
@@ -1720,7 +1720,7 @@ pub(super) fn path_id(key: &str) -> String {
 /// The marker is written last, so a crash midway redoes it.
 pub(super) fn upgrade(root: &Path, me: &Device, warnings: &mut Vec<String>) -> Result<()> {
     let internal = root.join(INTERNAL);
-    let disk: DiskIndex = load_json(&internal.join("index.json"), "文档索引", warnings);
+    let disk: DiskIndex = load_json(&internal.join("index.json"), "Note index", warnings);
     let mut changes = vec![];
     let mut ids = HashSet::new();
     for (key, a) in &disk {
@@ -1861,7 +1861,7 @@ pub(super) fn upgrade6(root: &Path, me: &Device, warnings: &mut Vec<String>) -> 
         }
     }
     let index = internal.join("trash").join("index.json");
-    let trash: HashMap<String, Trashed> = load_json(&index, "回收站索引", warnings);
+    let trash: HashMap<String, Trashed> = load_json(&index, "Trash index", warnings);
     for (id, t) in &trash {
         let v = trashed_value(t);
         if raw.get(id).and_then(|r| r.get("trashed")) != Some(&v) {
