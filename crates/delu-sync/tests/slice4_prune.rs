@@ -2919,14 +2919,16 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                     model.remove("del.md");
                 }
                 _ => {
-                    // Late delta on the pre-snapshot head: adds late{inj}.md,
-                    // deletes del.md, and prepends a token line to keep.md
-                    // (disjoint from the main line's appends, so the
-                    // content merge is clean and model-exact).
+                    // Late delta on the pre-snapshot head: adds late{inj}.md
+                    // (carrying the inj token), deletes del.md, and does
+                    // not touch keep.md — the main line's version stands
+                    // via the merge-base refetch, model-exactly. (Editing
+                    // keep.md here would land in the same post-header
+                    // chunk as the main line's appends against the ancient
+                    // base, and same-chunk inserts conflict.)
                     let old_head = head_history[1].clone();
                     token_counter += 1;
                     let token = format!("PR{seed_idx}-{token_counter:04}");
-                    let keep_new = format!("{token} inj{inj} edit\nkeep header\n");
                     let p_entry = put_data(
                         &h,
                         &ea.session().identity,
@@ -2934,21 +2936,11 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         epoch,
                         vault_id,
                         next_id(),
-                        format!("late{inj} file\n").as_bytes(),
+                        format!("late{inj} file {token}\n").as_bytes(),
                         100 + inj,
                     );
-                    let keep_entry = put_data(
-                        &h,
-                        &ea.session().identity,
-                        &key,
-                        epoch,
-                        vault_id,
-                        next_id(),
-                        keep_new.as_bytes(),
-                        500 + inj,
-                    );
                     let p_body = format!(
-                        r#"{{"v":1,"parents":["{old_head}"],"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Tablet","upserts":{{"late{inj}.md":{p_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
+                        r#"{{"v":1,"parents":["{old_head}"],"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Tablet","upserts":{{"late{inj}.md":{p_entry}}},"deletes":["del.md"]}}"#,
                     );
                     put_manifest(
                         &h,
@@ -2961,13 +2953,8 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         200 + inj,
                     );
                     tokens.push(token.clone());
-                    model.insert(format!("late{inj}.md"), format!("late{inj} file\n"));
+                    model.insert(format!("late{inj}.md"), format!("late{inj} file {token}\n"));
                     model.remove("del.md");
-                    let mk = model["keep.md"].clone();
-                    model.insert(
-                        "keep.md".to_string(),
-                        format!("{token} inj{inj} edit\n{mk}"),
-                    );
                 }
             }
             sync_a!(&format!("prune-property seed {seed_idx} inj {inj} merge A"));
@@ -4112,6 +4099,138 @@ fn x13_rollback_still_detected_after_the_pin_moved() {
         err.contains("pinned head"),
         "X13: expected a Rollback refusal, got: {err}"
     );
+}
+
+/// Same-anchor leg (inj5 follow-up coverage): a late delta and the
+/// main line edit the SAME first line of keep.md from the same fork
+/// point. Resolution must produce exactly one conflict copy holding
+/// the other head's exact text, one callout containing both versions,
+/// and the late delete standing — model-exact, on both devices.
+#[test]
+fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
+    let _g = serial();
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "keep.md", b"keep\n");
+    seed(&vault_a, "del.md", b"deleted by the late writer\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    let main_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [201; 16],
+        b"main edit\n",
+        3,
+    );
+    let late_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [202; 16],
+        b"late edit\n",
+        4,
+    );
+    let main_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"keep.md":{main_entry}}},"deletes":[]}}"#,
+        NOW + 1
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [211; 16],
+        &main_body,
+        5,
+    );
+    let late_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"keep.md":{late_entry}}},"deletes":["del.md"]}}"#,
+        NOW + 2
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [212; 16],
+        &late_body,
+        6,
+    );
+    tick(&h, 5_000);
+    let report = round(&mut ea);
+    assert!(
+        report
+            .conflicts
+            .iter()
+            .any(|c| c.path == "keep.md" && c.copy_path.is_some()),
+        "same-anchor conflict recorded with its copy: {report:?}"
+    );
+    let copies = copy_paths(&vault_a);
+    assert_eq!(copies.len(), 1, "exactly one conflict copy: {copies:?}");
+    assert_eq!(
+        read_text(&vault_a, &copies[0]),
+        "late edit\n",
+        "copy holds the other head's exact text"
+    );
+    let note = read_text(&vault_a, "keep.md");
+    assert_eq!(callout_count(&note), 1, "one callout: {note:?}");
+    assert!(
+        note.contains("main edit") && note.contains("late edit"),
+        "both versions in the callout: {note:?}"
+    );
+    assert!(
+        read(&vault_a, "del.md").is_none(),
+        "late delete stands on A"
+    );
+    tick(&h, 5_000);
+    round(&mut eb);
+    tick(&h, 5_000);
+    round(&mut eb);
+    assert_eq!(
+        copy_paths(&vault_b).len(),
+        1,
+        "B converged with the one copy"
+    );
+    assert_eq!(read_text(&vault_b, &copy_paths(&vault_b)[0]), "late edit\n");
+    assert!(
+        read(&vault_b, "del.md").is_none(),
+        "late delete stands on B"
+    );
+    assert_converged(&[&vault_a, &vault_b]);
 }
 
 /// Budget leg for the stalled-prune window (spec-check section 3):
