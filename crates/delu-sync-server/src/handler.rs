@@ -1268,16 +1268,12 @@ fn pairing_hello_get<S: Store>(
     now_ms: i64,
 ) -> ApiResult<Response> {
     load_vault(store, vault_id, now_ms)?;
-    if let Some(limited) = rate_check(
-        store,
-        vault_id,
-        RateClass::Changes,
-        cfg.limits.changes_per_min,
-        now_ms,
-    ) {
-        return Ok(limited);
-    }
+    // Lookup first, then the session's own poll budget (verification N1,
+    // same rule as join-status): never a vault budget, never before lookup.
     let mut record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    if !store.pairing_poll_allow(&vault_id, &pairing_id, now_ms, cfg.limits.changes_per_min) {
+        return Ok(rate_limited(retry_after_secs(now_ms)));
+    }
     match record.hello.take() {
         Some(hello) => {
             store.update_pairing(record).map_err(|_| internal())?;
