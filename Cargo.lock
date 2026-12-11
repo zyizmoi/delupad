@@ -1608,6 +1608,7 @@ dependencies = [
  "delu-annot",
  "delu-core",
  "delu-embed",
+ "delu-graph",
  "delu-md",
  "delu-ports",
  "dhat",
