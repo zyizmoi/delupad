@@ -7,9 +7,10 @@
 # Session: sway --headless only (the portal frontend and grim both work
 # there; Hyprland's seat dance adds nothing for a packaging test). Every
 # step writes a result line; the exit code is non-zero when any step fails
-# or a launched app logs a panic. Screenshots are opened and read by the
-# operator after the run; the Settings/consent/Similar/Check-me clicks use
-# coordinates recorded from those screenshots (1280x800, scale 1).
+# or a launched app logs a panic. Smoke scope (owner, 11 Dec): install,
+# launch, open a folder through the portal, type and save, cold relaunch,
+# panic-free logs. Screenshots are opened and read by the operator after
+# the run.
 set -uo pipefail
 
 DIST=/mnt/delu/dist
@@ -149,84 +150,9 @@ else
   step typing-saving 0 "marker not in $LIB/Probe note.md (see shot-04)"
 fi
 
-# --------------------------------------------------------------- search
-wtype_key -M ctrl -k k -m ctrl; sleep 2
-wtype "marker-9917" 2>/dev/null; sleep 2
-shot shot-05-search.png
-step search 1 "palette shot taken (verify by eye)"
-wtype_key -k Escape; sleep 1
-
-# --------------------------------------------------------------- graph + settings + connections
-wtype_key -M ctrl -M shift -k g -m shift -m ctrl; sleep 3
-shot shot-06-graph.png
-step graph 1 "graph shot taken (verify by eye)"
-wtype_key -k Escape; sleep 1
-
-wtype_key -M ctrl -k comma -m ctrl; sleep 3
-# Diagnosis for the model check below: what the app actually stored.
-find ~/.var/app/app.delu.pad -type f 2>/dev/null | head -100 > "$OUT/app-data-files.txt" || true
-shot shot-07-settings.png
-step settings-open 1 "settings shot taken (verify by eye)"
-
-# Connections lives in Settings (providers/keys). Screenshot-guided click:
-# recorded from shot-07 of the first live run; keep in sync with the layout.
-click 300 300
-sleep 2
-shot shot-08-connections.png
-step connections 1 "connections shot taken (verify by eye)"
+# --------------------------------------------------------------- cold relaunch (smoke)
 cleanup_app
-
-# --------------------------------------------------------------- similar (real model download)
-# Enabling Similar in Settings downloads the embedding model once. The click
-# target is recorded from the settings screenshots of the first live run.
-if launch app-similar.log; then sleep 4; else step similar-launch 0 "no window"; fi
-wtype_key -M ctrl -k comma -m ctrl; sleep 3
-click 300 300; sleep 2
-shot shot-09-similar-before.png
-# SIMILAR-TOGGLE-XY is filled from shot-09 on the first live run.
-click 640 420; sleep 3
-shot shot-10-similar-on.png
-# The model download runs over the network; give it time, then check the
-# app-private data dir for a model file and re-screenshot.
-for _ in $(seq 1 24); do
-  sleep 5
-  find ~/.var/app/app.delu.pad -iname '*potion*' -o -iname '*model2vec*' -o -iname '*.onnx' 2>/dev/null | grep -q . && break
-done
-shot shot-11-similar-downloaded.png
-if find ~/.var/app/app.delu.pad -iname '*potion*' -o -iname '*model2vec*' -o -iname '*.onnx' 2>/dev/null | grep -q .; then
-  step similar-toggle 1 "model present under ~/.var/app/app.delu.pad"
-else
-  step similar-toggle 0 "no model file found yet (see shot-11; download may still run)"
-fi
-wtype_key -k Escape; sleep 1
-# Write more while Similar is on, then relaunch cold: the opt-in persists.
-click 700 320
-wtype " Another line while Similar watches, marker-5520." 2>/dev/null
-sleep 4
-cleanup_app
-
-# --------------------------------------------------------------- consent + mock check-me
-# Fresh launch; enable Delu in Settings (consent sheet), then Check me with
-# the mock provider (no key in the guest; the app's default when no provider
-# key is configured). Coordinates recorded from the first live run's shots.
-if launch app-checkme.log; then sleep 4; else step checkme-launch 0 "no window"; fi
-wtype_key -M ctrl -k comma -m ctrl; sleep 3
-click 300 300; sleep 2
-shot shot-12-delu-before.png
-# DELU-ENABLE-XY and CHECKME-XY are filled from shot-12 on the first live run.
-click 640 300; sleep 3
-shot shot-13-consent.png
-step consent-sheet 1 "consent shot taken (verify by eye)"
-click 400 500; sleep 2
-shot shot-14-after-consent.png
-click 640 500; sleep 6
-shot shot-15-check-me.png
-step check-me-mock 1 "check-me shot taken (verify by eye; mock provider, no live key in guest)"
-wtype_key -k Escape; sleep 1
-cleanup_app
-
-# --------------------------------------------------------------- cold relaunch after opt-ins
-if launch app-final.log; then sleep 4; shot shot-16-final-relaunch.png; step final-relaunch 1 ""; else step final-relaunch 0 "no window"; fi
+if launch app-final.log; then sleep 4; shot shot-05-final-relaunch.png; step final-relaunch 1 ""; else step final-relaunch 0 "no window"; fi
 cleanup_app
 for f in "$OUT"/app-*.log; do
   no_panic "$f" && step "log-$(basename "$f")" 1 "" || step "log-$(basename "$f")" 0 "panic found"

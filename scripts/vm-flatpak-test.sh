@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Headless Tart VM test of the Flatpak bundle (aarch64 test bundle, mock AI):
-# clones the Fedora 42 golden, installs the bundle with flatpak --user inside
-# the guest, and drives every user path under sway headless (first run,
-# portal folder open, typing/saving, search, Graph, Connections, Settings,
-# the AI consent sheet, Similar with the real model download, Check me with
-# the mock provider, cold relaunch). Screenshots and logs land in
+# Headless Tart VM smoke test of the Flatpak bundle (aarch64 test bundle,
+# mock AI): clones the Fedora 42 golden, installs the bundle with
+# flatpak --user inside the guest, and drives the smoke paths under sway
+# headless (first launch, open a folder through the portal, type and save
+# a note, cold relaunch, panic-free logs). Screenshots and logs land in
 # target/vm-test/flatpak-<timestamp>/out; cited shots are copied to
 # ~/Documents/repos/delu-pad/internal-notes/flatpak/.
 #
