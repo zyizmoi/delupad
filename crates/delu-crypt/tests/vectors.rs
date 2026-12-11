@@ -7,12 +7,12 @@
 
 use delu_crypt::{
     BlobId, JoinPayload, Kind, ManualPake, PairContext, PairingId, RecoveryKey, Spake2Pake,
-    VaultId, VaultKey, WrapPayload, canonical_request, content_hash, device_fingerprint,
-    device_fingerprint_text, enrol_public_bytes, generate_signing_key, generate_wrap_secret,
-    manual_pair_key, nonce_text, open, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
-    pair_key, seal, seal_join, seal_key_chain_link, seal_slot, seal_wrap, sign_enrolment,
-    sign_request, signing_public_bytes, unwrap_vault_key, verify_enrolment, verify_request,
-    wrap_public_bytes, wrap_vault_key,
+    VaultId, VaultKey, WrapPayload, adopt_rotated_key, canonical_request, content_hash,
+    device_fingerprint, device_fingerprint_text, enrol_public_bytes, generate_signing_key,
+    generate_wrap_secret, manual_pair_key, nonce_text, open, open_join, open_slot,
+    open_vault_key_at_epoch, open_wrap, pair_key, seal, seal_join, seal_key_chain_link, seal_slot,
+    seal_wrap, sign_enrolment, sign_request, signing_public_bytes, verify_enrolment,
+    verify_request, wrap_public_bytes, wrap_vault_key,
 };
 use delu_ports::SequenceRandomSource;
 
@@ -30,7 +30,7 @@ const WRAP_HEX: &str = "0103a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc86
 const WRAP_FP: &str = "56475aa75463474c0285df5dbf2bcab7";
 const MANUAL_KEY: &str = "2a20cbb61c2a7da0e6e0d58a59eeb03d6d92cd59ad52bc5f5ef7f56e68f9c6c0";
 const LINK_HEX: &str = "01000308080808080808080808080808080808080808080808080860ba3260742a0c0ff2c2e2557986006b20e8ba96b6e5dd9fa0e020081966e23fc34db03d2ed22fc7d9d2738a8edc0b0e";
-const ROTATE_WRAP_HEX: &str = "358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254404142434445464748494a4b4c4d4e4f5051525354555657e24cf6f8c56f6639667d1e224e638d7c49a3982605672ae50d1a1316c77bf54d34ab0cbd38f082e9c3499437492617cd7525";
+const ROTATE_WRAP_HEX: &str = "01e72c28fe718e3a30afc47438da779d508d2dad5a265fafeb4f377e1d57fb098c358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254404142434445464748494a4b4c4d4e4f5051525354555657e24cf6f8c56f6639667d1e224e638d7c49a3982605672ae50d1a1316c77bf54d34ab0cbd38f082e9c3499437492617cd7525685abe91dc80abb231fde8289e5e21aeae3985da8d7b2dd5cf563f6f1bc2914fe74ecb1a257be67e7663dde8a1f1bd0736ef95728989e5d337ad1523e7c71f06";
 const PAKE_MSG_A: &str = "41d7e252ddf92c8dddf4ee130cb21d25bfe785f86a5562b36b91327808bfc448a3";
 const PAKE_MSG_B: &str = "42e7033029558ec8b3868e51155af4d3a8608867e6ed4db9dc179d870590108864";
 const PAKE_KEY: &str = "def0f3f3aa4cbd08b45f1429cede877bc465d2881b91952861e5703552ce8cd2";
@@ -241,8 +241,11 @@ fn keychain_and_rotation_wrap_vectors() {
 
     let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(256).collect::<Vec<u8>>());
     let device_secret = generate_wrap_secret(&mut rng).unwrap();
+    let mut rotator_rng = SequenceRandomSource::new(vec![0xD0u8; 32]);
+    let rotator = generate_signing_key(&mut rotator_rng).unwrap();
     let wrapped = wrap_vault_key(
         &mut rng,
+        &rotator,
         &wrap_public_bytes(&device_secret),
         &VaultKey::from_bytes([6; 32]),
         5,
@@ -250,9 +253,26 @@ fn keychain_and_rotation_wrap_vectors() {
     )
     .unwrap();
     assert_eq!(hex_of(&wrapped), ROTATE_WRAP_HEX);
+    let mut link_rng = SequenceRandomSource::new(vec![8u8; 24]);
+    let link5 = seal_key_chain_link(
+        &mut link_rng,
+        &VaultKey::from_bytes([6; 32]),
+        5,
+        &VaultKey::from_bytes([5; 32]),
+        vault,
+    )
+    .unwrap();
     assert_eq!(
-        unwrap_vault_key(&device_secret, vault, &wrapped).map(|(e, k)| (e, *k.as_bytes())),
-        Ok((5, [6u8; 32]))
+        adopt_rotated_key(
+            &device_secret,
+            vault,
+            5,
+            &[signing_public_bytes(&rotator)],
+            &VaultKey::from_bytes([5; 32]),
+            &link5,
+            &wrapped,
+        ),
+        Ok(VaultKey::from_bytes([6; 32]))
     );
 }
 

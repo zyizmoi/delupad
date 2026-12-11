@@ -602,7 +602,7 @@ fn open_wrap_checked(
     recipient_eph: &StaticSecret,
     pair_key: &[u8; 32],
     ctx: PairContext,
-    check: ApproverCheck<'_>,
+    check: &ApproverCheck<'_>,
     sealed: &[u8],
 ) -> Result<OpenedWrap, Error> {
     if sealed.len() < WRAP_TRANSPORT_LEN {
@@ -626,9 +626,9 @@ fn open_wrap_checked(
     let parsed = parse_wrap_prefix(prefix)?;
     let approver_ok = match check {
         ApproverCheck::Fingerprint(expected) => {
-            device_fingerprint(&parsed.approver_public) == expected
+            device_fingerprint(&parsed.approver_public) == *expected
         }
-        ApproverCheck::Public(expected) => parsed.approver_public == *expected,
+        ApproverCheck::Public(expected) => &parsed.approver_public == *expected,
     };
     if !approver_ok {
         return Err(Error::BadSignature);
@@ -689,7 +689,7 @@ pub fn open_wrap(
         recipient_eph,
         pair_key,
         ctx,
-        ApproverCheck::Fingerprint(expected_approver_fingerprint),
+        &ApproverCheck::Fingerprint(expected_approver_fingerprint),
         sealed,
     )
 }
@@ -809,7 +809,7 @@ pub fn open_wrap_manual(
         recipient_eph,
         &transcript,
         ctx,
-        ApproverCheck::Public(&hello.approver_ed_public),
+        &ApproverCheck::Public(&hello.approver_ed_public),
         sealed,
     )?;
     if opened.payload.head_manifest_id != hello.head_manifest_id {

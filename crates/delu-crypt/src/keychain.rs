@@ -10,8 +10,11 @@
 //!
 //! Rotation wraps the new vault key to roster device keys only (§7.2: wraps
 //! go to roster keys inside the encrypted manifests, never to a server-side
-//! device list a hostile server could extend). [`wrap_vault_key`] is that
-//! wrap: fresh ephemeral X25519 per wrap, payload `epoch_be || VK`.
+//! device list a hostile server could extend). The wrap is sender-
+//! authenticated (review C1): the rotating device signs it, and
+//! [`adopt_rotated_key`] verifies the signature against the trusted roster
+//! and chain continuity before adopting anything — there is deliberately no
+//! unauthenticated unwrap entry point.
 
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -23,12 +26,18 @@ use crate::error::Error;
 use crate::hash::{hkdf32, x_nonce};
 use crate::ids::VaultId;
 use crate::keys::{VaultKey, generate_wrap_secret, x25519_shared};
+use ed25519_dalek::SigningKey;
+
+use crate::keys::{sign_bytes, signing_public_bytes, verify_bytes};
 
 /// Link format version written by this build.
 pub const KEYCHAIN_VERSION: u8 = 1;
 /// HKDF info / AAD label for chain links and rotation wraps (§7.3 registry).
 pub const KEYCHAIN_LABEL: &[u8] = b"delu-sync-keychain-v1";
 const LINK_LEN: usize = 1 + 2 + 24 + 32 + 16;
+/// Rotation-wrap format version written by this build.
+pub const ROTATION_WRAP_VERSION: u8 = 1;
+const ROTATION_WRAP_LEN: usize = 1 + 32 + 32 + 24 + 50 + 64;
 
 /// One link of the key chain: the epoch `e-1` vault key sealed under epoch `e`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,8 +215,25 @@ pub fn open_vault_key_at_epoch(
     Ok(key)
 }
 
-/// Wraps `vault_key` (at `epoch`) to a roster device's X25519 public key, for
-/// rotation delivery (§7.2). Bytes: `eph_pub(32) | nonce(24) | ct(epoch||VK)`.
+fn rotation_signature_message(
+    vault_id: VaultId,
+    epoch: u16,
+    recipient_public: &[u8; 32],
+    prefix: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(KEYCHAIN_LABEL.len() + 16 + 2 + 32 + prefix.len());
+    out.extend_from_slice(KEYCHAIN_LABEL);
+    out.extend_from_slice(&vault_id.as_bytes());
+    out.extend_from_slice(&epoch.to_be_bytes());
+    out.extend_from_slice(recipient_public);
+    out.extend_from_slice(prefix);
+    out
+}
+
+/// Wraps `vault_key` (at `epoch`) to a roster device's X25519 public key for
+/// rotation delivery (§7.2), signed by the rotating device. Bytes (203):
+/// `version u8(1) | rotator_ed(32) | eph_pub(32) | nonce(24) | ct(epoch||VK) | sig(64)`,
+/// the signature over `label || vault || epoch || recipient_x_pub || prefix`.
 /// The ephemeral secret is drawn from `rng` per wrap and discarded.
 ///
 /// # Errors
@@ -215,6 +241,7 @@ pub fn open_vault_key_at_epoch(
 /// for a low-order recipient key.
 pub fn wrap_vault_key<R: RandomSource>(
     rng: &mut R,
+    rotator: &SigningKey,
     recipient_public: &[u8; 32],
     vault_key: &VaultKey,
     epoch: u16,
@@ -246,30 +273,80 @@ pub fn wrap_vault_key<R: RandomSource>(
             },
         )
         .map_err(|_| Error::Authentication)?;
-    let mut out = Vec::with_capacity(32 + 24 + ciphertext.len());
-    out.extend_from_slice(&eph_pub);
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&ciphertext);
-    Ok(out)
+    let mut prefix = Vec::with_capacity(ROTATION_WRAP_LEN - 64);
+    prefix.push(ROTATION_WRAP_VERSION);
+    prefix.extend_from_slice(&signing_public_bytes(rotator));
+    prefix.extend_from_slice(&eph_pub);
+    prefix.extend_from_slice(&nonce);
+    prefix.extend_from_slice(&ciphertext);
+    let signature = sign_bytes(
+        rotator,
+        &rotation_signature_message(vault_id, epoch, recipient_public, &prefix),
+    );
+    prefix.extend_from_slice(&signature);
+    Ok(prefix)
 }
 
-/// Unwraps a rotation wrap with the recipient device's X25519 secret.
+/// Adopts a rotated vault key from a sender-authenticated wrap (review C1),
+/// in one step so a caller cannot skip a check:
+///
+/// 1. the embedded rotator key must be in `roster_ed_pubs` (the trusted
+///    roster from the last manifest authenticated under the old key) and
+///    the signature must verify strictly over the message binding vault,
+///    expected epoch, this device's public key and the whole prefix;
+/// 2. the wrap unwraps under this device's X25519 secret to `expected_epoch`;
+/// 3. continuity: `chain_link` (for `expected_epoch`) must open under the
+///    new key to `current_key`, the key the device already holds. Continuity
+///    alone is not enough — a removed device knows the old key — which is
+///    why step 1 also requires a roster signer.
 ///
 /// # Errors
-/// [`Error::TooShort`], [`Error::Authentication`], [`Error::BadSharedSecret`].
-pub fn unwrap_vault_key(
+/// [`Error::TooShort`]/[`Error::LengthOutOfRange`]/[`Error::UnknownVersion`]
+/// for a malformed wrap, [`Error::BadSignature`] for an untrusted or forged
+/// rotator, [`Error::Authentication`] for a wrong recipient, epoch or
+/// continuity failure, [`Error::BadSharedSecret`] for a low-order ephemeral.
+#[allow(clippy::too_many_arguments)]
+pub fn adopt_rotated_key(
     recipient_secret: &StaticSecret,
     vault_id: VaultId,
+    expected_epoch: u16,
+    roster_ed_pubs: &[[u8; 32]],
+    current_key: &VaultKey,
+    chain_link: &KeyChainLink,
     wrapped: &[u8],
-) -> Result<(u16, VaultKey), Error> {
-    if wrapped.len() < 32 + 24 + 34 + 16 {
+) -> Result<VaultKey, Error> {
+    if wrapped.len() < ROTATION_WRAP_LEN {
         return Err(Error::TooShort);
     }
-    if wrapped.len() != 32 + 24 + 34 + 16 {
+    if wrapped.len() > ROTATION_WRAP_LEN {
         return Err(Error::LengthOutOfRange);
     }
+    let version = wrapped.first().copied().ok_or(Error::TooShort)?;
+    if version != ROTATION_WRAP_VERSION {
+        return Err(Error::UnknownVersion(version));
+    }
+    let prefix = wrapped
+        .get(..ROTATION_WRAP_LEN - 64)
+        .ok_or(Error::TooShort)?;
+    let mut rotator_pub = [0u8; 32];
+    rotator_pub.copy_from_slice(prefix.get(1..33).ok_or(Error::TooShort)?);
+    if !roster_ed_pubs.iter().any(|pubkey| pubkey == &rotator_pub) {
+        return Err(Error::BadSignature);
+    }
+    let recipient_public = crate::keys::wrap_public_bytes(recipient_secret);
+    let mut signature = [0u8; 64];
+    signature.copy_from_slice(
+        wrapped
+            .get(ROTATION_WRAP_LEN - 64..)
+            .ok_or(Error::TooShort)?,
+    );
+    verify_bytes(
+        &rotator_pub,
+        &rotation_signature_message(vault_id, expected_epoch, &recipient_public, prefix),
+        &signature,
+    )?;
     let mut eph_pub = [0u8; 32];
-    eph_pub.copy_from_slice(wrapped.get(..32).ok_or(Error::TooShort)?);
+    eph_pub.copy_from_slice(prefix.get(33..65).ok_or(Error::TooShort)?);
     let shared = x25519_shared(recipient_secret, &eph_pub)?;
     let mut info = Vec::with_capacity(KEYCHAIN_LABEL.len() + 16);
     info.extend_from_slice(KEYCHAIN_LABEL);
@@ -280,13 +357,12 @@ pub fn unwrap_vault_key(
     aad.extend_from_slice(KEYCHAIN_LABEL);
     aad.extend_from_slice(&vault_id.as_bytes());
     aad.extend_from_slice(&eph_pub);
-    let nonce = wrapped.get(32..56).ok_or(Error::TooShort)?;
     let plaintext = Zeroizing::new(
         cipher
             .decrypt(
-                &x_nonce(nonce)?,
+                &x_nonce(prefix.get(65..89).ok_or(Error::TooShort)?)?,
                 Payload {
-                    msg: &wrapped[56..],
+                    msg: prefix.get(89..).ok_or(Error::TooShort)?,
                     aad: &aad,
                 },
             )
@@ -294,15 +370,25 @@ pub fn unwrap_vault_key(
     );
     let mut epoch_bytes = [0u8; 2];
     epoch_bytes.copy_from_slice(plaintext.get(..2).ok_or(Error::TooShort)?);
+    if u16::from_be_bytes(epoch_bytes) != expected_epoch {
+        return Err(Error::Authentication);
+    }
     let mut vk = [0u8; 32];
     vk.copy_from_slice(plaintext.get(2..).ok_or(Error::TooShort)?);
-    Ok((u16::from_be_bytes(epoch_bytes), VaultKey::from_bytes(vk)))
+    let new_key = VaultKey::from_bytes(vk);
+    let previous = open_key_chain_link(&new_key, expected_epoch, chain_link, vault_id)?;
+    if previous != *current_key {
+        return Err(Error::Authentication);
+    }
+    Ok(new_key)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keys::{generate_wrap_secret, wrap_public_bytes};
+    use crate::keys::{
+        generate_signing_key, generate_wrap_secret, signing_public_bytes, wrap_public_bytes,
+    };
     use delu_ports::SequenceRandomSource;
 
     fn vault() -> VaultId {
@@ -372,28 +458,97 @@ mod tests {
     }
 
     #[test]
-    fn rotation_wrap_roundtrip() {
+    fn rotation_wrap_roundtrip_and_forgeries() {
         let v = vault();
-        let vk = VaultKey::from_bytes([6; 32]);
-        let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(128).collect());
+        let (current, vk) = (VaultKey::from_bytes([5; 32]), VaultKey::from_bytes([6; 32]));
+        let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(256).collect());
+        let rotator = generate_signing_key(&mut rng).expect("rotator");
         let device_secret = generate_wrap_secret(&mut rng).expect("device");
-        let wrapped =
-            wrap_vault_key(&mut rng, &wrap_public_bytes(&device_secret), &vk, 5, v).expect("wrap");
+        let wrapped = wrap_vault_key(
+            &mut rng,
+            &rotator,
+            &wrap_public_bytes(&device_secret),
+            &vk,
+            5,
+            v,
+        )
+        .expect("wrap");
+        assert_eq!(wrapped.len(), ROTATION_WRAP_LEN);
+        let mut link_rng = SequenceRandomSource::repeated(8);
+        let link = seal_key_chain_link(&mut link_rng, &vk, 5, &current, v).expect("link");
+        let roster = [signing_public_bytes(&rotator)];
         assert_eq!(
-            unwrap_vault_key(&device_secret, v, &wrapped).map(|(e, k)| (e, k == vk)),
-            Ok((5, true))
+            adopt_rotated_key(&device_secret, v, 5, &roster, &current, &link, &wrapped),
+            Ok(vk.clone())
         );
+        // A wrap signed by a key outside the roster is refused before unwrap.
+        let impostor = generate_signing_key(&mut rng).expect("impostor");
+        let forged = wrap_vault_key(
+            &mut rng,
+            &impostor,
+            &wrap_public_bytes(&device_secret),
+            &vk,
+            5,
+            v,
+        )
+        .expect("forged wrap");
+        assert_eq!(
+            adopt_rotated_key(&device_secret, v, 5, &roster, &current, &link, &forged),
+            Err(Error::BadSignature)
+        );
+        assert_eq!(
+            adopt_rotated_key(&device_secret, v, 5, &[], &current, &link, &wrapped),
+            Err(Error::BadSignature)
+        );
+        // Continuity: a link to a different previous key is refused.
+        let mut link_rng2 = SequenceRandomSource::repeated(9);
+        let wrong_link =
+            seal_key_chain_link(&mut link_rng2, &vk, 5, &VaultKey::from_bytes([7; 32]), v)
+                .expect("wrong link");
+        assert_eq!(
+            adopt_rotated_key(
+                &device_secret,
+                v,
+                5,
+                &roster,
+                &current,
+                &wrong_link,
+                &wrapped
+            ),
+            Err(Error::Authentication)
+        );
+        // Wrong recipient, wrong vault, wrong expected epoch: signature binds all.
         let stranger = generate_wrap_secret(&mut rng).expect("stranger");
         assert_eq!(
-            unwrap_vault_key(&stranger, v, &wrapped),
-            Err(Error::Authentication)
+            adopt_rotated_key(&stranger, v, 5, &roster, &current, &link, &wrapped),
+            Err(Error::BadSignature)
         );
         assert_eq!(
-            unwrap_vault_key(&device_secret, VaultId::from_bytes([7; 16]), &wrapped),
-            Err(Error::Authentication)
+            adopt_rotated_key(
+                &device_secret,
+                VaultId::from_bytes([7; 16]),
+                5,
+                &roster,
+                &current,
+                &link,
+                &wrapped,
+            ),
+            Err(Error::BadSignature)
         );
         assert_eq!(
-            unwrap_vault_key(&device_secret, v, &wrapped[..40]),
+            adopt_rotated_key(&device_secret, v, 6, &roster, &current, &link, &wrapped),
+            Err(Error::BadSignature)
+        );
+        assert_eq!(
+            adopt_rotated_key(
+                &device_secret,
+                v,
+                5,
+                &roster,
+                &current,
+                &link,
+                &wrapped[..40]
+            ),
             Err(Error::TooShort)
         );
     }

@@ -12,7 +12,7 @@
 //! `spake2` 0.4 also has no zeroize support: its in-flight state (the code
 //! bytes and secret scalar) is not wiped on drop. The derived session key
 //! this module returns is `Zeroizing`; the limitation is recorded here and
-//! in the spec so a future CPace swap can close it.
+//! in the spec so a future `CPace` swap can close it.
 //!
 //! Randomness comes from the caller's [`RandomSource`] only: the crate's
 //! `*_with_rng` constructors are fed through a small adapter, and its
@@ -291,13 +291,9 @@ mod tests {
         }
     }
 
-    fn exchange(
-        code_a: &[u8],
-        code_b: &[u8],
-    ) -> (
-        Result<Zeroizing<[u8; 32]>, Error>,
-        Result<Zeroizing<[u8; 32]>, Error>,
-    ) {
+    type KeyResult = Result<Zeroizing<[u8; 32]>, Error>;
+
+    fn exchange(code_a: &[u8], code_b: &[u8]) -> (KeyResult, KeyResult) {
         let mut rng_a = SequenceRandomSource::new((0u8..=255).cycle().take(128).collect());
         let mut rng_b = SequenceRandomSource::new((0..128u8).map(|i| 255 - i).collect());
         let (state_a, msg_a) =
