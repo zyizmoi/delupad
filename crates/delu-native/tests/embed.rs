@@ -53,3 +53,23 @@ fn a_missing_or_broken_model_is_an_error_not_a_panic() {
         Err(EmbedError::Vocab(_))
     ));
 }
+#[test]
+fn a_truncated_model_is_an_error_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = weights();
+    w.truncate(w.len() - 4);
+    fs::write(dir.path().join(WEIGHTS_FILE), w).unwrap();
+    fs::write(dir.path().join(VOCAB_FILE), "[UNK]\ncats\ndogs\n").unwrap();
+    assert!(matches!(
+        load_static_model(dir.path()),
+        Err(EmbedError::Weights(_))
+    ));
+    // A header length claiming more than the file holds.
+    let mut bad = weights();
+    bad[..8].copy_from_slice(&u64::MAX.to_le_bytes());
+    fs::write(dir.path().join(WEIGHTS_FILE), bad).unwrap();
+    assert!(matches!(
+        load_static_model(dir.path()),
+        Err(EmbedError::Weights(_))
+    ));
+}
