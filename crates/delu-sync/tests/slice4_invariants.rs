@@ -1410,7 +1410,6 @@ fn p4b_fork_edit_vs_delete_delete_head_last() {
 /// P5 (I6/RM1): a key-holder manifest names never-synced paths, including a
 /// `.git` segment below the root. Invariant: none are ever written.
 #[test]
-#[ignore = "slice4-rc: RC7"]
 fn p5_never_synced_paths_never_written() {
     let _g = serial();
     let h = Harness::new();
@@ -2217,7 +2216,6 @@ fn n5b_head_conflict_copies_survive_foreign_last() {
 /// N6 (RM2): an unknown data version on one path stops the push in the
 /// same round, while the rest of the pull commits.
 #[test]
-#[ignore = "slice4-rc: RC7"]
 fn n6_unknown_data_version_stops_push_same_round() {
     let _g = serial();
     let h = Harness::new();
@@ -2932,7 +2930,6 @@ fn rm4_roster_snapshot_ceremony_cannot_publish_partial_map() {
 /// chunk count is capped before fetching. Invariant: a lying entry costs
 /// its path only, with bounded fetches, and no allocation sized from `sz`.
 #[test]
-#[ignore = "slice4-rc: RC7"]
 #[allow(clippy::too_many_lines)]
 fn rm5_chunk_list_checked_against_sz_as_it_streams() {
     let _g = serial();
@@ -3025,6 +3022,12 @@ fn rm5_chunk_list_checked_against_sz_as_it_streams() {
     // refuses the entry before fetching all of it.
     let mut capped_blobs = Vec::new();
     for i in 0..1030u32 {
+        // Setup only: advance the fake clock so the 1,030 setup PUTs do
+        // not trip the server's per-minute PUT limit (assertions below
+        // are unchanged and measure only the engine round).
+        if i > 0 && i % 50 == 0 {
+            tick(&h, 61_000);
+        }
         let blob = BlobId::from_bytes(id_of(5000 + i));
         capped_blobs.push(format!("\"{blob}\""));
         let _ = put_data(
@@ -3074,7 +3077,6 @@ fn rm5_chunk_list_checked_against_sz_as_it_streams() {
 /// (pull-committed), publishes nothing, and the pending manifest is not
 /// lost.
 #[test]
-#[ignore = "slice4-rc: RC7"]
 fn rm6_failed_resend_still_pulls() {
     let _g = serial();
     let h = Harness::new();
@@ -3286,7 +3288,6 @@ fn rm8_merge_parents_taken_in_id_order() {
 /// the resolution to keep-both. Invariant: nothing is published from a
 /// degraded resolution; the retry merges cleanly.
 #[test]
-#[ignore = "slice4-rc: RC7"]
 fn rm9_failed_fetch_during_head_resolution_does_not_degrade_merge() {
     let _g = serial();
     let h = Harness::new();
@@ -3371,7 +3372,6 @@ fn rm9_failed_fetch_during_head_resolution_does_not_degrade_merge() {
 /// RM10: a refused conflict-copy write skips the whole conflict plan
 /// (note + copy are one unit); the note is never pushed over the remote.
 #[test]
-#[ignore = "slice4-rc: RC7"]
 fn rm10_refused_conflict_copy_write_skips_note() {
     let _g = serial();
     let h = Harness::new();
@@ -3440,7 +3440,6 @@ fn rm10_refused_conflict_copy_write_skips_note() {
 /// RM11: a feed cursor that cycles between two values stops the round
 /// promptly instead of holding it open.
 #[test]
-#[ignore = "slice4-rc: RC7"]
 fn rm11_cycling_cursor_stops_round() {
     let _g = serial();
     let h = Harness::new();
