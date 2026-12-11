@@ -104,7 +104,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .topbar .here{color:var(--ink);font-weight:600}
 .topbar .sp{flex:1}
 .chip{border:1px solid var(--rule-2);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--ink-2);background:var(--raised)}
-.banner{flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;height:40px;background:var(--banner);border-bottom:1px solid var(--rule);font-size:12px}
+.banner{flex:none;display:flex;align-items:center;gap:10px;padding:0 340px 0 16px;height:40px;background:var(--banner);border-bottom:1px solid var(--rule);font-size:12px}
 .banner .t{color:var(--ink);font-weight:600}
 .banner .d{color:var(--ink-3);font-size:11px}
 .banner .sp{flex:1}
@@ -143,17 +143,15 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .drow.on .time{font-weight:600;color:var(--ink)}
 
 /* ---------- the track ---------- */
-.track{position:relative;height:32px;margin:2px 2px 0}
-.track.phone{height:44px;margin:0}
-.track .rail{position:absolute;left:7px;right:7px;top:50%;height:2px;background:var(--rule-2);transform:translateY(-50%);border-radius:1px}
-.tick{position:absolute;top:50%;width:6px;height:6px;border-radius:50%;background:var(--ink-4);transform:translate(-50%,-50%)}
+.track{position:relative;height:42px;margin:10px 2px 0}
+.track.touch{height:64px;margin:14px 0 2px}
+.track .rail{position:absolute;left:7px;right:7px;top:62%;height:2px;background:var(--rule-2);transform:translateY(-50%);border-radius:1px}
+.tick{position:absolute;top:62%;width:6px;height:6px;border-radius:50%;background:var(--ink-4);transform:translate(-50%,-50%)}
 .tick.named{background:var(--raised);border:1.5px solid var(--ink-2);width:6px;height:6px}
 .tick.now{background:var(--ink-2)}
-.handle{position:absolute;top:50%;width:14px;height:14px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--raised);transform:translate(-50%,-50%);z-index:2}
-.handlelab{position:absolute;bottom:calc(50% + 11px);transform:translateX(-50%);font-size:12px;color:var(--ink-3);white-space:nowrap;z-index:3}
-.endlab{position:absolute;top:calc(50% + 10px);font-size:12px;color:var(--ink-3);white-space:nowrap}
-.endlab.l{left:7px}
-.endlab.r{right:7px;font-weight:600;color:var(--ink-2)}
+.handle{position:absolute;top:62%;width:14px;height:14px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--raised);transform:translate(-50%,-50%);z-index:2}
+.handlelab{position:absolute;top:0;transform:translateX(-50%);font-size:12px;color:var(--ink-3);white-space:nowrap;z-index:3}
+.endlab{position:absolute;top:calc(62% + 9px);font-size:12px;color:var(--ink-3);white-space:nowrap}
 
 /* ---------- phone ---------- */
 .phone{width:390px;border:1px solid var(--bezel);border-radius:36px;padding:10px;background:var(--bezel)}
@@ -163,7 +161,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .ptop .fold{color:var(--ink-3)}
 .ptop .ttl{font-weight:650}
 .cban{flex:none;background:var(--banner);border-bottom:1px solid var(--rule);padding:8px 16px 10px}
-.cban .btn{white-space:nowrap;flex:none}
+.cban .btn{white-space:nowrap;flex:none;min-height:44px;display:flex;align-items:center}
 .cban .r1{display:flex;align-items:baseline;gap:10px}
 .cban .t{font-size:12px;font-weight:600}
 .cban .d{font-size:11px;color:var(--ink-3)}
@@ -198,7 +196,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     </div>
     <ul class="decisions">
       <li><span class="k">Desktop</span><span>Track under the drawer's title, handle label on hover and drag.</span></li>
-      <li><span class="k">Phone</span><span>Track full-width in the compact banner, 44px touch row. The banner grows from 66px to about 116px.</span></li>
+      <li><span class="k">Phone</span><span>Track full-width in the compact banner: label zone, rail and 44px buttons. The banner grows from 66px to about 160px.</span></li>
       <li><span class="k">Ticks</span><span>Evenly spaced, 6px dots; a named version is a ring. Phone with 30 versions: 31 ticks, the handle snaps and the label rides above the thumb.</span></li>
       <li><span class="k">Handle</span><span>14px ink dot with a raised edge; its label is the version's time, then its name.</span></li>
     </ul>
@@ -207,14 +205,14 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <!-- ============ DESKTOP ============ -->
   <figure class="shot">
     <figcaption>
-      <h2>Desktop — scrubbing</h2>
+      <h2>Desktop scrubbing</h2>
       <p>The drawer carries the track under its title. Dragging between versions blends the page: at this point the cut word is already gone, the added words are at a third ink, and the anchor paragraph has not moved.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
       <div>
         <span class="tag">Light</span>
-        <div class="win th-light" style="width:1180px;height:760px">
+        <div class="win th-light" style="width:1408px;height:760px">
           <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
           <div class="winbody">
             <div class="side">
@@ -273,7 +271,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
       <div>
         <span class="tag">Dark</span>
-        <div class="win th-dark" style="width:1180px;height:760px">
+        <div class="win th-dark" style="width:1408px;height:760px">
           <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
           <div class="winbody">
             <div class="side">
@@ -336,7 +334,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <!-- ============ PHONE ============ -->
   <figure class="shot">
     <figcaption>
-      <h2>Phone — the track in the compact banner</h2>
+      <h2>Phone track in the compact banner</h2>
       <p>Full width, 44px touch row. With 30 versions the ticks are 11px apart: drawn dots stay, the handle snaps to the nearest tick and its label rides above the thumb. “Named only” filters the track with the list.</p>
     </figcaption>
     <div class="stage"><div class="pair">
@@ -347,13 +345,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
           <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
           <div class="cban">
             <div class="r1"><span class="t">Viewing “Before the rewrite” · 8 Dec, 14:05</span><span class="d">+2 −1 lines</span></div>
-            <div class="track phone" role="img" aria-label="Versions">
+            <div class="track touch" role="img" aria-label="Versions">
               <div class="rail"></div>
               <span class="handlelab" style="left:62%">8 Dec, 14:05</span>
               <span class="tick" style="left:0%"></span><span class="tick" style="left:3.4%"></span><span class="tick" style="left:6.9%"></span><span class="tick named" style="left:10.3%"></span><span class="tick" style="left:13.8%"></span><span class="tick" style="left:17.2%"></span><span class="tick" style="left:20.7%"></span><span class="tick" style="left:24.1%"></span><span class="tick" style="left:27.6%"></span><span class="tick" style="left:31%"></span><span class="tick" style="left:34.5%"></span><span class="tick named" style="left:37.9%"></span><span class="tick" style="left:41.4%"></span><span class="tick" style="left:44.8%"></span><span class="tick" style="left:48.3%"></span><span class="tick" style="left:51.7%"></span><span class="tick" style="left:55.2%"></span><span class="tick" style="left:58.6%"></span><span class="tick" style="left:62.1%"></span><span class="tick" style="left:65.5%"></span><span class="tick" style="left:69%"></span><span class="tick named" style="left:72.4%"></span><span class="tick" style="left:75.9%"></span><span class="tick" style="left:79.3%"></span><span class="tick" style="left:82.8%"></span><span class="tick" style="left:86.2%"></span><span class="tick" style="left:89.7%"></span><span class="tick" style="left:93.1%"></span><span class="tick" style="left:96.6%"></span><span class="tick now" style="left:100%"></span>
               <span class="handle" style="left:62%"></span>
             </div>
-            <div class="r3"><span class="btn ghost on">Show changes</span><span class="btn line">Back to now</span><span class="sp"></span><span class="btn pri">Restore this version</span></div>
+            <div class="r3"><span class="btn ghost on">Show changes</span><span class="btn line">Back</span><span class="sp"></span><span class="btn pri">Restore</span></div>
           </div>
           <div class="ppage">
             <h1>A street is a room without a ceiling</h1>
@@ -374,13 +372,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
           <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
           <div class="cban">
             <div class="r1"><span class="t">Viewing “Before the rewrite” · 8 Dec, 14:05</span><span class="d">+2 −1 lines</span></div>
-            <div class="track phone" role="img" aria-label="Versions">
+            <div class="track touch" role="img" aria-label="Versions">
               <div class="rail"></div>
               <span class="handlelab" style="left:62%">8 Dec, 14:05</span>
               <span class="tick" style="left:0%"></span><span class="tick" style="left:3.4%"></span><span class="tick" style="left:6.9%"></span><span class="tick named" style="left:10.3%"></span><span class="tick" style="left:13.8%"></span><span class="tick" style="left:17.2%"></span><span class="tick" style="left:20.7%"></span><span class="tick" style="left:24.1%"></span><span class="tick" style="left:27.6%"></span><span class="tick" style="left:31%"></span><span class="tick" style="left:34.5%"></span><span class="tick named" style="left:37.9%"></span><span class="tick" style="left:41.4%"></span><span class="tick" style="left:44.8%"></span><span class="tick" style="left:48.3%"></span><span class="tick" style="left:51.7%"></span><span class="tick" style="left:55.2%"></span><span class="tick" style="left:58.6%"></span><span class="tick" style="left:62.1%"></span><span class="tick" style="left:65.5%"></span><span class="tick" style="left:69%"></span><span class="tick named" style="left:72.4%"></span><span class="tick" style="left:75.9%"></span><span class="tick" style="left:79.3%"></span><span class="tick" style="left:82.8%"></span><span class="tick" style="left:86.2%"></span><span class="tick" style="left:89.7%"></span><span class="tick" style="left:93.1%"></span><span class="tick" style="left:96.6%"></span><span class="tick now" style="left:100%"></span>
               <span class="handle" style="left:62%"></span>
             </div>
-            <div class="r3"><span class="btn ghost on">Show changes</span><span class="btn line">Back to now</span><span class="sp"></span><span class="btn pri">Restore this version</span></div>
+            <div class="r3"><span class="btn ghost on">Show changes</span><span class="btn line">Back</span><span class="sp"></span><span class="btn pri">Restore</span></div>
           </div>
           <div class="ppage">
             <h1>A street is a room without a ceiling</h1>
@@ -437,7 +435,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         </div>
       </div>
     </div>
-    <p class="note">Decisions in this mockup for approval: (1) the desktop track lives in the drawer under its title and the banner is unchanged; the phone track grows the compact banner from 66px to about 116px (title row, 44px track row, buttons row). (2) End marks: oldest date at left, “Now” at right; the handle label appears over the pointer tick, above the thumb on the phone. (3) Named versions are rings, the failures to read are dimmed ticks, and “Named only” filters both list and track. (4) Values are the spec's starting points: 2px rule-2 rail, 6px ink-4 dots, 14px ink handle with a raised edge, 12px ink-3 labels.</p>
+    <p class="note">Decisions in this mockup for approval: (1) the desktop track lives in the drawer under its title and the banner is unchanged (its actions sit left of the drawer reserve); the phone track grows the compact banner from 66px to about 160px (title row, label-and-track row, 44px buttons row with shorter labels). (2) End marks: oldest date at left, “Now” at right; the handle label sits in its own zone above the rail, clear of the title row. (3) Named versions are rings, the failures to read are dimmed ticks, and “Named only” filters both list and track. (4) Values are the spec's starting points: 2px rule-2 rail, 6px ink-4 dots, 14px ink handle with a raised edge, 12px ink-3 labels.</p>
   </figure>
 </div>
 </body>
