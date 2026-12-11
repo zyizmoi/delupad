@@ -27,6 +27,9 @@
 //!   control's or sidebar row's size from its top-left; default its middle)
 //! For profiling: bench <n> <step> (runs the step n times, drawing a frame
 //!   synchronously after each, and prints step / frame / editor-render times) |
+//!   sleep <ms> (let the platform loop run: a visible window's display link ticks on its
+//!   own) | pace <ms> <n> <step...> (one step n times, ms apart) |
+//!   framesreset | frames <label> (the Perf HUD frame ring's figures since the reset)
 //!   wheel x y dy [dx] (one scroll-wheel event; dx: sideways component).
 //!   pinch x y delta (one trackpad pinch event; delta 0.1 zooms in 10%).
 //! For demo videos: glide x y ms (eased pointer move from the last position) |
@@ -135,6 +138,104 @@ fn counts_text(counts: &std::collections::BTreeMap<&'static str, u64>, per: usiz
         })
         .collect();
     format!("{{{}}}", items.join(", "))
+}
+
+/// The Perf HUD ring as one log line (`frames <label>`): present intervals (the display-link
+/// cadence), whole-frame costs (draw + present) and the phase split of the worst frames, so a
+/// missed vsync can be blamed on layout, prepaint, paint or present without a screenshot of the
+/// HUD. A present interval over 1.5 budgets is a skipped vsync; over 250 ms the ring records 0
+/// (an idle pause), so sparse input (typing, the caret blink) shows in the cost figures and the
+/// input-to-paint latency, not in the intervals.
+fn frames_line(
+    label: &str,
+    samples: &[gpui::render_counts::FrameSample],
+    refresh: Option<Duration>,
+    active: bool,
+    power: gpui::PowerMode,
+    thermal: gpui::ThermalState,
+) -> String {
+    let budget_ns = refresh.map_or(16_666_667u128, |i| i.as_nanos().max(8_333_333));
+    let budget_ms = budget_ns as f64 / 1e6;
+    let ms = |ns: u32| ns as f64 / 1e6;
+    let stats = |mut v: Vec<f64>| {
+        if v.is_empty() {
+            return "p50 - p95 - p99 - max -".to_string();
+        }
+        v.sort_by(f64::total_cmp);
+        let at = |q: f64| {
+            v.get(((v.len() as f64 - 1.) * q).round() as usize)
+                .copied()
+                .unwrap_or(0.)
+        };
+        format!(
+            "p50 {:.2} p95 {:.2} p99 {:.2} max {:.2}",
+            at(0.5),
+            at(0.95),
+            at(0.99),
+            at(1.)
+        )
+    };
+    let intervals: Vec<f64> = samples
+        .iter()
+        .filter(|s| s.present_interval_ns > 0)
+        .map(|s| ms(s.present_interval_ns))
+        .collect();
+    let missed = intervals.iter().filter(|&&v| v > budget_ms * 1.5).count();
+    let costs: Vec<f64> = samples
+        .iter()
+        .map(|s| ms(s.draw_ns.saturating_add(s.present_ns)))
+        .collect();
+    let over = costs.iter().filter(|&&v| v > budget_ms).count();
+    let presents: Vec<f64> = samples.iter().map(|s| ms(s.present_ns)).collect();
+    let inputs: Vec<f64> = samples
+        .iter()
+        .filter(|s| s.input_to_paint_ns > 0)
+        .map(|s| ms(s.input_to_paint_ns))
+        .collect();
+    let phases = |s: &gpui::render_counts::FrameSample| {
+        format!(
+            "layout {:.2} prepaint {:.2} paint {:.2} present {:.2} trig {:?} line-miss {} atlas-miss {} ops {}",
+            ms(s.request_layout_ns),
+            ms(s.prepaint_ns),
+            ms(s.paint_ns),
+            ms(s.present_ns),
+            s.trigger,
+            s.line_misses,
+            s.atlas_misses,
+            s.scene.paint_operations
+        )
+    };
+    let worst_iv = samples
+        .iter()
+        .filter(|s| s.present_interval_ns > 0)
+        .max_by_key(|s| s.present_interval_ns);
+    let worst_cost = samples
+        .iter()
+        .max_by_key(|s| s.draw_ns.saturating_add(s.present_ns));
+    let who =
+        |w: Option<&gpui::render_counts::FrameSample>| w.map_or_else(|| "none".into(), phases);
+    format!(
+        "frames {} refresh {} active {} power {:?} thermal {:?} budget {:.2} n {} iv {} missed {} of {} cost [{}] over {} present [{}] input [{}] worst-iv {} worst-cost {}",
+        label,
+        refresh.map_or_else(
+            || "assumed60".into(),
+            |i| format!("{:.2}", i.as_secs_f64() * 1e3)
+        ),
+        active,
+        power,
+        thermal,
+        budget_ms,
+        samples.len(),
+        stats(intervals.clone()),
+        missed,
+        intervals.len(),
+        stats(costs),
+        over,
+        stats(presents),
+        stats(inputs),
+        who(worst_iv),
+        who(worst_cost),
+    )
 }
 
 /// Last pointer position, and the cursor log of the running recording.
@@ -547,6 +648,90 @@ pub fn start(window: &mut Window, cx: &mut App) {
                 eprintln!("devtools: idle {ms}ms draws {} renders {} reused {}", d.draws, counts_text(&d.renders, 1), counts_text(&d.reused, 1));
                 continue;
             }
+            // `sleep <ms>`: let the platform loop run on its own (a visible window's display
+            // link ticks and animations advance) without drawing anything ourselves, unlike
+            // `wait`, which draws on a timer. The fps probe's scenarios are built on it.
+            if cmd == "sleep" {
+                let ms: u64 = rest.trim().parse().unwrap_or(100);
+                cx.background_executor().timer(Duration::from_millis(ms)).await;
+                continue;
+            }
+            if cmd == "framesreset" {
+                gpui::render_counts::clear_frames();
+                eprintln!("devtools: frames reset");
+                continue;
+            }
+            // `frames <label>`: the Perf HUD ring's figures for the frames since the last
+            // `framesreset` (see `frames_line`).
+            if cmd == "frames" {
+                let label = rest.trim().to_string();
+                let line = handle
+                    .update(cx, |_, window, cx| {
+                        let mut buf = vec![
+                            gpui::render_counts::FrameSample::default();
+                            gpui::render_counts::FRAME_SAMPLES
+                        ];
+                        let n = gpui::render_counts::copy_frames(&mut buf);
+                        frames_line(
+                            &label,
+                            &buf[..n],
+                            window.refresh_interval(cx),
+                            window.is_window_active(),
+                            cx.power_mode(),
+                            cx.thermal_state(),
+                        )
+                    })
+                    .unwrap_or_else(|e| format!("frames {label} error {e:#}"));
+                eprintln!("devtools: {line}");
+                continue;
+            }
+            // `pace <ms> <n> <step...>`: run one step n times, ms apart, like input arriving
+            // at that pace (timers between, so vsync-paced rendering at 120 Hz gets its frames
+            // in between at 8 ms). The step is a normal script step (`type x`, `wheel ...`);
+            // a `{a..b}` token walks a..b over the repetitions, `{i}` is the index.
+            if cmd == "pace" {
+                let mut it = rest.trim().splitn(3, ' ');
+                let ms: u64 = it.next().unwrap_or("16").parse().unwrap_or(16);
+                let count: usize = it.next().unwrap_or("1").parse().unwrap_or(1);
+                let step = it.next().unwrap_or("noop").trim_start().to_string();
+                for i in 0..count {
+                    let f = if count > 1 { i as f32 / (count - 1) as f32 } else { 0. };
+                    let expanded: String = {
+                        let mut out = String::with_capacity(step.len());
+                        let mut rest = step.as_str();
+                        while let Some(open) = rest.find('{') {
+                            out.push_str(&rest[..open]);
+                            let Some(close) = rest[open..].find('}') else { break };
+                            let token = &rest[open + 1..open + close];
+                            if token == "i" {
+                                out.push_str(&i.to_string());
+                            } else if let Some((a, b)) = token.split_once("..") {
+                                let (a, b): (f32, f32) = (
+                                    a.trim().parse().unwrap_or(0.),
+                                    b.trim().parse().unwrap_or(0.),
+                                );
+                                out.push_str(&format!("{:.1}", a + f * (b - a)));
+                            } else {
+                                out.push_str(&rest[open..=open + close]);
+                            }
+                            rest = &rest[open + close + 1..];
+                        }
+                        out.push_str(rest);
+                        out
+                    };
+                    let (scmd, srest) = expanded.split_once(' ').unwrap_or((expanded.as_str(), ""));
+                    #[cfg(target_os = "macos")]
+                    let handled = mouse_step(ns_view, scmd, &nums(srest));
+                    #[cfg(not(target_os = "macos"))]
+                    let handled = false;
+                    if !handled {
+                        let (scmd2, srest2) = (scmd.to_string(), srest.to_string());
+                        let _ = handle.update(cx, |_, window, cx| run(&scmd2, &srest2, window, cx));
+                    }
+                    cx.background_executor().timer(Duration::from_millis(ms)).await;
+                }
+                continue;
+            }
             if cmd == "bench" {
                 let (n, step) = rest.trim().split_once(' ').unwrap_or((rest.trim(), "noop"));
                 let (scmd, srest) = step.split_once(' ').unwrap_or((step, ""));
@@ -678,6 +863,12 @@ pub fn start(window: &mut Window, cx: &mut App) {
             if cmd == "activate" {
                 native::activate(ns_view);
                 cx.background_executor().timer(Duration::from_millis(300)).await;
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if cmd == "place2" {
+                native::place_second(ns_view);
+                cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
             }
             #[cfg(target_os = "macos")]
@@ -1222,6 +1413,29 @@ mod native {
         behind(ns_view);
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
+            let _: () = msg_send![win, setFrameOrigin: origin];
+        }
+    }
+
+    /// Moves the window to the second screen's top-left area (the fps probe's fallback when
+    /// the main display is covered by another app: an occluded window gets no display-link
+    /// ticks at all). No-op with fewer than two screens.
+    pub fn place_second(ns_view: usize) {
+        unsafe {
+            let view = ns_view as *mut Object;
+            let win: *mut Object = msg_send![view, window];
+            let screens: *mut Object = msg_send![class!(NSScreen), screens];
+            let count: usize = msg_send![screens, count];
+            if count < 2 {
+                return;
+            }
+            let screen: *mut Object = msg_send![screens, objectAtIndex: 1usize];
+            let frame: CGRect = msg_send![screen, frame];
+            let win_frame: CGRect = msg_send![win, frame];
+            let origin = CGPoint::new(
+                frame.origin.x + 40.,
+                frame.origin.y + frame.size.height - win_frame.size.height - 40.,
+            );
             let _: () = msg_send![win, setFrameOrigin: origin];
         }
     }

@@ -1,0 +1,48 @@
+Prefer the panel top rate on CADisplayLink, without fighting system power policies
+
+DisplayLink::attach sets preferredFrameRateRange to minimum 30 Hz, maximum and
+preferred at the panel maximum read back from the default range (the
+CAFrameRateRange feature on objc2-quartz-core). Demanded frames keep the top
+rate (120/144/180 Hz) instead of a ProMotion divisor the system may choose
+mid-animation. The low minimum leaves Low Power Mode and thermal caps free to
+lower the rate, and GPUI pauses the link when idle (FrameDemand), so at rest
+the panel idles and saves power as before.
+
+diff --git a/crates/gpui_platform_apple/Cargo.toml b/crates/gpui_platform_apple/Cargo.toml
+index f9ed257c0950ff77116e095d179af277ec44032a..c2c8ad993b5843d9bf386d24e03297aa4cd30c1d 100644
+--- a/crates/gpui_platform_apple/Cargo.toml
++++ b/crates/gpui_platform_apple/Cargo.toml
+@@ -71,7 +71,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = [
+     "MTLTypes",
+ ] }
+ objc2-foundation = { workspace = true, features = ["NSThread", "NSNotification", "NSOperation", "NSProcessInfo", "block2"] }
+-objc2-quartz-core = { workspace = true, features = ["CADisplayLink", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal"] }
++objc2-quartz-core = { workspace = true, features = ["CADisplayLink", "CAFrameRateRange", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal"] }
+ objc2-security.workspace = true
+ parking_lot.workspace = true
+ pathfinder_geometry = { workspace = true, optional = true }
+diff --git a/crates/gpui_platform_apple/src/display_link.rs b/crates/gpui_platform_apple/src/display_link.rs
+index 823bb6492e9d5a8ee589137f28061469d8ec10df..42345b820f9f2ffc5b56aba3d2b4c47bd7ddba6f 100644
+--- a/crates/gpui_platform_apple/src/display_link.rs
++++ b/crates/gpui_platform_apple/src/display_link.rs
+@@ -98,6 +98,20 @@ impl DisplayLink {
+         create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>,
+     ) -> Retained<CADisplayLink> {
+         let link = create(target, sel!(displayLinkFired:));
++        // delu: prefer the display's top rate. The default range lets the system drop a
++        // ProMotion panel to a divisor (60 Hz) mid-animation; GPUI pauses the link when
++        // idle (FrameDemand), so at rest the panel is free to idle and save power. The
++        // minimum stays low (30 Hz) so Low Power Mode and thermal caps can still lower
++        // the rate; the preferred/maximum keep every demanded frame at the top rate on
++        // 120/144/180 Hz displays alike.
++        let top = link.preferredFrameRateRange().maximum;
++        if top > 0. {
++            link.setPreferredFrameRateRange(objc2_quartz_core::CAFrameRateRange::new(
++                30f32.min(top),
++                top,
++                top,
++            ));
++        }
+         link.setPaused(paused);
+         // SAFETY: `DisplayLinkTarget` is main-thread-only, so this runs on the
+         // main thread, and the main run loop outlives the link.
