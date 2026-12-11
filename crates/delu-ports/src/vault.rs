@@ -104,4 +104,33 @@ pub trait Vault {
             self.write(path, bytes).await
         })
     }
+    /// Deletes a file only if its current content still hashes to
+    /// `expected_hash` (hex SHA-256). A missing file is already deleted
+    /// and answers Ok. The sync engine's delete counterpart to
+    /// [`Vault::write_if_unchanged`]; adapters may override atomically.
+    ///
+    /// # Errors
+    /// [`PortError::Changed`] when the content no longer matches,
+    /// otherwise as [`Vault::remove`].
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>>
+    where
+        Self: Sync,
+    {
+        Box::pin(async move {
+            match self.read(path).await {
+                Ok(current) => {
+                    if sha256_hex(&current) != expected_hash {
+                        return Err(PortError::Changed(path.as_str().to_string()));
+                    }
+                }
+                Err(PortError::NotFound(_)) => return Ok(()),
+                Err(e) => return Err(e),
+            }
+            self.remove(path).await
+        })
+    }
 }

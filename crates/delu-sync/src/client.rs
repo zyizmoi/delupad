@@ -66,6 +66,8 @@ pub enum ClientError {
         status: u16,
         /// Machine code from the server's error body.
         code: String,
+        /// `Retry-After` seconds when the server sent one (429s).
+        retry_after_secs: Option<u64>,
     },
     /// The server answered outside the protocol (bad JSON, wrong shape).
     #[error("unexpected server response")]
@@ -564,9 +566,15 @@ impl<'a, R: RandomSource> Client<'a, R> {
             .as_str()
             .ok_or(ClientError::BadResponse)?
             .to_string();
+        let retry_after_secs = response
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("Retry-After"))
+            .and_then(|(_, value)| value.trim().parse().ok());
         Err(ClientError::Rejected {
             status: response.status,
             code,
+            retry_after_secs,
         })
     }
 
@@ -717,7 +725,9 @@ impl<'a, R: RandomSource> Client<'a, R> {
             .await
         {
             Ok(_) => {}
-            Err(ClientError::Rejected { status: 409, code }) if code == "vault_exists" => {}
+            Err(ClientError::Rejected {
+                status: 409, code, ..
+            }) if code == "vault_exists" => {}
             Err(e) => return Err(e),
         }
         let head = self
@@ -786,7 +796,9 @@ impl<'a, R: RandomSource> Client<'a, R> {
         // finish by storing the vault key.
         match self.call("POST", &recovery_path, &body, None, false).await {
             Ok(_) => {}
-            Err(ClientError::Rejected { status: 409, code }) if code == "device_exists" => {}
+            Err(ClientError::Rejected {
+                status: 409, code, ..
+            }) if code == "device_exists" => {}
             Err(e) => return Err(e),
         }
         self.save_device(vault_id, &identity, &vault_key, epoch)
@@ -826,6 +838,9 @@ impl<'a, R: RandomSource> Client<'a, R> {
             at: self.clock.now_ms(),
             device: device_fingerprint_text(&session.identity.ed_pub()),
             device_name: self.config.device_name.clone(),
+            parents: session
+                .head_manifest_id
+                .map_or_else(Vec::new, |h| vec![h.to_string()]),
             files: files.clone(),
             roster,
             extra: serde_json::Map::new(),
