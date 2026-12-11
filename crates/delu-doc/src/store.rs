@@ -1499,6 +1499,21 @@ fn ext_of(m: &Meta) -> &str {
     }
 }
 
+/// `replace_text` refused: the file on disk is not the text the caller
+/// picked against (`expect_current`). Nothing was written and no snapshot
+/// was taken; the caller clears its picks and starts again against the new
+/// text (history-scrub spec section 1.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangedOnDisk;
+
+impl std::fmt::Display for ChangedOnDisk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the note changed on disk")
+    }
+}
+
+impl std::error::Error for ChangedOnDisk {}
+
 impl Store {
     /// The top-level folder being worked in (each top-level folder is a library of its
     /// own): the one holding the document in front, which pasted images go to
@@ -7245,11 +7260,103 @@ impl Store {
         crate::versions::set_label(&self.history_base(), id, name, label, false)
     }
 
+    /// Makes `text` the note's content, exactly. The current on-disk text
+    /// becomes a snapshot first (forced, whatever the interval; a 本机文件
+    /// keeps none, as on `save`), then `text` is written as given through
+    /// the same atomic write `save` uses. It does not go through
+    /// `save(id, &Document)`, which would write changed blocks again in
+    /// standard form: every byte of `text` lands on disk, BOM, frontmatter
+    /// and CRLF included. Identical text writes nothing and snapshots
+    /// nothing. Returns the parsed document for the editor.
+    ///
+    /// Refuses with [`ChangedOnDisk`] when the on-disk text is not
+    /// `expect_current` — the check behind both "the note changed on disk
+    /// while picking" (nothing written, no snapshot) and a restore racing
+    /// another copy. A snapshot failure is a warning, never a failed
+    /// replace, as on every save; history is best-effort by design.
+    ///
+    /// Naming follows as on `save`: this replaces content only, and a
+    /// title taken onto the file is followed by the next ordinary save
+    /// (`follow_title` and the `title:` key bookkeeping mirror
+    /// `write_doc_against` here so that save sees a clean baseline).
+    pub fn replace_text(&mut self, id: &str, text: &str, expect_current: &str) -> Result<Document> {
+        let _lock = self.begin_write()?;
+        anyhow::ensure!(self.index.contains_key(id), "文档不存在");
+        anyhow::ensure!(self.kind(id) == DocKind::Doc, "该条目不是文档");
+        let current = self.read_doc_text(id).unwrap_or_default();
+        if current != expect_current {
+            return Err(ChangedOnDisk.into());
+        }
+        let doc = self.parse_doc(id, text)?;
+        if text == current {
+            return Ok(doc);
+        }
+        if !self.index.get(id).is_some_and(Meta::local) {
+            let ext = if self.is_markdown(id) { "md" } else { "xml" };
+            if let Err(e) = crate::versions::snapshot(
+                &self.history_base(),
+                id,
+                ext,
+                &current,
+                crate::time::now_ms(),
+                self.settings().history_limit(),
+                true,
+            ) {
+                self.warnings.push(format!("保存版本历史失败：{e}"));
+            }
+        }
+        self.write_file(&self.path(id), text.as_bytes())?;
+        if self.is_markdown(id) {
+            let key = |t: &str| match delu_md::frontmatter_key(t, "title") {
+                delu_md::KeyValue::Scalar(v) => Some(v.trim().to_string()),
+                _ => None,
+            };
+            match (key(text), key(&current)) {
+                (Some(v), was) if was.as_ref() != Some(&v) => {
+                    self.titled.borrow_mut().insert(id.to_string(), v);
+                }
+                (None, _) => {
+                    self.titled.borrow_mut().remove(id);
+                }
+                _ => {}
+            }
+        }
+        let widths = self
+            .is_markdown(id)
+            .then(|| crate::markdown::table_widths(&doc.blocks));
+        let t = now();
+        let m = self
+            .index
+            .get_mut(id)
+            .ok_or_else(|| anyhow::anyhow!("文档不存在"))?;
+        m.modified = t;
+        if let Some(w) = widths {
+            m.table_widths = w;
+        }
+        self.save_index()?;
+        self.parsed.remove(id);
+        self.note_file(id);
+        self.loaded
+            .borrow_mut()
+            .insert(id.to_string(), text.to_string());
+        self.written.borrow_mut().insert(id.to_string(), true);
+        Ok(doc)
+    }
+
     /// Restore never loses the present: the current on-disk text becomes a
-    /// snapshot first, then the chosen version is parsed for `save` to write.
-    pub fn restore_version(&self, id: &str, name: &str) -> Result<Document> {
+    /// snapshot first. A Markdown snapshot of a Markdown note is written
+    /// byte for byte through [`Store::replace_text`], so the restored file
+    /// equals the snapshot (BOM, CRLF and formatting included); the
+    /// caller's following `save` then finds the text already as written
+    /// and only follows the title. Any other pairing (DocxXML notes, a
+    /// snapshot kept in the other format) keeps the old path: snapshot the
+    /// present, parse the snapshot, and let `save` write it.
+    pub fn restore_version(&mut self, id: &str, name: &str) -> Result<Document> {
         let text = self.version_text(id, name)?;
         let current = crate::vfs::read_to_string(self.path(id)).unwrap_or_default();
+        if name.ends_with(".md") && self.is_markdown(id) {
+            return self.replace_text(id, &text, &current);
+        }
         let ext = if self.is_markdown(id) { "md" } else { "xml" };
         let _ = crate::versions::snapshot(
             &self.history_base(),
@@ -7940,6 +8047,114 @@ mod tests {
         assert!(!s.versions(&id).is_empty());
         s.delete(&id, None).unwrap();
         s.purge(&id).unwrap();
+    }
+
+    #[test]
+    fn replace_text_writes_exactly_and_snapshots_what_it_replaces() {
+        let lib = Lib::new("replace-text");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Hello *there*\n", "Note", None);
+        let id = s.create_markdown(&d, "---\na: 1\n---\n").unwrap();
+        let file = lib.0.join("Note.md");
+        let before = crate::vfs::read_to_string(&file).unwrap();
+        // BOM, CRLF and trailing spaces: bytes a document save would normalise.
+        let picked = "\u{feff}---\r\na: 1\r\n---\r\nHello **there**   \r\n\r\n- [ ] task\r\n";
+        let doc = s.replace_text(&id, picked, &before).unwrap();
+        assert_eq!(doc.title.text, "Note");
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), picked);
+        let versions = s.versions(&id);
+        assert_eq!(versions.len(), 1);
+        assert_eq!(s.version_text(&id, &versions[0].name).unwrap(), before);
+        // Identical text writes nothing and adds no snapshot.
+        s.replace_text(&id, picked, picked).unwrap();
+        assert_eq!(s.versions(&id).len(), 1);
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), picked);
+        // The version limit still prunes.
+        let mut settings = s.settings();
+        settings.set_history_limit(2);
+        s.save_settings(&settings).unwrap();
+        let mut current = picked.to_string();
+        for next in ["Next one.\n", "Next two.\n", "Next three.\n"] {
+            s.replace_text(&id, next, &current).unwrap();
+            current = next.to_string();
+        }
+        let versions = s.versions(&id);
+        assert_eq!(versions.len(), 2);
+        assert_eq!(
+            s.version_text(&id, &versions[0].name).unwrap(),
+            "Next two.\n"
+        );
+    }
+
+    #[test]
+    fn replace_text_refuses_when_the_note_changed_on_disk() {
+        let lib = Lib::new("replace-text-changed");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Body.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let picked_against = crate::vfs::read_to_string(&file).unwrap();
+        // Another app edits the note while the picks are open.
+        std::fs::write(&file, "Edited elsewhere.\n").unwrap();
+        let err = s
+            .replace_text(&id, "Picked.\n", &picked_against)
+            .unwrap_err();
+        assert!(
+            err.downcast_ref::<ChangedOnDisk>().is_some(),
+            "refusal is ChangedOnDisk: {err:?}"
+        );
+        assert_eq!(
+            crate::vfs::read_to_string(&file).unwrap(),
+            "Edited elsewhere.\n"
+        );
+        assert!(s.versions(&id).is_empty(), "nothing written, no snapshot");
+    }
+
+    #[test]
+    fn restore_writes_the_snapshot_bytes() {
+        let lib = Lib::new("restore-exact");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("First.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let first = crate::vfs::read_to_string(&file).unwrap();
+        let kept = "\u{feff}First kept   \r\n\r\nSecond para.\r\n";
+        s.replace_text(&id, kept, &first).unwrap();
+        assert!(s.save_version_now(&id).unwrap());
+        let name = s.versions(&id)[0].name.clone();
+        s.replace_text(&id, "Later text.\n", kept).unwrap();
+        // The app's restore flow: restore, then save the returned document.
+        let doc = s.restore_version(&id, &name).unwrap();
+        s.save(&id, &doc).unwrap();
+        assert_eq!(
+            crate::vfs::read_to_string(&file).unwrap(),
+            kept,
+            "restored file equals the snapshot byte for byte"
+        );
+        let versions = s.versions(&id);
+        assert_eq!(
+            s.version_text(&id, &versions[0].name).unwrap(),
+            "Later text.\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_text_failed_write_leaves_the_old_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let lib = Lib::new("replace-text-failed-write");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Body.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let before = crate::vfs::read_to_string(&file).unwrap();
+        // The note's folder stops accepting the temporary file the atomic
+        // write renames over it.
+        std::fs::set_permissions(&lib.0, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let written = s.replace_text(&id, "Picked.\n", &before);
+        std::fs::set_permissions(&lib.0, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(written.is_err(), "the write itself fails: {written:?}");
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), before);
     }
 
     /// #237: the older layout (everything at the root) is read the same way,

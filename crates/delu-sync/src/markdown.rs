@@ -91,18 +91,18 @@ pub fn merge_markdown(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
 }
 
 /// A note split into its frontmatter and the body segments that follow it.
-struct Parts<'a> {
+pub(crate) struct Parts<'a> {
     /// The one layout the whole split was built from.
-    layout: &'a NoteLayout<'a>,
+    pub(crate) layout: &'a NoteLayout<'a>,
     /// A leading UTF-8 BOM, kept separate from the frontmatter range (which starts after it).
-    bom: &'a str,
-    fm: Option<Fm<'a>>,
+    pub(crate) bom: &'a str,
+    pub(crate) fm: Option<Fm<'a>>,
     /// The body cut at block ends, so the segments concatenate to the exact body. Each segment
     /// is one block plus the gap before it; the last may be just what follows the last block.
-    segments: Vec<&'a str>,
+    pub(crate) segments: Vec<&'a str>,
 }
 
-fn split<'a>(layout: &'a NoteLayout<'a>) -> Parts<'a> {
+pub(crate) fn split<'a>(layout: &'a NoteLayout<'a>) -> Parts<'a> {
     let src = layout.bytes;
     let bom = layout.bom();
     let doc = delu_md::parse_with_layout(layout);
@@ -145,7 +145,7 @@ fn head_eol(layout: &NoteLayout<'_>) -> Eol {
 }
 
 /// The first line ending in `text`, if it has one.
-fn first_eol(text: &str) -> Option<Eol> {
+pub(crate) fn first_eol(text: &str) -> Option<Eol> {
     text.find('\n').map(|i| {
         if i > 0 && text.as_bytes().get(i - 1) == Some(&b'\r') {
             Eol::Crlf
