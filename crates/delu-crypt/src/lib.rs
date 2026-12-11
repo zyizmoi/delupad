@@ -19,7 +19,7 @@
 //! let mut rng = SequenceRandomSource::repeated(9);
 //! let sealed = seal(&mut rng, vault_key.as_bytes(), Kind::DataBlob, 1, vault, blob, b"# Plan\n")?;
 //! // The same sealed bytes reopen identically (write-ahead, §7.3).
-//! assert_eq!(open(vault_key.as_bytes(), vault, blob, &sealed)?.plaintext, b"# Plan\n");
+//! assert_eq!(open(vault_key.as_bytes(), Kind::DataBlob, vault, blob, &sealed)?.plaintext, b"# Plan\n");
 //! # Ok::<(), delu_crypt::Error>(())
 //! ```
 #![forbid(unsafe_code)]
@@ -49,9 +49,9 @@ pub use keychain::{
 };
 pub use keys::{
     ENROL_LABEL, VaultKey, device_fingerprint, device_fingerprint_text, enrol_public_bytes,
-    enrol_signing_key, generate_signing_key, generate_wrap_secret, parse_fingerprint_text,
-    sign_bytes, sign_enrolment_challenge, signing_public_bytes, verify_bytes,
-    verify_enrolment_signature, wrap_public_bytes, x25519_shared,
+    enrol_signing_key, enrolment_message, generate_signing_key, generate_wrap_secret,
+    parse_fingerprint_text, sign_bytes, sign_enrolment, signing_public_bytes, verify_bytes,
+    verify_enrolment, wrap_public_bytes, x25519_shared,
 };
 pub use pairing::{
     JOIN_VERSION, JoinPayload, MAX_DEVICE_NAME_LEN, OpenedWrap, PAIR_LABEL, PAIR_WRAP_LABEL,

@@ -10,9 +10,9 @@ use delu_crypt::{
     VaultId, VaultKey, WrapPayload, canonical_request, content_hash, device_fingerprint,
     device_fingerprint_text, enrol_public_bytes, generate_signing_key, generate_wrap_secret,
     manual_pair_key, nonce_text, open, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
-    pair_key, seal, seal_join, seal_key_chain_link, seal_slot, seal_wrap, sign_enrolment_challenge,
-    sign_request, signing_public_bytes, unwrap_vault_key, verify_enrolment_signature,
-    verify_request, wrap_public_bytes, wrap_vault_key,
+    pair_key, seal, seal_join, seal_key_chain_link, seal_slot, seal_wrap, sign_enrolment,
+    sign_request, signing_public_bytes, unwrap_vault_key, verify_enrolment, verify_request,
+    wrap_public_bytes, wrap_vault_key,
 };
 use delu_ports::SequenceRandomSource;
 
@@ -22,7 +22,7 @@ const ENVELOPE_EMPTY_SHA256: &str =
     "09e91451da072381bccb1e37f66bb61682e5b1a003fe7e6bcfb1b777d9932ab8";
 const SLOT_HEX: &str = "0100010000000000030000000110000102030405060708090a0b0c0d0e0f0001101112131415161718191a1b1c1d1e1f2021222324252627cc471c506059543bd0eff92762b48207e799be3c2cd685ddb7473dff812e48d15882b453b7ddd6b3ff13cebf291a3b26";
 const ENROL_PUB: &str = "10b0fcc96abcda3dfffad3617c1977ca04a29d1c976e9d918f6d0540b9d3805e";
-const ENROL_SIG: &str = "fa181a6b0acb18c5251915193548d94d784655e0b477bf2d85c71da1b382182f7d318f2efc1f36e20b2e2b95f53dd274a7980adf862037821e0afa83ada95f0a";
+const ENROL_SIG: &str = "3956ab5fc60090cd4b6c72b8673e38d234f4eaf5e3b0c274411e99856a62b821d918c639dcc9d5e48af2ccae4ee6e4abbb1ec837bd4a788931e2db10ed031a0a";
 const PAIR_KEY: &str = "4b4515942208e5ceb833be52bd44a6ed7fee94bed02df2dbbb4cddc5cc3ddb72";
 const JOIN_HEX: &str = "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f925c30d1cd1fd7031bb8c9db069acd49c2b2c25c43429816bc7d31802e1ddaa1c783a9cb9ce08a66e038cb1c7283e275baa0cb317a7257a291a65caf0fa87f49cae1120211252d4120b4078dd04a97ad88b8aa5f598b7a017991b028f63726119c91c497bf6366768f909c52bf6244b6bf82e51b62e8eb4e";
 const APPROVER_PUB: &str = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
@@ -55,7 +55,7 @@ fn envelope_vector() {
     assert_eq!(sealed.len(), 16428);
     assert_eq!(hex_of(&sealed[..28]), ENVELOPE_HEADER);
     assert_eq!(content_hash(&sealed).to_string(), ENVELOPE_SHA256);
-    let opened = open(&[7u8; 32], vault, blob, &sealed).unwrap();
+    let opened = open(&[7u8; 32], Kind::DataBlob, vault, blob, &sealed).unwrap();
     assert_eq!(opened.plaintext, b"note text");
 
     let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
@@ -130,12 +130,14 @@ fn slot_vector_at_creation_params() {
 #[test]
 fn enrolment_vector() {
     let vk = VaultKey::from_bytes([3; 32]);
+    let vault = VaultId::from_bytes([5; 16]);
+    let (challenge, ed, x) = ([9u8; 32], [0xA1u8; 32], [0xB2u8; 32]);
     let public = enrol_public_bytes(&vk).unwrap();
     assert_eq!(hex_of(&public), ENROL_PUB);
-    let signature = sign_enrolment_challenge(&vk, b"challenge-1").unwrap();
+    let signature = sign_enrolment(&vk, vault, &challenge, &ed, &x).unwrap();
     assert_eq!(hex_of(&signature), ENROL_SIG);
     assert_eq!(
-        verify_enrolment_signature(&public, b"challenge-1", &signature),
+        verify_enrolment(vault, &public, &challenge, &ed, &x, &signature),
         Ok(())
     );
 }
@@ -282,7 +284,8 @@ fn request_signing_vector() {
         1_700_000_000_000,
         &[9u8; 16],
         &fingerprint,
-    );
+    )
+    .unwrap();
     assert_eq!(canonical, CANONICAL);
     let signature = sign_request(&key, &canonical);
     assert_eq!(hex_of(&signature), REQ_SIG);

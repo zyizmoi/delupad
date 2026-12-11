@@ -46,7 +46,7 @@ pub const SHARE_LABEL: &[u8] = b"delu-share-blob-v1";
 
 /// The kind registry (§7.3): one registry covering vault and share objects so
 /// the two can never be confused. New kinds are added here by extension;
-/// unknown kind bytes are refused with [`Error::UnknownKind`], never guessed.
+/// unknown kind bytes are refused with [`Error::KindMismatch`], never guessed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Kind {
@@ -249,7 +249,7 @@ fn seal_with_nonce(
 /// let (vault, blob) = (VaultId::from_bytes([1; 16]), BlobId::from_bytes([2; 16]));
 /// let mut rng = Counter(9);
 /// let sealed = seal(&mut rng, &key, Kind::DataBlob, 1, vault, blob, b"note text")?;
-/// let opened = open(&key, vault, blob, &sealed)?;
+/// let opened = open(&key, Kind::DataBlob, vault, blob, &sealed)?;
 /// assert_eq!(opened.plaintext, b"note text");
 /// assert_eq!((opened.kind, opened.epoch), (Kind::DataBlob, 1));
 /// # Ok::<(), delu_crypt::Error>(())
@@ -272,16 +272,22 @@ pub fn seal<R: RandomSource>(
     seal_with_nonce(master_key, kind, epoch, vault_id, blob_id, plaintext, nonce)
 }
 
-/// Opens an envelope under the vault/blob ids it was sealed for.
+/// Opens an envelope the caller has already identified by kind and domain;
+/// `expected` is the object's context (vault feed vs share, data vs
+/// manifest), taken from the caller, never inferred by trying keys (§7.3).
+/// Exactly one subkey is derived, and a header kind byte that differs from
+/// `expected` is refused before any key work.
 ///
 /// # Errors
-/// [`Error::TooShort`] for a truncated envelope, [`Error::UnknownVersion`] or
-/// [`Error::UnknownKind`] for objects this build must not rewrite,
-/// [`Error::Authentication`] for a wrong key or any tampered byte (header,
-/// ids, nonce or ciphertext), [`Error::BadPadding`] for non-canonical padding
-/// inside an authenticated plaintext.
+/// [`Error::TooShort`] for a truncated envelope, [`Error::UnknownVersion`]
+/// for a version this build does not know, [`Error::KindMismatch`] when the
+/// header kind byte is not `expected`'s, [`Error::Authentication`] for a
+/// wrong key or any tampered byte (header, ids, nonce or ciphertext),
+/// [`Error::BadPadding`] for non-canonical padding inside an authenticated
+/// plaintext.
 pub fn open(
     master_key: &[u8; 32],
+    expected: Kind,
     vault_id: VaultId,
     blob_id: BlobId,
     envelope: &[u8],
@@ -290,24 +296,13 @@ pub fn open(
     if envelope.len() < HEADER_LEN + TAG_LEN {
         return Err(Error::TooShort);
     }
-    // The kind byte resolves in both domains through the same registry; the
-    // caller states which domain it expects by the key it passes. We try the
-    // sync reading first, then share — but a byte valid in both domains (1, 2)
-    // must not be guessed: authentication decides, because the AAD label and
-    // subkey differ per domain. So: resolve candidates, try each, and only an
-    // authenticated candidate opens.
-    let mut last_err = Error::UnknownKind(header.kind_byte);
-    for is_share in [false, true] {
-        let Some(kind) = header.kind_for_domain(is_share) else {
-            continue;
-        };
-        match open_as(master_key, kind, vault_id, blob_id, envelope, &header) {
-            Ok(opened) => return Ok(opened),
-            Err(e @ Error::Authentication) => last_err = e,
-            Err(e) => return Err(e),
-        }
+    if header.kind_byte != expected.byte() {
+        return Err(Error::KindMismatch {
+            expected: expected.byte(),
+            found: header.kind_byte,
+        });
     }
-    Err(last_err)
+    open_as(master_key, expected, vault_id, blob_id, envelope, &header)
 }
 
 fn open_as(
@@ -460,7 +455,7 @@ mod tests {
             let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(64).collect());
             let sealed =
                 seal(&mut rng, &key, Kind::Manifest, 3, vault, blob, &content).expect("seal");
-            let opened = open(&key, vault, blob, &sealed).expect("open");
+            let opened = open(&key, Kind::Manifest, vault, blob, &sealed).expect("open");
             assert_eq!(opened.plaintext, content, "len {len}");
             assert_eq!((opened.kind, opened.epoch), (Kind::Manifest, 3));
         }
@@ -481,16 +476,48 @@ mod tests {
         )
         .expect("seal");
         assert_eq!(
-            open(&key, vault, blob, &sealed).expect("open").kind,
+            open(&key, Kind::ShareManifest, vault, blob, &sealed)
+                .expect("open")
+                .kind,
             Kind::ShareManifest
         );
-        // A sync manifest and a share manifest share kind byte 2; a share
-        // manifest must not open as anything else, and vice versa.
+        // The caller states the domain: the same key bytes under the sync
+        // reading fail authentication, never fall through (I1).
+        assert_eq!(
+            open(&key, Kind::Manifest, vault, blob, &sealed),
+            Err(Error::Authentication)
+        );
         let mut rng = SequenceRandomSource::repeated(4);
         let sync = seal(&mut rng, &key, Kind::Manifest, 1, vault, blob, b"share").expect("seal");
         assert_eq!(
-            open(&key, vault, blob, &sync).expect("open").kind,
+            open(&key, Kind::ShareManifest, vault, blob, &sync),
+            Err(Error::Authentication)
+        );
+        assert_eq!(
+            open(&key, Kind::Manifest, vault, blob, &sync)
+                .expect("open")
+                .kind,
             Kind::Manifest
+        );
+        // A sync-only kind byte (3) opened as a share kind is a mismatch,
+        // decided before any key work.
+        let mut rng = SequenceRandomSource::repeated(5);
+        let snapshot = seal(
+            &mut rng,
+            &key,
+            Kind::SnapshotManifest,
+            1,
+            vault,
+            blob,
+            b"snap",
+        )
+        .expect("seal");
+        assert_eq!(
+            open(&key, Kind::ShareManifest, vault, blob, &snapshot),
+            Err(Error::KindMismatch {
+                expected: 2,
+                found: 3
+            })
         );
     }
 
@@ -501,40 +528,70 @@ mod tests {
         // Version: an unknown version is refused by name.
         let mut v = sealed.clone();
         v[0] = 2;
-        assert_eq!(open(&key, vault, blob, &v), Err(Error::UnknownVersion(2)));
-        // Kind byte 9 is outside both domains.
+        assert_eq!(
+            open(&key, Kind::DataBlob, vault, blob, &v),
+            Err(Error::UnknownVersion(2))
+        );
+        // Any other kind byte is a mismatch against the expected kind,
+        // decided before authentication (I1).
         let mut k = sealed.clone();
         k[1] = 9;
-        assert_eq!(open(&key, vault, blob, &k), Err(Error::UnknownKind(9)));
-        // Kind byte 3 (snapshot) under a data key: AAD/subkey differ.
+        assert_eq!(
+            open(&key, Kind::DataBlob, vault, blob, &k),
+            Err(Error::KindMismatch {
+                expected: 1,
+                found: 9
+            })
+        );
         let mut k3 = sealed.clone();
         k3[1] = 3;
-        assert_eq!(open(&key, vault, blob, &k3), Err(Error::Authentication));
+        assert_eq!(
+            open(&key, Kind::DataBlob, vault, blob, &k3),
+            Err(Error::KindMismatch {
+                expected: 1,
+                found: 3
+            })
+        );
         // Epoch bytes are AAD-bound and subkey-bound.
         let mut e = sealed.clone();
         e[3] ^= 1;
-        assert_eq!(open(&key, vault, blob, &e), Err(Error::Authentication));
+        assert_eq!(
+            open(&key, Kind::DataBlob, vault, blob, &e),
+            Err(Error::Authentication)
+        );
         // Nonce, first ciphertext byte, last tag byte.
         for pos in [4usize, HEADER_LEN, sealed.len() - 1] {
             let mut t = sealed.clone();
             t[pos] ^= 0x40;
             assert_eq!(
-                open(&key, vault, blob, &t),
+                open(&key, Kind::DataBlob, vault, blob, &t),
                 Err(Error::Authentication),
                 "pos {pos}"
             );
         }
         // Wrong vault, wrong blob, wrong key: all authentication failures.
         assert_eq!(
-            open(&key, VaultId::from_bytes([9; 16]), blob, &sealed),
+            open(
+                &key,
+                Kind::DataBlob,
+                VaultId::from_bytes([9; 16]),
+                blob,
+                &sealed
+            ),
             Err(Error::Authentication)
         );
         assert_eq!(
-            open(&key, vault, BlobId::from_bytes([9; 16]), &sealed),
+            open(
+                &key,
+                Kind::DataBlob,
+                vault,
+                BlobId::from_bytes([9; 16]),
+                &sealed
+            ),
             Err(Error::Authentication)
         );
         assert_eq!(
-            open(&[8u8; 32], vault, blob, &sealed),
+            open(&[8u8; 32], Kind::DataBlob, vault, blob, &sealed),
             Err(Error::Authentication)
         );
     }
@@ -545,11 +602,11 @@ mod tests {
         let sealed = sealed_note();
         for len in 0..sealed.len() {
             assert!(
-                open(&key, vault, blob, &sealed[..len]).is_err(),
+                open(&key, Kind::DataBlob, vault, blob, &sealed[..len]).is_err(),
                 "len {len} opened"
             );
         }
-        assert!(open(&key, vault, blob, &sealed).is_ok());
+        assert!(open(&key, Kind::DataBlob, vault, blob, &sealed).is_ok());
     }
 
     #[test]
@@ -581,6 +638,9 @@ mod tests {
         let b = seal(&mut rng, &key, Kind::DataBlob, 1, vault, blob, b"same").expect("b");
         assert_ne!(a, b);
         // Write-ahead: the stored bytes reopen identically, every time.
-        assert_eq!(open(&key, vault, blob, &a), open(&key, vault, blob, &a));
+        assert_eq!(
+            open(&key, Kind::DataBlob, vault, blob, &a),
+            open(&key, Kind::DataBlob, vault, blob, &a)
+        );
     }
 }
