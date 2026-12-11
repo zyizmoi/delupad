@@ -1686,6 +1686,13 @@ impl Workspace {
                     (None, None) => None,
                 };
                 let stamp = crate::ui::when_at(now, e.meta.modified.max(e.meta.opened));
+                // Title travels: this row's title box, recorded at prepaint.
+                let label_box = (
+                    self.title_labels.clone(),
+                    e.id.clone(),
+                    title.clone(),
+                    px(pm.title),
+                );
                 base.child(icon_cell("doc"))
                     .child(
                         div()
@@ -1695,7 +1702,30 @@ impl Workspace {
                             .map(lay)
                             .overflow_hidden()
                             .when(!pm.stack, |d| d.whitespace_nowrap())
-                            .child(tight(div()).child(text(title, title_hits)))
+                            .child(
+                                tight(div().relative())
+                                    .child(text(title, title_hits))
+                                    .child(
+                                        canvas(
+                                            {
+                                                let (labels, key, text, size) = label_box;
+                                                move |bounds, _, _| {
+                                                    let mut m = labels.borrow_mut();
+                                                    if m.len() > 512 {
+                                                        m.clear();
+                                                    }
+                                                    m.insert(
+                                                        key.clone(),
+                                                        (bounds, text.clone(), size),
+                                                    );
+                                                }
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .absolute()
+                                        .inset_0(),
+                                    ),
+                            )
                             .children(sub),
                     )
                     .child(

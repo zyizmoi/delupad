@@ -36,7 +36,10 @@ fn two_notes(
 /// The temp library may open either note first (sort order); make Alpha the open
 /// one (under Off, so the click itself never travels), so a later click on another
 /// row is a real open. A click on the already-open Alpha is a no-op either way.
-fn open_alpha_first(ws: &gpui::Entity<crate::app::Workspace>, cx: &mut VisualTestContext) {
+pub(super) fn open_alpha_first(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut VisualTestContext,
+) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (_, box_) = row_box(ws, cx, "Alpha");
     click_row(cx, box_);
@@ -45,7 +48,7 @@ fn open_alpha_first(ws: &gpui::Entity<crate::app::Workspace>, cx: &mut VisualTes
 }
 
 /// The recorded label box of the row showing `text`.
-fn row_box(
+pub(super) fn row_box(
     ws: &gpui::Entity<crate::app::Workspace>,
     cx: &VisualTestContext,
     text: &str,
@@ -68,12 +71,15 @@ fn row_box(
     })
 }
 
-fn click_row(cx: &mut VisualTestContext, bounds: gpui::Bounds<gpui::Pixels>) {
+pub(super) fn click_row(cx: &mut VisualTestContext, bounds: gpui::Bounds<gpui::Pixels>) {
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
 }
 
-fn travelling(ws: &gpui::Entity<crate::app::Workspace>, cx: &VisualTestContext) -> Option<String> {
+pub(super) fn travelling(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &VisualTestContext,
+) -> Option<String> {
     ws.read_with(cx, |w, cx| {
         let note = w.title_travel.as_ref().map(|t| t.note.clone());
         let editor = w
@@ -88,7 +94,7 @@ fn travelling(ws: &gpui::Entity<crate::app::Workspace>, cx: &VisualTestContext) 
 /// Byte indices of title glyphs the editor itself painted on one frame. The
 /// title's probe tag is 0, which untagged text also carries, so keep only the
 /// glyphs inside the title's own laid-out bounds (as `assert_title_full_ink` does).
-fn title_glyphs(
+pub(super) fn title_glyphs(
     ws: &gpui::Entity<crate::app::Workspace>,
     cx: &mut VisualTestContext,
 ) -> Vec<usize> {
@@ -125,7 +131,7 @@ fn title_glyphs(
 /// Byte indices of the travelling copy's glyphs on one frame: probe entries whose
 /// matrix is not the unit matrix (the overlay paints transformed; the editor's own
 /// title paints at the unit matrix).
-fn overlay_glyphs(
+pub(super) fn overlay_glyphs(
     ws: &gpui::Entity<crate::app::Workspace>,
     cx: &mut VisualTestContext,
 ) -> Vec<usize> {
@@ -140,12 +146,12 @@ fn overlay_glyphs(
         .collect()
 }
 
-fn playful(_cx: &mut TestAppContext) {
+pub(super) fn playful(_cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
 }
 
-fn unfreeze() {
+pub(super) fn unfreeze() {
     crate::design::motion::freeze(None);
     crate::design::motion::set_test_level(None);
 }

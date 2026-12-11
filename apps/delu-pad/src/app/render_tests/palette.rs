@@ -1310,3 +1310,58 @@ fn the_empty_palette_hides_the_move_and_run_hints(cx: &mut TestAppContext) {
         "the footer itself (esc close) still draws"
     );
 }
+
+/// Title travels slice 2: picking a note row in the palette (the search hits'
+/// path, `open_found_note`) seeds the travel from the row's title; the palette
+/// closes under the copy.
+#[gpui::test]
+fn a_palette_pick_carries_the_title(cx: &mut TestAppContext) {
+    use super::title_travel::{
+        open_alpha_first, playful, row_box, title_glyphs, travelling, unfreeze,
+    };
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Alpha".into(), "# Alpha\n\nFirst body words.\n".into()),
+            (
+                "Beta title travels far".into(),
+                "# Beta title travels far\n\nSecond body words.\n".into(),
+            ),
+        ],
+    );
+    ws.update(cx, |w, _| {
+        w.sidebar_open = true;
+        w.sidebar_user = true;
+    });
+    draw(cx, &ws, (1440., 900.));
+    open_alpha_first(&ws, cx);
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    playful(cx);
+    let (beta, box_) = row_box(&ws, cx, "Beta title travels far");
+    cx.simulate_click(box_.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(beta.clone()),
+        "the picked note opened"
+    );
+    assert_eq!(
+        travelling(&ws, cx),
+        Some(beta),
+        "the travel runs from the palette row"
+    );
+    assert!(
+        title_glyphs(&ws, cx).is_empty(),
+        "the editor hides the travelling title at t=0"
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+    assert!(
+        title_glyphs(&ws, cx).len() >= 10,
+        "at 240 ms the editor paints its own title"
+    );
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(travelling(&ws, cx), None, "the travel ended at landing");
+    unfreeze();
+}
