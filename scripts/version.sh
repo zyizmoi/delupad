@@ -16,7 +16,7 @@
 #                                       the file name of a build output, without its directory:
 #                                       apk --abi arm64|x86_64 --variant debug|release [--personal] [--unsigned]
 #                                       aab --abi ...
-#                                       linux --format tar|appimage [--arch arm64|x86_64] [--profile test] [--personal]
+#                                       linux --format tar|appimage|flatpak [--arch arm64|x86_64] [--profile test] [--personal]
 #                                       macos --arch arm64|x86_64 --format zip|dmg|dsym [--unsigned]
 #                                       alias --format apk|aab --variant debug|release [--personal] [--unsigned]
 #   scripts/version.sh validate V       refuse a version a release cannot take
@@ -259,7 +259,8 @@ artifact() {
       case $format in
         tar) printf 'delu-pad-%s-%s%s%s.tar.gz\n' "$stamp" "$marker" "$profile_marker" "$arch" ;;
         appimage) printf 'delu-pad-%s-%s%s%s.AppImage\n' "$stamp" "$marker" "$profile_marker" "$arch" ;;
-        *) die "linux: --format tar or appimage, got '${format:-}'" ;;
+        flatpak) printf 'delu-pad-%s-%s%s%s.flatpak\n' "$stamp" "$marker" "$profile_marker" "$arch" ;;
+        *) die "linux: --format tar, appimage or flatpak, got '${format:-}'" ;;
       esac ;;
     macos)
       [[ $arch == arm64 || $arch == x86_64 ]] || die "macos: --arch arm64 or x86_64, got '${arch:-}'"
