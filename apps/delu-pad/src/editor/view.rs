@@ -4982,6 +4982,44 @@ impl EntityInputHandler for Editor {
             return;
         }
         let head = self.core.sel.head.block;
+        // delu (android-sweep F3b): a live marked range ends or shrinks on the
+        // plain replaces that follow it, instead of the whole marked word being
+        // replaced by the incoming text. Android's IME path commits per letter
+        // (no compose span ever arrives), so the mark there is the inferred
+        // composing word; space and backspace arrive as plain replaces:
+        // - a pure insertion right after the marked end (space, punctuation)
+        //   commits the word and inserts after it;
+        // - deleting a suffix of the marked range (backspace) shrinks the mark.
+        // A replace covering the marked range (an IME commit, a suggestion tap)
+        // keeps the classic path below: select the marked range and type over it.
+        let mut marked_after: Option<Option<(BlockId, Range<usize>)>> = None;
+        if let Some((b, r)) = self.marked.clone().and_then(|(b, r)| {
+            self.core
+                .text_of(b)
+                .and_then(|t| live_marked(&t.text, Some(r)))
+                .map(|r| (b, r))
+        }) && b == head
+            && let Some(t) = self.core.text_of(b)
+            && let Some(r16) = range.as_ref()
+        {
+            let m16 = to16(&t.text, r.start)..to16(&t.text, r.end);
+            if r16.start == m16.end && r16.end == m16.end {
+                self.marked = None;
+                self.core.sel = Selection::caret(Pos::new(b, r.end));
+            } else if text.is_empty()
+                && r16.end == m16.end
+                && r16.start >= m16.start
+                && r16.start < m16.end
+            {
+                let cut = from16(&t.text, r16.start).clamp(r.start, r.end);
+                self.marked = None;
+                self.core.sel = Selection {
+                    anchor: Pos::new(b, cut),
+                    head: Pos::new(b, r.end),
+                };
+                marked_after = Some((cut > r.start).then_some((b, r.start..cut)));
+            }
+        }
         if let Some((b, r)) = self.marked.take()
             && let Some(r) = self
                 .core
@@ -5005,6 +5043,9 @@ impl EntityInputHandler for Editor {
             }
         }
         self.type_text(text, window, cx);
+        if let Some(m) = marked_after {
+            self.marked = m;
+        }
     }
 
     fn replace_and_mark_text_in_range(

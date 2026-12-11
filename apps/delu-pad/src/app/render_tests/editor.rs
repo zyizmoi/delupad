@@ -1355,6 +1355,85 @@ fn writing_surface_a_finalised_composition_runs_the_shortcuts(cx: &mut TestAppCo
     );
 }
 
+/// Android-sweep F3b companion: on the Android IME path every letter arrives as
+/// its own commit (no compose span), and the platform layer infers the marked
+/// word and sends whole-word `replace_and_mark` calls. The plain replaces after
+/// it must end or shrink that mark — a space commits the word and inserts after
+/// it, a backspace deletes one letter — never replacing the whole word.
+#[gpui::test]
+fn writing_surface_an_inferred_mark_ends_on_space_and_shrinks_on_backspace(
+    cx: &mut TestAppContext,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    let read = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            let e = ed.read(cx);
+            (
+                e.core
+                    .text_of(block)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default(),
+                e.marked.clone(),
+            )
+        })
+    };
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+            // Commit-per-letter typing, inferred as whole-word marks.
+            e.replace_and_mark_text_in_range(Some(end..end), "h", Some(1..1), window, cx);
+            e.replace_and_mark_text_in_range(Some(end..end + 1), "ho", Some(2..2), window, cx);
+            e.replace_and_mark_text_in_range(Some(end..end + 2), "hou", Some(3..3), window, cx);
+        });
+    });
+    let (text, marked) = read(cx);
+    assert_eq!(text, "A paragraph.hou", "the word so far: {text:?}");
+    assert_eq!(
+        marked,
+        Some((block, end..end + 3)),
+        "the typed word is marked"
+    );
+    // Backspace arrives as a plain replace deleting the marked range's last letter.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(Some(end + 2..end + 3), "", window, cx);
+        });
+    });
+    let (text, marked) = read(cx);
+    assert_eq!(text, "A paragraph.ho", "one letter deleted: {text:?}");
+    assert_eq!(
+        marked,
+        Some((block, end..end + 2)),
+        "the mark shrinks with the word"
+    );
+    // Space commits the word and inserts after it; the word survives.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(Some(end + 2..end + 2), " ", window, cx);
+        });
+    });
+    let (text, marked) = read(cx);
+    assert_eq!(text, "A paragraph.ho ", "the word commits intact: {text:?}");
+    assert_eq!(marked, None, "the mark is gone once the word commits");
+}
+
 /// An InputConnection reset with the keyboard up reported the body paragraph's 281 UTF-16
 /// units while the caret was in a 13-unit heading. The old clamp turned that into a full-block
 /// delete; a range the editor never reported must leave both text and caret alone.
