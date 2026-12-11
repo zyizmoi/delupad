@@ -895,9 +895,7 @@ impl Workspace {
                 }
                 TouchItem::Tree(k) => {
                     let active = rows.get(k).is_some_and(|r| {
-                        r.hidden.is_none()
-                            && !r.folder
-                            && current.as_deref() == Some(r.id.as_str())
+                        r.hidden.is_none() && !r.folder && current.as_deref() == Some(r.id.as_str())
                     });
                     if active {
                         active_y = Some(row_y);
@@ -1956,7 +1954,8 @@ impl Workspace {
                 // reload gives every block a new id: a kept place in a block the note no longer
                 // has is brought inside it (A12-14). A place whose blocks are all still there
                 // comes back exactly.
-                if e.core.block(sel.anchor.block).is_none() || e.core.block(sel.head.block).is_none()
+                if e.core.block(sel.anchor.block).is_none()
+                    || e.core.block(sel.head.block).is_none()
                 {
                     e.core.fix_selection();
                 }

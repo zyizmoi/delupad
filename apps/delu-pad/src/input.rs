@@ -412,7 +412,14 @@ impl TextField {
 
     /// What of `s` this field lets in at `range` (see [`admit`]).
     fn admit(&self, range: &Range<usize>, s: &str) -> String {
-        admit(&self.text, range, s, self.multiline, self.digits, self.max_len)
+        admit(
+            &self.text,
+            range,
+            s,
+            self.multiline,
+            self.digits,
+            self.max_len,
+        )
     }
 
     fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
