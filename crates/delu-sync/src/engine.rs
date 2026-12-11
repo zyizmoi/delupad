@@ -428,6 +428,10 @@ fn state_key(vault: delu_crypt::VaultId) -> String {
     format!("state/{vault}")
 }
 
+fn scan_key(vault: delu_crypt::VaultId) -> String {
+    format!("scan/{vault}")
+}
+
 fn journal_seq_key(vault: delu_crypt::VaultId) -> String {
     format!("journal/{vault}/seq")
 }
@@ -527,7 +531,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
     }
 
     async fn load_state(&self) -> Result<SyncState, EngineError> {
-        match self
+        let mut state = match self
             .state_store
             .get(&state_key(self.session.vault_id))
             .await?
@@ -548,12 +552,40 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
                 }
             }
             None => Ok(SyncState::default()),
+        }?;
+        // FM12: the scan timestamp also lives under its own key, so an
+        // idle round can advance it without rewriting the full state.
+        if let Ok(Some(bytes)) = self.state_store.get(&scan_key(self.session.vault_id)).await
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && let Ok(scan_ms) = text.trim().parse::<i64>()
+        {
+            state.last_scan_ms = state.last_scan_ms.max(scan_ms);
         }
+        Ok(state)
     }
 
     /// Saves the full state, skipping the write when nothing but the
     /// scan timestamp changed (RC6: idle rounds write nothing).
     async fn save_state(&self, state: &SyncState) -> Result<(), EngineError> {
+        // FM12: persist an advanced scan timestamp under its own key
+        // even when the full state is unchanged (idle rounds).
+        if state.last_scan_ms > 0 {
+            let stored_scan = match self.state_store.get(&scan_key(self.session.vault_id)).await {
+                Ok(Some(bytes)) => std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<i64>().ok())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            if state.last_scan_ms > stored_scan {
+                self.state_store
+                    .put(
+                        &scan_key(self.session.vault_id),
+                        state.last_scan_ms.to_string().as_bytes(),
+                    )
+                    .await?;
+            }
+        }
         let bytes = serde_json::to_vec(state).map_err(|_| EngineError::BadState)?;
         if let Some(existing) = self
             .state_store

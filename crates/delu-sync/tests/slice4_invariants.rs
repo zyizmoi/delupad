@@ -5031,6 +5031,73 @@ fn x9_kill_before_batched_save_then_local_edit() {
     }
 }
 
+/// FM12/X11b: pulled files are rehashed on the first idle round, then
+/// the persisted scan time lets later idle rounds stat-skip them.
+#[test]
+fn fm12_pulled_files_settle_after_one_idle_round() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let vault_a = MemoryVault::new();
+    let vault_b = CountingVault::new(Some(h.clock.now.clone()));
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    for i in 0..30u8 {
+        seed(&vault_a, &format!("img-{i:02}.bin"), &vec![i; 4096]);
+    }
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    tick(&h, 5_000);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    let mut idle_reads = Vec::new();
+    for _ in 0..4 {
+        tick(&h, 600_000);
+        let _ = vault_b.take();
+        round(&mut eb);
+        let (reads, _) = vault_b.take();
+        idle_reads.push(reads);
+    }
+    assert_eq!(
+        idle_reads[2], 0,
+        "third idle round reads nothing: {idle_reads:?}"
+    );
+    assert_eq!(
+        idle_reads[3], 0,
+        "fourth idle round reads nothing: {idle_reads:?}"
+    );
+}
+
 /// FC4/X15 (binary): a stale take-theirs intent with no copy must not
 /// suppress the keep-both copy when the next plan is keep-both.
 #[test]
