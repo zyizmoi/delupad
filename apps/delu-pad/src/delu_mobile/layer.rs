@@ -607,6 +607,13 @@ pub(crate) fn bar(items: Vec<AnyElement>, x: f32, y: f32) -> impl IntoElement {
 }
 
 /// A bar's items for a demo or still (no live press handler).
+#[cfg_attr(
+    all(target_family = "wasm", not(feature = "dev-seed"), not(test)),
+    expect(
+        dead_code,
+        reason = "web-only: a demo or still's bar items; the demo ships only in dev-seed web builds (A12-10)"
+    )
+)]
 pub(crate) fn bar_items(
     slots: &[BarSlot],
     press: Rc<dyn Fn(BarItem, &mut Window, &mut App)>,
