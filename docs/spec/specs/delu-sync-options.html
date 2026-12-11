@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Sync options: five models, three hosts, two recommendations</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper: #f9f6f1;
+    --paper-2: #f1eee7;
+    --raised: #fdfcf8;
+    --rule: #dedad2;
+    --rule-2: #c2bdb4;
+    --ink: #1c1712;
+    --ink-2: #443f39;
+    --ink-3: #66615a;
+    --hl: #ede94e;
+    --hl-ink: #292807;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #15120f;
+      --paper-2: #0e0c08;
+      --raised: #1e1b17;
+      --rule: #282520;
+      --rule-2: #403d36;
+      --ink: #eae7e2;
+      --ink-2: #c0bdb8;
+      --ink-3: #95928b;
+      --hl: #e2df50;
+      --hl-ink: #222101;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: Georgia, "New York", "Times New Roman", serif;
+    font-size: 19px;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1128px; margin: 0 auto; padding: 48px 24px 72px; }
+  .eyebrow {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 13px; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--ink-3); margin: 0 0 10px;
+  }
+  h1 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-weight: 650; font-size: 38px; line-height: 1.15; letter-spacing: -.02em;
+    margin: 0 0 18px;
+  }
+  .lede { font-size: 21px; line-height: 1.55; max-width: 880px; margin: 0; }
+  h2 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-weight: 650; font-size: 24px; letter-spacing: -.015em;
+    margin: 54px 0 14px; padding-top: 28px; border-top: 1px solid var(--rule);
+  }
+  h3 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-weight: 650; font-size: 17px; margin: 26px 0 8px;
+  }
+  p { margin: 0 0 14px; max-width: 880px; }
+  .mono, code {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: .86em;
+  }
+  a { color: var(--ink); text-decoration-color: var(--rule-2); text-underline-offset: 3px; }
+  a:hover { text-decoration-color: var(--ink); }
+
+  figure { margin: 18px 0 8px; }
+  svg.diagram { display: block; width: 100%; height: auto; }
+  svg.diagram .box { fill: var(--raised); stroke: var(--rule-2); stroke-width: 1.5; }
+  svg.diagram .box-alt { fill: none; stroke: var(--rule-2); stroke-width: 1.5; stroke-dasharray: 7 5; }
+  svg.diagram .sub { fill: var(--paper-2); stroke: var(--rule); stroke-width: 1; }
+  svg.diagram .t { fill: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-weight: 650; font-size: 17px; }
+  svg.diagram .s { fill: var(--ink-2); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13.5px; }
+  svg.diagram .b { fill: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13.5px; }
+  svg.diagram .m { fill: var(--ink-2); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+  svg.diagram .al { fill: var(--ink-2); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12.5px; }
+  svg.diagram .line { stroke: var(--ink-2); stroke-width: 1.8; fill: none; }
+  svg.diagram .dash { stroke-dasharray: 6 5; }
+  svg.diagram .arrhead { fill: var(--ink-2); }
+  svg.narrow { display: none; }
+  svg.narrow .t { font-size: 26px; }
+  svg.narrow .s { font-size: 21px; }
+  svg.narrow .b { font-size: 22px; }
+  svg.narrow .m { font-size: 20px; }
+  svg.narrow .al { font-size: 19px; }
+  svg.narrow .line { stroke-width: 2.4; }
+
+  .legend {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 18px 0 20px;
+  }
+  .legend > div {
+    background: var(--paper-2); border: 1px solid var(--rule); border-radius: 10px;
+    padding: 14px 18px 6px;
+  }
+  .legend h3 { margin: 0 0 8px; font-size: 15px; }
+  .legend ul { margin: 0 0 10px; padding-left: 18px; font-size: 17px; }
+  .legend li { margin-bottom: 5px; }
+  .legend li:last-child { margin-bottom: 0; }
+
+  .steps {
+    list-style: none; margin: 18px 0 14px; padding: 0;
+    display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px;
+  }
+  .steps .step {
+    flex: 1 1 168px; background: var(--raised); border: 1px solid var(--rule-2);
+    border-radius: 10px; padding: 12px 14px 10px;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.45;
+  }
+  .steps .n {
+    display: block; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px; color: var(--ink-3); margin-bottom: 5px;
+  }
+  .steps .arr { align-self: center; color: var(--ink-3); font-size: 20px; flex: 0 0 auto; }
+  .steps .arr::before { content: "→"; }
+
+  .tablewrap { overflow-x: auto; margin: 16px 0 18px; }
+  table { border-collapse: collapse; width: 100%; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15.5px; line-height: 1.45; }
+  caption { text-align: left; font-size: 14px; color: var(--ink-3); padding-bottom: 8px; }
+  th, td { text-align: left; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 650; }
+  td.num, th.num { text-align: right; padding-right: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td:last-child, th:last-child { padding-right: 0; }
+  .slices { margin: 14px 0 0; padding-left: 0; list-style: none; counter-reset: slice; }
+  .slices li {
+    counter-increment: slice; padding: 11px 0 11px 52px; position: relative;
+    border-bottom: 1px solid var(--rule);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.5;
+    max-width: 880px;
+  }
+  .slices li::before {
+    content: counter(slice); position: absolute; left: 0; top: 11px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; color: var(--ink-3);
+    border: 1px solid var(--rule-2); border-radius: 50%; width: 28px; height: 28px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .slices li:last-child { border-bottom: 0; }
+  .rec { font-weight: 650; }
+  .verdict { background: var(--paper-2); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 18px 4px; margin: 16px 0 18px; max-width: 880px; }
+  footer {
+    margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--rule);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; color: var(--ink-3);
+  }
+  footer p { max-width: none; }
+
+  @media (max-width: 760px) {
+    body { font-size: 17.5px; }
+    .wrap { padding: 30px 16px 56px; }
+    h1 { font-size: 29px; }
+    .lede { font-size: 19px; }
+    h2 { font-size: 21px; margin-top: 42px; }
+    svg.wide { display: none; }
+    svg.narrow { display: block; }
+    .legend { grid-template-columns: 1fr; }
+    .steps { flex-direction: column; }
+    .steps .step { flex: none; }
+    .steps .arr { align-self: center; transform: rotate(90deg); }
+    table { font-size: 14.5px; }
+    th, td { padding: 8px 10px 8px 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+<p class="eyebrow">Assessment · 11 December 2026 · no code, no deploy</p>
+<h1>Delu Sync options</h1>
+<p class="lede">Five sync models and three hosts, costed on the same workload, checked against the promises in BRIEF §4.4 and sync-protocol §7. Two recommendations follow: one that keeps parity with built-in git sync, and one for the case where Delu Sync may do more than git sync does.</p>
+</header>
+
+<h2>The two recommendations, up front</h2>
+<div class="tablewrap">
+<table>
+<tr><th></th><th>Recommendation 1: parity with git sync</th><th>Recommendation 2: feature-rich</th></tr>
+<tr>
+<td><strong>Model</strong></td>
+<td><strong>A, the current spec.</strong> End-to-end encrypted whole-file blobs, rounds on the same triggers as git sync, client-side three-way merge with the same rules. No protocol change.</td>
+<td><strong>C, an encrypted operation log with a CRDT (Loro).</strong> Devices exchange encrypted operations near-real-time, offline-first. Plain Markdown stays the export on disk.</td>
+</tr>
+<tr>
+<td><strong>Hosting</strong></td>
+<td>Cloudflare as specced (Workers + Durable Objects + R2), with the self-hosted axum binary unchanged. About $20/month at 1,000 libraries, $235 at 10,000, $2,430 at 100,000.</td>
+<td>Same dumb-store hosting shape, Durable Object per library sequencing encrypted operation batches and live presence, R2 holding periodic snapshots. About 2.4¢ per library per month at the reference workload, more for live-heavy libraries (see §5).</td>
+</tr>
+<tr>
+<td><strong>Why</strong></td>
+<td>Parity the user can see is total: same files, same merge, same conflict callouts and copies, same 2-minute debounce. The only difference from git sync is the transport, and that transport is what makes sync work in the web build, where git sync cannot run at all.</td>
+<td>It is the only model that adds live collaboration and near-real-time arrival without letting the server read the notes or demanding an account. Model B (Notion-style) adds those features faster on paper and breaks three written promises to do it.</td>
+</tr>
+<tr>
+<td><strong>Main cost</strong></td>
+<td>Sync rounds every ~2 minutes, not per keystroke. The server copy is not a git repository other tools can clone.</td>
+<td>Biggest build of the set. Concurrent edits auto-merge instead of producing the conflict callout. External edits (another editor changing the .md file) need an import step that can garble text.</td>
+</tr>
+</table>
+</div>
+<p>Sections 3 to 5 give the evidence. Sections 6 and 7 state each recommendation in full, with what it gives up and what changes against sync-protocol §7 and the deploy doc. Section 8 lists the decisions only the owner can make, with a recommendation on each.</p>
+
+<h2>1. What parity with git sync means</h2>
+<p>Built-in git sync (sync-protocol §5) does more than move files. A user who turns it on gets five things at once, and a parity option has to be scored on each:</p>
+<ol class="slices">
+<li><strong>Same files.</strong> The vault folder holds plain <code>.md</code> notes and <code>.delu/</code> JSONL logs. Git sync never changes what is on disk, except the <code>.gitattributes</code> merge=union line.</li>
+<li><strong>Same merge rules.</strong> <code>merge_markdown</code> three-way, block-aware, in <code>delu-sync</code>. Annotation logs union by <code>event_id</code>. Git's own merge is never used, so there are no conflict markers.</li>
+<li><strong>Same conflict behaviour.</strong> A callout in the note, a conflict copy beside it (<code>name (conflict 2026-12-04 laptop).md</code>), a banner the user acts on. Nothing is silently overwritten, and edit beats delete.</li>
+<li><strong>Same timing and power.</strong> Commit 2 minutes after edits settle, and on quit. Pull, merge with Delu's rules, push. No polling, no heartbeat, nothing runs at rest (Constitution Article 2).</li>
+<li><strong>Same platforms, within git sync's limits.</strong> Native only. The web build has no git sync because git hosts send no CORS headers, and libgit2 does not compile to wasm32. Any Delu Sync that requires git inherits that hole.</li>
+</ol>
+<p>Point 5 is the pivot of the whole assessment. Git sync's absence on the web is a known gap, and Delu Sync is the planned filler for it (sync-protocol §7.6). A model that is literally git-shaped re-creates the gap it was meant to close.</p>
+
+<h2>2. The workload every cost below uses</h2>
+<p>All hosting numbers use the reference library from delu-sync-deploy.md §2, so the hosts compete on price for identical traffic:</p>
+<div class="tablewrap">
+<table>
+<tr><th>Quantity</th><th class="num">Per library / month</th></tr>
+<tr><td>Notes, files, edits</td><td class="num">2,000 notes · 20 MB · 200 edits/day, 2 devices</td></tr>
+<tr><td>Data blob PUTs (edits collapse by the 2-minute debounce)</td><td class="num">3,000</td></tr>
+<tr><td>Manifest (or operation-batch) PUTs, ~30 sync sessions/day</td><td class="num">900</td></tr>
+<tr><td>Total PUTs / change-log entries</td><td class="num">3,900</td></tr>
+<tr><td>Blob GETs (the second device catches up)</td><td class="num">3,900</td></tr>
+<tr><td>API requests (PUTs + GETs + polls)</td><td class="num">~8,500</td></tr>
+<tr><td>Stored bytes, with ×2 history headroom</td><td class="num">40 MB</td></tr>
+<tr><td>Egress (server to clients, downloads ≈ uploads)</td><td class="num">~30 MB (assumed, see sources)</td></tr>
+</table>
+</div>
+<p>At 1,000 libraries that is 3.9M PUTs, 40 GB stored and ~30 GB egress a month. At 100,000 it is 390M PUTs, 4 TB stored and ~3 TB egress. Egress is the line that separates the hosts: Cloudflare charges $0 for it, Fly.io $0.02/GB in North America and Europe, AWS about $0.09/GB at the first tier. Egress rates were checked 11 Dec 2026; the unverified items are listed at the end.</p>
+
+<h2>3. The five models</h2>
+
+<figure>
+<svg class="diagram wide" viewBox="0 0 1128 300" role="img" aria-label="Where the server sits in models A, B and C">
+  <rect class="box" x="20" y="30" width="180" height="70" rx="10"/>
+  <text class="t" x="110" y="60" text-anchor="middle">Device 1</text>
+  <text class="s" x="110" y="82" text-anchor="middle">encrypts · merges</text>
+  <rect class="box" x="20" y="200" width="180" height="70" rx="10"/>
+  <text class="t" x="110" y="230" text-anchor="middle">Device 2</text>
+  <text class="s" x="110" y="252" text-anchor="middle">encrypts · merges</text>
+  <rect class="box" x="420" y="115" width="300" height="70" rx="10"/>
+  <text class="t" x="570" y="145" text-anchor="middle">A and C server</text>
+  <text class="s" x="570" y="167" text-anchor="middle">ciphertext in · sequence out · never reads</text>
+  <rect class="box-alt" x="850" y="115" width="260" height="70" rx="10"/>
+  <text class="t" x="980" y="145" text-anchor="middle">B server</text>
+  <text class="s" x="980" y="167" text-anchor="middle">holds the notes · reads everything</text>
+  <path class="line" d="M200 65 L400 130"/>
+  <path class="line" d="M200 235 L400 170"/>
+  <path class="line" d="M720 150 L830 150"/>
+  <polygon class="arrhead" points="400,130 386,124 390,140"/>
+  <polygon class="arrhead" points="400,170 386,176 390,160"/>
+  <polygon class="arrhead" points="830,150 816,143 816,157"/>
+  <text class="al" x="284" y="88" text-anchor="middle">encrypted blobs / ops</text>
+  <text class="al" x="284" y="238" text-anchor="middle">encrypted blobs / ops</text>
+  <text class="al" x="775" y="138" text-anchor="middle">plaintext</text>
+</svg>
+<svg class="diagram narrow" viewBox="0 0 390 520" role="img" aria-label="Where the server sits in models A, B and C">
+  <rect class="box" x="95" y="10" width="200" height="70" rx="10"/>
+  <text class="t" x="195" y="42" text-anchor="middle">Device 1</text>
+  <text class="s" x="195" y="66" text-anchor="middle">encrypts · merges</text>
+  <rect class="box" x="45" y="150" width="300" height="80" rx="10"/>
+  <text class="t" x="195" y="182" text-anchor="middle">A and C server</text>
+  <text class="s" x="195" y="206" text-anchor="middle">ciphertext in · sequence out</text>
+  <text class="s" x="195" y="226" text-anchor="middle">never reads the notes</text>
+  <rect class="box-alt" x="45" y="300" width="300" height="80" rx="10"/>
+  <text class="t" x="195" y="332" text-anchor="middle">B server (Notion-style)</text>
+  <text class="s" x="195" y="356" text-anchor="middle">holds the notes</text>
+  <text class="s" x="195" y="376" text-anchor="middle">reads everything</text>
+  <rect class="box" x="95" y="440" width="200" height="70" rx="10"/>
+  <text class="t" x="195" y="472" text-anchor="middle">Device 2</text>
+  <text class="s" x="195" y="496" text-anchor="middle">encrypts · merges</text>
+  <path class="line" d="M195 80 L195 140"/>
+  <path class="line" d="M195 240 L195 290"/>
+  <path class="line" d="M195 390 L195 430"/>
+  <polygon class="arrhead" points="195,140 188,126 202,126"/>
+  <polygon class="arrhead" points="195,290 188,276 202,276"/>
+  <polygon class="arrhead" points="195,430 188,416 202,416"/>
+</svg>
+</figure>
+<p>Models A and C differ in what the client sends (whole files versus operations) and who resolves concurrent edits. They agree on the server's blindness. Model B removes the blindness. Model D, a hosted git remote, sits where model A sits for privacy only if the packs are encrypted, which is where its problems start (§3.4).</p>
+
+<h3>3.1 Model A: E2EE whole-file blobs (the current spec)</h3>
+<p>sync-protocol §7 as written. Each changed file uploads as one encrypted envelope (whole file to 1 MiB, fixed 1 MiB chunks above). A delta manifest per sync round is the commit point. The server sequences blobs and nothing else. Devices pull, decrypt, and run the §3–§4 merge against their last-synced snapshot. Triggers: app start, focus return, edits settled for 2 minutes, quit, a WebSocket nudge, Sync now, browser <code>online</code>.</p>
+<ul>
+<li><strong>Latency.</strong> The other device sees an edit at its next round: on focus, on its own quit/start, or within ~2 minutes of the edit settling if it is open and idle. Not per keystroke, by design.</li>
+<li><strong>Offline.</strong> Full. Edits queue in the on-disk journal and coalesce by path. A week offline costs nothing but a bigger first round.</li>
+<li><strong>Server sees.</strong> Ciphertext, sizes padded to 16 KiB buckets, times, counts, device public keys, client IPs. No file names, no text (sync-protocol §7.1).</li>
+<li><strong>Parity.</strong> Total on files, merge rules and conflict UX. The merge code is the same <code>delu-sync</code> code git sync already runs. Differences from git sync: no <code>.git</code> history on the server, no cloneable remote for other tools, whole-file upload instead of git's delta packs (notes are small; the waste is bytes, not seconds).</li>
+<li><strong>Build effort.</strong> The deploy doc §10 slices 0–8. New core crate <code>delu-crypt</code>, server core with two adapters, client engine reusing the git sync status line and merge view.</li>
+<li><strong>Web and Android.</strong> One Rust client path over the existing <code>HttpClient</code> port. This is the only model besides C that gives the web build a sync story.</li>
+<li><strong>Power.</strong> No polling at rest, no heartbeat. The optional nudge socket is off in the background and re-established at the next trigger, never retried in a loop.</li>
+</ul>
+
+<h3>3.2 Model B: Notion-style, server-authoritative block operations</h3>
+<p>The server holds the document as blocks and operations, applies edits in arrival order, and fans them out to connected clients in well under a second. Presence, sharing links, comments and server-side search and history come almost free, because the server has the content.</p>
+<p>That is also the bill. Model B breaks, point by point:</p>
+<ul>
+<li><strong>"The server sees only random blob IDs, sizes and times: no file names and no text"</strong> (BRIEF §4.4, Delu Sync). A B server reads every word. sync-protocol §7.1's whole threat model (honest-but-curious operator, leaked server copy) collapses.</li>
+<li><strong>"No Delu account needed for any feature"</strong> (BRIEF Promise 5, Constitution Article 6). Sharing, presence and recovery need identities. Device-key pairing can fake it for own-devices sync, but sharing a note with a person needs an account in everything but name.</li>
+<li><strong>"Your notes are .md files in a folder you own"</strong> (Promise 2). In B the server's block store is the truth and .md becomes an export format. Export fidelity for our block types (toggles, columns, callouts as written) becomes a permanent tax, and two-way fidelity (edit the .md elsewhere, re-import) is worse than A's.</li>
+<li><strong>Self-hosting gets heavy.</strong> The server is now an application with accounts, permissions, a database, search indexing and backups of readable user data. The one-binary <code>axum</code> story in the deploy doc §6 does not survive contact with B.</li>
+<li><strong>Offline and power.</strong> B can be offline-first with a local CRDT or op queue (Notion itself queues), but presence over a permanent WebSocket fights Constitution Article 2's "don't keep a connection open just in case" on phones.</li>
+</ul>
+<p>Verdict: B buys live collaboration and sharing sooner than C, at the price of the three promises that distinguish Delu Sync from Notion. Adopting B means rewriting BRIEF §4.4 and §7.1, not revising them. It is scored in the table so the trade is visible, and rejected in both recommendations.</p>
+
+<h3>3.3 Model C: E2EE operation log with a CRDT</h3>
+<p>Each device keeps a CRDT document per note (text as a sequence type, the vault as a tree). Edits become small operations, encrypted in batches, sequenced by the same dumb server as model A. Devices apply operations and converge with no central order and no conflicts to resolve. The .md file on disk is a materialised export of the CRDT state, rewritten (by block splice where possible) on each sync.</p>
+<p><strong>Which CRDT.</strong> Only Rust-native candidates fit the one-codebase rule and <code>deny.toml</code> (MIT, Apache-2.0, BSD, MPL-2.0 and friends allowed; GPL not):</p>
+<div class="tablewrap">
+<table>
+<tr><th>CRDT</th><th>Licence</th><th>Rust / wasm</th><th>Notes for Delu</th></tr>
+<tr><td><strong>Loro</strong></td><td>MIT (verified on the repo, 11 Dec 2026)</td><td>Rust crate, builds for wasm; BRIEF §4.4 already names <code>loro</code> 1.19 MIT for this stage</td><td>Fugue text ordering, a tree type for folders and notes, JSON types for frontmatter. Fastest of the three in published benchmarks. Wasm size delta unmeasured: spike must measure it against the 30 MB guardrail.</td></tr>
+<tr><td>Automerge</td><td>MIT</td><td>Rust core exists (also the JS implementation's engine)</td><td>Most deployed in production local-first apps. History grows until snapshots are taken; concurrent-edit interleaving in text is the classic Automerge wart that Fugue (Loro) was built to fix.</td></tr>
+<tr><td>Yjs via yrs</td><td>Yjs MIT (verified); yrs crate licence to confirm at spike</td><td>yrs is a Rust port of Yjs; the JS ecosystem (providers, editors) is the largest</td><td>Best interoperability story, weakest Rust story: the port trails upstream JS. Adopting it means tracking two implementations.</td></tr>
+</table>
+</div>
+<p><strong>Mapping CRDT state to plain Markdown.</strong> Three stores, kept apart:</p>
+<ul>
+<li><strong>Working state (app-data, not the vault):</strong> the Loro snapshot per note, plus the vault tree. This is a binary file with per-character metadata. It is derived data in Constitution terms: deletable and rebuildable by re-playing operations or re-importing the .md files, at some risk (below).</li>
+<li><strong>On disk in the vault:</strong> the exported .md file, byte-stable when nothing changed. The editor already splices by block, so export writes only changed blocks. Untouched blocks keep their exact bytes, which keeps external git diffs clean.</li>
+<li><strong>Annotations and graph log:</strong> unchanged. JSONL union already merges losslessly without a CRDT, and model C does not need to touch it.</li>
+</ul>
+<p><strong>Metadata size.</strong> CRDT text carries an actor id, a counter and tombstones per run of characters. Until compaction, a heavily edited note's operation history runs to several times the text size (order of 10–30 bytes per edited character is a fair planning guess, not a measurement; flagged for the spike). Periodic snapshots plus history pruning at the frontier bring steady state back near O(text), at the cost of losing pre-snapshot undo. The cost model in §5 assumes snapshots packed into R2 like model A's blobs, so storage cost stays in model A's range; operation <em>request</em> counts are the live-collaboration risk instead.</p>
+<p><strong>Merge behaviour versus our block merge.</strong> This is the real trade. CRDT text merge never conflicts: two people typing in the same paragraph converge, sometimes with interleaved words mid-sentence that Fugue reduces but does not eliminate. Model A's merge keeps both versions and asks the user to choose, in a callout, with the other device's copy beside the note. C trades that visible, user-decided outcome for invisible auto-merge. Some users will call that magic; some will call it data loss with good manners. It also interacts badly with frontmatter (needs a per-key register, last-writer-wins per key) and with deletions (a CRDT delete merged against a CRDT edit resurrects or truncates by rule, not by asking).</p>
+<p><strong>The external-edit problem.</strong> Obsidian, vim or Syncthing editing the .md file creates a diff that must be imported into the CRDT as operations. Import runs the same diff-match-patch the merge already uses, but now any import race (edit lands while a sync round is applying remote ops) produces character-level interleavings instead of a flagged conflict. Model A handles this case with a three-way merge and a callout. C handles it with a shrug.</p>
+<ul>
+<li><strong>Latency.</strong> Sub-second between online devices, batched at ~1 s (§5 cost note). Offline work is first-class: operations queue locally with no server round-trip to even start.</li>
+<li><strong>Server sees.</strong> The same ciphertext-and-metadata set as A, plus finer timing (operation batches correlate with typing bursts). Presence, if offered, leaks who is online when, beyond A's nudge.</li>
+<li><strong>Parity.</strong> Files and folders match after export. Merge rules and conflict UX do not: no callouts, no conflict copies, no edit-beats-delete asking. Git sync and Delu Sync would tell visibly different stories about the same concurrent edit.</li>
+<li><strong>Features unlocked.</strong> Live collaboration between people (with a sharing/permissions design still to do), near-real-time own-device sync, collaborative text cursors. Server-side history browsing is still not available, since the server holds ciphertext operations, not readable versions.</li>
+<li><strong>Web and Android.</strong> Loro in wasm is the bet. If the wasm delta or size guardrail fails, C falls back to native-only and the web build loses sync again. Android fits, subject to background socket limits: presence sockets die in the background on Android regardless of design.</li>
+<li><strong>Power.</strong> The weak point. Live sync wants an open socket; Constitution Article 2 says do not keep one open just in case. The workable compromise: socket open only while a note is on screen and live mode is on; on background, close it and catch up on focus. That is honest, and it means "live" is a property of an open editing session, not of the device.</li>
+</ul>
+<p>Verdict: C is a real option, not a garnish. It is the feature-rich recommendation (§7). It is also the largest client build in this assessment, roughly two to four times model A's client work by slice count, and it needs a spike (wasm size, metadata size on a 2,000-note vault, export fidelity, external-edit import) before any commitment. BRIEF §4.4 already stages it exactly this way: "Only if needed: CRDT, for live collaboration."</p>
+
+<h3>3.4 Model D: Delu hosts encrypted git remotes</h3>
+<p>Delu Sync becomes git sync with a managed remote: the app commits, pulls and pushes as it does today, the merge code path is literally the §5 code, and the server copy is a real repository.</p>
+<ul>
+<li><strong>Encryption is the problem.</strong> A plain git host reads everything: packs contain the notes. The existing encrypted-git tool, git-remote-gcrypt, encrypts packfiles with GnuPG before they leave the device. Three facts kill it here: it is GPL-3.0 (not in <code>deny.toml</code>'s allowlist, and bundling it needs an owner licence decision we should not spend); it needs GnuPG and a Python remote helper on the device, so no wasm and no plausible Android story; and PGP key management per device is worse UX than §7.2's pairing, with no revocation or rotation story as clean as the vault key's.</li>
+<li><strong>Rolling our own encrypted git transport</strong> (git2/libgit2 against a custom smart-HTTP or SSH server we operate) drops gcrypt but keeps the shape: native only (libgit2 does not target wasm32, and git hosts send no CORS headers), so the web build loses Delu Sync entirely. The server would also see repository refs, commit counts and pack sizes, and plain packs would be readable unless we add gcrypt-style encryption inside the transport, which is a protocol of our own wearing git's clothes.</li>
+<li><strong>Hosting a git service is an operations liability.</strong> A public git host needs signup throttling, abuse handling (crypto-mining repos and large-binary hosting are the classic abuse), GC/repack CPU, and patching of a large attack surface (git servers have had remote-code-execution CVEs). GitHub-as-remote works today for users who choose it; Delu operating the remote takes on GitHub's problem set with none of its scale.</li>
+<li><strong>What D genuinely buys.</strong> Delta compression between versions (real but small at note sizes), indefinite history in a standard format, and a server copy that any git tool can clone without Delu. That last point matters to a minority of users, and model A's manifest history can be exported to a git repo later without changing the sync protocol.</li>
+</ul>
+<p>Verdict: D is the most literal reading of "parity with git sync" and the worst fit overall. It gives up the web build, the E2EE story (or pays GPL and GPG to keep it), and single-binary self-hosting (a git server is a bigger thing to run than our store). Rejected for both recommendations; the cloneable-history want is noted as a possible later export, not a transport.</p>
+
+<h3>3.5 Model E: reuse an existing sync engine</h3>
+<p>Filtered on four gates from BRIEF and the workspace rules: licence allowed by <code>deny.toml</code> (or not copyleft at all), no account required, a Rust/wasm client (one codebase rule; a JS client means a second app), and E2EE or a ciphertext-only server. Nothing passes all four. The near misses, and why each is out:</p>
+<div class="tablewrap">
+<table>
+<tr><th>Engine</th><th>What it is</th><th>Why it does not fit</th></tr>
+<tr><td>Syncthing protocol</td><td>Peer-to-peer file sync, MPL-2.0, block exchange, optional untrusted-device encryption</td><td>It already works today as external folder sync (§6 of sync-protocol) and stays supported. As Delu Sync: it is a Go daemon, not a Rust/wasm library; there is no server role, so devices must be online together or run a relay; and it cannot serve the web build. Reusing the protocol without the daemon is reimplementing it.</td></tr>
+<tr><td>Jazz</td><td>Local-first database, E2EE groups, sync server, TypeScript client (E2EE relaunched recently, per jazz.tools, checked 11 Dec 2026)</td><td>Closest product fit to model C off the shelf. Out on client: TypeScript only, no Rust/wasm client, so adopting it means the GPUI app talks to a JS database across a boundary, or a second client. Data model is objects and tables, not files; the .md export/import problem is the same as C's, with less control.</td></tr>
+<tr><td>Evolu</td><td>Local-first SQLite sync, E2EE, self-hostable dumb relay</td><td>TypeScript/React and React Native clients only. Same one-codebase objection as Jazz.</td></tr>
+<tr><td>Automerge Repo + sync server</td><td>JS sync layer over the Automerge CRDT, WebSocket sync server</td><td>The CRDT core is Rust, but the repo/sync layer is TypeScript, and the server relays plaintext operations unless we add our own encryption around documents, which is model C with extra steps.</td></tr>
+<tr><td>ElectricSQL</td><td>Postgres logical-replication shapes out to clients (read path; writes via your own API)</td><td>Server reads SQL rows. Requires restructuring the vault into Postgres tables, which breaks E2EE and the files-are-truth rule. No Rust client.</td></tr>
+<tr><td>PowerSync</td><td>SQLite on device synced to Postgres/MongoDB/MySQL; hosted cloud or self-hostable service</td><td>Server holds plaintext database rows unless every value is encrypted by us first, at which point it is a paid generic blob store. Clients are TS/Kotlin/Swift/Dart. Hosted pricing is per-user-band based (current bands not verified, see sources); at 100,000 libraries per-user pricing dominates every other line in §5.</td></tr>
+<tr><td>Zero / Replicache (Rocicorp)</td><td>Postgres-to-client sync engine, TypeScript client</td><td>Same shape as ElectricSQL: server-readable database, JS client, Postgres required. Licence and self-host terms for Zero were not fully verified; the fit fails before that question matters.</td></tr>
+<tr><td>Ditto</td><td>Commercial edge sync platform (devices sync peer-to-peer and via Ditto cloud)</td><td>Closed, account-based, priced per device/user. Breaks no-account and self-host outright. No Rust client. Out on the first gate.</td></tr>
+<tr><td>CouchDB / PouchDB</td><td>JSON document replication, Apache-2.0, self-hostable</td><td>Server reads JSON documents. Conflicts surface as revision trees the app must resolve, which is model A's merge problem with a worse tool. JS client side.</td></tr>
+<tr><td>iCloud / CloudKit, Dropbox API</td><td>Platform/hosted file and record sync, account required</td><td>Both already work as folder sync today. As Delu Sync they demand an Apple or Dropbox account, exclude Android or the web by turns, cannot be self-hosted, and put a third party between the user and their notes. CloudKit's encryption story was not verified in depth; the account and platform gates fail regardless.</td></tr>
+</table>
+</div>
+<p>Verdict: keep Syncthing, iCloud and Dropbox exactly where they are (external folder tools, sync-protocol §6), and write our own thin server for options A and C. The engines fail on the Rust/wasm client gate or the server-reads gate, and those two gates are not negotiable without changing the product's shape.</p>
+
+<h2>4. Comparison table</h2>
+<div class="tablewrap">
+<table>
+<tr><th>Criterion</th><th>A: E2EE blobs (current)</th><th>B: Notion-style</th><th>C: E2EE CRDT log</th><th>D: hosted git</th><th>E: existing engines</th></tr>
+<tr><td><strong>Edit to other device</strong></td><td>Next round: ~2 min open-and-idle, or on focus/quit/start</td><td>Under a second, live</td><td>Under a second when live; at next connection when not</td><td>Next push round (2-min debounce)</td><td>Varies; most are live-capable</td></tr>
+<tr><td><strong>Offline</strong></td><td>Full; journal queue, coalesces</td><td>Workable with a local queue; server is the authority when online</td><td>Full; operations are local-first by construction</td><td>Full; commits are local</td><td>Good to full, engine-dependent</td></tr>
+<tr><td><strong>Server sees</strong></td><td>Ciphertext, sizes, times, counts, IPs</td><td>Everything: text, names, accounts, history</td><td>Ciphertext ops, sizes, times, finer timing; presence if enabled</td><td>Plain: everything. gcrypt: ciphertext packs plus refs and sizes</td><td>Most see plaintext; Syncthing/Jazz/Evolu can be ciphertext-only</td></tr>
+<tr><td><strong>Parity with git sync</strong></td><td>Files, merge, conflict UX, timing identical. Server copy is not a cloneable repo</td><td>None: blocks on a server, files become export</td><td>Files match by export; merge and conflict UX differ</td><td>Literal: same repo, same code. Web build excluded</td></tr>
+<tr><td><strong>Features unlocked</strong></td><td>Web sync won back; device pairing; server history inside Delu</td><td>Live collab, sharing, server search/history, comments</td><td>Live collab, near-real-time, multi-person editing (sharing design still owed)</td><td>Cloneable history, delta packs, third-party git tools</td></tr>
+<tr><td><strong>Complexity / build effort</strong></td><td>Deploy doc slices 0–8; one new core crate</td><td>Largest: app server, accounts, permissions, search, indexing</td><td>About 2–4× A's client work; spike first (wasm size, metadata, export)</td><td>Client small (reuse §5); hosting a git service is the large part</td></tr>
+<tr><td><strong>Cost shape</strong></td><td>Per-PUT dominated (§5: 2.4¢/library/mo on Cloudflare)</td><td>Per-user/per-request app hosting plus the engineering payroll</td><td>Similar storage; request count grows with live sessions (§5)</td><td>Storage + repack CPU + abuse handling; egress on packs</td><td>Per-user SaaS pricing where hosted; self-host varies</td></tr>
+<tr><td><strong>Lock-in</strong></td><td>Protocol open, server MIT, axum twin exists by design</td><td>High: data model, accounts and history live in our server</td><td>Low-medium: Loro is MIT and portable; op format is ours to version</td><td>Low for data (git everywhere); high for the operating burden</td></tr>
+<tr><td><strong>Web / Android fit</strong></td><td>Both: one Rust path over HttpClient</td><td>Web natural; Android needs the queue and socket discipline</td><td>Android yes; web depends on the Loro wasm spike</td><td>Android native yes; web no (CORS, libgit2)</td></tr>
+<tr><td><strong>Power at rest</strong></td><td>Zero idle wake-ups; nudge socket optional and off in background</td><td>Permanent socket for presence; fights Article 2 on phones</td><td>Socket only while editing live; closed in background</td><td>Zero at rest; rounds only</td></tr>
+</table>
+</div>
+<p>Read the server-sees row first. It removes B. Read the web/Android row second. It removes D. What remains is a timing-and-merge choice between A and C, and a hosting choice that is independent of it (§5).</p>
+
+<h2>5. Hosting, costed fairly</h2>
+<p>Same workload (§2). Model A traffic shape on each host. Prices checked 11 Dec 2026 against official pages (Cloudflare via the deploy doc §12, Fly.io and Hetzner via their pricing pages read today, AWS via its pricing pages; unverified items listed at the end). Ranges are honest: machine counts at 10k and 100k are assumptions, stated so they can be argued with.</p>
+<div class="tablewrap">
+<table>
+<caption>Monthly cost for model A traffic. Per-library cost at 100,000 in the last column.</caption>
+<tr><th>Host</th><th class="num">1,000 libraries</th><th class="num">10,000 libraries</th><th class="num">100,000 libraries</th><th class="num">Per library at 100k</th></tr>
+<tr><td><strong>Cloudflare</strong> Workers + Durable Objects + R2 (deploy doc §4)</td><td class="num">$20</td><td class="num">$235</td><td class="num">$2,431</td><td class="num">2.4¢</td></tr>
+<tr><td><strong>Fly.io</strong> axum binary, SQLite/Postgres, volumes (estimate)</td><td class="num">~$30</td><td class="num">~$160</td><td class="num">~$900–1,300</td><td class="num">~1.1¢</td></tr>
+<tr><td><strong>Hetzner VPS</strong> axum binary, volumes (estimate, excl. VAT)</td><td class="num">~€20</td><td class="num">~€100</td><td class="num">~€600–1,000</td><td class="num">~0.9¢</td></tr>
+<tr><td><strong>AWS</strong> Lambda/HTTP API + DynamoDB + S3 (estimate)</td><td class="num">~$44</td><td class="num">~$440</td><td class="num">~$4,400</td><td class="num">~4.4¢</td></tr>
+</table>
+</div>
+<p><strong>Cloudflare arithmetic</strong> (deploy doc §4, not repeated here): the $5 Paid base, then mostly R2 PUT operations at $4.50/M (1.76¢ of the 2.4¢ marginal cost). Egress $0 at every scale. Free tier absorbs roughly the first 250 libraries.</p>
+<p><strong>Fly.io arithmetic.</strong> Rates read 11 Dec 2026: shared-cpu-1x with 2 GB at $13.39/month, volumes $0.15/GB-month on provisioned capacity, egress $0.02/GB (North America/Europe), Managed Postgres Developer $4/month (5 GB cap; Basic $38/month plus $0.28/GB). At 1,000 libraries: one 2 GB machine ($13.39) + 100 GB volume ($15) + ~30 GB egress ($0.60) ≈ $30. At 10,000: a few machines behind a load balancer, Postgres for sequencing (SQLite cannot be shared across machines), 500 GB of volume/object storage, ~300 GB egress ≈ $130–180. At 100,000: 4 TB stored dominates; volumes at $0.15/GB provisioned put storage near $600, plus machines, Postgres and ~3 TB egress ($60) lands at $900–1,300 depending on volume-versus-object choices. Cheaper than Cloudflare at scale because there is no per-PUT fee. The saving at 100k is roughly $1,100–1,500/month, bought with operations work (next table).</p>
+<p><strong>Hetzner arithmetic.</strong> Regular-performance cloud from €5.49/month excl. VAT (official cloud page, read 11 Dec 2026; plan specifications like included traffic and per-GB volume prices could not be verified from that page, see sources). One small server plus a data volume serves 1,000 libraries for about €20/month. At 10,000, two or three servers with a load balancer and replicated storage run about €100/month. At 100,000 a small fleet with 4 TB across volumes or object storage lands around €600–1,000/month. Cheapest raw compute of the four, and the most do-it-yourself: you are the cloud.</p>
+<p><strong>AWS arithmetic</strong> (per library per month, model A shape): S3 PUTs 3,900 × $5/M = 1.95¢; S3 GETs 3,900 × $0.40/M = 0.16¢; S3 storage 0.04 GB × $0.023 = 0.09¢; DynamoDB writes 3,900 × $1.25/M ≈ 0.49¢; Lambda requests 8,500 × $0.20/M = 0.17¢; API Gateway HTTP API 8,500 × $1.00/M = 0.85¢; Lambda duration (est. 30 ms × 1 GB × 8,500) ≈ 0.43¢; egress 0.03 GB × $0.09 = 0.27¢. Total ≈ 4.4¢, range 3.5–5¢ depending on whether API Gateway is replaced by a Lambda function URL and on real Lambda durations. No serverless base fee, but five metered services and the IAM to hold them together. An ECS/EC2 variant resembles the Fly column with dearer egress and more of your own operating.</p>
+<p><strong>Model C on the same hosts.</strong> Storage and base request counts look like model A if operations batch on the same triggers. Live collaboration changes the request line: two people editing together for an hour a day at 1-second batching is ~7,200 extra sequenced batches a day, 216,000 a month, which on Cloudflare's per-request pricing is roughly 10¢ per library per month for that library alone, on top of the 2.4¢. Libraries without live sessions stay at A's cost. On Fly or a VPS the same traffic is marginal CPU on an always-on machine, so live-heavy usage argues for fixed-price compute; on Cloudflare it argues for batching intervals measured in seconds and for storing operations packed in the Durable Object rather than one R2 PUT per batch. Either way the spike (§7) must measure a real collaborative session before numbers are promised.</p>
+<p><strong>Model B and D hosting, briefly.</strong> B needs an application fleet plus Postgres, object storage, search indexing and backups of readable data; infrastructure alone at 100,000 libraries runs to low thousands a month on any host in this table, and the real cost is the team running accounts, permissions and abuse. D needs git hosting (Forgejo/Gitea or raw git-http-backend behind the same axum front) plus repack workers; storage is cheap, the bill is patching and abuse. Neither is costed to the cent here because neither is recommended; both would land between the Fly and AWS columns for infrastructure, with far higher operating burden than either.</p>
+
+<h3>What the money does not show: operations</h3>
+<div class="tablewrap">
+<table>
+<tr><th>Burden</th><th>Cloudflare</th><th>Fly.io / VPS (incl. Hetzner)</th><th>AWS</th></tr>
+<tr><td>Patching</td><td>None: no machine to patch; Worker deploys atomically</td><td>Yours: OS and runtime updates, restarts, TLS via Fly or Caddy</td><td>Managed tiers patch themselves; IAM and service config are yours</td></tr>
+<tr><td>Backups</td><td>Yours to schedule: R2 copy + DO export, test restores (deploy doc §9)</td><td>Yours: volume snapshots or rsync, test restores</td><td>Managed snapshots available; restore drills still yours</td></tr>
+<tr><td>DDoS / abuse</td><td>Absorbed at the edge; spending limits bound runaway bills</td><td>Provider basics only; abuse lands on your machine and your bill</td><td>Shield is a paid add-on; WAF rules are yours to write</td></tr>
+<tr><td>Regions / latency</td><td>Global edge; Durable Objects place per object</td><td>One region unless you build multi-region (SQLite says no; Postgres replication is work)</td><td>Your choice of regions; cross-region pieces are yours to wire</td></tr>
+<tr><td>Egress surprise</td><td>None ($0)</td><td>$0.02/GB at Fly; Hetzner allowance unverified; bounded and predictable</td><td>$0.09/GB first tier; the bill that grows teeth at 100k</td></tr>
+<tr><td>Lock-in</td><td>Durable Object and R2 APIs, hedged by the axum twin passing one conformance suite (deploy doc §8)</td><td>Lowest: containers, SQLite/Postgres, files</td><td>Highest: Lambda, DynamoDB and S3-shaped APIs throughout</td></tr>
+<tr><td>Who gets paged</td><td>Account-level incidents are Cloudflare's; a bad deploy is ours, rollback is one click</td><td>Everything, including at 3 a.m.</td><td>Shared, across more consoles</td></tr>
+</table>
+</div>
+<p>The honest summary: Cloudflare is the most expensive of the cheap options at 100k only if you count Fly/VPS machine bills and price your own on-call at zero. At 1,000 libraries the difference between the cheapest and dearest column is about $24 a month. Nobody should pick a host off that number; pick it off who patches, who restores, and who is paged.</p>
+
+<h2>6. Recommendation 1: parity with git sync</h2>
+<div class="verdict">
+<p><span class="rec">Model A (the current spec), hosted on Cloudflare Workers + Durable Objects + R2, with the self-hosted axum binary unchanged.</span></p>
+</div>
+<p><strong>Why.</strong> Every user-visible behaviour of git sync carries over: the same files on disk, the same <code>merge_markdown</code> three-way merge, the same callout-plus-conflict-copy outcome, the same banner and merge view, the same 2-minute settle debounce and quit flush. The merge code (<code>crates/delu-sync</code>) and its tests are reused as-is; git sync keeps working beside it, and the app already warns against running two sync engines on one folder (§7.5's "do not double up" rule). Model A then adds the one thing git sync structurally cannot: sync for the web build, on the same Rust client path.</p>
+<p><strong>Cost.</strong> About $20/month at 1,000 libraries, $235 at 10,000, $2,430 at 100,000 (§5). Free within the 256 MiB quota at launch, per the deploy doc's existing Q1 recommendation; payment would be an account, and Delu Sync has none.</p>
+<p><strong>What it gives up.</strong></p>
+<ul>
+<li>Latency: an edit reaches an open second device at its next round, not per keystroke. Focus return and the nudge close most of the felt gap; two screens side by side editing the same note still step on each other and produce a callout, exactly as git sync does today.</li>
+<li>The server copy is not a git repository. No cloning it with other tools, no browsing history outside Delu. Manifests retain history inside the quota and GC window; an export-to-git feature can be added later without touching the protocol.</li>
+<li>Whole-file uploads instead of delta packs. At note sizes this is a bandwidth footnote, stated for completeness.</li>
+<li>No live collaboration, no sharing. Those are §7.2's territory, not this one's.</li>
+</ul>
+<p><strong>What changes against the current spec: nothing in the protocol.</strong> sync-protocol §7 stands as written; the deploy doc stands as written, including the shared-core-two-adapters decision and slices 0–8. The only open items are the deploy doc's own Q1–Q4 (pricing, quotas, passphrase, hostname/operator), and §8 below restates the two that this assessment touches. If the owner wants one parity addition, it is cosmetic: none. Parity here is achieved by reusing git sync's merge and triggers, not by imitating git's transport.</p>
+
+<h2>7. Recommendation 2: Delu Sync may be feature-rich</h2>
+<div class="verdict">
+<p><span class="rec">Model C: E2EE operation log with Loro as the CRDT, over the same ciphertext-only server shape (Durable Object per library sequencing encrypted operation batches and presence, R2 for snapshot packs), axum twin for self-hosting.</span></p>
+</div>
+<p><strong>Why C and not B.</strong> The features the owner has in mind (Notion's feel: edits appear on the other device now, cursors move, work happens together) come from operations and presence, not from the server reading notes. C delivers operations and presence with the §7.1 threat model intact: no account, devices pair by keys, the server sequences ciphertext. B delivers the same feel by surrendering the three promises in §3.2, and still has to solve offline queues and mobile sockets. B's remaining edge over C is time-to-market for sharing and server-side features, bought with a rewrite of BRIEF §4.4. That trade is the owner's to make (§8, Q2) but it is not the one recommended here.</p>
+<p><strong>Cost.</strong> At the §2 reference workload with no live sessions, about model A's 2.4¢ per library per month on Cloudflare, since operation batches ride the same triggers. Live-heavy libraries cost more in requests (worked example in §5: an hour of two-person editing a day adds roughly 10¢ for that library that month at 1-second batching on Cloudflare). On Fly or a VPS the same traffic is marginal compute, which is the one argument for fixed-price hosting under model C; the operations burden in §5 still applies, and the socket/presence design must be sized by the spike before hosting is chosen.</p>
+<p><strong>What it gives up.</strong></p>
+<ul>
+<li>The conflict callout. Concurrent edits auto-merge. There is no keep-mine/keep-theirs moment, and no conflict copy. For some edits (both devices rewriting the same paragraph) the result can be a word salad neither person wrote, discovered later.</li>
+<li>Byte-stability under concurrency. Files converge in content, but whitespace and formatting details can differ from what either device's merge would have produced under model A.</li>
+<li>Simple external editing. A note edited in Obsidian mid-session imports through a diff; races garble where model A would have flagged a conflict (§3.3).</li>
+<li>History depth. CRDT snapshots prune operation history; undo reaches back to the last snapshot, not to the beginning of time.</li>
+<li>Power headroom. Live mode needs an open socket while editing. The design compromise (socket only with a note on screen, closed in background) is workable and must be stated in the UI copy, not hidden.</li>
+</ul>
+<p><strong>What changes against sync-protocol §7 and the deploy doc.</strong></p>
+<ul>
+<li><strong>Data model (§7.4): replaced.</strong> Whole-file blobs and delta manifests give way to encrypted operation batches plus periodic CRDT snapshots. Attachments and other binary files stay blob-based (a CRDT text type is the wrong tool for a PDF), referenced from the CRDT tree.</li>
+<li><strong>Merge (§§3–4): demoted, not deleted.</strong> Client-side three-way merge survives for exactly two jobs: importing external edits to .md files, and the binary/other-file rules. The §3 callout UX remains for those cases and for git sync.</li>
+<li><strong>Crypto and pairing (§§7.2–7.3): mostly reused.</strong> Vault key, device keys, envelopes and the passphrase slot carry over; operation batches and snapshots are envelopes with new kind bytes. Presence messages need their own signed, expiring envelope or none (presence can be unauthenticated-ephemeral; decide in the spike).</li>
+<li><strong>Server (§7.5): the sequencing role grows.</strong> The Durable Object gains presence rosters and live fan-out beside its sequence log; the conformance suite gains operation-ordering, snapshot-pruning and presence cases. The axum twin gains a WebSocket relay. Rate limits need a live-session budget line.</li>
+<li><strong>Client (§7.6): a new layer.</strong> A <code>delu-crdt</code> core crate wrapping Loro behind our own trait (so the CRDT choice stays reversible), a working-state store in app-data, an exporter that splices changed blocks into .md files, and an importer for external edits. This is the bulk of the extra cost over model A.</li>
+<li><strong>Deploy doc slices: add a slice −1.</strong> A throwaway spike measuring Loro's wasm size against the Article 1 guardrail, metadata size on a 2,000-note reference vault, export fidelity on the demo library, external-edit import behaviour, and one-drag live-session request counts on Cloudflare and on a VPS. Model C should not be committed to until those numbers exist. BRIEF §4.4 already gates this work on need ("Only if needed: CRDT, for live collaboration").</li>
+</ul>
+<p><strong>Sequencing note.</strong> Recommendations 1 and 2 are not rivals for the same slot in time. Model A is buildable now from slices that are already specified, and its pairing, crypto, server core and client engine are prerequisites for C anyway. The honest path under a feature-rich ambition is: ship A, learn whether own-device sync needs live speed, then revise §7 for C when the spike numbers justify it. Building C first delays every benefit A offers and bets the web build on an unmeasured wasm dependency.</p>
+
+<h2>8. Open questions for the owner</h2>
+
+<h3>Q1. Does Delu Sync v1 follow recommendation 1 (parity) or 2 (feature-rich)?</h3>
+<p><span class="rec">Recommendation: parity first (model A), with model C as a named later revision gated on the spike.</span> A fulfils every promise in BRIEF §4.4 today and closes the web gap. C's benefits (live co-editing) are real but unproven for a writing app whose stated job is thinking on paper with a margin critic, not co-authoring; BRIEF §1 lists real-time collaboration under "Not in v1". If the owner's product intent has moved, C is the honest feature-rich route, and the spike in §7 prices it before anyone commits.</p>
+
+<h3>Q2. May the server ever read note content (model B)?</h3>
+<p><span class="rec">Recommendation: no.</span> B requires amending BRIEF Promise 5 and §4.4's "server sees only random blob IDs, sizes and times", replacing §7.1's threat model, and rewriting the §7.7 consent copy. It also makes the hosted operator a holder of readable user data, with the legal and breach consequences that follow. If a future feature truly needs server-read content (for example server-side AI or search across devices), it should arrive as its own opt-in with its own copy, not as a consequence of choosing B for sync speed.</p>
+
+<h3>Q3. Is live collaboration with other people (not just your own devices) a goal?</h3>
+<p><span class="rec">Recommendation: decide now, build later.</span> Own-device near-real-time is achievable within model C's design. Multi-person editing additionally needs sharing, per-note permissions and invite identity, none of which any model in §3 provides for free (B bundles them with accounts; C needs them designed). The answer decides whether C's spike should include a permissions prototype or stop at operation sync.</p>
+
+<h3>Q4. Hosted operator and hostname (deploy doc Q4, restated)?</h3>
+<p><span class="rec">Recommendation: owner-operated Cloudflare, hostname chosen at slice 8 as the deploy doc says.</span> At 100,000 libraries Cloudflare costs about $2,430/month against roughly $900–1,300 on Fly or €600–1,000 on Hetzner-class VPS (§5). That gap, about $1,100–1,800/month, is the price of not being paged for patching, backups and abuse. If the owner prefers the VPS column, the axum binary is already the deployment; what changes is who is on call, and that should be a stated choice, not a drift.</p>
+
+<h3>Q5. If model C is adopted, Loro or Automerge?</h3>
+<p><span class="rec">Recommendation: Loro, behind our own trait, confirmed by the spike.</span> Rust-native, MIT, wasm-capable, Fugue ordering for text, a tree type for the vault, and already named in BRIEF §4.4. Automerge is the credible fallback if the spike finds a Loro blocker. yrs trails upstream Yjs in Rust; the JS ecosystem advantage does not reach a Rust client.</p>
+
+<h3>Q6. Must the server copy be a cloneable git repository?</h3>
+<p><span class="rec">Recommendation: no.</span> That want is model D's only unique benefit (§3.4), and it costs the web build and the E2EE story. A later export from manifest (or CRDT snapshot) history to a local git repo serves the same users without making git the transport.</p>
+
+<footer>
+<p>Sources, checked 11 Dec 2026. Product truth: <a href="../sync-protocol.md">sync-protocol.md</a> §§1–7, <a href="delu-sync-deploy.md">delu-sync-deploy.md</a> §§2–5 and §12, <a href="../BRIEF.md">BRIEF.md</a> §1, §4.4, CONSTITUTION.md Articles 1, 2 and 6, deny.toml licence allowlist. Cloudflare prices and limits as recorded in the deploy doc §4/§12. Fly.io resource pricing (machines from $2.19/month, volumes $0.15/GB-month, egress $0.02/GB NA/EU, Managed Postgres from $4/month): <a href="https://fly.io/docs/about/pricing/">fly.io/docs/about/pricing</a>. Hetzner cloud entry prices (regular performance from €5.49/month excl. VAT): <a href="https://www.hetzner.com/cloud/">hetzner.com/cloud</a>. AWS: S3 Standard $0.023/GB-month, GET $0.0004/1k requests; Lambda $0.20/M requests; DynamoDB on-demand prices cut 50% in late 2024 (AWS blog, via search); API Gateway HTTP API and egress rates per AWS pricing pages: <a href="https://aws.amazon.com/s3/pricing/">aws.amazon.com/s3/pricing</a>, <a href="https://aws.amazon.com/lambda/pricing/">aws.amazon.com/lambda/pricing</a>. Licences: Loro MIT and Yjs MIT (project repos); git-remote-gcrypt GPL-3.0 (project repo); Syncthing MPL-2.0 (project repo). Jazz E2EE status: jazz.tools docs.</p>
+<p>Could not verify on 11 Dec 2026: Hetzner's included outbound traffic allowance and per-GB volume/object-storage prices (not present on the page read; Hetzner totals are estimates around server prices); AWS DynamoDB's exact current on-demand dollar rates and egress tier boundaries (pricing-page extraction was partial; the 4.4¢ figure is arithmetic over the standard published rates and should be recomputed); PowerSync, Zero, Jazz and Evolu current licence terms and hosted price bands in full (fit verdicts rest on client/server-read properties that are documented, not on their price lists); Loro's wasm size delta and per-note metadata size (no measurement exists in this repo; both are spike questions); Fly.io and Hetzner machine counts at 10,000 and 100,000 libraries (assumptions, ±50%). The ~30 MB/library/month egress assumption derives from deploy doc §2 volumes (peer downloads ≈ uploads); it is an estimate, and hosts that meter egress are sensitive to it.</p>
+<p>This page assesses options. It builds and deploys nothing. It supersedes nothing: sync-protocol §7 and the deploy doc remain the current specification until the owner decides Q1.</p>
+</footer>
+
+</div>
+</body>
+</html>
