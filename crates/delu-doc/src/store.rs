@@ -12454,6 +12454,45 @@ mod tests {
         assert!(s.take_warnings().is_empty());
     }
 
+    /// A shard that cannot be re-read (here: made unreadable, which also moves
+    /// its change time so the next look re-reads it) must not lose what it
+    /// held: refresh dropped the shard's items before reading it back, so one
+    /// failed read forgot a just-trashed page for good.
+    #[test]
+    fn trash_survives_an_unreadable_shard_reread() {
+        let lib = Lib::new("trash-unreadable");
+        let mut s = lib.open();
+        let a = s.create_from(&doc("Umbrella")).unwrap();
+        let _b = s.create_from(&doc("Two")).unwrap();
+        let _ = s.list();
+        let mut w = s.tree_writer();
+        let (gone, r) = w.delete_many(&[(a.clone(), None)]);
+        r.unwrap();
+        assert!(gone.contains(&a));
+        let _ = w.list();
+        assert!(
+            w.list_trash().iter().any(|t| t.id == a),
+            "trashed before the shard is made unreadable"
+        );
+        let shard = lib.dev_file(&device().id, &a);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let trash = w.list_trash();
+        assert!(
+            trash.iter().any(|t| t.id == a),
+            "still trashed after the failed re-read: warnings={:?}",
+            w.take_warnings()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+
     /// Names that are names like any other on macOS (`:` is a Finder `/`) stay listed, from
     /// the disk and from the index read back; what leads out of the library never is.
     #[test]
