@@ -1790,6 +1790,7 @@ dependencies = [
  "delu-md",
  "delu-ports",
  "delu-sync-server",
+ "dhat",
  "ed25519-dalek",
  "futures",
  "hkdf 0.12.4",
