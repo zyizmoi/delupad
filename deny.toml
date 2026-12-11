@@ -5,8 +5,10 @@
 # Install once: cargo install cargo-deny --locked
 
 [graph]
-# Every target the repo builds for (native, wasm32, Android): do not hide a licence behind a cfg.
-all-features = false
+# No targets list, so every target the repo builds for (native, wasm32, Android) is checked: no licence hides
+# behind a cfg. all-features: the dev-only features (hotpatch's subsecond, devtools, perf-hud, personal) pull
+# crates no default build has, and their licences and sources are checked too.
+all-features = true
 
 [advisories]
 # Vulnerabilities, unsound crates and yanked crates fail the check: upgrade, do not waive.
