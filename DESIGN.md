@@ -580,7 +580,7 @@ Rules:
 
 - **Input first.** State changes at once and motion plays on top. Typing, the caret, selection and focus rings never animate, and a click on something still arriving works.
 - **Finite and triggered.** Every animation is one shot, started by a user action or an app event. No loops, spinners, shimmer or pulses. In GPUI a running animation requests frames, so when the last one ends the app must be asking for none: idle CPU is 0 %. The only periodic repaint is the caret blink, and it stops after a few idle seconds and when the window is inactive.
-- **Opacity plus one axis.** A surface fades and moves along the axis it came from: a card out of the margin, a sheet from the bottom edge, a menu from its button. An underline is drawn along its words.
+- **Opacity plus one axis.** A surface fades and moves along the axis it came from: a card out of the margin, a sheet from the bottom edge, a menu from its button. An underline is drawn along its words. One exception: in the Graph, the target note's card follows the zoom; the hand drives it and nothing plays by itself, and leaving a note entered that way — Back, Esc or the Back swipe — plays the growth in reverse to the camera before the zoom, cutting at once at Motion Off ([motion.md](design/motion.md) §4 "Graph", owner decision 12 Dec 2026).
 - **Bounce is for small things.** Panels, pages and text never overshoot. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page keeps its width and glides by a prepaint x offset, and the room is laid out once, when the move lands (motion v2 §2.3). An opening note still pushes neighbours at once, and the in-flow card appears at full height.
 - **Delu has character.** The pad in the sidebar peeks at a new note, hops on "Check me", nods at "Fair point", looks sheepish at "Dismiss", perks up at "Argue back" and naps in focus mode. Every moment answers something the writer did, is rate-limited, and is dropped while they type ([motion.md §5](design/motion.md)). In the voice surfaces it listens: perked up while you speak, one hop when you file (§11b).
 - Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
@@ -851,6 +851,7 @@ Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc
 | Mid | Note dots; labels for large or well-connected notes, one per 120 × 32 px cell; the focused neighbourhood always labelled |
 | Near | All labels that fit, edge tiles, arrowheads |
 | Close (zoom over 1.6) | Near, plus the first two lines of each note that has room, at most 12 |
+| Over 4.0 | The target note's dot becomes its card and grows with the zoom. At 12.0 (or at 85 % of the canvas) it lands on the normal note page: the same top bar and sidebar as opening the note any other way, no special expanded-card chrome. Back, Esc and the Back swipe reverse the growth to the camera before the zoom, with that note selected; Motion Off cuts at once. A pinch inside a note does nothing: pinch zooms only the Graph |
 
 At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 3,000, the Graph shows area links only and the status strip says so: "Showing area links only · Show all". Similar lines are drawn only around a focused note.
 
@@ -870,7 +871,7 @@ Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with
 <a href="design/ideas/desktop-connections-proposed.png"><img src="design/ideas/desktop-connections-proposed.png" width="460" alt="A proposed relation in the Connections panel"></a>
 <a href="design/ideas/desktop-connections-confirmed.png"><img src="design/ideas/desktop-connections-confirmed.png" width="460" alt="After Confirm: the frontmatter and the undo toast"></a>
 
-**Still at rest.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy. One addition: an excerpt whose text arrives late after a zoom fades in over 160 ms, then the Graph is at rest again.
+**Still at rest.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy. One addition: an excerpt whose text arrives late after a zoom fades in over 160 ms, then the Graph is at rest again. Leaving a note entered by zoom plays the growth in reverse on Back, Esc or the Back swipe (none of it at rest; Motion Off cuts at once).
 
 ---
 
