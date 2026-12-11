@@ -208,6 +208,7 @@ fn setup() -> (
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn qr_pair_converges() {
     let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
     let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
@@ -267,14 +268,14 @@ fn qr_pair_converges() {
     let key32: &[u8; 32] = vault_key.as_slice().try_into().unwrap();
     let vault_a = MemoryVault::new();
     let state_a = MemorySyncStateStore::new();
-    let mut rng_ea = XorShift::new(0xA11C_E5);
+    let mut eng_rng_a = XorShift::new(0x00A1_1CE5);
     let mut ea = SyncEngine::new(
         &h.http,
         &secrets_a,
         &vault_a,
         &state_a,
         &h.clock,
-        &mut rng_ea,
+        &mut eng_rng_a,
         NoopHistory,
         ClientConfig {
             server_origin: ORIGIN.into(),
@@ -316,14 +317,14 @@ fn qr_pair_converges() {
     // no partial snapshot can delete note.md.
     let vault_b = MemoryVault::new();
     let state_b = MemorySyncStateStore::new();
-    let mut rng_eb = XorShift::new(0xB0B5);
+    let mut eng_rng_b = XorShift::new(0xB0B5);
     let mut eb = SyncEngine::new(
         &h.http,
         &secrets_b,
         &vault_b,
         &state_b,
         &h.clock,
-        &mut rng_eb,
+        &mut eng_rng_b,
         NoopHistory,
         ClientConfig {
             server_origin: ORIGIN.into(),

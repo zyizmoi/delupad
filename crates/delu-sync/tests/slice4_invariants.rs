@@ -895,7 +895,7 @@ fn base_text_of(store: &dyn SyncStateStore, vault_id: &VaultId, path: &str) -> V
 
 /// Replays the append-only journal (RC6) and returns its live apply
 /// intents as JSON values (Intent replaces by path, Commit marks,
-/// DropIntent removes — the engine's replay semantics).
+/// `DropIntent` removes — the engine's replay semantics).
 fn journal_intents_of(store: &dyn SyncStateStore, vault_id: &VaultId) -> Vec<serde_json::Value> {
     let counter: u64 = futures::executor::block_on(store.get(&format!("journal/{vault_id}/seq")))
         .unwrap()

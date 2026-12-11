@@ -234,27 +234,7 @@ fn snapshots_for(
         }
     }
     let order = topo_order(graph)?;
-    // Last topo index at which each node's snapshot is read.
-    let mut last_use: HashMap<String, usize> = HashMap::new();
-    for (index, id) in order.iter().enumerate() {
-        let Some(node) = graph.get(id) else { continue };
-        if node.snapshot.is_some() {
-            continue;
-        }
-        let mut parents_sorted = node.parents.clone();
-        parents_sorted.sort();
-        parents_sorted.dedup();
-        if parents_sorted.len() > 1 {
-            if let Some(anc) = common_ancestor(graph, &parents_sorted)
-                && graph.contains_key(&anc)
-            {
-                last_use.insert(anc, index);
-            }
-        }
-        for parent in &parents_sorted {
-            last_use.insert(parent.clone(), index);
-        }
-    }
+    let last_use = last_use_map(graph, &order);
     let target_set: BTreeSet<&str> = targets.iter().map(String::as_str).collect();
     let mut memo: BTreeMap<String, NodeSnap> = BTreeMap::new();
     for (index, id) in order.iter().enumerate() {
@@ -345,6 +325,35 @@ fn snapshots_for(
         .iter()
         .filter_map(|target| memo.get(target).map(|snap| (target.clone(), snap.clone())))
         .collect())
+}
+
+/// Last topo index at which each node's snapshot is read (RC6
+/// eviction): a node is read by its children, and merge nodes also
+/// read their common ancestor.
+fn last_use_map(
+    graph: &BTreeMap<String, GraphManifest>,
+    order: &[String],
+) -> HashMap<String, usize> {
+    let mut last_use: HashMap<String, usize> = HashMap::new();
+    for (index, id) in order.iter().enumerate() {
+        let Some(node) = graph.get(id) else { continue };
+        if node.snapshot.is_some() {
+            continue;
+        }
+        let mut parents_sorted = node.parents.clone();
+        parents_sorted.sort();
+        parents_sorted.dedup();
+        if parents_sorted.len() > 1
+            && let Some(anc) = common_ancestor(graph, &parents_sorted)
+            && graph.contains_key(&anc)
+        {
+            last_use.insert(anc, index);
+        }
+        for parent in &parents_sorted {
+            last_use.insert(parent.clone(), index);
+        }
+    }
+    last_use
 }
 
 /// Folds a whole graph to the snapshot(s) at its heads. With one head
