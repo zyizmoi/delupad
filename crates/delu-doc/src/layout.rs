@@ -613,4 +613,13 @@ mod tests {
             "<title cover=\".assets/c.png\">T</title>\n<p>=\"assets/x\"</p>\n<img src=\".assets/i.png\"/>"
         );
     }
+
+    #[test]
+    fn hide_assets_md_leaves_fenced_code() {
+        let md = "![a](assets/a.png)\n```md\n![b](assets/b.png)\n```\n<img src=\"assets/c.png\">\n~~~~\n](assets/d\n~~~\n~~~~\n[e](<assets/e.pdf>)\n";
+        assert_eq!(
+            hide_assets_md(md),
+            "![a](.assets/a.png)\n```md\n![b](assets/b.png)\n```\n<img src=\".assets/c.png\">\n~~~~\n](assets/d\n~~~\n~~~~\n[e](<.assets/e.pdf>)\n"
+        );
+    }
 }
