@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Headless Tart VM smoke test of the Flatpak bundle (aarch64 test bundle,
 # mock AI): clones the Fedora 42 golden, installs the bundle with
-# flatpak --user inside the guest, and drives the smoke paths under sway
+# flatpak system-wide inside the guest, and drives the smoke paths under sway
 # headless (first launch, open a folder through the portal, type and save
 # a note, cold relaunch, panic-free logs). Screenshots and logs land in
 # target/vm-test/flatpak-<timestamp>/out; cited shots are copied to

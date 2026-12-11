@@ -39,42 +39,51 @@ log "installing flatpak, portals and keyring in the guest clone"
   || { step install-prereqs 0 "dnf failed"; cat "$RESULTS"; exit 1; }
 step install-prereqs 1 ""
 
-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+# System installs: a --user-only guest has no /var/lib/flatpak/repo and
+# flatpak run dies opening it; system-wide is the desktop-normal path here.
+"${SUDO[@]}" flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 log "installing runtime org.freedesktop.Platform 25.08 (aarch64) + test bundle"
-if ! flatpak install --user -y flathub org.freedesktop.Platform/aarch64/25.08 > "$OUT/runtime-install.log" 2>&1; then
+if ! "${SUDO[@]}" flatpak install --system -y flathub org.freedesktop.Platform/aarch64/25.08 > "$OUT/runtime-install.log" 2>&1; then
   step install-runtime 0 "see runtime-install.log"; cat "$RESULTS"; exit 1
 fi
 step install-runtime 1 ""
-if ! flatpak install --user -y "$DIST/bundle.flatpak" > "$OUT/bundle-install.log" 2>&1; then
+if ! "${SUDO[@]}" flatpak install --system -y "$DIST/bundle.flatpak" > "$OUT/bundle-install.log" 2>&1; then
   step install-bundle 0 "see bundle-install.log"; cat "$RESULTS"; exit 1
 fi
-step install-bundle 1 "flatpak info: $(flatpak info --user --show-ref app.delu.pad 2>/dev/null)"
+step install-bundle 1 "flatpak info: $(flatpak info --show-ref app.delu.pad 2>/dev/null)"
 
 # --------------------------------------------------------------- session
+# Sway first (pixman headless recipe from scripts/vm/linux-guest.sh), then
+# the D-Bus session and portal/keyring services inherit WAYLAND_DISPLAY.
 export XDG_RUNTIME_DIR="$XDG"
-DBUS_ADDR=$(dbus-daemon --session --fork --print-address 2>/dev/null || true)
-export DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR"
-gnome-keyring-daemon --start --components=secrets > "$OUT/keyring.log" 2>&1 || true
-
 SWAY_SOCK=
 sway_log="$OUT/sway.log"
-WLR_BACKENDS=headless sway -c /usr/local/lib/delu-vm/sway.conf > "$sway_log" 2>&1 &
+rm -f "$XDG"/sway-ipc.* 2>/dev/null || true
+env -u LIBGL_ALWAYS_SOFTWARE WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+  sway -c /usr/local/lib/delu-vm/sway.conf > "$sway_log" 2>&1 &
 SWAY_PID=$!
 WAYLAND_DISPLAY=
 for _ in $(seq 1 30); do
+  SWAY_SOCK=$(ls "$XDG"/sway-ipc.*.sock 2>/dev/null | head -1 || true)
+  [ -n "$SWAY_SOCK" ] && break
+  kill -0 "$SWAY_PID" 2>/dev/null || { warn "sway died"; cat "$sway_log"; break; }
+  sleep 1
+done
+export SWAYSOCK="$SWAY_SOCK"
+for _ in $(seq 1 15); do
   for s in "$XDG"/wayland-*; do
     [ -S "$s" ] || continue
     case $s in *.lock) continue ;; esac
     WAYLAND_DISPLAY=$(basename "$s"); break
   done
   [ -n "$WAYLAND_DISPLAY" ] && break
-  kill -0 "$SWAY_PID" 2>/dev/null || { warn "sway died"; cat "$sway_log"; }
   sleep 1
 done
 export WAYLAND_DISPLAY
-SWAY_SOCK=$(ls "$XDG"/sway-ipc.*.sock 2>/dev/null | head -1 || true)
-export SWAYSOCK="$SWAY_SOCK"
-log "display $WAYLAND_DISPLAY sway $SWAY_PID"
+DBUS_ADDR=$(dbus-daemon --session --fork --print-address 2>/dev/null || true)
+export DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR"
+gnome-keyring-daemon --start --components=secrets > "$OUT/keyring.log" 2>&1 || true
+log "display $WAYLAND_DISPLAY sway $SWAY_PID sock $SWAY_SOCK"
 
 ydotoold -s "$WORK/yd.sock" > "$OUT/ydotoold.log" 2>&1 &
 export YDOTOOL_SOCKET="$WORK/yd.sock"
@@ -91,7 +100,7 @@ cleanup_app() {
 trap cleanup_app EXIT
 
 launch() { # <logname>
-  LIBGL_ALWAYS_SOFTWARE=1 flatpak run app.delu.pad > "$OUT/$1" 2>&1 &
+  flatpak run --env=LIBGL_ALWAYS_SOFTWARE=1 app.delu.pad > "$OUT/$1" 2>&1 &
   APP_PID=$!
   local n=0
   while [ $n -lt 60 ]; do
