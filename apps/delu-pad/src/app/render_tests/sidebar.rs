@@ -817,6 +817,19 @@ fn undo_restores_the_connections_pill(cx: &mut TestAppContext) {
     .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
     .collect();
     let (ws, cx) = open_files(cx, &files);
+    // Open C deterministically: `open_files` opens the first listed entry, and the listing
+    // sorts by modified second, then id — C is first only while all four writes share a
+    // second. A write descheduled across the boundary (parallel load) puts D first, and
+    // the test then reads the wrong note for its "See " block: the parallel-only flake.
+    let c = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "C")
+            .map(|e| e.id.clone())
+            .expect("note C")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&c, window, cx));
+    draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| {
         w.gx_open(Mode::Graph, cx);
     });
@@ -825,7 +838,7 @@ fn undo_restores_the_connections_pill(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     let before = ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0);
 
-    // Type a new link into A, let the save and the debounce land, and see one more connection.
+    // Type a new link into C, let the save and the debounce land, and see one more connection.
     let (block, len) = ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
         let mut found = None;
