@@ -884,10 +884,10 @@ impl R<'_> {
             let el = div()
                 .relative()
                 // (`row_span` / `col_span` would reset the start line.)
-                .row_start(r as i16 + 2)
-                .row_end((r + rs) as i16 + 2)
-                .col_start(c as i16 + 2)
-                .col_end((c + cs) as i16 + 2)
+                .row_start(grid_line(r))
+                .row_end(grid_line(r + rs))
+                .col_start(grid_line(c))
+                .col_end(grid_line(c + cs))
                 .w(px(w))
                 .flex()
                 .flex_col()
@@ -1003,7 +1003,7 @@ impl R<'_> {
                 .id(("tcol", key(0, c)))
                 .relative()
                 .row_start(1)
-                .col_start(c as i16 + 2)
+                .col_start(grid_line(c))
                 .h(px(BAR))
                 .child(geo(true, c));
             if active {
@@ -1065,7 +1065,7 @@ impl R<'_> {
                 .id(("trow", key(2, r)))
                 .relative()
                 .col_start(1)
-                .row_start(r as i16 + 2)
+                .row_start(grid_line(r))
                 .child(geo(false, r));
             if active {
                 seg = seg
@@ -1351,4 +1351,10 @@ impl R<'_> {
             )
             .into_any_element()
     }
+}
+
+/// The grid line of row or column `i` (lines 1 and 2 hold the bars): saturates
+/// rather than wrapping past i16 for a huge pasted table (A03-16).
+fn grid_line(i: usize) -> i16 {
+    i16::try_from(i.saturating_add(2)).unwrap_or(i16::MAX)
 }
