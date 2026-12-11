@@ -47,6 +47,10 @@ use wayland_protocols::ext::background_effect::v1::client::{
 use wayland_protocols::wp::pointer_gestures::zv1::client::{
     zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1,
 };
+use wayland_protocols::wp::tablet::zv2::client::{
+    zwp_tablet_manager_v2, zwp_tablet_pad_dial_v2, zwp_tablet_pad_group_v2, zwp_tablet_pad_ring_v2,
+    zwp_tablet_pad_strip_v2, zwp_tablet_pad_v2, zwp_tablet_seat_v2, zwp_tablet_tool_v2, zwp_tablet_v2,
+};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::{
     self, ZwpPrimarySelectionOfferV1,
 };
@@ -93,6 +97,7 @@ use crate::linux::{
     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
     open_uri_internal, read_fd_with_timeout, reveal_path_internal,
     touch::{TouchFrameBuffer, TouchTracker, touch_input},
+    pen::{PenAction, PenTracker},
     wayland::{
         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, HTML_MIME_TYPE, TEXT_MIME_TYPES},
         cursor::Cursor,
@@ -261,6 +266,7 @@ pub struct Globals {
     pub background_effects_manager:
         Option<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1>,
     pub text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+    pub tablet_manager: Option<zwp_tablet_manager_v2::ZwpTabletManagerV2>,
     pub gesture_manager: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
     pub dialog: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     pub system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
@@ -313,6 +319,7 @@ impl Globals {
             background_effects_manager: globals.bind(&qh, 1..=1, ()).ok(),
             text_input_manager: globals.bind(&qh, 1..=1, ()).ok(),
             gesture_manager: globals.bind(&qh, 1..=3, ()).ok(),
+            tablet_manager: globals.bind(&qh, 1..=2, ()).ok(),
             dialog: globals.bind(&qh, dialog_v..=dialog_v, ()).ok(),
             system_bell: globals.bind(&qh, 1..=1, ()).ok(),
             executor,
@@ -371,6 +378,10 @@ pub(crate) struct WaylandClientState {
     touch_tracker: TouchTracker<i32, WaylandWindowStatePtr>,
     touch_buffer: TouchFrameBuffer<WaylandWindowStatePtr>,
     pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
+    tablet_seat: Option<zwp_tablet_seat_v2::ZwpTabletSeatV2>,
+    // delu: 0159 linux-pen. Live pen tools by protocol object id; actions
+    // become mouse events (see pen.rs).
+    pen_tools: PenTracker<ObjectId, WaylandWindowStatePtr>,
     pinch_scale: f32,
     wl_keyboard: Option<wl_keyboard::WlKeyboard>,
     cursor_shape_device: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
@@ -669,6 +680,33 @@ impl WaylandClientStatePtr {
         self.0.upgrade().unwrap().borrow().serial_tracker.get(kind)
     }
 
+    /// delu: 0159 linux-pen. Commits any live pre-edit before a press
+    /// moves focus (shared by wl_pointer buttons and pen tip/barrel
+    /// presses; the pointer path used to inline this). No client borrow
+    /// may be live on entry; callers re-borrow afterwards.
+    fn commit_preedit_before_press(&self, client: &Rc<RefCell<WaylandClientState>>) {
+        let focused_window = client.borrow().keyboard_focused_window.clone();
+        let Some(window) = focused_window else {
+            return;
+        };
+        if client.borrow().composing && client.borrow().text_input.is_some() {
+            // text_input_v3 doesn't have something like a reset function.
+            self.disable_ime();
+            self.enable_ime();
+            window.handle_ime(ImeInput::UnmarkText);
+            return;
+        }
+        let text = client.borrow_mut().pre_edit_text.take();
+        if let Some(text) = text
+            && client.borrow().compose_state.is_some()
+        {
+            if let Some(compose) = client.borrow_mut().compose_state.as_mut() {
+                compose.reset();
+            }
+            window.handle_ime(ImeInput::InsertText(text));
+        }
+    }
+
     pub fn activation_context(&self) -> Option<ActivationContext> {
         self.0
             .upgrade()?
@@ -817,6 +855,9 @@ impl WaylandClientStatePtr {
         // never end normally now; cancel it (and anything buffered for
         // it) before the window goes away.
         let touch_inputs = state.cancel_touches_for_window(&closed_window);
+        // delu: 0159 linux-pen. A pen held down on this surface releases
+        // here too, so no press can stick across the window's death.
+        let pen_inputs = state.cancel_pen_for_window(&closed_window);
         if let Some(window) = state.mouse_focused_window.take()
             && !window.ptr_eq(&closed_window)
         {
@@ -834,6 +875,9 @@ impl WaylandClientStatePtr {
         }
         drop(state);
         for (window, input) in touch_inputs {
+            window.handle_input(input);
+        }
+        for (window, input) in pen_inputs {
             window.handle_input(input);
         }
     }
@@ -948,6 +992,39 @@ impl WaylandClientState {
         }
         inputs
     }
+
+    /// delu: 0159 linux-pen. The shared double-click counter (pointer
+    /// presses and pen tip/barrel presses alike, so a pen double-tap
+    /// selects a word exactly like a mouse double-click).
+    fn next_click_count(&mut self, button: MouseButton, position: Point<Pixels>) -> usize {
+        let click_elapsed = self.click.last_click.elapsed();
+        if click_elapsed < DOUBLE_CLICK_INTERVAL
+            && self.click.last_mouse_button.is_some_and(|prev| prev == button)
+            && is_within_click_distance(self.click.last_location, position)
+        {
+            self.click.current_count += 1;
+        } else {
+            self.click.current_count = 1;
+        }
+        self.click.last_click = Instant::now();
+        self.click.last_mouse_button = Some(button);
+        self.click.last_location = position;
+        self.click.current_count
+    }
+
+    /// delu: 0159 linux-pen. Releases buttons held by tools on `window`.
+    fn cancel_pen_for_window(
+        &mut self,
+        window: &WaylandWindowStatePtr,
+    ) -> Vec<(WaylandWindowStatePtr, PlatformInput)> {
+        let click_count = self.click.current_count;
+        let modifiers = self.modifiers;
+        self.pen_tools
+            .cancel_window(window, |a, b| a.ptr_eq(b))
+            .into_iter()
+            .map(|(window, action)| (window, pen_input(action, click_count, modifiers)))
+            .collect()
+    }
 }
 
 /// A connection to the Wayland compositor.
@@ -976,6 +1053,9 @@ impl Drop for WaylandConnection {
         }
         if let Some(wl_touch) = &state.wl_touch {
             wl_touch.release();
+        }
+        if let Some(tablet_seat) = &state.tablet_seat {
+            tablet_seat.destroy();
         }
         if let Some(cursor_shape_device) = &state.cursor_shape_device {
             cursor_shape_device.destroy();
@@ -1135,6 +1215,13 @@ impl WaylandConnection {
             .as_ref()
             .map(|primary_selection_manager| primary_selection_manager.get_device(&seat, &qh, ()));
 
+        // delu: 0159 linux-pen. One tablet seat for the (single) wl_seat;
+        // tools arrive and leave on it over the connection's life.
+        let tablet_seat = globals
+            .tablet_manager
+            .as_ref()
+            .map(|tablet_manager| tablet_manager.get_tablet_seat(&seat, &qh, ()));
+
         let cursor = Cursor::new(&conn, &globals, 24);
 
         let state = Rc::new(RefCell::new(WaylandClientState {
@@ -1149,6 +1236,8 @@ impl WaylandConnection {
             touch_buffer: TouchFrameBuffer::new(),
             wl_keyboard: None,
             pinch_gesture: None,
+            tablet_seat,
+            pen_tools: PenTracker::new(),
             pinch_scale: 1.0,
             cursor_shape_device: None,
             data_device,
@@ -1766,6 +1855,11 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
 delegate_noop!(WaylandClientStatePtr: ignore xdg_activation_v1::XdgActivationV1);
 delegate_noop!(WaylandClientStatePtr: ignore xdg_system_bell_v1::XdgSystemBellV1);
 delegate_noop!(WaylandClientStatePtr: ignore wl_compositor::WlCompositor);
+delegate_noop!(WaylandClientStatePtr: ignore zwp_tablet_v2::ZwpTabletV2);
+delegate_noop!(WaylandClientStatePtr: ignore zwp_tablet_pad_ring_v2::ZwpTabletPadRingV2);
+delegate_noop!(WaylandClientStatePtr: ignore zwp_tablet_pad_strip_v2::ZwpTabletPadStripV2);
+delegate_noop!(WaylandClientStatePtr: ignore zwp_tablet_pad_dial_v2::ZwpTabletPadDialV2);
+delegate_noop!(WaylandClientStatePtr: ignore zwp_tablet_manager_v2::ZwpTabletManagerV2);
 delegate_noop!(WaylandClientStatePtr: ignore wp_cursor_shape_device_v1::WpCursorShapeDeviceV1);
 delegate_noop!(WaylandClientStatePtr: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore wl_data_device_manager::WlDataDeviceManager);
@@ -1815,6 +1909,32 @@ pub(crate) fn get_window(
     surface_id: &ObjectId,
 ) -> Option<WaylandWindowStatePtr> {
     state.windows.get(surface_id).cloned()
+}
+
+/// delu: 0159 linux-pen. A resolved pen action as a mouse platform input.
+fn pen_input(action: PenAction, click_count: usize, modifiers: Modifiers) -> PlatformInput {
+    match action {
+        PenAction::Move { position, pressed } => PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: pressed,
+            modifiers,
+        }),
+        PenAction::Down { button, position } => PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        }),
+        PenAction::Up { button, position } => {
+            PlatformInput::MouseUp(MouseUpEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+            })
+        }
+    }
 }
 
 impl Dispatch<wl_surface::WlSurface, ()> for WaylandClientStatePtr {
@@ -2656,43 +2776,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
                 match button_state {
                     wl_pointer::ButtonState::Pressed => {
-                        if let Some(window) = state.keyboard_focused_window.clone() {
-                            if state.composing && state.text_input.is_some() {
-                                drop(state);
-                                // text_input_v3 don't have something like a reset function
-                                this.disable_ime();
-                                this.enable_ime();
-                                window.handle_ime(ImeInput::UnmarkText);
-                                state = client.borrow_mut();
-                            } else if let (Some(text), Some(compose)) =
-                                (state.pre_edit_text.take(), state.compose_state.as_mut())
-                            {
-                                compose.reset();
-                                drop(state);
-                                window.handle_ime(ImeInput::InsertText(text));
-                                state = client.borrow_mut();
-                            }
-                        }
-                        let click_elapsed = state.click.last_click.elapsed();
-
-                        if click_elapsed < DOUBLE_CLICK_INTERVAL
-                            && state
-                                .click
-                                .last_mouse_button
-                                .is_some_and(|prev_button| prev_button == button)
-                            && is_within_click_distance(
-                                state.click.last_location,
-                                state.mouse_location.unwrap(),
-                            )
-                        {
-                            state.click.current_count += 1;
-                        } else {
-                            state.click.current_count = 1;
-                        }
-
-                        state.click.last_click = Instant::now();
-                        state.click.last_mouse_button = Some(button);
-                        state.click.last_location = state.mouse_location.unwrap();
+                        drop(state);
+                        this.commit_preedit_before_press(&client);
+                        state = client.borrow_mut();
+                        let position = state.mouse_location.unwrap();
+                        let click_count = state.next_click_count(button, position);
 
                         state.button_pressed = Some(button);
 
@@ -2701,7 +2789,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                                 button,
                                 position: state.mouse_location.unwrap(),
                                 modifiers: state.modifiers,
-                                click_count: state.click.current_count,
+                                click_count,
                                 first_mouse: state.enter_token.take().is_some(),
                             });
                             drop(state);
@@ -2942,6 +3030,211 @@ impl Dispatch<wl_touch::WlTouch, ()> for WaylandClientStatePtr {
             // Shape/orientation (seat >= 6): no GPUI consumer.
             _ => {}
         }
+    }
+}
+
+impl Dispatch<zwp_tablet_seat_v2::ZwpTabletSeatV2, ()> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _: &zwp_tablet_seat_v2::ZwpTabletSeatV2,
+        event: zwp_tablet_seat_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // delu: 0159 linux-pen. Tools are tracked from the moment they
+        // appear; tablets and pads carry nothing the app uses.
+        if let zwp_tablet_seat_v2::Event::ToolAdded { id: tool } = event {
+            this.get_client()
+                .borrow_mut()
+                .pen_tools
+                .tool_added(tool.id());
+        }
+    }
+
+    // Tablets, tools and pads are created by the compositor (seat events),
+    // so the children must be registered here or they arrive with NULL
+    // user data and the backend panics on their first event.
+    event_created_child!(WaylandClientStatePtr, zwp_tablet_seat_v2::ZwpTabletSeatV2, [
+        zwp_tablet_seat_v2::EVT_TABLET_ADDED_OPCODE => (zwp_tablet_v2::ZwpTabletV2, ()),
+        zwp_tablet_seat_v2::EVT_TOOL_ADDED_OPCODE => (zwp_tablet_tool_v2::ZwpTabletToolV2, ()),
+        zwp_tablet_seat_v2::EVT_PAD_ADDED_OPCODE => (zwp_tablet_pad_v2::ZwpTabletPadV2, ()),
+    ]);
+}
+
+impl Dispatch<zwp_tablet_tool_v2::ZwpTabletToolV2, ()> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        tool: &zwp_tablet_tool_v2::ZwpTabletToolV2,
+        event: zwp_tablet_tool_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+        let key = tool.id();
+
+        // delu: 0159 linux-pen. A pen is mouse-shaped: proximity/motion
+        // hovers, tip is left, barrel is right; pressure ignored (v1),
+        // erasers ignored by the tracker. Motion dispatches immediately
+        // like wl_pointer motion; `frame` needs no buffering here.
+        match event {
+            zwp_tablet_tool_v2::Event::Type {
+                tool_type: WEnum::Value(tool_type),
+            } => {
+                if let Some((window, action)) =
+                    state.pen_tools.set_type(&key, tool_type == zwp_tablet_tool_v2::Type::Eraser)
+                {
+                    let input = pen_input(action, state.click.current_count, state.modifiers);
+                    drop(state);
+                    window.handle_input(input);
+                }
+            }
+            zwp_tablet_tool_v2::Event::ProximityIn { surface, .. } => {
+                // Tablet-v2 proximity carries no position; the motion
+                // events that follow it place the hover.
+                if let Some(window) = get_window(&mut state, &surface.id()) {
+                    state.pen_tools.proximity_in(&key, window);
+                }
+            }
+            zwp_tablet_tool_v2::Event::ProximityOut => {
+                let actions = state.pen_tools.proximity_out(&key);
+                let click_count = state.click.current_count;
+                let modifiers = state.modifiers;
+                drop(state);
+                for (window, action) in actions {
+                    window.handle_input(pen_input(action, click_count, modifiers));
+                }
+            }
+            zwp_tablet_tool_v2::Event::Removed => {
+                let actions = state.pen_tools.removed(&key);
+                let click_count = state.click.current_count;
+                let modifiers = state.modifiers;
+                drop(state);
+                for (window, action) in actions {
+                    window.handle_input(pen_input(action, click_count, modifiers));
+                }
+            }
+            zwp_tablet_tool_v2::Event::Motion { x, y } => {
+                let position = point(px(x as f32), px(y as f32));
+                if let Some((window, action)) = state.pen_tools.motion(&key, position) {
+                    let input = pen_input(action, 0, state.modifiers);
+                    drop(state);
+                    window.handle_input(input);
+                }
+            }
+            zwp_tablet_tool_v2::Event::Down { serial } => {
+                if let Some((window, action)) = state.pen_tools.tip_down(&key) {
+                    state.serial_tracker.update_with_focused_surface(
+                        SerialKind::MousePress,
+                        serial,
+                        Some(window.surface()),
+                    );
+                    let click_count =
+                        state.next_click_count(MouseButton::Left, action_position(action));
+                    state.button_pressed = Some(MouseButton::Left);
+                    let modifiers = state.modifiers;
+                    drop(state);
+                    this.commit_preedit_before_press(&client);
+                    window.handle_input(pen_input(action, click_count, modifiers));
+                }
+            }
+            zwp_tablet_tool_v2::Event::Up => {
+                if let Some((window, action)) = state.pen_tools.tip_up(&key) {
+                    state.button_pressed = None;
+                    let input = pen_input(action, state.click.current_count, state.modifiers);
+                    drop(state);
+                    window.handle_input(input);
+                }
+            }
+            zwp_tablet_tool_v2::Event::Button {
+                serial,
+                button: code,
+                state: WEnum::Value(button_state),
+            } => {
+                let pressed = button_state == zwp_tablet_tool_v2::ButtonState::Pressed;
+                if let Some((window, action)) = state.pen_tools.button(&key, code, pressed) {
+                    if pressed {
+                        state.serial_tracker.update_with_focused_surface(
+                            SerialKind::MousePress,
+                            serial,
+                            Some(window.surface()),
+                        );
+                        let click_count =
+                            state.next_click_count(MouseButton::Right, action_position(action));
+                        state.button_pressed = Some(MouseButton::Right);
+                        let modifiers = state.modifiers;
+                        drop(state);
+                        this.commit_preedit_before_press(&client);
+                        window.handle_input(pen_input(action, click_count, modifiers));
+                    } else {
+                        if state.button_pressed == Some(MouseButton::Right) {
+                            state.button_pressed = None;
+                        }
+                        let input =
+                            pen_input(action, state.click.current_count, state.modifiers);
+                        drop(state);
+                        window.handle_input(input);
+                    }
+                }
+            }
+            // Pressure/tilt/rotation/slider/wheel/distance/frame and the
+            // hardware advertisements: no v1 consumer.
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_tablet_pad_v2::ZwpTabletPadV2, ()> for WaylandClientStatePtr {
+    fn event(
+        _: &mut Self,
+        _: &zwp_tablet_pad_v2::ZwpTabletPadV2,
+        _: zwp_tablet_pad_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // delu: 0159 linux-pen. Pads (express keys, rings) are unused; the
+        // impl exists so their groups can be registered as children below.
+    }
+
+    event_created_child!(WaylandClientStatePtr, zwp_tablet_pad_v2::ZwpTabletPadV2, [
+        zwp_tablet_pad_v2::EVT_GROUP_OPCODE => (zwp_tablet_pad_group_v2::ZwpTabletPadGroupV2, ()),
+    ]);
+}
+
+impl Dispatch<zwp_tablet_pad_group_v2::ZwpTabletPadGroupV2, ()> for WaylandClientStatePtr {
+    fn event(
+        _: &mut Self,
+        _: &zwp_tablet_pad_group_v2::ZwpTabletPadGroupV2,
+        _: zwp_tablet_pad_group_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // delu: 0159 linux-pen. See the pad impl above.
+    }
+
+    event_created_child!(
+        WaylandClientStatePtr,
+        zwp_tablet_pad_group_v2::ZwpTabletPadGroupV2,
+        [
+            zwp_tablet_pad_group_v2::EVT_RING_OPCODE => (zwp_tablet_pad_ring_v2::ZwpTabletPadRingV2, ()),
+            zwp_tablet_pad_group_v2::EVT_STRIP_OPCODE => (
+                zwp_tablet_pad_strip_v2::ZwpTabletPadStripV2,
+                ()
+            ),
+            zwp_tablet_pad_group_v2::EVT_DIAL_OPCODE => (zwp_tablet_pad_dial_v2::ZwpTabletPadDialV2, ()),
+        ]
+    );
+}
+
+fn action_position(action: PenAction) -> Point<Pixels> {
+    match action {
+        PenAction::Move { position, .. }
+        | PenAction::Down { position, .. }
+        | PenAction::Up { position, .. } => position,
     }
 }
 

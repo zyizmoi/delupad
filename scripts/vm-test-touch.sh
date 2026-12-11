@@ -18,7 +18,7 @@ command -v tart >/dev/null || { echo "vm-test-touch: tart is not on PATH" >&2; e
 ts=$(date +%Y%m%d-%H%M%S)
 rundir="$root/target/vm-test/touch-$ts"
 mkdir -p "$rundir/out"
-cp "$here/vm/linux-touch-probe.sh" "$here/vm/uinput_touch.py" "$rundir/out/"
+cp "$here/vm/linux-touch-probe.sh" "$here/vm/uinput_touch.py" "$here/vm/uinput_pen.py" "$rundir/out/"
 
 python3 "$root/platforms/web/demo_library.py" "$rundir/demo" --native >/dev/null \
   || { echo "vm-test-touch: demo staging failed" >&2; exit 1; }

@@ -11,6 +11,8 @@ mod text_system;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 mod touch;
 #[cfg(feature = "wayland")]
+mod pen;
+#[cfg(feature = "wayland")]
 mod wayland;
 #[cfg(feature = "x11")]
 mod x11;
