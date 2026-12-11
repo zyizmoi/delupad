@@ -467,7 +467,17 @@ const SNAPSHOT_AFTER_DELTAS: usize = 100;
 /// Current persisted-state layout version (see [`SyncState::version`]).
 pub const STATE_VERSION: u32 = 2;
 
+/// Outcome of a refetch batch (prune design A, P4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefetchOutcome {
+    /// Number of manifests fetched and stored.
+    Fetched(usize),
+    /// The server does not hold a named manifest (404): gap rule.
+    Gap,
+}
+
 /// The sync engine: one device's round trips against one vault.
+
 pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> {
     http: &'a dyn HttpClient,
     secrets: &'a dyn SecretStore,
@@ -480,6 +490,10 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> {
     session: VaultSession,
     read_only: bool,
     blob_cache: HashMap<BlobId, Vec<u8>>,
+    /// Any file was read-for-hash during the latest scan (FM12: the
+    /// scan timestamp is persisted only then, so settled idle rounds
+    /// write nothing).
+    scan_rehashed: bool,
 }
 
 impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, H> {
@@ -511,6 +525,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
             session,
             read_only,
             blob_cache: HashMap::new(),
+            scan_rehashed: false,
         }
     }
 
@@ -564,10 +579,11 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
 
     /// Saves the full state, skipping the write when nothing but the
     /// scan timestamp changed (RC6: idle rounds write nothing).
-    async fn save_state(&self, state: &SyncState) -> Result<(), EngineError> {
+    async fn save_state(&mut self, state: &SyncState) -> Result<(), EngineError> {
         // FM12: persist an advanced scan timestamp under its own key
-        // even when the full state is unchanged (idle rounds).
-        if state.last_scan_ms > 0 {
+        // when this round rehashed files, even when the full state is
+        // unchanged (settled idle rounds write nothing).
+        if self.scan_rehashed && state.last_scan_ms > 0 {
             let stored_scan = match self.state_store.get(&scan_key(self.session.vault_id)).await {
                 Ok(Some(bytes)) => std::str::from_utf8(&bytes)
                     .ok()
@@ -582,6 +598,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
                         state.last_scan_ms.to_string().as_bytes(),
                     )
                     .await?;
+                self.scan_rehashed = false;
             }
         }
         let bytes = serde_json::to_vec(state).map_err(|_| EngineError::BadState)?;
@@ -607,7 +624,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
     /// Saves state, then compacts the journal to its live records
     /// (decision 1: kill safety rides on the journal between saves).
     async fn save_state_and_compact(
-        &self,
+        &mut self,
         state: &SyncState,
         journal: &mut UploadJournal,
     ) -> Result<(), EngineError> {
@@ -998,7 +1015,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
     /// recorded (size, `modified_ms`) index. Bytes are read only for files
     /// whose stat changed.
     async fn scan_local(
-        &self,
+        &mut self,
         index: &BTreeMap<String, LocalIndex>,
         last_scan_ms: i64,
     ) -> Result<
@@ -1034,14 +1051,17 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 {
                     ix.hash.clone()
                 }
-                _ => match self.vault.read(&path).await {
-                    // Read only to hash; the bytes are dropped at once
-                    // (RC6: the scan never retains file contents). A
-                    // file removed between listing and read is absent.
-                    Ok(bytes) => content_hash(&bytes).to_string(),
-                    Err(PortError::NotFound(_)) => continue,
-                    Err(e) => return Err(e.into()),
-                },
+                _ => {
+                    self.scan_rehashed = true;
+                    match self.vault.read(&path).await {
+                        // Read only to hash; the bytes are dropped at once
+                        // (RC6: the scan never retains file contents). A
+                        // file removed between listing and read is absent.
+                        Ok(bytes) => content_hash(&bytes).to_string(),
+                        Err(PortError::NotFound(_)) => continue,
+                        Err(e) => return Err(e.into()),
+                    }
+                }
             };
             new_index.insert(
                 text.clone(),
@@ -1189,6 +1209,82 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         Ok(Some(graph))
     }
 
+    /// Fetches absent manifests by id into `graph` and the persisted
+    /// manifest list (prune design A, P4): the sealed store is a cache,
+    /// the server log is the truth. Progress is saved once per batch so
+    /// an aborted round resumes. A 404 is the gap rule's signal.
+    async fn refetch_manifests(
+        &mut self,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+        ids: &[String],
+    ) -> Result<RefetchOutcome, EngineError> {
+        let mut fetched = 0usize;
+        for id in ids {
+            if graph.contains_key(id) {
+                continue;
+            }
+            let Ok(blob_id) = id.parse::<BlobId>() else {
+                return Ok(RefetchOutcome::Gap);
+            };
+            let key = sealed_key(self.session.vault_id, id);
+            let bytes = match self.state_store.get(&key).await? {
+                Some(bytes) => bytes,
+                None => {
+                    let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+                    match self.signed_get(&path).await {
+                        Ok(bytes) => {
+                            self.state_store.put(&key, &bytes).await?;
+                            bytes
+                        }
+                        Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
+                            if fetched > 0 {
+                                self.save_state(state).await?;
+                            }
+                            return Ok(RefetchOutcome::Gap);
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            };
+            let kind_byte = if matches!(delu_crypt::parse_header(&bytes), Ok(h) if h.kind_byte == 3)
+            {
+                3
+            } else {
+                2
+            };
+            let node = self.decode_manifest(blob_id, kind_byte, &bytes)?;
+            graph.insert(id.clone(), node);
+            if !state.manifest_ids.contains(id) {
+                state.manifest_ids.push(id.clone());
+            }
+            fetched += 1;
+        }
+        if fetched > 0 {
+            self.save_state(state).await?;
+        }
+        Ok(RefetchOutcome::Fetched(fetched))
+    }
+
+    /// Routes a fold-computation error to its refetch (design A, P4).
+    async fn refetch_for_error(
+        &mut self,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+        error: crate::graph::GraphError,
+    ) -> Result<RefetchOutcome, EngineError> {
+        match error {
+            crate::graph::GraphError::MissingParent(id) => {
+                self.refetch_manifests(state, graph, std::slice::from_ref(&id))
+                    .await
+            }
+            crate::graph::GraphError::NeedsRefetch(ids) => {
+                self.refetch_manifests(state, graph, &ids).await
+            }
+            other => Err(other.into()),
+        }
+    }
+
     /// Pulls the change feed from `cursor`, fetching new manifest blobs.
     /// Returns (graph, `cursor_to_save`, `stopped_unknown_version`, `pulled`,
     /// `sealed_acked`): the last reports whether the feed carried the
@@ -1301,6 +1397,31 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
     /// through the planner. Returns (merged files, merged texts for
     /// placeholders, conflicts found).
     async fn resolve_remote(
+        &mut self,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+        folded: &FoldedGraph,
+    ) -> Result<ResolvedRemote, EngineError> {
+        // Refetch loop (design A, P4): an absent or unsettled ancestor
+        // fetched by id recomputes the whole resolution.
+        loop {
+            match self.resolve_remote_once(graph, folded).await {
+                Ok(remote) => return Ok(remote),
+                Err(EngineError::Graph(
+                    error @ (crate::graph::GraphError::MissingParent(_)
+                    | crate::graph::GraphError::NeedsRefetch(_)),
+                )) => match self.refetch_for_error(state, graph, error).await? {
+                    RefetchOutcome::Fetched(0) | RefetchOutcome::Gap => {
+                        return Err(EngineError::BadState);
+                    }
+                    RefetchOutcome::Fetched(_) => {}
+                },
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn resolve_remote_once(
         &mut self,
         graph: &BTreeMap<String, GraphManifest>,
         folded: &FoldedGraph,
@@ -1859,55 +1980,95 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 if let Ok(node) = self.decode_manifest(blob_id, kind_byte, &bytes) {
                     let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
                     resend_graph.insert(existing.clone(), node.clone());
-                    let (resent_upserts, resent_deletes) = resent_delta(&resend_graph, &node)?;
-                    let resent_fold = fold(&resend_graph).ok();
-                    let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
-                    match self.signed_put(&path, &bytes).await {
-                        Ok(()) => {
-                            journal.sealed_manifest = None;
-                            state.head = Some(existing.clone());
-                            apply_resent_delta(
-                                &mut state.snapshot,
-                                &resent_upserts,
-                                &resent_deletes,
-                            );
-                            if !state.manifest_ids.contains(&existing) {
-                                state.manifest_ids.push(existing.clone());
-                            }
-                            match (&node.snapshot, resent_fold.as_ref()) {
-                                (Some(snapshot), _) => {
-                                    state.roster = snapshot.roster.clone();
-                                    state.since_snapshot = 0;
-                                    state.epoch = state.epoch.max(node.epoch);
+                    // Refetch loop (design A, P4): parents fetched by id
+                    // recompute the delta and fold; a 404 keeps the
+                    // resend pending instead of a stored-base fallback.
+                    let resend_ready = loop {
+                        match resent_delta(&resend_graph, &node) {
+                            Ok(delta) => match fold(&resend_graph) {
+                                Ok(folded) => break Some((delta, Some(folded))),
+                                Err(crate::graph::GraphError::Cycle) => {
+                                    break Some((delta, None));
                                 }
-                                (None, Some(folded)) if folded.heads.len() == 1 => {
-                                    state.roster = folded.roster.clone();
-                                    state.since_snapshot = folded.since_snapshot;
-                                    state.epoch = state.epoch.max(folded.epoch);
+                                Err(
+                                    error @ (crate::graph::GraphError::MissingParent(_)
+                                    | crate::graph::GraphError::NeedsRefetch(_)),
+                                ) => {
+                                    match self
+                                        .refetch_for_error(&mut state, &mut resend_graph, error)
+                                        .await?
+                                    {
+                                        RefetchOutcome::Fetched(_) => {}
+                                        RefetchOutcome::Gap => break None,
+                                    }
                                 }
-                                _ => {}
-                            }
-                            self.save_state_and_compact(&state, &mut journal).await?;
-                            report.published = existing.parse().ok();
-                        }
-                        Err(error) => {
-                            // FM7: transient refusals (429/5xx/transport)
-                            // stay pending; permanent ones (403/413/…)
-                            // surface instead of looping pending forever.
-                            match &error {
-                                EngineError::Client(ClientError::Rejected { status, .. })
-                                    if *status == 429 || (500..=599).contains(status) =>
+                            },
+                            Err(EngineError::Graph(
+                                error @ (crate::graph::GraphError::MissingParent(_)
+                                | crate::graph::GraphError::NeedsRefetch(_)),
+                            )) => {
+                                match self
+                                    .refetch_for_error(&mut state, &mut resend_graph, error)
+                                    .await?
                                 {
-                                    report.pending_push = true;
+                                    RefetchOutcome::Fetched(_) => {}
+                                    RefetchOutcome::Gap => break None,
                                 }
-                                EngineError::Client(ClientError::Rejected { .. }) => {
-                                    return Err(error);
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
+                    };
+                    if let Some(((resent_upserts, resent_deletes), resent_fold)) = resend_ready {
+                        let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
+                        match self.signed_put(&path, &bytes).await {
+                            Ok(()) => {
+                                journal.sealed_manifest = None;
+                                state.head = Some(existing.clone());
+                                apply_resent_delta(
+                                    &mut state.snapshot,
+                                    &resent_upserts,
+                                    &resent_deletes,
+                                );
+                                if !state.manifest_ids.contains(&existing) {
+                                    state.manifest_ids.push(existing.clone());
                                 }
-                                _ => {
-                                    report.pending_push = true;
+                                match (&node.snapshot, resent_fold.as_ref()) {
+                                    (Some(snapshot), _) => {
+                                        state.roster = snapshot.roster.clone();
+                                        state.since_snapshot = 0;
+                                        state.epoch = state.epoch.max(node.epoch);
+                                    }
+                                    (None, Some(folded)) if folded.heads.len() == 1 => {
+                                        state.roster = folded.roster.clone();
+                                        state.since_snapshot = folded.since_snapshot;
+                                        state.epoch = state.epoch.max(folded.epoch);
+                                    }
+                                    _ => {}
+                                }
+                                self.save_state_and_compact(&state, &mut journal).await?;
+                                report.published = existing.parse().ok();
+                            }
+                            Err(error) => {
+                                // FM7: transient refusals (429/5xx/transport)
+                                // stay pending; permanent ones (403/413/…)
+                                // surface instead of looping pending forever.
+                                match &error {
+                                    EngineError::Client(ClientError::Rejected {
+                                        status, ..
+                                    }) if *status == 429 || (500..=599).contains(status) => {
+                                        report.pending_push = true;
+                                    }
+                                    EngineError::Client(ClientError::Rejected { .. }) => {
+                                        return Err(error);
+                                    }
+                                    _ => {
+                                        report.pending_push = true;
+                                    }
                                 }
                             }
                         }
+                    } else {
+                        report.pending_push = true;
                     }
                 } else {
                     journal.sealed_manifest = None;
@@ -1923,7 +2084,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             state.head = Some(anchor.to_string());
         }
         let cursor0 = state.cursor.clone();
-        let (graph, last_good_cursor, stopped, pulled, sealed_acked) = self
+        let (mut graph, mut last_good_cursor, mut stopped, pulled, sealed_acked) = self
             .pull_feed(&mut state, &cursor0, journal.sealed_manifest.as_deref())
             .await?;
         report.pulled = pulled;
@@ -1956,7 +2117,43 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 }
             }
         }
-        let folded = fold(&graph)?;
+        // Fold with refetch (design A, P4): an absent parent or an
+        // unsettled frontier fetches by id and refolds; a 404 resets
+        // the cursor to `since=0` and repulls once (the gap rule).
+        let mut gap_reset_done = false;
+        let folded = loop {
+            match fold(&graph) {
+                Ok(folded) => break folded,
+                Err(
+                    error @ (crate::graph::GraphError::MissingParent(_)
+                    | crate::graph::GraphError::NeedsRefetch(_)),
+                ) => {
+                    match self
+                        .refetch_for_error(&mut state, &mut graph, error)
+                        .await?
+                    {
+                        RefetchOutcome::Fetched(0) => return Err(EngineError::BadState),
+                        RefetchOutcome::Fetched(_) => {}
+                        RefetchOutcome::Gap => {
+                            if gap_reset_done {
+                                return Err(EngineError::BadState);
+                            }
+                            gap_reset_done = true;
+                            state.cursor = "0".to_string();
+                            self.save_state(&state).await?;
+                            let (g2, c2, s2, p2, _) = self
+                                .pull_feed(&mut state, "0", journal.sealed_manifest.as_deref())
+                                .await?;
+                            graph = g2;
+                            last_good_cursor = c2;
+                            stopped = stopped || s2;
+                            report.pulled = p2;
+                        }
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
         // RC1: when the pin falls behind a pruned snapshot it moves to
         // that snapshot instead of reporting rollback forever.
         if let Some(pin) = state.head.clone()
@@ -1991,7 +2188,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         {
             return Err(EngineError::Rollback);
         }
-        let remote = self.resolve_remote(&graph, &folded).await?;
+        let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
         report.conflicts.extend(remote.conflicts.iter().cloned());
         let remote_files: BTreeMap<String, ManifestEntry> = remote
             .files
@@ -2511,41 +2708,130 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let (post_local, post_index, scan2_ms) = self.scan_local(&new_index, scan1_ms).await?;
         let pull_snapshot = working;
         let skipped: BTreeSet<String> = report.skipped_dirty.iter().cloned().collect();
-        // Prune sealed manifests behind the newest snapshot every head
-        // descends from (bounded fold, §7.4 revision 3).
+        // Prune sealed manifests behind a snapshot satisfying design-A
+        // rules 1-3 (dominance, parent closure, pin) over the folded
+        // graph, counting the journaled sealed manifest as stored.
+        // The drop set is every stored strict ancestor of K, all or
+        // nothing; the pin move rides in the pull-commit save below.
+        let mut prune_stalled;
         {
-            let mut common: Option<BTreeSet<String>> = None;
-            for head in &folded.heads {
-                let reach = reachable_from(&graph, std::slice::from_ref(head));
-                common = Some(match common {
-                    None => reach,
-                    Some(prev) => prev.intersection(&reach).cloned().collect(),
-                });
+            let pending_node: Option<(String, GraphManifest)> = match &journal.sealed_manifest {
+                Some(pid) => {
+                    let key = sealed_key(self.session.vault_id, pid);
+                    match self.state_store.get(&key).await {
+                        Ok(Some(bytes)) => {
+                            let kind_byte = if matches!(
+                                delu_crypt::parse_header(&bytes),
+                                Ok(h) if h.kind_byte == 3
+                            ) {
+                                3
+                            } else {
+                                2
+                            };
+                            pid.parse::<BlobId>().ok().and_then(|blob_id| {
+                                self.decode_manifest(blob_id, kind_byte, &bytes)
+                                    .ok()
+                                    .map(|node| (pid.clone(), node))
+                            })
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+            let mut owned_graph;
+            let stored: &BTreeMap<String, GraphManifest> = if let Some((pid, pnode)) = &pending_node
+            {
+                owned_graph = graph.clone();
+                owned_graph.insert(pid.clone(), pnode.clone());
+                &owned_graph
+            } else {
+                &graph
+            };
+            let mut stored_ids: BTreeSet<String> = state.manifest_ids.iter().cloned().collect();
+            if let Some((pid, _)) = &pending_node {
+                stored_ids.insert(pid.clone());
             }
-            let common_set = common.unwrap_or_default();
-            let candidates: Vec<&String> = common_set
-                .iter()
-                .filter(|id| graph.get(*id).is_some_and(|n| n.snapshot.is_some()))
+            let reaches: std::collections::HashMap<String, BTreeSet<String>> = stored
+                .keys()
+                .map(|id| (id.clone(), reachable_from(stored, std::slice::from_ref(id))))
                 .collect();
-            if let Some(snap_id) = candidates.into_iter().max_by_key(|id| {
-                (
-                    reachable_from(&graph, std::slice::from_ref(id)).len(),
-                    (*id).clone(),
-                )
-            }) {
-                let keep_from = reachable_from(&graph, std::slice::from_ref(snap_id));
-                let drop_ids: Vec<String> = state
-                    .manifest_ids
+            let mut best: Option<(usize, String, Vec<String>)> = None;
+            for (cand_id, cand_node) in stored.iter() {
+                if cand_node.snapshot.is_none() {
+                    continue;
+                }
+                let Some(reach_k) = reaches.get(cand_id) else {
+                    continue;
+                };
+                let drop_ids: Vec<String> = stored_ids
                     .iter()
-                    .filter(|id| keep_from.contains(*id) && *id != snap_id)
+                    .filter(|id| reach_k.contains(*id) && *id != cand_id)
                     .cloned()
                     .collect();
+                let drop_set: BTreeSet<&str> = drop_ids.iter().map(String::as_str).collect();
+                // Rule 1 (dominance): every stored node is K, dropped
+                // (ancestor of K), or a descendant of K.
+                let dominates = stored.keys().all(|id| {
+                    id == cand_id
+                        || drop_set.contains(id.as_str())
+                        || reaches.get(id).is_some_and(|reach| reach.contains(cand_id))
+                });
+                if !dominates {
+                    continue;
+                }
+                // Rule 2 (parent closure): no kept node other than K
+                // names a dropped id as a parent.
+                let closure_ok = stored.iter().all(|(id, node)| {
+                    drop_set.contains(id.as_str())
+                        || id == cand_id
+                        || node.parents.iter().all(|p| !drop_set.contains(p.as_str()))
+                });
+                if !closure_ok {
+                    continue;
+                }
+                // Rule 3 (pin): kept, or a strict ancestor of K by name
+                // (moves to K in this save).
+                let pin_ok = match &state.head {
+                    None => true,
+                    Some(pin) => {
+                        stored.contains_key(pin) && !drop_set.contains(pin.as_str())
+                            || (reach_k.contains(pin) && pin != cand_id)
+                    }
+                };
+                if !pin_ok {
+                    continue;
+                }
+                let key = (reach_k.len(), cand_id.clone());
+                if best
+                    .as_ref()
+                    .is_none_or(|(len, id, _)| key > (*len, id.clone()))
+                {
+                    best = Some((key.0, key.1, drop_ids));
+                }
+            }
+            prune_stalled = best.is_none() && folded.heads.len() > 1;
+            if let Some((_, snap_id, drop_ids)) = best {
+                let drop_set: BTreeSet<&str> = drop_ids.iter().map(String::as_str).collect();
+                let pin_moves = match &state.head {
+                    Some(pin) => {
+                        drop_set.contains(pin.as_str())
+                            || (!stored.contains_key(pin)
+                                && reaches
+                                    .get(&snap_id)
+                                    .is_some_and(|reach| reach.contains(pin)))
+                    }
+                    None => false,
+                };
                 for id in &drop_ids {
                     self.state_store
                         .delete(&sealed_key(self.session.vault_id, id))
                         .await?;
                 }
                 state.manifest_ids.retain(|id| !drop_ids.contains(id));
+                if pin_moves {
+                    state.head = Some(snap_id);
+                }
             }
         }
         state.cursor = last_good_cursor;
@@ -2571,7 +2857,24 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         // code path for one or many parents. Skipped paths are excluded
         // from the delta: readers keep the entry-merge entry there,
         // while this device's base keeps the previous entry (RC2).
-        let reader_base_all = crate::graph::entry_merge_snapshot(&graph, &folded.heads)?;
+        let reader_base_all = loop {
+            match crate::graph::entry_merge_snapshot(&graph, &folded.heads) {
+                Ok(map) => break map,
+                Err(
+                    error @ (crate::graph::GraphError::MissingParent(_)
+                    | crate::graph::GraphError::NeedsRefetch(_)),
+                ) => {
+                    match self
+                        .refetch_for_error(&mut state, &mut graph, error)
+                        .await?
+                    {
+                        RefetchOutcome::Fetched(_) => {}
+                        RefetchOutcome::Gap => return Err(EngineError::BadState),
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
         let reader_base: BTreeMap<String, ManifestEntry> = reader_base_all
             .into_iter()
             .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())
@@ -2692,6 +2995,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     &reader_intended,
                     &delta_upserts,
                     &delta_deletes,
+                    prune_stalled,
                 )
                 .await?;
             report.published = Some(published);
@@ -2752,10 +3056,14 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         new_snapshot: &BTreeMap<String, ManifestEntry>,
         changed: &BTreeMap<String, ManifestEntry>,
         deleted: &[String],
+        force_snapshot: bool,
     ) -> Result<(BlobId, Vec<RosterEntry>, usize), EngineError> {
         let blob_id = BlobId::generate(self.rng)?;
         let fingerprint = device_fingerprint_text(&self.session.identity.ed_pub());
-        let snapshot_needed = folded.since_snapshot >= SNAPSHOT_AFTER_DELTAS;
+        // Stall mitigation (design A): a merged fork whose prune
+        // stalled publishes its merge as a snapshot, which dominates
+        // every stored node and lets the next prune resume.
+        let snapshot_needed = folded.since_snapshot >= SNAPSHOT_AFTER_DELTAS || force_snapshot;
         let (sealed, roster, since) = if snapshot_needed {
             // Roster changes ride engine snapshots (RC8): the folded
             // roster plus every entry this session itself verified
