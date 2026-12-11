@@ -951,7 +951,16 @@ impl AndroidWindow {
     }
 
     pub(crate) fn dispatch_active_status(&self, active: bool) {
-        self.state.borrow_mut().is_active = active;
+        {
+            let mut state = self.state.borrow_mut();
+            state.is_active = active;
+            // Key-ups that land while another app has focus never reach us: a Ctrl held across
+            // an app switch would otherwise stay held and turn the next "a" into select-all
+            // (repo review V02-15). The keys still down re-report on their next event.
+            if !active {
+                state.modifiers = Modifiers::default();
+            }
+        }
         invoke_callback(self, |callbacks| {
             if let Some(handler) = callbacks.active_status_change.as_mut() {
                 handler(active);
