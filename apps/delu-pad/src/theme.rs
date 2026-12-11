@@ -32,7 +32,31 @@ pub fn window_background() -> WindowBackgroundAppearance {
     }
 }
 
+#[cfg(not(test))]
 static DARK: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
+thread_local! {
+    /// A test's own look, so tests running in parallel cannot flip each other's
+    /// dark/black via the process-wide atomics (`settings::sync_dark` writes here).
+    static TEST_DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_BLACK_DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+fn dark_flag() -> bool {
+    TEST_DARK.with(std::cell::Cell::get)
+}
+#[cfg(not(test))]
+fn dark_flag() -> bool {
+    DARK.load(Ordering::Relaxed)
+}
+#[cfg(test)]
+fn swap_dark_flag(on: bool) -> bool {
+    TEST_DARK.with(|c| c.replace(on))
+}
+#[cfg(not(test))]
+fn swap_dark_flag(on: bool) -> bool {
+    DARK.swap(on, Ordering::Relaxed)
+}
 thread_local! {
     /// Exports and printing draw light whatever the window shows.
     static FORCE_LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -42,10 +66,7 @@ thread_local! {
 }
 
 pub fn dark() -> bool {
-    !FORCE_LIGHT.with(|f| f.get())
-        && SCHEME
-            .with(|s| s.get())
-            .unwrap_or_else(|| DARK.load(Ordering::Relaxed))
+    !FORCE_LIGHT.with(|f| f.get()) && SCHEME.with(|s| s.get()).unwrap_or_else(dark_flag)
 }
 
 /// Full screen: no desktop behind the window, so the sidebar is a solid colour, not glass.
@@ -59,18 +80,33 @@ pub fn set_fullscreen(on: bool) -> bool {
 }
 /// Switch the look; true when it changed.
 pub fn set_dark(on: bool) -> bool {
-    DARK.swap(on, Ordering::Relaxed) != on
+    swap_dark_flag(on) != on
 }
 
 /// The black dark style (paper-mode spec section 9): in the dark look the page surfaces are
 /// pure black. Effective only while dark; `settings::sync_dark` folds it into the look change.
+#[cfg(not(test))]
 static BLACK_DARK: AtomicBool = AtomicBool::new(false);
 pub fn black_dark() -> bool {
-    BLACK_DARK.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        TEST_BLACK_DARK.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        BLACK_DARK.load(Ordering::Relaxed)
+    }
 }
 /// Sets the black dark style; true when it changed.
 pub fn set_black_style(on: bool) -> bool {
-    BLACK_DARK.swap(on, Ordering::Relaxed) != on
+    #[cfg(test)]
+    {
+        TEST_BLACK_DARK.with(|c| c.replace(on)) != on
+    }
+    #[cfg(not(test))]
+    {
+        BLACK_DARK.swap(on, Ordering::Relaxed) != on
+    }
 }
 /// Run `f` in the dark look (`true`) or the light one, whatever the window shows.
 #[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
