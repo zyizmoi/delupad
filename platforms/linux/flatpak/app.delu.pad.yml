@@ -4,8 +4,9 @@
 # reproducible Linux builds produce (scripts/linux-personal.sh for the owner's
 # x86_64 bundle, scripts/linux-build.sh --profile test for VM test bundles):
 # platforms/linux/package-linux.sh packs it as a tarball (bin/, share/), and
-# scripts/linux-flatpak.sh stages that tarball here as delu-pad-src.tar.gz
-# (git-ignored; never commit it) and runs flatpak-builder in a container.
+# scripts/linux-flatpak.sh packs that tarball into a .flatpak bundle in a
+# container (flatpak build-* tools; see the script for why not
+# flatpak-builder in a nested container — this manifest stays canonical).
 # Packaging the prebuilt tarball is the simpler sound path for a personal
 # build: the key bake, the glibc/OpenSSL handling and the version stamp stay
 # exactly as the AppImage path already proved them, and no cargo network or
