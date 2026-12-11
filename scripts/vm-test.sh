@@ -296,13 +296,13 @@ start_proxy() { # <rundir>
   local rundir=$1 ip bin n=0
   "$root/scripts/keys.sh" has opencode-go || die "no opencode-go key in the delu-pad-dev keychain (scripts/keys.sh set opencode-go)"
   bin="$root/target/debug/delu-dev-proxy"
-  if [ ! -x "$bin" ]; then
-    info "building delu-dev-proxy on the host (queued)"
-    (cd "$root" && cargo build -p delu-dev-proxy)
-  fi
+  # Always build: an older binary has no --max-calls and would refuse the flag (a no-op when up to date).
+  info "building delu-dev-proxy on the host (queued)"
+  (cd "$root" && cargo build -p delu-dev-proxy)
   ip=$(nat_ip)
   info "starting dev proxy on $ip:8830 (log $rundir/proxy.log)"
-  "$bin" --host "$ip" --port 8830 > "$rundir/proxy.log" 2>&1 &
+  # The spend cap is enforced here on the host as well as in the guest: the proxy refuses call 41 on.
+  "$bin" --host "$ip" --port 8830 --max-calls 40 > "$rundir/proxy.log" 2>&1 &
   PROXY_PID=$!
   while [ $n -lt 30 ]; do
     kill -0 "$PROXY_PID" 2>/dev/null || die "dev proxy exited at once (see $rundir/proxy.log)"
