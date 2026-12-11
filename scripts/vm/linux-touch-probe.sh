@@ -125,6 +125,42 @@ send "pinch 640 400 40 170"; sleep 2; screenshot "$OUT/shot-06-graph-pinch.png"
 send "quit"
 wait "$py_pid" 2>/dev/null || true
 
+# --- Pen phase (0159 linux-pen): fresh launch, uinput pen as a tablet tool.
+kill "$app_pid" 2>/dev/null; sleep 2; kill -9 "$app_pid" 2>/dev/null; true
+rm -f "$WORK/pen.fifo"; mkfifo "$WORK/pen.fifo"
+run_priv cp "$OUT/uinput_pen.py" "$WORK/uinput_pen.py"
+run_priv python3 "$WORK/uinput_pen.py" < "$WORK/pen.fifo" > "$OUT/uinput-pen.log" 2>&1 &
+exec 4> "$WORK/pen.fifo"
+sleep 3
+hyprctl_cmd devices -j > "$OUT/hypr-devices-pen.json" 2>/dev/null || true
+log "devices(pen): $(hyprctl_cmd devices 2>/dev/null | grep -i -A2 -B2 'pen\|tablet' | head -8)"
+
+DELU_HOME="$WORK/home" LIBGL_ALWAYS_SOFTWARE=1 WAYLAND_DISPLAY=$APP_DISPLAY \
+  "$appbin" > "$OUT/app-pen.log" 2>&1 &
+app_pid=$!
+if wait_window "$app_pid" 60; then sleep 3; else warn "pen-phase window wait failed; continuing"; sleep 3; fi
+WAYLAND_DISPLAY=$APP_DISPLAY wtype -k Escape 2>/dev/null || true
+sleep 1
+WAYLAND_DISPLAY=$APP_DISPLAY wtype -k Escape 2>/dev/null || true
+sleep 2
+screenshot "$OUT/shot-07-pen-home.png"
+
+sendp() { echo "$1" >&4; log "sent pen: $1"; }
+
+# Pen coords compensate the VM tablet mapping's (-2,-48) offset (measured
+# in the app log): aim +2/+48 so events land on the intended pixels.
+sendp "hover 182 282"; sleep 2; screenshot "$OUT/shot-08-pen-hover.png"
+sendp "tip 182 282"; sleep 2; screenshot "$OUT/shot-09-pen-tap.png"
+sendp "barrel 642 448"; sleep 2; screenshot "$OUT/shot-10-pen-barrel.png"
+WAYLAND_DISPLAY=$APP_DISPLAY wtype -k Escape 2>/dev/null || true
+sleep 1; screenshot "$OUT/shot-11-pen-closed.png"
+sendp "eraser 642 448"; sleep 2; screenshot "$OUT/shot-12-pen-eraser.png"
+sendp "tipdown 642 398"; sleep 1
+sendp "move 642 498"; sleep 1
+sendp "tipup"; sleep 2; screenshot "$OUT/shot-13-pen-drag.png"
+sendp "out"
+sendp "quit"
+
 kill "$app_pid" 2>/dev/null; sleep 1; kill -9 "$app_pid" 2>/dev/null; true
 cat "$OUT/uinput.log" >> "$OUT/probe.log" 2>/dev/null || true
 md5sum "$OUT"/shot-*.png > "$OUT/shot-md5.txt" 2>/dev/null || true
