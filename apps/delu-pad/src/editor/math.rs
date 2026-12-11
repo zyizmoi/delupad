@@ -39,11 +39,6 @@ pub fn is_block(src: &str) -> bool {
     false
 }
 
-/// Register the KaTeX fonts (MIT, bundled under assets/fonts/katex).
-pub fn load_fonts(cx: &App) {
-    ensure_fonts(cx.text_system());
-}
-
 thread_local! {
     /// The text system the KaTeX faces were registered with (its address; an
     /// app has one, a test run one per test app).

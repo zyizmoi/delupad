@@ -93,11 +93,7 @@ pub(crate) fn wiki_parts(title: &str) -> (String, String) {
 }
 
 impl Editor {
-    pub fn set_links(&mut self, me: String, docs: Vec<DocRef>, cx: &mut Context<Self>) {
-        self.set_links_shared(me, Rc::new(docs), cx);
-    }
-
-    /// `set_links` with a list the caller shares: the same `Rc` again is
+    /// Hands the editor the library's titles as a shared list: the same `Rc` again is
     /// known unchanged without comparing every entry, and the live-title map
     /// indexes into it instead of copying every title (X04-09).
     pub fn set_links_shared(&mut self, me: String, docs: Rc<Vec<DocRef>>, cx: &mut Context<Self>) {
