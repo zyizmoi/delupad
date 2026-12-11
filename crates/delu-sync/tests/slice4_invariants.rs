@@ -540,6 +540,74 @@ impl Vault for TypingVault {
     }
 }
 
+/// A vault whose `a.md` reads return typed content while armed,
+/// simulating a change landing after the scan recorded its hash:
+/// the apply-time hash check then refuses before the history hook
+/// runs (RM7 reworked for FI1's §7.6 order).
+struct TypedAfterScanVault {
+    inner: MemoryVault,
+    armed: Arc<AtomicBool>,
+}
+
+impl Vault for TypedAfterScanVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        self.inner.list(prefix)
+    }
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        Box::pin(async move {
+            if path.as_str() == "a.md" && self.armed.load(Ordering::SeqCst) {
+                return Ok(b"typing during round\n".to_vec());
+            }
+            self.inner.read(path).await
+        })
+    }
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write(path, bytes)
+    }
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.append(path, bytes)
+    }
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove(path)
+    }
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.rename(from, to)
+    }
+    fn stat<'a>(
+        &'a self,
+        path: &'a VaultPath,
+    ) -> PortFuture<'a, Result<delu_ports::Meta, PortError>> {
+        self.inner.stat(path)
+    }
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write_if_unchanged(path, expected_hash, bytes)
+    }
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove_if_unchanged(path, expected_hash)
+    }
+}
+
 /// A vault whose conditional writes refuse any conflict-copy path after
 /// creating a file there (someone else got there first, RM10).
 struct CopyRefusingVault {
@@ -3167,11 +3235,11 @@ fn rm6_failed_resend_still_pulls() {
     assert_eq!(read_text(&vault_b, "a.md"), read_text(&vault_a, "a.md"));
 }
 
-/// RM7 (M1 remainder): the hook runs only after the hash guard passes.
-/// A refused write leaves no spurious version. (Passes today only
-/// because RC4 suppresses the hook entirely for stat-skipped files;
-/// this test must stay green when RC4 makes the hook read real bytes —
-/// then ordering is what keeps it green.)
+/// RM7 (M1 remainder, FI1 order): the engine hash-checks the current
+/// bytes before the history hook, so a change landing between the
+/// scan and apply refuses at the check and records no version. (A
+/// change between the check and the conditional write may leave one
+/// extra version — harmless next to a destroyed unrecorded one.)
 #[test]
 fn rm7_hook_not_called_when_guard_refuses_write() {
     let _g = serial();
@@ -3180,7 +3248,7 @@ fn rm7_hook_not_called_when_guard_refuses_write() {
     let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
     let vault_b = MemoryVault::new();
     let armed = Arc::new(AtomicBool::new(false));
-    let vault_a = TypingVault {
+    let vault_a = TypedAfterScanVault {
         inner: MemoryVault::new(),
         armed: armed.clone(),
     };
@@ -3230,6 +3298,195 @@ fn rm7_hook_not_called_when_guard_refuses_write() {
         hist_a.for_path("overwrite", "a.md").is_empty(),
         "no version recorded for a refused write: {:?}",
         hist_a.snapshot()
+    );
+    assert_eq!(
+        read_text(&vault_a.inner, "a.md"),
+        "v1\n",
+        "file untouched by the refused write"
+    );
+}
+
+/// A hook that always refuses (the version store cannot save).
+struct RefusingHistory;
+
+impl HistoryHook for RefusingHistory {
+    fn before_overwrite(&mut self, _path: &str, _old_bytes: &[u8]) -> Result<(), String> {
+        Err("version store is full".into())
+    }
+    fn before_remove(&mut self, _path: &str, _old_bytes: &[u8]) -> Result<(), String> {
+        Err("version store is full".into())
+    }
+}
+
+/// FI1: a refusing hook runs before the conditional write, so the
+/// file bytes are untouched with no undo involved — for both an
+/// overwrite and a delete.
+#[test]
+fn refusing_hook_leaves_files_untouched() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"a v1\n");
+    seed(&vault_a, "d.md", b"d v1\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = SyncEngine::new(
+        &h.http,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &h.clock,
+        &mut rng_b,
+        RefusingHistory,
+        ClientConfig {
+            server_origin: ORIGIN.into(),
+            device_name: "Phone".into(),
+            creation_secret: None,
+        },
+        session_b,
+        false,
+    );
+    let first = futures::executor::block_on(eb.sync_round())
+        .expect("first pull writes new files, no hook needed");
+    assert!(first.published.is_none());
+    seed(&vault_a, "a.md", b"a v2 from the laptop\n");
+    rm(&vault_a, "d.md");
+    tick(&h, 5_000);
+    round(&mut ea);
+    tick(&h, 5_000);
+    let report = futures::executor::block_on(eb.sync_round())
+        .expect("refused hook skips, never errors the round");
+    assert_eq!(
+        read_text(&vault_b, "a.md"),
+        "a v1\n",
+        "overwrite refused before any write"
+    );
+    assert_eq!(
+        read_text(&vault_b, "d.md"),
+        "d v1\n",
+        "delete refused before any write"
+    );
+    assert!(
+        report.skipped_dirty.iter().any(|p| p == "a.md")
+            && report.skipped_dirty.iter().any(|p| p == "d.md"),
+        "both paths skipped dirty: {report:?}"
+    );
+    assert!(
+        report.published.is_none(),
+        "nothing published over the remote: {report:?}"
+    );
+}
+
+/// FI1 kill case: a kill between the history hook and the conditional
+/// write records one version (harmless), leaves the file at its old
+/// bytes, and the retry converges with exactly one copy.
+#[test]
+fn kill_between_hook_and_write_records_version_and_converges() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let vault_a = MemoryVault::new();
+    let vault_b = KillVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"line\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let hist_b = RecordingHistory::default();
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        hist_b.clone(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    seed(&vault_a, "a.md", b"from laptop\n");
+    seed(&vault_b.inner, "a.md", b"from phone\n");
+    round(&mut ea);
+    // Copy write is mutation 1; the note write (after the hook) is 2.
+    vault_b.arm(2);
+    tick(&h, 5_000);
+    assert!(try_round(&mut eb).is_err(), "killed between hook and write");
+    vault_b.arm(0);
+    assert_eq!(
+        hist_b.for_path("overwrite", "a.md"),
+        vec![b"from phone\n".to_vec()],
+        "hook recorded the exact local bytes before the kill"
+    );
+    assert_eq!(
+        read_text(&vault_b.inner, "a.md"),
+        "from phone\n",
+        "note write never landed"
+    );
+    assert_eq!(
+        copy_paths(&vault_b.inner).len(),
+        1,
+        "copy landed before the kill"
+    );
+    for _ in 0..3 {
+        tick(&h, 5_000);
+        round(&mut eb);
+    }
+    tick(&h, 5_000);
+    round(&mut ea);
+    assert_eq!(
+        copy_paths(&vault_b.inner).len(),
+        1,
+        "exactly one copy after retry"
+    );
+    assert_eq!(callout_count(&read_text(&vault_b.inner, "a.md")), 1);
+    assert_eq!(
+        read_text(&vault_a, "a.md"),
+        read_text(&vault_b.inner, "a.md")
     );
 }
 
