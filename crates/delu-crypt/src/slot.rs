@@ -235,6 +235,7 @@ fn slot_aad(vault_id: VaultId, epoch: u16, params: SlotParams, salt: &[u8]) -> V
     out.extend_from_slice(&params.lanes.to_be_bytes());
     out.push(u8::try_from(salt.len()).unwrap_or(u8::MAX));
     out.extend_from_slice(salt);
+    out.push(SLOT_VERSION);
     out
 }
 

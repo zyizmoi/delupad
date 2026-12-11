@@ -174,22 +174,14 @@ fn join_and_wrap_roundtrip_for_random_devices() {
             epoch: case + 1,
             head_manifest_id: BlobId::from_bytes(lcg.bytes(16).try_into().unwrap()),
         };
-        let sealed_wrap = seal_wrap(
-            &mut rng,
-            &key,
-            ctx,
-            &approver,
-            &joiner.x25519_public,
-            &payload,
-        )
-        .unwrap();
+        let sealed_wrap = seal_wrap(&mut rng, &key, ctx, &approver, &joiner, &payload).unwrap();
         let fingerprint = device_fingerprint(&signing_public_bytes(&approver));
-        let opened = open_wrap(&joiner_secret, &key, ctx, fingerprint, &sealed_wrap).unwrap();
+        let opened = open_wrap(&joiner_secret, &eph, &key, ctx, fingerprint, &sealed_wrap).unwrap();
         assert_eq!(opened.payload, payload, "case {case}");
 
         // A different pairing secret refuses the join at authentication.
         let wrong = pair_key(&[0xEE; 32], ctx).unwrap();
         assert!(open_join(&wrong, ctx, &sealed_join).is_err());
-        assert!(open_wrap(&joiner_secret, &wrong, ctx, fingerprint, &sealed_wrap).is_err());
+        assert!(open_wrap(&joiner_secret, &eph, &wrong, ctx, fingerprint, &sealed_wrap).is_err());
     }
 }

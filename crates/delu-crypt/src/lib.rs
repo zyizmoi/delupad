@@ -54,11 +54,15 @@ pub use keys::{
     verify_enrolment, wrap_public_bytes, x25519_shared,
 };
 pub use pairing::{
-    JOIN_VERSION, JoinPayload, MAX_DEVICE_NAME_LEN, OpenedWrap, PAIR_LABEL, PAIR_WRAP_LABEL,
-    PairContext, WRAP_VERSION, WrapPayload, generate_pairing_secret, manual_pair_key, open_join,
-    open_wrap, pair_key, seal_join, seal_wrap,
+    ApproverHello, HELLO_VERSION, JOIN_VERSION, JoinPayload, MAX_DEVICE_NAME_LEN, OpenedWrap,
+    PAIR_LABEL, PAIR_WRAP_LABEL, PairContext, WRAP_VERSION, WrapPayload, WrapPendingDevice,
+    generate_pairing_secret, manual_pair_key, open_join, open_wrap, open_wrap_manual, pair_key,
+    seal_join, seal_wrap, seal_wrap_manual, verify_wrap_signature,
 };
-pub use pake::{ManualPake, Spake2Initiator, Spake2Pake, Spake2Responder, normalize_manual_code};
+pub use pake::{
+    MANUAL_CODE_LEN, ManualPake, Spake2Initiator, Spake2Pake, Spake2Responder,
+    generate_manual_code, normalize_manual_code,
+};
 pub use signing::{canonical_request, nonce_text, parse_nonce_text, sign_request, verify_request};
 pub use slot::{
     RecoveryKey, SLOT_LABEL, SLOT_MAX_LEN, SLOT_VERSION, SlotParams, open_slot, seal_slot,

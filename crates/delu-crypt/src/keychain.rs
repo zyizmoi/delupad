@@ -87,6 +87,7 @@ fn link_aad(vault_id: VaultId, epoch: u16) -> Vec<u8> {
     out.extend_from_slice(KEYCHAIN_LABEL);
     out.extend_from_slice(&vault_id.as_bytes());
     out.extend_from_slice(&epoch.to_be_bytes());
+    out.push(KEYCHAIN_VERSION);
     out
 }
 
