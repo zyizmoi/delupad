@@ -331,8 +331,11 @@ impl GraphCanvas {
         false
     }
 
-    /// THROWAWAY: the spike's scale this frame, if it is showing. Static (tests),
-    /// sweep (web/Android measurement), else the zoom mapping past zoom 4.
+    /// THROWAWAY: the spike's scale this frame, if it is showing. Only when a test
+    /// pins it, the web `?cardspike` query asks, or an Android dev-seed build runs:
+    /// zoom alone never shows it (a canvas test or dev-seed run at close zoom used
+    /// to paint the spike unasked). `None` in release builds, which do not compile
+    /// this at all.
     #[cfg(any(test, feature = "dev-seed"))]
     fn spike_scale(&mut self, _zoom: f32) -> Option<f32> {
         #[cfg(test)]
@@ -349,9 +352,6 @@ impl GraphCanvas {
                 .get_or_insert_with(web_time::Instant::now);
             let t = (crate::design::motion::since(start).as_secs_f32() % 12.) / 12.;
             return Some(0.35 + 0.65 * t);
-        }
-        if _zoom >= 4. {
-            return Some(super::card_spike::scale_from_zoom(_zoom));
         }
         None
     }
@@ -651,6 +651,9 @@ impl GraphCanvas {
 
     /// Zooms by `f` about the canvas point `at` (the centre when None).
     pub(crate) fn zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
+        if !f.is_finite() || f <= 0. {
+            return;
+        }
         let Some(cam) = self.cells.cam.get() else {
             return;
         };
@@ -675,6 +678,9 @@ impl GraphCanvas {
     /// `ScrollSource::Touch` steps, and the platform's fling after the finger lifts:
     /// vendor/zed/crates/gpui/src/gestures.rs). Idea-visualisation §7.2: one-finger drag pans the canvas.
     pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
         if dx == 0. && dy == 0. {
             // the stream's own bookkeeping steps (a fling caught, a pinch taking over) move nothing
             return;

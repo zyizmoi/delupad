@@ -149,6 +149,38 @@ fn frame_cost_for_500_notes_and_1000_lines() {
     assert!(frame_us < 200_000. && tess_us < 400_000.);
 }
 
+/// The structural gate behind the ignored wall-clock benches: at a close zoom
+/// over a 2,000-note scene the frame keeps only the visible subset (a small
+/// fraction of the nodes and lines), so a culling regression fails a normal
+/// test run instead of only showing up in a hand-run bench.
+#[test]
+fn a_close_zoom_frame_keeps_only_the_visible_subset() {
+    let s = grid_scene(2000);
+    let fit = s.fit([1200., 800.], 72.);
+    let near = s.frame(&params(Camera {
+        x: fit.x,
+        y: fit.y,
+        zoom: 8.,
+    }));
+    assert!(
+        near.nodes.len() < 100,
+        "zoomed frame keeps {} of {} nodes",
+        near.nodes.len(),
+        s.nodes.len()
+    );
+    assert!(
+        near.edges.len() < 200,
+        "zoomed frame keeps {} of {} lines",
+        near.edges.len(),
+        s.edges.len()
+    );
+    assert!(
+        near.labels.len() < 100,
+        "zoomed frame keeps {} labels",
+        near.labels.len()
+    );
+}
+
 use super::canvas::{COUNTS, Cells, GraphCanvas, Input, Out, PAINT_NS, PAINT_SAMPLES, Sink};
 use gpui::{
     AppContext as _, Background, Bounds, ContentMask, Context, Entity, IntoElement, Modifiers,

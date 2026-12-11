@@ -12,6 +12,10 @@ default = []
 # The optional Cypher adapter on the same GraphEngine trait (Neo4j's embedded relate engine).
 # Off by default: it adds about 110 crates, a thread, and needs Rust 1.99.
 relate = ["dep:relate"]
+# Test fixtures (`synthetic`): a deterministic vault for this crate's tests and
+# benches. Off by default so the shipped library carries no fixture code; the
+# dev-dependency below turns it on for tests and benches.
+testing = []
 
 [[bench]]
 name = "budgets"
@@ -43,6 +47,7 @@ relate = { version = "=1.5.0", default-features = false, optional = true }
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 futures = { workspace = true, features = ["executor"] }
 dhat = { version = "0.3", default-features = false }
+delu-graph = { path = ".", features = ["testing"] }
 
 [lints]
 workspace = true

@@ -39,15 +39,33 @@ fn side_rank(c: Compass) -> u8 {
 
 /// Places the direct neighbours on the compass. ring is 72 on a desktop panel and 108 on the phone.
 pub(crate) fn build(hops: &[Hop], me: &str, ring: f32) -> Vec<CNode> {
-    let mut items: Vec<(Compass, CNode)> = Vec::new();
-    for h in hops.iter().filter(|h| h.depth == 1) {
+    // One pass to find, per neighbour path, the hop with the best (lowest) rank —
+    // first wins a tie — then a second pass emitting those hops in order. The old
+    // scan-and-retain per hop was quadratic in a hub note's neighbours.
+    let mut best: std::collections::HashMap<&str, (u8, usize)> = std::collections::HashMap::new();
+    for (i, h) in hops.iter().enumerate() {
+        if h.depth != 1 {
+            continue;
+        }
         let Some(k) = h.other.note() else { continue };
         if k.as_str() == me || matches!(h.edge.ty, EdgeType::Tagged) {
             continue;
         }
-        if items.iter().any(|(_, n)| {
-            n.path == k.as_str() && super::scene::rank(n.ty) <= super::scene::rank(h.edge.ty)
-        }) {
+        let r = super::scene::rank(h.edge.ty);
+        match best.get(k.as_str()) {
+            Some(&(br, _)) if br <= r => {}
+            _ => {
+                best.insert(k.as_str(), (r, i));
+            }
+        }
+    }
+    let mut items: Vec<(Compass, CNode)> = Vec::new();
+    for (i, h) in hops.iter().enumerate() {
+        if h.depth != 1 {
+            continue;
+        }
+        let Some(k) = h.other.note() else { continue };
+        if best.get(k.as_str()).is_none_or(|&(_, at)| at != i) {
             continue;
         }
         let title = match &h.other {
@@ -55,7 +73,6 @@ pub(crate) fn build(hops: &[Hop], me: &str, ring: f32) -> Vec<CNode> {
             _ => k.as_str().to_owned(),
         };
         let side = h.edge.ty.compass();
-        items.retain(|(_, n)| n.path != k.as_str());
         items.push((
             side,
             CNode {

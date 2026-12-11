@@ -64,6 +64,7 @@ mod relate_engine;
 mod rng;
 mod similar;
 mod store;
+#[cfg(feature = "testing")]
 mod synthetic;
 mod tension;
 mod texts;
@@ -81,6 +82,7 @@ pub use engine::{
 };
 pub use error::GraphError;
 pub use excerpt::{EXCERPT_CHARS, excerpt};
+#[cfg(feature = "testing")]
 pub(crate) use extract::extract_find;
 pub use extract::{
     ExtractConfig, LinkResolver, NoteSource, ParsedNote, Passage, Question, StemResolver,
@@ -112,6 +114,7 @@ pub use store::{
     Actor, Decision, Decisions, GraphStore, ParsedLog, Proposal, RELATIONS_PATH, RelationEvent,
     Wrote, merge_logs, parse_log, to_log,
 };
+#[cfg(feature = "testing")]
 pub use synthetic::{
     SyntheticVault, synthetic_key, synthetic_key_of, synthetic_note_id, synthetic_vault,
 };
