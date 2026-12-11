@@ -430,9 +430,9 @@ fn fresh_database_has_no_tables_until_creation() {
 
 #[test]
 fn rate_window_reloads_persisted_count_after_instance_reset() {
-    // V2: past half the limit the count is persisted lazily (at 30,
-    // then every 6); a fresh store instance (hibernation wake)
-    // reloads it instead of starting from zero.
+    // V2/R2: past a quarter of the limit the count is persisted
+    // lazily (at 15, then every 6); a fresh store instance
+    // (hibernation wake) reloads it instead of starting from zero.
     let exec = RusqliteExec::new();
     let vault = VaultId::from_bytes([7; 16]);
     let mut first = SqlStore::new(exec.clone());
@@ -454,7 +454,7 @@ fn rate_window_reloads_persisted_count_after_instance_reset() {
         allowed += 1;
         assert!(allowed <= 100, "runaway window");
     }
-    assert_eq!(allowed, 30);
+    assert_eq!(allowed, 27);
     let rows = exec
         .exec(
             "SELECT bucket, count FROM rate_persist WHERE counter_key = 'changes'",
@@ -463,6 +463,6 @@ fn rate_window_reloads_persisted_count_after_instance_reset() {
         .expect("persisted row");
     assert_eq!(
         rows.first().and_then(|r| r.get(1)),
-        Some(&SqlValue::Integer(60))
+        Some(&SqlValue::Integer(57))
     );
 }

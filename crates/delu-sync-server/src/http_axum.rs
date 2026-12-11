@@ -293,6 +293,46 @@ fn body_error_response(error: BodyReadError) -> HttpResponse {
         }
     }
 }
+/// The source a trusted proxy asserts: the last parseable entry of
+/// the LAST `X-Forwarded-For` line (R1: a proxy may append its own
+/// line after a client's spoofed one, and lines join as one list).
+/// Scanning backwards also skips trailing commas and empty entries.
+fn forwarded_source(headers: &[(String, String)]) -> Option<IpAddr> {
+    for (name, value) in headers.iter().rev() {
+        if !name.eq_ignore_ascii_case("x-forwarded-for") {
+            continue;
+        }
+        for entry in value.rsplit(',') {
+            if let Some(ip) = parse_forwarded_entry(entry) {
+                return Some(ip);
+            }
+        }
+    }
+    None
+}
+
+/// Parses one forwarded entry: bare IP, bracketed IPv6 with optional
+/// port, or IPv4 with port (R4 odd forms).
+fn parse_forwarded_entry(entry: &str) -> Option<IpAddr> {
+    let entry = entry.trim();
+    if let Ok(ip) = entry.parse::<IpAddr>() {
+        return Some(ip.to_canonical());
+    }
+    if entry.starts_with('[')
+        && let Some(end) = entry.find(']')
+        && let Ok(ip) = entry[1..end].parse::<IpAddr>()
+    {
+        return Some(ip.to_canonical());
+    }
+    if entry.matches(':').count() == 1
+        && let Some((host, _port)) = entry.rsplit_once(':')
+        && let Ok(ip) = host.parse::<IpAddr>()
+    {
+        return Some(ip.to_canonical());
+    }
+    None
+}
+
 async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) -> HttpResponse {
     let method = req.method().as_str().to_owned();
     let path = req
@@ -320,15 +360,9 @@ async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) ->
     };
     let mut source_ip = peer.0.ip().to_canonical();
     if state.trusted_proxy == Some(source_ip)
-        && let Some(xff) = crate::adapter_support::header_value(&headers, "X-Forwarded-For")
-        && let Ok(forwarded) = xff
-            .rsplit(',')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .parse::<IpAddr>()
+        && let Some(forwarded) = forwarded_source(&headers)
     {
-        source_ip = forwarded.to_canonical();
+        source_ip = forwarded;
     }
     let source = source_key(&source_ip.to_string());
     let now = now_ms();
@@ -404,7 +438,14 @@ async fn dispatch_signed(
     cap: usize,
     now: i64,
 ) -> HttpResponse {
-    let bad_sig_key = ThrottleKey::SourceBadSig(source.to_owned());
+    // Keyed by source AND vault (R3): on the Worker the same count
+    // lives inside the per-vault object; matching that here keeps a
+    // flooding source from refusing the same address on other vaults.
+    let bad_sig_key = ThrottleKey::SourceBadSig(format!(
+        "{}|{}",
+        source,
+        vault_segment(&path).unwrap_or_default()
+    ));
     if declared_too_large(req, cap) {
         return json_error(
             413,

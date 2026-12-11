@@ -141,11 +141,11 @@ pub struct StagedBlob {
 }
 /// Shared per-vault counters, owned by the Durable Object (one
 /// instance per vault) and lent to each request's store, so windows
-/// survive across requests (N1). Past half of a limit the count is
-/// also persisted lazily to SQL (at most every ~10% of the limit
+/// survive across requests (N1). Past a quarter of a limit the count
+/// is also persisted lazily to SQL (at most every ~10% of the limit
 /// after that) and reloaded on wake, so hibernation cannot reset an
-/// abusive window to zero (V2); below half a reset loses at most
-/// that much, which the protocol records honestly (§7.5).
+/// abusive window to zero (V2); below a quarter a reset loses at
+/// most that much, which the protocol records honestly (§7.5).
 #[derive(Clone, Default)]
 pub struct SharedCounters {
     /// `(class, minute bucket) -> count`.
@@ -217,6 +217,15 @@ impl<E: SqlExec> SqlStore<E> {
         if !self.schema_ready.get() {
             return 0;
         }
+        self.ensure_persist_table();
+        // Prune wake-up bookkeeping from older windows (R4).
+        self.counters
+            .loaded
+            .borrow_mut()
+            .retain(|loaded| match loaded.rsplit_once('@') {
+                Some((_, b)) => b.parse::<i64>().map_or(true, |b| b + 1 >= bucket),
+                None => true,
+            });
         let loaded_key = format!("{key}@{bucket}");
         if !self.counters.loaded.borrow_mut().insert(loaded_key) {
             return 0;
@@ -232,19 +241,19 @@ impl<E: SqlExec> SqlStore<E> {
         }
     }
 
-    /// Lazily persists a counter past half its limit, then at most
-    /// every 10% of the limit (V2): a handful of rows per abusive
-    /// window, zero for normal use.
+    /// Lazily persists a counter from a quarter of its limit on,
+    /// then at most every 10% of the limit (V2/R2): a handful of
+    /// rows per abusive window, zero for normal use.
     fn persist_count(&self, key: &str, bucket: i64, count: u32, limit: u32) {
         if !self.schema_ready.get() || limit == 0 {
             return;
         }
-        let half = limit / 2;
-        if count < half {
+        let threshold = (limit / 4).max(1);
+        if count < threshold {
             return;
         }
         let step = (limit / 10).max(1);
-        if !(count - half).is_multiple_of(step) {
+        if !(count - threshold).is_multiple_of(step) {
             return;
         }
         let _ = self.run(
@@ -253,6 +262,45 @@ impl<E: SqlExec> SqlStore<E> {
             vec![text(key), int(bucket), int(i64::from(count))],
         );
     }
+    /// Creates the persistence table on pre-existing databases that
+    /// predate it (R4 upgrade path), once per instance lifetime.
+    fn ensure_persist_table(&self) {
+        if !self.schema_ready.get() {
+            return;
+        }
+        if self
+            .counters
+            .loaded
+            .borrow_mut()
+            .insert("schema:rate_persist".to_owned())
+        {
+            let _ = self.run(
+                "CREATE TABLE IF NOT EXISTS rate_persist (counter_key TEXT PRIMARY KEY, bucket INTEGER NOT NULL, count INTEGER NOT NULL) WITHOUT ROWID",
+                Vec::new(),
+            );
+        }
+    }
+
+    /// Persisted bad-signature count for one source in `bucket`
+    /// (V1 across hibernation, R4): 0 when never persisted.
+    #[must_use]
+    pub fn bad_sig_count(&self, source: &str, bucket: i64) -> u32 {
+        self.stored_count(&format!("bad:{source}"), bucket)
+    }
+
+    /// Records a bad-signature count under the same lazy policy as
+    /// the rate windows (V2/R2): nothing written below a quarter of
+    /// the per-source limit, then every ~10%.
+    pub fn record_bad_sig(&self, source: &str, bucket: i64, count: u32) {
+        self.ensure_persist_table();
+        self.persist_count(
+            &format!("bad:{source}"),
+            bucket,
+            count,
+            crate::adapter_support::BAD_SIG_PER_SOURCE_PER_MIN,
+        );
+    }
+    /// Defers `purge_vault` row deletions (records the request instead)
     /// until the adapter has removed the vault's external bytes (I1).
     pub fn set_defer_purge(&mut self, defer: bool) {
         self.defer_purge = defer;
@@ -735,11 +783,21 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 "DELETE FROM pairings WHERE vault_id = ? AND pairing_id = ?",
                 vec![text(&vault_id.to_string()), text(&pairing_id.to_string())],
             );
+            // The poll counter row must not outlive the pairing (R4).
+            let _ = self.run(
+                "DELETE FROM rate_persist WHERE counter_key = ?",
+                vec![text(&format!("pair:{pairing_id}"))],
+            );
         }
         self.counters
             .pairing_polls
             .borrow_mut()
             .retain(|(id, _), _| id != pairing_id);
+        let prefix = format!("pair:{pairing_id}@");
+        self.counters
+            .loaded
+            .borrow_mut()
+            .retain(|key| !key.starts_with(&prefix));
     }
 
     fn record_used_challenge(
