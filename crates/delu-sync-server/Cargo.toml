@@ -7,6 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+crate-type = ["cdylib", "rlib"]
 [dependencies]
 delu-crypt.workspace = true
 delu-ports.workspace = true
@@ -22,10 +24,12 @@ tokio = { version = "1", optional = true, features = ["macros", "rt-multi-thread
 [features]
 default = []
 axum = ["dep:axum", "dep:tokio"]
-worker = ["dep:worker"]
+worker = ["dep:worker", "dep:js-sys", "dep:wasm-bindgen"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 worker = { version = "0.9", optional = true }
+js-sys = { version = "0.3", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
 
 [[bin]]
 name = "delu-sync-server"
@@ -39,6 +43,8 @@ serde_json.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true
 x25519-dalek.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 axum = { version = "0.8" }
 tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

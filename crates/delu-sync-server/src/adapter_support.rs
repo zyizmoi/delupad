@@ -56,12 +56,12 @@ pub fn unauth_class(method: &str, path: &str) -> Option<SourceClass> {
     }
     let rest = &segments[4..];
     match rest {
-        ["slot"] if method == "GET" => Some(SourceClass::SlotChallenge),
-        ["recovery-challenge"] if method == "GET" => Some(SourceClass::SlotChallenge),
+        ["slot" | "recovery-challenge"] if method == "GET" => Some(SourceClass::SlotChallenge),
         ["devices", "recovery"] if method == "POST" => Some(SourceClass::SlotChallenge),
-        ["pairings", _, "join"] if method == "POST" => Some(SourceClass::Pairing),
+        ["pairings", _, "join"] | ["pairings", _, "join-status", "ack"] if method == "POST" => {
+            Some(SourceClass::Pairing)
+        }
         ["pairings", _, "join-status"] if method == "GET" => Some(SourceClass::Pairing),
-        ["pairings", _, "join-status", "ack"] if method == "POST" => Some(SourceClass::Pairing),
         ["pairings", _, "hello"] if method == "POST" || method == "GET" => {
             Some(SourceClass::Pairing)
         }
@@ -74,6 +74,10 @@ pub fn unauth_class(method: &str, path: &str) -> Option<SourceClass> {
 /// malformed or all-zero values are refused — adapters never generate one
 /// at boot (a per-instance secret would break stateless recovery
 /// challenges across instances) and never log the value.
+///
+/// # Errors
+/// Returns `Err` with a static reason (never echoing the value) when the
+/// input is not exactly 64 hex characters or decodes to all zero bytes.
 pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
     let trimmed = hex_value.trim();
     if trimmed.len() != 64 {
@@ -87,7 +91,7 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
         let lo = char::from(pair[1])
             .to_digit(16)
             .ok_or("non-hex character")?;
-        out[i] = ((hi << 4) | lo) as u8;
+        out[i] = u8::try_from((hi << 4) | lo).unwrap_or_default();
     }
     if out == [0u8; 32] {
         return Err("challenge secret must not be all zero".into());

@@ -27,6 +27,8 @@ use delu_ports::RandomSource;
 
 use crate::adapter_support::{ADAPTER_BODY_CAP, SourceClass, unauth_class};
 use crate::{MemoryStore, Request, Response, ServerConfig, handle};
+/// Per-source throttle windows: (source, class) -> (window, count).
+type ThrottleMap = HashMap<(String, SourceClass), (u64, u32)>;
 
 /// Shared adapter state: config, the in-memory store, the OS-random source
 /// the core draws pairing ids from, and the per-source throttle windows.
@@ -35,7 +37,7 @@ pub struct AxumState {
     config: std::sync::Arc<ServerConfig>,
     store: Arc<std::sync::Mutex<MemoryStore>>,
     rng: Arc<std::sync::Mutex<OsRandomSource>>,
-    throttle: Arc<std::sync::Mutex<HashMap<(String, SourceClass), (u64, u32)>>>,
+    throttle: Arc<std::sync::Mutex<ThrottleMap>>,
 }
 
 impl AxumState {
@@ -63,10 +65,14 @@ pub struct OsRandomSource {
 impl OsRandomSource {
     /// Seeds the fallback mixer from time and pid.
     #[must_use]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "native adapter: wall clock is the input source"
+    )]
     pub fn new() -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
+            .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
         Self {
             counter: 0,
             state: nanos ^ (u64::from(std::process::id()) << 32) | 1,
@@ -108,11 +114,14 @@ impl RandomSource for OsRandomSource {
 
 /// Builds the router: one fallback handler for the whole route table (the
 /// core owns routing), plus a 413 guard ahead of the body read.
-#[must_use]
 pub fn router(state: AxumState) -> Router {
     Router::new().fallback(dispatch).with_state(state)
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "native adapter: wall clock is the input source"
+)]
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -125,7 +134,10 @@ fn now_ms() -> i64 {
 /// insert).
 fn throttle_allow(state: &AxumState, source: &str, class: SourceClass, now: i64) -> bool {
     let window = u64::try_from(now.div_euclid(60_000)).unwrap_or(0);
-    let mut windows = state.throttle.lock().unwrap_or_else(|p| p.into_inner());
+    let mut windows = state
+        .throttle
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     windows.retain(|_, (w, _)| *w + 1 >= window);
     let entry = windows
         .entry((source.to_owned(), class))
@@ -199,8 +211,14 @@ async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) ->
         body: body.to_vec(),
     };
     let response = {
-        let mut store = state.store.lock().unwrap_or_else(|p| p.into_inner());
-        let mut rng = state.rng.lock().unwrap_or_else(|p| p.into_inner());
+        let mut store = state
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut rng = state
+            .rng
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         handle(&mut *store, &state.config, &core_request, now, &mut *rng)
     };
     to_http(response)
