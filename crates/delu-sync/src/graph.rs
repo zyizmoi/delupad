@@ -309,54 +309,7 @@ fn snapshots_for(
                     .get(&parents_sorted[0])
                     .cloned()
                     .ok_or_else(|| GraphError::MissingParent(parents_sorted[0].clone()))?,
-                n if n > 1 => {
-                    // Settled frontier rule (design A, P2): an absent or
-                    // unsettled ancestor is an error to refetch, never
-                    // the empty map.
-                    let anc = settled_ancestor(
-                        graph,
-                        common_ancestor(graph, &parents_sorted),
-                        &parents_sorted,
-                    )?;
-                    let base_files = match &anc {
-                        Some(a) => memo
-                            .get(a)
-                            .ok_or_else(|| GraphError::MissingParent(a.clone()))?
-                            .files
-                            .clone(),
-                        None => BTreeMap::new(),
-                    };
-                    let first = memo
-                        .get(&parents_sorted[0])
-                        .cloned()
-                        .ok_or_else(|| GraphError::MissingParent(parents_sorted[0].clone()))?;
-                    let mut acc = first.files.clone();
-                    for parent in &parents_sorted[1..] {
-                        let parent_snap = memo
-                            .get(parent)
-                            .ok_or_else(|| GraphError::MissingParent(parent.clone()))?;
-                        acc = merge_head_entries(&base_files, &acc, &parent_snap.files).files;
-                    }
-                    NodeSnap {
-                        files: acc,
-                        roster: first.roster.clone(),
-                        epoch: node
-                            .parents
-                            .iter()
-                            .filter_map(|p| memo.get(p))
-                            .map(|s| s.epoch)
-                            .max()
-                            .unwrap_or(0),
-                        since_snapshot: node
-                            .parents
-                            .iter()
-                            .filter_map(|p| memo.get(p))
-                            .map(|s| s.since_snapshot)
-                            .max()
-                            .unwrap_or(0),
-                        extra: first.extra.clone(),
-                    }
-                }
+                n if n > 1 => merge_parent_snap(graph, &memo, node, &parents_sorted)?,
                 _ => NodeSnap::empty(),
             };
             for (path, entry) in &delta.upserts {
@@ -392,6 +345,60 @@ fn snapshots_for(
         .iter()
         .filter_map(|target| memo.get(target).map(|snap| (target.clone(), snap.clone())))
         .collect())
+}
+
+/// Entry-merge snapshot for a merge node (design A, P2): parents in id
+/// order folded pairwise against their settled common ancestor; an
+/// absent or unsettled ancestor is an error to refetch, never empty.
+fn merge_parent_snap(
+    graph: &BTreeMap<String, GraphManifest>,
+    memo: &BTreeMap<String, NodeSnap>,
+    node: &GraphManifest,
+    parents_sorted: &[String],
+) -> Result<NodeSnap, GraphError> {
+    let anc = settled_ancestor(
+        graph,
+        common_ancestor(graph, parents_sorted),
+        parents_sorted,
+    )?;
+    let base_files = match &anc {
+        Some(a) => memo
+            .get(a)
+            .ok_or_else(|| GraphError::MissingParent(a.clone()))?
+            .files
+            .clone(),
+        None => BTreeMap::new(),
+    };
+    let first = memo
+        .get(&parents_sorted[0])
+        .cloned()
+        .ok_or_else(|| GraphError::MissingParent(parents_sorted[0].clone()))?;
+    let mut acc = first.files.clone();
+    for parent in &parents_sorted[1..] {
+        let parent_snap = memo
+            .get(parent)
+            .ok_or_else(|| GraphError::MissingParent(parent.clone()))?;
+        acc = merge_head_entries(&base_files, &acc, &parent_snap.files).files;
+    }
+    Ok(NodeSnap {
+        files: acc,
+        roster: first.roster.clone(),
+        epoch: node
+            .parents
+            .iter()
+            .filter_map(|p| memo.get(p))
+            .map(|s| s.epoch)
+            .max()
+            .unwrap_or(0),
+        since_snapshot: node
+            .parents
+            .iter()
+            .filter_map(|p| memo.get(p))
+            .map(|s| s.since_snapshot)
+            .max()
+            .unwrap_or(0),
+        extra: first.extra.clone(),
+    })
 }
 
 /// Last topo index at which each node's snapshot is read (RC6

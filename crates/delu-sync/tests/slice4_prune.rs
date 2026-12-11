@@ -4113,6 +4113,7 @@ fn x13_rollback_still_detected_after_the_pin_moved() {
 /// the other head's exact text, one callout containing both versions,
 /// and the late delete standing — model-exact, on both devices.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
     let _g = serial();
     two_devices!(
