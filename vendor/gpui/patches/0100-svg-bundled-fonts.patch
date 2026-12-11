@@ -10,7 +10,7 @@ does not.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/svg_renderer.rs b/crates/gpui/src/svg_renderer.rs
-index 0ac8d6718c4f63bd263f7247f7a353ef57719332..c4822c182cf3856774dcbedd391e6f2b43feb21d 100644
+index c8f0d795c86adad38e905c9c6a9fd42cadaf8357..2d8715610cfbf6a0bc646d278242aa366cd03dea 100644
 --- a/crates/gpui/src/svg_renderer.rs
 +++ b/crates/gpui/src/svg_renderer.rs
 @@ -508,11 +508,17 @@ fn load_bundled_fonts(asset_source: &dyn AssetSource, db: &mut usvg::fontdb::Dat

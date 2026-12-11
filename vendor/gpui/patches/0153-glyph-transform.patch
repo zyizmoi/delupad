@@ -447,7 +447,7 @@ index a7d13525da221a320405a82f3a848d98152266c3..5e7f540af6d477aa5ec9e99e5622aee2
                      &mut |range, origin, width, style, window| {
                          strokes.push((range, origin, width, *style));
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 8f689934605e8b5f680d5150f3137193aceab6a4..4b6fdc5307233dbb8d2fe8b2daaeb65c85df5e0a 100644
+index dd7e36c91df1f876b8cc4736c911694120a58342..a1c4b67f9bfccd270cedcafc34b3ad0d45e65984 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -6392,6 +6392,23 @@ impl Window {

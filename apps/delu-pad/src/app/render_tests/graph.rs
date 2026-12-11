@@ -1559,6 +1559,8 @@ fn live_group_states(cx: &mut TestAppContext) {
             score: 0.9,
             quote: "Cities copy the same parking quota.".to_owned(),
             hit_text: "Cities copy the same parking quota.".to_owned(),
+            query_note: delu_graph::NoteKey::new(&note).expect("a note key"),
+            query_hash: delu_graph::content_hash(query),
             cut: false,
         }];
         cx.notify();
@@ -1668,6 +1670,8 @@ fn live_not_related_removes_the_hit(cx: &mut TestAppContext) {
             score: 0.9,
             quote: hit_text.to_owned(),
             hit_text: hit_text.to_owned(),
+            query_note: delu_graph::NoteKey::new(&note).expect("a note key"),
+            query_hash: delu_graph::content_hash(query),
             cut: false,
         }];
         cx.notify();
@@ -1766,6 +1770,8 @@ fn live_group_shows_the_download_and_arrives_in_place(cx: &mut TestAppContext) {
             score: 0.9,
             quote: "Cities copy the same parking quota.".to_owned(),
             hit_text: "Cities copy the same parking quota.".to_owned(),
+            query_note: delu_graph::NoteKey::new(&note).expect("a note key"),
+            query_hash: delu_graph::content_hash(query),
             cut: false,
         }];
         cx.notify();
@@ -2951,6 +2957,8 @@ the valley does differently at all.";
             score: 0.9,
             quote: quote.clone(),
             hit_text: full.to_owned(),
+            query_note: delu_graph::NoteKey::new(&note).expect("a note key"),
+            query_hash: delu_graph::content_hash("Cities copy the same parking quota."),
             cut: true,
         }];
         cx.notify();

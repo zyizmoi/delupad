@@ -1,7 +1,10 @@
 #!/bin/zsh
 # Release build of the native macOS app, bundled as target/delu-mac/Delu Pad.app and ad-hoc signed.
 #   scripts/mac-app.sh             build and bundle (does not launch it)
-#   OPEN=1 scripts/mac-app.sh      also quit the running copy of this bundle and open the new one
+#   OPEN=1 scripts/mac-app.sh      also quit the running copy of this bundle and open the new one; needs
+#                                  DELU_HOME on a scratch library (target/, the checkout, $TMPDIR), which it
+#                                  launches with, or DELU_OWNER_REAL_LIBRARY=1 (the owner: open on the default
+#                                  library). scripts/lib/dev-library.sh holds the check.
 # The bundle matches the one scripts/release.sh writes, minus the delu CLI, the document types,
 # notarization and the DMG. OPEN quits only this bundle's executable; other copies of Delu Pad stay up.
 set -e
@@ -78,6 +81,8 @@ codesign --verify --deep --strict --verbose=2 "$bundle"
 echo "built $bundle ($stamp)"
 
 if [ "${OPEN:-0}" = 1 ]; then
+  . "$root/scripts/lib/dev-library.sh"
+  dev_library_scratch_or_owner "$root" "${DELU_HOME:-}" mac-app.sh
   # Sends SIGTERM to processes whose command line starts with this bundle's executable, then waits.
   # Only processes whose command line starts with this bundle's executable: SIGTERM, then wait for them to end.
   bundle_pids() {
@@ -89,5 +94,11 @@ if [ "${OPEN:-0}" = 1 ]; then
   i=0
   while [ -n "$(bundle_pids)" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
   if [ -n "$(bundle_pids)" ]; then echo "$exe is still running; not opening" >&2; exit 1; fi
-  open "$bundle"
+  if [ -n "${DELU_HOME:-}" ] && [ "${DELU_OWNER_REAL_LIBRARY:-0}" != 1 ]; then
+    # A scratch library: start the bundle's executable on it directly (open would drop DELU_HOME).
+    env DELU_HOME="$DELU_HOME" "$exe" >"$out/delu-pad.log" 2>&1 &
+    echo "running pid $! on $DELU_HOME (output in $out/delu-pad.log)"
+  else
+    open "$bundle"
+  fi
 fi

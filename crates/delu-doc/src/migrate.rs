@@ -191,6 +191,9 @@ struct BackupInfo {
     /// The move's end, in milliseconds: files changed after it are the user's.
     #[serde(default)]
     done_ms: u128,
+    /// The old layout's entries at the top when the move began: all `finish` sets aside.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    old: Vec<String>,
 }
 
 fn now_ms() -> u128 {
@@ -229,7 +232,7 @@ pub(super) fn restore(root: &Path) -> Result<RestoreReport> {
     anyhow::ensure!(
         internal.join("format.json").fs_is_file()
             && (backup.join("format.json").fs_is_file() || backup.join("index.json").fs_is_file()),
-        "没有可恢复的迁移前备份"
+        "There is no backup from before the move to restore"
     );
     // A FORMAT 4 library: older builds lock `.delu/library/.lock`.
     let _new = WriteLock(vec![lock_file(&internal.join(".lock"))?]);
@@ -329,15 +332,80 @@ pub(super) fn restore(root: &Path) -> Result<RestoreReport> {
             created: now(),
             launches: 0,
             done_ms: now_ms(),
+            old: vec![],
         })?,
     )?;
     Ok(RestoreReport { kept, changed })
 }
 
-/// Whether `root` holds a library of the old layout (FORMAT 3 and older).
+/// Whether `root` holds a library of the old layout (FORMAT 3 and older): a
+/// `format.json` at its top that is Delu Pad's marker of FORMAT 3 or older, or
+/// an `index.json` that reads as the old index beside the `docs` folder of its
+/// notes. Names are matched as the old layout wrote them, so a user's own
+/// `Docs/`, `Trash/` or `Index.json` (one file system ignoring case) is not one,
+/// and neither is someone else's `format.json` or `index.json`.
 pub(super) fn legacy(root: &Path) -> bool {
-    root.join("format.json").fs_is_file()
-        || (root.join("index.json").fs_is_file() && root.join("docs").fs_is_dir())
+    // Cheap checks first: most folders have neither file.
+    let (marker, index) = (root.join("format.json"), root.join("index.json"));
+    if !marker.fs_is_file() && !index.fs_is_file() {
+        return false;
+    }
+    let top = old_entries(root);
+    let has = |n: &str| top.iter().any(|t| t == n);
+    (has("format.json") && old_marker(&marker))
+        || (has("index.json") && has("docs") && old_index(root))
+}
+
+/// The old layout's entries at the top of `root`, named exactly as it wrote them.
+fn old_entries(root: &Path) -> Vec<String> {
+    crate::vfs::read_dir(root)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| OLD.contains(&n.as_str()) || n.starts_with("index.json.corrupt-"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether `path` is the old layout's `format.json`: an object holding at most
+/// `format` (a number, 3 or less; the earliest builds wrote `{}`) and `id`.
+fn old_marker(path: &Path) -> bool {
+    reread::<serde_json::Map<String, serde_json::Value>>(path).is_some_and(|m| {
+        m.keys().all(|k| k == "format" || k == "id")
+            && m.get("format")
+                .is_none_or(|f| f.as_u64().is_some_and(|f| f <= 3))
+    })
+}
+
+/// Whether `root/index.json` is the old index: entries keyed by note ids, and
+/// `docs/` holding only files, at least one of them a note it lists when it has any.
+fn old_index(root: &Path) -> bool {
+    let Some(index) = reread::<HashMap<String, Meta>>(&root.join("index.json")) else {
+        return false;
+    };
+    if !index.keys().all(|k| safe_entry_id(k)) {
+        return false;
+    }
+    let Ok(rd) = crate::vfs::read_dir(root.join("docs")) else {
+        return false;
+    };
+    let (mut files, mut listed) = (0usize, false);
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        if e.file_type().map_or(true, |t| !t.is_file()) {
+            return false;
+        }
+        files += 1;
+        listed |= name
+            .strip_suffix(".xml")
+            .or_else(|| name.strip_suffix(".md"))
+            .is_some_and(|id| index.contains_key(id));
+    }
+    files == 0 || listed
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -387,6 +455,7 @@ pub(super) fn run(root: &Path, warnings: &mut Vec<String>) -> Result<MigrationRe
         )?;
     }
     let mut plan = Plan::default();
+    let old = old_entries(root);
     match migrate(root, format, &mut plan, warnings) {
         Ok((docs, folders)) => {
             let _ = crate::vfs::remove_file(internal.join(PLAN));
@@ -397,6 +466,7 @@ pub(super) fn run(root: &Path, warnings: &mut Vec<String>) -> Result<MigrationRe
                     created: now(),
                     launches: 0,
                     done_ms: now_ms(),
+                    old,
                 })?,
             );
             drop(_old);
@@ -509,17 +579,23 @@ fn undo(root: &Path, plan: &Plan) {
     }
 }
 
-/// Set the old layout aside, whole, in `.delu/library/before-folders-4/`.
+/// Set the old layout aside, whole, in `.delu/library/before-folders-4/`: the
+/// entries the move recorded when it began or, for a move by an older build,
+/// the old layout's entries while `legacy` still finds one. Nothing else moves.
 pub(super) fn finish(root: &Path, warnings: &mut Vec<String>) {
-    let backup = root.join(INTERNAL).join(BACKUP);
-    let mut names: Vec<String> = OLD.iter().map(|s| s.to_string()).collect();
-    if let Ok(rd) = crate::vfs::read_dir(root) {
-        names.extend(
-            rd.flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| n.starts_with("index.json.corrupt-")),
-        );
-    }
+    let internal = root.join(INTERNAL);
+    let backup = internal.join(BACKUP);
+    let recorded = reread::<BackupInfo>(&internal.join(BACKUP_INFO))
+        .map(|i| i.old)
+        .filter(|o| !o.is_empty());
+    let names = match recorded {
+        Some(names) => names
+            .into_iter()
+            .filter(|n| OLD.contains(&n.as_str()) || n.starts_with("index.json.corrupt-"))
+            .collect(),
+        None if legacy(root) => old_entries(root),
+        None => return,
+    };
     for name in names {
         let from = root.join(&name);
         if from.fs_symlink_metadata().is_err() {
@@ -536,7 +612,7 @@ pub(super) fn finish(root: &Path, warnings: &mut Vec<String>) {
         });
         if let Err(e) = r {
             warnings.push(format!(
-                "旧格式的 {name} 未能移入 .delu/library/{BACKUP}：{e}"
+                "Could not set the old layout's {name} aside in .delu/library/{BACKUP}: {e}"
             ));
         }
     }
@@ -629,7 +705,8 @@ impl Names {
                 })
                 .unwrap_or_default()
         });
-        for n in 1.. {
+        let mut n = 1;
+        loop {
             let stem = if n == 1 {
                 base.to_string()
             } else {
@@ -642,8 +719,8 @@ impl Names {
             if used.insert(name.to_lowercase()) {
                 return name;
             }
+            n += 1;
         }
-        unreachable!()
     }
 }
 
@@ -656,13 +733,13 @@ fn migrate(
     let internal = root.join(INTERNAL);
     let docs_dir = root.join("docs");
     let mut index: HashMap<String, Meta> =
-        load_json(&root.join("index.json"), "文档索引", warnings);
+        load_json(&root.join("index.json"), "Note index", warnings);
     // `Attached::of` writes no 收藏: it goes over as the 置顶 it is now.
     index.retain(|id, _| safe_entry_id(id));
     index.values_mut().for_each(Meta::take_star);
     let trash = checked_trash(load_json(
         &root.join("trash").join("index.json"),
-        "回收站索引",
+        "Trash index",
         warnings,
     ));
     let file_of = |id: &str| -> Option<PathBuf> {
@@ -721,7 +798,7 @@ fn migrate(
     let hide = !(assets.fs_exists() && root.join(ASSETS).fs_exists());
     if !hide {
         warnings.push(format!(
-            "文档库里已有 {ASSETS} 文件夹，图片仍保留在 assets 中"
+            "The library already has a {ASSETS} folder; pictures stay in assets"
         ));
     }
     // Folders, outermost first, each named after its title in its parent.
@@ -804,7 +881,7 @@ fn migrate(
             });
         meta.markdown = *markdown;
         let title = if *markdown {
-            meta.name.clone().unwrap_or_else(|| "未命名".into())
+            meta.name.clone().unwrap_or_else(|| "Untitled".into())
         } else {
             docxml::parse(&text)
                 .map(|d| d.title.text)
@@ -855,7 +932,7 @@ fn migrate(
                 anyhow::ensure!(
                     again.plain_text() == before.plain_text()
                         && again.title.text == before.title.text,
-                    "文档 {id} 改写链接后内容不一致"
+                    "Note {id} changed when its links were rewritten"
                 );
             }
             if hide {
@@ -888,7 +965,7 @@ fn migrate(
     write_atomic(&internal.join(PLAN), &serde_json::to_vec_pretty(plan)?)?;
     let abs = |rel: &str| rel.split('/').fold(root.to_path_buf(), |p, s| p.join(s));
     for d in &dirs {
-        crate::vfs::create_dir(abs(d)).with_context(|| format!("无法创建文件夹 {d}"))?;
+        crate::vfs::create_dir(abs(d)).with_context(|| format!("Could not create folder {d}"))?;
     }
     for (n, (rel, text)) in contents.iter().enumerate() {
         // Tests break a move half way through in a library named so.
@@ -902,7 +979,7 @@ fn migrate(
             .write(true)
             .create_new(true)
             .open(abs(rel))
-            .with_context(|| format!("无法写入 {rel}"))?;
+            .with_context(|| format!("Could not write {rel}"))?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
     }
@@ -925,7 +1002,10 @@ fn migrate(
             } else {
                 layout::hide_assets_xml(&text)
             };
-            write_atomic(&trash_dir.join(p.file_name().unwrap()), text.as_bytes())?;
+            let Some(name) = p.file_name() else {
+                continue;
+            };
+            write_atomic(&trash_dir.join(name), text.as_bytes())?;
         }
     }
     write_atomic(
@@ -974,7 +1054,9 @@ fn migrate(
         local.window_size = s.window_size;
         local.quick_note_size = s.quick_note_size;
     }
-    crate::vfs::create_dir_all(local_path.parent().unwrap())?;
+    if let Some(dir) = local_path.parent() {
+        crate::vfs::create_dir_all(dir)?;
+    }
     write_atomic(&local_path, &serde_json::to_vec_pretty(&local)?)?;
     if plan.assets {
         crate::vfs::rename(&assets, root.join(ASSETS))?;
@@ -1001,4 +1083,103 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh temporary folder, removed on drop.
+    struct Tmp(PathBuf);
+    impl Tmp {
+        fn new(name: &str) -> Self {
+            Tmp(crate::vfs::temp_dir()
+                .join(format!("delu-migrate-{name}-{}", uuid::Uuid::new_v4())))
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = crate::vfs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A user's own `docs/` of notes, an `index.json` and a `format.json` at the top.
+    fn user_files(root: &Path) {
+        crate::vfs::create_dir_all(root.join("docs/plans")).unwrap();
+        crate::vfs::write(root.join("docs/Meeting.md"), "# Meeting\n").unwrap();
+        crate::vfs::write(root.join("docs/v1.2 plan.md"), "# Plan\n").unwrap();
+        crate::vfs::write(root.join("docs/plans/a.md"), "# A\n").unwrap();
+        crate::vfs::write(root.join("index.json"), r#"{"pages": [], "version": 2}"#).unwrap();
+        crate::vfs::write(
+            root.join("format.json"),
+            r#"{"name": "site", "format": "html"}"#,
+        )
+        .unwrap();
+        crate::vfs::create_dir_all(root.join("trash")).unwrap();
+        crate::vfs::write(root.join("trash/old.md"), "# Old\n").unwrap();
+    }
+
+    fn untouched(root: &Path) {
+        for f in [
+            "docs/Meeting.md",
+            "docs/v1.2 plan.md",
+            "docs/plans/a.md",
+            "index.json",
+            "format.json",
+            "trash/old.md",
+        ] {
+            assert!(root.join(f).fs_is_file(), "{f} moved");
+        }
+        assert!(!root.join(INTERNAL).join(BACKUP).fs_exists());
+    }
+
+    #[test]
+    fn a_new_library_keeps_a_users_docs_and_index_on_open() {
+        let lib = Tmp::new("new");
+        drop(Store::open_at(lib.0.clone()).unwrap());
+        user_files(&lib.0);
+        drop(Store::open_at(lib.0.clone()).unwrap());
+        untouched(&lib.0);
+        assert!(!legacy(&lib.0));
+        let mut warnings = vec![];
+        finish(&lib.0, &mut warnings);
+        untouched(&lib.0);
+    }
+
+    #[test]
+    fn a_plain_folder_with_those_names_is_not_an_old_library() {
+        let dir = Tmp::new("plain");
+        user_files(&dir.0);
+        assert!(!legacy(&dir.0) && !Store::flat_at(&dir.0) && !Store::is_library(&dir.0));
+        assert_eq!(state(&dir.0), MigrationState::NotNeeded);
+        // Without the foreign marker, the foreign index alone is not enough either.
+        crate::vfs::remove_file(dir.0.join("format.json")).unwrap();
+        assert!(!legacy(&dir.0));
+    }
+
+    #[test]
+    fn the_old_layout_is_still_found() {
+        let lib = Tmp::new("old");
+        crate::vfs::create_dir_all(lib.0.join("docs")).unwrap();
+        crate::vfs::write(lib.0.join("format.json"), r#"{"format": 3}"#).unwrap();
+        assert!(legacy(&lib.0));
+        crate::vfs::remove_file(lib.0.join("format.json")).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        crate::vfs::write(lib.0.join("docs").join(format!("{id}.xml")), "<doc/>").unwrap();
+        crate::vfs::write(
+            lib.0.join("index.json"),
+            format!(r#"{{"{id}": {{"created": 1, "modified": 1}}}}"#),
+        )
+        .unwrap();
+        assert!(legacy(&lib.0));
+        // A newer marker, or one that is not Delu Pad's, is not the old layout's.
+        crate::vfs::write(lib.0.join("format.json"), r#"{"format": 3, "x": 1}"#).unwrap();
+        assert!(old_entries(&lib.0).contains(&"format.json".to_string()));
+        assert!(!old_marker(&lib.0.join("format.json")));
+        assert!(!old_marker(Path::new("/nonexistent/format.json")));
+        crate::vfs::write(lib.0.join("format.json"), r#"{"format": 4}"#).unwrap();
+        assert!(!old_marker(&lib.0.join("format.json")));
+        crate::vfs::write(lib.0.join("format.json"), "{}").unwrap();
+        assert!(old_marker(&lib.0.join("format.json")));
+    }
 }

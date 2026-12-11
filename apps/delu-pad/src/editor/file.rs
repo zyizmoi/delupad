@@ -287,6 +287,12 @@ impl FileUi {
         pl
     }
 
+    /// The player of `p` if one was opened (Some(None): it cannot play),
+    /// without opening one: drawing never opens a file (A01-02).
+    fn opened_player(&self, p: &Path) -> Option<Option<Rc<player::Player>>> {
+        self.players.borrow().get(p).cloned()
+    }
+
     fn any_playing(&self) -> bool {
         self.players
             .borrow()
@@ -317,17 +323,32 @@ fn first_png(dir: &Path) -> Option<PathBuf> {
         .find(|p| p.extension().is_some_and(|e| e == "png"))
 }
 
+/// The longest a Quick Look thumbnail may take.
+const THUMB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 fn make_thumb(p: &Path) -> Option<PathBuf> {
     let dir = thumb_dir(p);
     let _ = delu_doc::vfs::create_dir_all(&dir);
-    let _ = std::process::Command::new("qlmanage")
+    let child = std::process::Command::new("qlmanage")
         .args(["-t", "-s", "1200", "-o"])
         .arg(&dir)
         .arg(p)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status();
+        .spawn();
+    // A hung Quick Look generator is stopped, not waited on forever (A01-06).
+    if let Ok(mut child) = child {
+        let start = web_time::Instant::now();
+        while matches!(child.try_wait(), Ok(None)) {
+            if start.elapsed() > THUMB_TIMEOUT {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
     first_png(&dir)
 }
 
@@ -360,7 +381,11 @@ fn file_block_from_path(p: &Path) -> Option<Block> {
         .join(uuid::Uuid::new_v4().to_string());
     delu_doc::vfs::create_dir_all(&dir).ok()?;
     let dest = dir.join(&name);
-    delu_doc::vfs::copy(p, &dest).ok()?;
+    if delu_doc::vfs::copy(p, &dest).is_err() {
+        // No orphan (a partial copy) left in the library (A01-05).
+        let _ = delu_doc::vfs::remove_dir_all(&dir);
+        return None;
+    }
     let view = match preview_of(&name) {
         Some(Kind::Audio) => FileView::Preview,
         Some(Kind::Video) if size < VIDEO_PREVIEW_MAX => FileView::Preview,
@@ -376,6 +401,14 @@ fn file_block_from_path(p: &Path) -> Option<Block> {
         view,
     };
     Some(Block::new(BlockKind::File(f), RichText::default()))
+}
+
+/// Whether an attachment can be shown outside Delu Pad (Quick Look, the
+/// system's app for it, or its folder). Not on Android: a private file has no
+/// URI another app may read there, so the platform's reveal and open-with are
+/// no-ops and their buttons are hidden (V02-13).
+const fn opens_outside() -> bool {
+    !cfg!(target_os = "android")
 }
 
 /// Previews the attachment right away (the card's 预览, the video's play).
@@ -493,7 +526,10 @@ impl R<'_> {
         };
         let body: AnyElement = match (preview, &path) {
             (Some(Kind::Audio), Some(p)) => {
-                let pl = ed.file.player(p);
+                // Opened on the first Play, not while drawing (A01-02).
+                let opened = ed.file.opened_player(p);
+                let ok = !matches!(opened, Some(None));
+                let pl = opened.flatten();
                 let (t, d) = pl
                     .as_ref()
                     .map_or((0., 0.), |pl| (pl.time(), pl.duration()));
@@ -514,7 +550,6 @@ impl R<'_> {
                     .absolute()
                     .inset_0()
                 });
-                let ok = pl.is_some();
                 let title = div()
                     .min_h(px(30.))
                     .mb(px(2.))
@@ -538,8 +573,10 @@ impl R<'_> {
                             .flex_none()
                             .text_size(px(12.))
                             .text_color(Theme::text_caption())
-                            .child(if ok {
+                            .child(if pl.is_some() {
                                 format!("{} / {}", clock(t), clock(d))
+                            } else if ok {
+                                clock(0.)
                             } else {
                                 crate::settings::text("无法播放").into()
                             }),
@@ -696,7 +733,7 @@ impl R<'_> {
                                 Theme::bg_body()
                             })
                             .child(pic)
-                            .when(video, |d| {
+                            .when(video && opens_outside(), |d| {
                                 let l = open_listener(path.clone(), cx);
                                 d.child(
                                     div()
@@ -892,7 +929,7 @@ impl R<'_> {
                             .h(px(48.))
                             .flex()
                             .items_center()
-                            .child(btn),
+                            .when(opens_outside(), |d| d.child(btn)),
                     )
                     .children(recorder)
                     .on_mouse_down(MouseButton::Left, open_on_click)
@@ -938,6 +975,17 @@ impl Editor {
 
     /// 预览 (the eye, 全屏, a video's play): Quick Look, whatever the file is.
     pub(super) fn preview_file(&mut self, p: Option<&Path>, cx: &mut Context<Self>) {
+        // Android has no reveal or open-with (V02-13): the buttons are hidden, and a
+        // click on the card that would open the file says so instead.
+        if !opens_outside() {
+            return self.toast(
+                crate::settings::tr(
+                    "这台设备不能用其他应用打开附件",
+                    "Attachments can't be opened in another app on this device",
+                ),
+                cx,
+            );
+        }
         match p.filter(|p| p.fs_is_file()) {
             // Quick Look is the Mac's (`qlmanage`); elsewhere the system's own app for the file, or
             // the file shown in its folder when opening it would run a program
@@ -961,6 +1009,16 @@ impl Editor {
     /// window came forward): sizes and previews are read again.
     pub(crate) fn files_changed(&mut self, cx: &mut Context<Self>) {
         self.file.sizes.borrow_mut().clear();
+        // A replaced file plays its new sound: players open again on Play.
+        for pl in self
+            .file
+            .players
+            .borrow_mut()
+            .drain()
+            .filter_map(|(_, p)| p)
+        {
+            pl.pause();
+        }
         // One still being made stays queued; a preview is kept by the file's size and time (`thumb_dir`).
         self.file
             .thumbs
@@ -986,16 +1044,36 @@ impl Editor {
             .is_none()
             .then(|| cx.prompt_for_new_path(&dir, Some(&f.name)));
         let bg = cx.background_executor().clone();
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
             let dest = match rx {
                 Some(rx) => rx.await.ok().and_then(Result::ok).flatten(),
                 None => picked,
             };
             let Some(dest) = dest else { return };
-            bg.spawn(async move {
-                let _ = delu_doc::vfs::copy(&src, &dest);
-            })
-            .await;
+            // A failed copy (full disk, read-only folder) says so and leaves
+            // no truncated file behind (A01-03).
+            let ok = bg
+                .spawn(async move {
+                    // A file the save panel chose to replace is never deleted here.
+                    let existed = dest.fs_is_file();
+                    let r = delu_doc::vfs::copy(&src, &dest);
+                    if r.is_err() && !existed {
+                        let _ = delu_doc::vfs::remove_file(&dest);
+                    }
+                    r.is_ok()
+                })
+                .await;
+            if !ok {
+                let _ = this.update(cx, |e, cx| {
+                    e.toast(
+                        crate::settings::tr(
+                            "下载失败，文件没有保存",
+                            "Download failed; the file was not saved",
+                        ),
+                        cx,
+                    );
+                });
+            }
         })
         .detach();
     }
@@ -1146,7 +1224,7 @@ impl Editor {
                 window.prevent_default();
             });
         let mut widths = vec![];
-        if preview.is_some_and(|k| k != Kind::Audio) {
+        if preview.is_some_and(|k| k != Kind::Audio) && opens_outside() {
             let p = path.clone();
             bar = bar.child(
                 tool_btn("ftb-full")
@@ -1356,7 +1434,14 @@ impl Editor {
     ) {
         // A Markdown file keeps no attachments (dropped images still come in as images).
         if self.markdown {
-            return;
+            // Said, not silently dropped (A01-05).
+            return self.toast(
+                crate::settings::tr(
+                    "Markdown 笔记不能存附件",
+                    "Markdown notes cannot keep attachments",
+                ),
+                cx,
+            );
         }
         let task = cx.background_executor().spawn(async move {
             paths

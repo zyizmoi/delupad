@@ -31,8 +31,15 @@ impl Element {
     }
 }
 
+/// Elements nested deeper than this are dropped and their text kept in the element above: the
+/// readers below recurse once per level, and a stack overflow aborts the app (C06-01). What
+/// the editor writes stays far shallower (blocks nest at most 16 deep).
+const MAX_XML_DEPTH: usize = 128;
+
 fn parse_dom(xml: &str) -> Result<Vec<Node>> {
     let mut reader = Reader::from_str(xml);
+    // Start tags past `MAX_XML_DEPTH` not yet closed.
+    let mut skipped = 0usize;
     reader.config_mut().trim_text(false);
     let mut stack: Vec<Element> = vec![Element {
         name: "#root".into(),
@@ -41,6 +48,9 @@ fn parse_dom(xml: &str) -> Result<Vec<Node>> {
     }];
     loop {
         match reader.read_event()? {
+            Event::Start(_) if stack.len() > MAX_XML_DEPTH => skipped += 1,
+            Event::Empty(_) if stack.len() > MAX_XML_DEPTH => {}
+            Event::End(_) if skipped > 0 => skipped -= 1,
             Event::Start(e) => {
                 stack.push(Element {
                     name: name_of(e.name().as_ref()),
@@ -536,6 +546,10 @@ fn parse_table(e: &Element) -> Table {
             }
         }
     }
+    let mut trs = vec![];
+    rows_of(e, &mut trs, false);
+    trs.truncate(Table::MAX_CELLS);
+    let max_cols = Table::col_budget(trs.len());
     for n in &e.children {
         if let Node::El(c) = n
             && c.name == "colgroup"
@@ -547,15 +561,13 @@ fn parse_table(e: &Element) -> Table {
                         .and_then(|v| v.trim_end_matches("px").parse().ok())
                         .unwrap_or(100.0);
                     let span: usize = col.attr("span").and_then(|v| v.parse().ok()).unwrap_or(1);
-                    for _ in 0..span.max(1) {
-                        col_widths.push(w);
-                    }
+                    // (a span of 4e9 would push that many widths: C06-04)
+                    let room = max_cols.saturating_sub(col_widths.len());
+                    col_widths.extend(std::iter::repeat_n(w, span.max(1).min(room)));
                 }
             }
         }
     }
-    let mut trs = vec![];
-    rows_of(e, &mut trs, false);
     // Place cells by HTML occupancy: each cell takes the next free slot of
     // its row; the slots its spans cover become `TableCell::covered`.
     let mut taken: Vec<Vec<bool>> = vec![];
@@ -584,6 +596,10 @@ fn parse_table(e: &Element) -> Table {
                 while taken[r].get(c).copied().unwrap_or(false) {
                     c += 1;
                 }
+                // Past the columns a table may have (C06-04, C06-05): left out.
+                if c >= max_cols {
+                    continue;
+                }
                 if c == 0 {
                     first_th = Some(td.name == "th");
                     first_col = true;
@@ -595,7 +611,7 @@ fn parse_table(e: &Element) -> Table {
                     .attr("colspan")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(1)
-                    .max(1);
+                    .clamp(1, max_cols - c);
                 let rowspan: usize = td
                     .attr("rowspan")
                     .and_then(|v| v.parse().ok())

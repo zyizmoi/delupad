@@ -1,7 +1,7 @@
 //! `guard secrets [--staged] [files...]`: no provider key or private key is committed.
 //!
 //! Scans text for the shapes of provider keys (Anthropic, OpenAI, OpenRouter, Groq, Google, AWS, GitHub,
-//! Slack, Hugging Face) and PEM private keys. No argument scans every tracked file (the CI step);
+//! Slack, Hugging Face, Stripe) and PEM private keys. Files that are not UTF-8 text are listed as not scanned. No argument scans every tracked file (the CI step);
 //! `--staged` scans the staged version of every staged file (the pre-commit hook); named files are scanned
 //! as they are on disk. Vendored code, lock files and binary files are skipped.
 //!
@@ -52,6 +52,7 @@ fn patterns() -> Result<Vec<(&'static str, Regex)>> {
         ),
         ("Slack token", r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
         ("Hugging Face token", r"\bhf_[A-Za-z0-9]{34,}"),
+        ("Stripe secret key", r"\b[sr]k_live_[A-Za-z0-9]{24,}"),
         // -{5} so this file does not match its own pattern.
         (
             "PEM private key",
@@ -165,13 +166,18 @@ pub fn run(args: &[String]) -> Result<()> {
         (named.iter().map(|s| (*s).clone()).collect(), false)
     };
     let mut scanned = 0usize;
+    let mut unread: Vec<&str> = Vec::new();
     for p in paths.iter().filter(|p| !skipped(p)) {
         let text = if from_index {
             staged_text(p)
         } else {
             std::fs::read_to_string(root.join(p)).ok()
         };
-        let Some(text) = text else { continue };
+        let Some(text) = text else {
+            // Not UTF-8 (or unreadable): not scanned, and said so rather than passed over silently.
+            unread.push(p);
+            continue;
+        };
         scanned += 1;
         for (line, name) in scan(&text, &pats) {
             report.bad(format!(
@@ -179,6 +185,18 @@ pub fn run(args: &[String]) -> Result<()> {
                  A made-up test value needs a word like fake or example in it, or '{ALLOW_MARKER}' on the line."
             ));
         }
+    }
+    if !unread.is_empty() {
+        eprintln!(
+            "guard secrets: {} file(s) not scanned (not UTF-8 text or unreadable): {}",
+            unread.len(),
+            unread
+                .iter()
+                .take(10)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     if report.failed() > 0 {
         // Exit 1 means "a key was found"; any other failure of xtask exits 2, so the hook can tell them apart.
@@ -224,6 +242,10 @@ mod tests {
             ["Slack token"]
         );
         assert_eq!(hits(&format!("hf_{}", body(36))), ["Hugging Face token"]);
+        assert_eq!(
+            hits(&format!("sk_live_{}", body(30))),
+            ["Stripe secret key"]
+        );
         assert_eq!(
             hits(&format!(
                 "{} RSA PRIVATE KEY{}",

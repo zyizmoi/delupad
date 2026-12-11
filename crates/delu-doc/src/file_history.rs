@@ -43,7 +43,12 @@ impl FileChanges {
             return vec![];
         }
         let mut merged: HashMap<String, FileDelta> = HashMap::new();
-        for delta in std::mem::take(&mut *self.0.lock().unwrap()) {
+        for delta in std::mem::take(
+            &mut *self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ) {
             if let Some(previous) = merged.get_mut(&delta.id) {
                 previous.after = delta.after;
             } else {
@@ -104,7 +109,10 @@ impl Store {
             after,
         };
         for journal in self.file_changes.iter().filter_map(|w| w.upgrade()) {
-            journal.lock().unwrap().push(delta.clone());
+            journal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(delta.clone());
         }
     }
 
@@ -234,10 +242,11 @@ impl Store {
                     projected.insert(c.id.clone(), meta);
                 }
                 (Some(from), Some(to)) if from.place() != to.place() => {
-                    let m = projected.get_mut(&c.id).unwrap();
-                    m.parent = to.parent.clone();
-                    m.order = to.order;
-                    m.top_order = to.top_order;
+                    if let Some(m) = projected.get_mut(&c.id) {
+                        m.parent = to.parent.clone();
+                        m.order = to.order;
+                        m.top_order = to.top_order;
+                    }
                 }
                 _ => {}
             }

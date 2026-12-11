@@ -26,6 +26,10 @@ pub const PLACES_PATH: &str = ".delu/graph/places.json";
 /// Most old names kept (a rename adds one; a library renamed this often is not a case to keep forever).
 const MAX_ALIASES: usize = 4096;
 
+/// Most tracked notes kept: a stale or synced file past this forgets its oldest entries
+/// (by path order) instead of growing without bound.
+const MAX_TRACKED: usize = 32_768;
+
 /// What was seen of a note the decisions are about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Seen {
@@ -60,9 +64,37 @@ pub struct Places {
 
 impl Places {
     /// Reads the file; a missing or damaged one is empty (the next build starts it again).
+    /// A file carrying more aliases or tracked notes than the caps keeps only the first
+    /// ones by path order: the bound is applied on the way in, not just when this build
+    /// adds more.
     #[must_use]
     pub fn parse(text: &str) -> Self {
-        serde_json::from_str(text).unwrap_or_default()
+        let mut p: Self = serde_json::from_str(text).unwrap_or_default();
+        p.cap();
+        p
+    }
+
+    /// Merges another device's places into these: aliases and tracked notes from both
+    /// sides survive, and where the two sides disagree (the same old path now leads to
+    /// two places, or a tracked note was seen differently) the other side's entry wins
+    /// only when this side has none — a local rename is never silently undone. The caps
+    /// are applied to the result. For syncing `places.json`, whose edits would otherwise
+    /// overwrite each other wholesale.
+    #[must_use]
+    pub fn merged(&self, other: &Self) -> Self {
+        let mut next = self.clone();
+        for (from, to) in &other.aliases {
+            next.aliases
+                .entry(from.clone())
+                .or_insert_with(|| to.clone());
+        }
+        for (path, seen) in &other.tracked {
+            next.tracked
+                .entry(path.clone())
+                .or_insert_with(|| seen.clone());
+        }
+        next.cap();
+        next
     }
 
     /// The file's text.
@@ -115,14 +147,20 @@ impl Places {
         next
     }
 
-    /// Keeps the file small however many notes were ever renamed: the oldest names (by path order)
-    /// are forgotten past [`MAX_ALIASES`].
+    /// Keeps the file small however many notes were ever renamed or tracked: the oldest
+    /// entries (by path order) are forgotten past [`MAX_ALIASES`] and [`MAX_TRACKED`].
     fn cap(&mut self) {
         while self.aliases.len() > MAX_ALIASES {
             let Some(first) = self.aliases.keys().next().cloned() else {
                 break;
             };
             self.aliases.remove(&first);
+        }
+        while self.tracked.len() > MAX_TRACKED {
+            let Some(first) = self.tracked.keys().next().cloned() else {
+                break;
+            };
+            self.tracked.remove(&first);
         }
     }
 
@@ -291,5 +329,39 @@ mod tests {
         let p = Places::default().reconcile(&[n("a.md", Some("x"), 1)], ["a.md"]);
         assert_eq!(Places::parse(&p.to_json()), p);
         assert_eq!(Places::parse("{ nope"), Places::default());
+    }
+
+    #[test]
+    fn a_file_past_the_caps_is_capped_on_the_way_in() {
+        use std::fmt::Write as _;
+        let mut text = String::from("{\"aliases\":{");
+        for i in 0..(MAX_ALIASES + 5) {
+            if i > 0 {
+                text.push(',');
+            }
+            let _ = write!(text, "\"old{i}.md\":\"new{i}.md\"");
+        }
+        text.push_str("},\"tracked\":{");
+        for i in 0..(MAX_TRACKED + 5) {
+            if i > 0 {
+                text.push(',');
+            }
+            let _ = write!(text, "\"n{i}.md\":{{\"hash\":{i}}}");
+        }
+        text.push_str("}}");
+        let p = Places::parse(&text);
+        assert_eq!(p.aliases().count(), MAX_ALIASES);
+        assert_eq!(p.tracked.len(), MAX_TRACKED);
+    }
+
+    #[test]
+    fn merging_keeps_both_sides_and_never_undoes_a_local_rename() {
+        let mine = Places::default().moved([("a.md", "mine/a.md")]);
+        let theirs = Places::default()
+            .moved([("b.md", "theirs/b.md")])
+            .moved([("a.md", "theirs/a.md")]);
+        let both = mine.merged(&theirs);
+        assert_eq!(both.resolve("b.md"), "theirs/b.md");
+        assert_eq!(both.resolve("a.md"), "mine/a.md", "the local rename wins");
     }
 }

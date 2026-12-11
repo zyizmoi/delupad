@@ -182,15 +182,6 @@ impl Editor {
                     core::ordered_number(siblings, idx),
                     env.depth,
                 ))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        if !e.read_only {
-                            e.open_ordered_number(id, env.depth, ev.position, window, cx);
-                        }
-                    }),
-                )
                 .into_any_element(),
             _ => {
                 // The task box: a rounded square, hairline grey open,

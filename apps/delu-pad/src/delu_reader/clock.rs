@@ -6,11 +6,36 @@ use delu_ports::{Clock, IdGen, ulid};
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct SysClock;
 
+#[cfg(test)]
+thread_local! {
+    /// A test-held stand-in for wall time in [`now_ms`]: a reader run's cards are stamped
+    /// with it and the margin reads a card's age from it, so a test can pin both to one
+    /// instant and a freshness window cannot expire mid-assert on a slow machine.
+    static HELD_NOW: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// Unix milliseconds now (0 if the clock is before 1970).
 pub(crate) fn now_ms() -> u64 {
+    #[cfg(test)]
+    if let Some(at) = HELD_NOW.get() {
+        return at;
+    }
     web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Test-only: pin [`now_ms`] at `at` until [`release_now_ms`].
+#[cfg(test)]
+pub(crate) fn hold_now_ms(at: u64) {
+    HELD_NOW.set(Some(at));
+}
+
+/// Test-only: return [`now_ms`] to wall time.
+#[cfg(test)]
+pub(crate) fn release_now_ms() {
+    HELD_NOW.set(None);
 }
 
 impl Clock for SysClock {
