@@ -57,6 +57,7 @@ mod frontmatter;
 pub mod manifest;
 mod markdown;
 mod pick;
+pub mod planner;
 pub mod qr;
 mod resolve;
 pub mod shared;
