@@ -3766,6 +3766,173 @@ fn fault_at_each_save_point_never_doubles_conflict() {
     }
 }
 
+/// FC4/X15 (binary): a stale take-theirs intent with no copy must not
+/// suppress the keep-both copy when the next plan is keep-both.
+#[test]
+fn x15_stale_intent_without_copy_does_not_suppress_binary_keep_both() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let vault_a = MemoryVault::new();
+    let vault_b = KillVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "img.bin", &[1u8; 64]);
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    seed(&vault_a, "img.bin", &[2u8; 64]);
+    tick(&h, 5_000);
+    round(&mut ea);
+    // B's take-theirs round is killed at the write: intent journaled.
+    vault_b.arm(1);
+    tick(&h, 5_000);
+    assert!(try_round(&mut eb).is_err(), "killed at the write");
+    vault_b.arm(0);
+    seed(&vault_b.inner, "img.bin", &[3u8; 64]);
+    tick(&h, 5_000);
+    let report = round(&mut eb);
+    assert!(
+        report
+            .conflicts
+            .iter()
+            .any(|c| c.path == "img.bin" && c.copy_path.is_some()),
+        "keep-both reported with its copy: {report:?}"
+    );
+    tick(&h, 5_000);
+    round(&mut eb);
+    tick(&h, 5_000);
+    round(&mut ea);
+    tick(&h, 5_000);
+    round(&mut ea);
+    for vault in [&vault_a, &vault_b.inner] {
+        assert_eq!(read(vault, "img.bin"), Some(vec![3u8; 64]), "ours kept");
+        let copies = copy_paths(vault);
+        assert_eq!(copies.len(), 1, "exactly one conflict copy: {copies:?}");
+        assert_eq!(
+            read(vault, &copies[0]),
+            Some(vec![2u8; 64]),
+            "copy holds the other device's v2"
+        );
+    }
+}
+
+/// FC4/X15 (note): same stale-intent shape, but a markdown keep-both:
+/// the copy file must exist beside the callout note.
+#[test]
+fn x15_stale_intent_without_copy_does_not_suppress_note_copy() {
+    let _g = serial();
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (ProbeStore::default(), ProbeStore::default());
+    let vault_a = MemoryVault::new();
+    let vault_b = KillVault::new();
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"line one\n\npara\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+        "Phone",
+    );
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    seed(&vault_a, "a.md", b"line one\n\nlaptop para\n");
+    tick(&h, 5_000);
+    round(&mut ea);
+    vault_b.arm(1);
+    tick(&h, 5_000);
+    assert!(try_round(&mut eb).is_err(), "killed at the write");
+    vault_b.arm(0);
+    seed(&vault_b.inner, "a.md", b"line one\n\nphone para\n");
+    tick(&h, 5_000);
+    let report = round(&mut eb);
+    assert!(
+        report
+            .conflicts
+            .iter()
+            .any(|c| c.path == "a.md" && c.copy_path.is_some()),
+        "conflict reported with its copy: {report:?}"
+    );
+    tick(&h, 5_000);
+    round(&mut eb);
+    tick(&h, 5_000);
+    round(&mut ea);
+    for vault in [&vault_a, &vault_b.inner] {
+        let copies = copy_paths(vault);
+        assert_eq!(copies.len(), 1, "exactly one conflict copy: {copies:?}");
+        assert_eq!(
+            read_text(vault, &copies[0]),
+            "line one\n\nlaptop para\n",
+            "copy holds the other device's version"
+        );
+        let text = read_text(vault, "a.md");
+        assert_eq!(callout_count(&text), 1, "one callout: {text:?}");
+        assert!(
+            text.contains("phone para") && text.contains("laptop para"),
+            "both versions in the note: {text:?}"
+        );
+        assert!(!has_self_conflict(&text), "no self-conflict: {text:?}");
+    }
+}
+
 /// One device in the property test: a fresh engine is built per round from
 /// the reloaded session (a restart), over the same vault/state/history.
 struct PropDevice {

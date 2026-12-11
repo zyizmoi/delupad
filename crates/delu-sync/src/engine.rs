@@ -2038,12 +2038,28 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             let remote_match = existing_intent.as_ref().is_some_and(|intent| {
                 entries_match(intent.remote.as_ref(), remote.files.get(&plan.path))
             });
-            let resumed = path_done && copy_done && remote_match;
-            // The copy alone is reusable when it still hashes to the
-            // recorded copy content and the remote entry is unchanged,
-            // even if the note write itself was killed (rewriting it
-            // under a fresh counter name would double the copy).
-            let copy_reused = copy_done && remote_match;
+            // FC4: honouring any part of an intent requires its shape to
+            // match the plan — copy presence and resulting hash. The
+            // hash may differ only when the file already holds the
+            // intent's recorded result (path_done), which is the
+            // kill-after-write resume case; a stale no-copy intent must
+            // never suppress a fresh keep-both copy (X15).
+            let shape_matches = existing_intent.as_ref().is_some_and(|intent| {
+                intent.copy_path.is_some() == copy_path.is_some()
+                    && (intent.hash == resulting_hash || path_done)
+            });
+            let resumed = shape_matches && path_done && copy_done && remote_match;
+            // The copy alone is reusable only when the intent recorded
+            // a copy path, that copy still verifies, the shape matches,
+            // and the remote entry is unchanged — even if the note
+            // write itself was killed (rewriting it under a fresh
+            // counter name would double the copy).
+            let copy_reused = shape_matches
+                && copy_done
+                && remote_match
+                && existing_intent
+                    .as_ref()
+                    .is_some_and(|intent| intent.copy_path.is_some());
             // A copy already written pre-crash is reused as-is (revision 2):
             // the planner's fresh copy name must not mint a second copy.
             // Only a verified intent reuses its copy path.
@@ -2127,18 +2143,29 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             // saved per batch of 64 applied paths (decision 1), with
             // kill safety between saves riding on intent+commit records.
             if journal.apply_intents.iter().any(|i| i.path == plan.path) {
-                self.append_journal(
-                    &mut journal,
-                    JournalRecord::Commit {
-                        path: plan.path.clone(),
-                    },
-                )
-                .await?;
-                commits_since_save += 1;
-                if commits_since_save >= 64 {
-                    state.snapshot = working.clone();
-                    self.save_state_and_compact(&state, &mut journal).await?;
-                    commits_since_save = 0;
+                if shape_matches || writes {
+                    self.append_journal(
+                        &mut journal,
+                        JournalRecord::Commit {
+                            path: plan.path.clone(),
+                        },
+                    )
+                    .await?;
+                    commits_since_save += 1;
+                    if commits_since_save >= 64 {
+                        state.snapshot = working.clone();
+                        self.save_state_and_compact(&state, &mut journal).await?;
+                        commits_since_save = 0;
+                    }
+                } else {
+                    // Shape-mismatched stale intent (FC4): drop it whole.
+                    self.append_journal(
+                        &mut journal,
+                        JournalRecord::DropIntent {
+                            path: plan.path.clone(),
+                        },
+                    )
+                    .await?;
                 }
             }
         }
