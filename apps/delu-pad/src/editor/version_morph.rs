@@ -8,7 +8,10 @@
 //! that stayed are painted once, from the newer shaped text, sliding from
 //! their old place to their new one; cut words paint from the older text at
 //! their old place fading out; added words paint from the newer text at
-//! their place fading in. Painting itself (slice 2) uses the glyph-flow
+//! their place fading in. The fades are phased (see [`SLIDE_START`]): cut
+//! words are gone before added words appear, and stayed words start sliding
+//! only once cut ink has dropped, so overlapping glyphs are never both
+//! above 0.45 opacity. Painting itself (slice 2) uses the glyph-flow
 //! hooks `paint_with_offsets` / `paint_rows_with_offsets_and_fade` with
 //! these tables, so no new vendor patch is needed.
 //!
@@ -167,8 +170,18 @@ pub(crate) struct MorphFrame {
     pub new: Vec<FrameUnit>,
 }
 
+/// The blend runs in phases, so no two glyphs that overlap in space are ever
+/// both above 0.45 opacity (the streaming-text rule: a moving or fading
+/// glyph never crosses other text at full ink). Cut words fade out over the
+/// first third (`1 - 3t`); stayed words hold still until `t = 0.2` and then
+/// slide (`(t - 0.2) / 0.8`), by when cut ink is at most 0.4; added words
+/// fade in over the second half (`2t - 1`). At `t = 0` and `t = 1` the frame
+/// is exactly the older resp. newer layout.
+pub(crate) const SLIDE_START: f32 = 0.2;
+
 /// What to paint for one block at blend `t` (0 is the older version, 1 the
 /// newer). Pure; `t` is clamped to 0..=1 (a non-finite `t` reads as 0).
+/// Opacities and the stayed-word slide follow the phase rule above.
 #[cfg_attr(
     all(target_family = "wasm", not(feature = "dev-seed")),
     expect(
@@ -178,11 +191,14 @@ pub(crate) struct MorphFrame {
 )]
 pub(crate) fn frame(block: &MorphBlock, t: f32) -> MorphFrame {
     let t = if t.is_finite() { t.clamp(0., 1.) } else { 0. };
-    let lerp_px = |a: Pixels, b: Pixels| px(f32::from(a) + (f32::from(b) - f32::from(a)) * t);
+    let lerp = |a: Pixels, b: Pixels, k: f32| px(f32::from(a) + (f32::from(b) - f32::from(a)) * k);
     let height = match block.how {
         How::Still => block.h_old,
-        _ => lerp_px(block.h_old, block.h_new),
+        _ => lerp(block.h_old, block.h_new, t),
     };
+    let slide = ((t - SLIDE_START) / (1. - SLIDE_START)).clamp(0., 1.);
+    let cut_opacity = (1. - 3. * t).clamp(0., 1.);
+    let added_opacity = (2. * t - 1.).clamp(0., 1.);
     let (mut old, mut new) = (Vec::new(), Vec::new());
     if matches!(block.how, How::Words | How::Opens | How::Closes) {
         for u in &block.units {
@@ -190,20 +206,20 @@ pub(crate) fn frame(block: &MorphBlock, t: f32) -> MorphFrame {
                 (Some(_), Some(n)) => new.push(FrameUnit {
                     range: n.clone(),
                     by: point(
-                        lerp_px(u.from.x, u.to.x) - u.to.x,
-                        lerp_px(u.from.y, u.to.y) - u.to.y,
+                        lerp(u.from.x, u.to.x, slide) - u.to.x,
+                        lerp(u.from.y, u.to.y, slide) - u.to.y,
                     ),
                     opacity: 1.,
                 }),
                 (Some(o), None) => old.push(FrameUnit {
                     range: o.clone(),
                     by: point(px(0.), px(0.)),
-                    opacity: 1. - t,
+                    opacity: cut_opacity,
                 }),
                 (None, Some(n)) => new.push(FrameUnit {
                     range: n.clone(),
                     by: point(px(0.), px(0.)),
-                    opacity: t,
+                    opacity: added_opacity,
                 }),
                 (None, None) => {}
             }
@@ -576,42 +592,47 @@ impl Element for MorphPreview {
         let crossfade = ready.block.how == How::Crossfade;
         let area = Bounds::new(bounds.origin, size(ready.width, ready.height));
         window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-            let mut paint_side = |lines: &[PreparedLine], units: &[FrameUnit], fade_all: f32| {
-                for pl in lines {
-                    let by = |byte: usize| -> Point<Pixels> {
-                        let abs = pl.base + byte;
-                        let i = units.partition_point(|u| u.range.end <= abs);
-                        units
-                            .get(i)
-                            .filter(|u| u.range.contains(&abs))
-                            .map_or(point(px(0.), px(0.)), |u| u.by)
-                    };
-                    let fade = |byte: usize| -> f32 {
-                        if crossfade {
-                            return fade_all;
-                        }
-                        let abs = pl.base + byte;
-                        let i = units.partition_point(|u| u.range.end <= abs);
-                        units
-                            .get(i)
-                            .filter(|u| u.range.contains(&abs))
-                            .map_or(1., |u| u.opacity)
-                    };
-                    let _ = pl.line.paint_rows_with_offsets_and_fade(
-                        bounds.origin,
-                        ready.lh,
-                        &pl.tops,
-                        TextAlign::Left,
-                        Some(area),
-                        &by,
-                        &fade,
-                        window,
-                        cx,
-                    );
-                }
-            };
-            paint_side(&ready.old_lines, &f.old, 1. - t);
-            paint_side(&ready.new_lines, &f.new, t);
+            // `fade_all` is the crossfade constant; `rest` is the fade for
+            // bytes no unit covers. The older side paints cut words only
+            // (stayed words paint once, from the newer shaping), so its
+            // rest fade is 0; the newer side covers every token, rest 1.
+            let mut paint_side =
+                |lines: &[PreparedLine], units: &[FrameUnit], fade_all: f32, rest: f32| {
+                    for pl in lines {
+                        let by = |byte: usize| -> Point<Pixels> {
+                            let abs = pl.base + byte;
+                            let i = units.partition_point(|u| u.range.end <= abs);
+                            units
+                                .get(i)
+                                .filter(|u| u.range.contains(&abs))
+                                .map_or(point(px(0.), px(0.)), |u| u.by)
+                        };
+                        let fade = |byte: usize| -> f32 {
+                            if crossfade {
+                                return fade_all;
+                            }
+                            let abs = pl.base + byte;
+                            let i = units.partition_point(|u| u.range.end <= abs);
+                            units
+                                .get(i)
+                                .filter(|u| u.range.contains(&abs))
+                                .map_or(rest, |u| u.opacity)
+                        };
+                        let _ = pl.line.paint_rows_with_offsets_and_fade(
+                            bounds.origin,
+                            ready.lh,
+                            &pl.tops,
+                            TextAlign::Left,
+                            Some(area),
+                            &by,
+                            &fade,
+                            window,
+                            cx,
+                        );
+                    }
+                };
+            paint_side(&ready.old_lines, &f.old, 1. - t, 0.);
+            paint_side(&ready.new_lines, &f.new, t, 1.);
         });
     }
 }
@@ -689,12 +710,98 @@ mod tests {
             let cut = opacity_of(&f.old, &ro[2]).expect("cat").opacity;
             let added = opacity_of(&f.new, &rn[2]).expect("dog").opacity;
             assert!(cut <= last_cut && added >= last_added, "t={t}");
-            assert!((cut - (1. - t)).abs() < 1e-6 && (added - t).abs() < 1e-6);
+            let want_cut = (1. - 3. * t).clamp(0., 1.);
+            let want_added = (2. * t - 1.).clamp(0., 1.);
+            assert!((cut - want_cut).abs() < 1e-6 && (added - want_added).abs() < 1e-6);
             last_cut = cut;
             last_added = added;
             // Stayed words never fade.
             let sat = opacity_of(&f.new, &rn[4]).expect("sat");
             assert!((sat.opacity - 1.).abs() < 1e-6);
+        }
+    }
+
+    /// The streaming rule, geometrically: at every sampled blend, no two
+    /// painted tokens whose boxes overlap in space are both above 0.45
+    /// opacity. Covers a word replaced in place (cut and added share a
+    /// slot) and a word deleted outright (the next stayed word slides
+    /// into its slot).
+    #[test]
+    fn overlapping_glyphs_never_both_above_point_45() {
+        // (old text, new text, old places x, new places x); a token's
+        // width is the distance to the next token's place (30 for the last).
+        let scenarios: &[(&str, &str, &[f32], &[f32])] = &[
+            (
+                "the maps we",
+                "the letters we",
+                &[0., 30., 40., 90., 100.],
+                &[0., 30., 40., 110., 120.],
+            ),
+            (
+                "the maps we",
+                "the we",
+                &[0., 30., 40., 90., 100.],
+                &[0., 30., 40.],
+            ),
+        ];
+        for &(old, new, po, pn) in scenarios {
+            let (ro, rn) = (word_token_ranges(old), word_token_ranges(new));
+            let at = |xs: &[f32]| -> Vec<Point<Pixels>> {
+                xs.iter().map(|&x| point(px(x), px(0.))).collect()
+            };
+            let block = build(
+                BlockId(1),
+                Some(old),
+                Some(new),
+                &at(po),
+                &at(pn),
+                px(20.),
+                px(20.),
+                true,
+            );
+            assert_eq!(block.how, How::Words, "{old:?} -> {new:?}");
+            let width = |xs: &[f32], i: usize| -> f32 { xs.get(i + 1).map_or(30., |n| n - xs[i]) };
+            for step in 0..=20 {
+                let t = step as f32 / 20.;
+                let f = frame(&block, t);
+                // Painted boxes: (x0, x1, opacity).
+                let mut boxes: Vec<(f32, f32, f32)> = Vec::new();
+                for u in &block.units {
+                    // Cut tokens paint from the older side; stayed tokens
+                    // paint once, from the newer (handled below). Boxes are
+                    // ink only: a whitespace token crossing another box
+                    // carries no glyphs to collide.
+                    if let (Some(r), None) = (&u.old, &u.new)
+                        && !old[r.clone()].trim().is_empty()
+                        && let Some(i) = ro.iter().position(|x| x == r)
+                    {
+                        let fu = opacity_of(&f.old, r);
+                        let op = fu.map_or(1., |fu| fu.opacity);
+                        let x0 = f32::from(u.from.x);
+                        boxes.push((x0, x0 + width(po, i), op));
+                    }
+                    if let Some(r) = &u.new
+                        && !new[r.clone()].trim().is_empty()
+                        && let Some(i) = rn.iter().position(|x| x == r)
+                    {
+                        let fu = opacity_of(&f.new, r).expect("new token painted");
+                        let x0 = f32::from(u.to.x + fu.by.x);
+                        boxes.push((x0, x0 + width(pn, i), fu.opacity));
+                    }
+                }
+                for a in 0..boxes.len() {
+                    for b in a + 1..boxes.len() {
+                        let (x0, x1, oa) = boxes[a];
+                        let (y0, y1, ob) = boxes[b];
+                        if x0 < y1 && y0 < x1 {
+                            assert!(
+                                !(oa > 0.45 && ob > 0.45),
+                                "{old:?} -> {new:?} at t={t}: boxes {a} ({oa}) and {b} ({ob}) overlap"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -755,7 +862,15 @@ mod tests {
         assert_eq!(opens.how, How::Opens);
         let mid = frame(&opens, 0.5);
         assert_eq!(mid.height, px(20.));
-        assert!(mid.new.iter().all(|u| (u.opacity - 0.5).abs() < 1e-6));
+        // Added words fade in over the second half only: at the midpoint
+        // the opening block is still empty, its height already halfway.
+        assert!(mid.new.iter().all(|u| u.opacity.abs() < 1e-6));
+        assert!(
+            frame(&opens, 1.)
+                .new
+                .iter()
+                .all(|u| (u.opacity - 1.).abs() < 1e-6)
+        );
 
         let closes = build(
             BlockId(1),
@@ -770,7 +885,14 @@ mod tests {
         assert_eq!(closes.how, How::Closes);
         let mid = frame(&closes, 0.5);
         assert_eq!(mid.height, px(20.));
-        assert!(mid.old.iter().all(|u| (u.opacity - 0.5).abs() < 1e-6));
+        // Cut words are gone by a third of the way (see SLIDE_START).
+        assert!(mid.old.iter().all(|u| u.opacity.abs() < 1e-6));
+        assert!(
+            frame(&closes, 0.)
+                .old
+                .iter()
+                .all(|u| (u.opacity - 1.).abs() < 1e-6)
+        );
 
         // Ineligible words crossfade even an opening block.
         let whole = build(

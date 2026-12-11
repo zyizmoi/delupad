@@ -32,6 +32,20 @@ pub fn wanted() -> bool {
 /// The panel's launch: field keys, Chinese labels and the bundled theme (never the library's
 /// preferences), then its window.
 pub fn run() {
+    // The web platform must match the app's (`web::run`): the default
+    // canvas fallback covers emoji only, so this panel's CJK labels would
+    // tofu-box instead of taking the browser's CJK fallback.
+    #[cfg(target_family = "wasm")]
+    let app = gpui::Application::with_platform(std::rc::Rc::new(
+        gpui_platform_web::WebPlatform::new_with_system_font(
+            false,
+            gpui_platform_web::WebBackendPreference::Auto,
+            gpui_platform_web::CanvasFontFallback::EmojiAndCjk,
+            crate::theme::SYSTEM_FONT,
+        ),
+    ))
+    .with_assets(crate::assets::Assets);
+    #[cfg(not(target_family = "wasm"))]
     let app = gpui_platform::application().with_assets(crate::assets::Assets);
     app.run(|cx: &mut App| {
         cx.set_cursor_hide_mode(CursorHideMode::Never);
