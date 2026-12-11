@@ -1122,8 +1122,13 @@ fn journal_intents_of(store: &dyn SyncStateStore, vault_id: &VaultId) -> Vec<ser
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| text.trim().parse().ok())
         .unwrap_or(0);
+    let base: u64 = futures::executor::block_on(store.get(&format!("journal/{vault_id}/base")))
+        .unwrap()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0);
     let mut intents: Vec<serde_json::Value> = Vec::new();
-    for seq in 0..counter {
+    for seq in base..counter {
         let key = format!("journal/{vault_id}/log/{seq:020}");
         let Some(bytes) = futures::executor::block_on(store.get(&key)).unwrap() else {
             continue;
@@ -3716,6 +3721,89 @@ fn missing_sealed_bytes_drop_pending_and_republish() {
     }
     assert_eq!(read_text(&vault_a, "a.md"), "a, first edit, second edit\n");
     assert!(copy_paths(&vault_a).is_empty());
+}
+
+/// FM3: a crash inside compaction must not lose the pending sealed
+/// manifest. Phase 0 simulates the crash after live records were
+/// re-appended but before the start marker moved; phase 1 after the
+/// marker moved but before old keys were deleted. Both recover by
+/// resending the sealed manifest.
+#[test]
+fn fm3_crash_in_compaction_preserves_pending_sealed() {
+    let _g = serial();
+    for phase in [0u64, 1u64] {
+        let h = Harness::new();
+        let secrets_a = MemorySecretStore::new();
+        let state_a = ProbeStore::default();
+        let vault_a = MemoryVault::new();
+        let mut rng_a = LcgRandom::new(11);
+        seed(&vault_a, "a.md", b"a\n");
+        let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+        let created = create_sync(&mut client_a);
+        let vault_id = created.session.vault_id;
+        let mut ea = eng(
+            &h,
+            &secrets_a,
+            &vault_a,
+            &state_a,
+            &mut rng_a,
+            RecordingHistory::default(),
+            "Laptop",
+            created.session,
+        );
+        round(&mut ea);
+        seed(&vault_a, "a.md", b"a, pending edit\n");
+        h.arm_manifest_failure();
+        assert!(
+            try_round(&mut ea).is_err(),
+            "publish fails, manifest pending"
+        );
+        // Locate the Sealed record and simulate compaction's append phase.
+        let counter: u64 =
+            futures::executor::block_on(state_a.get(&format!("journal/{vault_id}/seq")))
+                .unwrap()
+                .and_then(|b| String::from_utf8(b).ok())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(0);
+        let mut sealed_record: Option<Vec<u8>> = None;
+        for seq in 0..counter {
+            let key = format!("journal/{vault_id}/log/{seq:020}");
+            let bytes = futures::executor::block_on(state_a.get(&key))
+                .unwrap()
+                .unwrap_or_default();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            if value.get("Sealed").is_some() {
+                sealed_record = Some(bytes);
+            }
+        }
+        let sealed_record = sealed_record.expect("sealed record present");
+        futures::executor::block_on(state_a.put(
+            &format!("journal/{vault_id}/log/{counter:020}"),
+            &sealed_record,
+        ))
+        .unwrap();
+        futures::executor::block_on(state_a.put(
+            &format!("journal/{vault_id}/seq"),
+            (counter + 1).to_string().as_bytes(),
+        ))
+        .unwrap();
+        if phase == 1 {
+            // Marker moved past the old range; old keys not yet deleted.
+            futures::executor::block_on(state_a.put(
+                &format!("journal/{vault_id}/base"),
+                counter.to_string().as_bytes(),
+            ))
+            .unwrap();
+        }
+        tick(&h, 5_000);
+        let report = round(&mut ea);
+        assert!(
+            report.published.is_some(),
+            "phase {phase}: pending sealed manifest survived compaction crash: {report:?}"
+        );
+        assert!(report.conflicts.is_empty(), "phase {phase}: {report:?}");
+        assert_eq!(read_text(&vault_a, "a.md"), "a, pending edit\n");
+    }
 }
 
 /// RM7 (M1 remainder, FI1 order): the engine hash-checks the current
