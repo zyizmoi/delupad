@@ -1388,16 +1388,21 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         new_bytes: &[u8],
         expected_hash: &str,
         had_old: bool,
-    ) -> Result<bool, EngineError> {
-        let vault_path = VaultPath::new(path).map_err(|_| EngineError::BadState)?;
+    ) -> Result<Result<(), SkipReason>, EngineError> {
+        let vault_path = match VaultPath::new(path) {
+            Ok(p) => p,
+            Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+        };
         if had_old {
             let old_bytes = match self.vault.read(&vault_path).await {
                 Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
-                Ok(_) | Err(PortError::NotFound(_)) => return Ok(false),
-                Err(e) => return Err(e.into()),
+                Ok(_) | Err(PortError::NotFound(_)) => {
+                    return Ok(Err(SkipReason::ChangedDuringRound));
+                }
+                Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
             };
             if self.history.before_overwrite(path, &old_bytes).is_err() {
-                return Ok(false);
+                return Ok(Err(SkipReason::ChangedDuringRound));
             }
         }
         match self
@@ -1405,35 +1410,42 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             .write_if_unchanged(&vault_path, expected_hash, new_bytes)
             .await
         {
-            Ok(()) => Ok(true),
-            Err(PortError::Changed(_)) => Ok(false),
-            Err(e) => Err(e.into()),
+            Ok(()) => Ok(Ok(())),
+            Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
+            Err(_) => Ok(Err(SkipReason::UnwritablePath)),
         }
     }
 
     /// One conditional local delete (§7.6 order, FI1), same ordering
     /// as [`Self::write_path`]: apply-time bytes are hash-checked, the
     /// hook runs with them, then the conditional delete. An
-    /// already-absent file is the goal state (true, no hook).
-    async fn remove_path(&mut self, path: &str, expected_hash: &str) -> Result<bool, EngineError> {
-        let vault_path = VaultPath::new(path).map_err(|_| EngineError::BadState)?;
+    /// already-absent file is the goal state (Ok, no hook).
+    async fn remove_path(
+        &mut self,
+        path: &str,
+        expected_hash: &str,
+    ) -> Result<Result<(), SkipReason>, EngineError> {
+        let vault_path = match VaultPath::new(path) {
+            Ok(p) => p,
+            Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+        };
         let old_bytes = match self.vault.read(&vault_path).await {
             Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
-            Ok(_) => return Ok(false),
-            Err(PortError::NotFound(_)) => return Ok(true),
-            Err(e) => return Err(e.into()),
+            Ok(_) => return Ok(Err(SkipReason::ChangedDuringRound)),
+            Err(PortError::NotFound(_)) => return Ok(Ok(())),
+            Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
         };
         if self.history.before_remove(path, &old_bytes).is_err() {
-            return Ok(false);
+            return Ok(Err(SkipReason::ChangedDuringRound));
         }
         match self
             .vault
             .remove_if_unchanged(&vault_path, expected_hash)
             .await
         {
-            Ok(()) => Ok(true),
-            Err(PortError::Changed(_)) => Ok(false),
-            Err(e) => Err(e.into()),
+            Ok(()) => Ok(Ok(())),
+            Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
+            Err(_) => Ok(Err(SkipReason::UnwritablePath)),
         }
     }
 
@@ -1532,35 +1544,24 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         }
                         Err(e) => return Err(e),
                     };
-                    if !self.write_path(path, &bytes, &expected, had_old).await? {
-                        record_skip(
-                            skipped_dirty,
-                            skip_reasons,
-                            path,
-                            SkipReason::ChangedDuringRound,
-                        );
+                    match self.write_path(path, &bytes, &expected, had_old).await? {
+                        Ok(()) => {}
+                        Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
                     }
-                } else if old_file.is_some() && !self.remove_path(path, &expected).await? {
-                    record_skip(
-                        skipped_dirty,
-                        skip_reasons,
-                        path,
-                        SkipReason::ChangedDuringRound,
-                    );
+                } else if old_file.is_some() {
+                    if let Err(reason) = self.remove_path(path, &expected).await? {
+                        record_skip(skipped_dirty, skip_reasons, path, reason);
+                    }
                 }
                 Ok(())
             }
             PlannedAction::Merged(text) => {
-                if !self
+                match self
                     .write_path(path, text.as_bytes(), &expected, had_old)
                     .await?
                 {
-                    record_skip(
-                        skipped_dirty,
-                        skip_reasons,
-                        path,
-                        SkipReason::ChangedDuringRound,
-                    );
+                    Ok(()) => {}
+                    Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
                 }
                 Ok(())
             }
@@ -1599,36 +1600,26 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         }
                         Err(e) => return Err(e),
                     };
-                    if !self.write_path(copy_path, &copy_bytes, "", false).await? {
-                        // Refused copy write skips the whole unit (RC7/RM10):
-                        // note and copy are one plan; the note is never
-                        // pushed over the remote version.
-                        record_skip(
-                            skipped_dirty,
-                            skip_reasons,
-                            path,
-                            SkipReason::ChangedDuringRound,
-                        );
-                        record_skip(
-                            skipped_dirty,
-                            skip_reasons,
-                            copy_path,
-                            SkipReason::ChangedDuringRound,
-                        );
-                        return Ok(());
+                    match self.write_path(copy_path, &copy_bytes, "", false).await? {
+                        Ok(()) => {}
+                        Err(reason) => {
+                            // Refused copy write skips the whole unit (RC7/RM10):
+                            // note and copy are one plan; the note is never
+                            // pushed over the remote version.
+                            record_skip(skipped_dirty, skip_reasons, path, reason);
+                            record_skip(skipped_dirty, skip_reasons, copy_path, reason);
+                            return Ok(());
+                        }
                     }
                 }
-                if let Some(text) = merged_text
-                    && !self
+                if let Some(text) = merged_text {
+                    match self
                         .write_path(path, text.as_bytes(), &expected, had_old)
                         .await?
-                {
-                    record_skip(
-                        skipped_dirty,
-                        skip_reasons,
-                        path,
-                        SkipReason::ChangedDuringRound,
-                    );
+                    {
+                        Ok(()) => {}
+                        Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
+                    }
                 }
                 Ok(())
             }
@@ -1879,7 +1870,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let remote_files: BTreeMap<String, ManifestEntry> = remote
             .files
             .iter()
-            .filter(|(path, _)| is_synced(path))
+            .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())
             .map(|(p, e)| (p.clone(), e.clone()))
             .collect();
         let remote = ResolvedRemote {
@@ -2425,7 +2416,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let reader_base_all = crate::graph::entry_merge_snapshot(&graph, &folded.heads)?;
         let reader_base: BTreeMap<String, ManifestEntry> = reader_base_all
             .into_iter()
-            .filter(|(path, _)| is_synced(path))
+            .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())
             .collect();
         let mut intended = reader_base.clone();
         for (path, entry) in &remote.files {
