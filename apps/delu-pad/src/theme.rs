@@ -77,8 +77,12 @@ pub fn light<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// The colour to draw for light-look colour `c`: itself, or in dark mode its dark counterpart.
+/// The colour to draw for light-look colour `c`: itself, in dark mode its dark counterpart,
+/// or under Paper mode's ink (light look) its black-on-white counterpart.
 pub fn adapt(c: Hsla) -> Hsla {
+    if crate::design::paper::ink() && !dark() {
+        return paper_adapt(c);
+    }
     if !dark() {
         return c;
     }
@@ -93,6 +97,47 @@ pub fn adapt(c: Hsla) -> Hsla {
     let d = to_dark(c);
     ADAPTED.with(|m| m.borrow_mut().insert(key, d));
     d
+}
+
+/// Paper mode's ink for a light-look colour: Delu's tokens keep their exact paper values;
+/// the danger reds keep the spec's destructive ink; anything else is judged monochrome by
+/// OKLab lightness and chroma — a coloured accent or link becomes black, a pale fill the
+/// selection grey, a neutral the nearest paper grey. Colour alone never carries meaning here.
+fn paper_adapt(c: Hsla) -> Hsla {
+    if let Some(p) = delu::paper_of(c) {
+        return p;
+    }
+    let x = Rgba::from(c);
+    let rgb8 = |v: f32| (v * 255.).round() as u32;
+    let hex8 = (rgb8(x.r) << 16) | (rgb8(x.g) << 8) | rgb8(x.b);
+    let mut out: Hsla = gpui::rgb(match hex8 {
+        // The danger reds both bases draw text with (craft R500, feishu R400/R500).
+        0xe7000b | 0xf54a45 | 0xe22e28 => 0xb00020,
+        _ => {
+            let [l, oa, ob] = oklab(x.r, x.g, x.b);
+            let chroma = (oa * oa + ob * ob).sqrt();
+            if chroma >= 0.04 {
+                if l >= 0.80 { 0xbdbdbd } else { 0x000000 }
+            } else if l >= 0.95 {
+                0xffffff
+            } else if l >= 0.88 {
+                0xececec
+            } else if l >= 0.75 {
+                0xbdbdbd
+            } else if l >= 0.60 {
+                0x999999
+            } else if l >= 0.40 {
+                0x767676
+            } else if l >= 0.25 {
+                0x555555
+            } else {
+                0x000000
+            }
+        }
+    })
+    .into();
+    out.a = c.a;
+    out
 }
 
 /// Lightness mirrored in OKLab: white → L 0.23 (the page, #1c1c1c), the
@@ -214,6 +259,13 @@ pub fn under_white(fill: Hsla, min: f32) -> Hsla {
 /// as a highlight without lighting up like a lamp (it used to be the light page's pale colour, a
 /// bright block in the dark). Text on it keeps the dark page's ink, see `on_mark`.
 pub fn mark(c: Hsla) -> Hsla {
+    if crate::design::paper::ink() && !dark() {
+        // The paper highlight fill; the ink underline that tells it from a selection is
+        // painted with the highlight itself (delu_reader::marks).
+        let mut p = delu::paper(delu::Token::HlMark);
+        p.a = c.a;
+        return p;
+    }
     if !dark() {
         return c;
     }

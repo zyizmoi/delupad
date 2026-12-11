@@ -140,7 +140,6 @@ impl Paper {
     }
 
     /// The paper or black token set (Full only).
-    #[cfg_attr(not(test), expect(dead_code, reason = "slice 3 (paper ink) uses this"))]
     pub fn ink(self) -> bool {
         self == Paper::Full
     }
@@ -235,7 +234,6 @@ pub fn paged() -> bool {
 }
 
 /// The paper (light look) or black (dark look) token set (Paper On).
-#[cfg_attr(not(test), expect(dead_code, reason = "slice 3 (paper ink) uses this"))]
 pub fn ink() -> bool {
     current().ink()
 }

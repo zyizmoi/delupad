@@ -299,3 +299,41 @@ fn typing_off_the_page_steps_the_view(cx: &mut TestAppContext) {
     });
     restore();
 }
+
+/// Paper On in the light look: the page and the note's ink are black on white, with a
+/// document theme applied (the spec's slice-3 render test).
+#[gpui::test]
+fn paper_ink_draws_black_on_white(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let was_dark = crate::theme::dark();
+    crate::theme::set_dark(false);
+    crate::design::paper::set(PaperPref::On, PowerSignals::NONE);
+    let eq = |what: &str, got: gpui::Hsla, want: u32| {
+        let g = gpui::Rgba::from(got);
+        let q = |v: f32| (v * 255.).round() as u32;
+        assert_eq!((q(g.r) << 16) | (q(g.g) << 8) | q(g.b), want, "{what}");
+    };
+    eq(
+        "the page",
+        crate::delu_theme::color(crate::delu_theme::Token::Paper),
+        0xffffff,
+    );
+    eq(
+        "the ink",
+        crate::delu_theme::color(crate::delu_theme::Token::Ink),
+        0x000000,
+    );
+    eq(
+        "the note text",
+        crate::editor_theme::Theme::text(),
+        0x000000,
+    );
+    // The title's own colour if a theme sets one, else the body ink (render.rs's rule).
+    let title = crate::themes::active()
+        .color("title.color")
+        .unwrap_or_else(crate::editor_theme::Theme::text);
+    eq("the title", title, 0x000000);
+    crate::theme::set_dark(was_dark);
+    restore();
+}

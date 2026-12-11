@@ -217,6 +217,21 @@ pub(crate) fn paint_mark(
     window: &mut Window,
 ) {
     if kind == Kind::Highlight {
+        // Paper mode: the grey fill alone reads as a selection, so the writer's highlight
+        // gains a 1 px ink underline (spec section 4). Outside Paper mode highlights are
+        // plain text for the pointer and paint no line.
+        if crate::design::paper::ink() && !crate::theme::dark() {
+            let mut line = crate::delu_theme::color(crate::delu_theme::Token::Ink);
+            line.a *= fade;
+            for r in rects {
+                let font_h = px(font * 1.18);
+                let y = r.top() + (lh - font_h) / 2. + font_h - px(1.5);
+                window.paint_quad(fill(
+                    Bounds::new(point(r.left(), y), size(r.size.width, px(1.))),
+                    line,
+                ));
+            }
+        }
         return;
     }
     // phones and tablets: the writer's own note leaves no line under the text, only the gutter tile

@@ -30,31 +30,31 @@ Scale (desktop px): 11 micro, 13 UI, 13.5 margin note, 20 prose at 1.55 line hei
 
 ## 3. Colour tokens
 
-Anchor hue 85 (warm). No pure black or white. Hue stays fixed between themes; only lightness and chroma move. Dark elevation is a lighter surface, never a glow. Hex values are sRGB conversions for native code.
+Anchor hue 85 (warm). No pure black or white. Two exceptions: the paper set of Paper mode (black on white) and the black dark style (section 9 of `docs/plans/paper-mode.md`). Hue stays fixed between themes; only lightness and chroma move. Dark elevation is a lighter surface, never a glow. Hex values are sRGB conversions for native code.
 
-| Token | Role | Light | Dark |
-| --- | --- | --- | --- |
-| `--paper` | Editor surface | `oklch(97.5% 0.008 85)` `#f9f6f1` | `oklch(18.5% 0.008 80)` `#15120f` |
-| `--paper-2` | Sidebar, status strips | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(15.5% 0.008 80)` `#0e0c08` |
-| `--paper-3` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(24% 0.010 80)` `#221f1a` |
-| `--well` | Callout, quoted earlier note | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(22.5% 0.010 80)` `#1e1b17` |
-| `--raised` | Popovers, open note, inputs | `oklch(99% 0.005 85)` `#fdfcf8` | `oklch(22.5% 0.010 80)` `#1e1b17` |
-| `--rule` | Hairline dividers | `oklch(89% 0.012 85)` `#dedad2` | `oklch(26.5% 0.010 80)` `#282520` |
-| `--rule-2` | Borders of buttons and popovers | `oklch(80% 0.014 85)` `#c2bdb4` | `oklch(36% 0.012 80)` `#403d36` |
-| `--rule-3` | Borders that identify a control (inputs, switch track) | `oklch(62.5% 0.014 82)` `#8c877e` | `oklch(52% 0.012 80)` `#6d6861` |
-| `--ink` | Text, primary button fill | `oklch(21% 0.012 70)` `#1c1712` | `oklch(93% 0.008 85)` `#eae7e2` |
-| `--ink-2` | Secondary text, margin-note body | `oklch(37% 0.012 70)` `#443f39` | `oklch(80% 0.008 85)` `#c0bdb8` |
-| `--ink-3` | Meta text, icons, placeholders | `oklch(49.5% 0.012 75)` `#66615a` | `oklch(66% 0.010 85)` `#95928b` |
-| `--ink-4` | Disabled and decorative only | `oklch(68% 0.012 80)` `#9c9890` | `oklch(48% 0.010 85)` `#605d57` |
-| `--hl` | Brand highlighter: logo, Check me, callout glyph | `oklch(91% 0.17 108)` `#ede94e` | `oklch(88% 0.16 108)` `#e2df50` |
-| `--hl-edge` | Highlighter border and hover | `oklch(80% 0.17 108)` `#c9c510` | `oklch(88% 0.16 108)` `#e2df50` |
-| `--hl-mark` | The writer’s highlight fill in text | `oklch(92.5% 0.14 106)` `#f3ec76` | `oklch(44% 0.095 108)` `#585600` |
-| `--hl-ink` | Text on highlighter | `oklch(27% 0.05 108)` `#292807` | `oklch(24% 0.05 108)` `#222101` |
-| `--caret` | Text caret | `oklch(21% 0.012 70)` `#1c1712` | `oklch(88% 0.16 108)` `#e2df50` |
-| `--sel` | Text selection, neutral. Never pear: pear means highlighted | `oklch(86% 0.022 85)` `#d8d0c1` | `oklch(35% 0.018 80)` `#403a30` |
-| `--focus` | Focus ring | `oklch(21% 0.012 70)` `#1c1712` | `oklch(88% 0.16 108)` `#e2df50` |
-| destructive | Delete actions only (no mockup uses it) | `oklch(57.7% 0.245 27.3)` `#e7000b` | `oklch(70.4% 0.191 22.2)` `#ff6467` |
-| link | Links in prose (wikilinks stay a `--paper-3` chip in ink) | `oklch(42% 0.11 108)` `#545000` | pear, same as `--hl` |
+| Token | Role | Light | Dark | Paper |
+| --- | --- | --- | --- | --- |
+| `--paper` | Editor surface | `oklch(97.5% 0.008 85)` `#f9f6f1` | `oklch(18.5% 0.008 80)` `#15120f` | `#ffffff` |
+| `--paper-2` | Sidebar, status strips | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(15.5% 0.008 80)` `#0e0c08` | `#ffffff` |
+| `--paper-3` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(24% 0.010 80)` `#221f1a` | `#ececec` |
+| `--well` | Callout, quoted earlier note | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(22.5% 0.010 80)` `#1e1b17` | `#ffffff` |
+| `--raised` | Popovers, open note, inputs | `oklch(99% 0.005 85)` `#fdfcf8` | `oklch(22.5% 0.010 80)` `#1e1b17` | `#ffffff` |
+| `--rule` | Hairline dividers | `oklch(89% 0.012 85)` `#dedad2` | `oklch(26.5% 0.010 80)` `#282520` | `#999999` |
+| `--rule-2` | Borders of buttons and popovers | `oklch(80% 0.014 85)` `#c2bdb4` | `oklch(36% 0.012 80)` `#403d36` | `#767676` |
+| `--rule-3` | Borders that identify a control (inputs, switch track) | `oklch(62.5% 0.014 82)` `#8c877e` | `oklch(52% 0.012 80)` `#6d6861` | `#000000` |
+| `--ink` | Text, primary button fill | `oklch(21% 0.012 70)` `#1c1712` | `oklch(93% 0.008 85)` `#eae7e2` | `#000000` |
+| `--ink-2` | Secondary text, margin-note body | `oklch(37% 0.012 70)` `#443f39` | `oklch(80% 0.008 85)` `#c0bdb8` | `#000000` |
+| `--ink-3` | Meta text, icons, placeholders | `oklch(49.5% 0.012 75)` `#66615a` | `oklch(66% 0.010 85)` `#95928b` | `#555555` |
+| `--ink-4` | Disabled and decorative only | `oklch(68% 0.012 80)` `#9c9890` | `oklch(48% 0.010 85)` `#605d57` | `#767676` |
+| `--hl` | Brand highlighter: logo, Check me, callout glyph | `oklch(91% 0.17 108)` `#ede94e` | `oklch(88% 0.16 108)` `#e2df50` | `#000000` |
+| `--hl-edge` | Highlighter border and hover | `oklch(80% 0.17 108)` `#c9c510` | `oklch(88% 0.16 108)` `#e2df50` | `#000000` |
+| `--hl-mark` | The writer’s highlight fill in text | `oklch(92.5% 0.14 106)` `#f3ec76` | `oklch(44% 0.095 108)` `#585600` | `#e0e0e0` |
+| `--hl-ink` | Text on highlighter | `oklch(27% 0.05 108)` `#292807` | `oklch(24% 0.05 108)` `#222101` | `#ffffff` |
+| `--caret` | Text caret | `oklch(21% 0.012 70)` `#1c1712` | `oklch(88% 0.16 108)` `#e2df50` | `#000000` |
+| `--sel` | Text selection, neutral. Never pear: pear means highlighted | `oklch(86% 0.022 85)` `#d8d0c1` | `oklch(35% 0.018 80)` `#403a30` | `#bdbdbd` |
+| `--focus` | Focus ring | `oklch(21% 0.012 70)` `#1c1712` | `oklch(88% 0.16 108)` `#e2df50` | `#000000` |
+| destructive | Delete actions only (no mockup uses it) | `oklch(57.7% 0.245 27.3)` `#e7000b` | `oklch(70.4% 0.191 22.2)` `#ff6467` | `#b00020` |
+| link | Links in prose (wikilinks stay a `--paper-3` chip in ink) | `oklch(42% 0.11 108)` `#545000` | pear, same as `--hl` | `#000000` |
 
 Annotation kinds. Each has three steps: line (underline, glyph), tint (glyph tile, active anchor background), ink (label text).
 
