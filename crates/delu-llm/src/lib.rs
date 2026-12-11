@@ -74,11 +74,6 @@ impl RigClient {
     pub fn new(auth: Auth) -> Self {
         Self { auth }
     }
-
-    /// Replaces the credential (after an OAuth refresh).
-    pub fn set_auth(&mut self, auth: Auth) {
-        self.auth = auth;
-    }
 }
 
 impl LlmClient for RigClient {
