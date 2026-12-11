@@ -1,0 +1,62 @@
+#!/bin/sh
+# Runs the conformance client against the real Rust Worker in LOCAL
+# workerd (wrangler dev --local): no deploy, no account resource.
+# Usage: scripts/workerd-conformance.sh [PORT]   (default 8841)
+set -eu
+
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+PORT="${1:-${PORT:-8841}}"
+
+command -v worker-build >/dev/null 2>&1 || {
+  echo "worker-build not found: cargo install worker-build" >&2
+  exit 2
+}
+
+# Resolve a wrangler: PATH first, then the npx cache, then npx itself.
+if command -v wrangler >/dev/null 2>&1; then
+  WRANGLER=wrangler
+elif [ -x "$HOME/.npm/_npx/98216fe82ef7b7ed/node_modules/.bin/wrangler" ]; then
+  WRANGLER="$HOME/.npm/_npx/98216fe82ef7b7ed/node_modules/.bin/wrangler"
+else
+  WRANGLER="npx --yes wrangler"
+fi
+
+# The [build] command in wrangler.toml runs worker-build; run it here
+# too so a stale build/ can never pass for the current code.
+worker-build --release --features worker
+
+# Local-only secrets/vars for this run (removed on exit).
+cat > .dev.vars <<EOF
+DELU_SYNC_CHALLENGE_SECRET=1111111111111111111111111111111111111111111111111111111111111111
+DELU_SYNC_CREATION_SECRET=slice5-test-secret
+DELU_SYNC_ORIGIN=http://127.0.0.1:$PORT
+EOF
+
+LOG_FILE="$(mktemp -t delu-sync-workerd.XXXXXX.log)"
+cleanup() {
+  [ -n "${WPID:-}" ] && kill "$WPID" 2>/dev/null || true
+  rm -f .dev.vars
+}
+trap cleanup EXIT INT TERM
+
+# shellcheck disable=SC2086
+$WRANGLER dev --local --port "$PORT" --ip 127.0.0.1 >"$LOG_FILE" 2>&1 &
+WPID=$!
+
+# Wait (bounded) for the local server to answer.
+ready=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+  if node -e "fetch('http://127.0.0.1:$PORT/nope').then(() => process.exit(0)).catch(() => process.exit(1))" 2>/dev/null; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+if [ "$ready" != 1 ]; then
+  echo "workerd did not start; log follows:" >&2
+  cat "$LOG_FILE" >&2
+  exit 1
+fi
+
+SYNC_PORT="$PORT" SYNC_ORIGIN="http://127.0.0.1:$PORT" node tests/workerd_conformance.mjs

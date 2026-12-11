@@ -1,0 +1,4 @@
+# worker-build output and local wrangler state (never committed)
+build/
+.dev.vars
+.wrangler/

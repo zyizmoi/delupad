@@ -193,6 +193,11 @@ vendor *args:
 core-wasm *args:
     cargo xtask core-wasm "$@"
 
+
+# Delu Sync Worker conformance in local workerd (no deploy, no account):
+# builds the Worker, serves it locally, runs the HTTP cases.
+sync-worker port="8841":
+    sh crates/delu-sync-server/scripts/workerd-conformance.sh {{port}}
 # Delu evals against the mock baseline, as the CI's evals step runs them (evals/README.md).
 evals *args:
     cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
