@@ -2024,6 +2024,13 @@ impl Workspace {
             .update(cx, |f, cx| f.set_text("", cx));
         let f = self.reader.reply_field.focus_handle(cx);
         window.focus(&f, cx);
+        // a phone keyboard the drawer took down leaves the field focused without an IME; ask
+        // for it inside this gesture (the palette's B4 rule; a no-op off Android/iOS)
+        window.request_virtual_keyboard();
+        #[cfg(test)]
+        {
+            self.mobile.keyboard_requests = self.mobile.keyboard_requests.wrapping_add(1);
+        }
         self.reader_refresh(cx);
     }
 

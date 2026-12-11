@@ -4873,6 +4873,20 @@ impl EntityInputHandler for Editor {
         Some(self.head_text()?.encode_utf16().count())
     }
 
+    /// Prose: autocorrect, suggestions and sentence capitals on (design-notes 11.8).
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> TextInputConfiguration {
+        TextInputConfiguration {
+            autocorrect: true,
+            suggestions: true,
+            autocapitalize: Autocapitalize::Sentences,
+            ..Default::default()
+        }
+    }
+
     fn selected_text_range(
         &mut self,
         _: bool,

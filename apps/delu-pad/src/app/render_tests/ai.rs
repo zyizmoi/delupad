@@ -1061,6 +1061,47 @@ fn argue_back_opens_with_a_pointer_and_a_held_reply_opens_the_sheet(cx: &mut Tes
     }
 }
 
+/// F8 (android sweep): on the phone, Argue back focused the reply field without asking for
+/// the IME back, so the field showed a caret with no keyboard and typing reached nothing
+/// (the sibling note-field opener at glue.rs requests it; B4 rule). The request must fire
+/// inside the opening tap, at phone width.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn argue_back_asks_for_the_keyboard_on_the_phone(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let id = a_card(&ws, cx);
+    ready_remote(&ws, cx);
+    let _mock = fake_bridge(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(None, window, cx);
+        w.reader_select(Some(id.clone()), window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let asks = ws.read_with(cx, |w, _| w.mobile.keyboard_requests);
+    // The pill->begin_reply wiring is covered at 1440/820 above; here the opener itself:
+    // it must ask for the IME back inside the gesture (B4), or the phone field sits
+    // focused with no keyboard (F8, device-verified).
+    ws.update_in(cx, |w, window, cx| w.reader_begin_reply(&id, window, cx));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.replying.clone()),
+        Some(id.clone()),
+        "390: the reply field opens"
+    );
+    assert!(reply_focused(&ws, cx), "390: the reply field has the caret");
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.mobile.keyboard_requests,
+            asks + 1,
+            "390: Argue back asks for the IME back"
+        );
+    });
+}
+
 /// QA 50 P3-6: at 820 and 390 a tap on a margin glyph did nothing, and only a tap on the
 /// annotation's text line opened its card. The glyph has to be a hit area of its own.
 #[cfg(not(target_family = "wasm"))]

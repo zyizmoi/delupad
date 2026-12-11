@@ -4725,6 +4725,25 @@ mod tests {
         // Shorter text clamps the old offset.
         assert_eq!(hscroll(px(120.), px(120.), w, px(208.)), px(28.));
     }
+
+    /// F3b (android sweep): the IME composition carries a 1 px underline
+    /// (design-notes 11.8) under exactly the marked run, and no other run is
+    /// underlined for it.
+    #[test]
+    fn marked_run_is_underlined() {
+        let text = crate::model::RichText::plain("One linehouse");
+        let spec = super::TextSpec::body();
+        let runs = super::build_runs(&text, &spec, Some(&(8..13)), None);
+        let mut at = 0usize;
+        let mut underlined: Vec<String> = Vec::new();
+        for r in &runs {
+            if r.underline.is_some() {
+                underlined.push(text.text[at..at + r.len].to_owned());
+            }
+            at += r.len;
+        }
+        assert_eq!(underlined, vec!["house".to_owned()]);
+    }
 }
 
 #[cfg(test)]

@@ -127,6 +127,9 @@ pub struct TextField {
     pub wrap: bool,
     /// Enter and pasted newlines insert line breaks; Up/Down move by line.
     pub multiline: bool,
+    /// Keyboard assistance (autocorrect, suggestions, sentence capitals) for this field:
+    /// on for prose and replies, off for search, tags, paths and keys (design-notes 11.8).
+    pub suggestions: bool,
     pub mono: bool,
     /// Fonts by run (`TextSpec::font_runs`).
     pub font_runs: Option<crate::editor::text::FontRuns>,
@@ -236,6 +239,7 @@ impl TextField {
             align: Align::Left,
             wrap: false,
             multiline: false,
+            suggestions: true,
             mono: false,
             font_runs: None,
             font: None,
@@ -788,6 +792,23 @@ impl EntityInputHandler for TextField {
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         Some(self.text.encode_utf16().count())
+    }
+
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> TextInputConfiguration {
+        if self.suggestions {
+            TextInputConfiguration {
+                autocorrect: true,
+                suggestions: true,
+                autocapitalize: Autocapitalize::Sentences,
+                ..Default::default()
+            }
+        } else {
+            TextInputConfiguration::default()
+        }
     }
 
     fn selected_text_range(
