@@ -69,8 +69,18 @@ fn hsla(hex: u32) -> Hsla {
 }
 
 impl KindStyle {
-    /// The hue for the window's current look.
+    /// The hue for the window's current look. Under Paper mode's ink every kind is black on
+    /// white (line and ink black, tint white): the label, glyph and underline style already
+    /// tell the kinds apart, so colour carries nothing there.
     pub(crate) fn hue(&self) -> Hue {
+        if crate::design::paper::ink() && !crate::theme::dark() {
+            let black: Hsla = gpui::rgb(0x000000).into();
+            return Hue {
+                line: black,
+                tint: gpui::rgb(0xffffff).into(),
+                ink: black,
+            };
+        }
         let h = if crate::theme::dark() {
             self.hue.1
         } else {

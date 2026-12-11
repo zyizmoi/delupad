@@ -502,6 +502,20 @@ pub fn set_os_reduced(on: bool) {
         OS_REDUCED.store(on, Ordering::Relaxed);
     }
 }
+
+/// Android's "Remove animations" switch, as the system reports it: the animator duration
+/// scale is 0 when animations are removed and 1 (or more) otherwise. Pure, so the mapping
+/// is a test; the JNI read lives in `android/power.rs`.
+#[cfg_attr(
+    not(any(test, target_os = "android")),
+    expect(
+        dead_code,
+        reason = "android/power.rs reads it; other targets only test it"
+    )
+)]
+pub fn os_reduced_for_scale(scale: i32) -> bool {
+    scale == 0
+}
 /// Records the Motion setting (`settings::apply`).
 pub fn set_level(level: Level) {
     #[cfg(test)]
@@ -566,24 +580,32 @@ pub fn reflow_animates() -> bool {
     }
 }
 
-/// The level now: Off when the system asks for reduced motion (the hard override), else the setting.
+/// The level now: Off when the system asks for reduced motion (the hard override) or Paper
+/// mode holds still (Auto saving power, or On), else the setting.
 pub fn level() -> Level {
-    #[cfg(test)]
-    {
-        match TEST_LEVEL.with(Cell::get) {
-            Some(level) => level,
-            None => level_of(
-                TEST_OS_REDUCED.with(Cell::get),
-                Level::from_code(TEST_PREF.with(Cell::get)),
-            ),
+    let base = {
+        #[cfg(test)]
+        {
+            match TEST_LEVEL.with(Cell::get) {
+                Some(level) => level,
+                None => level_of(
+                    TEST_OS_REDUCED.with(Cell::get),
+                    Level::from_code(TEST_PREF.with(Cell::get)),
+                ),
+            }
         }
-    }
-    #[cfg(not(test))]
-    {
-        level_of(
-            OS_REDUCED.load(Ordering::Relaxed),
-            Level::from_code(PREF.load(Ordering::Relaxed)),
-        )
+        #[cfg(not(test))]
+        {
+            level_of(
+                OS_REDUCED.load(Ordering::Relaxed),
+                Level::from_code(PREF.load(Ordering::Relaxed)),
+            )
+        }
+    };
+    if super::paper::still() {
+        Level::Off
+    } else {
+        base
     }
 }
 /// What the system asks for, where the platform can say; false elsewhere.
@@ -1799,6 +1821,38 @@ mod tests {
         assert!(veil_opacity(Duration::from_millis(100), Level::Gentle).is_some());
         assert_eq!(veil_opacity(GENTLE_MAX, Level::Gentle), None);
         assert_eq!(veil_opacity(Duration::ZERO, Level::Off), None);
+    }
+
+    #[test]
+    fn paper_still_holds_the_level_off_whatever_the_setting() {
+        use crate::design::paper::{PaperPref, PowerSignals};
+        set_test_level(Some(Level::Playful));
+        assert_eq!(level(), Level::Playful);
+        // On: still, so Off even over a forced Playful.
+        assert!(crate::design::paper::set(PaperPref::On, PowerSignals::NONE));
+        assert_eq!(level(), Level::Off);
+        // Auto waiting: the setting's level again.
+        assert!(crate::design::paper::set(
+            PaperPref::Auto,
+            PowerSignals::NONE
+        ));
+        assert_eq!(level(), Level::Playful);
+        // Auto saving power: Off.
+        assert!(crate::design::paper::set_signals(PowerSignals {
+            low_power: Some(true),
+            hot: None,
+        }));
+        assert_eq!(level(), Level::Off);
+        set_test_level(None);
+        crate::design::paper::set(PaperPref::Auto, PowerSignals::NONE);
+    }
+
+    #[test]
+    fn the_android_duration_scale_maps_only_zero_to_reduced() {
+        assert!(os_reduced_for_scale(0));
+        assert!(!os_reduced_for_scale(1));
+        assert!(!os_reduced_for_scale(2));
+        assert!(!os_reduced_for_scale(-1));
     }
 
     const CURVES: [fn(f32) -> f32; 6] = [

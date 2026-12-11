@@ -738,6 +738,25 @@ impl Style {
         }
     }
     pub fn token(&self, name: &str) -> Hsla {
+        // Paper mode's ink set for the tokens that carry the note's reading (the rest fall
+        // through to `theme::adapt`, which judges monochrome by lightness there too).
+        if crate::design::paper::ink() && !crate::theme::dark() {
+            let hex = match name {
+                "text" | "link" | "link_hover" | "caret" | "code_text" | "primary" => {
+                    Some(0x000000)
+                }
+                "text_caption" | "text_placeholder" | "caption" | "code_line_number" => {
+                    Some(0x555555)
+                }
+                "block_placeholder" | "text_disabled" => Some(0x767676),
+                "selection" => Some(0xbdbdbd),
+                "danger" => Some(0xb00020),
+                _ => None,
+            };
+            if let Some(hex) = hex {
+                return gpui::rgb(hex).into();
+            }
+        }
         let i = TOKENS.iter().position(|t| *t == name).unwrap_or(0);
         self.tokens[i]
             .map(crate::theme::adapt)
@@ -748,14 +767,26 @@ impl Style {
         if self.palette.is_empty() {
             return None;
         }
-        self.palette
-            .get(&format!("{kind}.{name}"))
-            .copied()
-            .map(if kind == "highlight" {
-                crate::theme::mark
-            } else {
-                crate::theme::adapt
-            })
+        let found = self.palette.get(&format!("{kind}.{name}")).copied();
+        // Paper ink: a kind's line is black, its tint paper white with the rule border the
+        // card already draws; the label still names the kind (colour alone never carries it).
+        if crate::design::paper::ink() && !crate::theme::dark() {
+            return found.map(|c| {
+                let hex = match kind {
+                    "color" | "border" => 0x000000,
+                    "highlight" => return crate::theme::mark(c),
+                    _ => 0xffffff,
+                };
+                let mut out: Hsla = gpui::rgb(hex).into();
+                out.a = c.a;
+                out
+            });
+        }
+        found.map(if kind == "highlight" {
+            crate::theme::mark
+        } else {
+            crate::theme::adapt
+        })
     }
     /// The named colour this style draws: its own, else its base's.
     pub fn named(&self, kind: &str, name: &str) -> Option<Hsla> {

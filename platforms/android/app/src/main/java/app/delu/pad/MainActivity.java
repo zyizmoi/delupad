@@ -12,6 +12,7 @@ import android.view.Display;
 import android.view.WindowManager;
 
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -63,6 +64,20 @@ public class MainActivity extends GameActivity {
             return;
         }
         runOnUiThread(() -> callback.setEnabled(enabled));
+    }
+
+    /**
+     * The system bar icons' lightness, for the page the app draws under the transparent bars:
+     * light icons on a dark page, dark icons on a light one. Called from Rust when the look
+     * changes (android/bars.rs); the theme's windowLightStatusBar covers only the first paint.
+     */
+    public void setSystemBarIconsLight(boolean light) {
+        runOnUiThread(() -> {
+            WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            controller.setAppearanceLightStatusBars(light);
+            controller.setAppearanceLightNavigationBars(light);
+        });
     }
 
     /**

@@ -73,3 +73,55 @@ fn flag<'l>(env: &mut Env<'l>, obj: &JObject<'l>, method: &str) -> anyhow::Resul
         .z()
         .context("not a boolean")
 }
+
+/// The system's "Remove animations" switch: `Settings.Global.ANIMATOR_DURATION_SCALE` is 0
+/// when the user turned animations off (paper-mode spec slice 5). Fed to
+/// `motion::set_os_reduced` by the power refresh, so the app opens with Motion Off while
+/// the switch is on. `None` where it cannot be read.
+pub(crate) fn animations_off() -> Option<bool> {
+    use anyhow::Context as _;
+    let app = android_app()?;
+    let read = with_activity(&app, |env, activity| {
+        let resolver = env
+            .call_method(
+                activity,
+                jni_str!("getContentResolver"),
+                jni_sig!(() -> "android.content.ContentResolver"),
+                &[],
+            )
+            .context("getContentResolver")?
+            .l()
+            .context("resolver is not an object")?;
+        let key = env
+            .new_string("animator_duration_scale")
+            .context("alloc setting name")?;
+        let global = env
+            .find_class(jni_str!("android/provider/Settings$Global"))
+            .context("Settings.Global")?;
+        env.call_static_method(
+            &global,
+            jni_str!("getInt"),
+            jni_sig!((resolver: "android.content.ContentResolver", name: "java.lang.String", def: i32) -> i32),
+            &[JValue::Object(&resolver), JValue::Object(&key), JValue::Int(1)],
+        )
+        .context("getInt animator_duration_scale")?
+        .i()
+        .context("scale is not an int")
+    });
+    let off = match read {
+        Ok(scale) => Some(crate::design::motion::os_reduced_for_scale(scale)),
+        Err(e) => {
+            log::warn!("android: animator duration scale: {e:#}");
+            None
+        }
+    };
+    // One line per change (the refresh throttle keeps this to one read per 20 s).
+    static LAST: std::sync::Mutex<Option<Option<bool>>> = std::sync::Mutex::new(None);
+    if let Ok(mut last) = LAST.lock()
+        && *last != Some(off)
+    {
+        log::info!("android: animations off: {off:?}");
+        *last = Some(off);
+    }
+    off
+}

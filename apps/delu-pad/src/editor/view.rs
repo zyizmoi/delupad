@@ -551,7 +551,7 @@ impl Editor {
     }
 
     /// Blink timer tasks spawned (devtools tests: one per focus, not one per key).
-    #[cfg(all(test, feature = "devtools"))]
+    #[cfg(test)]
     pub fn blink_spawns(&self) -> u64 {
         self.blink_spawns
     }
@@ -922,11 +922,14 @@ impl Editor {
     /// sink and notifies the blink overlay alone (frames-rootcause): the editor entity is never
     /// dirtied by a blink, so its cached frame replays untouched.
     pub fn restart_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The first key after 20 s refreshes Paper mode's power signals (throttled there).
+        crate::settings::paper_refresh(cx);
         let was_visible = self.caret_sink.borrow().visible;
         self.caret_sink.borrow_mut().visible = true;
         self.blink_gen += 1;
-        // Screenshot comparisons need a steady caret.
-        if std::env::var_os("FDL_NOBLINK").is_some() {
+        // Screenshot comparisons need a steady caret; Paper mode's still caret too: shown,
+        // no blink task, so no frame is asked for after the key's own.
+        if std::env::var_os("FDL_NOBLINK").is_some() || crate::design::paper::still() {
             self.blink = None;
             self.blink_running = false;
             if !was_visible {
@@ -958,6 +961,7 @@ impl Editor {
                 cx.background_executor().timer(BLINK_HALF).await;
                 let step = this.update_in(cx, |e, window, cx| {
                     if !e.focus.is_focused(window)
+                        || crate::design::paper::still()
                         || (active_at_spawn && !window.is_window_active())
                     {
                         return Step::Stop;

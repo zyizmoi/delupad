@@ -673,24 +673,26 @@ fn a_second_press_on_the_doc_menu_trigger_closes_it_on_a_phone(cx: &mut TestAppC
 fn a_second_press_on_the_appearance_triggers_closes_them(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    // Taller than the usual 900: the Appearance column gained rows above the pickers
+    // (Dark style, Paper mode), pushing their anchors below a 900px fold.
     second_press_closes(
         &ws,
         cx,
-        (1360., 900.),
+        (1360., 1250.),
         |w| w.theme_anchor.get(),
         |w| w.theme_menu.is_some(),
     );
     second_press_closes(
         &ws,
         cx,
-        (1360., 900.),
+        (1360., 1250.),
         |w| w.font_anchors.borrow().get("ui").copied(),
         |w| w.font_menu_open(),
     );
     second_press_closes(
         &ws,
         cx,
-        (1360., 900.),
+        (1360., 1250.),
         |w| w.font_anchors.borrow().get("doc").copied(),
         |w| w.font_menu_open(),
     );

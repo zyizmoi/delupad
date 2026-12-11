@@ -123,9 +123,9 @@
   // hint for the loader, never a setting. Without it the OS look is the hint.
   try {
     const look = localStorage.getItem("delu.look");
-    if (look === "light" || look === "dark") {
+    if (look === "light" || look === "dark" || look === "black") {
       document.documentElement.dataset.look = look;
-      const paper = look === "dark" ? "#15120f" : "#f9f6f1";
+      const paper = look === "black" ? "#000000" : look === "dark" ? "#15120f" : "#f9f6f1";
       document.querySelectorAll('meta[name="theme-color"]').forEach(m => {
         m.removeAttribute("media");
         m.setAttribute("content", paper);
@@ -153,6 +153,8 @@
   html[data-look="light"], html[data-look="light"] body { background: #f9f6f1; }
   html[data-look="dark"], html[data-look="dark"] body { background: #15120f; }
   html[data-look="dark"] #status { color: #a8a29a; }
+  html[data-look="black"], html[data-look="black"] body { background: #000000; }
+  html[data-look="black"] #status { color: #a8a29a; }
   html[data-look="light"] #status { color: #6b716e; }
   #status:empty { display: none; }
 </style>

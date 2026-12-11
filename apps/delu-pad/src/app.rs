@@ -1198,6 +1198,7 @@ impl Workspace {
                 let _s = crate::devtools::span("activate");
                 if window.is_window_active() {
                     this.look_at_reminders(cx);
+                    crate::settings::paper_refresh(cx);
                     if let Some(id) = &this.current {
                         crate::quick_note::used(id, cx);
                     }
