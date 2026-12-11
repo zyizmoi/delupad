@@ -684,12 +684,31 @@ impl Document {
     /// assert_eq!(doc.remove_block(src, 1)?, "a\n\nc\n");
     /// # Ok::<(), delu_md::MdError>(())
     /// ```
+    ///
+    /// Only blank lines between blocks are removed with it. Text in the gap that is not a block
+    /// (a link reference definition such as `[ref]: https://x`) is kept.
+    ///
+    /// ```
+    /// let src = "a\n\n[r]: https://x\n\nb\n";
+    /// let doc = delu_md::parse(src);
+    /// assert_eq!(doc.remove_block(src, 0)?, "[r]: https://x\n\nb\n");
+    /// # Ok::<(), delu_md::MdError>(())
+    /// ```
     pub fn remove_block(&self, src: &str, index: usize) -> Result<String, MdError> {
         let b = self.checked(src, index)?;
         let range = if let Some(next) = self.blocks.get(index + 1) {
-            b.range.start..next.range.start
+            let gap = src
+                .get(b.range.end..next.range.start)
+                .ok_or(MdError::StaleDocument)?;
+            // The blank run right after the block goes with it; anything after that stays.
+            let blank = gap.len() - gap.trim_start().len();
+            b.range.start..b.range.end + blank
         } else if let Some(prev) = index.checked_sub(1).and_then(|p| self.blocks.get(p)) {
-            prev.range.end..b.range.end
+            let gap = src
+                .get(prev.range.end..b.range.start)
+                .ok_or(MdError::StaleDocument)?;
+            let blank = gap.len() - gap.trim_end().len();
+            b.range.start - blank..b.range.end
         } else {
             b.range.clone()
         };
