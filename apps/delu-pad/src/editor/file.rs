@@ -403,6 +403,14 @@ fn file_block_from_path(p: &Path) -> Option<Block> {
     Some(Block::new(BlockKind::File(f), RichText::default()))
 }
 
+/// Whether an attachment can be shown outside Delu Pad (Quick Look, the
+/// system's app for it, or its folder). Not on Android: a private file has no
+/// URI another app may read there, so the platform's reveal and open-with are
+/// no-ops and their buttons are hidden (V02-13).
+const fn opens_outside() -> bool {
+    !cfg!(target_os = "android")
+}
+
 /// Previews the attachment right away (the card's 预览, the video's play).
 fn open_listener(
     p: Option<PathBuf>,
@@ -725,7 +733,7 @@ impl R<'_> {
                                 Theme::bg_body()
                             })
                             .child(pic)
-                            .when(video, |d| {
+                            .when(video && opens_outside(), |d| {
                                 let l = open_listener(path.clone(), cx);
                                 d.child(
                                     div()
@@ -921,7 +929,7 @@ impl R<'_> {
                             .h(px(48.))
                             .flex()
                             .items_center()
-                            .child(btn),
+                            .when(opens_outside(), |d| d.child(btn)),
                     )
                     .children(recorder)
                     .on_mouse_down(MouseButton::Left, open_on_click)
@@ -967,6 +975,17 @@ impl Editor {
 
     /// 预览 (the eye, 全屏, a video's play): Quick Look, whatever the file is.
     pub(super) fn preview_file(&mut self, p: Option<&Path>, cx: &mut Context<Self>) {
+        // Android has no reveal or open-with (V02-13): the buttons are hidden, and a
+        // click on the card that would open the file says so instead.
+        if !opens_outside() {
+            return self.toast(
+                crate::settings::tr(
+                    "这台设备不能用其他应用打开附件",
+                    "Attachments can't be opened in another app on this device",
+                ),
+                cx,
+            );
+        }
         match p.filter(|p| p.fs_is_file()) {
             // Quick Look is the Mac's (`qlmanage`); elsewhere the system's own app for the file, or
             // the file shown in its folder when opening it would run a program
@@ -1205,7 +1224,7 @@ impl Editor {
                 window.prevent_default();
             });
         let mut widths = vec![];
-        if preview.is_some_and(|k| k != Kind::Audio) {
+        if preview.is_some_and(|k| k != Kind::Audio) && opens_outside() {
             let p = path.clone();
             bar = bar.child(
                 tool_btn("ftb-full")
