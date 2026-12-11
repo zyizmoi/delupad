@@ -188,24 +188,32 @@ pub fn parse_fingerprint_text(text: &str) -> Result<[u8; 16], Error> {
     Ok(out)
 }
 
-/// The enrolment signing key derived from the vault key:
-/// `HKDF(VK, "delu-enrol-v1")` seeds an Ed25519 keypair (§7.2). Only its public
-/// half is stored on the server; recovery enrols by signing a challenge with
-/// the private half, which only a client holding `VK` can derive.
+/// The enrolment signing key derived from the recovery wrapping key:
+/// `HKDF(wrapping_key, "delu-enrol-v1" || vault_id)` seeds an Ed25519
+/// keypair (§7.2, slice-2 review I1). Only its public half is stored on
+/// the server; recovery enrols by signing a challenge with the private
+/// half, which only a client holding the recovery key can derive — a
+/// removed device holding the vault key cannot, so revocation holds.
 ///
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails (an internal-lengths error).
-pub fn enrol_signing_key(vault_key: &VaultKey) -> Result<SigningKey, Error> {
-    let seed = Zeroizing::new(vault_key.derive(ENROL_LABEL)?);
+pub fn enrol_signing_key(wrapping_key: &[u8; 32], vault_id: VaultId) -> Result<SigningKey, Error> {
+    let mut info = Vec::with_capacity(ENROL_LABEL.len() + 16);
+    info.extend_from_slice(ENROL_LABEL);
+    info.extend_from_slice(&vault_id.as_bytes());
+    let seed = Zeroizing::new(hkdf32(wrapping_key, &info)?);
     Ok(SigningKey::from_bytes(&seed))
 }
 
-/// The enrolment public key for `vault_key` (`enrol_pub`, §7.2).
+/// The enrolment public key for a recovery wrapping key (`enrol_pub`, §7.2).
 ///
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails (an internal-lengths error).
-pub fn enrol_public_bytes(vault_key: &VaultKey) -> Result<[u8; 32], Error> {
-    Ok(signing_public_bytes(&enrol_signing_key(vault_key)?))
+pub fn enrol_public_bytes(wrapping_key: &[u8; 32], vault_id: VaultId) -> Result<[u8; 32], Error> {
+    Ok(signing_public_bytes(&enrol_signing_key(
+        wrapping_key,
+        vault_id,
+    )?))
 }
 
 /// The fixed recovery-enrolment message (§7.2, review M2):
@@ -227,18 +235,19 @@ pub fn enrolment_message(
     out
 }
 
-/// Signs a recovery-enrolment message with the enrolment key of `vault_key`.
+/// Signs a recovery-enrolment message with the enrolment key derived from
+/// the recovery wrapping key.
 ///
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails.
 pub fn sign_enrolment(
-    vault_key: &VaultKey,
+    wrapping_key: &[u8; 32],
     vault_id: VaultId,
     challenge: &[u8; 32],
     ed_pub: &[u8; 32],
     x25519_pub: &[u8; 32],
 ) -> Result<[u8; 64], Error> {
-    let key = enrol_signing_key(vault_key)?;
+    let key = enrol_signing_key(wrapping_key, vault_id)?;
     Ok(sign_bytes(
         &key,
         &enrolment_message(vault_id, challenge, ed_pub, x25519_pub),
@@ -323,13 +332,21 @@ mod tests {
     }
 
     #[test]
-    fn enrolment_key_is_stable_and_vk_bound() {
-        let vk = VaultKey::from_bytes([3; 32]);
+    fn enrolment_key_is_stable_and_recovery_bound() {
+        use crate::slot::{RecoveryKey, SlotParams, recovery_wrapping_key};
+        let cheap = SlotParams {
+            memory_kib: 16 * 1024,
+            iterations: 1,
+            lanes: 1,
+        };
+        let recovery = RecoveryKey::from_bytes([9; 16]);
+        let salt = [0u8; 16];
+        let wrapping = recovery_wrapping_key(&recovery, &salt, cheap).expect("wrapping");
         let vault = VaultId::from_bytes([1; 16]);
         let challenge = [9u8; 32];
         let (ed, x) = ([0xA1u8; 32], [0xB2u8; 32]);
-        let pubkey = enrol_public_bytes(&vk).expect("enrol pub");
-        let sig = sign_enrolment(&vk, vault, &challenge, &ed, &x).expect("sign");
+        let pubkey = enrol_public_bytes(&wrapping, vault).expect("enrol pub");
+        let sig = sign_enrolment(&wrapping, vault, &challenge, &ed, &x).expect("sign");
         assert_eq!(
             verify_enrolment(vault, &pubkey, &challenge, &ed, &x, &sig),
             Ok(())
@@ -354,8 +371,15 @@ mod tests {
             verify_enrolment(vault, &pubkey, &challenge, &x, &ed, &sig),
             Err(Error::BadSignature)
         );
-        let other = VaultKey::from_bytes([4; 32]);
-        assert_ne!(enrol_public_bytes(&other), Ok(pubkey));
+        // A different recovery key (or salt) derives a different enrolment key:
+        // holding the vault key alone no longer suffices to re-enrol (I1).
+        let other_recovery = RecoveryKey::from_bytes([8; 16]);
+        let other_wrapping =
+            recovery_wrapping_key(&other_recovery, &salt, cheap).expect("wrapping");
+        assert_ne!(enrol_public_bytes(&other_wrapping, vault), Ok(pubkey));
+        let other_salt_wrapping =
+            recovery_wrapping_key(&recovery, &[1u8; 16], cheap).expect("wrapping");
+        assert_ne!(enrol_public_bytes(&other_salt_wrapping, vault), Ok(pubkey));
     }
 
     #[test]

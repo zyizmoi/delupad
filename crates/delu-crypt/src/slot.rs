@@ -239,7 +239,16 @@ fn slot_aad(vault_id: VaultId, epoch: u16, params: SlotParams, salt: &[u8]) -> V
     out
 }
 
-fn wrap_key(
+/// The recovery wrapping key: `HKDF(Argon2id(recovery_key, salt), "delu-sync-slot-v1")`
+/// at `params`. This is the slot-unwrap key, and also the root from which
+/// the enrolment key derives (§7.2 review I1: enrolment authority comes
+/// from the recovery key, never from the vault key, so a removed device
+/// holding the vault key cannot re-enrol through recovery).
+///
+/// # Errors
+/// [`Error::SlotParamsOutOfRange`] for parameters Argon2 rejects,
+/// [`Error::Kdf`] if derivation fails.
+pub fn recovery_wrapping_key(
     recovery: &RecoveryKey,
     salt: &[u8],
     params: SlotParams,
@@ -253,6 +262,14 @@ fn wrap_key(
     Ok(Zeroizing::new(hkdf32(&*derived, SLOT_LABEL)?))
 }
 
+fn wrap_key(
+    recovery: &RecoveryKey,
+    salt: &[u8],
+    params: SlotParams,
+) -> Result<Zeroizing<[u8; 32]>, Error> {
+    recovery_wrapping_key(recovery, salt, params)
+}
+
 fn seal_with_params<R: RandomSource>(
     rng: &mut R,
     vault_id: VaultId,
@@ -260,7 +277,7 @@ fn seal_with_params<R: RandomSource>(
     recovery: &RecoveryKey,
     vault_key: &VaultKey,
     params: SlotParams,
-) -> Result<Vec<u8>, Error> {
+) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), Error> {
     params.validate()?;
     let mut salt = [0u8; SALT_LEN];
     rng.fill(&mut salt)?;
@@ -288,7 +305,7 @@ fn seal_with_params<R: RandomSource>(
     out.extend_from_slice(&epoch.to_be_bytes());
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&ciphertext);
-    Ok(out)
+    Ok((out, key))
 }
 
 /// Builds the recovery slot for `vault_key` at `epoch`, at the creation
@@ -303,7 +320,7 @@ fn seal_with_params<R: RandomSource>(
 /// let vault_key = VaultKey::from_bytes([3; 32]);
 /// let mut rng = SequenceRandomSource::repeated(1);
 /// let slot = seal_slot(&mut rng, vault, 1, &recovery, &vault_key)?;
-/// let (epoch, opened) = open_slot(vault, &recovery, &slot)?;
+/// let (epoch, opened, _wrapping) = open_slot(vault, &recovery, &slot)?;
 /// assert_eq!((epoch, opened), (1, vault_key));
 /// # Ok::<(), delu_crypt::Error>(())
 /// ```
@@ -317,14 +334,42 @@ pub fn seal_slot<R: RandomSource>(
     recovery: &RecoveryKey,
     vault_key: &VaultKey,
 ) -> Result<Vec<u8>, Error> {
-    seal_with_params(
+    Ok(seal_with_params(
         rng,
         vault_id,
         epoch,
         recovery,
         vault_key,
         SlotParams::CREATION,
-    )
+    )?
+    .0)
+}
+
+/// Builds the recovery slot and the matching `enrol_pub` in one draw, so
+/// the salt used for the slot is the salt the enrolment key derives from.
+/// `enrol_pub` is the public half of the enrolment key derived from the
+/// recovery wrapping key (§7.2 review I1) — never from the vault key.
+///
+/// # Errors
+/// [`Error::Random`] if the entropy source fails, [`Error::Kdf`] on
+/// derivation failure.
+pub fn seal_slot_with_enrol_pub<R: RandomSource>(
+    rng: &mut R,
+    vault_id: VaultId,
+    epoch: u16,
+    recovery: &RecoveryKey,
+    vault_key: &VaultKey,
+) -> Result<(Vec<u8>, [u8; 32]), Error> {
+    let (slot, wrapping) = seal_with_params(
+        rng,
+        vault_id,
+        epoch,
+        recovery,
+        vault_key,
+        SlotParams::CREATION,
+    )?;
+    let enrol_pub = crate::keys::enrol_public_bytes(&wrapping, vault_id)?;
+    Ok((slot, enrol_pub))
 }
 
 struct ParsedSlot {
@@ -399,7 +444,7 @@ pub fn open_slot(
     vault_id: VaultId,
     recovery: &RecoveryKey,
     slot: &[u8],
-) -> Result<(u16, VaultKey), Error> {
+) -> Result<(u16, VaultKey, Zeroizing<[u8; 32]>), Error> {
     let parsed = parse_slot(slot)?;
     parsed.params.validate()?;
     let key = wrap_key(recovery, &parsed.salt, parsed.params)?;
@@ -418,7 +463,7 @@ pub fn open_slot(
     );
     let mut vk = [0u8; 32];
     vk.copy_from_slice(&plaintext);
-    Ok((parsed.epoch, VaultKey::from_bytes(vk)))
+    Ok((parsed.epoch, VaultKey::from_bytes(vk), key))
 }
 
 #[cfg(test)]
@@ -437,7 +482,9 @@ mod tests {
         let recovery = RecoveryKey::from_bytes([9; 16]);
         let vk = VaultKey::from_bytes([3; 32]);
         let mut rng = SequenceRandomSource::new((0u8..=255).cycle().take(96).collect());
-        let slot = seal_with_params(&mut rng, vault, 1, &recovery, &vk, CHEAP).expect("seal slot");
+        let slot = seal_with_params(&mut rng, vault, 1, &recovery, &vk, CHEAP)
+            .expect("seal slot")
+            .0;
         (vault, recovery, vk, slot)
     }
 
@@ -446,7 +493,7 @@ mod tests {
         let (vault, recovery, vk, slot) = sealed();
         assert!(slot.len() <= SLOT_MAX_LEN);
         assert_eq!(
-            open_slot(vault, &recovery, &slot).map(|(e, k)| (e, k == vk)),
+            open_slot(vault, &recovery, &slot).map(|(e, k, _w)| (e, k == vk)),
             Ok((1, true))
         );
     }
