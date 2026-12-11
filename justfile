@@ -45,7 +45,7 @@ dev-release *args:
 dev-demo *args:
     env "$@" scripts/mac-demo.sh
 
-# Release build bundled as target/delu-mac/Delu Pad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip).
+# Release build bundled as target/delu-mac/Delu Pad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip). Opening needs DELU_HOME on a scratch library, or DELU_OWNER_REAL_LIBRARY=1 for the owner's real one.
 app *args:
     env OPEN=1 "$@" scripts/mac-app.sh
 
