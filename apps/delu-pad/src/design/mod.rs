@@ -77,7 +77,7 @@ pub mod menu;
 pub mod motion;
 pub mod scroll;
 #[cfg_attr(
-    target_arch = "wasm32",
+    all(target_arch = "wasm32", not(feature = "dev-seed")),
     expect(
         dead_code,
         reason = "native-only: the desktop toast draws its own close button"
@@ -116,7 +116,7 @@ pub use menu::{
 pub use scroll::ScrollBar;
 #[allow(unused_imports)]
 pub use toast::{Toast, ToastTone};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
 pub use toolbar::ToggleSize;
 pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
 
@@ -289,7 +289,7 @@ pub mod color {
 /// The option colours of 单选 / 多选 (shadcn has none; ours): Tailwind's 200 fill under its 800
 /// text, its 950 at 60% under the 400 / 500 in the dark.
 #[cfg_attr(
-    target_arch = "wasm32",
+    all(target_arch = "wasm32", not(feature = "dev-seed")),
     expect(
         dead_code,
         reason = "native-only: the chip palette colours desktop gallery rows; the browser reads theme tokens"
@@ -412,7 +412,7 @@ pub struct Geo {
     pub popover_gap: f32,
     /// Between the lines of a filter / sort panel.
     #[cfg_attr(
-        target_arch = "wasm32",
+        all(target_arch = "wasm32", not(feature = "dev-seed")),
         expect(
             dead_code,
             reason = "native-only: the browser's filter and sort panels do not use this geometry"
@@ -420,7 +420,7 @@ pub struct Geo {
     )]
     pub panel_gap: f32,
     #[cfg_attr(
-        target_arch = "wasm32",
+        all(target_arch = "wasm32", not(feature = "dev-seed")),
         expect(
             dead_code,
             reason = "native-only: the browser's filter and sort panels do not use this geometry"
