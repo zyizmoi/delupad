@@ -2777,8 +2777,12 @@ impl Element for RichTextElement {
         let showing_placeholder = self.text.is_empty();
         // The note page builds the mask's rows only (phase 2b); a whole-block caller builds
         // every row and keeps it in `CachedRows`, since a scroll or a blink reuses it instead
-        // of walking every line.
-        let windowed = self.window_rows;
+        // of walking every line. While a re-wrap table is active the block paints every row:
+        // its words paint at their last places, which the new layout's row window cannot know —
+        // windowing by the new rows dropped exactly the words streaming into view (and painted
+        // words whose new row was on screen from old places off it). Gliding blocks are capped
+        // (MAX_UNITS in reflow_anim), so the whole block is a screenful at most.
+        let windowed = self.window_rows && self.reflow.is_none();
         let (rows, tops, paint_window, build_first) = if windowed {
             let mask = window.content_mask().bounds;
             let (top, bottom) = (mask.top() - bounds.top(), mask.bottom() - bounds.top());
@@ -4724,6 +4728,25 @@ mod tests {
         assert_eq!(hscroll(px(300.), px(150.), w, px(0.)), px(58.));
         // Shorter text clamps the old offset.
         assert_eq!(hscroll(px(120.), px(120.), w, px(208.)), px(28.));
+    }
+
+    /// F3b (android sweep): the IME composition carries a 1 px underline
+    /// (design-notes 11.8) under exactly the marked run, and no other run is
+    /// underlined for it.
+    #[test]
+    fn marked_run_is_underlined() {
+        let text = crate::model::RichText::plain("One linehouse");
+        let spec = super::TextSpec::body();
+        let runs = super::build_runs(&text, &spec, Some(&(8..13)), None);
+        let mut at = 0usize;
+        let mut underlined: Vec<String> = Vec::new();
+        for r in &runs {
+            if r.underline.is_some() {
+                underlined.push(text.text[at..at + r.len].to_owned());
+            }
+            at += r.len;
+        }
+        assert_eq!(underlined, vec!["house".to_owned()]);
     }
 }
 

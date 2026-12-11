@@ -692,7 +692,7 @@ impl Theme {
         delu::color(Token::Rule)
     }
     pub fn code_line_number() -> Hsla {
-        delu::color(Token::Ink4)
+        delu::color(Token::Ink3)
     }
     /// Captions under media and code (weight 300).
     pub fn caption() -> Hsla {

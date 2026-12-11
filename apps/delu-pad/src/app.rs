@@ -896,6 +896,14 @@ pub struct Workspace {
     pub more_btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The 快捷键 drawer, and the help button's menu (open while hovered).
     pub shortcuts: bool,
+    /// Esc press identity (nav audit finding 6): bumped once per Esc
+    /// keystroke by the interceptor registered in `build_window`, which
+    /// runs before both the action and key-listener dispatch passes, so
+    /// one press has one identity on every platform and dispatch order.
+    /// `spent_press` is the press a handler already spent.
+    pub(crate) esc_press: u64,
+    pub(crate) spent_press: Option<u64>,
+    pub(crate) _esc_intercept: gpui::Subscription,
     pub(crate) focus: FocusHandle,
     pub(crate) save_task: Option<Task<()>>,
     /// Writes 最近打开 and 阅读位置 once switching documents stops (#324).
@@ -954,6 +962,8 @@ pub struct Workspace {
     /// The built-in "Network and privacy" guide, read-only, when the library has no such note (the
     /// viewer never imports one; owner decision, 5 Dec 2026).
     pub(crate) guide: Option<std::rc::Rc<Vec<crate::model::Block>>>,
+    /// The joyride tour's per-window state (joyride.rs); the seen flag itself is a preference.
+    pub(crate) joyride: crate::joyride::Tour,
     _subs: Vec<Subscription>,
 }
 
@@ -1068,6 +1078,18 @@ impl Workspace {
                 }
             });
         }
+        // One Esc press identity for the whole dispatch: interceptors run
+        // once per keystroke before both the action and key-listener passes.
+        let esc_weak = cx.entity().downgrade();
+        let esc_intercept = cx.intercept_keystrokes(move |event, _window, cx| {
+            if event.keystroke.key == "escape"
+                && let Some(w) = esc_weak.upgrade()
+            {
+                w.update(cx, |w, _cx| {
+                    w.esc_press = w.esc_press.wrapping_add(1);
+                });
+            }
+        });
         let frame = if !quick {
             Frame::Main
         } else if document.is_some() {
@@ -1101,11 +1123,13 @@ impl Workspace {
             let mut f =
                 TextField::new(crate::settings::tr("搜索或跳转…", "Search or jump to…"), cx);
             f.placeholder_color = Theme::text_disabled();
+            f.suggestions = false; // search: no autocorrect or suggestions (11.8)
             f
         });
         let settings_filter = cx.new(|cx| {
             let mut f = TextField::new(crate::settings::tr("搜索快捷键", "Search shortcuts"), cx);
             f.placeholder_color = Theme::text_disabled();
+            f.suggestions = false;
             f
         });
         let quick_field = |placeholder: &'static str, text: &str, cx: &mut Context<Self>| {
@@ -1448,6 +1472,9 @@ impl Workspace {
             more_btn_bounds: Rc::new(Cell::new(None)),
             native_sidebar: Default::default(),
             shortcuts: false,
+            esc_press: 0,
+            spent_press: None,
+            _esc_intercept: esc_intercept,
             folded_tops: Default::default(),
             expanded: HashSet::new(),
             show_all_folders: HashSet::new(),
@@ -1483,6 +1510,7 @@ impl Workspace {
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
             guide: None,
+            joyride: Default::default(),
             _subs: subs,
         };
         ws.sort();
@@ -2492,6 +2520,9 @@ impl Workspace {
         self.doc_menu = false;
         self.doc_sub = None;
         self.outline_sheet = false;
+        self.doc_sheet = None;
+        self.shell.lib_open = false;
+        self.gx.scope.open = false;
         cx.notify();
         true
     }
@@ -2936,6 +2967,22 @@ impl Workspace {
         true
     }
 
+    /// The current Esc press's identity, bumped once per Esc keystroke by
+    /// the interceptor registered in `build_window`.
+    fn esc_press_id(&self) -> u64 {
+        self.esc_press
+    }
+
+    /// Whether this press was already spent by an earlier handler.
+    fn esc_spent_here(&self) -> bool {
+        self.spent_press == Some(self.esc_press_id())
+    }
+
+    /// Spend this press (one layer per press, whichever handler is first).
+    fn esc_spend(&mut self) {
+        self.spent_press = Some(self.esc_press_id());
+    }
+
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
         #[cfg(feature = "perf-hud")]
@@ -2974,6 +3021,7 @@ impl Workspace {
             self.remember_scroll(cx);
             self.gx.note_connections = false;
             self.outline_sheet = false;
+            self.doc_sheet = None;
         }
         // One transient layer at a time (QA3): Settings replaces an open drawer instead of
         // opening behind it, where only the drawer's toggle could reach it.
@@ -3006,6 +3054,8 @@ impl Workspace {
         self.pref_menu = None;
         self.close_font_menu(cx);
         self.nav_menu = None;
+        self.shell.lib_open = false;
+        self.gx.scope.open = false;
         self.nav_here(cx);
         // The place Settings' exit row names. Kept for the exit: the step back moves the history
         // before the page fades, and the row keeps the name it had while the page was open.
@@ -4476,7 +4526,7 @@ impl Workspace {
         let outline_sheet = self.render_outline_sheet(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
         let doc_sheet = self.render_note_sheet(window, cx);
-        let history = self.render_history(cx);
+        let history = self.render_history(window, cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
         self.dialog_focus.sync(
             self.export_md.is_some()
@@ -4494,6 +4544,7 @@ impl Workspace {
         page_menus.extend(self.gx_scope_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
         page_menus.extend(self.consent_layer(window, cx));
+        page_menus.extend(self.joyride_layer(window, cx));
         let theme_menu = self.render_theme_menu(window, cx);
         let pref_menu = self.render_pref_menu(window, cx);
         let font_menu = self.render_font_menu(window, cx);
@@ -4669,7 +4720,7 @@ impl Workspace {
                         ))
                         .children(ghost)
                 })
-                .children(self.render_history_banner(cx))
+                .children(self.render_history_banner(window, cx))
                 .children(self.sync_banner(cx))
                 .children(self.consent_banner(cx))
                 .child({
@@ -5051,26 +5102,35 @@ impl Workspace {
                 cx.notify();
             }))
             .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
+                // An earlier handler already spent this press: one layer per press.
+                if ev.keystroke.key == "escape" && w.esc_spent_here() {
+                    cx.stop_propagation();
+                    return;
+                }
                 // Esc shuts the tablet's drawer and the phone's note sheet, the top layers there
                 if ev.keystroke.key == "escape" {
                     if w.close_shell_menus(cx) {
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
                     if w.mobile.drawer {
                         w.mobile.drawer = false;
                         cx.notify();
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
                     if w.close_connections(cx) {
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
                     if w.outline_sheet {
                         w.close_outline_sheet(cx);
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
@@ -5079,6 +5139,14 @@ impl Workspace {
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_select(None, window, cx);
+                        w.esc_spend();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.shortcuts {
+                        w.shortcuts = false;
+                        cx.notify();
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
@@ -5089,6 +5157,9 @@ impl Workspace {
                 {
                     // ↩ picked a row: its release doesn't click the focused trigger open again
                     crate::design::focus::eat_key_up();
+                    if ev.keystroke.key == "escape" {
+                        w.esc_spend();
+                    }
                     cx.stop_propagation();
                     return;
                 }
@@ -5116,11 +5187,13 @@ impl Workspace {
                 }
                 if ev.keystroke.key == "escape" && w.view == View::Graph {
                     w.gx_escape(window, cx);
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
                 // the caret is elsewhere (sidebar, header): Esc still stops a running Check me
                 if ev.keystroke.key == "escape" && w.reader_stop_run() {
+                    w.esc_spend();
                     cx.stop_propagation();
                     cx.notify();
                     return;
@@ -5128,6 +5201,7 @@ impl Workspace {
                 // Esc shuts the history list first
                 if ev.keystroke.key == "escape" && w.nav_menu.take().is_some() {
                     cx.notify();
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
@@ -5141,6 +5215,7 @@ impl Workspace {
                     if !w.settings_esc_layer(cx) {
                         w.close_surface(window, cx);
                     }
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
@@ -5151,6 +5226,7 @@ impl Workspace {
                     && !w.trash_days_menu
                 {
                     w.close_surface(window, cx);
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
@@ -5161,24 +5237,34 @@ impl Workspace {
                     && w.history.is_none()
                     && w.escape_to_page(window, cx)
                 {
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
                 // Esc on a phone's drilled-in submenu steps back one level, menu stays open
                 if ev.keystroke.key == "escape" && w.doc_menu && w.doc_sub_back(cx) {
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
-                if ev.keystroke.key == "escape"
-                    && (w.doc_sheet.is_some() || w.history.is_some() || w.doc_menu)
-                {
-                    w.doc_sheet = None;
-                    if w.history.is_some() {
-                        w.close_history(cx);
-                    }
+                // One layer at a time, as in the editor's capture handler below.
+                if ev.keystroke.key == "escape" && w.doc_sheet.is_some() {
+                    w.close_note_sheet(cx);
+                    w.esc_spend();
+                    cx.stop_propagation();
+                    return;
+                }
+                if ev.keystroke.key == "escape" && w.history.is_some() {
+                    w.close_history(cx);
+                    w.esc_spend();
+                    cx.stop_propagation();
+                    return;
+                }
+                if ev.keystroke.key == "escape" && w.doc_menu {
                     w.doc_menu_refocus |= w.doc_menu;
                     w.doc_menu = false;
                     w.doc_sub = None;
+                    w.esc_spend();
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -5190,9 +5276,16 @@ impl Workspace {
             // Esc is how it goes).
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Escape, window, cx| {
+                    // A spend already recorded for this press (the interceptor
+                    // bumped its identity before either dispatch pass) stands.
+                    if w.esc_spent_here() {
+                        cx.stop_propagation();
+                        return;
+                    }
                     // the tablet's drawer and the phone's sheet are the top layers: Esc shuts them
                     // before the editor can spend it selecting the paragraph behind; a menu over them goes first
                     if w.close_shell_menus(cx) {
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
@@ -5200,22 +5293,33 @@ impl Workspace {
                         w.mobile.drawer = false;
                         cx.stop_propagation();
                         cx.notify();
+                        w.esc_spend();
                         return;
                     }
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
                     if w.close_connections(cx) {
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
                     if w.outline_sheet {
                         w.close_outline_sheet(cx);
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
                     if w.doc_sheet.is_some() {
                         w.close_note_sheet(cx);
+                        w.esc_spend();
                         cx.stop_propagation();
+                        return;
+                    }
+                    if w.shortcuts {
+                        w.shortcuts = false;
+                        w.esc_spend();
+                        cx.stop_propagation();
+                        cx.notify();
                         return;
                     }
                     if w.view == View::Doc
@@ -5223,27 +5327,32 @@ impl Workspace {
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_select(None, window, cx);
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
                     // an open popover or menu has Esc before the editor does (Zed's order: the
                     // action of the focused context runs before any key listener)
                     if w.voice_key("escape", window, cx) {
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
                     // a running Check me stops before the editor takes Esc (it is billed while it runs)
                     if w.reader_stop_run() {
+                        w.esc_spend();
                         cx.stop_propagation();
                         cx.notify();
                         return;
                     }
                     // a row's menu (sidebar, folder page, right-click) or the 新建 menu: Esc shuts it first
                     if w.close_list_menus(window, cx) {
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
                     if w.doc_menu && w.doc_sub_back(cx) {
+                        w.esc_spend();
                         cx.stop_propagation();
                         return;
                     }
@@ -5251,6 +5360,7 @@ impl Workspace {
                         w.doc_menu_refocus |= w.doc_menu;
                         w.doc_menu = false;
                         w.doc_sub = None;
+                        w.esc_spend();
                         cx.stop_propagation();
                         cx.notify();
                     }
@@ -5266,6 +5376,11 @@ impl Workspace {
             )
             .capture_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
+                if k.key == "escape" && w.esc_spent_here() {
+                    // The action handler already spent this press.
+                    cx.stop_propagation();
+                    return;
+                }
                 // The palette's first frame has not come yet: a printable key goes into its field,
                 // not into the note behind it (B3-17). Once the field has the keys, this is off.
                 if w.search_open
@@ -5286,18 +5401,40 @@ impl Workspace {
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.consent_key(k.key.as_str(), cx)
                 {
+                    if k.key == "escape" {
+                        w.esc_spend();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                // The tour's keys (consent above it, handled just above), except
+                // Esc while the shortcuts drawer is open: the drawer is the
+                // higher layer there and closes first (one layer per press).
+                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && !(k.key == "escape" && w.shortcuts && w.view == View::Doc)
+                    && w.joyride_key(k.key.as_str(), window, cx)
+                {
+                    if k.key == "escape" {
+                        w.esc_spend();
+                    }
                     cx.stop_propagation();
                     return;
                 }
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.voice_key(k.key.as_str(), window, cx)
                 {
+                    if k.key == "escape" {
+                        w.esc_spend();
+                    }
                     cx.stop_propagation();
                     return;
                 }
                 let undo = ev.keystroke.modifiers.secondary(cx)
                     && matches!(ev.keystroke.key.as_str(), "z" | "y");
                 if w.store.file_task_busy() || (w.file_history.busy && !undo) {
+                    if k.key == "escape" {
+                        w.esc_spend();
+                    }
                     cx.stop_propagation();
                     return;
                 }
@@ -5305,16 +5442,19 @@ impl Workspace {
                 // before it reaches the read-only key handler.
                 if ev.keystroke.key == "escape" && w.preview.is_some() {
                     w.exit_preview(cx);
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
                 if ev.keystroke.key == "escape" && w.history.is_some() {
                     w.close_history(cx);
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
                 if ev.keystroke.key == "escape" && w.has_card_drag() {
                     w.cancel_card_drag(cx);
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
@@ -5322,6 +5462,7 @@ impl Workspace {
                     && (w.folder_drag.active.is_some() || w.folder_drag.pins.active.is_some())
                 {
                     w.end_folder_drag(true, cx);
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
@@ -5336,6 +5477,15 @@ impl Workspace {
                     w.after_save = None;
                     w.export_md = None;
                     w.import_apps = None;
+                    w.esc_spend();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                // Esc shuts the Keyboard shortcuts drawer (finding 10).
+                if ev.keystroke.key == "escape" && w.shortcuts && w.view == View::Doc {
+                    w.shortcuts = false;
+                    w.esc_spend();
                     cx.stop_propagation();
                     cx.notify();
                     return;
@@ -5350,6 +5500,7 @@ impl Workspace {
                         .is_some_and(|e| e.read(cx).focus.is_focused(window))
                 {
                     w.leave_focus(window, cx);
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
@@ -5359,6 +5510,7 @@ impl Workspace {
                     && w.rename.is_none()
                     && w.close_list_menus(window, cx)
                 {
+                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }
@@ -5370,6 +5522,7 @@ impl Workspace {
                     return;
                 }
                 w.batch = None;
+                w.esc_spend();
                 cx.stop_propagation();
                 cx.notify();
             }))
