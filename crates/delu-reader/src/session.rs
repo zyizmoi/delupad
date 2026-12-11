@@ -17,7 +17,7 @@ use crate::blocks::{BlockRef, BlockTracker, reviewable};
 use crate::error::ReaderError;
 use crate::locate::locate_quote;
 use crate::reply::{accept_reply, build_reply_request};
-use crate::retrieve::{Earlier, MAX_EARLIER, retrieve};
+use crate::retrieve::{Earlier, KeywordIndex, MAX_EARLIER};
 use crate::run::{PendingRun, RunOutcome, from_kind, to_kind, to_new_annotation};
 use crate::semantic::{QuoteMemory, SemanticIndex};
 
@@ -149,6 +149,8 @@ pub struct ReaderSession<L> {
     embedder: Option<Arc<dyn Embedder>>,
     /// Built on the first retrieval that uses `embedder`.
     semantic: Mutex<Option<SemanticIndex>>,
+    /// Keywords per note for retrieval without embeddings, re-read only when a note changes.
+    keywords: Mutex<KeywordIndex>,
 }
 
 impl<L> std::fmt::Debug for ReaderSession<L> {
@@ -174,6 +176,7 @@ impl<L: LlmClient> ReaderSession<L> {
             meta: BTreeMap::new(),
             embedder: None,
             semantic: Mutex::new(None),
+            keywords: Mutex::new(KeywordIndex::default()),
         }
     }
 
@@ -195,8 +198,8 @@ impl<L: LlmClient> ReaderSession<L> {
     }
 
     /// True when a block of another note is strongly related to `text`
-    /// ([`STRONG_SIMILARITY`]). Only with embeddings: the keyword fallback parses every note per
-    /// call, which is too much to run for each settled paragraph.
+    /// ([`STRONG_SIMILARITY`]). Only with embeddings: shared keywords are too coarse to call a
+    /// block strongly related, and this runs for each settled paragraph.
     fn strongly_related<V: Vault, C: Clock, I: IdGen>(
         &self,
         ws: &Workspace<V, C, I>,
@@ -211,6 +214,13 @@ impl<L: LlmClient> ReaderSession<L> {
         index.strongest(ws, path, text) >= STRONG_SIMILARITY
     }
 
+    /// True when a run of a note may carry passages of other notes: `contradiction` is enabled
+    /// and not muted in the note. Off, no earlier note is searched or sent (C09-01).
+    fn wants_earlier(&self, enabled: &[Kind], key: &NoteId, now: u64) -> bool {
+        enabled.contains(&Kind::Contradiction)
+            && !self.feedback.is_muted(key, Kind::Contradiction, now)
+    }
+
     fn related<V: Vault, C: Clock, I: IdGen>(
         &self,
         ws: &Workspace<V, C, I>,
@@ -222,7 +232,10 @@ impl<L: LlmClient> ReaderSession<L> {
             let index = slot.get_or_insert_with(|| SemanticIndex::new(Arc::clone(e)));
             return index.retrieve(ws, path, blocks, MAX_EARLIER);
         }
-        retrieve(ws, path, blocks, MAX_EARLIER)
+        self.keywords
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retrieve(ws, path, blocks, MAX_EARLIER)
     }
 
     /// Starts from a saved feedback ledger. Feedback filed under a note's path (from before
@@ -288,11 +301,6 @@ impl<L: LlmClient> ReaderSession<L> {
         if let Some(st) = self.notes.get_mut(path) {
             st.engine.record_remote(block, content_hash, signals);
         }
-    }
-
-    /// Sets which tier each task runs on. Providers without a tier map ignore it.
-    pub fn set_tiers(&mut self, tiers: TierSettings) {
-        self.tiers = tiers;
     }
 
     /// The model and effort for `task`: the tier's model where the provider has a tier map,
@@ -639,12 +647,15 @@ impl<L: LlmClient> ReaderSession<L> {
         // Local retrieval runs before the gate: a paragraph the decision model would skip still
         // asks for contradiction when an earlier note is strongly related (it cannot see them).
         // Once per text of a block; embeddings only, so no model call and no tokens.
-        let looked: Vec<(VaultPath, delu_ai::BlockId, u64, bool)> = self
+        let this: &Self = self;
+        let looked: Vec<(VaultPath, delu_ai::BlockId, u64, bool)> = this
             .notes
             .iter()
             .flat_map(|(p, st)| {
-                st.engine.blocks_for_related(now).into_iter().map(|b| {
-                    let strong = self.strongly_related(ws, p, &b.text);
+                // With contradiction off or muted no other note is searched at all.
+                let wanted = this.wants_earlier(&st.engine.settings().enabled_kinds, &st.key, now);
+                st.engine.blocks_for_related(now).into_iter().map(move |b| {
+                    let strong = wanted && this.strongly_related(ws, p, &b.text);
                     (
                         p.clone(),
                         b.block_id,
@@ -698,10 +709,34 @@ impl<L: LlmClient> ReaderSession<L> {
                 }
             }
         }
-        let earlier = self.related(ws, path, &plan.blocks);
+        let st = self.notes.get(path);
+        // Passages of other notes are sent only to ground contradictions: none when the kind is
+        // off or muted in this note (C09-01).
+        let earlier = if st.is_some_and(|st| {
+            self.wants_earlier(
+                &st.engine.settings().enabled_kinds,
+                &plan.note_id,
+                plan.started_at_ms,
+            )
+        }) {
+            self.related(ws, path, &plan.blocks)
+        } else {
+            Vec::new()
+        };
+        // The text each block had when it was last read, for the word diff of an edited block.
+        let previous: Vec<BlockText> = st.map_or_else(Vec::new, |st| {
+            plan.blocks
+                .iter()
+                .filter_map(|b| {
+                    st.engine
+                        .reviewed_text(&b.block_id)
+                        .map(|t| BlockText::new(b.block_id.clone(), t))
+                })
+                .collect()
+        });
         // The gate cannot see earlier notes, so it never asks for contradictions: ask for them
         // here, whenever retrieval put an earlier block in the prompt.
-        if let Some(st) = self.notes.get(path) {
+        if let Some(st) = st {
             plan.request_contradiction(&st.engine.settings().enabled_kinds, !earlier.is_empty());
         }
         let task = if plan.manual {
@@ -714,6 +749,7 @@ impl<L: LlmClient> ReaderSession<L> {
         plan.min_severity_auto = self.min_severity_for(task);
         let request = build_prompt(&PromptInput {
             model,
+            // The run's kinds go in the volatile tail, so they never change the cached prefix.
             enabled_kinds: plan.kinds.clone(),
             language: None,
             max_per_block: plan.max_per_block,
@@ -722,7 +758,7 @@ impl<L: LlmClient> ReaderSession<L> {
             note: snapshot.clone(),
             earlier: earlier.iter().map(|e| e.block.clone()).collect(),
             review: plan.blocks.clone(),
-            previous: Vec::new(),
+            previous,
             // A different model per tier has its own cache prefix, so the TTL follows the provider.
             cache_ttl: if self.model.provider.capabilities().one_hour_cache {
                 delu_ai::CacheTtl::OneHour
@@ -818,18 +854,20 @@ impl<L: LlmClient> ReaderSession<L> {
             }
         };
         st.engine.run_completed(run_id);
-        // Cards already shown while the reply streamed count against the run's cap.
-        let shown = st
+        // Cards already shown while the reply streamed count against the run's cap, and against
+        // each paragraph's cap (C09-05).
+        let (shown, per_block) = st
             .streaming
             .take()
             .filter(|(id, _, _)| *id == run_id)
-            .map_or(0, |(_, n, _)| n);
+            .map_or((0, BTreeMap::new()), |(_, n, b)| (n, b));
         let budget = if shown == 0 {
             usize::MAX
         } else {
             run.plan.max_per_run.saturating_sub(shown)
         };
-        self.store(ws, &path, &run, &validated, budget).await
+        self.store(ws, &path, &run, &validated, budget, per_block)
+            .await
     }
 
     /// Shows one card of a reply that is still arriving (see [`delu_ai::CardStream`]): `card` is the
@@ -886,7 +924,10 @@ impl<L: LlmClient> ReaderSession<L> {
         if validated.is_empty() {
             return Ok(Vec::new());
         }
-        let made = match self.store(ws, &path, run, &validated, 1).await? {
+        let made = match self
+            .store(ws, &path, run, &validated, 1, per_block.clone())
+            .await?
+        {
             RunOutcome::Created(v) => v,
             _ => Vec::new(),
         };
@@ -910,7 +951,9 @@ impl<L: LlmClient> ReaderSession<L> {
         Ok(made)
     }
 
-    /// Anchors and stores validated annotations, at most `budget` of them.
+    /// Anchors and stores validated annotations, at most `budget` of them, and never more than
+    /// the run's `max_per_block` on one paragraph counting `per_block` (cards this run already
+    /// showed while it streamed).
     async fn store<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &mut Workspace<V, C, I>,
@@ -918,6 +961,7 @@ impl<L: LlmClient> ReaderSession<L> {
         run: &PendingRun,
         validated: &[delu_ai::ValidatedAnnotation],
         budget: usize,
+        mut per_block: BTreeMap<delu_ai::BlockId, usize>,
     ) -> Result<RunOutcome, ReaderError> {
         let located = self.locate_all(ws, path, validated);
         if located.iter().all(Option::is_none) {
@@ -971,6 +1015,9 @@ impl<L: LlmClient> ReaderSession<L> {
                 break;
             }
             let Some(range) = range else { continue };
+            if per_block.get(&va.block_id).copied().unwrap_or(0) >= run.plan.max_per_block {
+                continue;
+            }
             if !quoted.insert(va.quote.trim().to_owned()) {
                 continue;
             }
@@ -982,6 +1029,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 continue;
             }
             held.extend(slot);
+            *per_block.entry(va.block_id.clone()).or_insert(0) += 1;
             let new = to_new_annotation(va, &run.request.model, range);
             let id = ws.add_annotation(path, new).await?;
             self.meta.insert(

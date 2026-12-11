@@ -766,6 +766,68 @@ fn a_contradiction_with_an_earlier_note_carries_its_source() {
     });
 }
 
+/// C09-01: with contradiction off, or muted for the note, no passage of another note leaves the
+/// device: retrieval does not run and the request carries no `<earlier>` block.
+#[test]
+fn no_earlier_note_is_sent_when_contradiction_is_off_or_muted() {
+    block_on(async {
+        let earlier = "# Earlier\n\nSome notes.\n\nMinimum parking mandates raise housing costs for renters.\n";
+        let text = "Minimum parking mandates do not raise housing costs for renters. It is worth saying that again because the claim keeps coming up in every discussion I have had this year.";
+        let path = p("essay.md");
+        let no_earlier = |run: &delu_reader::PendingRun| {
+            assert_eq!(run.earlier().count(), 0);
+            for m in &run.request().messages {
+                assert!(
+                    !m.joined_text().contains("<earlier note_id"),
+                    "{}",
+                    m.joined_text()
+                );
+            }
+        };
+
+        // Off in settings: automatic run and Check me.
+        let mut ws = open(&[("Earlier.md", earlier), ("essay.md", DRAFT)]);
+        let llm = Arc::new(MockLlm::new());
+        let settings = ReaderSettings {
+            enabled_kinds: Kind::ALL
+                .iter()
+                .copied()
+                .filter(|k| *k != Kind::Contradiction)
+                .collect(),
+            ..ReaderSettings::default()
+        };
+        let mut r = session(&llm, settings);
+        r.open_note(&ws, &path).unwrap();
+        write_block(&mut ws, &mut r, &path, 1, text, 1_000).await;
+        let run = r.tick(&ws, 2_000, ENV).remove(0);
+        no_earlier(&run);
+        drop(r.run(&mut ws, run, 2_000).await.unwrap());
+        write_block(&mut ws, &mut r, &path, 1, &format!("{text} Again."), 3_000).await;
+        let run = r
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 3_000)
+            .unwrap();
+        no_earlier(&run);
+
+        // Muted in this note by three dismissals in a row.
+        let mut ws = open(&[("Earlier.md", earlier), ("essay.md", DRAFT)]);
+        let mut fb = Feedback::default();
+        for (i, fp) in ["a", "b", "c"].iter().enumerate() {
+            fb.record(
+                &delu_ai::NoteId::new("essay.md"),
+                Kind::Contradiction,
+                fp,
+                delu_ai::FeedbackAction::Dismiss,
+                i as u64,
+            );
+        }
+        let mut r = session(&llm, ReaderSettings::default()).with_feedback(fb);
+        r.open_note(&ws, &path).unwrap();
+        write_block(&mut ws, &mut r, &path, 1, text, 1_000).await;
+        let run = r.tick(&ws, 2_000, ENV).remove(0);
+        no_earlier(&run);
+    });
+}
+
 #[test]
 fn a_contradiction_cites_the_note_id_once_the_earlier_note_has_one() {
     block_on(async {
@@ -849,6 +911,61 @@ fn first_block_id(ws: &Ws, path: &VaultPath, index: usize) -> String {
     let mut probe = session(&Arc::new(MockLlm::new()), ReaderSettings::default());
     probe.open_note(ws, path).unwrap();
     probe.block_id(path, index).unwrap().to_string()
+}
+
+/// C09-05: a card shown while the reply streamed holds its paragraph's place: the full reply
+/// cannot add a second card there when `max_per_block` is 1.
+#[test]
+fn a_streamed_card_counts_against_its_paragraphs_cap() {
+    block_on(async {
+        let mut ws = open(&[("essay.md", DRAFT)]);
+        let path = p("essay.md");
+        let id = first_block_id(&ws, &path, 1);
+        let a = json!({"block_id": id, "quote": "Everyone always agrees", "kind": "question",
+            "fallacy_name": "", "severity": "moderate", "confidence": "high", "title": "Who agrees",
+            "body": "Which people did you ask?", "question_for_author": "", "sources": []});
+        let reply = critique(
+            &id,
+            &[
+                a.clone(),
+                json!({"quote": "nobody has ever shown", "kind": "assumption", "severity": "major",
+                    "title": "Unshown harm", "body": "The harm question is open."}),
+            ],
+        );
+        let llm = Arc::new(MockLlm::with_responses([reply]));
+        let mut r = session(&llm, ReaderSettings::default());
+        r.open_note(&ws, &path).unwrap();
+        write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
+        let run = r
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 1_001)
+            .unwrap();
+        let shown = r
+            .finish_card(&mut ws, &run, &a.to_string(), 1_002)
+            .await
+            .unwrap();
+        assert_eq!(shown.len(), 1, "the streamed card is on the margin");
+        let result = run.call(&*llm).await;
+        let out = r.finish(&mut ws, run, result, 1_003).await.unwrap();
+        assert!(out.created().is_empty(), "{:?}", out.created());
+        assert_eq!(ws.annotations(&path).await.unwrap().len(), 1);
+    });
+}
+
+/// C09-09: a paragraph read before and then rewritten is sent as an edit with its word diff.
+#[test]
+fn a_reread_paragraph_carries_its_word_diff() {
+    block_on(async {
+        let (mut ws, _llm, mut r, path) = essay().await;
+        drop(first_run(&mut ws, &mut r, 2_000).await);
+        let edited = format!("{P1} Even so, several studies from large cities suggest otherwise.");
+        write_block(&mut ws, &mut r, &path, 1, &edited, 3_000).await;
+        let run = r
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 3_000)
+            .unwrap();
+        let tail = run.request().messages[1].joined_text();
+        assert!(tail.contains("status=\"edited\""), "{tail}");
+        assert!(tail.contains("added: "), "{tail}");
+    });
 }
 
 #[test]
