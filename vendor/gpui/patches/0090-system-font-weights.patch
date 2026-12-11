@@ -2,7 +2,7 @@ font_properties maps Core Text weights to CSS by AppKit's NSFontWeight constants
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_apple/src/text_system.rs b/crates/gpui_platform_apple/src/text_system.rs
-index f9d0f7710c5b6768bc8d5ebdc441e22a2122cb53..4ed11377a9f9ee24b186c348d439ec6df93a09a9 100644
+index 7b22a70cd55b99c5c659594807a1d089f2d40ec4..cf208b311ba30a37fd69d9899b6fefc8743e66ae 100644
 --- a/crates/gpui_platform_apple/src/text_system.rs
 +++ b/crates/gpui_platform_apple/src/text_system.rs
 @@ -17,7 +17,7 @@ use core_text::{
@@ -14,7 +14,7 @@ index f9d0f7710c5b6768bc8d5ebdc441e22a2122cb53..4ed11377a9f9ee24b186c348d439ec6d
      },
      line::CTLine,
      string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
-@@ -1016,18 +1016,30 @@ fn font_properties(font: &FontKitFont) -> font_kit::properties::Properties {
+@@ -1022,18 +1022,30 @@ fn font_properties(font: &FontKitFont) -> font_kit::properties::Properties {
      let traits = ct.all_traits();
      let number = |key| traits.find(key).and_then(|v| v.downcast::<CFNumber>()).and_then(|n| n.to_f64());
      let italic = ct.symbolic_traits() & kCTFontItalicTrait != 0 || number(unsafe { kCTFontSlantTrait }).is_some_and(|s| s.abs() > 0.01);

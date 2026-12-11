@@ -2,10 +2,10 @@ Grow a drop shadow's corner radii with its spread, as CSS does (css-backgrounds-
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index bad0b84b728bda77bcc02b47fd664ffd86e40774..5c6dda6cb46abbf79152ff135d6dfdabb8d9733b 100644
+index db2c9980522c18dfcdb0a9dcf3fbde06a86ecbe5..b952ebe4f194b4bdce00e72bc227e79bae3656e4 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -5005,7 +5005,9 @@ impl Window {
+@@ -5436,7 +5436,9 @@ impl Window {
                  corner_radii: Corners::default(),
                  color: shadow.color.opacity(opacity),
                  shape_bounds,
@@ -16,7 +16,7 @@ index bad0b84b728bda77bcc02b47fd664ffd86e40774..5c6dda6cb46abbf79152ff135d6dfdab
                  inset: false.into(),
                  pad: 0,
              });
-@@ -11039,3 +11041,16 @@ mod inspector_tests {
+@@ -12484,3 +12486,16 @@ mod inspector_tests {
          .expect("closed inspector has no bookkeeping and no style overrides");
      }
  }

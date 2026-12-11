@@ -9,7 +9,7 @@ action, predicate, action_input, os).
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/keymap/binding.rs b/crates/gpui/src/keymap/binding.rs
-index 1ca888b67bc592a742e6ab684e319872c91de420..c4f4503b361e79f145fdaff3f1f631a9e0f59a81 100644
+index 1ca888b67bc592a742e6ab684e319872c91de420..b125a6d7f746f5630faec802f8594a9b363a74ac 100644
 --- a/crates/gpui/src/keymap/binding.rs
 +++ b/crates/gpui/src/keymap/binding.rs
 @@ -67,6 +67,28 @@ impl KeyBinding {

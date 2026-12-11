@@ -97,9 +97,10 @@ zeroize = { version = "1", default-features = false, features = ["alloc", "serde
 #
 # zed-xim (GPUI's X11 input method client) crashed on any compound text but UTF-8 and JIS, such as
 # Rime's GB2312 through IBus (#465): our copy decodes all of it and never fails
-# (vendor/xim-ctext/README.md).
+# (vendor/xim-ctext/README.md). zed-xim 0.3.0 links `zed-xim-ctext`, so that is the name patched;
+# vendor/xim-ctext/tests/linked.rs fails when the patch no longer replaces what zed-xim links.
 [patch.crates-io]
-xim-ctext = { path = "vendor/xim-ctext" }
+zed-xim-ctext = { path = "vendor/xim-ctext" }
 # notify 9.0.0 starts its first FSEvents stream from a concrete event id, which makes macOS slow to
 # report the first changes and can leave the stream silent (notify-rs/notify#1120, merged as
 # ba202f05 after 9.0.0). vendor/notify carries that change; see vendor/notify/PATCHES.md.

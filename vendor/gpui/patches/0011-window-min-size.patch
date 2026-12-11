@@ -8,10 +8,10 @@ closes and is dragged wider.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index 6adc3f9fa734cef24c595baa1906283c488e531d..10b8de97648e70f3630352f1793be0413a2cef3c 100644
+index 89e3f6ca228ff8f74877582e393c5418376cc0bf..fdb5d7f2ef38edda8fea6b11dccf1e4ce052bfa6 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
-@@ -1336,6 +1336,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+@@ -1343,6 +1343,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
      fn background_appearance(&self) -> WindowBackgroundAppearance;
      fn set_title(&mut self, title: &str);
      fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
@@ -21,10 +21,10 @@ index 6adc3f9fa734cef24c595baa1906283c488e531d..10b8de97648e70f3630352f1793be041
      fn zoom(&self);
      fn toggle_fullscreen(&self);
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 2b654aae7caee7ba1606d434f1ab0f0a07d4cb63..4ca7dab50f1ed99848919b00cdebbf598dc71fd6 100644
+index 93525bc02cda4dbf010148d9489770a0aec8f5da..dc6e504f6df15a591cc27046e78e9e007e84fd6b 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -3414,6 +3414,12 @@ impl Window {
+@@ -3752,6 +3752,12 @@ impl Window {
          self.platform_window.window_controls()
      }
  
@@ -38,10 +38,10 @@ index 2b654aae7caee7ba1606d434f1ab0f0a07d4cb63..4ca7dab50f1ed99848919b00cdebbf59
      pub fn set_window_title(&mut self, title: &str) {
          self.platform_window.set_title(title);
 diff --git a/crates/gpui_platform_macos/src/window.rs b/crates/gpui_platform_macos/src/window.rs
-index 5fb128c485007a76379a31c9cf896a2d831e764b..6bc4ad8aae91954a073d5b318d60599d6e9dfb87 100644
+index c3485c0f8094e5efdeb3ac3d34a681b5bb627b71..032c58f8b5f2162728bc778749c87c82bbdb8656 100644
 --- a/crates/gpui_platform_macos/src/window.rs
 +++ b/crates/gpui_platform_macos/src/window.rs
-@@ -1913,6 +1913,16 @@ impl PlatformWindow for MacWindow {
+@@ -1930,6 +1930,16 @@ impl PlatformWindow for MacWindow {
          false
      }
  
@@ -59,10 +59,10 @@ index 5fb128c485007a76379a31c9cf896a2d831e764b..6bc4ad8aae91954a073d5b318d60599d
          unsafe {
              let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
 diff --git a/crates/gpui_platform_windows/src/events.rs b/crates/gpui_platform_windows/src/events.rs
-index d308bfa4e585840532566274602eda07f8c43009..5e3c68eb3c09815dd326d4a51dfa5b438cb3f3fd 100644
+index b28715e329040cff78bad8f03e398da0d3976041..acf28ea6769643e114b6a6a3b9aa8fe9a4ba1d8c 100644
 --- a/crates/gpui_platform_windows/src/events.rs
 +++ b/crates/gpui_platform_windows/src/events.rs
-@@ -204,7 +204,7 @@ impl WindowsWindowInner {
+@@ -209,7 +209,7 @@ impl WindowsWindowInner {
      }
  
      fn handle_get_min_max_info_msg(&self, lparam: LPARAM) -> Option<isize> {
@@ -72,10 +72,10 @@ index d308bfa4e585840532566274602eda07f8c43009..5e3c68eb3c09815dd326d4a51dfa5b43
          let boarder_offset = &self.state.border_offset;
  
 diff --git a/crates/gpui_platform_windows/src/window.rs b/crates/gpui_platform_windows/src/window.rs
-index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..4247866dacc492dee8cb00eee6926c443a015978 100644
+index 24677fa7ab6ddd7cb18961c07cbbea0a0000b2cb..c1eda4663efad4998b03768a6d203cd93f61cea5 100644
 --- a/crates/gpui_platform_windows/src/window.rs
 +++ b/crates/gpui_platform_windows/src/window.rs
-@@ -45,7 +45,7 @@ impl std::ops::Deref for WindowsWindow {
+@@ -48,7 +48,7 @@ impl std::ops::Deref for WindowsWindow {
  pub struct WindowsWindowState {
      pub origin: Cell<Point<Pixels>>,
      pub logical_size: Cell<Size<Pixels>>,
@@ -84,7 +84,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..4247866dacc492dee8cb00eee6926c44
      pub fullscreen_restore_bounds: Cell<Bounds<Pixels>>,
      pub border_offset: WindowBorderOffset,
      pub appearance: Cell<WindowAppearance>,
-@@ -168,7 +168,7 @@ impl WindowsWindowState {
+@@ -171,7 +171,7 @@ impl WindowsWindowState {
              background_appearance: Cell::new(WindowBackgroundAppearance::Opaque),
              scale_factor: Cell::new(scale_factor),
              restore_from_minimized: Cell::new(restore_from_minimized),
@@ -93,7 +93,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..4247866dacc492dee8cb00eee6926c44
              callbacks,
              frame_signal: Arc::new(PlatformFrameSignal::new()),
              input_handler: Cell::new(input_handler),
-@@ -901,6 +901,10 @@ impl PlatformWindow for WindowsWindow {
+@@ -919,6 +919,10 @@ impl PlatformWindow for WindowsWindow {
          self.state.hovered.get()
      }
  

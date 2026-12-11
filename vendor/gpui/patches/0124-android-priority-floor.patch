@@ -2,7 +2,7 @@ Display priority as a floor under the frame threads (delu 0124)
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
-index 4fa8bfa42b08dc37df9ba46c391082fdf3df5b79..62c545755de27c6913190fe584a1014984f16e01 100644
+index b8301eaadfa83185f0ef8ac171504d8dcb809dd2..6a0d64c50901605304415cb0f3e632d046a19fe6 100644
 --- a/crates/gpui_platform_android/src/android.rs
 +++ b/crates/gpui_platform_android/src/android.rs
 @@ -21,6 +21,7 @@ mod keyboard;
@@ -14,10 +14,10 @@ index 4fa8bfa42b08dc37df9ba46c391082fdf3df5b79..62c545755de27c6913190fe584a10149
  mod vsync;
  mod window;
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index 24ab3e36ad13c22319acf5e201578f97644a9d03..ec8b08153f5ac5e3948af2be334a66f1cce1b9c3 100644
+index 03866936f3c5d171f4525c1e611f6a07fa8cdb14..f443e58e7776230c532c3464e4e0b7455563eead 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
-@@ -303,6 +303,9 @@ impl Platform for AndroidPlatform {
+@@ -306,6 +306,9 @@ impl Platform for AndroidPlatform {
          // the loop can block indefinitely when nothing is happening.
          self.main_mailbox.set_waker(app.create_waker());
  

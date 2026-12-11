@@ -11,10 +11,10 @@ case are ours.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_windows/src/direct_write.rs b/crates/gpui_platform_windows/src/direct_write.rs
-index 95d8c42d9f6b0267d56df0a145820cc2894a902b..290437a3b594bfc7bdab22cfc76e61fde8693d2e 100644
+index d22439d00aaa5a2934edf8fa93f40fe8e61c2ef4..c8f891b25b466b76a663fe98b2803589582c8eb7 100644
 --- a/crates/gpui_platform_windows/src/direct_write.rs
 +++ b/crates/gpui_platform_windows/src/direct_write.rs
-@@ -550,7 +550,7 @@ impl DirectWriteState {
+@@ -595,7 +595,7 @@ impl DirectWriteState {
  
              let mut utf8_offset = 0usize;
              let mut utf16_offset = 0u32;
@@ -23,7 +23,7 @@ index 95d8c42d9f6b0267d56df0a145820cc2894a902b..290437a3b594bfc7bdab22cfc76e61fd
                  let first_run = &font_runs[0];
                  let font_info = &self.fonts[first_run.font_id.0];
                  let collection = &font_info.font_collection;
-@@ -629,6 +629,23 @@ impl DirectWriteState {
+@@ -674,6 +674,23 @@ impl DirectWriteState {
                  break_ligatures = !break_ligatures;
              }
  
@@ -47,7 +47,7 @@ index 95d8c42d9f6b0267d56df0a145820cc2894a902b..290437a3b594bfc7bdab22cfc76e61fd
              self.index_converter.reset(text);
              self.run_order_scratch.clear();
              let mut renderer_context = RendererContext {
-@@ -1244,6 +1261,22 @@ impl TextRenderer {
+@@ -1294,6 +1311,22 @@ impl TextRenderer {
      }
  }
  
@@ -70,7 +70,7 @@ index 95d8c42d9f6b0267d56df0a145820cc2894a902b..290437a3b594bfc7bdab22cfc76e61fd
  struct RendererContext<'t, 'a, 'b> {
      text_system: &'t mut DirectWriteState,
      components: &'a DirectWriteComponents,
-@@ -1472,8 +1505,30 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+@@ -1522,8 +1555,30 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                  glyph_count,
                  &mut context.text_system.glyph_utf16_starts_scratch,
              );
@@ -103,7 +103,7 @@ index 95d8c42d9f6b0267d56df0a145820cc2894a902b..290437a3b594bfc7bdab22cfc76e61fd
              let mut advance = 0.0;
              let glyphs = glyph_ids.iter().enumerate().map(|(glyph_idx, glyph_id)| {
                  let id = GlyphId(*glyph_id as u32);
-@@ -1482,7 +1537,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+@@ -1532,7 +1587,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                  let glyph_advance = glyph_advances[glyph_idx];
                  let offset = glyph_offsets[glyph_idx];
                  let x = if is_rtl {
@@ -112,7 +112,7 @@ index 95d8c42d9f6b0267d56df0a145820cc2894a902b..290437a3b594bfc7bdab22cfc76e61fd
                  } else {
                      baselineoriginx + advance + offset.advanceOffset
                  };
-@@ -1511,7 +1566,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+@@ -1561,7 +1616,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                  glyphs.collect()
              };
              let (left, right) = if is_rtl {

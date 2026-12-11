@@ -2,7 +2,7 @@ The frame path resolves its JNI class and member handles once, not every frame
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
-index f5db9f48651e73f2e570784d97bdbc683c8cf0a9..917dae980cdc4ec47a598daec411ae29bacbded7 100644
+index 9611d3889f70a62d641e7b20bbaee441aca304cf..ca26fe1451ab1e03b9f9be3c6d6d6019f6f73469 100644
 --- a/crates/gpui_platform_android/src/android.rs
 +++ b/crates/gpui_platform_android/src/android.rs
 @@ -11,6 +11,7 @@ mod fonts;
