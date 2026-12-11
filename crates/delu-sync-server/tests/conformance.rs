@@ -1,0 +1,910 @@
+//! Black-box protocol scenarios for the Delu Sync server core (deploy doc
+//! §8), written against the sync-protocol §7.5 tables and run against the
+//! in-memory store. Requests are built and signed with `delu-crypt` exactly
+//! as a real client would; no sockets anywhere.
+
+use base64::Engine as _;
+use delu_crypt::{
+    BlobId, JoinPayload, Kind, PairContext, PairingId, VaultId, VaultKey, WrapPayload,
+    canonical_request, device_fingerprint, device_fingerprint_text, enrol_public_bytes,
+    generate_pairing_secret, generate_signing_key, generate_wrap_secret, nonce_text, open_join,
+    open_wrap, pair_key, seal, seal_join, seal_wrap, sign_enrolment, sign_request,
+    signing_public_bytes, wrap_public_bytes,
+};
+use delu_ports::{RandomSource, SequenceRandomSource};
+use delu_sync_server::{
+    CreationGate, DeviceRecord, Limits, MemoryStore, Request, Response, ServerConfig, Store, handle,
+};
+use ed25519_dalek::SigningKey;
+use x25519_dalek::StaticSecret;
+
+const ORIGIN: &str = "https://sync.example";
+const NOW: i64 = 1_700_000_000_000;
+
+fn b64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+struct Client {
+    signing: SigningKey,
+    x_secret: StaticSecret,
+    ed_pub: [u8; 32],
+    x_pub: [u8; 32],
+    counter: u128,
+}
+
+impl Client {
+    fn new(seed: u8) -> Self {
+        let mut rng = SequenceRandomSource::new(vec![seed; 64]);
+        let signing = generate_signing_key(&mut rng).unwrap();
+        let x_secret = generate_wrap_secret(&mut rng).unwrap();
+        let ed_pub = signing_public_bytes(&signing);
+        let x_pub = wrap_public_bytes(&x_secret);
+        Self {
+            signing,
+            x_secret,
+            ed_pub,
+            x_pub,
+            counter: 0,
+        }
+    }
+
+    fn fresh_nonce(&mut self) -> [u8; 16] {
+        self.counter += 1;
+        self.counter.to_be_bytes()
+    }
+
+    fn signed(&mut self, method: &str, path: &str, body: &[u8]) -> Request {
+        self.signed_at(method, path, body, NOW)
+    }
+
+    fn signed_at(&mut self, method: &str, path: &str, body: &[u8], at_ms: i64) -> Request {
+        let nonce = self.fresh_nonce();
+        let fingerprint = device_fingerprint_text(&self.ed_pub);
+        let canonical = canonical_request(method, ORIGIN, path, body, at_ms, &nonce, &fingerprint)
+            .expect("canonical");
+        let signature = sign_request(&self.signing, &canonical);
+        Request {
+            method: method.into(),
+            path: path.into(),
+            headers: vec![
+                ("X-Delu-Device".into(), fingerprint),
+                ("X-Delu-Timestamp".into(), at_ms.to_string()),
+                ("X-Delu-Nonce".into(), nonce_text(&nonce)),
+                ("X-Delu-Signature".into(), b64(&signature)),
+            ],
+            body: body.to_vec(),
+        }
+    }
+
+    fn unsigned(method: &str, path: &str, body: &[u8]) -> Request {
+        Request {
+            method: method.into(),
+            path: path.into(),
+            headers: vec![],
+            body: body.to_vec(),
+        }
+    }
+}
+
+struct Harness {
+    store: MemoryStore,
+    config: ServerConfig,
+    rng: SequenceRandomSource,
+    now_ms: i64,
+    vault_id: VaultId,
+    vault_key: VaultKey,
+}
+
+impl Harness {
+    fn new(gate: CreationGate) -> Self {
+        Self {
+            store: MemoryStore::new(),
+            config: ServerConfig {
+                origin: ORIGIN.into(),
+                creation_gate: gate,
+                limits: Limits::default(),
+            },
+            rng: SequenceRandomSource::new((0u8..=255).cycle().take(4096).collect()),
+            now_ms: NOW,
+            vault_id: VaultId::from_bytes([1; 16]),
+            vault_key: VaultKey::from_bytes([3; 32]),
+        }
+    }
+
+    fn call(&mut self, req: &Request) -> Response {
+        let mut rng = SequenceRandomSource::new(self.rng_bytes(64));
+        handle(&mut self.store, &self.config, req, self.now_ms, &mut rng)
+    }
+
+    fn rng_bytes(&mut self, len: usize) -> Vec<u8> {
+        let mut out = vec![0u8; len];
+        self.rng.fill(&mut out).unwrap();
+        out
+    }
+
+    fn vpath(&self, suffix: &str) -> String {
+        format!("/v1/vaults/{}{suffix}", self.vault_id)
+    }
+
+    fn create_body(&self, creator: &Client) -> Vec<u8> {
+        let enrol_pub = enrol_public_bytes(&self.vault_key).unwrap();
+        serde_json::json!({
+            "vault_id": self.vault_id.to_string(),
+            "ed_pub": b64(&creator.ed_pub),
+            "x25519_pub": b64(&creator.x_pub),
+            "slot": b64(&[7u8; 104]),
+            "enrol_pub": b64(&enrol_pub),
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    fn create(&mut self, creator: &mut Client) -> Response {
+        let body = self.create_body(creator);
+        let req = creator.signed("POST", "/v1/vaults", &body);
+        self.call(&req)
+    }
+
+    fn create_open(&mut self, creator: &mut Client) {
+        assert_eq!(self.create(creator).status, 201);
+    }
+
+    fn seal_blob(&mut self, blob: BlobId, kind: Kind, plaintext: &[u8]) -> Vec<u8> {
+        let mut rng = SequenceRandomSource::new(self.rng_bytes(24));
+        seal(
+            &mut rng,
+            self.vault_key.as_bytes(),
+            kind,
+            1,
+            self.vault_id,
+            blob,
+            plaintext,
+        )
+        .unwrap()
+    }
+
+    fn put(&mut self, client: &mut Client, blob: BlobId, bytes: &[u8]) -> Response {
+        let path = self.vpath(&format!("/blobs/{blob}"));
+        let req = client.signed_at("PUT", &path, bytes, self.now_ms);
+        self.call(&req)
+    }
+
+    fn get_blob(&mut self, client: &mut Client, blob: BlobId) -> Response {
+        let path = self.vpath(&format!("/blobs/{blob}"));
+        let req = client.signed_at("GET", &path, b"", self.now_ms);
+        self.call(&req)
+    }
+
+    fn changes(&mut self, client: &mut Client, query: &str) -> Response {
+        let path = self.vpath(&format!("/changes?{query}"));
+        let req = client.signed_at("GET", &path, b"", self.now_ms);
+        self.call(&req)
+    }
+}
+
+fn json(resp: &Response) -> serde_json::Value {
+    serde_json::from_slice(&resp.body).unwrap_or(serde_json::Value::Null)
+}
+
+fn error_code(resp: &Response) -> String {
+    json(resp)["error"]["code"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+#[test]
+fn create_vault_gate_and_duplicate() {
+    // Closed: refused even with a valid creator signature, nothing stored.
+    let mut closed = Harness::new(CreationGate::Closed);
+    let mut creator = Client::new(1);
+    let resp = closed.create(&mut creator);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (403, "creation_closed")
+    );
+    assert!(closed.store.vault(&closed.vault_id).is_none());
+
+    // Secret: wrong or missing secret refused; right secret creates.
+    let mut gated = Harness::new(CreationGate::Secret("s3cret".into()));
+    let mut creator = Client::new(1);
+    let body = gated.create_body(&creator);
+    let mut req = creator.signed("POST", "/v1/vaults", &body);
+    assert_eq!(gated.call(&req).status, 403);
+    req.headers
+        .push(("X-Delu-Creation-Secret".into(), b64(b"wrong-secret")));
+    let resp = gated.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (403, "creation_closed")
+    );
+    let mut req = creator.signed("POST", "/v1/vaults", &body);
+    req.headers
+        .push(("X-Delu-Creation-Secret".into(), b64(b"s3cret")));
+    assert_eq!(gated.call(&req).status, 201);
+    // Duplicate id with a valid signature and the secret: 409.
+    let mut req = creator.signed("POST", "/v1/vaults", &body);
+    req.headers
+        .push(("X-Delu-Creation-Secret".into(), b64(b"s3cret")));
+    let resp = gated.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "vault_exists")
+    );
+}
+
+#[test]
+fn create_vault_bad_signature_writes_nothing() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut creator = Client::new(2);
+    let body = h.create_body(&creator);
+    let mut req = creator.signed("POST", "/v1/vaults", &body);
+    req.headers[3].1 = b64(&[0u8; 64]);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (401, "bad_signature")
+    );
+    assert!(h.store.vault(&h.vault_id).is_none());
+}
+
+#[test]
+fn put_get_roundtrip_and_feed() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([10; 16]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, b"note text");
+    let resp = h.put(&mut a, blob, &sealed);
+    assert_eq!(resp.status, 201);
+    assert_eq!(json(&resp)["seq"], 1);
+    let got = h.get_blob(&mut a, blob);
+    assert_eq!((got.status, got.body.as_slice()), (200, sealed.as_slice()));
+    let feed = h.changes(&mut a, "since=0&limit=500");
+    let feed = json(&feed);
+    assert_eq!(feed["changes"][0]["blob_id"], blob.to_string());
+    assert_eq!(feed["changes"][0]["kind"], 1);
+    assert_eq!(feed["changes"][0]["size"], sealed.len());
+    assert_eq!(
+        (feed["next_cursor"].as_str(), feed["has_more"].as_bool()),
+        (Some("1"), Some(false))
+    );
+}
+
+#[test]
+fn bad_signature_put_writes_no_bytes_and_no_rows() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([11; 16]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, b"data");
+    // Corrupt the signature.
+    let path = h.vpath(&format!("/blobs/{blob}"));
+    let mut req = a.signed_at("PUT", &path, &sealed, h.now_ms);
+    req.headers[3].1 = b64(&[9u8; 64]);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (401, "bad_signature")
+    );
+    assert_eq!(h.store.blob_count(&h.vault_id), 0);
+    assert_eq!(h.store.change_count(&h.vault_id), 0);
+    // And the unsigned variant writes nothing either.
+    let req = Client::unsigned("PUT", &path, &sealed);
+    assert_eq!(h.call(&req).status, 401);
+    assert_eq!(h.store.blob_count(&h.vault_id), 0);
+}
+
+#[test]
+fn idempotent_reput_and_conflict_on_different_bytes() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([12; 16]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, b"one");
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    // Identical bytes resent (seal-once write-ahead): 200, same seq, one row.
+    let resp = h.put(&mut a, blob, &sealed);
+    assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (200, Some(1)));
+    assert_eq!(h.store.change_count(&h.vault_id), 1);
+    // Valid signature, different bytes under the same id: 409, original kept.
+    let other = h.seal_blob(blob, Kind::DataBlob, b"two");
+    let resp = h.put(&mut a, blob, &other);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "blob_conflict")
+    );
+    let got = h.get_blob(&mut a, blob);
+    assert_eq!(got.body, sealed);
+}
+
+#[test]
+fn changes_cursor_paging() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    for i in 0..5u8 {
+        let blob = BlobId::from_bytes([20 + i; 16]);
+        let sealed = h.seal_blob(blob, Kind::DataBlob, b"x");
+        assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    }
+    let page1 = json(&h.changes(&mut a, "since=0&limit=2"));
+    assert_eq!(page1["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        (page1["next_cursor"].as_str(), page1["has_more"].as_bool()),
+        (Some("2"), Some(true))
+    );
+    let page2 = json(&h.changes(&mut a, "since=2&limit=2"));
+    assert_eq!(page2["changes"][0]["seq"], 3);
+    assert_eq!(
+        (page2["next_cursor"].as_str(), page2["has_more"].as_bool()),
+        (Some("4"), Some(true))
+    );
+    let page3 = json(&h.changes(&mut a, "since=4&limit=2"));
+    assert_eq!(page3["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        (page3["next_cursor"].as_str(), page3["has_more"].as_bool()),
+        (Some("5"), Some(false))
+    );
+    // A limit above the cap clamps to one page of at most 500 (here: all 5).
+    let all = json(&h.changes(&mut a, "since=0&limit=9999"));
+    assert_eq!(all["changes"].as_array().unwrap().len(), 5);
+    // Garbage cursor is a bad request.
+    let resp = h.changes(&mut a, "since=abc");
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (400, "bad_request")
+    );
+}
+
+#[test]
+fn concurrent_manifests_both_sequence() {
+    // Two devices publish manifests over the same parent: the server never
+    // rejects for concurrency and sequences both; graph merge is the
+    // client's slice-4 job (§7.4).
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let mut b = Client::new(2);
+    enrol(&mut h, &mut a, &b);
+    let m1 = BlobId::from_bytes([30; 16]);
+    let m2 = BlobId::from_bytes([31; 16]);
+    let s1 = h.seal_blob(m1, Kind::Manifest, b"manifest from a");
+    let s2 = h.seal_blob(m2, Kind::Manifest, b"manifest from b");
+    assert_eq!(h.put(&mut a, m1, &s1).status, 201);
+    assert_eq!(h.put(&mut b, m2, &s2).status, 201);
+    let feed = json(&h.changes(&mut a, "since=0"));
+    let kinds: Vec<i64> = feed["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["kind"].as_i64().unwrap())
+        .collect();
+    assert_eq!(kinds, vec![2, 2]);
+    assert_eq!(h.get_blob(&mut a, m2).body, s2);
+}
+
+fn enrol(h: &mut Harness, admin: &mut Client, device: &Client) {
+    let path = h.vpath("/devices");
+    let body = serde_json::json!({
+        "ed_pub": b64(&device.ed_pub),
+        "x25519_pub": b64(&device.x_pub),
+        "scope": "admin",
+    })
+    .to_string()
+    .into_bytes();
+    let req = admin.signed_at("POST", &path, &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        resp.status,
+        201,
+        "direct enrol: {}",
+        String::from_utf8_lossy(&resp.body)
+    );
+}
+
+#[test]
+fn revoke_then_reads_and_writes_stop() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let mut b = Client::new(2);
+    enrol(&mut h, &mut a, &b);
+    let blob = BlobId::from_bytes([40; 16]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, b"shared");
+    assert_eq!(h.put(&mut b, blob, &sealed).status, 201);
+
+    // Replay of the enrol request (same nonce) is refused as replay.
+    let path = h.vpath("/devices");
+    // (Fresh enrol of a second device, captured, replayed identically.)
+    let c = Client::new(3);
+    let c_body = serde_json::json!({
+        "ed_pub": b64(&c.ed_pub), "x25519_pub": b64(&c.x_pub), "scope": "admin",
+    })
+    .to_string()
+    .into_bytes();
+    let enrol_req = a.signed_at("POST", &path, &c_body, h.now_ms);
+    assert_eq!(h.call(&enrol_req).status, 201);
+    let replay = h.call(&enrol_req);
+    assert_eq!(
+        (replay.status, error_code(&replay).as_str()),
+        (401, "replay")
+    );
+    let _ = &c;
+
+    // Revoke B; B's reads and writes stop at once with `revoked`.
+    let fp = device_fingerprint_text(&b.ed_pub);
+    let path = h.vpath(&format!("/devices/{fp}"));
+    let req = a.signed_at("DELETE", &path, b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    let got = h.get_blob(&mut b, blob);
+    assert_eq!((got.status, error_code(&got).as_str()), (403, "revoked"));
+    let sealed2 = h.seal_blob(BlobId::from_bytes([41; 16]), Kind::DataBlob, b"late");
+    let resp = h.put(&mut b, BlobId::from_bytes([41; 16]), &sealed2);
+    assert_eq!((resp.status, error_code(&resp).as_str()), (403, "revoked"));
+    // The revoked device also cannot overwrite the existing blob.
+    let evil = h.seal_blob(blob, Kind::DataBlob, b"evil");
+    let resp = h.put(&mut b, blob, &evil);
+    assert_eq!(resp.status, 403);
+    assert_eq!(h.get_blob(&mut a, blob).body, sealed);
+}
+
+#[test]
+fn wrong_scope_device_is_refused() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let mut reader = Client::new(5);
+    let record = DeviceRecord {
+        fingerprint: device_fingerprint(&reader.ed_pub),
+        ed_pub: reader.ed_pub,
+        x25519_pub: reader.x_pub,
+        scope: "read".into(),
+    };
+    h.store.add_device(&h.vault_id, record).unwrap();
+    let path = h.vpath("/devices");
+    let req = reader.signed_at("GET", &path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (403, "wrong_scope")
+    );
+}
+
+#[test]
+// Reason: one black-box scenario scripted start to finish; splitting it would scatter the protocol sequence it exists to pin.
+#[allow(clippy::too_many_lines)]
+fn pairing_happy_path_forged_wrap_and_wrong_secret() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+
+    // Open a session.
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 201);
+    let pairing_id: PairingId = json(&resp)["pairing_id"].as_str().unwrap().parse().unwrap();
+    let ctx = PairContext {
+        vault_id: h.vault_id,
+        pairing_id,
+    };
+
+    // The joiner seals its join message under the QR secret's pair key.
+    let mut joiner = Client::new(7);
+    let mut joiner_rng = SequenceRandomSource::new(vec![21u8; 128]);
+    let secret = generate_pairing_secret(&mut joiner_rng).unwrap();
+    let key = pair_key(&secret, ctx).unwrap();
+    let mut eph_rng = SequenceRandomSource::new(vec![0xC3u8; 32]);
+    let eph_secret = generate_wrap_secret(&mut eph_rng).unwrap();
+    let payload = JoinPayload {
+        ed_public: joiner.ed_pub,
+        x25519_public: joiner.x_pub,
+        ephemeral_public: wrap_public_bytes(&eph_secret),
+        device_name: "Phone".into(),
+    };
+    let sealed_join = seal_join(&mut joiner_rng, &key, ctx, &payload).unwrap();
+    let body = serde_json::json!({ "sealed": b64(&sealed_join) })
+        .to_string()
+        .into_bytes();
+    let path = h.vpath(&format!("/pairings/{pairing_id}/join"));
+    let resp = h.call(&Client::unsigned("POST", &path, &body));
+    assert_eq!(resp.status, 200);
+
+    // The approver reads the join and opens it with the QR secret.
+    let path = h.vpath(&format!("/pairings/{pairing_id}"));
+    let req = a.signed_at("GET", &path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(json(&resp)["status"], "joined");
+    let resp_json = json(&resp);
+    let sealed_b64 = resp_json["sealed"].as_str().unwrap();
+    let opened_join = open_join(&key, ctx, &b64_decode(sealed_b64)).unwrap();
+    assert_eq!(opened_join.ed_public, joiner.ed_pub);
+    let wrong_key = pair_key(&[0xEE; 32], ctx).unwrap();
+    assert!(open_join(&wrong_key, ctx, &b64_decode(sealed_b64)).is_err());
+
+    // Forged approval: a wrap signed by an impostor, presented by A, is
+    // refused and enrols nobody; the session stays Joined.
+    let wrap_payload = WrapPayload {
+        vault_key: VaultKey::from_bytes([9; 32]),
+        epoch: 1,
+        head_manifest_id: BlobId::from_bytes([8; 16]),
+    };
+    let impostor = Client::new(8);
+    let forged = seal_wrap(
+        &mut joiner_rng,
+        &key,
+        ctx,
+        &impostor.signing,
+        &payload,
+        &wrap_payload,
+    )
+    .unwrap();
+    let body = serde_json::json!({ "sealed_wrap": b64(&forged) })
+        .to_string()
+        .into_bytes();
+    let path = h.vpath(&format!("/pairings/{pairing_id}/approve"));
+    let req = a.signed_at("POST", &path, &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (403, "bad_signature")
+    );
+    assert!(
+        h.store
+            .device(&h.vault_id, &device_fingerprint(&joiner.ed_pub))
+            .is_none()
+    );
+
+    // Honest approval by the enrolled approver enrols the joiner.
+    let wrap = seal_wrap(
+        &mut joiner_rng,
+        &key,
+        ctx,
+        &a.signing,
+        &payload,
+        &wrap_payload,
+    )
+    .unwrap();
+    let body = serde_json::json!({ "sealed_wrap": b64(&wrap) })
+        .to_string()
+        .into_bytes();
+    let path = h.vpath(&format!("/pairings/{pairing_id}/approve"));
+    let req = a.signed_at("POST", &path, &body, h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 200);
+    assert!(
+        h.store
+            .device(&h.vault_id, &device_fingerprint(&joiner.ed_pub))
+            .is_some()
+    );
+
+    // The joiner collects the wrap once and unwraps it; a wrong pairing
+    // secret fails the MAC; a second collect is gone.
+    let path = h.vpath(&format!("/pairings/{pairing_id}/join-status"));
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    assert_eq!(json(&resp)["status"], "ready");
+    let wrap_b64 = json(&resp)["sealed_wrap"].as_str().unwrap().to_string();
+    let wrap_bytes = b64_decode(&wrap_b64);
+    let fingerprint = device_fingerprint(&a.ed_pub);
+    assert!(
+        open_wrap(
+            &joiner.x_secret,
+            &eph_secret,
+            &wrong_key,
+            ctx,
+            fingerprint,
+            &wrap_bytes
+        )
+        .is_err()
+    );
+    let opened = open_wrap(
+        &joiner.x_secret,
+        &eph_secret,
+        &key,
+        ctx,
+        fingerprint,
+        &wrap_bytes,
+    )
+    .unwrap();
+    assert_eq!(opened.payload, wrap_payload);
+    assert_eq!(opened.joiner_ed_public, joiner.ed_pub);
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    assert_eq!(resp.status, 404);
+    let _ = &mut joiner;
+}
+
+#[test]
+fn pairing_expires() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let pairing_id: PairingId = json(&h.call(&req))["pairing_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    h.now_ms += 600_001;
+    let path = h.vpath(&format!("/pairings/{pairing_id}/join"));
+    let body = serde_json::json!({ "sealed": b64(b"junk") })
+        .to_string()
+        .into_bytes();
+    let resp = h.call(&Client::unsigned("POST", &path, &body));
+    assert_eq!((resp.status, error_code(&resp).as_str()), (410, "gone"));
+    let path = h.vpath(&format!("/pairings/{pairing_id}"));
+    let req = a.signed_at("GET", &path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 410);
+}
+
+#[test]
+// Reason: one black-box scenario scripted start to finish (slot fetch, enrol, forgery, expiry), as above.
+#[allow(clippy::too_many_lines)]
+fn recovery_flow_slot_holder_enrols_nobody() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let devices_before = h.store.devices(&h.vault_id).len();
+
+    // Anyone holding the vault id can fetch the slot; that enrols nobody.
+    let path = h.vpath("/slot");
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    assert_eq!(resp.status, 200);
+    assert_eq!(json(&resp)["slot"], b64(&[7u8; 104]));
+    assert_eq!(h.store.devices(&h.vault_id).len(), devices_before);
+
+    // Challenge + enrolment signature from the vault key's enrolment key.
+    let mut recovered = Client::new(6);
+    let path = h.vpath("/recovery-challenge");
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    assert_eq!(resp.status, 200);
+    let challenge = b64_decode(json(&resp)["challenge"].as_str().unwrap());
+    let challenge: [u8; 32] = challenge.try_into().expect("32-byte challenge");
+    let signature = sign_enrolment(
+        &h.vault_key,
+        h.vault_id,
+        &challenge,
+        &recovered.ed_pub,
+        &recovered.x_pub,
+    )
+    .unwrap();
+    let body = serde_json::json!({
+        "ed_pub": b64(&recovered.ed_pub),
+        "x25519_pub": b64(&recovered.x_pub),
+        "signature": b64(&signature),
+        "scope": "admin",
+    })
+    .to_string()
+    .into_bytes();
+    let path = h.vpath("/devices/recovery");
+    let resp = h.call(&Client::unsigned("POST", &path, &body));
+    assert_eq!(resp.status, 201);
+    assert_eq!(
+        json(&resp)["fingerprint"],
+        device_fingerprint_text(&recovered.ed_pub)
+    );
+
+    // The recovered device can now make signed calls.
+    let path = h.vpath("/devices");
+    let req = recovered.signed_at("GET", &path, b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+
+    // A signature from the wrong vault key fails; the challenge is consumed.
+    let path = h.vpath("/recovery-challenge");
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    let challenge2 = b64_decode(json(&resp)["challenge"].as_str().unwrap());
+    let mut stranger = Client::new(7);
+    let challenge2: [u8; 32] = challenge2.try_into().expect("32-byte challenge");
+    let bad_sig = sign_enrolment(
+        &VaultKey::from_bytes([4; 32]),
+        h.vault_id,
+        &challenge2,
+        &stranger.ed_pub,
+        &stranger.x_pub,
+    )
+    .unwrap();
+    let body = serde_json::json!({
+        "ed_pub": b64(&stranger.ed_pub),
+        "x25519_pub": b64(&stranger.x_pub),
+        "signature": b64(&bad_sig),
+    })
+    .to_string()
+    .into_bytes();
+    let path = h.vpath("/devices/recovery");
+    let resp = h.call(&Client::unsigned("POST", &path, &body));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (401, "bad_signature")
+    );
+    assert!(
+        h.store
+            .device(&h.vault_id, &device_fingerprint(&stranger.ed_pub))
+            .is_none()
+    );
+    let resp = h.call(&Client::unsigned("POST", &path, &body));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (401, "challenge_expired")
+    );
+
+    // An expired challenge is refused as expired.
+    let path = h.vpath("/recovery-challenge");
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    let challenge3 = b64_decode(json(&resp)["challenge"].as_str().unwrap());
+    let challenge3: [u8; 32] = challenge3.try_into().expect("32-byte challenge");
+    let sig3 = sign_enrolment(
+        &h.vault_key,
+        h.vault_id,
+        &challenge3,
+        &stranger.ed_pub,
+        &stranger.x_pub,
+    )
+    .unwrap();
+    h.now_ms += 600_001;
+    let body = serde_json::json!({
+        "ed_pub": b64(&stranger.ed_pub),
+        "x25519_pub": b64(&stranger.x_pub),
+        "signature": b64(&sig3),
+    })
+    .to_string()
+    .into_bytes();
+    let path = h.vpath("/devices/recovery");
+    let resp = h.call(&Client::unsigned("POST", &path, &body));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (401, "challenge_expired")
+    );
+    let _ = &mut stranger;
+}
+
+#[test]
+fn clock_skew_answer_shape_and_order() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/devices");
+    // Validly signed, but 400 s stale: clock_skew with the server time.
+    let req = a.signed_at("GET", &path, b"", h.now_ms - 400_000);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (401, "clock_skew")
+    );
+    assert_eq!(json(&resp)["error"]["server_time_ms"], h.now_ms);
+    // Stale AND badly signed: signature is checked first.
+    let mut req = a.signed_at("GET", &path, b"", h.now_ms - 400_000);
+    req.headers[3].1 = b64(&[0u8; 64]);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (401, "bad_signature")
+    );
+}
+
+#[test]
+fn rate_limit_and_oversize_codes() {
+    let mut h = Harness::new(CreationGate::Open);
+    h.config.limits.put_per_min = 2;
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    for i in 0..2u8 {
+        let blob = BlobId::from_bytes([50 + i; 16]);
+        let sealed = h.seal_blob(blob, Kind::DataBlob, b"x");
+        assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    }
+    let blob = BlobId::from_bytes([52; 16]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, b"x");
+    let resp = h.put(&mut a, blob, &sealed);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    assert!(resp.header("Retry-After").is_some());
+    assert_eq!(h.store.change_count(&h.vault_id), 2);
+
+    // Oversize data envelope (over the 2 MiB data cap) is 413.
+    let mut h2 = Harness::new(CreationGate::Open);
+    let mut a2 = Client::new(1);
+    h2.create_open(&mut a2);
+    let mut big = vec![0u8; 2 * 1024 * 1024 + 1];
+    big[1] = 1; // data kind
+    let resp = h2.put(&mut a2, BlobId::from_bytes([60; 16]), &big);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (413, "too_large")
+    );
+    // The same size under a manifest kind byte is also over the smaller
+    // configured manifest cap in this harness.
+    h2.config.limits.manifest_envelope_max = 1024 * 1024;
+    let mut manifestish = vec![0u8; 2 * 1024 * 1024];
+    manifestish[1] = 2;
+    let resp = h2.put(&mut a2, BlobId::from_bytes([61; 16]), &manifestish);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (413, "too_large")
+    );
+}
+
+#[test]
+fn vault_delete_grace_cancel_and_purge() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([70; 16]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, b"bye");
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+
+    let path = h.vpath("");
+    let req = a.signed_at("DELETE", &path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, json(&resp)["status"].as_str()),
+        (200, Some("deleting"))
+    );
+
+    // Everything answers 410 vault_deleting during the grace.
+    let slot_path = h.vpath("/slot");
+    let resp = h.call(&Client::unsigned("GET", &slot_path, b""));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (410, "vault_deleting")
+    );
+    let resp = h.get_blob(&mut a, blob);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (410, "vault_deleting")
+    );
+
+    // Signed cancel inside the grace restores the vault.
+    let cancel_path = h.vpath("/cancel-delete");
+    let req = a.signed_at("POST", &cancel_path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, json(&resp)["status"].as_str()),
+        (200, Some("active"))
+    );
+    assert_eq!(h.get_blob(&mut a, blob).status, 200);
+
+    // Delete again and let the grace lapse: the vault is purged.
+    let req = a.signed_at("DELETE", &path, b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    h.now_ms += 7 * 24 * 60 * 60 * 1000 + 1;
+    let resp = h.call(&Client::unsigned("GET", &slot_path, b""));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (404, "vault_not_found")
+    );
+    assert!(h.store.vault(&h.vault_id).is_none());
+    assert_eq!(h.store.blob_count(&h.vault_id), 0);
+}
+
+#[test]
+fn unknown_and_later_endpoints_answer_not_found() {
+    let mut h = Harness::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([80; 16]);
+    let path = h.vpath(&format!("/blobs/{blob}"));
+    let req = a.signed_at("DELETE", &path, b"", h.now_ms);
+    assert_eq!(h.call(&req).status, 404);
+    let path = h.vpath("");
+    let req = a.signed_at("PATCH", &path, b"{}", h.now_ms);
+    assert_eq!(h.call(&req).status, 404);
+    let req = Client::unsigned("GET", "/v1/unknown", b"");
+    assert_eq!(h.call(&req).status, 404);
+    let req = Client::unsigned("GET", "/v1/vaults/nope/slot", b"");
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (400, "bad_request")
+    );
+}
+
+fn b64_decode(text: &str) -> Vec<u8> {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(text)
+        .unwrap()
+}

@@ -1,0 +1,43 @@
+//! Delu Sync server core (sync-protocol §7.5, deploy doc §8): a pure
+//! request→response handler over a [`Store`] port, with an in-memory store
+//! for conformance testing. The core knows nothing about sockets, SQL
+//! dialects or Cloudflare APIs — adapters translate their native request
+//! into [`Request`], call [`handle`], and translate [`Response`] back, so
+//! sequencing, authorisation, rate limits, pairing state machines and error
+//! codes exist exactly once.
+//!
+//! V1 shape only (§7.8): no nudge socket, no server read cache, no
+//! change-log pruning, no garbage collection, no rotation endpoint.
+//!
+//! ```
+//! use delu_sync_server::{CreationGate, Limits, MemoryStore, Request, ServerConfig, handle};
+//! use delu_ports::SequenceRandomSource;
+//!
+//! let config = ServerConfig {
+//!     origin: "https://sync.example".into(),
+//!     creation_gate: CreationGate::Open,
+//!     limits: Limits::default(),
+//! };
+//! let mut store = MemoryStore::new();
+//! let mut rng = SequenceRandomSource::repeated(3);
+//! // An unknown route answers the protocol error shape, no network involved.
+//! let response = handle(
+//!     &mut store,
+//!     &config,
+//!     &Request { method: "GET".into(), path: "/nope".into(), headers: vec![], body: vec![] },
+//!     1_700_000_000_000,
+//!     &mut rng,
+//! );
+//! assert_eq!(response.status, 404);
+//! ```
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod handler;
+mod store;
+
+pub use handler::{CreationGate, Limits, Request, Response, ServerConfig, handle};
+pub use store::{
+    ChallengeRecord, ChangeEntry, DeviceRecord, MemoryStore, PairingRecord, PairingState,
+    PutOutcome, RateClass, Store, StoreError, VaultRecord, VaultState,
+};

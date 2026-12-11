@@ -1789,6 +1789,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-sync-server"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "delu-crypt",
+ "delu-ports",
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "x25519-dalek",
+]
+
+[[package]]
 name = "delu-voice"
 version = "0.1.0"
 dependencies = [
