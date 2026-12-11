@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# x86_64 install+launch proof for the personal Flatpak bundle: installs it
+# with flatpak --user in a privileged linux/amd64 container (Rosetta on this
+# Mac), launches it under Xvfb (the manifest's fallback-x11 path; no Wayland
+# compositor in a container), and requires a mapped Delu Pad window and a
+# panic-free log. This proves the x86_64 bundle installs and starts on
+# x86_64 Linux; it does not prove Wayland, portal or GPU behaviour, which
+# the aarch64 Tart VM run (scripts/vm-flatpak-test.sh) covers on arm64.
+#
+#   scripts/linux-flatpak-x86-proof.sh [bundle.flatpak]
+#
+# Default bundle: newest *-personal-x86_64.flatpak in target/dist/linux.
+# The flatpak cache volume is shared with scripts/linux-flatpak.sh, so the
+# runtime installed there is reused. The personal bundle runs only in this
+# host container, never in a VM guest.
+set -euo pipefail
+set +x
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/.." && pwd)
+export PATH="$HOME/.cargo/bin:$PATH"
+. "$root/scripts/cargo-cache.sh"
+
+die() { echo "linux-flatpak-x86-proof: $*" >&2; exit 1; }
+command -v docker >/dev/null 2>&1 || die "docker is not installed"
+docker info >/dev/null 2>&1 || die "docker is not running (start OrbStack or Docker Desktop)"
+
+bundle=${1:-}
+if [ -z "$bundle" ]; then
+  bundle=$(ls -t "$root"/target/dist/linux/*-personal-x86_64.flatpak 2>/dev/null | head -1 || true)
+fi
+[ -n "$bundle" ] && [ -f "$bundle" ] || die "no personal x86_64 bundle (build: scripts/linux-flatpak.sh)"
+outdir="$root/target/flatpak-x86-proof"
+mkdir -p "$outdir"
+
+channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/rust-toolchain.toml" | head -1)
+[ -n "$channel" ] || die "no channel in rust-toolchain.toml"
+dockerfile=$root/platforms/linux/Dockerfile.flatpak
+df_hash=$(shasum -a 256 "$dockerfile" | awk '{print $1}' | cut -c1-12)
+image="delu-pad-flatpak:$channel-$df_hash"
+docker image inspect "$image" >/dev/null 2>&1 \
+  || die "packaging image $image missing (run scripts/linux-flatpak.sh once)"
+
+echo "linux-flatpak-x86-proof: $bundle in a linux/amd64 container (Xvfb fallback-x11 launch)"
+docker run --rm --platform linux/amd64 --privileged \
+  -v "$bundle:/bundle.flatpak:ro" \
+  -v "$outdir:/out" \
+  -v delu-pad-flatpak-cache:/var/lib/flatpak \
+  "$image" bash -euc '
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+      xvfb x11-utils imagemagick dbus-daemon mesa-vulkan-drivers libvulkan1 >/dev/null
+    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak install --user -y /bundle.flatpak
+    flatpak info --user app.delu.pad
+    Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > /out/xvfb.log 2>&1 &
+    sleep 2
+    export DISPLAY=:99
+    DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
+    export DBUS_SESSION_BUS_ADDRESS
+    LIBGL_ALWAYS_SOFTWARE=1 flatpak run app.delu.pad > /out/app.log 2>&1 &
+    app_pid=$!
+    window=0
+    for _ in $(seq 1 40); do
+      if xwininfo -root -tree 2>/dev/null | grep -q "Delu Pad"; then window=1; break; fi
+      kill -0 "$app_pid" 2>/dev/null || break
+      sleep 1
+    done
+    sleep 3
+    import -window root /out/shot-x86-launch.png 2>/dev/null || true
+    kill "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    if [ "$window" != 1 ]; then echo "PROOF-FAIL no Delu Pad window"; tail -30 /out/app.log; exit 1; fi
+    if grep -qiE "panicked at|PANIC " /out/app.log; then echo "PROOF-FAIL panic in app log"; tail -30 /out/app.log; exit 1; fi
+    echo "PROOF-OK x86_64 bundle installed, launched under Xvfb, window mapped, no panic"
+  ' 2>&1 | tee "$outdir/proof.log"
+echo "linux-flatpak-x86-proof: log $outdir/proof.log, shot $outdir/shot-x86-launch.png"

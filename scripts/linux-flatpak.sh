@@ -156,10 +156,10 @@ cp "$manifest" "$root/platforms/linux/flatpak/app.delu.pad.metainfo.xml" "$stage
 echo "linux-flatpak: packing $bundle_name (runtime 25.08 from Flathub on first run)"
 docker run --rm --platform "$platform" --privileged \
   -v "$stage:/stage" \
-  -v "$cache_volume:/root/.local/share/flatpak" \
+  -v "$cache_volume:/var/lib/flatpak" \
   -e DELU_BUNDLE_NAME="$bundle_name" \
   "$image" bash -euc '
-    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     cd /stage/build
     flatpak-builder --force-clean --install-deps-from=flathub /stage/build-dir app.delu.pad.yml
     flatpak build-bundle /stage/repo "/stage/$DELU_BUNDLE_NAME" app.delu.pad
