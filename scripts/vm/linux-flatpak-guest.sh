@@ -34,20 +34,20 @@ SUDO=(); [ "$(id -u)" -ne 0 ] && SUDO=(sudo -n)
 
 # --------------------------------------------------------------- prereqs
 log "installing flatpak, portals and keyring in the guest clone"
-"${SUDO[@]}" dnf install -y -q flatpak xdg-desktop-portal xdg-desktop-portal-gtk \
+${SUDO[@]+"${SUDO[@]}"} dnf install -y -q flatpak xdg-desktop-portal xdg-desktop-portal-gtk \
   gnome-keyring grim wtype ydotool seatd dbus-daemon tesseract desktop-file-utils \
   || { step install-prereqs 0 "dnf failed"; cat "$RESULTS"; exit 1; }
 step install-prereqs 1 ""
 
 # System installs: a --user-only guest has no /var/lib/flatpak/repo and
 # flatpak run dies opening it; system-wide is the desktop-normal path here.
-"${SUDO[@]}" flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+${SUDO[@]+"${SUDO[@]}"} flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 log "installing runtime org.freedesktop.Platform 25.08 (aarch64) + test bundle"
-if ! "${SUDO[@]}" flatpak install --system -y flathub org.freedesktop.Platform/aarch64/25.08 > "$OUT/runtime-install.log" 2>&1; then
+if ! ${SUDO[@]+"${SUDO[@]}"} flatpak install --system -y flathub org.freedesktop.Platform/aarch64/25.08 > "$OUT/runtime-install.log" 2>&1; then
   step install-runtime 0 "see runtime-install.log"; cat "$RESULTS"; exit 1
 fi
 step install-runtime 1 ""
-if ! "${SUDO[@]}" flatpak install --system -y "$DIST/bundle.flatpak" > "$OUT/bundle-install.log" 2>&1; then
+if ! ${SUDO[@]+"${SUDO[@]}"} flatpak install --system -y "$DIST/bundle.flatpak" > "$OUT/bundle-install.log" 2>&1; then
   step install-bundle 0 "see bundle-install.log"; cat "$RESULTS"; exit 1
 fi
 step install-bundle 1 "flatpak info: $(flatpak info --show-ref app.delu.pad 2>/dev/null)"
