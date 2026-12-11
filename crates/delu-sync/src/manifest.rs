@@ -1,0 +1,258 @@
+//! Vault manifests (§7.4): the encrypted JSON objects that name file
+//! contents by content hash. Slice 3 writes real snapshot manifests (for
+//! roster enrolment after pairing/recovery); the graph fold and three-way
+//! merge that consume delta manifests are slice 4.
+//!
+//! Unknown fields survive a decode→encode round-trip (`extra` flatten
+//! maps), so an older client never erases a newer client's per-entry field
+//! (§7.4 "unknown fields survive"). An unknown `"v"` is refused here; the
+//! caller (slice 4) owns the stop-pushing banner.
+
+use std::collections::BTreeMap;
+
+use delu_crypt::{BlobId, ContentHash};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Manifest format version written by this build.
+pub const MANIFEST_VERSION: u32 = 1;
+
+/// Why a manifest would not decode.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ManifestError {
+    /// Not JSON, or JSON of the wrong shape.
+    #[error("manifest is not valid JSON")]
+    Json,
+    /// A manifest version this build does not know; stop pushing (§7.3).
+    #[error("unknown manifest version {0}")]
+    UnknownVersion(u32),
+}
+
+/// One file entry: chunk blob ids (Crockford text, in order), total
+/// plaintext size, and the hex SHA-256 of the full plaintext (§7.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestEntry {
+    /// Blob ids in chunk order.
+    pub b: Vec<String>,
+    /// Total plaintext bytes across all chunks.
+    pub sz: u64,
+    /// Lowercase hex SHA-256 of the full plaintext.
+    pub h: String,
+    /// Fields this build does not know, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl ManifestEntry {
+    /// Builds an entry for `plaintext` stored as `chunks`.
+    #[must_use]
+    pub fn from_chunks(chunks: &[BlobId], plaintext: &[u8]) -> Self {
+        Self {
+            b: chunks.iter().map(ToString::to_string).collect(),
+            sz: u64::try_from(plaintext.len()).unwrap_or(u64::MAX),
+            h: delu_crypt::content_hash(plaintext).to_string(),
+            extra: serde_json::Map::new(),
+        }
+    }
+
+    /// The entry's content hash, parsed.
+    #[must_use]
+    pub fn content_hash(&self) -> Option<ContentHash> {
+        self.h.parse().ok()
+    }
+}
+
+/// One roster device in a snapshot manifest: fingerprint text, both public
+/// keys (base64url), the name the writer knows (possibly empty for devices
+/// whose name it has not seen), and scope (`"admin"` in v1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RosterEntry {
+    /// Device fingerprint (base64url text, §7.5).
+    pub fingerprint: String,
+    /// Ed25519 public key (base64url).
+    pub ed_pub: String,
+    /// X25519 public key (base64url).
+    pub x25519_pub: String,
+    /// Device name as the writer knows it (may be empty).
+    pub name: String,
+    /// Scope (`"admin"` in v1).
+    pub scope: String,
+    /// Fields this build does not know, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// A snapshot manifest: the full file map plus the full device roster
+/// (§7.4). Envelope kind 3. Snapshots reset the chain (no parents field).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotManifest {
+    /// Format version (`v`).
+    pub v: u32,
+    /// Key epoch the manifest was written under.
+    pub key_epoch: u16,
+    /// Writer clock in Unix milliseconds (informational).
+    pub at: i64,
+    /// Writer device fingerprint (base64url text).
+    pub device: String,
+    /// Writer device name (shown in conflicts).
+    pub device_name: String,
+    /// Full path → entry map.
+    pub files: BTreeMap<String, ManifestEntry>,
+    /// Full device roster (the list rotation wraps go to, §7.2).
+    pub roster: Vec<RosterEntry>,
+    /// Fields this build does not know, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl SnapshotManifest {
+    /// Encodes to the JSON bytes sealed in an envelope.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+
+    /// Decodes a snapshot manifest, preserving unknown fields.
+    ///
+    /// # Errors
+    /// [`ManifestError::Json`] for malformed JSON,
+    /// [`ManifestError::UnknownVersion`] for a version this build lacks.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ManifestError> {
+        let manifest: Self = serde_json::from_slice(bytes).map_err(|_| ManifestError::Json)?;
+        if manifest.v != MANIFEST_VERSION {
+            return Err(ManifestError::UnknownVersion(manifest.v));
+        }
+        Ok(manifest)
+    }
+}
+
+/// A delta manifest against its `parents` (§7.4). Envelope kind 2. The
+/// graph fold that consumes these is slice 4; the type is frozen here so
+/// slice 3's snapshot writer and slice 4 share one format.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeltaManifest {
+    /// Format version (`v`).
+    pub v: u32,
+    /// Head manifest ids this delta applies on top of.
+    pub parents: Vec<String>,
+    /// Key epoch the manifest was written under.
+    pub key_epoch: u16,
+    /// Writer clock in Unix milliseconds (informational).
+    pub at: i64,
+    /// Writer device fingerprint (base64url text).
+    pub device: String,
+    /// Writer device name (shown in conflicts).
+    pub device_name: String,
+    /// Path → entry upserts.
+    pub upserts: BTreeMap<String, ManifestEntry>,
+    /// Deleted paths.
+    pub deletes: Vec<String>,
+    /// Fields this build does not know, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl DeltaManifest {
+    /// Encodes to the JSON bytes sealed in an envelope.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+
+    /// Decodes a delta manifest, preserving unknown fields.
+    ///
+    /// # Errors
+    /// [`ManifestError::Json`] or [`ManifestError::UnknownVersion`].
+    pub fn decode(bytes: &[u8]) -> Result<Self, ManifestError> {
+        let manifest: Self = serde_json::from_slice(bytes).map_err(|_| ManifestError::Json)?;
+        if manifest.v != MANIFEST_VERSION {
+            return Err(ManifestError::UnknownVersion(manifest.v));
+        }
+        Ok(manifest)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot() -> SnapshotManifest {
+        SnapshotManifest {
+            v: MANIFEST_VERSION,
+            key_epoch: 1,
+            at: 1_700_000_000_000,
+            device: "AAAAAAAAAAAAAAAAAAAAAA".into(),
+            device_name: "Laptop".into(),
+            files: BTreeMap::from([(
+                "Essays/Plan.md".into(),
+                ManifestEntry::from_chunks(&[BlobId::from_bytes([3; 16])], b"# Plan\n"),
+            )]),
+            roster: vec![RosterEntry {
+                fingerprint: "AAAAAAAAAAAAAAAAAAAAAA".into(),
+                ed_pub: "AA".into(),
+                x25519_pub: "BB".into(),
+                name: "Laptop".into(),
+                scope: "admin".into(),
+                extra: serde_json::Map::new(),
+            }],
+            extra: serde_json::Map::new(),
+        }
+    }
+
+    #[test]
+    fn snapshot_roundtrip_and_unknown_fields_survive() {
+        let mut manifest = snapshot();
+        manifest
+            .extra
+            .insert("future_field".into(), serde_json::json!({"x": 1}));
+        manifest
+            .files
+            .get_mut("Essays/Plan.md")
+            .unwrap()
+            .extra
+            .insert("future_entry_field".into(), serde_json::json!("kept"));
+        let decoded = SnapshotManifest::decode(&manifest.encode()).expect("decode");
+        assert_eq!(decoded, manifest);
+        assert_eq!(decoded.extra["future_field"]["x"], 1);
+    }
+
+    #[test]
+    fn unknown_version_and_junk_are_refused() {
+        let mut future = snapshot();
+        future.v = 99;
+        assert_eq!(
+            SnapshotManifest::decode(&future.encode()),
+            Err(ManifestError::UnknownVersion(99))
+        );
+        assert_eq!(
+            SnapshotManifest::decode(b"not json"),
+            Err(ManifestError::Json)
+        );
+        assert_eq!(SnapshotManifest::decode(b"{}"), Err(ManifestError::Json));
+    }
+
+    #[test]
+    fn entry_hash_matches_content() {
+        let entry = ManifestEntry::from_chunks(&[BlobId::from_bytes([1; 16])], b"abc");
+        assert_eq!(entry.h, delu_crypt::content_hash(b"abc").to_string());
+        assert_eq!(entry.sz, 3);
+        assert_eq!(entry.content_hash(), Some(delu_crypt::content_hash(b"abc")));
+    }
+
+    #[test]
+    fn delta_roundtrip() {
+        let delta = DeltaManifest {
+            v: MANIFEST_VERSION,
+            parents: vec!["AAAAAAAAAAAAAAAAAAAAAAAAAA".into()],
+            key_epoch: 1,
+            at: 42,
+            device: "AAAAAAAAAAAAAAAAAAAAAA".into(),
+            device_name: "Phone".into(),
+            upserts: BTreeMap::new(),
+            deletes: vec!["old.md".into()],
+            extra: serde_json::Map::new(),
+        };
+        assert_eq!(DeltaManifest::decode(&delta.encode()), Ok(delta));
+    }
+}
