@@ -1,0 +1,61 @@
+WrappedLine::shaped_line (0155): the unwrapped line as a ShapedLine over the same Arc<LineLayout>, text and decoration runs, so a caller that laid a paragraph out itself (the editor letter-spacing adjustment) can paint that exact layout transformed (0153) without re-shaping. App-side workarounds were rejected: a fresh shape_line loses the adjusted glyph positions, and painting glyphs one by one cannot read decoration_runs (pub(crate)).
+
+diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
+index 5e7f540af6d477aa5ec9e99e5622aee245363d0d..dabdcc0a02121786157cf140e863ed6fb6819b40 100644
+--- a/crates/gpui/src/text_system/line.rs
++++ b/crates/gpui/src/text_system/line.rs
+@@ -592,6 +592,19 @@ impl WrappedLine {
+         }
+     }
+ 
++    /// delu: this line unwrapped, as a [`ShapedLine`] (0155). The layout is the
++    /// caller's own — positions a caller adjusted (the editor's letter-spacing)
++    /// are kept — so a transformed paint of it lands glyph for glyph where the
++    /// wrapped paint puts them. Wrapping is the caller's to redo (`split_at` for
++    /// a prefix).
++    pub fn shaped_line(&self) -> ShapedLine {
++        ShapedLine {
++            layout: self.layout.unwrapped_layout.clone(),
++            text: self.text.clone(),
++            decoration_runs: self.decoration_runs.iter().cloned().collect(),
++        }
++    }
++
+     /// The length of the underlying, unwrapped layout, in utf-8 bytes.
+     pub fn len(&self) -> usize {
+         self.layout.len()
+@@ -1830,6 +1843,34 @@ mod tests {
+         });
+     }
+ 
++    /// delu (0155): a wrapped line's shaped form keeps its text, decorations and
++    /// the unwrapped layout, and splits at a byte index like any shaped line.
++    #[gpui::test]
++    fn a_wrapped_line_converts_to_its_shaped_line(cx: &mut TestAppContext) {
++        test_underline_handler_at_scales(cx, |window, _cx| {
++            let line = underline_test_line("abcd", &[], false, window);
++            let wrapped = WrappedLine {
++                layout: Arc::new(WrappedLineLayout {
++                    unwrapped_layout: line.layout.clone(),
++                    wrap_boundaries: SmallVec::from_buf([WrapBoundary {
++                        run_ix: 0,
++                        glyph_ix: 2,
++                    }]),
++                    wrap_width: Some(px(16.)),
++                }),
++                text: line.text.clone(),
++                decoration_runs: line.decoration_runs.clone().into_vec(),
++            };
++            let shaped = wrapped.shaped_line();
++            assert_eq!(shaped.text, wrapped.text);
++            assert_eq!(shaped.width(), line.width());
++            assert_eq!(shaped.len(), line.len());
++            let (prefix, _) = shaped.split_at(2);
++            assert_eq!(prefix.text.as_ref(), "ab");
++            assert_eq!(prefix.len(), 2);
++        });
++    }
++
+     /// A row window paints its rows only: painting the second row of a wrapped line alone
+     /// draws the same stroke the whole line's paint gives that row, and walks no other row's
+     /// glyphs. The first row's pass of the whole paint is the reference it must not repeat.
