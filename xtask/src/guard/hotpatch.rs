@@ -34,23 +34,61 @@ const PERSONAL_FEATURE_OK: &[&str] = &[
     "scripts/linux-personal-container.sh",
 ];
 
-/// True when a line passes `personal` through cargo's `--features`, in any of the forms used in
-/// scripts: `--features personal`, `--features=personal`, `--features perf-hud,personal`, quoted.
+/// True when a line passes `personal` to cargo: through `--features` or its short form `-F`, in any
+/// of the forms used in scripts (`--features personal`, `--features=personal`, `-F personal`,
+/// `-Fpersonal`, `--features perf-hud,personal`, quoted), or by `--all-features`, which turns it on
+/// too.
 fn passes_personal(line: &str) -> bool {
-    let mut rest = line;
-    while let Some(i) = rest.find("--features") {
-        let after = &rest[i + "--features".len()..];
-        let after = after.trim_start_matches(['=', ' ', '\t']);
-        let list = after.split([' ', '\t']).next().unwrap_or("");
+    if line
+        .split_whitespace()
+        .any(|w| w.trim_matches(['"', '\'']) == "--all-features")
+    {
+        return true;
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    for (i, word) in words.iter().enumerate() {
+        let word = word.trim_matches(['"', '\'']);
+        let list = if let Some(v) = word.strip_prefix("--features=") {
+            v
+        } else if word == "--features" || word == "-F" {
+            words.get(i + 1).copied().unwrap_or("")
+        } else if let Some(v) = word.strip_prefix("-F").filter(|v| !v.is_empty()) {
+            v.trim_start_matches('=')
+        } else {
+            continue;
+        };
         if list
             .split(',')
             .any(|f| f.trim_matches(['"', '\'']) == "personal")
         {
             return true;
         }
-        rest = after;
     }
     false
+}
+
+/// Every feature of the manifest that `default` turns on, following the feature table (a feature
+/// that lists another local feature turns it on too). `dep/feature` and `dep:x` entries are not
+/// local features and are not followed.
+fn default_closure(doc: &DocumentMut) -> Vec<String> {
+    let Some(features) = doc.get("features").and_then(|f| f.as_table()) else {
+        return Vec::new();
+    };
+    let mut seen: Vec<String> = Vec::new();
+    let mut todo: Vec<String> = vec!["default".to_string()];
+    while let Some(name) = todo.pop() {
+        let Some(list) = features.get(&name).and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for f in list.iter().filter_map(|v| v.as_str()) {
+            if f.contains('/') || f.starts_with("dep:") || seen.iter().any(|s| s == f) {
+                continue;
+            }
+            seen.push(f.to_string());
+            todo.push(f.to_string());
+        }
+    }
+    seen
 }
 
 fn tree(extra: &[&str]) -> Result<String> {
@@ -75,14 +113,8 @@ pub fn run() -> Result<()> {
     // 1. No dev-only feature is a default feature of the app; gpui's hot-reload only comes through hotpatch.
     let text = util::read("apps/delu-pad/Cargo.toml")?;
     let doc: DocumentMut = text.parse()?;
-    let default: Vec<String> = doc["features"]["default"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
+    // The default set as cargo resolves it: a default feature that turns on another one carries it.
+    let default = default_closure(&doc);
     for f in DEV_FEATURES {
         if default.iter().any(|d| d == f) {
             report.bad(format!(
@@ -188,9 +220,23 @@ mod tests {
             "cargo build --features \"perf-hud,personal\"",
             "cargo build --features 'personal'",
             "cargo ndk build --features dev-keys,personal --lib",
+            "cargo build -F personal",
+            "cargo build -Fpersonal",
+            "cargo build -F perf-hud,personal",
+            "cargo build --release --all-features",
         ] {
             assert!(passes_personal(line), "missed: {line}");
         }
+    }
+
+    #[test]
+    fn the_default_set_is_followed_through_other_features() {
+        let doc: toml_edit::DocumentMut = "[features]\ndefault = [\"fast\"]\nfast = [\"gpui/x\", \"dev-keys\"]\ndev-keys = [\"delu-native/dev-keys\"]\npersonal = []\n"
+            .parse()
+            .unwrap();
+        let closure = super::default_closure(&doc);
+        assert!(closure.iter().any(|f| f == "dev-keys"), "{closure:?}");
+        assert!(!closure.iter().any(|f| f == "personal"), "{closure:?}");
     }
 
     #[test]
@@ -202,6 +248,8 @@ mod tests {
             "personal builds are the two scripts",
             "cargo build --features",
             "# --features is not a pass",
+            "cargo build -F perf-hud",
+            "lsof -nP -d cwd -Fn",
         ] {
             assert!(!passes_personal(line), "false positive: {line}");
         }
