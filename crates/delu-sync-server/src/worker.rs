@@ -467,12 +467,14 @@ pub struct VaultObject {
     // `x-delu-source` header (V1): only the offending source is
     // refused, never the vault. Bounded (4096 sources, window-pruned).
     bad_sig: RefCell<std::collections::HashMap<String, (i64, u32)>>,
+    // Sources whose persisted bad-signature count has been loaded
+    // this window (R4 wake-up seeding), pruned by window.
+    bad_loaded: RefCell<std::collections::HashSet<String>>,
     // Per-vault rate windows, owned by this instance and lent to each
-    // request's store (N1); past half their limits they persist
-    // lazily to SQL and reload on wake (V2).
+    // request's store (N1); past a quarter of their limits they
+    // persist lazily to SQL and reload on wake (V2).
     counters: crate::sql_store::SharedCounters,
 }
-
 impl VaultObject {
     fn vault_id(&self) -> Option<VaultId> {
         self.state
@@ -546,7 +548,7 @@ impl VaultObject {
             .is_some_and(|(w, count)| *w == window && *count >= BAD_SIG_PER_SOURCE_PER_MIN)
     }
 
-    fn note_bad_sig(&self, source: &str, now: i64) {
+    fn note_bad_sig(&self, source: &str, now: i64) -> u32 {
         let window = now.div_euclid(60_000);
         let mut map = self.bad_sig.borrow_mut();
         map.retain(|_, (w, _)| *w + 1 >= window);
@@ -564,6 +566,57 @@ impl VaultObject {
             *entry = (window, 0);
         }
         entry.1 += 1;
+        entry.1
+    }
+
+    /// Seeds this source's count from SQL the first time it is seen
+    /// in a window (R4 wake-up), pruned like the store's loaded set.
+    fn load_bad_sig(&self, store: &SharedStore, source: &str, now: i64) {
+        let window = now.div_euclid(60_000);
+        self.bad_loaded
+            .borrow_mut()
+            .retain(|key| match key.rsplit_once('@') {
+                Some((_, b)) => b.parse::<i64>().map_or(true, |b| b + 1 >= window),
+                None => true,
+            });
+        if !self
+            .bad_loaded
+            .borrow_mut()
+            .insert(format!("{source}@{window}"))
+        {
+            return;
+        }
+        let stored = store.borrow().bad_sig_count(source, window);
+        if stored > 0 {
+            let mut map = self.bad_sig.borrow_mut();
+            let entry = map.entry(source.to_owned()).or_insert((window, 0));
+            if entry.0 == window {
+                entry.1 = entry.1.max(stored);
+            } else {
+                *entry = (window, stored);
+            }
+        }
+    }
+
+    /// Counts a `401 bad_signature` against its source and persists
+    /// the count lazily (R4), in its own small transaction.
+    fn note_bad_sig_and_persist(
+        &self,
+        store: &SharedStore,
+        source: &str,
+        response: &crate::Response,
+    ) {
+        if response.status != 401 || !is_bad_signature(&response.body) {
+            return;
+        }
+        let bucket = now_ms().div_euclid(60_000);
+        let count = self.note_bad_sig(source, now_ms());
+        let source_for_tx = source.to_owned();
+        let _ = self.run_tx(
+            store,
+            move |s| s.record_bad_sig(&source_for_tx, bucket, count),
+            |&(), _| false,
+        );
     }
 
     /// Places staged blob bytes in R2 (conditional put + `sha256` over
@@ -674,6 +727,7 @@ impl DurableObject for VaultObject {
             state,
             env,
             bad_sig: RefCell::new(std::collections::HashMap::new()),
+            bad_loaded: RefCell::new(std::collections::HashSet::new()),
             counters: crate::sql_store::SharedCounters::new(),
         }
     }
@@ -729,10 +783,14 @@ impl VaultObject {
         };
         // Per-source bad-signature budget (V1): past it, THIS source's
         // signed calls are refused before the handler runs; other
-        // sources (the owner) are unaffected.
+        // sources (the owner) are unaffected. The count reloads from
+        // SQL on wake (R4), so hibernation cannot reset it past the
+        // lazy-persistence threshold.
         let source = header_value(&headers, "x-delu-source")
             .unwrap_or("unknown")
             .to_owned();
+        let store = self.make_store();
+        self.load_bad_sig(&store, &source, now_ms());
         if signed_route(&method, &path) && self.bad_sig_exceeded(&source, now_ms()) {
             return Ok(rate_limited_response());
         }
@@ -743,7 +801,6 @@ impl VaultObject {
             headers,
             body,
         };
-        let store = self.make_store();
         store.borrow_mut().set_defer_purge(true);
         let request_for_tx = core_request;
         let Some(mut response) = self.run_tx(
@@ -760,9 +817,7 @@ impl VaultObject {
                 "Something went wrong on the server.",
             ));
         };
-        if response.status == 401 && is_bad_signature(&response.body) {
-            self.note_bad_sig(&source, now_ms());
-        }
+        self.note_bad_sig_and_persist(&store, &source, &response);
         // Blob GET, authorised by phase one above (every refusal —
         // bad signature, rate limit, unknown blob — already answered
         // with its own code): only now touch R2, and stream it (I3).
