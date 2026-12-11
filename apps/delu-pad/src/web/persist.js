@@ -24,9 +24,17 @@ export async function requestPersist() {
 export function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
-export function installLifecycle(cb) {
+export function installLifecycle(cb, unsaved) {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") cb(); });
   addEventListener("pagehide", () => cb());
+  // A save is asynchronous and a closing tab does not wait for it: while edits are not stored
+  // yet, the browser asks before leaving, and the save started on "hidden" gets its time.
+  addEventListener("beforeunload", (e) => {
+    if (!unsaved()) return;
+    cb();
+    e.preventDefault();
+    e.returnValue = "";
+  });
 }
 export function reloadPage() {
   location.reload();
@@ -151,13 +159,102 @@ async function removePath(root, path) {
   try { await dir.removeEntry(name, { recursive: true }); } catch (e) { if (!notFound(e)) throw e; }
 }
 
-// changes: [{op: "rm" | "dir" | "file", path, bytes?}], removals first. Idempotent.
+// The checked writes for a user's own folder (`real`): other apps and other tabs edit the same
+// files, so a file is written only when it is still the version this tab read (its lastModified,
+// `expect`, null for a file the tab never read); otherwise the tab's version goes to `copy`
+// beside it and the folder's version comes back to be shown. Nothing on disk is deleted to make
+// room for something of another kind, and a file changed on disk is not removed.
+async function fileAt(dir, name) {
+  try {
+    const fh = await dir.getFileHandle(name);
+    return { fh, file: await fh.getFile() };
+  } catch (e) {
+    if (e && e.name === "NotFoundError") return null;
+    if (e && e.name === "TypeMismatchError") throw new Error(name + " is a folder on disk");
+    throw e;
+  }
+}
+async function writeHandle(fh, bytes) {
+  const w = await fh.createWritable();
+  await w.write(bytes);
+  await w.close();
+  return (await fh.getFile()).lastModified;
+}
+function split(path) {
+  const segs = path.split("/");
+  return [segs, segs.pop()];
+}
+async function putFileChecked(root, c) {
+  const [segs, name] = split(c.path);
+  const dir = await dirAt(root, segs, true);
+  const found = await fileAt(dir, name);
+  if (found && found.file.lastModified !== c.expect) {
+    const [csegs, cname] = split(c.copy);
+    const cdir = await dirAt(root, csegs, true);
+    const copyModified = await writeHandle(await cdir.getFileHandle(cname, { create: true }), c.bytes);
+    return {
+      path: c.path, conflict: true, copy: c.copy, copyModified,
+      disk: new Uint8Array(await found.file.arrayBuffer()), modified: found.file.lastModified,
+    };
+  }
+  const fh = found ? found.fh : await dir.getFileHandle(name, { create: true });
+  return { path: c.path, modified: await writeHandle(fh, c.bytes) };
+}
+async function putDirChecked(root, path) {
+  const [segs, name] = split(path);
+  const dir = await dirAt(root, segs, true);
+  try {
+    await dir.getDirectoryHandle(name, { create: true });
+  } catch (e) {
+    if (e && e.name === "TypeMismatchError") throw new Error(name + " is a file on disk");
+    throw e;
+  }
+  return { path };
+}
+async function removeChecked(root, c) {
+  const [segs, name] = split(c.path);
+  let dir;
+  try { dir = await dirAt(root, segs, false); } catch (e) { if (notFound(e)) return { path: c.path, gone: true }; throw e; }
+  if (c.expect !== null && c.expect !== undefined) {
+    let found = null;
+    try { found = await fileAt(dir, name); } catch (_) {}
+    if (found && found.file.lastModified !== c.expect) {
+      return { path: c.path, kept: true, disk: new Uint8Array(await found.file.arrayBuffer()), modified: found.file.lastModified };
+    }
+  }
+  try { await dir.removeEntry(name, { recursive: true }); } catch (e) { if (!notFound(e)) throw e; }
+  return { path: c.path, gone: true };
+}
+
+// changes: [{op: "rm" | "dir" | "file", path, bytes?, expect?, copy?}], removals first. Idempotent.
 // A whole-tree save is a few hundred files: writes go out a few at a time instead of one
 // createWritable/close round trip after another, which on a first visit would take seconds
 // while the page waits. The bound keeps the memory and the open-writable count small.
+// `real` (a user's folder): every change is checked (above) and reports how it went, one result
+// per change ({path, modified} | {path, conflict, copy, copyModified, disk, modified} |
+// {path, kept, disk, modified} | {path, gone} | {path, error}); a failed change does not stop
+// the others. OPFS (private to this site) is written as it is and returns [].
 const WRITE_PARALLEL = 8;
-export async function applyChanges(target, name, changes) {
+export async function applyChanges(target, name, changes, real) {
   const root = await treeRoot(target, name, true);
+  if (real) {
+    const results = [];
+    const guard = async (c, f) => {
+      try { results.push(await f()); } catch (e) { results.push({ path: c.path, error: String((e && e.message) || e) }); }
+    };
+    for (const c of changes) if (c.op === "rm") await guard(c, () => removeChecked(root, c));
+    for (const c of changes) if (c.op === "dir") await guard(c, () => putDirChecked(root, c.path));
+    const files = changes.filter((c) => c.op === "file");
+    let next = 0;
+    const write = async () => {
+      while (next < files.length) {
+        const c = files[next++];
+        await guard(c, () => putFileChecked(root, c));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(WRITE_PARALLEL, files.length) }, write));
+    return results;
+  }
   for (const c of changes) if (c.op === "rm") await removePath(root, c.path);
   for (const c of changes) if (c.op === "dir") await putDir(root, c.path);
   const files = changes.filter((c) => c.op === "file");
@@ -169,6 +266,7 @@ export async function applyChanges(target, name, changes) {
     }
   };
   await Promise.all(Array.from({ length: Math.min(WRITE_PARALLEL, files.length) }, write));
+  return [];
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".obsidian", ".trash", ".DS_Store"]);
