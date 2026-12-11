@@ -139,7 +139,10 @@ fn the_cloud_speech_request_has_no_prompt_field() {
         language: "en",
         model: delu_voice::SttModel::OpenAiWhisper1,
     };
-    assert!(!String::from_utf8_lossy(&req.multipart_body("B")).contains("name=\"prompt\""));
+    assert!(
+        !String::from_utf8_lossy(&req.multipart_body("B").expect("body"))
+            .contains("name=\"prompt\"")
+    );
 }
 
 #[test]
