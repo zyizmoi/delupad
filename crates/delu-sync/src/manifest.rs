@@ -113,6 +113,11 @@ pub struct SnapshotManifest {
     pub device: String,
     /// Writer device name (shown in conflicts).
     pub device_name: String,
+    /// Head manifest ids this snapshot replaces (empty only for the
+    /// creation snapshot). Naming them keeps the graph single-headed at
+    /// a snapshot instead of forking it (§7.4 revision).
+    #[serde(default)]
+    pub parents: Vec<String>,
     /// Full path → entry map.
     pub files: BTreeMap<String, ManifestEntry>,
     /// Full device roster (the list rotation wraps go to, §7.2).
@@ -196,6 +201,7 @@ mod tests {
             at: 1_700_000_000_000,
             device: "AAAAAAAAAAAAAAAAAAAAAA".into(),
             device_name: "Laptop".into(),
+            parents: Vec::new(),
             files: BTreeMap::from([(
                 "Essays/Plan.md".into(),
                 ManifestEntry::from_chunks(&[BlobId::from_bytes([3; 16])], b"# Plan\n"),

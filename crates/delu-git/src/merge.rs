@@ -77,6 +77,27 @@ enum Edit {
     Remove(String),
 }
 
+/// Loads planner text from git blobs on demand (both-changed paths only).
+struct GitLoader<'r> {
+    repo: &'r Repository,
+    base_files: &'r Files,
+    ours_files: &'r Files,
+    theirs_files: &'r Files,
+}
+
+impl delu_sync::planner::TextLoader for GitLoader<'_> {
+    fn text(&self, side: delu_sync::planner::Side, path: &str) -> Option<String> {
+        let tree_files = match side {
+            delu_sync::planner::Side::Base => self.base_files,
+            delu_sync::planner::Side::Ours => self.ours_files,
+            delu_sync::planner::Side::Theirs => self.theirs_files,
+            _ => return None,
+        };
+        let (id, _) = tree_files.get(path)?;
+        text(self.repo, *id).ok().flatten()
+    }
+}
+
 /// Three-way merges `ours` and `theirs` against `base` (`None` for unrelated histories, which
 /// merges as if both sides had added every file) and writes the result tree. The per-path
 /// decisions come from the pure planner in `delu-sync` (§7.4); this function only adapts
@@ -89,24 +110,28 @@ pub(crate) fn merge_trees(
     names: &Names<'_>,
 ) -> Result<Merged, Error> {
     let (b, o, t) = (files(base)?, files(Some(ours))?, files(Some(theirs))?);
-    let states = |tree_files: &Files| -> Result<FileStates, Error> {
+    let states = |tree_files: &Files| {
         let mut out = FileStates::new();
         for (path, (id, entry_mode)) in tree_files {
-            out.insert(
-                path.clone(),
-                FileState::new(format!("{id}:{entry_mode}"), text(repo, *id)?),
-            );
+            out.insert(path.clone(), FileState::new(format!("{id}:{entry_mode}")));
         }
-        Ok(out)
+        out
+    };
+    let loader = GitLoader {
+        repo,
+        base_files: &b,
+        ours_files: &o,
+        theirs_files: &t,
     };
     let plans = plan_paths(
-        &states(&b)?,
-        &states(&o)?,
-        &states(&t)?,
+        &states(&b),
+        &states(&o),
+        &states(&t),
         &PlannerNames {
             their_device: names.their_device,
             date: names.date,
         },
+        &loader,
     )
     .map_err(|e| match e {
         PlannerError::Annotation(inner) => Error::Merge(inner),

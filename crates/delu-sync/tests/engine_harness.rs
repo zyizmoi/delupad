@@ -205,12 +205,14 @@ struct RecordingHistory {
 }
 
 impl HistoryHook for RecordingHistory {
-    fn before_overwrite(&mut self, path: &str, _old_bytes: &[u8]) {
+    fn before_overwrite(&mut self, path: &str, _old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("overwrite {path}"));
+        Ok(())
     }
 
-    fn before_remove(&mut self, path: &str, _old_bytes: &[u8]) {
+    fn before_remove(&mut self, path: &str, _old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("remove {path}"));
+        Ok(())
     }
 }
 
@@ -262,6 +264,7 @@ fn engine<'a, R: RandomSource>(
             creation_secret: None,
         },
         session,
+        false,
     )
 }
 
@@ -638,6 +641,7 @@ fn typing_during_round_is_skipped_then_uploads() {
             creation_secret: None,
         },
         created.session,
+        false,
     );
     futures::executor::block_on(ea.sync_round()).expect("round a1");
     let mut eb = engine(

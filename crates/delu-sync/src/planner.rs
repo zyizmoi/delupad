@@ -1,40 +1,55 @@
 //! The per-path merge planner (§7.4): one pure function over three
 //! snapshots — base, ours, theirs — deciding every path by the section 4
 //! rules. Built-in git sync calls the same function (§5): `delu-git`
-//! adapts its trees to [`FileState`]s and applies the plans to a git tree,
-//! and the Delu Sync engine applies them to local files. Moving the rules
-//! out of `delu-git::merge_trees` (bound to `git2` objects, not wasm) is
-//! the slice-4 prerequisite; the git test suite is the regression check.
+//! adapts its trees to hash states and supplies text through a loader.
 //!
-//! Snapshots are maps from path to [`FileState`]. Equality is by content
-//! hash (for git, the caller folds the mode into the hash string so a
-//! mode-only change still counts). `text` is `None` for non-UTF-8 content:
-//! such a file is never partially merged — both sides changed goes to the
-//! keep-both rule.
+//! Hash first (slice 4 revision): states carry only content hashes, and
+//! text is reached only through [`TextLoader`] for paths both sides
+//! changed, where a rule actually reads it. Unchanged and one-sided paths
+//! never load content — the git adapter previously read every blob of
+//! three trees per merge, and the engine copied every text into planner
+//! states. `text` is `None` for non-UTF-8 content: such a file is never
+//! partially merged — both sides changed goes to the keep-both rule.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::strategy::{MergeStrategy, classify, conflict_copy_name};
 use crate::{merge_annotation_logs, merge_format_files, merge_markdown};
 
-/// Whether two states are the same content (hash equality; absence is a
-/// deleted/not-yet-added file).
+/// Which side of the three snapshots a text load belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Side {
+    /// The common ancestor snapshot.
+    Base,
+    /// This device's snapshot.
+    Ours,
+    /// The other side's snapshot.
+    Theirs,
+}
+
+/// Loads UTF-8 text for one path on one side, on demand. `None` means the
+/// content is absent, binary, or unreadable — all three resolve the same
+/// way (keep-both) for the rules that read text.
+pub trait TextLoader {
+    /// The text at `path` on `side`, when it is valid UTF-8.
+    fn text(&self, side: Side, path: &str) -> Option<String>;
+}
+
+/// One file's content identity. For Delu Sync this is the hex SHA-256 of
+/// the plaintext; for git the caller folds the mode into the string
+/// (`oid:mode`) so a mode-only change still counts as a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileState {
-    /// Content identity: hex SHA-256 for Delu Sync, `oid:mode` for git.
+    /// Content identity for equality decisions.
     pub hash: String,
-    /// UTF-8 text, or `None` for binary/non-UTF-8 content.
-    pub text: Option<String>,
 }
 
 impl FileState {
-    /// An entry from its hash and optional text.
+    /// An entry from its hash.
     #[must_use]
-    pub fn new(hash: impl Into<String>, text: Option<String>) -> Self {
-        Self {
-            hash: hash.into(),
-            text,
-        }
+    pub fn new(hash: impl Into<String>) -> Self {
+        Self { hash: hash.into() }
     }
 }
 
@@ -136,6 +151,7 @@ pub fn plan_paths(
     ours: &FileStates,
     theirs: &FileStates,
     names: &PlannerNames<'_>,
+    loader: &dyn TextLoader,
 ) -> Result<Vec<PathPlan>, PlannerError> {
     let all: BTreeSet<&str> = base
         .keys()
@@ -161,7 +177,7 @@ pub fn plan_paths(
             continue;
         }
         // Both sides changed it, differently.
-        let (Some(our_state), Some(their_state)) = (po, pt) else {
+        let (Some(_our_state), Some(_their_state)) = (po, pt) else {
             // One side deleted it and the other edited it: the edit wins.
             let action = if pt.is_some() {
                 PlannedAction::TakeTheirs
@@ -181,13 +197,15 @@ pub fn plan_paths(
             .chain(new_copies.iter().map(String::as_str))
             .collect();
         let strategy = classify(path);
-        let texts = our_state.text.as_ref().zip(their_state.text.as_ref());
+        // Text is loaded only now, only for paths both sides changed.
+        let ours_text = loader.text(Side::Ours, path);
+        let theirs_text = loader.text(Side::Theirs, path);
+        let texts = ours_text.zip(theirs_text);
         // The data format epoch: the larger one wins. A file that cannot be
         // read falls through to a conflict copy, like any other file edited
         // on both sides.
-
         if strategy == MergeStrategy::EpochMax
-            && let Some(Ok(epoch)) = texts.map(|(o, t)| merge_format_files(o, t))
+            && let Some(Ok(epoch)) = texts.as_ref().map(|(o, t)| merge_format_files(o, t))
         {
             plans.push(PathPlan {
                 path: (*path).to_owned(),
@@ -198,8 +216,8 @@ pub fn plan_paths(
         }
         match (strategy, texts) {
             (MergeStrategy::Markdown3Way, Some((ours_s, theirs_s))) => {
-                let base_s = pb.and_then(|b| b.text.as_deref()).unwrap_or_default();
-                let out = merge_markdown(base_s, ours_s, theirs_s);
+                let base_s = loader.text(Side::Base, path).unwrap_or_default();
+                let out = merge_markdown(&base_s, &ours_s, &theirs_s);
                 if out.is_clean() {
                     plans.push(PathPlan {
                         path: (*path).to_owned(),
@@ -220,7 +238,7 @@ pub fn plan_paths(
                 }
             }
             (MergeStrategy::JsonlUnion, Some((ours_s, theirs_s))) => {
-                let union = merge_annotation_logs(ours_s, theirs_s)?;
+                let union = merge_annotation_logs(&ours_s, &theirs_s)?;
                 plans.push(PathPlan {
                     path: (*path).to_owned(),
                     action: PlannedAction::Merged(union),
@@ -247,6 +265,29 @@ pub fn plan_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct MapLoader {
+        texts: HashMap<(Side, String), String>,
+    }
+
+    impl MapLoader {
+        fn new(entries: &[(Side, &str, &str)]) -> Self {
+            Self {
+                texts: entries
+                    .iter()
+                    .map(|(side, path, text)| ((*side, (*path).to_string()), (*text).to_string()))
+                    .collect(),
+            }
+        }
+    }
+
+    impl TextLoader for MapLoader {
+        fn text(&self, side: Side, path: &str) -> Option<String> {
+            self.texts.get(&(side, path.to_string())).cloned()
+        }
+    }
 
     fn names() -> PlannerNames<'static> {
         PlannerNames {
@@ -255,8 +296,8 @@ mod tests {
         }
     }
 
-    fn st(hash: &str, text: Option<&str>) -> FileState {
-        FileState::new(hash, text.map(String::from))
+    fn st(hash: &str) -> FileState {
+        FileState::new(hash)
     }
 
     fn map(entries: &[(&str, FileState)]) -> FileStates {
@@ -268,10 +309,11 @@ mod tests {
 
     #[test]
     fn one_side_changed_takes_that_side() {
-        let base = map(&[("a.md", st("1", Some("one\n")))]);
-        let ours = map(&[("a.md", st("1", Some("one\n")))]);
-        let theirs = map(&[("a.md", st("2", Some("two\n")))]);
-        let plans = plan_paths(&base, &ours, &theirs, &names()).unwrap();
+        let base = map(&[("a.md", st("1"))]);
+        let ours = map(&[("a.md", st("1"))]);
+        let theirs = map(&[("a.md", st("2"))]);
+        let loader = MapLoader::default();
+        let plans = plan_paths(&base, &ours, &theirs, &names(), &loader).unwrap();
         assert_eq!(plans.len(), 1);
         assert_eq!(plans[0].action, PlannedAction::TakeTheirs);
         assert_eq!(plans[0].conflict, None);
@@ -279,26 +321,37 @@ mod tests {
 
     #[test]
     fn identical_and_ours_only_produce_no_plans() {
-        let base = map(&[("a.md", st("1", Some("one\n")))]);
-        let ours = map(&[("a.md", st("2", Some("ours\n")))]);
+        let base = map(&[("a.md", st("1"))]);
+        let ours = map(&[("a.md", st("2"))]);
+        let loader = MapLoader::default();
         assert_eq!(
-            plan_paths(&base, &ours, &base, &names()).unwrap(),
+            plan_paths(&base, &ours, &base, &names(), &loader).unwrap(),
             Vec::<PathPlan>::new()
         );
     }
 
     #[test]
     fn clean_markdown_merge_and_conflict_copy() {
-        let base = map(&[("a.md", st("1", Some("start\nmid\nend\n")))]);
-        let ours = map(&[("a.md", st("2", Some("OURS\nmid\nend\n")))]);
-        let clean = map(&[("a.md", st("3", Some("start\nmid\nTHEIRS-END\n")))]);
-        let plans = plan_paths(&base, &ours, &clean, &names()).unwrap();
+        let base = map(&[("a.md", st("1"))]);
+        let ours = map(&[("a.md", st("2"))]);
+        let clean = map(&[("a.md", st("3"))]);
+        let loader = MapLoader::new(&[
+            (Side::Base, "a.md", "start\nmid\nend\n"),
+            (Side::Ours, "a.md", "OURS\nmid\nend\n"),
+            (Side::Theirs, "a.md", "start\nmid\nTHEIRS-END\n"),
+        ]);
+        let plans = plan_paths(&base, &ours, &clean, &names(), &loader).unwrap();
         assert_eq!(plans.len(), 1);
         assert!(matches!(plans[0].action, PlannedAction::Merged(_)));
         assert_eq!(plans[0].conflict, None);
 
-        let clash = map(&[("a.md", st("3", Some("THEIRS\nmid\nend\n")))]);
-        let plans = plan_paths(&base, &ours, &clash, &names()).unwrap();
+        let clash_loader = MapLoader::new(&[
+            (Side::Base, "a.md", "start\nmid\nend\n"),
+            (Side::Ours, "a.md", "OURS\nmid\nend\n"),
+            (Side::Theirs, "a.md", "THEIRS\nmid\nend\n"),
+        ]);
+        let clash = map(&[("a.md", st("3"))]);
+        let plans = plan_paths(&base, &ours, &clash, &names(), &clash_loader).unwrap();
         assert_eq!(plans[0].conflict, Some(PlannedConflict::SameTextEdited));
         match &plans[0].action {
             PlannedAction::ConflictCopy {
@@ -314,23 +367,25 @@ mod tests {
 
     #[test]
     fn edit_beats_delete_both_ways() {
-        let base = map(&[("a.md", st("1", Some("one\n")))]);
+        let base = map(&[("a.md", st("1"))]);
         let deleted: FileStates = BTreeMap::new();
-        let edited = map(&[("a.md", st("2", Some("two\n")))]);
-        let plans = plan_paths(&base, &deleted, &edited, &names()).unwrap();
+        let edited = map(&[("a.md", st("2"))]);
+        let loader = MapLoader::default();
+        let plans = plan_paths(&base, &deleted, &edited, &names(), &loader).unwrap();
         assert_eq!(plans[0].action, PlannedAction::TakeTheirs);
         assert_eq!(plans[0].conflict, Some(PlannedConflict::EditedAndDeleted));
-        let plans = plan_paths(&base, &edited, &deleted, &names()).unwrap();
+        let plans = plan_paths(&base, &edited, &deleted, &names(), &loader).unwrap();
         assert_eq!(plans[0].action, PlannedAction::KeepOurs);
         assert_eq!(plans[0].conflict, Some(PlannedConflict::EditedAndDeleted));
     }
 
     #[test]
     fn non_utf8_both_edited_keeps_both() {
-        let base = map(&[("a.bin", st("1", None))]);
-        let ours = map(&[("a.bin", st("2", None))]);
-        let theirs = map(&[("a.bin", st("3", None))]);
-        let plans = plan_paths(&base, &ours, &theirs, &names()).unwrap();
+        let base = map(&[("a.bin", st("1"))]);
+        let ours = map(&[("a.bin", st("2"))]);
+        let theirs = map(&[("a.bin", st("3"))]);
+        let loader = MapLoader::default();
+        let plans = plan_paths(&base, &ours, &theirs, &names(), &loader).unwrap();
         assert_eq!(plans[0].conflict, Some(PlannedConflict::FileEditedOnBoth));
         assert!(matches!(
             plans[0].action,
@@ -344,15 +399,21 @@ mod tests {
     #[test]
     fn jsonl_union_and_epoch_max() {
         let base = map(&[]);
-        let ours = map(&[(
-            ".delu/annotations/x.jsonl",
-            st("2", Some("{\"event_id\":\"a\"}\n")),
-        )]);
-        let theirs = map(&[(
-            ".delu/annotations/x.jsonl",
-            st("3", Some("{\"event_id\":\"b\"}\n")),
-        )]);
-        let plans = plan_paths(&base, &ours, &theirs, &names()).unwrap();
+        let ours = map(&[(".delu/annotations/x.jsonl", st("2"))]);
+        let theirs = map(&[(".delu/annotations/x.jsonl", st("3"))]);
+        let loader = MapLoader::new(&[
+            (
+                Side::Ours,
+                ".delu/annotations/x.jsonl",
+                "{\"event_id\":\"a\"}\n",
+            ),
+            (
+                Side::Theirs,
+                ".delu/annotations/x.jsonl",
+                "{\"event_id\":\"b\"}\n",
+            ),
+        ]);
+        let plans = plan_paths(&base, &ours, &theirs, &names(), &loader).unwrap();
         match &plans[0].action {
             PlannedAction::Merged(text) => {
                 assert!(text.contains("\"a\"") && text.contains("\"b\""), "{text}");
@@ -363,8 +424,9 @@ mod tests {
 
     #[test]
     fn both_added_identical_converges_without_copy() {
-        let both = map(&[("a.md", st("1", Some("same\n")))]);
-        let plans = plan_paths(&FileStates::new(), &both, &both, &names()).unwrap();
+        let both = map(&[("a.md", st("1"))]);
+        let loader = MapLoader::default();
+        let plans = plan_paths(&FileStates::new(), &both, &both, &names(), &loader).unwrap();
         assert_eq!(plans, Vec::<PathPlan>::new());
     }
 }

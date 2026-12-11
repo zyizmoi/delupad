@@ -140,59 +140,149 @@ fn topo_order(graph: &BTreeMap<String, GraphManifest>) -> Result<Vec<String>, Gr
     Ok(order)
 }
 
-fn apply_node(
-    node: &GraphManifest,
-    files: &mut BTreeMap<String, ManifestEntry>,
-    roster: &mut Vec<RosterEntry>,
-    since_snapshot: &mut usize,
-    extra: &mut serde_json::Map<String, serde_json::Value>,
-) {
-    if let Some(snapshot) = &node.snapshot {
-        files.clone_from(&snapshot.files);
-        roster.clone_from(&snapshot.roster);
-        *since_snapshot = 0;
-        extra.clone_from(&snapshot.extra);
-    }
-    if let Some(delta) = &node.delta {
-        for (path, entry) in &delta.upserts {
-            files.insert(path.clone(), entry.clone());
+/// One manifest's computed snapshot (see §7.4 replay definition).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct NodeSnap {
+    files: BTreeMap<String, ManifestEntry>,
+    roster: Vec<RosterEntry>,
+    epoch: u16,
+    since_snapshot: usize,
+    extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl NodeSnap {
+    fn empty() -> Self {
+        Self {
+            files: BTreeMap::new(),
+            roster: Vec::new(),
+            epoch: 0,
+            since_snapshot: 0,
+            extra: serde_json::Map::new(),
         }
-        for path in &delta.deletes {
-            files.remove(path);
-        }
-        for (key, value) in &delta.extra {
-            extra.insert(key.clone(), value.clone());
-        }
-        *since_snapshot += 1;
     }
 }
 
-/// Folds a whole graph: replays every manifest in topo order. With more
-/// than one head the later heads' deltas apply on the earlier snapshot —
-/// use [`merge_head_entries`] for the three-way head merge the engine
-/// applies before writing files; this fold is for single-head graphs and
-/// for computing ancestor snapshots.
+fn common_ancestor(
+    ancestors: &BTreeMap<String, BTreeSet<String>>,
+    depth: &BTreeMap<String, usize>,
+    parents: &[String],
+) -> Option<String> {
+    let mut common: BTreeSet<String> = ancestors.get(parents.first()?)?.clone();
+    for parent in &parents[1..] {
+        let set = ancestors.get(parent)?;
+        common = common.intersection(set).cloned().collect();
+    }
+    common
+        .into_iter()
+        .max_by_key(|id| (depth.get(id).copied().unwrap_or(0), id.clone()))
+}
+
+/// Computes every manifest's snapshot by parentage (§7.4 replay):
+/// snapshots carry their map, one-parent deltas apply to their parent's
+/// snapshot, merge deltas apply to the entry-merge of their parents'
+/// snapshots. Topo order only schedules computation; the result is
+/// independent of writer clocks and delivery order.
+fn compute_snapshots(
+    graph: &BTreeMap<String, GraphManifest>,
+) -> Result<BTreeMap<String, NodeSnap>, GraphError> {
+    let order = topo_order(graph)?;
+    let mut memo: BTreeMap<String, NodeSnap> = BTreeMap::new();
+    let mut ancestors: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut depth: BTreeMap<String, usize> = BTreeMap::new();
+    for id in &order {
+        let Some(node) = graph.get(id) else { continue };
+        let snap = if let Some(snapshot) = &node.snapshot {
+            NodeSnap {
+                files: snapshot.files.clone(),
+                roster: snapshot.roster.clone(),
+                epoch: node.epoch,
+                since_snapshot: 0,
+                extra: snapshot.extra.clone(),
+            }
+        } else if let Some(delta) = &node.delta {
+            let mut base = match node.parents.len() {
+                1 => memo.get(&node.parents[0]).cloned().unwrap_or_default(),
+                n if n > 1 => {
+                    let anc = common_ancestor(&ancestors, &depth, &node.parents);
+                    let base_files = anc
+                        .as_ref()
+                        .and_then(|a| memo.get(a))
+                        .map_or_else(BTreeMap::new, |s| s.files.clone());
+                    let first = memo.get(&node.parents[0]).cloned().unwrap_or_default();
+                    let mut acc = first.files.clone();
+                    for parent in &node.parents[1..] {
+                        if let Some(parent_snap) = memo.get(parent) {
+                            acc = merge_head_entries(&base_files, &acc, &parent_snap.files).files;
+                        }
+                    }
+                    NodeSnap {
+                        files: acc,
+                        roster: first.roster.clone(),
+                        epoch: node
+                            .parents
+                            .iter()
+                            .filter_map(|p| memo.get(p))
+                            .map(|s| s.epoch)
+                            .max()
+                            .unwrap_or(0),
+                        since_snapshot: node
+                            .parents
+                            .iter()
+                            .filter_map(|p| memo.get(p))
+                            .map(|s| s.since_snapshot)
+                            .max()
+                            .unwrap_or(0),
+                        extra: first.extra.clone(),
+                    }
+                }
+                _ => NodeSnap::empty(),
+            };
+            for (path, entry) in &delta.upserts {
+                base.files.insert(path.clone(), entry.clone());
+            }
+            for path in &delta.deletes {
+                base.files.remove(path);
+            }
+            for (key, value) in &delta.extra {
+                base.extra.insert(key.clone(), value.clone());
+            }
+            base.epoch = base.epoch.max(node.epoch);
+            base.since_snapshot += 1;
+            base
+        } else {
+            NodeSnap::empty()
+        };
+        let mut own_ancestors: BTreeSet<String> = node.parents.iter().cloned().collect();
+        for parent in &node.parents {
+            if let Some(parent_ancestors) = ancestors.get(parent) {
+                own_ancestors.extend(parent_ancestors.iter().cloned());
+            }
+        }
+        own_ancestors.insert(id.clone());
+        depth.insert(
+            id.clone(),
+            node.parents
+                .iter()
+                .filter_map(|p| depth.get(p))
+                .map(|d| d + 1)
+                .max()
+                .unwrap_or(0),
+        );
+        ancestors.insert(id.clone(), own_ancestors);
+        memo.insert(id.clone(), snap);
+    }
+    Ok(memo)
+}
+
+/// Folds a whole graph to the snapshot(s) at its heads. With one head
+/// that snapshot is the result; with several, heads are entry-merged
+/// against their common ancestor (the engine resolves content conflicts
+/// between heads before writing files — see `merge_head_entries`).
 ///
 /// # Errors
 /// [`GraphError::MissingParent`] or [`GraphError::Cycle`].
 pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, GraphError> {
-    let order = topo_order(graph)?;
-    let mut files = BTreeMap::new();
-    let mut roster = Vec::new();
-    let mut since_snapshot = 0usize;
-    let mut extra = serde_json::Map::new();
-    let mut epoch = 0u16;
-    for id in &order {
-        let Some(node) = graph.get(id) else { continue };
-        epoch = epoch.max(node.epoch);
-        apply_node(
-            node,
-            &mut files,
-            &mut roster,
-            &mut since_snapshot,
-            &mut extra,
-        );
-    }
+    let snaps = compute_snapshots(graph)?;
     let named_as_parent: BTreeSet<&str> = graph
         .values()
         .flat_map(|n| n.parents.iter().map(String::as_str))
@@ -202,18 +292,39 @@ pub fn fold(graph: &BTreeMap<String, GraphManifest>) -> Result<FoldedGraph, Grap
         .filter(|id| !named_as_parent.contains(id.as_str()))
         .cloned()
         .collect();
+    let epoch = snaps.values().map(|s| s.epoch).max().unwrap_or(0);
+    let Some(first_head) = heads.first() else {
+        return Ok(FoldedGraph {
+            files: BTreeMap::new(),
+            roster: Vec::new(),
+            heads,
+            epoch,
+            since_snapshot: 0,
+            extra: serde_json::Map::new(),
+        });
+    };
+    let first = snaps.get(first_head).cloned().unwrap_or_default();
+    let mut files = first.files.clone();
+    if heads.len() > 1 {
+        for head in &heads[1..] {
+            if let Some(head_snap) = snaps.get(head) {
+                files = merge_head_entries(&BTreeMap::new(), &files, &head_snap.files).files;
+            }
+        }
+    }
     Ok(FoldedGraph {
         files,
-        roster,
+        roster: first.roster,
         heads,
         epoch,
-        since_snapshot,
-        extra,
+        since_snapshot: first.since_snapshot,
+        extra: first.extra,
     })
 }
 
-/// The snapshot map as of one manifest (its ancestors replayed, itself applied).
-///
+/// The snapshot map as of one manifest (by the §7.4 replay definition:
+/// snapshot manifests carry their map, deltas apply to their parent's
+/// snapshot, merges to the entry-merge of their parents).
 /// # Errors
 /// [`GraphError::MissingParent`] when `target` is not in the graph, or
 /// [`GraphError::Cycle`] if the ancestor subgraph cycles.
@@ -224,21 +335,10 @@ pub fn snapshot_at(
     if !graph.contains_key(target) {
         return Err(GraphError::MissingParent(target.to_string()));
     }
-    let mut ancestors: BTreeSet<String> = BTreeSet::new();
-    let mut stack = vec![target.to_string()];
-    while let Some(id) = stack.pop() {
-        if ancestors.insert(id.clone())
-            && let Some(node) = graph.get(&id)
-        {
-            stack.extend(node.parents.iter().cloned());
-        }
-    }
-    let subgraph: BTreeMap<String, GraphManifest> = graph
-        .iter()
-        .filter(|(id, _)| ancestors.contains(*id))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    Ok(fold(&subgraph)?.files)
+    let snaps = compute_snapshots(graph)?;
+    Ok(snaps
+        .get(target)
+        .map_or_else(BTreeMap::new, |s| s.files.clone()))
 }
 
 /// Every manifest reachable from `heads` by following parents.
@@ -338,6 +438,7 @@ mod tests {
             at,
             device: "AAAAAAAAAAAAAAAAAAAAAA".into(),
             device_name: "Laptop".into(),
+            parents: Vec::new(),
             files: files
                 .iter()
                 .map(|(p, h)| ((*p).to_string(), entry(h)))
