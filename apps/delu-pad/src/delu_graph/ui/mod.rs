@@ -5,8 +5,11 @@
 
 pub(crate) mod atoms;
 pub(crate) mod canvas;
+#[cfg(any(test, feature = "dev-seed"))]
+pub(crate) mod card_spike;
 pub(crate) mod compare;
 pub(crate) mod compass;
+pub(crate) mod excerpts;
 pub(crate) mod graph_view;
 pub(crate) mod lists;
 pub(crate) mod loose;
@@ -522,6 +525,10 @@ impl Workspace {
         // a step between the Graph's own views leaves its place with where it was
         if self.view == View::Graph {
             self.nav_capture(cx);
+        } else if let Some(canvas) = self.gx.canvas.clone() {
+            // A fresh visit starts with no excerpts held (slice 1: the cache lives on
+            // the canvas and is empty while the Graph is closed).
+            canvas.update(cx, |c, _| c.clear_excerpts());
         }
         self.gx.mode = mode;
         self.gx.compare = None;
@@ -626,8 +633,16 @@ impl Workspace {
     /// Back to the note that was open.
     pub(crate) fn gx_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.gx_onboarding_done(cx);
+        self.gx_drop_excerpts(cx);
         // leaves through the history, to the exact place (navigation spec 9.3)
         self.go(crate::nav_history::Dir::Back, window, cx);
+    }
+
+    /// Drops the canvas's cached excerpts (slice 1: memory only, gone on close).
+    pub(crate) fn gx_drop_excerpts(&mut self, cx: &mut Context<Self>) {
+        if let Some(canvas) = self.gx.canvas.clone() {
+            canvas.update(cx, |c, _| c.clear_excerpts());
+        }
     }
 
     /// The world bounds of the drawn layout (nothing before the first scene).
