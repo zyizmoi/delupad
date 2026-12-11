@@ -343,6 +343,7 @@ pub fn main() {
 fn run() {
     // `?demo=components` shows the design-system gallery instead of the app
     // (the panel's own launch mode; like `?demo=mobile` below).
+    #[cfg(feature = "dev-seed")]
     let demo = web_sys::window()
         .and_then(|w| w.location().search().ok())
         .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok())
