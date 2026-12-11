@@ -2,10 +2,10 @@ gpui_ios sends no key events: a hardware keyboard's ⌘B, arrows, Tab and Esc ne
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_ios/Cargo.toml b/crates/gpui_platform_ios/Cargo.toml
-index 0544070bf688bac8100610d0eb5d2afcd0a7c496..3aecf74cd683ccc4d0eceacc7c9389fa87a1f848 100644
+index 74959e6805753ad44a109fcfac2a18caead8dc33..837c63315e0a016635d1b4f67a86f071656ff2ae 100644
 --- a/crates/gpui_platform_ios/Cargo.toml
 +++ b/crates/gpui_platform_ios/Cargo.toml
-@@ -42,7 +42,7 @@ gpui_apple = { workspace = true, features = ["font-kit"] }
+@@ -44,7 +44,7 @@ gpui_platform_apple = { workspace = true, features = ["font-kit"] }
  log.workspace = true
  objc2.workspace = true
  objc2-foundation = { workspace = true, features = ["NSThread", "NSOperation", "NSUserActivity", "block2"] }
@@ -15,7 +15,7 @@ index 0544070bf688bac8100610d0eb5d2afcd0a7c496..3aecf74cd683ccc4d0eceacc7c9389fa
  objc2-core-foundation = { workspace = true, default-features = true }
  parking_lot.workspace = true
 diff --git a/crates/gpui_platform_ios/src/ios/text_input.rs b/crates/gpui_platform_ios/src/ios/text_input.rs
-index 5464d6f7c85768147c906f9cd22777a754fae1a0..cf72a35a405b48e62e5c6e222b68a492ad0ad917 100644
+index 5464d6f7c85768147c906f9cd22777a754fae1a0..52723b9d5328b1957258f11429701cb1e6093700 100644
 --- a/crates/gpui_platform_ios/src/ios/text_input.rs
 +++ b/crates/gpui_platform_ios/src/ios/text_input.rs
 @@ -136,6 +136,15 @@ define_class!(
@@ -101,10 +101,10 @@ index 5464d6f7c85768147c906f9cd22777a754fae1a0..cf72a35a405b48e62e5c6e222b68a492
          let previous = self.ivars().native_edit.replace(true);
          self.with_handler(|handler| {
 diff --git a/crates/gpui_platform_ios/src/ios/window.rs b/crates/gpui_platform_ios/src/ios/window.rs
-index 1eed0a14860e3e3ae6e835d43273972964f059b8..6de57d298f68822dea45798f99b58976eddf02b7 100644
+index e9e73aa6cd518f66a374f35576574033f46b8b86..d365e2541711bff5502b8e523b7a9e660752a172 100644
 --- a/crates/gpui_platform_ios/src/ios/window.rs
 +++ b/crates/gpui_platform_ios/src/ios/window.rs
-@@ -528,6 +528,16 @@ impl IosWindowState {
+@@ -524,6 +524,16 @@ impl IosWindowState {
      }
  
      /// Delivers a UIKit touch through GPUI's platform-neutral touch API.

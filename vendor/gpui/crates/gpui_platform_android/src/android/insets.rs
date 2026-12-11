@@ -52,7 +52,18 @@ fn query(app: &AndroidApp, scale_factor: f32) -> Result<f32> {
     })
 }
 
-fn sdk_int<'local>(env: &mut Env<'local>) -> Result<i32> {
+/// `Build.VERSION.SDK_INT`, read once per process: it cannot change while the process runs,
+/// and the keyboard-up frame path asks on every frame (repo review V02-04).
+pub(crate) fn sdk_int<'local>(env: &mut Env<'local>) -> Result<i32> {
+    static SDK_INT: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    if let Some(value) = SDK_INT.get() {
+        return Ok(*value);
+    }
+    let value = read_sdk_int(env).inspect_err(|_| env.exception_clear())?;
+    Ok(*SDK_INT.get_or_init(|| value))
+}
+
+fn read_sdk_int<'local>(env: &mut Env<'local>) -> Result<i32> {
     let class = env
         .find_class(jni_str!("android/os/Build$VERSION"))
         .context("FindClass Build$VERSION")?;

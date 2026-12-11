@@ -1,7 +1,7 @@
 Drop a stale IME delivery when the focused field changes, instead of diffing the old field's text into the new one (the palette opened preseeded with the editor caret sentence, UI audit F05).
 
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index a0a18548470a384c274ac1c6b0cbf734e778a219..69128bd68da46c9cf6285831c30e96c545be40f7 100644
+index a0a18548470a384c274ac1c6b0cbf734e778a219..d8534ea7257a2ee38c61f955366fa0565c33000b 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
 @@ -12,7 +12,7 @@ use android_activity::input::{ImeOptions, TextInputState, TextSpan};
