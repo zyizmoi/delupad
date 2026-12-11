@@ -146,6 +146,14 @@ pub fn take_back(src: &str, filed: &Filed) -> Result<String, VoiceError> {
 mod tests {
     use delu_ports::{SpeechEngineKind, SpeechSegment};
 
+    #[test]
+    fn hash_bytes_is_fnv1a_64() {
+        // The published FNV-1a 64 vectors: stored hashes depend on the exact algorithm.
+        assert_eq!(super::hash_bytes(""), "f1:cbf29ce484222325");
+        assert_eq!(super::hash_bytes("a"), "f1:af63dc4c8601ec8c");
+        assert_eq!(super::hash_bytes("foobar"), "f1:85944171f73967e8");
+    }
+
     use super::*;
     use crate::transcript::EngineOutput;
 
