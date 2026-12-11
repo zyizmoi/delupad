@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu sharing by link: end-to-end encrypted</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper: #f9f6f1;
+    --paper-2: #f1eee7;
+    --raised: #fdfcf8;
+    --rule: #dedad2;
+    --rule-2: #c2bdb4;
+    --ink: #1c1712;
+    --ink-2: #443f39;
+    --ink-3: #66615a;
+    --hl: #ede94e;
+    --hl-ink: #292807;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #15120f;
+      --paper-2: #0e0c08;
+      --raised: #1e1b17;
+      --rule: #282520;
+      --rule-2: #403d36;
+      --ink: #eae7e2;
+      --ink-2: #c0bdb8;
+      --ink-3: #95928b;
+      --hl: #e2df50;
+      --hl-ink: #222101;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: Georgia, "New York", "Times New Roman", serif;
+    font-size: 19px;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1128px; margin: 0 auto; padding: 48px 24px 72px; }
+  .eyebrow {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 13px; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--ink-3); margin: 0 0 10px;
+  }
+  h1 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-weight: 650; font-size: 38px; line-height: 1.15; letter-spacing: -.02em;
+    margin: 0 0 18px;
+  }
+  .lede { font-size: 21px; line-height: 1.55; max-width: 880px; margin: 0; }
+  h2 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-weight: 650; font-size: 24px; letter-spacing: -.015em;
+    margin: 54px 0 14px; padding-top: 28px; border-top: 1px solid var(--rule);
+  }
+  h3 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-weight: 650; font-size: 17px; margin: 26px 0 8px;
+  }
+  p { margin: 0 0 14px; max-width: 880px; }
+  .mono, code {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: .86em;
+  }
+  a { color: var(--ink); text-decoration-color: var(--rule-2); text-underline-offset: 3px; }
+  a:hover { text-decoration-color: var(--ink); }
+
+  figure { margin: 18px 0 8px; }
+  svg.diagram { display: block; width: 100%; height: auto; }
+  svg.diagram .box { fill: var(--raised); stroke: var(--rule-2); stroke-width: 1.5; }
+  svg.diagram .box-alt { fill: none; stroke: var(--rule-2); stroke-width: 1.5; stroke-dasharray: 7 5; }
+  svg.diagram .sub { fill: var(--paper-2); stroke: var(--rule); stroke-width: 1; }
+  svg.diagram .key { fill: none; stroke: var(--ink-3); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  svg.diagram .t { fill: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-weight: 650; font-size: 17px; }
+  svg.diagram .s { fill: var(--ink-2); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13.5px; }
+  svg.diagram .b { fill: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13.5px; }
+  svg.diagram .m { fill: var(--ink-2); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+  svg.diagram .al { fill: var(--ink-2); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12.5px; }
+  svg.diagram .line { stroke: var(--ink-2); stroke-width: 1.8; fill: none; }
+  svg.diagram .dash { stroke-dasharray: 6 5; }
+  svg.diagram .arrhead { fill: var(--ink-2); }
+  svg.narrow { display: none; }
+  svg.narrow .t { font-size: 26px; }
+  svg.narrow .s { font-size: 21px; }
+  svg.narrow .b { font-size: 22px; }
+  svg.narrow .m { font-size: 20px; }
+  svg.narrow .al { font-size: 19px; }
+  svg.narrow .line { stroke-width: 2.4; }
+
+  .legend {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 18px 0 20px;
+  }
+  .legend > div {
+    background: var(--paper-2); border: 1px solid var(--rule); border-radius: 10px;
+    padding: 14px 18px 6px;
+  }
+  .legend h3 { margin: 0 0 8px; font-size: 15px; }
+  .legend ul { margin: 0 0 10px; padding-left: 18px; font-size: 17px; }
+  .legend li { margin-bottom: 5px; }
+  .legend li:last-child { margin-bottom: 0; }
+
+  .steps {
+    list-style: none; margin: 18px 0 14px; padding: 0;
+    display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px;
+  }
+  .steps .step {
+    flex: 1 1 168px; background: var(--raised); border: 1px solid var(--rule-2);
+    border-radius: 10px; padding: 12px 14px 10px;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.45;
+  }
+  .steps .n {
+    display: block; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px; color: var(--ink-3); margin-bottom: 5px;
+  }
+  .steps .arr { align-self: center; color: var(--ink-3); font-size: 20px; flex: 0 0 auto; }
+  .steps .arr::before { content: "→"; }
+
+  .tablewrap { overflow-x: auto; margin: 16px 0 18px; }
+  table { border-collapse: collapse; width: 100%; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15.5px; line-height: 1.45; }
+  caption { text-align: left; font-size: 14px; color: var(--ink-3); padding-bottom: 8px; }
+  th, td { text-align: left; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 650; }
+  td.num, th.num { text-align: right; padding-right: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td:last-child, th:last-child { padding-right: 0; }
+  .slices { margin: 14px 0 0; padding-left: 0; list-style: none; counter-reset: slice; }
+  .slices li {
+    counter-increment: slice; padding: 11px 0 11px 52px; position: relative;
+    border-bottom: 1px solid var(--rule);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.5;
+    max-width: 880px;
+  }
+  .slices li::before {
+    content: counter(slice); position: absolute; left: 0; top: 11px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; color: var(--ink-3);
+    border: 1px solid var(--rule-2); border-radius: 50%; width: 28px; height: 28px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .slices li:last-child { border-bottom: 0; }
+  .rec { font-weight: 650; }
+  blockquote {
+    margin: 16px 0; padding: 14px 18px; max-width: 880px;
+    background: var(--paper-2); border: 1px solid var(--rule); border-radius: 10px;
+    font-size: 17px;
+  }
+  blockquote p { margin: 0; }
+  footer {
+    margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--rule);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; color: var(--ink-3);
+  }
+  footer p { max-width: none; }
+
+  @media (max-width: 760px) {
+    body { font-size: 17.5px; }
+    .wrap { padding: 30px 16px 56px; }
+    h1 { font-size: 29px; }
+    .lede { font-size: 19px; }
+    h2 { font-size: 21px; margin-top: 42px; }
+    svg.wide { display: none; }
+    svg.narrow { display: block; }
+    .legend { grid-template-columns: 1fr; }
+    .steps { flex-direction: column; }
+    .steps .step { flex: none; }
+    .steps .arr { align-self: center; transform: rotate(90deg); }
+    table { font-size: 14.5px; }
+    th, td { padding: 8px 10px 8px 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <p class="eyebrow">Delu sharing · spec summary · specified, not built</p>
+  <h1>Sharing by link, encrypted end to end</h1>
+  <p class="lede">One note, one link. The note key rides in the part of the URL after <code>#</code>, which browsers never send to a server. Anyone with the link opens the note in the Delu web build and decrypts it there. No account, no install needed to read. The server stores ciphertext only. Recommendation: ship read and edit links on the current sync model A (sync rounds, three-way merge) now, and move to live co-editing under a CRDT later if the spike passes. Links survive that move unchanged.</p>
+</header>
+
+<h2>One share, end to end</h2>
+<p>The same Rust code runs on the owner's device and in the recipient's browser. It encrypts, decrypts, and merges. The server only stores, sequences, and serves ciphertext. Follow the dashed line: that is the only path the key ever takes, and it never touches the server.</p>
+
+<figure>
+<svg class="diagram wide" viewBox="0 0 1160 620" role="img" aria-label="Sharing architecture: owner device creates keys and encrypts, the link carries the key out of band in the URL fragment, the recipient browser decrypts, and the server stores ciphertext only">
+  <defs>
+    <marker id="arrW" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="arrhead" d="M0,0 L10,5 L0,10 z"></path>
+    </marker>
+  </defs>
+
+  <path class="line dash" d="M174,96 V52 H986 V96" marker-end="url(#arrW)"></path>
+  <text class="al" x="580" y="40" text-anchor="middle">the link, out of band (chat, email): key in the fragment, never sent to a server</text>
+
+  <rect class="box" x="24" y="100" width="300" height="270" rx="10"></rect>
+  <text class="t" x="48" y="134">Owner device</text>
+  <text class="s" x="48" y="156">desktop · Android · web</text>
+  <rect class="sub" x="48" y="170" width="252" height="56" rx="6"></rect>
+  <text class="b" x="64" y="194" font-size="15">Generates CK · WK · OK</text>
+  <text class="s" x="64" y="214">content key · write key · owner key</text>
+  <rect class="sub" x="48" y="238" width="252" height="56" rx="6"></rect>
+  <text class="b" x="64" y="262" font-size="15">Encrypts the note</text>
+  <text class="s" x="64" y="282">XChaCha20-Poly1305 envelopes</text>
+  <rect class="key" x="48" y="306" width="252" height="46" rx="6"></rect>
+  <text class="b" x="64" y="327" font-size="15">CK + OK private stay here</text>
+  <text class="s" x="64" y="345">in the OS keychain (SecretStore)</text>
+
+  <rect class="box" x="420" y="100" width="320" height="270" rx="10"></rect>
+  <text class="t" x="444" y="134">Share server</text>
+  <text class="s" x="444" y="156">Worker · one Durable Object per share · R2</text>
+  <rect class="sub" x="444" y="170" width="272" height="84" rx="6"></rect>
+  <text class="b" x="460" y="194" font-size="15">Stores ciphertext</text>
+  <text class="s" x="460" y="214">envelopes at {share_id}/{blob_id}</text>
+  <text class="s" x="460" y="234">sequences versions, enforces</text>
+  <text class="s" x="460" y="254">revoke, expiry, quotas</text>
+  <rect class="key" x="444" y="266" width="272" height="86" rx="6"></rect>
+  <text class="b" x="460" y="290" font-size="15">Never holds CK or WK private</text>
+  <text class="s" x="460" y="310">sees public keys, sizes padded,</text>
+  <text class="s" x="460" y="330">times, counts, IPs</text>
+
+  <rect class="box" x="836" y="100" width="300" height="270" rx="10"></rect>
+  <text class="t" x="860" y="134">Recipient browser</text>
+  <text class="s" x="860" y="156">Delu web build (wasm), no install</text>
+  <rect class="sub" x="860" y="170" width="252" height="56" rx="6"></rect>
+  <text class="b" x="876" y="194" font-size="15">Opens /s/&lt;share_id&gt;</text>
+  <text class="s" x="876" y="214">server sees the path, not the fragment</text>
+  <rect class="sub" x="860" y="238" width="252" height="56" rx="6"></rect>
+  <text class="b" x="876" y="262" font-size="15">Decrypts in wasm</text>
+  <text class="s" x="876" y="282">reads the note, or edits with WK</text>
+  <rect class="key" x="860" y="306" width="252" height="46" rx="6"></rect>
+  <text class="b" x="876" y="327" font-size="15">Key in memory only</text>
+  <text class="s" x="876" y="345">fragment scrubbed from address bar</text>
+
+  <path class="line" d="M324,190 H418" marker-end="url(#arrW)"></path>
+  <text class="al" x="371" y="172" text-anchor="middle">signed PUTs:</text>
+  <text class="al" x="371" y="188" text-anchor="middle">ciphertext</text>
+  <path class="line" d="M836,240 H742" marker-end="url(#arrW)"></path>
+  <text class="al" x="789" y="222" text-anchor="middle">GET ciphertext,</text>
+  <text class="al" x="789" y="238" text-anchor="middle">no key sent</text>
+  <path class="line" d="M836,300 H742" marker-end="url(#arrW)"></path>
+  <text class="al" x="789" y="282" text-anchor="middle">edit PUTs signed</text>
+  <text class="al" x="789" y="298" text-anchor="middle">by WK (signature only)</text>
+
+  <rect class="box-alt" x="24" y="410" width="1112" height="186" rx="10"></rect>
+  <text class="t" x="48" y="444">Where the key lives, step by step</text>
+  <rect class="sub" x="48" y="464" width="252" height="106" rx="6"></rect>
+  <text class="b" x="64" y="488" font-size="15">1 · Owner device</text>
+  <text class="s" x="64" y="510">CK, WK, OK created here.</text>
+  <text class="s" x="64" y="530">CK + OK private never leave</text>
+  <text class="s" x="64" y="550">except CK inside the link.</text>
+  <rect class="sub" x="324" y="464" width="252" height="106" rx="6"></rect>
+  <text class="b" x="340" y="488" font-size="15">2 · The link</text>
+  <text class="s" x="340" y="510">Fragment carries CK, plus</text>
+  <text class="s" x="340" y="530">the WK seed on edit links.</text>
+  <text class="s" x="340" y="550">Optional passphrase wraps it.</text>
+  <rect class="sub" x="600" y="464" width="252" height="106" rx="6"></rect>
+  <text class="b" x="616" y="488" font-size="15">3 · Recipient browser</text>
+  <text class="s" x="616" y="510">Key held in page memory only.</text>
+  <text class="s" x="616" y="530">Fetches ciphertext by share_id.</text>
+  <text class="s" x="616" y="550">Decrypts locally. Tab close forgets.</text>
+  <rect class="sub" x="876" y="464" width="252" height="106" rx="6"></rect>
+  <text class="b" x="892" y="488" font-size="15">4 · Revoke</text>
+  <text class="s" x="892" y="510">Owner signs; server stops serving.</text>
+  <text class="s" x="892" y="530">Copies already made stay readable.</text>
+  <text class="s" x="892" y="550">Nothing can unshare those.</text>
+</svg>
+<svg class="diagram narrow" viewBox="0 0 680 1080" role="img" aria-label="Sharing architecture, stacked: owner device, the link out of band, recipient browser, share server, and where the key lives at each step">
+  <defs>
+    <marker id="arrN" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="arrhead" d="M0,0 L10,5 L0,10 z"></path>
+    </marker>
+  </defs>
+
+  <rect class="box" x="48" y="16" width="584" height="180" rx="10"></rect>
+  <text class="t" x="72" y="58">Owner device</text>
+  <text class="b" x="72" y="104">Generates CK · WK · OK</text>
+  <text class="b" x="72" y="134">Encrypts the note</text>
+  <text class="b" x="72" y="164">CK + OK private in the keychain</text>
+
+  <path class="line dash" d="M340,198 V258" marker-end="url(#arrN)"></path>
+  <text class="al" x="340" y="220" text-anchor="middle" style="font-size:21px">the link, out of band:</text>
+  <text class="al" x="340" y="244" text-anchor="middle" style="font-size:21px">key in fragment, server never sees it</text>
+
+  <rect class="box" x="48" y="262" width="584" height="180" rx="10"></rect>
+  <text class="t" x="72" y="304">Recipient browser</text>
+  <text class="b" x="72" y="350">Opens /s/&lt;share_id&gt; (Delu web build)</text>
+  <text class="b" x="72" y="380">Decrypts in wasm, memory only</text>
+  <text class="b" x="72" y="410">Edits signed by WK, if edit link</text>
+
+  <path class="line" d="M340,444 V504" marker-end="url(#arrN)"></path>
+  <text class="al" x="340" y="464" text-anchor="middle" style="font-size:21px">GET ciphertext, no key sent</text>
+  <text class="al" x="340" y="488" text-anchor="middle" style="font-size:21px">PUTs signed, ciphertext only</text>
+
+  <rect class="box" x="48" y="508" width="584" height="186" rx="10"></rect>
+  <text class="t" x="72" y="550">Share server</text>
+  <text class="b" x="72" y="596">Worker · Durable Object per share · R2</text>
+  <text class="b" x="72" y="626">Stores ciphertext, sequences versions</text>
+  <text class="b" x="72" y="656">Never holds CK or WK private</text>
+  <text class="b" x="72" y="686">Sees sizes, times, counts, IPs</text>
+
+  <rect class="box-alt" x="48" y="730" width="584" height="330" rx="10"></rect>
+  <text class="t" x="72" y="772">Where the key lives</text>
+  <text class="t" x="72" y="814" style="font-size:22px">1 · Owner device</text>
+  <text class="b" x="72" y="846">Created here. CK leaves only in the link.</text>
+  <text class="t" x="72" y="888" style="font-size:22px">2 · The link</text>
+  <text class="b" x="72" y="920">Fragment carries CK (+ WK seed to edit).</text>
+  <text class="t" x="72" y="962" style="font-size:22px">3 · Recipient browser</text>
+  <text class="b" x="72" y="994">Memory only. Tab close forgets.</text>
+  <text class="t" x="72" y="1036" style="font-size:22px">4 · Revoke</text>
+  <text class="s" x="72" y="1064" style="font-size:20px">Stops future access. Copies already made stay kept.</text>
+</svg>
+</figure>
+
+<div class="legend">
+  <div>
+    <h3>The server never sees</h3>
+    <ul>
+      <li>Note text or file name</li>
+      <li>The content key CK, or the write key seed WK</li>
+      <li>Author labels (they live inside encrypted manifests)</li>
+      <li>A passphrase, if the link has one</li>
+    </ul>
+  </div>
+  <div>
+    <h3>The server still sees</h3>
+    <ul>
+      <li>Ciphertext sizes, padded to 16 KiB buckets</li>
+      <li>Share id, public keys, epoch, expiry</li>
+      <li>Fetch and upload times and counts</li>
+      <li>IP addresses on reads (hashed daily for abuse limits)</li>
+    </ul>
+  </div>
+</div>
+
+<h2>Read link versus edit link</h2>
+<div class="tablewrap">
+<table>
+<tr><th></th><th>Read link</th><th>Edit link</th></tr>
+<tr>
+<td><strong>Carries in the fragment</strong></td>
+<td>Content key CK only</td>
+<td>CK plus the write signing key WK (private seed)</td>
+</tr>
+<tr>
+<td><strong>Can do</strong></td>
+<td>Decrypt and read. Save a local copy.</td>
+<td>All of that, plus upload signed edits that merge into the owner's copy</td>
+</tr>
+<tr>
+<td><strong>Cannot do</strong></td>
+<td>Write anything. CK cannot sign, and the server refuses unsigned writes.</td>
+<td>Revoke, rotate keys, delete the share, or read the owner's other notes</td>
+</tr>
+<tr>
+<td><strong>Revoking it</strong></td>
+<td>Owner revokes: server stops serving at once</td>
+<td>Owner revokes edit access (link still reads), or revokes fully with a key rotation (link stops entirely)</td>
+</tr>
+</table>
+</div>
+<p>The owner key OK never travels in any link. It signs revoke, rotate, expiry, and delete, and it stays in the owner's OS keychain. Losing it means losing control of that share, which is why the share sheet offers expiry as a backstop.</p>
+
+<h2>How a recipient edit gets home</h2>
+<div class="steps">
+  <div class="step"><span class="n">1</span>Recipient edits in the browser. Nothing uploads per keystroke.</div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">2</span>On settle (about 2 minutes), quit, or manual sync: new encrypted blob plus manifest, signed by WK.</div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">3</span>Owner pulls on the next sync round and merges against the last shared version.</div>
+  <span class="arr" aria-hidden="true"></span>
+  <div class="step"><span class="n">4</span>Clean edits land in the owner's .md file by block splice. Overlapping edits stay as a conflict callout with the other version beside the note.</div>
+</div>
+<p>Recipient edits are human edits, typed in the editor. The AI has no write path here either: no API returns text for a note, and margin notes in a recipient session stay local and never enter the shared note or the owner's file. Attribution needs no account. Each edit carries a self-chosen label ("Sam's laptop", "Guest editor") inside the encrypted manifest, plus the edit link's fingerprint, so the owner can tell link edits apart even when labels collide. Readers stay anonymous to the owner. The owner sees last-opened times, never who opened.</p>
+
+<h2>Revoking, in plain words</h2>
+<blockquote><p>Revoking stops this link working from now on. It cannot take back copies anyone already made.</p></blockquote>
+<p>That sentence is the spec's commitment, and the share sheet shows it before anything is copied. Revoke edit access stops writes at once and leaves reading alone. Full revoke stops the server serving the share at once; bytes purge within 7 days, cancellable until then. Rotating the content key re-encrypts the note under a new key, so an old link fails on new versions. None of these reaches a copy someone already saved. Deleting the note on the owner's device does not stop a live link. The deletion sheet says so and offers to delete the share too. Deleting a Delu Sync vault does not delete shares either. The vault sheet lists live shares and offers to delete them all.</p>
+
+<h2>Why model A first, live co-editing later</h2>
+<p>Model A (the current Delu Sync spec) moves whole encrypted notes in sync rounds and merges on devices with the existing three-way merge. Model C would move Loro CRDT operations instead, with sub-second co-editing and presence cursors. C is the larger build, its wasm size is unmeasured, and it handles the owner's own external edits (Obsidian, vim) by importing diffs that can interleave words, where A flags a conflict to resolve. Read-only links, most of the value here, need none of that. Shipping on A first spends nothing C would waste: the link format, the content key, and the write key carry over unchanged when C arrives.</p>
+
+<h2>Costs</h2>
+<div class="tablewrap">
+<table>
+<caption>Hosted on Cloudflare, at the deploy doc's rates. One active share: 20 edit rounds and 100 opens a month.</caption>
+<tr><th>Scale</th><th class="num">Per share / month</th><th class="num">Total / month</th></tr>
+<tr><td>1,000 shares</td><td class="num">inside included allowances</td><td class="num">$5 (plan base)</td></tr>
+<tr><td>100,000 shares</td><td class="num">about 0.04 cents</td><td class="num">about $35 to $45</td></tr>
+</table>
+</div>
+<p>A share moves about 40 PUTs and 300 GETs a month, against a reference vault's 3,900 PUTs. R2 PUT operations still dominate. Egress is $0 on Cloudflare at every scale. The free tier absorbs roughly the first 7,500 active shares before Worker request limits bind. Position: free to users within quota, creation throttled per IP, same as Delu Sync.</p>
+
+<h2>Owner decisions</h2>
+<ol class="slices">
+<li><strong>Ship on model A, or wait for model C?</strong> <span class="rec">Recommendation: A now.</span> Read links need no CRDT, and existing links survive a later transport change.</li>
+<li><strong>One note in v1, or folders?</strong> <span class="rec">Recommendation: one note.</span> Folders need subset manifests and per-folder quotas. A reserved kind byte keeps the door open.</li>
+<li><strong>Passphrase on a link?</strong> <span class="rec">Recommendation: optional, off by default, nudged for edit links.</span> It wraps the whole bundle in the fragment. The link alone then opens nothing.</li>
+<li><strong>Default expiry?</strong> <span class="rec">Recommendation: never by default, picker in the sheet.</span> Revocation covers leaks. A one-year cap on edit links is the tighter variant if wanted.</li>
+<li><strong>Recipient edits auto-merge, or owner approves first?</strong> <span class="rec">Recommendation: auto-merge, with the conflict callout where choices matter.</span> An approval inbox is a second feature. It can come later as a propose-changes mode.</li>
+</ol>
+
+<footer>
+<p>Full spec: <a href="delu-sharing.md">delu-sharing.md</a>. Built on <a href="../sync-protocol.md">sync-protocol.md §7</a> and <a href="delu-sync-deploy.md">delu-sync-deploy.md</a>. Model A versus C evidence: <a href="delu-sync-options.html">delu-sync-options.html</a>. Prices and limits checked 11 Dec 2026 in the deploy doc. This page specifies sharing. It builds and deploys nothing.</p>
+</footer>
+
+</div>
+</body>
+</html>
