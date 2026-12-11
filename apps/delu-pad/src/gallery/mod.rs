@@ -23,7 +23,8 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use style::*;
 
-/// Is this launch the panel's?
+/// Is this launch the panel's? (The web build reaches the panel by URL.)
+#[cfg(not(target_family = "wasm"))]
 pub fn wanted() -> bool {
     std::env::args().any(|a| a == "--components") || std::env::var_os("DELU_COMPONENTS").is_some()
 }
@@ -34,6 +35,9 @@ pub fn run() {
     let app = gpui_platform::application().with_assets(crate::assets::Assets);
     app.run(|cx: &mut App| {
         cx.set_cursor_hide_mode(CursorHideMode::Never);
+        // The bundled theme fonts: the desktop finds system faces anyway, but
+        // the web text system starts empty and panics resolving the theme font.
+        crate::delu_fonts::load(cx);
         crate::input::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, || {
             cx.text_system().all_font_names()
@@ -75,7 +79,7 @@ pub(crate) type K = (&'static str, usize);
 
 /// The pages: name, what is on it, how to draw it.
 type Page = fn(&mut Gallery, &mut Window, &mut Context<Gallery>) -> Div;
-const PAGES: [(&str, &str, Page); 13] = [
+const PAGES: [(&str, &str, Page); 14] = [
     (
         "按钮",
         "Button：六种变体、五种尺寸、图标按钮、工具按钮",
@@ -116,6 +120,11 @@ const PAGES: [(&str, &str, Page); 13] = [
         "Glyph transform",
         "0151: one line of text painted with a scale matrix, scaled by a slider",
         pages::glyph_transform,
+    ),
+    (
+        "History scrub",
+        "version_morph：旧版 → 新版，单词滑动、淡入淡出（滑杆控制混合）",
+        pages::history_morph,
     ),
 ];
 

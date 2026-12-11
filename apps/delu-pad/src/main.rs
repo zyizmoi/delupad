@@ -162,7 +162,7 @@ mod folders;
 mod font_classes;
 mod font_downloads;
 mod fonts;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
 mod gallery;
 mod hot;
 mod joyride;

@@ -47,6 +47,7 @@ pub(crate) use text_drag::take_keyboard_dismissals;
 pub(crate) use text_drag::take_row_lookups;
 mod text_reflow;
 pub(crate) mod touch;
+pub(crate) mod version_morph;
 pub mod view;
 
 #[cfg(test)]

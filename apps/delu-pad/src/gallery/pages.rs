@@ -2377,3 +2377,27 @@ pub fn glyph_transform(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         still,
     )
 }
+
+/// The history-scrub morph table (`editor::version_morph`): two texts and a
+/// slider. Stayed words slide from their old place to their new one, cut
+/// words fade out, added words fade in.
+pub fn history_morph(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
+    let t = g.at(("sld", 0)) as f32 / 10.;
+    let blend = crate::editor::version_morph::MorphPreview {
+        old: "The river path was still in the early morning, and we walked slowly \
+              past the old mill, talking about the maps we had folded into the side pocket.",
+        new: "The river path was still in the early morning, and we walked slowly \
+              past the old mill, talking about the letters we had folded into \
+              the side pocket of the bag.",
+        t,
+    };
+    group(
+        "可操作",
+        row()
+            .child(item(
+                "History scrub：旧版 → 新版（拖动滑杆）",
+                div().w(px(560.)).child(blend),
+            ))
+            .child(item("Slider", slider(g, cx))),
+    )
+}
