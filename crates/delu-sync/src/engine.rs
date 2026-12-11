@@ -189,7 +189,9 @@ pub struct UploadJournal {
     pub apply_intents: Vec<ApplyIntent>,
 }
 /// One in-flight apply intent: the resulting content hash the file will
-/// have (empty for a delete) and the conflict-copy path, when planned.
+/// have (empty for a delete), the conflict-copy path when planned, the
+/// remote entry the plan was made against, and the copy's content hash
+/// (RC3). An intent is honoured only against that exact remote entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApplyIntent {
     /// The path being applied.
@@ -198,6 +200,12 @@ pub struct ApplyIntent {
     pub hash: String,
     /// Conflict-copy path written beside it, when planned.
     pub copy_path: Option<String>,
+    /// Remote entry the plan was made against (none for a delete).
+    #[serde(default)]
+    pub remote: Option<ManifestEntry>,
+    /// Content hash the conflict copy will have, when planned.
+    #[serde(default)]
+    pub copy_hash: Option<String>,
 }
 
 /// One conflict the round produced, for the status line / merge view.
@@ -571,6 +579,16 @@ fn placeholder_entry(text: &str) -> ManifestEntry {
         sz: u64::try_from(text.len()).unwrap_or(u64::MAX),
         h: content_hash(text.as_bytes()).to_string(),
         extra: serde_json::Map::new(),
+    }
+}
+
+/// Whether two optional remote entries are the same entry for apply
+/// purposes (chunk list, size and content hash — RC3 intent matching).
+fn entries_match(a: Option<&ManifestEntry>, b: Option<&ManifestEntry>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x.b == y.b && x.sz == y.sz && x.h == y.h,
+        _ => false,
     }
 }
 
@@ -1582,6 +1600,75 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 working.remove(path);
             }
         }
+        // RC3: intents whose path needs no plan this round are committed
+        // or dropped at once — never carried across a round. A commit
+        // requires the exact recorded remote entry and the file (and
+        // copy) already holding the intended result. State is saved
+        // before the intent is cleared, so a kill in between re-commits
+        // idempotently next round; the journal clear is batched after.
+        {
+            let planned: BTreeSet<&str> = plans.iter().map(|plan| plan.path.as_str()).collect();
+            let pending: Vec<ApplyIntent> = journal
+                .apply_intents
+                .iter()
+                .filter(|intent| !planned.contains(intent.path.as_str()))
+                .cloned()
+                .collect();
+            let intent_count = journal.apply_intents.len();
+            for intent in &pending {
+                let file_done = if intent.hash.is_empty() {
+                    !local.contains_key(&intent.path)
+                } else {
+                    local
+                        .get(&intent.path)
+                        .is_some_and(|file| file.hash == intent.hash)
+                };
+                let copy_done = match &intent.copy_path {
+                    None => true,
+                    Some(copy) => match &intent.copy_hash {
+                        Some(hash) => local.get(copy).is_some_and(|file| file.hash == *hash),
+                        None => local.contains_key(copy),
+                    },
+                };
+                if !(entries_match(intent.remote.as_ref(), remote.files.get(&intent.path))
+                    && file_done
+                    && copy_done)
+                {
+                    continue;
+                }
+                let committed = match &intent.remote {
+                    Some(entry) => {
+                        let entry = entry.clone();
+                        self.commit_remote_base(&mut working, &intent.path, &entry, &remote)
+                            .await
+                    }
+                    None => {
+                        if let Some(old) = working.remove(&intent.path) {
+                            self.delete_base_text(&old.h).await
+                        } else {
+                            Ok(())
+                        }
+                    }
+                };
+                match committed {
+                    Ok(()) => {
+                        state.snapshot = working.clone();
+                        self.save_state(&state).await?;
+                    }
+                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            // Drop every remaining no-plan intent (remote moved, file
+            // differs, or uncommittable): the planner or the equal-path
+            // rule owns the path from here.
+            journal
+                .apply_intents
+                .retain(|intent| planned.contains(intent.path.as_str()));
+            if journal.apply_intents.len() != intent_count {
+                self.save_journal(&journal).await?;
+            }
+        }
         for plan in &plans {
             let copy_path = match &plan.action {
                 PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
@@ -1640,14 +1727,38 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                                 .get(copy)
                                 .or_else(|| remote.files.get(&plan.path));
                             local.get(copy).is_some_and(|f| {
-                                copy_entry.is_some_and(|e| e.h == f.hash || e.b.is_empty())
+                                // Recorded copy hash decides when present
+                                // (RC3); legacy intents fall back to the
+                                // current remote copy/note entry.
+                                match &intent.copy_hash {
+                                    Some(ch) => f.hash == *ch,
+                                    None => {
+                                        copy_entry.is_some_and(|e| e.h == f.hash || e.b.is_empty())
+                                    }
+                                }
                             })
                         }
                     });
-            let resumed = path_done && copy_done;
+            // RC3: an intent is honoured only against the exact remote
+            // entry it was written for, with the file (and copy) still
+            // holding its recorded result. The replanned resulting
+            // hash may legitimately differ once `ours` already holds
+            // the applied result (reapplying would double a conflict);
+            // a moved remote entry or a changed file drops the intent
+            // and the path replans (n3).
+            let remote_match = existing_intent.as_ref().is_some_and(|intent| {
+                entries_match(intent.remote.as_ref(), remote.files.get(&plan.path))
+            });
+            let resumed = path_done && copy_done && remote_match;
+            // The copy alone is reusable when it still hashes to the
+            // recorded copy content and the remote entry is unchanged,
+            // even if the note write itself was killed (rewriting it
+            // under a fresh counter name would double the copy).
+            let copy_reused = copy_done && remote_match;
             // A copy already written pre-crash is reused as-is (revision 2):
             // the planner's fresh copy name must not mint a second copy.
-            let copy_path = if copy_done {
+            // Only a verified intent reuses its copy path.
+            let copy_path = if copy_reused {
                 existing_intent.and_then(|i| i.copy_path).or(copy_path)
             } else {
                 copy_path
@@ -1655,15 +1766,30 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             let writes = !matches!(plan.action, PlannedAction::KeepOurs);
             if !resumed && writes {
                 journal.apply_intents.retain(|i| i.path != plan.path);
+                let copy_hash = copy_path.as_ref().and_then(|cp| {
+                    remote
+                        .files
+                        .get(cp)
+                        .or_else(|| remote.files.get(&plan.path))
+                        .map(|e| e.h.clone())
+                });
                 journal.apply_intents.push(ApplyIntent {
                     path: plan.path.clone(),
                     hash: resulting_hash.clone(),
                     copy_path: copy_path.clone(),
+                    remote: remote.files.get(&plan.path).cloned(),
+                    copy_hash,
                 });
                 self.save_journal(&journal).await?;
                 let skipped_before = report.skipped_dirty.len();
-                self.apply_plan(plan, &local, &remote, &mut report.skipped_dirty, copy_done)
-                    .await?;
+                self.apply_plan(
+                    plan,
+                    &local,
+                    &remote,
+                    &mut report.skipped_dirty,
+                    copy_reused,
+                )
+                .await?;
                 if report.skipped_dirty.len() > skipped_before {
                     journal.apply_intents.retain(|i| i.path != plan.path);
                     self.save_journal(&journal).await?;
@@ -1691,8 +1817,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         self.commit_remote_base(&mut working, &plan.path, &entry, &remote)
                             .await?;
                     }
-                    if let PlannedAction::ConflictCopy { copy_path, .. } = &plan.action
-                        && let Some(old) = working.remove(copy_path)
+                    if let Some(copy) = &copy_path
+                        && let Some(old) = working.remove(copy)
                     {
                         // No base entry for a conflict copy until a
                         // manifest carries it.
