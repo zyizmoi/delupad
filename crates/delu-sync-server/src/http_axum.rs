@@ -32,7 +32,7 @@ use delu_ports::RandomSource;
 use futures::StreamExt as _;
 
 use crate::adapter_support::{
-    AUTH_FAIL_BACKSTOP_PER_MIN, SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for,
+    BAD_SIG_PER_SOURCE_PER_MIN, SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for,
     canonical_vault_id, is_creation, signature_shape_ok, signed_route, source_key, unauth_class,
     vault_segment,
 };
@@ -50,8 +50,8 @@ enum ThrottleKey {
     Source(String, SourceClass),
     /// Per-vault admission for unauthenticated traffic + creation.
     VaultBudget(String),
-    /// Per-vault count of core `bad_signature` answers.
-    VaultAuthFail(String),
+    /// Per-source count of core `bad_signature` answers.
+    SourceBadSig(String),
 }
 
 /// Throttle windows: key -> (window, count). Swept only when the minute
@@ -167,9 +167,9 @@ fn now_ms() -> i64 {
 fn window_of(now: i64) -> u64 {
     u64::try_from(now.div_euclid(60_000)).unwrap_or(0)
 }
-
 /// Counts one hit and returns true when allowed. Sweeps stale windows
-/// only on a minute change; refuses new keys once the table is full.
+/// only on a minute change; at the entry cap it evicts an
+/// oldest-window entry instead of refusing new keys (N3).
 fn throttle_allow(state: &AxumState, key: &ThrottleKey, limit: u32, now: i64) -> bool {
     let window = window_of(now);
     let mut throttle = state
@@ -321,7 +321,12 @@ async fn dispatch(State(state): State<AxumState>, mut req: HttpRequest<Body>) ->
     let mut source_ip = peer.0.ip().to_canonical();
     if state.trusted_proxy == Some(source_ip)
         && let Some(xff) = crate::adapter_support::header_value(&headers, "X-Forwarded-For")
-        && let Ok(forwarded) = xff.split(',').next().unwrap_or("").trim().parse::<IpAddr>()
+        && let Ok(forwarded) = xff
+            .rsplit(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .parse::<IpAddr>()
     {
         source_ip = forwarded.to_canonical();
     }
@@ -399,11 +404,7 @@ async fn dispatch_signed(
     cap: usize,
     now: i64,
 ) -> HttpResponse {
-    // Backstop key: canonical ids only (junk segments key to "").
-    let vault_key = vault_segment(&path)
-        .and_then(canonical_vault_id)
-        .map(|id| id.to_string());
-    let auth_fail_key = ThrottleKey::VaultAuthFail(vault_key.clone().unwrap_or_default());
+    let bad_sig_key = ThrottleKey::SourceBadSig(source.to_owned());
     if declared_too_large(req, cap) {
         return json_error(
             413,
@@ -411,7 +412,9 @@ async fn dispatch_signed(
             "Request body exceeds the adapter cap.",
         );
     }
-    if throttle_count(state, &auth_fail_key, now) >= AUTH_FAIL_BACKSTOP_PER_MIN {
+    // Per-source bad-signature budget (V1): checked BEFORE the core
+    // verifies, so a flooding source is refused here and only it.
+    if throttle_count(state, &bad_sig_key, now) >= BAD_SIG_PER_SOURCE_PER_MIN {
         return rate_limited();
     }
     if !signature_shape_ok(&headers) {
@@ -437,14 +440,7 @@ async fn dispatch_signed(
     };
     let response = run_core_inner(state, method, path, headers, body, now);
     if response.status == 401 && is_bad_signature(&response.body) {
-        // Charge the source (N2a), plus the high per-vault backstop.
-        let _ = throttle_allow(
-            state,
-            &ThrottleKey::Source(source.to_owned(), SourceClass::Signed),
-            SourceClass::Signed.limit(),
-            now,
-        );
-        let _ = throttle_allow(state, &auth_fail_key, AUTH_FAIL_BACKSTOP_PER_MIN, now);
+        let _ = throttle_allow(state, &bad_sig_key, BAD_SIG_PER_SOURCE_PER_MIN, now);
     }
     to_http(response)
 }

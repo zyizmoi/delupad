@@ -119,6 +119,7 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS pairings (vault_id TEXT NOT NULL, pairing_id TEXT NOT NULL, expires_ms INTEGER NOT NULL, join_sealed BLOB, wrap_sealed BLOB, hello BLOB, pake_msg_a BLOB, state TEXT NOT NULL, PRIMARY KEY (vault_id, pairing_id)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS used_challenges (vault_id TEXT NOT NULL, challenge BLOB NOT NULL, expires_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, challenge)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS replay (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, nonce TEXT NOT NULL, seen_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, fingerprint, nonce)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS rate_persist (counter_key TEXT PRIMARY KEY, bucket INTEGER NOT NULL, count INTEGER NOT NULL) WITHOUT ROWID",
 ];
 
 const MINUTE_MS: i64 = 60_000;
@@ -138,13 +139,29 @@ pub struct StagedBlob {
     /// Envelope kind byte.
     pub kind: u8,
 }
-/// Shared per-vault rate counters: `(class, minute bucket) -> count`.
-/// Owned by the Durable Object (one instance per vault) and lent to
-/// each request's store, so windows survive across requests (N1);
-/// they reset when the object is evicted/hibernates.
-pub type RateCounters = Rc<RefCell<HashMap<(RateClass, i64), u32>>>;
-/// Shared per-pairing poll counters: `(pairing id, minute bucket) -> count`.
-pub type PollCounters = Rc<RefCell<HashMap<(PairingId, i64), u32>>>;
+/// Shared per-vault counters, owned by the Durable Object (one
+/// instance per vault) and lent to each request's store, so windows
+/// survive across requests (N1). Past half of a limit the count is
+/// also persisted lazily to SQL (at most every ~10% of the limit
+/// after that) and reloaded on wake, so hibernation cannot reset an
+/// abusive window to zero (V2); below half a reset loses at most
+/// that much, which the protocol records honestly (§7.5).
+#[derive(Clone, Default)]
+pub struct SharedCounters {
+    /// `(class, minute bucket) -> count`.
+    pub rate: Rc<RefCell<HashMap<(RateClass, i64), u32>>>,
+    /// `(pairing id, minute bucket) -> count`.
+    pub pairing_polls: Rc<RefCell<HashMap<(PairingId, i64), u32>>>,
+    loaded: Rc<RefCell<std::collections::HashSet<String>>>,
+}
+
+impl SharedCounters {
+    /// Empty counters (a fresh window for every key).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
 
 /// [`Store`] over any [`SqlExec`], plus the per-request staging maps.
 pub struct SqlStore<E: SqlExec> {
@@ -155,8 +172,7 @@ pub struct SqlStore<E: SqlExec> {
     local_bytes: HashMap<BlobId, Vec<u8>>,
     purge_requested: Cell<bool>,
     defer_purge: bool,
-    rate: RateCounters,
-    pairing_polls: PollCounters,
+    counters: SharedCounters,
 }
 
 impl<E: SqlExec> SqlStore<E> {
@@ -182,22 +198,61 @@ impl<E: SqlExec> SqlStore<E> {
             local_bytes: HashMap::new(),
             purge_requested: Cell::new(false),
             defer_purge: false,
-            rate: Rc::new(RefCell::new(HashMap::new())),
-            pairing_polls: Rc::new(RefCell::new(HashMap::new())),
+            counters: SharedCounters::new(),
         }
     }
 
-    /// Opens the store over shared rate/poll counters owned by the
-    /// caller (the Durable Object), so per-vault windows persist
-    /// across requests (N1). A fresh pair is an empty window.
+    /// Opens the store over shared counters owned by the caller (the
+    /// Durable Object), so per-vault windows persist across requests
+    /// (N1) and are reloaded from SQL after hibernation (V2).
     #[must_use]
-    pub fn with_shared_counters(exec: E, rate: RateCounters, pairing_polls: PollCounters) -> Self {
+    pub fn with_shared_counters(exec: E, counters: SharedCounters) -> Self {
         let mut store = Self::new(exec);
-        store.rate = rate;
-        store.pairing_polls = pairing_polls;
+        store.counters = counters;
         store
     }
-    /// Defers `purge_vault` row deletions (records the request instead)
+    /// Stored count for one counter in `bucket`, loaded once per
+    /// instance (V2 wake-up): 0 when already loaded or nothing stored.
+    fn stored_count(&self, key: &str, bucket: i64) -> u32 {
+        if !self.schema_ready.get() {
+            return 0;
+        }
+        let loaded_key = format!("{key}@{bucket}");
+        if !self.counters.loaded.borrow_mut().insert(loaded_key) {
+            return 0;
+        }
+        match self.one(
+            "SELECT bucket, count FROM rate_persist WHERE counter_key = ?",
+            vec![text(key)],
+        ) {
+            Some(row) if row.first().and_then(as_int) == Some(bucket) => {
+                u32::try_from(row.get(1).and_then(as_int).unwrap_or(0)).unwrap_or(u32::MAX)
+            }
+            _ => 0,
+        }
+    }
+
+    /// Lazily persists a counter past half its limit, then at most
+    /// every 10% of the limit (V2): a handful of rows per abusive
+    /// window, zero for normal use.
+    fn persist_count(&self, key: &str, bucket: i64, count: u32, limit: u32) {
+        if !self.schema_ready.get() || limit == 0 {
+            return;
+        }
+        let half = limit / 2;
+        if count < half {
+            return;
+        }
+        let step = (limit / 10).max(1);
+        if !(count - half).is_multiple_of(step) {
+            return;
+        }
+        let _ = self.run(
+            "INSERT INTO rate_persist (counter_key, bucket, count) VALUES (?, ?, ?) \
+             ON CONFLICT(counter_key) DO UPDATE SET bucket = excluded.bucket, count = excluded.count",
+            vec![text(key), int(bucket), int(i64::from(count))],
+        );
+    }
     /// until the adapter has removed the vault's external bytes (I1).
     pub fn set_defer_purge(&mut self, defer: bool) {
         self.defer_purge = defer;
@@ -392,8 +447,10 @@ impl<E: SqlExec> Store for SqlStore<E> {
         }
         self.staged.clear();
         self.local_bytes.clear();
-        self.rate.borrow_mut().clear();
-        self.pairing_polls.borrow_mut().clear();
+        let _ = self.run("DELETE FROM rate_persist", Vec::new());
+        self.counters.rate.borrow_mut().clear();
+        self.counters.pairing_polls.borrow_mut().clear();
+        self.counters.loaded.borrow_mut().clear();
     }
 
     fn device(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<DeviceRecord> {
@@ -679,7 +736,8 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 vec![text(&vault_id.to_string()), text(&pairing_id.to_string())],
             );
         }
-        self.pairing_polls
+        self.counters
+            .pairing_polls
             .borrow_mut()
             .retain(|(id, _), _| id != pairing_id);
     }
@@ -728,16 +786,22 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return false;
         }
         let bucket = now_ms.div_euclid(MINUTE_MS);
-        let mut polls = self.pairing_polls.borrow_mut();
-        polls.retain(|(_, b), _| *b + 1 >= bucket);
-        let count = polls.entry((*pairing_id, bucket)).or_insert(0);
-        if *count >= limit {
-            return false;
-        }
-        *count += 1;
+        let key = format!("pair:{pairing_id}");
+        let stored = self.stored_count(&key, bucket);
+        let current = {
+            let mut polls = self.counters.pairing_polls.borrow_mut();
+            polls.retain(|(_, b), _| *b + 1 >= bucket);
+            let count = polls.entry((*pairing_id, bucket)).or_insert(0);
+            *count = (*count).max(stored);
+            if *count >= limit {
+                return false;
+            }
+            *count += 1;
+            *count
+        };
+        self.persist_count(&key, bucket, current, limit);
         true
     }
-
     fn replay_seen(
         &mut self,
         vault_id: &VaultId,
@@ -803,13 +867,24 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return false;
         }
         let bucket = now_ms.div_euclid(MINUTE_MS);
-        let mut rate = self.rate.borrow_mut();
-        rate.retain(|(_, b), _| *b + 1 >= bucket);
-        let count = rate.entry((class, bucket)).or_insert(0);
-        if *count >= limit {
-            return false;
-        }
-        *count += 1;
+        let key = match class {
+            RateClass::Put => "put",
+            RateClass::GetBlob => "get_blob",
+            RateClass::Changes => "changes",
+        };
+        let stored = self.stored_count(key, bucket);
+        let current = {
+            let mut rate = self.counters.rate.borrow_mut();
+            rate.retain(|(_, b), _| *b + 1 >= bucket);
+            let count = rate.entry((class, bucket)).or_insert(0);
+            *count = (*count).max(stored);
+            if *count >= limit {
+                return false;
+            }
+            *count += 1;
+            *count
+        };
+        self.persist_count(key, bucket, current, limit);
         true
     }
 }

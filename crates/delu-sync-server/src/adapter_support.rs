@@ -19,19 +19,17 @@ pub const SMALL_BODY_CAP: usize = 64 * 1024;
 
 /// Per-vault budget (requests per minute, all sources combined) for
 /// traffic that never passes a signature check: the unauthenticated
-/// route classes, vault creation attempts, and shape-failing calls on
-/// signed routes. Bounds what one vault's store/object sees from many
-/// sources at once — a per-source limit alone cannot.
+/// route classes and vault creation attempts. Bounds what one
+/// vault's store/object sees from many sources at once — a per-source
+/// limit alone cannot.
 pub const VAULT_BUDGET_PER_MIN: u32 = 120;
 
-/// Per-vault backstop (bad signatures per minute, all sources) at
-/// which a store/object refuses signed routes outright. Deliberately
-/// far above the per-source budgets: bad signatures are charged to
-/// the *source* that sent them (adapter limiter), so one party with a
-/// vault id cannot lock the vault out at 60/min (slice-5 re-review
-/// N2). This figure only bounds mitigation cost under a distributed
-/// flood.
-pub const AUTH_FAIL_BACKSTOP_PER_MIN: u32 = 600;
+/// Bad signatures tolerated per source per minute before that
+/// source's signed calls are refused at the adapter/object, before
+/// the handler verifies anything (slice-5 verify V1). Counted per
+/// source, never per vault: one holder of a vault id cannot lock the
+/// vault out for its owner.
+pub const BAD_SIG_PER_SOURCE_PER_MIN: u32 = 60;
 /// The body cap for one route: only `PUT …/blobs/{id}` may carry an
 /// envelope (up to [`ADAPTER_BODY_CAP`]); everything else is small.
 #[must_use]
