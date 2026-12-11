@@ -105,7 +105,7 @@ fn recovery_key_vectors() {
         "0914-4GJ2-8914-4GJ2-8914-4GJ2-8924"
     );
     assert_eq!(
-        RecoveryKey::parse("7ZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZ7G")
+        *RecoveryKey::parse("7ZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZ7G")
             .unwrap()
             .as_bytes(),
         [0xff; 16]
@@ -151,7 +151,7 @@ fn pair_ctx() -> PairContext {
 fn pairing_join_and_wrap_vectors() {
     let ctx = pair_ctx();
     let key = pair_key(&[11u8; 32], ctx).unwrap();
-    assert_eq!(hex_of(&key), PAIR_KEY);
+    assert_eq!(hex_of(&key[..]), PAIR_KEY);
     let joiner = JoinPayload {
         ed_public: [0xA1; 32],
         x25519_public: [0xB2; 32],
@@ -202,7 +202,7 @@ fn pairing_join_and_wrap_vectors() {
         &[6u8; 32],
     )
     .unwrap();
-    assert_eq!(hex_of(&manual), MANUAL_KEY);
+    assert_eq!(hex_of(&manual[..]), MANUAL_KEY);
 }
 
 #[test]
@@ -256,11 +256,11 @@ fn pake_vector() {
     assert_eq!(hex_of(&msg_a), PAKE_MSG_A);
     assert_eq!(hex_of(&msg_b), PAKE_MSG_B);
     assert_eq!(
-        hex_of(&Spake2Pake::finish_initiator(state_a, &msg_b).unwrap()),
+        hex_of(&Spake2Pake::finish_initiator(state_a, &msg_b).unwrap()[..]),
         PAKE_KEY
     );
     assert_eq!(
-        hex_of(&Spake2Pake::finish_responder(state_b, &msg_a).unwrap()),
+        hex_of(&Spake2Pake::finish_responder(state_b, &msg_a).unwrap()[..]),
         PAKE_KEY
     );
 }

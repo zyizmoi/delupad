@@ -50,20 +50,39 @@ const CHECKSUM_LABEL: &[u8] = b"delu-sync-recovery-v1";
 const VK_LEN_PLUS_TAG: usize = 32 + 16;
 
 /// A generated recovery key: 128 bits, shown once, never stored by the app.
-#[derive(Clone, PartialEq, Eq)]
-pub struct RecoveryKey([u8; 16]);
+/// The bytes are wiped on drop and comparisons are constant-time.
+pub struct RecoveryKey(Zeroizing<[u8; 16]>);
+
+impl Clone for RecoveryKey {
+    fn clone(&self) -> Self {
+        Self(Zeroizing::new(*self.0))
+    }
+}
+
+impl PartialEq for RecoveryKey {
+    fn eq(&self, other: &Self) -> bool {
+        let (a, b) = (self.0.as_slice(), other.0.as_slice());
+        let mut diff: u8 = 0;
+        for (x, y) in a.iter().zip(b.iter()) {
+            diff |= x ^ y;
+        }
+        diff == 0
+    }
+}
+impl Eq for RecoveryKey {}
 
 impl RecoveryKey {
     /// The key from its 16 raw bytes.
     #[must_use]
-    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
-        Self(bytes)
+    pub fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(Zeroizing::new(bytes))
     }
 
-    /// The key's 16 raw bytes (the Argon2id input).
+    /// The key's 16 raw bytes (the Argon2id input), borrowed from the
+    /// zeroized buffer — never copied out by this API.
     #[must_use]
-    pub const fn as_bytes(&self) -> [u8; 16] {
-        self.0
+    pub fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
     }
 
     /// A fresh recovery key drawn from `rng`.
@@ -71,13 +90,13 @@ impl RecoveryKey {
     /// # Errors
     /// [`Error::Random`] if the entropy source fails.
     pub fn generate<R: RandomSource>(rng: &mut R) -> Result<Self, Error> {
-        let mut bytes = [0u8; 16];
-        rng.fill(&mut bytes)?;
+        let mut bytes = Zeroizing::new([0u8; 16]);
+        rng.fill(&mut *bytes)?;
         Ok(Self(bytes))
     }
 
     fn checksum_byte(&self) -> u8 {
-        sha256(&[CHECKSUM_LABEL, &self.0])[0]
+        sha256(&[CHECKSUM_LABEL, &self.0[..]])[0]
     }
 
     /// The 28 characters (no separators): 26 key characters + 2 checksum.
@@ -122,7 +141,7 @@ impl RecoveryKey {
                 .and_then(|v| v.checked_add(u128::from(d)))
                 .ok_or(Error::RecoveryKeyNonCanonical)?;
         }
-        let key = Self(value.to_be_bytes());
+        let key = Self(Zeroizing::new(value.to_be_bytes()));
         let check = (digits[26] << 5) | digits[27];
         if check & 0b11 != 0 {
             return Err(Error::RecoveryKeyNonCanonical);
@@ -228,7 +247,7 @@ fn wrap_key(
         .map_err(|_| Error::SlotParamsOutOfRange)?;
     let mut derived = Zeroizing::new([0u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
-        .hash_password_into(&recovery.0, salt, &mut *derived)
+        .hash_password_into(&recovery.0[..], salt, &mut *derived)
         .map_err(|_| Error::Kdf)?;
     Ok(Zeroizing::new(hkdf32(&*derived, SLOT_LABEL)?))
 }
@@ -385,15 +404,17 @@ pub fn open_slot(
     let key = wrap_key(recovery, &parsed.salt, parsed.params)?;
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_slice()).map_err(|_| Error::Kdf)?;
     let aad = slot_aad(vault_id, parsed.epoch, parsed.params, &parsed.salt);
-    let plaintext = cipher
-        .decrypt(
-            &x_nonce(&parsed.nonce)?,
-            Payload {
-                msg: &parsed.ciphertext,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Authentication)?;
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt(
+                &x_nonce(&parsed.nonce)?,
+                Payload {
+                    msg: &parsed.ciphertext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| Error::Authentication)?,
+    );
     let mut vk = [0u8; 32];
     vk.copy_from_slice(&plaintext);
     Ok((parsed.epoch, VaultKey::from_bytes(vk)))

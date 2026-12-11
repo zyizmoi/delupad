@@ -125,21 +125,18 @@ pub(crate) fn hkdf32(ikm: &[u8], info: &[u8]) -> Result<[u8; 32], Error> {
     Ok(out)
 }
 
-/// HMAC-SHA256 over concatenated parts.
-pub(crate) fn hmac32(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
-    // HMAC accepts a key of any length; `new_from_slice` cannot fail here, and
-    // if it ever did the empty key still yields a deterministic (wrong) tag
-    // that verification will reject. No panic either way.
-    let Ok(mut mac) = HmacSha256::new_from_slice(key) else {
-        return [0u8; 32];
-    };
+/// HMAC-SHA256 over concatenated parts. HMAC accepts a key of any length,
+/// so the error branch is unreachable in practice; it is propagated rather
+/// than ever failing open with a dummy tag.
+pub(crate) fn hmac32(key: &[u8], parts: &[&[u8]]) -> Result<[u8; 32], Error> {
+    let mut mac = HmacSha256::new_from_slice(key).map_err(|_| Error::Kdf)?;
     for part in parts {
         mac.update(part);
     }
     let tag = mac.finalize().into_bytes();
     let mut out = [0u8; 32];
     out.copy_from_slice(&tag);
-    out
+    Ok(out)
 }
 
 /// Constant-time equality for MACs and tags.
@@ -193,11 +190,11 @@ mod tests {
         // through the extract step with a zero salt.
         let ikm = [0x0bu8; 22];
         let zero_salt = [0u8; 32];
-        let prk = hmac32(&zero_salt, &[&ikm]);
+        let prk = hmac32(&zero_salt, &[&ikm]).expect("hmac");
         let mut expect = [0u8; 32];
         let mut block_input = Vec::from(&b"info"[..]);
         block_input.push(1);
-        let first = hmac32(&prk, &[&block_input]);
+        let first = hmac32(&prk, &[&block_input]).expect("hmac");
         expect.copy_from_slice(&first);
         assert_eq!(hkdf32(&ikm, b"info"), Ok(expect));
     }

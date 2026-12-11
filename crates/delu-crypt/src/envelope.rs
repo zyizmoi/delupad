@@ -206,7 +206,7 @@ fn seal_with_nonce(
     let cipher = cipher(&key)?;
     let orig_len = u64::try_from(plaintext.len()).map_err(|_| Error::LengthOutOfRange)?;
     let padded = padded_len(plaintext.len()).ok_or(Error::LengthOutOfRange)?;
-    let mut body = vec![0u8; padded];
+    let mut body = Zeroizing::new(vec![0u8; padded]);
     body[..8].copy_from_slice(&orig_len.to_le_bytes());
     body[8..8 + plaintext.len()].copy_from_slice(plaintext);
     drop(key);

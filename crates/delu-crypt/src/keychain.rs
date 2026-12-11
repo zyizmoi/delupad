@@ -143,15 +143,17 @@ pub fn open_key_chain_link(
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_slice()).map_err(|_| Error::Kdf)?;
     let aad = link_aad(vault_id, new_epoch);
     let nonce = link.sealed.get(3..27).ok_or(Error::TooShort)?;
-    let plaintext = cipher
-        .decrypt(
-            &x_nonce(nonce)?,
-            Payload {
-                msg: &link.sealed[27..],
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Authentication)?;
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt(
+                &x_nonce(nonce)?,
+                Payload {
+                    msg: &link.sealed[27..],
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| Error::Authentication)?,
+    );
     let mut prev = [0u8; 32];
     prev.copy_from_slice(&plaintext);
     Ok(VaultKey::from_bytes(prev))
@@ -222,7 +224,7 @@ pub fn wrap_vault_key<R: RandomSource>(
     let mut info = Vec::with_capacity(KEYCHAIN_LABEL.len() + 16);
     info.extend_from_slice(KEYCHAIN_LABEL);
     info.extend_from_slice(&vault_id.as_bytes());
-    let key = Zeroizing::new(hkdf32(&shared, &info)?);
+    let key = Zeroizing::new(hkdf32(&*shared, &info)?);
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_slice()).map_err(|_| Error::Kdf)?;
     let mut nonce = [0u8; 24];
     rng.fill(&mut nonce)?;
@@ -231,7 +233,7 @@ pub fn wrap_vault_key<R: RandomSource>(
     aad.extend_from_slice(KEYCHAIN_LABEL);
     aad.extend_from_slice(&vault_id.as_bytes());
     aad.extend_from_slice(&eph_pub);
-    let mut payload = Vec::with_capacity(34);
+    let mut payload = Zeroizing::new(Vec::with_capacity(34));
     payload.extend_from_slice(&epoch.to_be_bytes());
     payload.extend_from_slice(vault_key.as_bytes().as_slice());
     let ciphertext = cipher
@@ -271,22 +273,24 @@ pub fn unwrap_vault_key(
     let mut info = Vec::with_capacity(KEYCHAIN_LABEL.len() + 16);
     info.extend_from_slice(KEYCHAIN_LABEL);
     info.extend_from_slice(&vault_id.as_bytes());
-    let key = Zeroizing::new(hkdf32(&shared, &info)?);
+    let key = Zeroizing::new(hkdf32(&*shared, &info)?);
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_slice()).map_err(|_| Error::Kdf)?;
     let mut aad = Vec::with_capacity(KEYCHAIN_LABEL.len() + 16 + 32);
     aad.extend_from_slice(KEYCHAIN_LABEL);
     aad.extend_from_slice(&vault_id.as_bytes());
     aad.extend_from_slice(&eph_pub);
     let nonce = wrapped.get(32..56).ok_or(Error::TooShort)?;
-    let plaintext = cipher
-        .decrypt(
-            &x_nonce(nonce)?,
-            Payload {
-                msg: &wrapped[56..],
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Authentication)?;
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt(
+                &x_nonce(nonce)?,
+                Payload {
+                    msg: &wrapped[56..],
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| Error::Authentication)?,
+    );
     let mut epoch_bytes = [0u8; 2];
     epoch_bytes.copy_from_slice(plaintext.get(..2).ok_or(Error::TooShort)?);
     let mut vk = [0u8; 32];

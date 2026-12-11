@@ -9,6 +9,10 @@
 //! `magic-wormhole` uses) can be swapped for `CPace` later without touching
 //! pairing. **The `spake2` crate is not formally audited**; manual entry is
 //! the fallback to the QR path, whose secret needs no PAKE at all.
+//! `spake2` 0.4 also has no zeroize support: its in-flight state (the code
+//! bytes and secret scalar) is not wiped on drop. The derived session key
+//! this module returns is `Zeroizing`; the limitation is recorded here and
+//! in the spec so a future CPace swap can close it.
 //!
 //! Randomness comes from the caller's [`RandomSource`] only: the crate's
 //! `*_with_rng` constructors are fed through a small adapter, and its
@@ -63,13 +67,19 @@ pub trait ManualPake {
     ///
     /// # Errors
     /// [`Error::BadPakeMessage`] for a malformed or wrong-side message.
-    fn finish_initiator(state: Self::InitiatorState, message: &[u8]) -> Result<[u8; 32], Error>;
+    fn finish_initiator(
+        state: Self::InitiatorState,
+        message: &[u8],
+    ) -> Result<Zeroizing<[u8; 32]>, Error>;
 
     /// Finishes the responder side from the initiator's message.
     ///
     /// # Errors
     /// [`Error::BadPakeMessage`] for a malformed or wrong-side message.
-    fn finish_responder(state: Self::ResponderState, message: &[u8]) -> Result<[u8; 32], Error>;
+    fn finish_responder(
+        state: Self::ResponderState,
+        message: &[u8],
+    ) -> Result<Zeroizing<[u8; 32]>, Error>;
 }
 
 /// Normalizes a typed manual-entry code for use as the PAKE password:
@@ -147,12 +157,12 @@ fn identities(ctx: PairContext) -> (Vec<u8>, Vec<u8>) {
     (a, b)
 }
 
-fn finish_key(result: Result<Vec<u8>, spake2::Error>) -> Result<[u8; 32], Error> {
+fn finish_key(result: Result<Vec<u8>, spake2::Error>) -> Result<Zeroizing<[u8; 32]>, Error> {
     let key = Zeroizing::new(result.map_err(|_| Error::BadPakeMessage)?);
-    let mut out = [0u8; 32];
     if key.len() != 32 {
         return Err(Error::BadPakeMessage);
     }
+    let mut out = Zeroizing::new([0u8; 32]);
     out.copy_from_slice(&key);
     Ok(out)
 }
@@ -215,11 +225,17 @@ impl ManualPake for Spake2Pake {
         Ok((Spake2Responder(state), message))
     }
 
-    fn finish_initiator(state: Self::InitiatorState, message: &[u8]) -> Result<[u8; 32], Error> {
+    fn finish_initiator(
+        state: Self::InitiatorState,
+        message: &[u8],
+    ) -> Result<Zeroizing<[u8; 32]>, Error> {
         finish_key(state.0.finish(message))
     }
 
-    fn finish_responder(state: Self::ResponderState, message: &[u8]) -> Result<[u8; 32], Error> {
+    fn finish_responder(
+        state: Self::ResponderState,
+        message: &[u8],
+    ) -> Result<Zeroizing<[u8; 32]>, Error> {
         finish_key(state.0.finish(message))
     }
 }
@@ -240,7 +256,10 @@ mod tests {
     fn exchange(
         code_a: &[u8],
         code_b: &[u8],
-    ) -> (Result<[u8; 32], Error>, Result<[u8; 32], Error>) {
+    ) -> (
+        Result<Zeroizing<[u8; 32]>, Error>,
+        Result<Zeroizing<[u8; 32]>, Error>,
+    ) {
         let mut rng_a = SequenceRandomSource::new((0u8..=255).cycle().take(128).collect());
         let mut rng_b = SequenceRandomSource::new((0..128u8).map(|i| 255 - i).collect());
         let (state_a, msg_a) =
