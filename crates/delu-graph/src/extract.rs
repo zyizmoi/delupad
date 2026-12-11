@@ -28,7 +28,6 @@ impl NoteSource {
             text: text.into(),
         }
     }
-
 }
 
 /// Finds the note a link name points at.
