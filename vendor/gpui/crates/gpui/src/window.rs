@@ -4331,6 +4331,16 @@ impl Window {
         self.last_input_modality == InputModality::Touch
     }
 
+    /// Returns whether the last input event came from a mouse or trackpad pointer.
+    ///
+    /// delu: 0158 linux-touch. Keyboard input leaves the previous modality's
+    /// answer in place only via [`Self::last_input_was_keyboard`], so after a
+    /// key press both this and [`Self::last_input_was_touch`] are false; the
+    /// app uses that to keep touch density while typing.
+    pub fn last_input_was_mouse(&self) -> bool {
+        self.last_input_modality == InputModality::Mouse
+    }
+
     /// The current state of the keyboard's capslock
     pub fn capslock(&self) -> Capslock {
         self.capslock

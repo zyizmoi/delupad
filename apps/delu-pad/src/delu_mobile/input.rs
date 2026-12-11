@@ -84,6 +84,19 @@ impl InputState {
         self.last_pointer = kind;
     }
 
+    /// Follows GPUI's input modality (the shared rule with the web path,
+    /// which feeds the same state from the page script): touch and mouse
+    /// set the pointer kind, keyboard input leaves it alone — typing
+    /// after a touch must not shrink targets. On a 2-in-1 the trackpad
+    /// after a tap returns to pointer density, and vice versa.
+    pub(crate) fn follow_last_input(&mut self, was_touch: bool, was_mouse: bool) {
+        if was_touch {
+            self.pointer(PointerKind::Touch);
+        } else if was_mouse {
+            self.pointer(PointerKind::Mouse);
+        }
+    }
+
     /// A physical key was pressed: hints switch on and the on-screen toolbar goes.
     pub(crate) fn physical_key(&mut self) {
         self.hardware_keyboard = true;
@@ -209,6 +222,27 @@ mod tests {
     #[test]
     fn no_toolbar_without_a_caret_in_text() {
         assert!(!InputState::new(true).keyboard_toolbar(false));
+    }
+
+    #[test]
+    fn modality_follows_the_last_input_kind() {
+        // A 2-in-1: mouse first, then a finger tap, then the trackpad.
+        let mut s = InputState::new(false);
+        s.follow_last_input(false, true);
+        assert_eq!(s.mode(), InputMode::Pointer);
+        s.follow_last_input(true, false);
+        assert_eq!(s.mode(), InputMode::Touch);
+        assert!(!s.hover());
+        // Typing is neither: the touch kind (and its targets) stay.
+        s.follow_last_input(false, false);
+        assert_eq!(s.mode(), InputMode::Touch);
+        s.follow_last_input(false, true);
+        assert_eq!(s.mode(), InputMode::Pointer);
+        assert!(s.hover());
+        // A primarily-coarse device keeps touch density whatever follows.
+        let mut t = InputState::new(true);
+        t.follow_last_input(false, true);
+        assert_eq!(t.mode(), InputMode::Touch);
     }
 
     #[test]
