@@ -107,7 +107,7 @@ Don't: say "AI" where "Delu" fits, write "Oops" or "Great job", use "issues" or 
 
 ## 3. Colour
 
-Tokens are authored in OKLCH with anchor hue 85 (warm). There is no pure black or white. Hue stays fixed between themes. Only lightness and chroma move.
+Tokens are authored in OKLCH with anchor hue 85 (warm). There is no pure black or white. Two exceptions: the paper set of Paper mode (black on white) and the black dark style (section 9 of `docs/plans/paper-mode.md`). Hue stays fixed between themes. Only lightness and chroma move.
 
 ### 3.1 Core tokens
 
