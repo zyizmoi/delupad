@@ -52,6 +52,36 @@ pub(crate) fn read_note(root: &Path, rel: &str) -> Option<String> {
     delu_doc::vfs::read_to_string(&p).ok()
 }
 
+/// The first `max_bytes` of one note as text, cut on a char boundary, or `None` when it
+/// cannot be read as text, is over [`MAX_NOTE_BYTES`], or is a cloud placeholder. The
+/// Graph's close-zoom excerpt reads 4 KiB this way, so a large note is never read whole
+/// for 160 characters.
+pub(crate) fn read_note_head(root: &Path, rel: &str, max_bytes: usize) -> Option<String> {
+    use std::io::Read as _;
+    let p = root.join(rel);
+    if delu_doc::vfs::is_dataless(&p) {
+        return None;
+    }
+    let meta = delu_doc::vfs::metadata(&p).ok()?;
+    if meta.len() > MAX_NOTE_BYTES {
+        return None;
+    }
+    let mut buf = Vec::new();
+    delu_doc::vfs::File::open(&p)
+        .ok()?
+        .take(max_bytes as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
+    let valid = match std::str::from_utf8(&buf) {
+        Ok(s) => s.len(),
+        Err(e) => e.valid_up_to(),
+    };
+    if valid == 0 {
+        return None;
+    }
+    Some(std::str::from_utf8(&buf[..valid]).unwrap_or("").to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

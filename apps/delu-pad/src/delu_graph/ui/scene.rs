@@ -640,6 +640,8 @@ pub(crate) enum LabelStyle {
     Area,
     Keywords,
     Count,
+    /// A close-zoom excerpt line under a note label (graph-zoom slice 1).
+    Excerpt,
 }
 
 /// A label to draw: its anchor is the top centre for areas and keywords, the left middle for notes.
@@ -653,6 +655,12 @@ pub(crate) struct DrawLabel {
     pub(crate) scoped: bool,
     /// How far its stage has arrived (0 to 1): a semantic-zoom label fades in across its threshold.
     pub(crate) alpha: f32,
+    /// The scene node this label names (note and excerpt labels), else None.
+    pub(crate) node: Option<u32>,
+    /// For a note label: the node whose excerpt hangs under it, when one was placed.
+    pub(crate) excerpt: Option<u32>,
+    /// How far the excerpt under this label has arrived (stage band times late fade).
+    pub(crate) excerpt_alpha: f32,
 }
 
 /// What is drawn this frame.
@@ -674,6 +682,9 @@ pub(crate) struct Frame {
     pub(crate) guard: bool,
     pub(crate) lines: usize,
     pub(crate) hidden_types: usize,
+    /// Nodes whose excerpt box passed the declutter this frame, in priority order (at
+    /// most [`MAX_EXCERPTS`]): the canvas reads the ones it does not hold yet.
+    pub(crate) excerpt_wants: Vec<u32>,
 }
 
 /// A path to highlight: notes in order and the edge indexes between them.
@@ -710,6 +721,25 @@ pub(crate) struct Params<'a> {
     /// The first-open card's rect in canvas points, while it stands (F03): labels (counts
     /// included) move aside or drop rather than draw under it.
     pub(crate) card: Option<[f32; 4]>,
+    /// Close-zoom excerpts (graph-zoom slice 1); `None` turns them off (the preference,
+    /// the Table layout, tests that do not exercise them).
+    pub(crate) excerpts: Option<ExcerptParams<'a>>,
+}
+
+/// A ready excerpt the canvas holds: its two wrapped lines and how far its late fade
+/// has arrived (1 when it was ready before the zoom, or Motion is Off).
+#[derive(Debug, Clone)]
+pub(crate) struct ExcerptReady {
+    pub(crate) lines: std::rc::Rc<[String; 2]>,
+    pub(crate) fade: f32,
+}
+
+/// What the excerpt pass reads: the ready excerpts by scene node, the nodes known to
+/// have none (skipped, so the next candidate takes the slot), and the hovered node.
+pub(crate) struct ExcerptParams<'a> {
+    pub(crate) ready: &'a HashMap<u32, ExcerptReady>,
+    pub(crate) unavailable: &'a HashSet<u32>,
+    pub(crate) hover: Option<u32>,
 }
 
 const AREA_OPEN_PX: f32 = 160.;
@@ -726,6 +756,16 @@ pub(crate) const NOTE_ZOOM: f32 = 0.80;
 /// The zoom band over which a stage arrives (a label fades rather than pops). `NOTE_ZOOM + STAGE_BAND` is the
 /// mockup's 0.96.
 pub(crate) const STAGE_BAND: f32 = 0.16;
+/// Close zoom (graph-zoom slice 1): twice [`NOTE_ZOOM`]. Past it, a placed note label
+/// grows its first two lines underneath, fading in over [`STAGE_BAND`] like every stage.
+pub(crate) const EXCERPT_ZOOM: f32 = 1.6;
+/// At most this many excerpts on screen: bounds reads and keeps the Graph a map.
+pub(crate) const MAX_EXCERPTS: usize = 12;
+/// The excerpt box under a label: at most this wide (the wrap width) and tall, starting
+/// this far below the label's box.
+pub(crate) const EXCERPT_W: f32 = super::excerpts::EXCERPT_WIDTH;
+pub(crate) const EXCERPT_H: f32 = 36.;
+pub(crate) const EXCERPT_GAP: f32 = 4.;
 /// A note with this many relations or more is a hub: its label arrives at [`HUB_ZOOM`] and it stays at full ink while
 /// leaves thin to faint dots below [`NOTE_ZOOM`].
 const HUB_DEG: u16 = 4;
@@ -942,6 +982,9 @@ impl Scene {
                 style: LabelStyle::Count,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             });
             f.labels.push(DrawLabel {
                 text: a.label.clone(),
@@ -949,6 +992,9 @@ impl Scene {
                 style: LabelStyle::Area,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             });
             if !a.keywords.is_empty() {
                 f.labels.push(DrawLabel {
@@ -963,6 +1009,9 @@ impl Scene {
                     style: LabelStyle::Keywords,
                     scoped: false,
                     alpha: 1.,
+                    node: None,
+                    excerpt: None,
+                    excerpt_alpha: 0.,
                 });
             }
         }
@@ -979,6 +1028,9 @@ impl Scene {
                     style: LabelStyle::Area,
                     scoped: false,
                     alpha: 1.,
+                    node: None,
+                    excerpt: None,
+                    excerpt_alpha: 0.,
                 });
             }
         }
@@ -1235,6 +1287,9 @@ impl Scene {
                 style,
                 scoped,
                 alpha: label_alpha(i),
+                node: Some(i),
+                excerpt: None,
+                excerpt_alpha: 0.,
             });
         }
         if p.scope.is_some() {
@@ -1268,6 +1323,7 @@ impl Scene {
         }
 
         declutter(&mut f.labels, w, h, &occupied, p.card);
+        self.place_excerpts(&mut f, p, &occupied);
         f
     }
 }
@@ -1308,6 +1364,7 @@ fn label_rect(l: &DrawLabel) -> [f32; 4] {
         LabelStyle::Area => (n * 7.2, 17., 7., true),
         LabelStyle::Keywords => (n * 6.6, 14., 6., true),
         LabelStyle::Count => (n * 6., 14., 0., true),
+        LabelStyle::Excerpt => (n * 6.5, 16., 0., false),
     };
     let x0 = if centred { l.p[0] - w / 2. } else { l.p[0] };
     let y = l.p[1] + dy;
@@ -1444,6 +1501,20 @@ pub(crate) fn hit_node(f: &Frame, at: [f32; 2], slop: f32) -> Option<u32> {
         .map(|(n, _)| n.ix)
 }
 
+/// The note whose excerpt line is under at: a click on an excerpt is a click on its note.
+pub(crate) fn hit_excerpt(f: &Frame, at: [f32; 2]) -> Option<u32> {
+    f.labels
+        .iter()
+        .filter(|l| l.style == LabelStyle::Excerpt)
+        .find(|l| {
+            at[0] >= l.p[0] - 2.
+                && at[0] <= l.p[0] + EXCERPT_W
+                && at[1] >= l.p[1] - 10.
+                && at[1] <= l.p[1] + 10.
+        })
+        .and_then(|l| l.node)
+}
+
 /// The area disc under at, as its area id.
 pub(crate) fn hit_area(f: &Frame, at: [f32; 2]) -> Option<u32> {
     f.nodes
@@ -1523,6 +1594,7 @@ mod tests {
             draw: None,
             depth: Default::default(),
             card: None,
+            excerpts: None,
         }
     }
 
@@ -1606,6 +1678,7 @@ mod tests {
             draw: None,
             depth: Default::default(),
             card: None,
+            excerpts: None,
         };
         let f = s.frame(&p);
         for n in &f.nodes {
@@ -1916,6 +1989,9 @@ mod tests {
                 style: LabelStyle::NoteBold,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
             DrawLabel {
                 text: "Parking mandates".into(),
@@ -1923,6 +1999,9 @@ mod tests {
                 style: LabelStyle::Note,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
             DrawLabel {
                 text: "Far away note".into(),
@@ -1930,6 +2009,9 @@ mod tests {
                 style: LabelStyle::Note,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
             DrawLabel {
                 text: "Runs off the right edge".into(),
@@ -1937,6 +2019,9 @@ mod tests {
                 style: LabelStyle::Note,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
         ];
         declutter(&mut v, 400., 400., &[], None);
@@ -1953,6 +2038,9 @@ mod tests {
                 style: LabelStyle::Count,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
             DrawLabel {
                 text: "A long note that would sit on the badge".into(),
@@ -1960,6 +2048,9 @@ mod tests {
                 style: LabelStyle::Note,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
         ];
         let tile = [[108., 108., 132., 132.]];
@@ -1977,6 +2068,9 @@ mod tests {
                 style: LabelStyle::Area,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
             DrawLabel {
                 text: "3".into(),
@@ -1984,6 +2078,9 @@ mod tests {
                 style: LabelStyle::Count,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
         ];
         declutter(&mut labels, 390., 844., &[], None);
@@ -2012,6 +2109,9 @@ mod tests {
             style,
             scoped,
             alpha: 1.,
+            node: None,
+            excerpt: None,
+            excerpt_alpha: 0.,
         };
         let mut labels = vec![
             label("Under the card", [40., 40.], LabelStyle::Note, false),
@@ -2034,6 +2134,9 @@ mod tests {
                 style: LabelStyle::Count,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
             DrawLabel {
                 text: "31".into(),
@@ -2041,6 +2144,9 @@ mod tests {
                 style: LabelStyle::Count,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
             DrawLabel {
                 text: "7".into(),
@@ -2048,6 +2154,9 @@ mod tests {
                 style: LabelStyle::Count,
                 scoped: false,
                 alpha: 1.,
+                node: None,
+                excerpt: None,
+                excerpt_alpha: 0.,
             },
         ];
         declutter(&mut labels, 800., 600., &[], None);

@@ -130,6 +130,8 @@ impl Workspace {
             .child(group("group-graph-graph", Some("The graph"), vec![
                 row("Lay out the graph on battery", desc("Off: new notes appear beside their neighbours until you press Tidy"),
                     switch("graph-battery", p.layout_on_battery).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.layout_on_battery = !p.graph.layout_on_battery, cx)))).into_any_element(),
+                row("First lines when zoomed in", desc("The first two lines of a note under its label, close up. Read on this device only"),
+                    switch("graph-excerpts", p.excerpts).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.excerpts = !p.graph.excerpts, cx)))).into_any_element(),
                 row("Rebuild the graph", desc("Deletes the cache and rebuilds it. Your decisions in .delu/ are kept"),
                     button("graph-rebuild", "Rebuild").on_click(cx.listener(|w, _, _, cx| w.graph.update(cx, |g, cx| g.rebuild(cx))))).into_any_element(),
             ]))
