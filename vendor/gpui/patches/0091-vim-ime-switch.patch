@@ -2,7 +2,7 @@ PlatformWindow::set_ime_active / Window::set_ime_active: a modal editor (Delu Pa
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index 3c71b855c882f8495b52a25333b6384ac8d98185..23dcf704c5e9837b24c17184452f8635615e1f5f 100644
+index f1051a2cb3c3de55e60f5c31ddbdfd69ddd0248c..90630f054d6934b971ca076212abcecbe3a19463 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
 @@ -1504,6 +1504,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
@@ -18,10 +18,10 @@ index 3c71b855c882f8495b52a25333b6384ac8d98185..23dcf704c5e9837b24c17184452f8635
  
      /// The regions of this window currently obscured or reserved by the
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 6fb492eb8e2ab7d0e9fecfb1fdb56a29686bbbc9..245183e5053587f26a1115c7e13b11edcde7ad2d 100644
+index 40f172ce535dc1bd0ff0548dae363940a40ff556..c22550240ea2420a2d89b8dc05609264dbf9a8ae 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -7679,6 +7679,11 @@ impl Window {
+@@ -7740,6 +7740,11 @@ impl Window {
          self.platform_window.toggle_simple_fullscreen();
      }
  
@@ -34,7 +34,7 @@ index 6fb492eb8e2ab7d0e9fecfb1fdb56a29686bbbc9..245183e5053587f26a1115c7e13b11ed
      pub fn invalidate_character_coordinates(&self) {
          self.on_next_frame(|window, cx| {
 diff --git a/crates/gpui_platform_macos/src/platform.rs b/crates/gpui_platform_macos/src/platform.rs
-index 1e53d12ce6fb44fb4346b7eccdcddee8aefc9add..ce2fef22e9a93f0df57939780b83b2c2bb1528e7 100644
+index d1dbd82876f6986d34bcb9d838971dbcd495c81b..69de832d11b9581066201b971c560b3eafd79bab 100644
 --- a/crates/gpui_platform_macos/src/platform.rs
 +++ b/crates/gpui_platform_macos/src/platform.rs
 @@ -1658,6 +1658,9 @@ unsafe fn ns_url_to_path(url: *mut AnyObject) -> Result<PathBuf> {
@@ -48,7 +48,7 @@ index 1e53d12ce6fb44fb4346b7eccdcddee8aefc9add..ce2fef22e9a93f0df57939780b83b2c2
          inputSource: *mut AnyObject,
          propertyKey: *const c_void,
 diff --git a/crates/gpui_platform_macos/src/window.rs b/crates/gpui_platform_macos/src/window.rs
-index 2d72093fe6c373d8ec74dd8fbd06c58803f7dcb0..ea3e9c209a4824dc1f65e832c69b5571a427516c 100644
+index 5eada10018ab07bd4e8e75c8fe6515955d4ac3e7..6c91cb313fe10eaa189234af770d659d52e0c593 100644
 --- a/crates/gpui_platform_macos/src/window.rs
 +++ b/crates/gpui_platform_macos/src/window.rs
 @@ -1,8 +1,8 @@
@@ -114,10 +114,10 @@ index 2d72093fe6c373d8ec74dd8fbd06c58803f7dcb0..ea3e9c209a4824dc1f65e832c69b5571
          let executor = self.0.lock().foreground_executor.clone();
          executor
 diff --git a/crates/gpui_platform_windows/src/window.rs b/crates/gpui_platform_windows/src/window.rs
-index 36bfe364e02e97d89ef40d8977954ae708422e17..1e37794b3123f8adf2164fe9e40831bfee80f052 100644
+index 4d02655e45350a450e42ee279a80fc95879ab7e2..0760f41017dc90b9503b6b63f2bc8a19f9cdea92 100644
 --- a/crates/gpui_platform_windows/src/window.rs
 +++ b/crates/gpui_platform_windows/src/window.rs
-@@ -1085,6 +1085,28 @@ impl PlatformWindow for WindowsWindow {
+@@ -1074,6 +1074,28 @@ impl PlatformWindow for WindowsWindow {
          self.state.renderer.borrow().gpu_specs().log_err()
      }
  

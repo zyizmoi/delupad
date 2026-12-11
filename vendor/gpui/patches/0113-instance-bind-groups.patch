@@ -2,7 +2,7 @@ The wgpu renderer keeps its per-batch instance bind groups instead of rebuilding
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
-index b73fa89dfaff2fb4ac4b8ceabf6f42cc79664d2e..e3a34818a77dcc47057fd22651e2f05c83beddd0 100644
+index b25f2f440f395823e004a2353b3f569263e4ec74..7347667ca5f6872344699ec1296b6ca2cca08ea3 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 @@ -136,6 +136,13 @@ struct WgpuPipelines {
@@ -47,7 +47,7 @@ index b73fa89dfaff2fb4ac4b8ceabf6f42cc79664d2e..e3a34818a77dcc47057fd22651e2f05c
          let preferred_formats = [
              wgpu::TextureFormat::Bgra8Unorm,
              wgpu::TextureFormat::Rgba8Unorm,
-@@ -1293,6 +1314,7 @@ impl WgpuRendererCore {
+@@ -1295,6 +1316,7 @@ impl WgpuRendererCore {
              max_instance_data_size,
              instance_data_alignment,
              uses_texture_instance_data,
@@ -55,7 +55,7 @@ index b73fa89dfaff2fb4ac4b8ceabf6f42cc79664d2e..e3a34818a77dcc47057fd22651e2f05c
              rendering_params,
              is_bgr: false,
              dual_source_blending,
-@@ -1808,6 +1830,16 @@ impl WgpuRendererCore {
+@@ -1821,6 +1843,16 @@ impl WgpuRendererCore {
          instances: &[T],
      ) -> Result<InstanceAllocation> {
          let data = unsafe { Self::instance_bytes(instances) };
@@ -72,7 +72,7 @@ index b73fa89dfaff2fb4ac4b8ceabf6f42cc79664d2e..e3a34818a77dcc47057fd22651e2f05c
          let stride = (std::mem::size_of::<T>() as u64).max(1);
          let (alignment, allocation_size) =
              self.instance_allocation_layout(stride, data.len() as u64);
-@@ -1848,7 +1880,11 @@ impl WgpuRendererCore {
+@@ -1861,7 +1893,11 @@ impl WgpuRendererCore {
              InstanceData::Storage(buffer) => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                  buffer,
                  offset: allocation.offset,
@@ -85,7 +85,7 @@ index b73fa89dfaff2fb4ac4b8ceabf6f42cc79664d2e..e3a34818a77dcc47057fd22651e2f05c
              }),
              InstanceData::Texture { view, .. } => wgpu::BindingResource::TextureView(view),
          }
-@@ -1856,22 +1892,40 @@ impl WgpuRendererCore {
+@@ -1869,22 +1905,40 @@ impl WgpuRendererCore {
  
      fn write_instance_binding<T>(
          &mut self,
@@ -138,7 +138,7 @@ index b73fa89dfaff2fb4ac4b8ceabf6f42cc79664d2e..e3a34818a77dcc47057fd22651e2f05c
          Ok(InstanceBinding {
              bind_group,
              first_instance: allocation.first_instance,
-@@ -2044,6 +2098,7 @@ impl WgpuRendererCore {
+@@ -2057,6 +2111,7 @@ impl WgpuRendererCore {
              "frame instance data exceeds the {}-byte maximum",
              self.max_instance_data_size
          );

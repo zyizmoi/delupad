@@ -2,10 +2,10 @@ The Android IME diff is applied only against text the editor still holds: a stal
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index bc5c59734556ecdb675958a7c7a9ce342b93e261..aad8403d194323b126cc314e5a3c4292422258ed 100644
+index bbddb4eecc91a2dcc0541fff2847175398bf253d..c54e64f4af910985e4f3459be5df006a71cadcc2 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
-@@ -610,10 +610,15 @@ impl AndroidWindow {
+@@ -614,10 +614,15 @@ impl AndroidWindow {
              (previous, state_borrow.input_handler.take())
          };
          let Some(handler_ref) = handler.as_mut() else {
@@ -24,7 +24,7 @@ index bc5c59734556ecdb675958a7c7a9ce342b93e261..aad8403d194323b126cc314e5a3c4292
              return;
          };
          // The first state of a connection is the IME's view of what the editor already holds (the
-@@ -633,7 +638,8 @@ impl AndroidWindow {
+@@ -637,7 +642,8 @@ impl AndroidWindow {
          // by Back). That reset is not an edit: it can arrive right after the next tap, when the
          // editor already holds the old text, and applying it deletes the focused block; the
          // reconnect then inserts the IME's copy at the start, duplicating it. A real select-all
@@ -34,7 +34,7 @@ index bc5c59734556ecdb675958a7c7a9ce342b93e261..aad8403d194323b126cc314e5a3c4292
          if new_text.is_empty()
              && !prev_text.is_empty()
              && super::ime::keyboard_bottom_inset() <= px(0.)
-@@ -642,6 +648,30 @@ impl AndroidWindow {
+@@ -646,6 +652,30 @@ impl AndroidWindow {
              self.state.borrow_mut().input_handler = handler;
              return;
          }
