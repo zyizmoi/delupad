@@ -576,6 +576,10 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
     /// Replays the append-only journal into its mirror (RC6).
     async fn load_journal(&self) -> Result<UploadJournal, EngineError> {
         let mut mirror = UploadJournal::default();
+        // FM2: the journal is advisory — a bad counter or unparseable
+        // record is dropped and the round replans, never a permanent
+        // "sync state is malformed" loop. (A torn tail sits above the
+        // counter by construction; damage below it is skipped here.)
         let counter = match self
             .state_store
             .get(&journal_seq_key(self.session.vault_id))
@@ -584,7 +588,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
             Some(bytes) => std::str::from_utf8(&bytes)
                 .ok()
                 .and_then(|text| text.trim().parse::<u64>().ok())
-                .ok_or(EngineError::BadState)?,
+                .unwrap_or(0),
             None => 0,
         };
         for seq in 0..counter {
@@ -595,9 +599,9 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
             else {
                 continue;
             };
-            let record: JournalRecord =
-                serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState)?;
-            mirror.apply_record(record);
+            if let Ok(record) = serde_json::from_slice::<JournalRecord>(&bytes) {
+                mirror.apply_record(record);
+            }
         }
         mirror.seq = counter;
         Ok(mirror)
@@ -1753,64 +1757,63 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         // Resend a sealed-but-unpublished manifest before anything else.
         if let Some(existing) = journal.sealed_manifest.clone() {
             let key = sealed_key(self.session.vault_id, &existing);
-            let bytes = self
-                .state_store
-                .get(&key)
-                .await?
-                .ok_or(EngineError::BadState)?;
-            let blob_id: BlobId = existing.parse().map_err(|_| EngineError::BadState)?;
-            let kind_byte = if matches!(delu_crypt::parse_header(&bytes), Ok(h) if h.kind_byte == 3)
-            {
-                3
-            } else {
-                2
+            // FM2: missing/unreadable sealed bytes drop the pending
+            // reference (republish fresh this round) instead of
+            // failing every round.
+            let sealed = match self.state_store.get(&key).await {
+                Ok(Some(bytes)) => existing.parse::<BlobId>().ok().map(|id| (bytes, id)),
+                _ => None,
             };
-            // Decode our own sealed bytes first (RC2 resend commit): the
-            // commit applies only this manifest's own delta to the
-            // current base (FI4), never a whole-snapshot replacement.
-            let node = self.decode_manifest(blob_id, kind_byte, &bytes)?;
-            let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
-            resend_graph.insert(existing.clone(), node.clone());
-            let (resent_upserts, resent_deletes) = resent_delta(&resend_graph, &node)?;
-            let resent_fold = fold(&resend_graph).ok();
-            let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
-            match self.signed_put(&path, &bytes).await {
-                Ok(()) => {
+            if let Some((bytes, blob_id)) = sealed {
+                let kind_byte = if matches!(delu_crypt::parse_header(&bytes), Ok(h) if h.kind_byte == 3)
+                {
+                    3
+                } else {
+                    2
+                };
+                if let Ok(node) = self.decode_manifest(blob_id, kind_byte, &bytes) {
+                    let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
+                    resend_graph.insert(existing.clone(), node.clone());
+                    let (resent_upserts, resent_deletes) = resent_delta(&resend_graph, &node)?;
+                    let resent_fold = fold(&resend_graph).ok();
+                    let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
+                    match self.signed_put(&path, &bytes).await {
+                        Ok(()) => {
+                            journal.sealed_manifest = None;
+                            state.head = Some(existing.clone());
+                            apply_resent_delta(
+                                &mut state.snapshot,
+                                &resent_upserts,
+                                &resent_deletes,
+                            );
+                            if !state.manifest_ids.contains(&existing) {
+                                state.manifest_ids.push(existing.clone());
+                            }
+                            match (&node.snapshot, resent_fold.as_ref()) {
+                                (Some(snapshot), _) => {
+                                    state.roster = snapshot.roster.clone();
+                                    state.since_snapshot = 0;
+                                    state.epoch = state.epoch.max(node.epoch);
+                                }
+                                (None, Some(folded)) if folded.heads.len() == 1 => {
+                                    state.roster = folded.roster.clone();
+                                    state.since_snapshot = folded.since_snapshot;
+                                    state.epoch = state.epoch.max(folded.epoch);
+                                }
+                                _ => {}
+                            }
+                            self.save_state_and_compact(&state, &mut journal).await?;
+                            report.published = existing.parse().ok();
+                        }
+                        Err(_) => {
+                            report.pending_push = true;
+                        }
+                    }
+                } else {
                     journal.sealed_manifest = None;
-                    // Resend commit (RC2/FI4): pin moves; only this
-                    // manifest's own delta is applied to the current
-                    // base (which may have pull-committed intervening
-                    // changes since the manifest was sealed). Base texts
-                    // are refetched by blob id when a later merge needs
-                    // them (loader fill), not stored here.
-                    state.head = Some(existing.clone());
-                    apply_resent_delta(&mut state.snapshot, &resent_upserts, &resent_deletes);
-                    if !state.manifest_ids.contains(&existing) {
-                        state.manifest_ids.push(existing.clone());
-                    }
-                    match (&node.snapshot, resent_fold.as_ref()) {
-                        (Some(snapshot), _) => {
-                            state.roster = snapshot.roster.clone();
-                            state.since_snapshot = 0;
-                            state.epoch = state.epoch.max(node.epoch);
-                        }
-                        (None, Some(folded)) if folded.heads.len() == 1 => {
-                            state.roster = folded.roster.clone();
-                            state.since_snapshot = folded.since_snapshot;
-                            state.epoch = state.epoch.max(folded.epoch);
-                        }
-                        _ => {}
-                    }
-                    self.save_state_and_compact(&state, &mut journal).await?;
-                    report.published = existing.parse().ok();
                 }
-                Err(_) => {
-                    // Refused resend (RC7/RM6, decision 6): the pull still
-                    // runs and pull-commits; this round publishes nothing
-                    // (`pending_push` set) and the sealed manifest stays
-                    // journaled for the next round. Returns Ok, not Err.
-                    report.pending_push = true;
-                }
+            } else {
+                journal.sealed_manifest = None;
             }
         }
         // Seed the rollback pin from the pairing anchor on first round.
