@@ -1924,7 +1924,6 @@ fn n2_failed_data_put_never_stores_unpushed_base_text() {
 /// (or committed only against the same remote entry) and never honoured
 /// against a newer remote entry.
 #[test]
-#[ignore = "slice4-rc: RC3"]
 fn n3_stale_apply_intent_never_honoured_against_new_remote() {
     let _g = serial();
     let h = Harness::new();
@@ -3669,7 +3668,6 @@ fn ri5_restarted_joiner_rejects_truncated_history() {
 /// clean rounds. Invariant (all points): exactly one conflict copy and
 /// one callout, both versions present, devices converged.
 #[test]
-#[ignore = "slice4-rc: RC3"]
 #[allow(clippy::too_many_lines)]
 fn fault_at_each_save_point_never_doubles_conflict() {
     let _g = serial();
