@@ -91,7 +91,7 @@ impl Anchored {
     }
 
     /// Do not fit at all: place the element exactly at its anchor, even if
-    /// that overflows the window (delu 0155). For elements that are meant
+    /// that overflows the window (delu 0157). For elements that are meant
     /// to travel partly off-screen (a sheet following a Back gesture).
     pub fn fit_none(mut self) -> Self {
         self.fit_mode = AnchoredFitMode::None;
@@ -341,7 +341,7 @@ pub enum AnchoredFitMode {
     SnapToWindowWithMargin(Edges<Pixels>),
     /// Switch which corner anchor this anchored element is attached to.
     SwitchAnchor,
-    /// Place at the anchor exactly, overflowing the window if need be (delu 0155).
+    /// Place at the anchor exactly, overflowing the window if need be (delu 0157).
     None,
 }
 

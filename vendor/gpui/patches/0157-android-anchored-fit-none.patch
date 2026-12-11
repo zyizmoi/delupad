@@ -3,7 +3,7 @@ android-anchored-fit-none
 TODO: describe what this changes and why.
 
 diff --git a/crates/gpui/src/elements/anchored.rs b/crates/gpui/src/elements/anchored.rs
-index 2300c3e58263a9ceb7402b97cfc8ed8ef20031d5..7d41699f1c22c211046c2737848e7eae67133c75 100644
+index 2300c3e58263a9ceb7402b97cfc8ed8ef20031d5..fcd600d22674956d8a4a41de494bab38217bfa42 100644
 --- a/crates/gpui/src/elements/anchored.rs
 +++ b/crates/gpui/src/elements/anchored.rs
 @@ -90,6 +90,14 @@ impl Anchored {
@@ -11,7 +11,7 @@ index 2300c3e58263a9ceb7402b97cfc8ed8ef20031d5..7d41699f1c22c211046c2737848e7eae
      }
  
 +    /// Do not fit at all: place the element exactly at its anchor, even if
-+    /// that overflows the window (delu 0155). For elements that are meant
++    /// that overflows the window (delu 0157). For elements that are meant
 +    /// to travel partly off-screen (a sheet following a Back gesture).
 +    pub fn fit_none(mut self) -> Self {
 +        self.fit_mode = AnchoredFitMode::None;
@@ -49,7 +49,7 @@ index 2300c3e58263a9ceb7402b97cfc8ed8ef20031d5..7d41699f1c22c211046c2737848e7eae
      SnapToWindowWithMargin(Edges<Pixels>),
      /// Switch which corner anchor this anchored element is attached to.
      SwitchAnchor,
-+    /// Place at the anchor exactly, overflowing the window if need be (delu 0155).
++    /// Place at the anchor exactly, overflowing the window if need be (delu 0157).
 +    None,
  }
  
