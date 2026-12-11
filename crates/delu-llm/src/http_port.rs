@@ -6,7 +6,9 @@ use delu_ports::{HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, P
 /// Sends [`HttpRequest`]s with reqwest. Must be polled inside a tokio runtime.
 #[derive(Debug, Clone)]
 pub struct NativeHttp {
-    inner: reqwest::Client,
+    /// None when the client could not be built: sends then fail cleanly instead of
+    /// panicking inside a default-client fallback.
+    inner: Option<reqwest::Client>,
 }
 
 impl Default for NativeHttp {
@@ -38,17 +40,32 @@ impl NativeHttp {
 
     fn with_redirects(policy: reqwest::redirect::Policy) -> Self {
         crate::transport::install_crypto();
-        let inner = reqwest::Client::builder()
-            .redirect(policy)
-            .build()
-            .unwrap_or_default();
+        // Android: a plain builder selects the platform verifier (feature-unified via rig),
+        // which panics when nothing JNI-initialized it; the preconfigured config trusts the
+        // bundled roots instead, exactly like the provider transport.
+        #[cfg(target_os = "android")]
+        let inner = crate::transport::android_client_config()
+            .ok()
+            .and_then(|cfg| {
+                reqwest::Client::builder()
+                    .use_preconfigured_tls(cfg)
+                    .redirect(policy)
+                    .build()
+                    .ok()
+            });
+        #[cfg(not(target_os = "android"))]
+        let inner = reqwest::Client::builder().redirect(policy).build().ok();
         Self { inner }
     }
 }
 
 impl HttpClient for NativeHttp {
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        let inner = self.inner.clone();
         Box::pin(async move {
+            let Some(inner) = inner else {
+                return Err(PortError::Io("the HTTP client could not be built".into()));
+            };
             let method = match request.method {
                 HttpMethod::Get => reqwest::Method::GET,
                 HttpMethod::Post => reqwest::Method::POST,
@@ -57,7 +74,7 @@ impl HttpClient for NativeHttp {
                 HttpMethod::Delete => reqwest::Method::DELETE,
                 _ => return Err(PortError::Unsupported("http method".into())),
             };
-            let mut b = self.inner.request(method, &request.url);
+            let mut b = inner.request(method, &request.url);
             for (k, v) in &request.headers {
                 b = b.header(k, v);
             }
@@ -86,5 +103,19 @@ impl HttpClient for NativeHttp {
                 body,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clients_build() {
+        assert!(NativeHttp::new().inner.is_some(), "plain client builds");
+        assert!(
+            NativeHttp::following_https_redirects().inner.is_some(),
+            "redirect-following client builds"
+        );
     }
 }
