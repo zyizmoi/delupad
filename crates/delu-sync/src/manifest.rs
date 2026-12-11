@@ -32,14 +32,14 @@ pub enum ManifestError {
 /// Reads only `"v"` first (review M5): a newer format that drops a
 /// required field must still report `UnknownVersion`, not `Json`.
 fn check_version(bytes: &[u8]) -> Result<(), ManifestError> {
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| ManifestError::Json)?;
-    let v = value
-        .get("v")
-        .and_then(Value::as_u64)
-        .ok_or(ManifestError::Json)?;
-    if v != u64::from(MANIFEST_VERSION) {
+    #[derive(serde::Deserialize)]
+    struct VersionOnly {
+        v: u64,
+    }
+    let only: VersionOnly = serde_json::from_slice(bytes).map_err(|_| ManifestError::Json)?;
+    if only.v != u64::from(MANIFEST_VERSION) {
         return Err(ManifestError::UnknownVersion(
-            u32::try_from(v).unwrap_or(u32::MAX),
+            u32::try_from(only.v).unwrap_or(u32::MAX),
         ));
     }
     Ok(())
