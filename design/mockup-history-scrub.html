@@ -152,6 +152,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .handle{position:absolute;top:62%;width:14px;height:14px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--raised);transform:translate(-50%,-50%);z-index:2}
 .handlelab{position:absolute;top:0;transform:translateX(-50%);font-size:12px;color:var(--ink-3);white-space:nowrap;z-index:3}
 .endlab{position:absolute;top:calc(62% + 9px);font-size:12px;color:var(--ink-3);white-space:nowrap}
+.endlab.l{left:7px}
+.endlab.r{right:7px;font-weight:600;color:var(--ink-2)}
 
 /* ---------- phone ---------- */
 .phone{width:390px;border:1px solid var(--bezel);border-radius:36px;padding:10px;background:var(--bezel)}
@@ -350,6 +352,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <span class="handlelab" style="left:62%">8 Dec, 14:05</span>
               <span class="tick" style="left:0%"></span><span class="tick" style="left:3.4%"></span><span class="tick" style="left:6.9%"></span><span class="tick named" style="left:10.3%"></span><span class="tick" style="left:13.8%"></span><span class="tick" style="left:17.2%"></span><span class="tick" style="left:20.7%"></span><span class="tick" style="left:24.1%"></span><span class="tick" style="left:27.6%"></span><span class="tick" style="left:31%"></span><span class="tick" style="left:34.5%"></span><span class="tick named" style="left:37.9%"></span><span class="tick" style="left:41.4%"></span><span class="tick" style="left:44.8%"></span><span class="tick" style="left:48.3%"></span><span class="tick" style="left:51.7%"></span><span class="tick" style="left:55.2%"></span><span class="tick" style="left:58.6%"></span><span class="tick" style="left:62.1%"></span><span class="tick" style="left:65.5%"></span><span class="tick" style="left:69%"></span><span class="tick named" style="left:72.4%"></span><span class="tick" style="left:75.9%"></span><span class="tick" style="left:79.3%"></span><span class="tick" style="left:82.8%"></span><span class="tick" style="left:86.2%"></span><span class="tick" style="left:89.7%"></span><span class="tick" style="left:93.1%"></span><span class="tick" style="left:96.6%"></span><span class="tick now" style="left:100%"></span>
               <span class="handle" style="left:62%"></span>
+              <span class="endlab l">5 Dec</span><span class="endlab r">Now</span>
             </div>
             <div class="r3"><span class="btn ghost on">Show changes</span><span class="btn line">Back</span><span class="sp"></span><span class="btn pri">Restore</span></div>
           </div>
@@ -377,6 +380,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <span class="handlelab" style="left:62%">8 Dec, 14:05</span>
               <span class="tick" style="left:0%"></span><span class="tick" style="left:3.4%"></span><span class="tick" style="left:6.9%"></span><span class="tick named" style="left:10.3%"></span><span class="tick" style="left:13.8%"></span><span class="tick" style="left:17.2%"></span><span class="tick" style="left:20.7%"></span><span class="tick" style="left:24.1%"></span><span class="tick" style="left:27.6%"></span><span class="tick" style="left:31%"></span><span class="tick" style="left:34.5%"></span><span class="tick named" style="left:37.9%"></span><span class="tick" style="left:41.4%"></span><span class="tick" style="left:44.8%"></span><span class="tick" style="left:48.3%"></span><span class="tick" style="left:51.7%"></span><span class="tick" style="left:55.2%"></span><span class="tick" style="left:58.6%"></span><span class="tick" style="left:62.1%"></span><span class="tick" style="left:65.5%"></span><span class="tick" style="left:69%"></span><span class="tick named" style="left:72.4%"></span><span class="tick" style="left:75.9%"></span><span class="tick" style="left:79.3%"></span><span class="tick" style="left:82.8%"></span><span class="tick" style="left:86.2%"></span><span class="tick" style="left:89.7%"></span><span class="tick" style="left:93.1%"></span><span class="tick" style="left:96.6%"></span><span class="tick now" style="left:100%"></span>
               <span class="handle" style="left:62%"></span>
+              <span class="endlab l">5 Dec</span><span class="endlab r">Now</span>
             </div>
             <div class="r3"><span class="btn ghost on">Show changes</span><span class="btn line">Back</span><span class="sp"></span><span class="btn pri">Restore</span></div>
           </div>
@@ -404,7 +408,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     </figcaption>
     <div class="states">
       <div class="state">
-        <h3>At rest — on Now</h3>
+        <h3>At rest on Now</h3>
         <p>History open, nothing chosen. The page is the live note.</p>
         <div class="track">
           <div class="rail"></div>
