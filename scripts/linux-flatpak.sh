@@ -10,6 +10,9 @@
 # (a non-personal aarch64 test bundle, mock provider) instead.
 #
 #   scripts/linux-flatpak.sh                 personal x86_64 bundle to target/dist/linux
+#   scripts/linux-flatpak.sh --release [--arch x86_64|aarch64]
+#                                            non-personal dist bundle (the Flathub-base proof;
+#                                            a fresh dist build, never a -test or personal tarball)
 #   scripts/linux-flatpak.sh --test-arm64    non-personal aarch64 test bundle for the Tart VM
 #   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest matching tarball
 #
@@ -40,9 +43,21 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 mode=personal
 reuse=0
+arch=x86_64
+platform=linux/amd64
 while (( $# )); do
   case $1 in
-    --test-arm64) mode=test; platform=linux/arm64; arch=aarch64 ;;
+    --test-arm64) mode="test"; platform="linux/arm64"; arch="aarch64" ;;
+    --release) mode="release" ;;
+    --arch)
+      [ -n "${2:-}" ] || { echo "--arch needs a value (x86_64 or aarch64)" >&2; exit 2; }
+      case $2 in
+        x86_64 | amd64) arch=x86_64; platform=linux/amd64 ;;
+        aarch64 | arm64) arch=aarch64; platform=linux/arm64 ;;
+        *) echo "--arch: x86_64 or aarch64, got '$2'" >&2; exit 2 ;;
+      esac
+      shift
+      ;;
     --reuse-binary) reuse=1 ;;
     -h | --help)
       awk 'NR > 1 && /^set -/ { exit } NR > 1 && /^#/ { sub(/^# ?/, ""); print }' "$0"
@@ -52,7 +67,8 @@ while (( $# )); do
   esac
   shift
 done
-[ -n "${platform:-}" ] || { platform=linux/amd64; arch=x86_64; }
+[ "$mode" != personal ] || [ "$arch" = x86_64 ] \
+  || { echo "linux-flatpak: personal bundles are x86_64 only (scripts/linux-personal.sh builds no other arch)" >&2; exit 2; }
 
 die() { echo "linux-flatpak: $*" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || die "docker is not installed"
@@ -75,30 +91,44 @@ manifest=$root/platforms/linux/flatpak/app.delu.pad.yml
 
 tarball=''
 if (( reuse )); then
-  if [ "$mode" = personal ]; then
-    want=$("$root/scripts/version.sh" artifact linux --format tar --personal --arch "$arch")
-  else
-    want=$("$root/scripts/version.sh" artifact linux --format tar --profile test --arch "$arch")
-  fi
+  case "$mode" in
+    personal) want=$("$root/scripts/version.sh" artifact linux --format tar --personal --arch "$arch") ;;
+    release) want=$("$root/scripts/version.sh" artifact linux --format tar --arch "$arch") ;;
+    *) want=$("$root/scripts/version.sh" artifact linux --format tar --profile test --arch "$arch") ;;
+  esac
   # Newest tarball of this kind: the stamp may predate a rebuild at the same minute.
+  # A release bundle refuses -test and personal artefacts outright (the old template path's rule).
   tarball=$(ls -t "$out"/*-"$arch".tar.gz 2>/dev/null | while read -r f; do
-    case "$f" in
-      *personal*) [ "$mode" = personal ] && echo "$f" ;;
-      *) [ "$mode" = test ] && echo "$f" ;;
+    b=$(basename "$f")
+    case "$mode" in
+      personal) case "$b" in *personal*) echo "$f" ;; esac ;;
+      release)
+        case "$b" in
+          *personal* | *-test-*) ;;
+          *) echo "$f" ;;
+        esac ;;
+      test) case "$b" in *-test-*) echo "$f" ;; esac ;;
     esac
   done | head -1 || true)
   [ -n "$tarball" ] && [ -f "$tarball" ] || die "no reusable $arch tarball under $out (run without --reuse-binary)"
   echo "linux-flatpak: reusing binary tarball $tarball (expected $want)"
 else
-  if [ "$mode" = personal ]; then
-    "$root/scripts/linux-personal.sh"
-    want=$("$root/scripts/version.sh" artifact linux --format tar --personal --arch "$arch")
-  else
-    "$root/scripts/linux-build.sh" --arch aarch64 --profile test
-    want=$("$root/scripts/version.sh" artifact linux --format tar --profile test --arch "$arch")
-    tarball=$(ls -t "$out"/*test*"$arch".tar.gz 2>/dev/null | head -1 || true)
-    [ -n "$tarball" ] && [ -f "$tarball" ] || die "test build produced no $arch tarball under $out"
-  fi
+  case "$mode" in
+    personal)
+      "$root/scripts/linux-personal.sh"
+      want=$("$root/scripts/version.sh" artifact linux --format tar --personal --arch "$arch")
+      ;;
+    release)
+      "$root/scripts/linux-build.sh" --arch "$arch"
+      want=$("$root/scripts/version.sh" artifact linux --format tar --arch "$arch")
+      ;;
+    *)
+      "$root/scripts/linux-build.sh" --arch aarch64 --profile test
+      want=$("$root/scripts/version.sh" artifact linux --format tar --profile test --arch "$arch")
+      tarball=$(ls -t "$out"/*test*"$arch".tar.gz 2>/dev/null | head -1 || true)
+      [ -n "$tarball" ] && [ -f "$tarball" ] || die "test build produced no $arch tarball under $out"
+      ;;
+  esac
   [ "$mode" = test ] || tarball="$out/$want"
   [ -f "$tarball" ] || die "binary tarball missing: $tarball"
 fi
@@ -152,5 +182,8 @@ EOF
     ;;
   test)
     echo "linux-flatpak: test bundle for the Tart VM (scripts/vm-flatpak-test.sh); never handed over"
+    ;;
+  release)
+    echo "linux-flatpak: release bundle $bundle_name (non-personal; install with flatpak install --user ./$bundle_name)"
     ;;
 esac
