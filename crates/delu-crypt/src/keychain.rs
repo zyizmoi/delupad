@@ -164,9 +164,9 @@ pub fn open_key_chain_link(
             )
             .map_err(|_| Error::Authentication)?,
     );
-    let mut prev = [0u8; 32];
+    let mut prev = Zeroizing::new([0u8; 32]);
     prev.copy_from_slice(&plaintext);
-    Ok(VaultKey::from_bytes(prev))
+    Ok(VaultKey::from_zeroizing(prev))
 }
 
 /// Walks the chain backwards from `current` at `current_epoch` to `target_epoch`.
@@ -373,9 +373,9 @@ pub fn adopt_rotated_key(
     if u16::from_be_bytes(epoch_bytes) != expected_epoch {
         return Err(Error::Authentication);
     }
-    let mut vk = [0u8; 32];
+    let mut vk = Zeroizing::new([0u8; 32]);
     vk.copy_from_slice(plaintext.get(2..).ok_or(Error::TooShort)?);
-    let new_key = VaultKey::from_bytes(vk);
+    let new_key = VaultKey::from_zeroizing(vk);
     let previous = open_key_chain_link(&new_key, expected_epoch, chain_link, vault_id)?;
     if previous != *current_key {
         return Err(Error::Authentication);

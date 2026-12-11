@@ -329,14 +329,14 @@ impl WrapPayload {
         if plaintext.len() != 50 {
             return Err(Error::BadPairingPayload);
         }
-        let mut vk = [0u8; 32];
+        let mut vk = Zeroizing::new([0u8; 32]);
         vk.copy_from_slice(plaintext.get(..32).ok_or(Error::BadPairingPayload)?);
         let mut epoch_bytes = [0u8; 2];
         epoch_bytes.copy_from_slice(plaintext.get(32..34).ok_or(Error::BadPairingPayload)?);
         let mut head = [0u8; 16];
         head.copy_from_slice(plaintext.get(34..50).ok_or(Error::BadPairingPayload)?);
         Ok(Self {
-            vault_key: VaultKey::from_bytes(vk),
+            vault_key: VaultKey::from_zeroizing(vk),
             epoch: u16::from_be_bytes(epoch_bytes),
             head_manifest_id: BlobId::from_bytes(head),
         })
@@ -600,6 +600,7 @@ enum ApproverCheck<'a> {
 fn open_wrap_checked(
     recipient_static: &StaticSecret,
     recipient_eph: &StaticSecret,
+    own_ed_public: &[u8; 32],
     pair_key: &[u8; 32],
     ctx: PairContext,
     check: &ApproverCheck<'_>,
@@ -642,6 +643,11 @@ fn open_wrap_checked(
         &wrap_signature_message(ctx, prefix, &mac),
         &signature,
     )?;
+    // The signed joiner Ed25519 key must be this joiner's own (review N2):
+    // a wrap naming someone else's signing key enrols the wrong identity.
+    if parsed.joiner_ed_public != *own_ed_public {
+        return Err(Error::Authentication);
+    }
     let shared_eph = x25519_shared(recipient_eph, &parsed.eph_pub)?;
     let shared_static = x25519_shared(recipient_static, &parsed.eph_pub)?;
     let wrap_key = wrap_chain_key(&shared_eph, &shared_static, ctx, &parsed)?;
@@ -679,6 +685,7 @@ fn open_wrap_checked(
 pub fn open_wrap(
     recipient_static: &StaticSecret,
     recipient_eph: &StaticSecret,
+    own_ed_public: &[u8; 32],
     pair_key: &[u8; 32],
     ctx: PairContext,
     expected_approver_fingerprint: [u8; 16],
@@ -687,6 +694,7 @@ pub fn open_wrap(
     open_wrap_checked(
         recipient_static,
         recipient_eph,
+        own_ed_public,
         pair_key,
         ctx,
         &ApproverCheck::Fingerprint(expected_approver_fingerprint),
@@ -807,6 +815,7 @@ pub fn open_wrap_manual(
     let opened = open_wrap_checked(
         recipient_static,
         recipient_eph,
+        joiner_ed_public,
         &transcript,
         ctx,
         &ApproverCheck::Public(&hello.approver_ed_public),
@@ -923,6 +932,7 @@ mod tests {
         let opened = open_wrap(
             &f.joiner_secret,
             &f.eph_secret,
+            &f.joiner.ed_public,
             &f.key,
             f.ctx,
             fingerprint,
@@ -934,9 +944,25 @@ mod tests {
         assert_eq!(opened.joiner_ed_public, f.joiner.ed_public);
         assert_eq!(opened.joiner_x25519_public, f.joiner.x25519_public);
         assert_eq!(opened.joiner_ephemeral_public, f.joiner.ephemeral_public);
+        // A wrap naming someone else's Ed25519 key is refused even though
+        // the X25519 unwraps would succeed (N2).
+        assert_eq!(
+            open_wrap(
+                &f.joiner_secret,
+                &f.eph_secret,
+                &[9u8; 32],
+                &f.key,
+                f.ctx,
+                fingerprint,
+                &sealed
+            ),
+            Err(Error::Authentication)
+        );
     }
 
     #[test]
+    // Reason: one forgery sequence scripted in verification order; splitting it would scatter the order it pins.
+    #[allow(clippy::too_many_lines)]
     fn wrap_verification_order_and_forgeries() {
         let f = fixture();
         let sealed = sealed_wrap(&f);
@@ -947,6 +973,7 @@ mod tests {
             open_wrap(
                 &f.joiner_secret,
                 &f.eph_secret,
+                &f.joiner.ed_public,
                 &wrong,
                 f.ctx,
                 fingerprint,
@@ -959,6 +986,7 @@ mod tests {
             open_wrap(
                 &f.joiner_secret,
                 &f.eph_secret,
+                &f.joiner.ed_public,
                 &f.key,
                 f.ctx,
                 [0u8; 16],
@@ -974,6 +1002,7 @@ mod tests {
                 open_wrap(
                     &f.joiner_secret,
                     &f.eph_secret,
+                    &f.joiner.ed_public,
                     &f.key,
                     f.ctx,
                     fingerprint,
@@ -996,6 +1025,7 @@ mod tests {
             open_wrap(
                 &f.joiner_secret,
                 &f.eph_secret,
+                &f.joiner.ed_public,
                 &f.key,
                 f.ctx,
                 fingerprint,
@@ -1010,6 +1040,7 @@ mod tests {
             open_wrap(
                 &stranger,
                 &f.eph_secret,
+                &f.joiner.ed_public,
                 &f.key,
                 f.ctx,
                 fingerprint,
@@ -1022,6 +1053,7 @@ mod tests {
             open_wrap(
                 &f.joiner_secret,
                 &f.eph_secret,
+                &f.joiner.ed_public,
                 &f.key,
                 f.ctx,
                 fingerprint,
@@ -1035,6 +1067,7 @@ mod tests {
             open_wrap(
                 &f.joiner_secret,
                 &f.eph_secret,
+                &f.joiner.ed_public,
                 &f.key,
                 f.ctx,
                 fingerprint,

@@ -61,7 +61,11 @@ fn envelope_roundtrip_and_single_byte_tamper_always_fails() {
         let mut rng = SequenceRandomSource::new(lcg.bytes(24));
         let sealed = seal(&mut rng, &key_bytes, kind, epoch, vault, blob, &content).unwrap();
         let opened = open(&key_bytes, kind, vault, blob, &sealed).unwrap();
-        assert_eq!(opened.plaintext, content, "case {case}");
+        assert_eq!(
+            opened.plaintext.as_slice(),
+            content.as_slice(),
+            "case {case}"
+        );
         assert_eq!((opened.kind, opened.epoch), (kind, epoch));
 
         // One flipped byte anywhere (header, nonce, ciphertext, tag) refuses.
@@ -176,12 +180,32 @@ fn join_and_wrap_roundtrip_for_random_devices() {
         };
         let sealed_wrap = seal_wrap(&mut rng, &key, ctx, &approver, &joiner, &payload).unwrap();
         let fingerprint = device_fingerprint(&signing_public_bytes(&approver));
-        let opened = open_wrap(&joiner_secret, &eph, &key, ctx, fingerprint, &sealed_wrap).unwrap();
+        let opened = open_wrap(
+            &joiner_secret,
+            &eph,
+            &joiner.ed_public,
+            &key,
+            ctx,
+            fingerprint,
+            &sealed_wrap,
+        )
+        .unwrap();
         assert_eq!(opened.payload, payload, "case {case}");
 
         // A different pairing secret refuses the join at authentication.
         let wrong = pair_key(&[0xEE; 32], ctx).unwrap();
         assert!(open_join(&wrong, ctx, &sealed_join).is_err());
-        assert!(open_wrap(&joiner_secret, &eph, &wrong, ctx, fingerprint, &sealed_wrap).is_err());
+        assert!(
+            open_wrap(
+                &joiner_secret,
+                &eph,
+                &joiner.ed_public,
+                &wrong,
+                ctx,
+                fingerprint,
+                &sealed_wrap
+            )
+            .is_err()
+        );
     }
 }

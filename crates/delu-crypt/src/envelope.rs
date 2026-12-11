@@ -163,8 +163,8 @@ pub struct OpenedEnvelope {
     pub kind: Kind,
     /// The key epoch it was sealed under.
     pub epoch: u16,
-    /// The original content (padding and length prefix removed).
-    pub plaintext: Vec<u8>,
+    /// The original content (padding and length prefix removed), wiped on drop.
+    pub plaintext: Zeroizing<Vec<u8>>,
 }
 
 fn subkey(master_key: &[u8; 32], kind: Kind, epoch: u16) -> Result<Zeroizing<[u8; 32]>, Error> {
@@ -250,7 +250,7 @@ fn seal_with_nonce(
 /// let mut rng = Counter(9);
 /// let sealed = seal(&mut rng, &key, Kind::DataBlob, 1, vault, blob, b"note text")?;
 /// let opened = open(&key, Kind::DataBlob, vault, blob, &sealed)?;
-/// assert_eq!(opened.plaintext, b"note text");
+/// assert_eq!(opened.plaintext.as_slice(), b"note text");
 /// assert_eq!((opened.kind, opened.epoch), (Kind::DataBlob, 1));
 /// # Ok::<(), delu_crypt::Error>(())
 /// ```
@@ -317,15 +317,17 @@ fn open_as(
     let cipher = cipher(&key)?;
     let aad = aad(kind, vault_id, blob_id, &envelope[..4]);
     let ciphertext = &envelope[HEADER_LEN..];
-    let body = cipher
-        .decrypt(
-            &x_nonce(&header.nonce)?,
-            Payload {
-                msg: ciphertext,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Authentication)?;
+    let body = Zeroizing::new(
+        cipher
+            .decrypt(
+                &x_nonce(&header.nonce)?,
+                Payload {
+                    msg: ciphertext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| Error::Authentication)?,
+    );
     drop(key);
     if body.len() < PAD_BUCKET_LEN || body.len() % PAD_BUCKET_LEN != 0 {
         return Err(Error::BadPadding);
@@ -349,7 +351,7 @@ fn open_as(
     Ok(OpenedEnvelope {
         kind,
         epoch: header.epoch,
-        plaintext: body[8..content_end].to_vec(),
+        plaintext: Zeroizing::new(body[8..content_end].to_vec()),
     })
 }
 
@@ -456,7 +458,7 @@ mod tests {
             let sealed =
                 seal(&mut rng, &key, Kind::Manifest, 3, vault, blob, &content).expect("seal");
             let opened = open(&key, Kind::Manifest, vault, blob, &sealed).expect("open");
-            assert_eq!(opened.plaintext, content, "len {len}");
+            assert_eq!(opened.plaintext.as_slice(), content.as_slice(), "len {len}");
             assert_eq!((opened.kind, opened.epoch), (Kind::Manifest, 3));
         }
     }
