@@ -1840,8 +1840,18 @@ impl Workspace {
                 }
             }
         }
+        self.dsync_arm_retry(cx);
         self.sync_poke();
         cx.notify();
+    }
+    /// Arms the debounce wake-up a finished round may have set (a failure's
+    /// retry time): native needs nothing (its timer loop watches the
+    /// debounce), the web build arms its one-shot timer.
+    pub(crate) fn dsync_arm_retry(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        self.web_arm_debounce(cx);
+        #[cfg(not(target_family = "wasm"))]
+        let _ = cx;
     }
 
     /// Window deactivated (the phone going to pocket is the same signal):
