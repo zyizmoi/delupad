@@ -986,6 +986,7 @@ impl Render for TextField {
             scroll: Some(self.scroll.clone()),
             window_rows: false,
             overdraw: gpui::px(0.),
+            morph: None,
         };
         let entity = cx.entity();
         let focus = self.focus.clone();

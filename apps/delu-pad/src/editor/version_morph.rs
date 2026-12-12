@@ -49,23 +49,9 @@ use crate::theme::Theme;
 
 /// Most units (one per word-diff token over both sides) a morph table
 /// holds: the glyph-flow cluster cap. Past it the block crossfades.
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "dev-seed")),
-    expect(
-        dead_code,
-        reason = "only the gallery preview calls this until slice 2; neither is in the release web build"
-    )
-)]
 pub(crate) const MAX_MORPH_UNITS: usize = 2400;
 
 /// How one block blends between the two versions.
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "dev-seed")),
-    expect(
-        dead_code,
-        reason = "only the gallery preview calls this until slice 2; neither is in the release web build"
-    )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum How {
     /// The same in both: paint once, at rest.
@@ -83,13 +69,6 @@ pub(crate) enum How {
 /// One word-diff token of the blend, with its place in each shaping it
 /// belongs to (paragraph coordinates). A token cut or added has `from ==
 /// to` at its one place.
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "dev-seed")),
-    expect(
-        dead_code,
-        reason = "only the gallery preview calls this until slice 2; neither is in the release web build"
-    )
-)]
 #[derive(Clone, Debug)]
 pub(crate) struct MorphUnit {
     /// Byte range into the older text, when the token is in it.
@@ -104,13 +83,6 @@ pub(crate) struct MorphUnit {
 
 /// One block of the blend. Built once per version pair and width; a frame
 /// only reads it.
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "dev-seed")),
-    expect(
-        dead_code,
-        reason = "only the gallery preview calls this until slice 2; neither is in the release web build"
-    )
-)]
 #[derive(Clone, Debug)]
 pub(crate) struct MorphBlock {
     /// The block this table belongs to (the newer document's id; for a cut
@@ -129,13 +101,6 @@ pub(crate) struct MorphBlock {
 
 /// One range to paint this frame on one side: its offset from its laid
 /// place in that side's shaping, and its opacity.
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "dev-seed")),
-    expect(
-        dead_code,
-        reason = "only the gallery preview calls this until slice 2; neither is in the release web build"
-    )
-)]
 #[derive(Clone, Debug)]
 pub(crate) struct FrameUnit {
     /// Byte range into that side's text.
@@ -149,13 +114,6 @@ pub(crate) struct FrameUnit {
 /// What to paint for one block at blend `t`: the current height and the
 /// per-side paint units. Empty unit lists mean the caller paints the side
 /// plainly (`Still`) or crossfades the two shapings whole (`Crossfade`).
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "dev-seed")),
-    expect(
-        dead_code,
-        reason = "only the gallery preview calls this until slice 2; neither is in the release web build"
-    )
-)]
 #[derive(Clone, Debug)]
 pub(crate) struct MorphFrame {
     /// The block's height at `t`: `lerp(h_old, h_new, t)`.
@@ -182,13 +140,6 @@ pub(crate) const SLIDE_START: f32 = 0.2;
 /// What to paint for one block at blend `t` (0 is the older version, 1 the
 /// newer). Pure; `t` is clamped to 0..=1 (a non-finite `t` reads as 0).
 /// Opacities and the stayed-word slide follow the phase rule above.
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "dev-seed")),
-    expect(
-        dead_code,
-        reason = "only the gallery preview calls this until slice 2; neither is in the release web build"
-    )
-)]
 pub(crate) fn frame(block: &MorphBlock, t: f32) -> MorphFrame {
     let t = if t.is_finite() { t.clamp(0., 1.) } else { 0. };
     let lerp = |a: Pixels, b: Pixels, k: f32| px(f32::from(a) + (f32::from(b) - f32::from(a)) * k);
@@ -242,13 +193,6 @@ pub(crate) fn frame(block: &MorphBlock, t: f32) -> MorphFrame {
 #[allow(
     clippy::too_many_arguments,
     reason = "one table per block; each input is a shaping fact"
-)]
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "dev-seed")),
-    expect(
-        dead_code,
-        reason = "only the gallery preview calls this until slice 2; neither is in the release web build"
-    )
 )]
 pub(crate) fn build(
     block: BlockId,
@@ -393,11 +337,13 @@ pub(crate) fn build(
 // height is the union height (the taller shaping); slice 2's preview does
 // the lerped height and the anchor.
 
-#[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
+/// One shaped side of a morph block: its wrapped lines, each row's top, and
+/// the byte base of its first line. Shared by the gallery preview and the
+/// editor's scrub paint.
 pub(crate) struct PreparedLine {
-    line: gpui::WrappedLine,
-    tops: Vec<Pixels>,
-    base: usize,
+    pub(crate) line: gpui::WrappedLine,
+    pub(crate) tops: Vec<Pixels>,
+    pub(crate) base: usize,
 }
 
 #[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
@@ -421,8 +367,7 @@ pub(crate) struct MorphPreview {
     pub t: f32,
 }
 
-#[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
-fn prepare_side(
+pub(crate) fn prepare_side(
     text: &str,
     lines: Vec<gpui::WrappedLine>,
     lh: Pixels,
@@ -474,6 +419,64 @@ fn prepare_side(
         })
         .collect();
     (prepared, places, y, glyphs)
+}
+
+/// The read-only half of [`prepare_side`]: token places, total height and
+/// glyph count over lines the caller keeps (the editor's cached layout).
+/// Same arithmetic, so both shapings of one block agree.
+pub(crate) fn side_places(
+    text: &str,
+    lines: &[(usize, gpui::WrappedLine)],
+    lh: Pixels,
+) -> (Vec<Point<Pixels>>, Pixels, usize) {
+    let mut bases: Vec<usize> = Vec::with_capacity(lines.len());
+    let mut cuts_per_line: Vec<Vec<(usize, Pixels)>> = Vec::with_capacity(lines.len());
+    let mut tops_per_line: Vec<Vec<Pixels>> = Vec::with_capacity(lines.len());
+    let (mut y, mut glyphs) = (px(0.), 0usize);
+    for (lbase, line) in lines {
+        glyphs += line
+            .unwrapped_layout
+            .runs
+            .iter()
+            .map(|r| r.glyphs.len())
+            .sum::<usize>();
+        let mut cuts = vec![(0usize, px(0.))];
+        for b in line.wrap_boundaries() {
+            let g = &line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix];
+            cuts.push((g.index, g.position.x));
+        }
+        tops_per_line.push((0..cuts.len()).map(|r| y + lh * r as f32).collect());
+        y += lh * cuts.len() as f32;
+        cuts_per_line.push(cuts);
+        bases.push(*lbase);
+    }
+    let places = word_token_ranges(text)
+        .iter()
+        .map(|range| {
+            let byte = range.start;
+            let li = bases.partition_point(|b| *b <= byte).saturating_sub(1);
+            let Some((&lbase, cuts)) = bases.get(li).zip(cuts_per_line.get(li)) else {
+                return point(px(0.), px(0.));
+            };
+            let local = byte - lbase;
+            let row = cuts.partition_point(|c| c.0 <= local).saturating_sub(1);
+            let row_x = cuts.get(row).map_or(px(0.), |c| c.1);
+            let top = tops_per_line
+                .get(li)
+                .and_then(|t| t.get(row))
+                .copied()
+                .unwrap_or(px(0.));
+            point(
+                lines[li]
+                    .1
+                    .unwrapped_layout
+                    .x_for_index(local.min(lines[li].1.len()))
+                    - row_x,
+                top,
+            )
+        })
+        .collect();
+    (places, y, glyphs)
 }
 
 #[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
