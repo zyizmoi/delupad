@@ -727,3 +727,213 @@ fn note_page_offscreen() {
     image.save(&shot).expect("the PNG");
     println!("npe: wrote {shot} ({}x{})", image.width(), image.height());
 }
+
+/// Delu Sync native-frame captures for side-by-side mockup comparisons
+/// (review M4: evidence from the real native screens, not the web preview).
+/// macOS only, inert unless `DSYNC_SHOT` names a PNG. Env: `DSYNC_SCREEN`
+/// (off, on, on-advanced, git-warning, removed, consent, recovery, gated,
+/// add, approve, join, join-waiting, join-done, consent-join, recover,
+/// recover-working, recover-done, consent-recover, remove, delete),
+/// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
+#[test]
+fn dsync_offscreen() {
+    let Some(shot_raw) = std::env::var("DSYNC_SHOT").ok() else {
+        return;
+    };
+    let shot = std::path::PathBuf::from(&shot_raw);
+    if let Some(parent) = shot.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let screen = std::env::var("DSYNC_SCREEN").unwrap_or_else(|_| "on".into());
+    let (w, h): (f32, f32) = std::env::var("DSYNC_SIZE")
+        .ok()
+        .and_then(|s| {
+            let mut it = s.split('x');
+            Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+        })
+        .unwrap_or((1100., 820.));
+    let dark = std::env::var("DSYNC_LOOK").unwrap_or_else(|_| "dark".into()) != "light";
+
+    let lib = std::env::temp_dir().join(format!("delu-dsync-shot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&lib);
+    std::fs::create_dir_all(&lib).expect("shot library");
+    std::fs::write(
+        lib.join("Plan.md"),
+        "# Plan\n\nFirst version from the Mac.\n",
+    )
+    .expect("shot note");
+
+    let root = delu_doc::app_dirs::reset_test_root("dsync-offscreen");
+    crate::settings::clear_prefs_for_test();
+    crate::settings::set_has_folders(false);
+    delu_doc::store::Store::set_active_dir(&root);
+    crate::settings::load();
+
+    let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let mut cx = HeadlessAppContext::with_platform(text, std::sync::Arc::new(()), || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(|cx| {
+        crate::delu_fonts::load(cx);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>()
+            .add_folder(&lib)
+            .expect("the library folder");
+    });
+    cx.run_until_parked();
+    let handle = cx
+        .open_window(gpui::size(gpui::px(w), gpui::px(h)), |window, cx| {
+            cx.new(|cx| crate::app::Workspace::new(window, cx))
+        })
+        .expect("a window");
+    cx.run_until_parked();
+
+    let mut prefs = crate::settings::prefs();
+    prefs.appearance = if dark { "dark".into() } else { "light".into() };
+    crate::settings::set_prefs_for_test(prefs);
+    cx.update(|cx| {
+        crate::settings::sync_dark(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+    });
+    handle
+        .update(&mut cx, |_, window, cx| {
+            window.refresh();
+            cx.notify();
+        })
+        .expect("the look applies");
+    cx.run_until_parked();
+
+    // Sync prefs for the screen (group states), then the page, then the sheet.
+    // The root string comes from the workspace itself (temp-dir symlinks make
+    // a hand-built path mismatch sync_library_root).
+    let ws0 = handle.root(&mut cx).expect("the workspace root");
+    let root_s = cx
+        .update(|app| ws0.read(app).sync_library_root())
+        .map(|r| r.to_string_lossy().into_owned())
+        .unwrap_or_else(|| lib.to_string_lossy().into_owned());
+    let on = !matches!(screen.as_str(), "off");
+    // No auto-round in captures (it would fail without a session and stamp
+    // the damaged-state sentence over the mockup's Synced line).
+    ws0.update(&mut cx, |w, _cx| {
+        w.sync.native.delu_started_for = Some(lib.clone());
+    });
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_last_sync_secs = crate::time::now_ms() / 1000 - 180;
+    });
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_enabled = on;
+        p.delu_root = root_s.clone();
+        p.delu_vault_id = "7K2Q4M9X8T3A6BPDK5R92W7C9H".into();
+        p.delu_vault_origin = "https://delu-sync.example.workers.dev".into();
+        p.delu_last_sync_secs = crate::time::now_ms() / 1000 - 180;
+        p.delu_paused = false;
+        p.delu_keep_both = false;
+        p.delu_deleting = screen == "delete";
+        p.delu_server_own = String::new();
+        if screen == "git-warning" {
+            p.enabled = true;
+            p.root = root_s.clone();
+            p.remote = "https://github.com/you/notes.git".into();
+        }
+    });
+    let ws = handle.root(&mut cx).expect("the workspace root");
+    ws.update(&mut cx, |w, cx| {
+        w.open_settings(crate::settings::Page::General, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    // Group screens (off/on/…) live far down the General page: wheel there.
+    let scroll_px: f32 = std::env::var("DSYNC_SCROLL")
+        .ok()
+        .map(|v| v.parse().expect("DSYNC_SCROLL is pixels"))
+        .unwrap_or(0.);
+    if scroll_px > 0. {
+        let any: AnyWindowHandle = handle.into();
+        for _ in 0..4 {
+            cx.update_window(any, |_, window, cx| {
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: point(px(w / 2.), px(h / 2.)),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(-scroll_px / 4.))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+            })
+            .expect("a scroll");
+            cx.run_until_parked();
+        }
+    }
+    if matches!(
+        screen.as_str(),
+        "on" | "on-advanced" | "git-warning" | "removed"
+    ) {
+        ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, 17));
+        cx.run_until_parked();
+    }
+    let which: Option<u8> = match screen.as_str() {
+        "consent" => Some(0),
+        "recovery" => Some(1),
+        "gated" => Some(2),
+        "add" => Some(3),
+        "approve" => Some(4),
+        _ => None,
+    };
+    let which = which.or(match screen.as_str() {
+        "join" => Some(5),
+        "join-waiting" => Some(7),
+        "join-done" => Some(8),
+        "consent-join" => Some(14),
+        "recover" => Some(9),
+        "recover-working" => Some(10),
+        "recover-done" => Some(11),
+        "consent-recover" => Some(15),
+        "remove" => Some(12),
+        "delete" => Some(13),
+        "on-advanced" => Some(16),
+        _ => None,
+    });
+    if let Some(which) = which {
+        ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, which));
+    }
+    if screen == "removed" {
+        ws.update(&mut cx, |w, cx| {
+            w.sync.native.delu_removed = true;
+            w.sync.native.delu_failed = Some("This device was removed from Delu Sync.".into());
+            cx.notify();
+        });
+    }
+    cx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(600));
+    cx.run_until_parked();
+    let any: AnyWindowHandle = handle.into();
+    for _ in 0..3 {
+        cx.update(|app| {
+            ws.update(app, |w, cx| {
+                w.sync_poke();
+                cx.notify();
+            });
+        });
+        cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .expect("a frame");
+        cx.run_until_parked();
+    }
+    let image = cx
+        .update_window(any, |_, window, cx| window.render_offscreen(cx))
+        .expect("a window frame")
+        .expect("the scene renders");
+    image.save(&shot).expect("the PNG");
+    println!(
+        "dsync shot: wrote {} {}x{}",
+        shot.display(),
+        image.width(),
+        image.height()
+    );
+    let _ = std::fs::remove_dir_all(&lib);
+}

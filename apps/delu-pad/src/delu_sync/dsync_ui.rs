@@ -2266,6 +2266,25 @@ impl Workspace {
                 ui.sheet = DeluSheet::Consent;
                 ui.consent_return = 2;
             }
+            16 => {
+                ui.sheet = DeluSheet::None;
+                ui.advanced_open = true;
+            }
+            17 => {
+                ui.sheet = DeluSheet::None;
+                ui.devices = vec![
+                    super::dsync::ServerDevice {
+                        fingerprint: device_fingerprint_text(&[7u8; 32]),
+                        name: "android".into(),
+                        is_own: true,
+                    },
+                    super::dsync::ServerDevice {
+                        fingerprint: device_fingerprint_text(&[9u8; 32]),
+                        name: "Studio Mac".into(),
+                        is_own: false,
+                    },
+                ];
+            }
             _ => {
                 ui.sheet = DeluSheet::DeleteVault;
             }
