@@ -588,6 +588,12 @@ impl Workspace {
             ),
         ));
         if advanced_open {
+            #[cfg(target_family = "wasm")]
+            rows.push(super::ui::row_pub(
+                "Delu Sync in the browser",
+                "This web version reaches our hosted server or a server on this device (localhost). A server at another address needs a web build made with that address allowed.",
+                div(),
+            ));
             rows.push(super::ui::row_pub(
                 "Use your own server",
                 format!("Type your own server's https address to use it instead of ours, then press Enter to save it. Leave empty to use our hosted server, {host}."),
@@ -608,7 +614,7 @@ impl Workspace {
             };
             rows.push(super::ui::row_pub(
                 "Creation secret",
-                format!("For our server until the hosted beta opens, and for gated servers of your own. Kept in your keychain for {host}; sent only when a vault is created there. Without it on our server, creation shows \u{201c}Sync isn't open yet\u{201d}."),
+                format!("For our server until the hosted beta opens, and for gated servers of your own. {} for {host}; sent only when a vault is created there. Without it on our server, creation shows \u{201c}Sync isn't open yet\u{201d}.", if cfg!(target_family = "wasm") { "Kept wrapped in this browser" } else { "Kept in your keychain" }),
                 secret_control,
             ));
         }
@@ -626,6 +632,12 @@ impl Workspace {
             stack = stack.child(dim(format!(
                 "On {where_note}: encrypted note blobs and a change list (random ids, sizes, times), this library's device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email \u{2014} there is no account."
             )));
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            stack = stack.child(dim(
+                "The site serving Delu can read this vault while the tab runs. Enrol this browser from a device you trust.",
+            ));
         }
         stack.into_any_element()
     }

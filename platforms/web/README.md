@@ -21,6 +21,14 @@ platforms/web/build.sh site/public/demo          # Production: web profile and w
 FAST=1 platforms/web/build.sh <directory>        # Debugging: release profile, skip wasm-opt
 ```
 
+The page CSP (`connect-src` in `index.html`) names the hosted Delu Sync origin and, in quick builds only, loopback. A browser build reaches a self-hosted Delu Sync server at another address only when its origin is added at build time, space-separated, as plain `http(s)://host[:port]` origins:
+
+```sh
+DELU_WEB_CONNECT_ORIGINS="https://sync.example.com" platforms/web/build.sh <directory>
+```
+
+Settings › Sync › Delu Sync › Advanced says so plainly, so an unlisted own-server address never fails silently.
+
 The generated `site/public/demo/` directory stays outside version control and deploys with the site (`cd site && npx wrangler@4 deploy`). Compressed transfers are about 7 MB of Wasm (Brotli) and 2 MB of fonts. The fonts are embedded in the Wasm (`assets/fonts/delu`) and registered with the text system before the first frame, so startup waits on no font request: the page preloads only the Wasm and the library bundle, and the dev server `scripts/web-serve.py` (started by `scripts/web-dev.sh`) marks every response no-cache (QA 56 E1) while the Wasm URL carries a content hash. The site's home page prefetches the Wasm when idle.
 
 ### No service worker
