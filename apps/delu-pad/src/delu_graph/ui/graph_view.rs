@@ -1323,6 +1323,15 @@ impl Workspace {
         if let Some(ed) = self.editor.clone() {
             ed.update(cx, |e, cx| {
                 e.restore_top = Some((0, 0.));
+                // Direct, not only restore_top: on the already-current-note
+                // path the editor element is cached and its layout may not
+                // re-run to consume restore_top (Pixel landing kept the
+                // saved mid-note scroll). The scroll handle's offset is
+                // paint-time state, so this moves the view either way.
+                e.page.scroll_to(gpui::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(0.),
+                });
                 if let Some(first) = e.core.doc.blocks.first() {
                     let head = delu_doc::editor::core::Pos::new(first.id, 0);
                     e.core.sel = delu_doc::editor::core::Selection { anchor: head, head };
