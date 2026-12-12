@@ -575,6 +575,11 @@ fn run_core_inner(
 // enumeration, and the handler purges an expired tombstone lazily on
 // access (`load_vault` calls `purge_if_due`). The Worker adapter's
 // per-vault DO alarm drives `purge_if_due` proactively instead.
+// Expired pairing sessions need no task either: the handler prunes
+// them on every `POST /pairings` and caps live sessions per vault
+// (C02-01 review), and this adapter's store is the ephemeral
+// in-memory one, so idle-vault rows die with the process. The Worker
+// DO alarm sweeps them proactively for hosted vaults.
 
 fn to_http(response: Response) -> HttpResponse {
     let status = StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);

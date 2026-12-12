@@ -39,10 +39,14 @@ pub enum StoreError {
     /// No pairing session in this state or at all.
     #[error("pairing not found")]
     PairingNotFound,
+    /// A pairing session with this id already exists in the vault.
+    #[error("pairing exists")]
+    PairingExists,
 }
 
 /// A vault's lifecycle state (§7.5 deletion: soft-delete, then purge).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum VaultState {
     /// Accepting calls.
     Active,
@@ -99,6 +103,7 @@ pub struct ChangeEntry {
 /// joiner sealed in, approved (wrap waiting to be collected once), then
 /// the record is deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PairingState {
     /// Opened; no join message yet.
     Open,
@@ -138,6 +143,7 @@ pub struct PairingRecord {
 /// row never exists without its bytes for good, and a sequence number
 /// is handed out exactly once (slice-5 review C2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PutOutcome {
     /// Staged as pending; the adapter must place the bytes, then commit.
     CreatedPending,
@@ -158,6 +164,7 @@ pub enum PutOutcome {
 /// What the store holds for one blob id: staged-but-invisible, or
 /// stored and sequenced. Pending rows answer nothing to readers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BlobState {
     /// Bytes are not (yet) placed; feed and GET ignore this blob.
     Pending {
@@ -192,6 +199,7 @@ impl BlobState {
 }
 /// Rate-limit classes with per-vault fixed windows (§7.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum RateClass {
     /// Blob PUTs (120/min hosted default).
     Put,
@@ -199,6 +207,8 @@ pub enum RateClass {
     GetBlob,
     /// Change-feed polls (60/min).
     Changes,
+    /// Pairing-session creation (10/min hosted default).
+    Pairing,
 }
 
 /// Persistence operations the handler needs, and nothing else.
@@ -288,7 +298,7 @@ pub trait Store {
     /// Stores a new pairing session.
     ///
     /// # Errors
-    /// [`StoreError::VaultNotFound`], or [`StoreError::PairingNotFound`] if the id is taken.
+    /// [`StoreError::VaultNotFound`], or [`StoreError::PairingExists`] if the id is taken.
     fn put_pairing(&mut self, record: PairingRecord) -> Result<(), StoreError>;
     /// Replaces a pairing session (same vault and id).
     ///
@@ -297,6 +307,16 @@ pub trait Store {
     fn update_pairing(&mut self, record: PairingRecord) -> Result<(), StoreError>;
     /// Deletes a pairing session (expiry, or after the wrap is collected).
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId);
+    /// Deletes this vault's pairing sessions whose expiry has passed
+    /// (`now_ms > expires_at_ms`, the same boundary the handler's
+    /// live-session check uses), including their poll counters.
+    /// Returns how many were removed. Untouched sessions would
+    /// otherwise persist forever: adapters call this from their
+    /// alarm/sweep, and the handler calls it before creating a session.
+    fn prune_expired_pairings(&mut self, vault_id: &VaultId, now_ms: i64) -> usize;
+    /// How many live (unexpired at `now_ms`) pairing sessions this
+    /// vault holds. The handler caps session creation on this count.
+    fn open_pairing_count(&self, vault_id: &VaultId, now_ms: i64) -> usize;
 
     /// Records a stateless recovery challenge as used (verification N2).
     /// Returns true the first time a challenge is recorded, false on replay.
@@ -592,7 +612,7 @@ impl Store for MemoryStore {
         }
         let key = (record.vault_id, record.pairing_id);
         if self.pairings.contains_key(&key) {
-            return Err(StoreError::PairingNotFound);
+            return Err(StoreError::PairingExists);
         }
         self.pairings.insert(key, record);
         Ok(())
@@ -609,6 +629,28 @@ impl Store for MemoryStore {
 
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId) {
         self.pairings.remove(&(*vault_id, *pairing_id));
+    }
+    fn prune_expired_pairings(&mut self, vault_id: &VaultId, now_ms: i64) -> usize {
+        let mut removed: Vec<PairingId> = Vec::new();
+        self.pairings.retain(|(v, p), record| {
+            let expired = v == vault_id && now_ms > record.expires_at_ms;
+            if expired {
+                removed.push(*p);
+            }
+            !expired
+        });
+        if !removed.is_empty() {
+            self.pairing_polls
+                .retain(|(v, p, _), _| !(v == vault_id && removed.contains(p)));
+        }
+        removed.len()
+    }
+
+    fn open_pairing_count(&self, vault_id: &VaultId, now_ms: i64) -> usize {
+        self.pairings
+            .values()
+            .filter(|record| record.vault_id == *vault_id && now_ms <= record.expires_at_ms)
+            .count()
     }
 
     fn record_used_challenge(
@@ -782,10 +824,104 @@ mod tests {
         store.commit_blob(&aid, &blob_a);
         store.put_blob(&bid, blob_b, b"y".to_vec(), 1);
         store.commit_blob(&bid, &blob_b);
+        // A pending (uncommitted) blob too: purge must not leave its bytes.
+        let pending_a = BlobId::from_bytes([2; 16]);
+        store.put_blob(&aid, pending_a, b"p".to_vec(), 1);
+        let device_a = DeviceRecord {
+            fingerprint: [1; 16],
+            ed_pub: [1; 32],
+            x25519_pub: [2; 32],
+            scope: "admin".into(),
+        };
+        let device_b = DeviceRecord {
+            fingerprint: [2; 16],
+            ed_pub: [3; 32],
+            x25519_pub: [4; 32],
+            scope: "admin".into(),
+        };
+        store.add_device(&aid, device_a).expect("device a");
+        store.add_device(&bid, device_b).expect("device b");
+        let pairing = |vault_id: VaultId| PairingRecord {
+            vault_id,
+            pairing_id: PairingId::from_bytes([9; 16]),
+            expires_at_ms: 10_000,
+            join_sealed: None,
+            wrap_sealed: None,
+            hello: None,
+            pake_msg_a: None,
+            state: PairingState::Open,
+        };
+        store.put_pairing(pairing(aid)).expect("pairing a");
+        store.put_pairing(pairing(bid)).expect("pairing b");
+        store.record_replay(&aid, &[1; 16], "nonce-a".into(), 0);
+        assert!(store.record_used_challenge(&aid, &[5u8; 32], 10_000, 0));
         store.purge_vault(&aid);
+        // Everything the purge promises gone is gone (C02-08): stored and
+        // pending blobs, the change log, devices, the pairing, and the
+        // replay / used-challenge records.
         assert!(store.vault(&aid).is_none());
+        assert_eq!(store.blob_count(&aid), 0);
+        assert_eq!(store.get_blob(&aid, &blob_a), None);
+        assert_eq!(store.blob_state(&aid, &blob_a), None);
+        assert_eq!(store.blob_state(&aid, &pending_a), None);
+        assert_eq!(store.change_count(&aid), 0);
+        assert_eq!(store.devices(&aid).len(), 0);
+        assert_eq!(store.pairing(&aid, &PairingId::from_bytes([9; 16])), None);
+        assert!(!store.replay_seen(&aid, &[1; 16], "nonce-a", 1));
+        assert!(store.record_used_challenge(&aid, &[5u8; 32], 10_000, 1));
+        // The other vault is untouched.
         assert!(store.vault(&bid).is_some());
+        assert_eq!(store.blob_count(&bid), 1);
         assert_eq!(store.change_count(&bid), 1);
+        assert_eq!(store.devices(&bid).len(), 1);
+        assert!(
+            store
+                .pairing(&bid, &PairingId::from_bytes([9; 16]))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn prune_expired_pairings_removes_only_expired_for_one_vault() {
+        let mut store = MemoryStore::new();
+        let (a, b) = (vault(1), vault(2));
+        let (aid, bid) = (a.vault_id, b.vault_id);
+        store.create_vault(a).expect("a");
+        store.create_vault(b).expect("b");
+        let pairing = |vault_id: VaultId, id: u8, expires_at_ms: i64| PairingRecord {
+            vault_id,
+            pairing_id: PairingId::from_bytes([id; 16]),
+            expires_at_ms,
+            join_sealed: None,
+            wrap_sealed: None,
+            hello: None,
+            pake_msg_a: None,
+            state: PairingState::Open,
+        };
+        let (old, live) = (
+            PairingId::from_bytes([1; 16]),
+            PairingId::from_bytes([2; 16]),
+        );
+        store.put_pairing(pairing(aid, 1, 1_000)).expect("old");
+        store.put_pairing(pairing(aid, 2, 5_000)).expect("live");
+        store
+            .put_pairing(pairing(bid, 1, 1_000))
+            .expect("other vault old");
+        assert_eq!(store.open_pairing_count(&aid, 1_001), 1);
+        assert_eq!(store.prune_expired_pairings(&aid, 1_001), 1);
+        assert_eq!(store.pairing(&aid, &old), None);
+        assert!(store.pairing(&aid, &live).is_some());
+        // Another vault's expired row is untouched by this vault's sweep.
+        assert!(store.pairing(&bid, &old).is_some());
+        // Pruning again is a no-op; past the live row's expiry it goes too.
+        assert_eq!(store.prune_expired_pairings(&aid, 1_001), 0);
+        assert_eq!(store.prune_expired_pairings(&aid, 5_001), 1);
+        assert_eq!(store.open_pairing_count(&aid, 5_001), 0);
+        // A session expiring exactly now is not yet expired (the handler
+        // answers gone only when now > expires).
+        store.put_pairing(pairing(aid, 3, 6_000)).expect("boundary");
+        assert_eq!(store.prune_expired_pairings(&aid, 6_000), 0);
+        assert_eq!(store.open_pairing_count(&aid, 6_000), 1);
     }
     #[test]
     fn rate_windows_roll() {
