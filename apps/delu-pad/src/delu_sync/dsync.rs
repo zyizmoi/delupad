@@ -10,6 +10,12 @@
 //!
 //! The web build does not compile this module: its stub shows the same
 //! Settings group in a "coming to the browser soon" state (slice 6 later).
+//!
+//! Background flush: rounds run on start, focus return, edit settling and
+//! window deactivation (the phone going to the background flushes pending
+//! changes at once). A process-dead background job (WorkManager on Android)
+//! is deferred by owner decision — pending work survives in the journal and
+//! runs on the next start instead.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
