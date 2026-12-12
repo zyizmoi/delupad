@@ -1,15 +1,14 @@
 //! Delu Sync in the app (sync-protocol sections 7.2, 7.6): the `delu-sync`
 //! client engine and ceremonies wired over the app's ports, beside git sync.
 //!
-//! One code path for desktop and Android: the vault is the library folder
-//! (`FsVault`, whose guarded writes are hash-then-rename), HTTP is the shared
-//! `FetchHttp`, secrets are the keychain store git sync already uses, time is
-//! `SystemClock`, entropy is `OsRandomSource`, and engine state (cursor,
-//! base texts, journal, sealed manifests) lives in app data under
-//! `delu-sync-state/`, never in the notes folder (section 7.4).
-//!
-//! The web build does not compile this module: its stub shows the same
-//! Settings group in a "coming to the browser soon" state (slice 6 later).
+//! One code path on desktop, Android and web (slice 6): the vault is the
+//! library (`FsVault` natively, whose guarded writes are hash-then-rename;
+//! `web::VfsVault` in the browser), HTTP is the shared fetch transport,
+//! secrets are the keychain store git sync already uses natively and the
+//! wrapped IndexedDB store on the web, time and entropy are the platform
+//! adapters, and engine state (cursor, base texts, journal, sealed
+//! manifests) lives outside the notes folder — app-data files natively,
+//! OPFS files in the browser (section 7.4).
 //!
 //! Background flush: rounds run on start, focus return, edit settling and
 //! window deactivation (the phone going to the background flushes pending
@@ -24,20 +23,87 @@ use delu_crypt::{
     BlobId, RecoveryKey, VaultId, b64_encode, canonical_request, device_fingerprint_text,
     nonce_text, sign_request,
 };
+#[cfg(not(target_family = "wasm"))]
 use delu_native::{FsVault, OsRandomSource, SystemClock};
 use delu_ports::{
-    Clock, HttpClient, HttpMethod, HttpRequest, Meta, PortError, PortFuture, RandomSource,
-    SecretStore, SyncStateStore, Vault, VaultPath,
+    Clock, HttpClient, HttpMethod, HttpRequest, PortError, RandomSource, SecretStore,
+    SyncStateStore,
 };
+#[cfg(not(target_family = "wasm"))]
+use delu_ports::{Meta, PortFuture, Vault, VaultPath};
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
 use delu_sync::engine::{HistoryHook, RoundReport, SyncEngine};
 
 use super::prefs;
 
+/// The platform's entropy source: OS RNG natively, WebCrypto in the browser.
+/// The one place the shared ceremonies name a concrete random source.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type PlatformRandom = OsRandomSource;
+#[cfg(target_family = "wasm")]
+pub(crate) type PlatformRandom = super::web::WebRandomSource;
+
+/// The platform clock behind [`Ports`].
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type PlatformClock = SystemClock;
+#[cfg(target_family = "wasm")]
+pub(crate) type PlatformClock = super::web::WebClock;
+
+/// The platform engine-state store (app-data files natively, OPFS on web).
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type PlatformStateStore = FileSyncStateStore;
+#[cfg(target_family = "wasm")]
+pub(crate) type PlatformStateStore = super::web::OpfsSyncStateStore;
+
+/// A fresh platform entropy source for one ceremony or round.
+pub(crate) fn platform_random() -> PlatformRandom {
+    PlatformRandom::default()
+}
+
+/// The platform engine-state store, empty of any cross-platform state.
+pub(crate) fn platform_state_store() -> PlatformStateStore {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        FileSyncStateStore::new()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        PlatformStateStore::default()
+    }
+}
+
+/// One engine-state key as a safe relative path: each `/` segment keeps
+/// alphanumerics and `.-_`, everything else becomes `_`, and empty, `.` or
+/// `..` segments are refused. Shared by the file store (folder levels) and
+/// the OPFS store (file paths), so neither backend can be escaped.
+pub(crate) fn sanitize_state_key(key: &str) -> Result<String, PortError> {
+    let mut parts: Vec<String> = Vec::new();
+    for segment in key.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(PortError::Unsupported("sync state key".into()));
+        }
+        let clean: String = segment
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if clean.is_empty() {
+            return Err(PortError::Unsupported("sync state key".into()));
+        }
+        parts.push(clean);
+    }
+    Ok(parts.join("/"))
+}
+
 // ---------------------------------------------------------------------------
 // File-backed SyncStateStore (app data, outside the library)
 // ---------------------------------------------------------------------------
-
+#[cfg(not(target_family = "wasm"))]
 /// Engine state as files under `delu-sync-state/` in the settings folder.
 /// Keys are the engine's (`state/<vault>`, `journal-log/<vault>/<seq>`,
 /// `base/<vault>/<hash>`, `sealed/<vault>/<blob>`, ...); each `/` segment
@@ -46,6 +112,7 @@ pub(crate) struct FileSyncStateStore {
     root: PathBuf,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl FileSyncStateStore {
     pub(crate) fn new() -> Self {
         Self {
@@ -91,30 +158,16 @@ impl FileSyncStateStore {
     }
 
     fn path_for(&self, key: &str) -> Result<PathBuf, PortError> {
+        let clean = sanitize_state_key(key)?;
         let mut path = self.root.clone();
-        for segment in key.split('/') {
-            if segment.is_empty() || segment == "." || segment == ".." {
-                return Err(PortError::Unsupported("sync state key".into()));
-            }
-            let clean: String = segment
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            if clean.is_empty() {
-                return Err(PortError::Unsupported("sync state key".into()));
-            }
-            path.push(clean);
+        for segment in clean.split('/') {
+            path.push(segment);
         }
         Ok(path)
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl SyncStateStore for FileSyncStateStore {
     fn get<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
         let result = self
@@ -158,6 +211,7 @@ impl SyncStateStore for FileSyncStateStore {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The library folders as a [`Vault`] whose guarded writes hold the editor's
 /// write lock (sync-protocol section 7.4 RC4): the hash check and the rename
 /// happen inside `delu_doc::store::library_write_lock`, the same lock files
@@ -170,6 +224,7 @@ pub(crate) struct EditorLockedVault {
     root: PathBuf,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl EditorLockedVault {
     pub(crate) fn new(inner: FsVault, root: PathBuf) -> Self {
         Self { inner, root }
@@ -180,6 +235,7 @@ impl EditorLockedVault {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Vault for EditorLockedVault {
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         self.inner.list(prefix)
@@ -270,7 +326,11 @@ pub(crate) struct AppHistory {
 impl AppHistory {
     pub(crate) fn open(root: &Path) -> Self {
         let internal = root.join(delu_doc::store::INTERNAL);
+        #[cfg(not(target_family = "wasm"))]
         let has_store = internal.is_dir() || root.join("index.json").is_file();
+        #[cfg(target_family = "wasm")]
+        let has_store = delu_doc::vfs::metadata(&internal).is_ok_and(|m| m.is_dir())
+            || delu_doc::vfs::metadata(root.join("index.json")).is_ok_and(|m| m.is_file());
         let store = has_store
             .then(|| delu_doc::store::Store::open_library(root.to_path_buf()))
             .transpose()
@@ -319,14 +379,18 @@ impl HistoryHook for AppHistory {
 #[derive(Clone)]
 pub(crate) struct Ports {
     pub(crate) http: Arc<dyn HttpClient + Send + Sync>,
-    pub(crate) clock: SystemClock,
+    pub(crate) clock: PlatformClock,
 }
 
 impl Default for Ports {
     fn default() -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        let http = crate::delu_egress::sync_http();
+        #[cfg(target_family = "wasm")]
+        let http = crate::delu_egress::sync_http_web();
         Self {
-            http: crate::delu_egress::sync_http(),
-            clock: SystemClock,
+            http,
+            clock: PlatformClock::default(),
         }
     }
 }
@@ -554,7 +618,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
 /// Deletes every sync-state key belonging to `vault_id` (cursor, scan,
 /// journal, sealed manifests, base texts). Returns how many were removed.
 /// Never touches library files.
-pub(crate) async fn clear_vault_state(store: &FileSyncStateStore, vault_id: VaultId) -> usize {
+pub(crate) async fn clear_vault_state(store: &PlatformStateStore, vault_id: VaultId) -> usize {
     let mut removed = 0;
     for prefix in [
         format!("state/{vault_id}"),
@@ -563,7 +627,11 @@ pub(crate) async fn clear_vault_state(store: &FileSyncStateStore, vault_id: Vaul
         format!("sealed/{vault_id}/"),
         format!("base/{vault_id}/"),
     ] {
-        for key in store.keys_with_prefix(&prefix) {
+        #[cfg(not(target_family = "wasm"))]
+        let keys = store.keys_with_prefix(&prefix);
+        #[cfg(target_family = "wasm")]
+        let keys = store.keys_with_prefix(&prefix).await;
+        for key in keys {
             if store.delete(&key).await.is_ok() {
                 removed += 1;
             }
@@ -586,7 +654,7 @@ pub(crate) async fn run_round(
     root: &Path,
     vault_id: VaultId,
 ) -> Result<RoundReport, delu_sync::engine::EngineError> {
-    let mut rng = OsRandomSource;
+    let mut rng = platform_random();
     let config = client_config(prefs, None);
     let mut client = Client::try_new(
         ports.http.as_ref(),
@@ -601,12 +669,15 @@ pub(crate) async fn run_round(
         .ok()
         .flatten()
         .ok_or(delu_sync::engine::EngineError::BadState)?;
+    #[cfg(not(target_family = "wasm"))]
     let vault = EditorLockedVault::new(
         FsVault::open(root)
             .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?,
         root.to_path_buf(),
     );
-    let state = FileSyncStateStore::new();
+    #[cfg(target_family = "wasm")]
+    let vault = super::web::VfsVault::new(root.to_path_buf());
+    let state = platform_state_store();
     let history = AppHistory::open(root);
     let mut engine = SyncEngine::new(
         ports.http.as_ref(),
@@ -636,7 +707,7 @@ async fn signed_call(
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), DeluFailure> {
     let origin = config.server_origin.trim_end_matches('/');
-    let mut rng = OsRandomSource;
+    let mut rng = platform_random();
     let mut nonce = [0u8; 16];
     rng.fill(&mut nonce).map_err(|_| DeluFailure::Unreachable)?;
     let now_ms = ports.clock.now_ms();

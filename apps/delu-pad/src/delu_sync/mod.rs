@@ -5,8 +5,11 @@
 //!   `embed` holds the model pins and checks both builds use; the fetch-and-check loop is
 //!   synchronous natively (`embed::ensure_in_progress`) and asynchronous on the web
 //!   (`stub::load_web_model`, over the browser's private storage).
-//! * `engine`, `scan`, `watch`, `native`: native only. On the web the same entry points
-//!   exist (`stub`) and Settings says git sync is not available in the browser.
+//! * `engine`, `scan`, `watch`, `native`: native only (built-in git sync). On the web the
+//!   same entry points exist (`stub`) and Settings says git sync is not available there.
+//! * `dsync`, `dsync_ui`, `ui`: Delu Sync, one shared code path on desktop, Android and
+//!   web (slice 6); only the adapters in `web` (and their native counterparts in
+//!   `dsync`/`native`) split per platform.
 //! * `ui`: the Settings section, the status line, the conflict banner and the merge view.
 #![cfg_attr(
     target_arch = "wasm32",
@@ -20,9 +23,7 @@ pub(crate) mod capability;
 pub(crate) mod model;
 pub(crate) mod prefs;
 
-#[cfg(not(target_family = "wasm"))]
 pub(crate) mod dsync;
-#[cfg(not(target_family = "wasm"))]
 mod dsync_ui;
 pub(crate) mod embed;
 #[cfg(not(target_family = "wasm"))]
@@ -31,16 +32,15 @@ mod engine;
 mod focus;
 #[cfg(not(target_family = "wasm"))]
 mod native;
-#[cfg(all(target_family = "wasm", feature = "debug-api"))]
-mod qa_preview;
 #[cfg(not(target_family = "wasm"))]
 mod scan;
 #[cfg(target_family = "wasm")]
 mod stub;
-#[cfg(not(target_family = "wasm"))]
 mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod watch;
+#[cfg(target_family = "wasm")]
+pub(crate) mod web;
 
 // The Android shared-folder mirror's pure rules build only for Android with their module; the
 // host test run includes the file here so they are tested on every machine.
@@ -95,6 +95,76 @@ pub(crate) struct SyncState {
     /// with the switch, so the model costs 0 MB while off, as on desktop.
     #[cfg(target_family = "wasm")]
     pub(crate) web_embedder: Option<std::sync::Arc<delu_embed::LazyEmbedder>>,
+    /// Per-window sync state: the native git-sync fields (absent on web, where
+    /// git sync does not exist) and Delu Sync's, which both builds share.
+    pub(crate) native: Native,
+}
+
+/// The per-window half of [`SyncState`]: built-in git sync's watcher,
+/// debounce and keychain handle (native only — the browser has no folder
+/// to watch and no git hosts to talk to), plus Delu Sync's round state,
+/// which the one shared code path (`dsync`/`dsync_ui`) drives on every
+/// platform, over that platform's secret store.
+#[derive(Default)]
+pub(crate) struct Native {
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) native: native::Native,
+    watch: Option<watch::LibraryWatch>,
+    #[cfg(not(target_family = "wasm"))]
+    watch_failed: Option<std::path::PathBuf>,
+    #[cfg(not(target_family = "wasm"))]
+    debounce: delu_ports::CommitDebounce,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) running: bool,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) calm_until_ms: u64,
+    #[cfg(not(target_family = "wasm"))]
+    started_for: Option<std::path::PathBuf>,
+    #[cfg(not(target_family = "wasm"))]
+    scanning: bool,
+    #[cfg(not(target_family = "wasm"))]
+    scanned_for: Option<std::path::PathBuf>,
+    #[cfg(not(target_family = "wasm"))]
+    embedder: Option<std::sync::Arc<dyn delu_embed::Embedder>>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) secrets: Option<native::Secrets>,
+    /// Wakes the timer loop. Sent to by the watcher, a finished sync or download, and a changed
+    /// setting; the loop sleeps until one arrives or the next commit is due.
+    #[cfg(not(target_family = "wasm"))]
+    wake: Option<futures::channel::mpsc::Sender<()>>,
+    /// The open note when the loop last looked: a different one may be in another library.
+    #[cfg(not(target_family = "wasm"))]
+    seen_note: Option<String>,
+    /// The app's clock at the previous focus. A library batch after it proves the stream works;
+    /// none means a calm library or a silent stream, and only a rescan can tell.
+    #[cfg(not(target_family = "wasm"))]
+    last_focus_ms: u64,
+    /// The note stamps the last scan held, and the focus pass's five-minute window.
+    #[cfg(not(target_family = "wasm"))]
+    focus: focus::FocusStamps,
+    /// Delu Sync's own debounce (the same 120-second calm shape as git's).
+    pub(crate) delu_debounce: delu_ports::CommitDebounce,
+    /// A Delu Sync round is running (on the background executor natively; as
+    /// a spawned task in the browser).
+    pub(crate) delu_running: bool,
+    /// Delu Sync's last failure sentence, shown in the shared status line.
+    pub(crate) delu_failed: Option<String>,
+    /// The ports a Delu Sync round reuses (built on first use).
+    pub(crate) delu_ports: Option<dsync::Ports>,
+    /// The library Delu Sync already opened a round for this run.
+    pub(crate) delu_started_for: Option<std::path::PathBuf>,
+    /// The server refused this device as removed (mockup section 8 panel).
+    pub(crate) delu_removed: bool,
+    /// Terminal stop until the person toggles Delu Sync off and on: set when
+    /// the server reports this device removed, or the vault's version is
+    /// newer than this build understands. No rounds (and no signed requests)
+    /// run while set (M2).
+    pub(crate) delu_stopped: bool,
+    /// Consecutive failed rounds, for the retry backoff (reset on success).
+    pub(crate) delu_failures: u32,
+    /// The secret store Delu Sync ceremonies use (keychain-backed natively,
+    /// wrapped IndexedDB on the web), built on first use.
+    pub(crate) delu_secrets: Option<std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync>>,
+    /// Hosts with a saved creation secret, for the Settings "saved" note
+    /// (the secret itself is only ever read through the secret store).
+    pub(crate) delu_creation_saved: std::collections::HashSet<String>,
 }

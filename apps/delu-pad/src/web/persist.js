@@ -116,6 +116,149 @@ export async function fetchModelFile(url, maxBytes, onProgress) {
   return b;
 }
 
+// Delu Sync state (slice 6): the sync engine's blobs (cursor state, journal,
+// sealed manifests, merge bases) in their own OPFS folder beside the
+// libraries, keyed by the sanitised path the Rust side builds
+// ("state/<vault>", "sealed/<vault>/<blob>", ...). Kept apart from the
+// library tree so an evicted or fresh library copy re-downloads from the
+// server (empty base) without touching the sync journal.
+const SYNC_STATE_DIR = "delu-sync-state";
+export async function readSyncStateFile(path) {
+  try {
+    const segs = path.split("/");
+    const name = segs.pop();
+    const dir = await dirAt(await opfsDir(SYNC_STATE_DIR, false), segs, false);
+    const f = await dir.getFileHandle(name);
+    return new Uint8Array(await (await f.getFile()).arrayBuffer());
+  } catch (e) {
+    if (notFound(e)) return null;
+    throw e;
+  }
+}
+export async function writeSyncStateFile(path, bytes) {
+  await putFile(await opfsDir(SYNC_STATE_DIR, true), path, bytes);
+}
+export async function deleteSyncStateFile(path) {
+  try {
+    await removePath(await opfsDir(SYNC_STATE_DIR, false), path);
+  } catch (e) {
+    if (!notFound(e)) throw e;
+  }
+}
+export async function listSyncStateFiles(prefix) {
+  let root;
+  try {
+    root = await opfsDir(SYNC_STATE_DIR, false);
+  } catch (e) {
+    if (notFound(e)) return [];
+    throw e;
+  }
+  const segs = prefix.split("/").filter((s) => s.length > 0);
+  try {
+    const dir = await dirAt(root, segs, false);
+    const out = [];
+    const walk = async (handle, rel) => {
+      for await (const entry of handle.values()) {
+        const child = rel ? rel + "/" + entry.name : entry.name;
+        if (entry.kind === "directory") await walk(entry, child);
+        else out.push(child);
+      }
+    };
+    await walk(dir, prefix);
+    return out.sort();
+  } catch (e) {
+    if (!notFound(e)) throw e;
+  }
+  try {
+    const dir = await dirAt(root, segs.slice(0, -1), false);
+    await dir.getFileHandle(segs[segs.length - 1]);
+    return [prefix];
+  } catch (e) {
+    if (notFound(e)) return [];
+    throw e;
+  }
+}
+// Delu Sync secrets (slice 6, the web deviation recorded in sync-protocol
+// section 7.6): device-identity seeds and the creation secret are stored
+// ONLY as AES-GCM ciphertext in IndexedDB, under a non-extractable
+// WebCrypto wrapping key that never leaves this browser's IndexedDB.
+// Nothing secret is written to localStorage or stored in plain text; the
+// plaintext exists only in memory while a ceremony or round uses it.
+const SECRET_DB = "delu-sync-secrets";
+function secretDb() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(SECRET_DB, 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("kv", { keyPath: "k" });
+      r.result.createObjectStore("keys", { keyPath: "k" });
+    };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function secretRun(store, mode, f) {
+  const db = await secretDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const req = f(db.transaction(store, mode).objectStore(store));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+let wrapKeyPromise = null;
+function wrapKey() {
+  if (!wrapKeyPromise) {
+    wrapKeyPromise = (async () => {
+      const found = await secretRun("keys", "readonly", (s) => s.get("wrap"));
+      if (found) return found.key;
+      const key = await crypto.subtle.generateKey(
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"],
+      );
+      await secretRun("keys", "readwrite", (s) => s.put({ k: "wrap", key }));
+      return key;
+    })();
+    wrapKeyPromise.catch(() => { wrapKeyPromise = null; });
+  }
+  return wrapKeyPromise;
+}
+const b64encode = (bytes) => {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+};
+const b64decode = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+export async function syncSecretSet(key, value) {
+  const wk = await wrapKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wk, new TextEncoder().encode(value)),
+  );
+  const bytes = new Uint8Array(iv.length + ct.length);
+  bytes.set(iv, 0);
+  bytes.set(ct, iv.length);
+  await secretRun("kv", "readwrite", (s) => s.put({ k: key, v: bytes.buffer }));
+}
+export async function syncSecretGet(key) {
+  const rec = await secretRun("kv", "readonly", (s) => s.get(key));
+  if (!rec) return null;
+  const wk = await wrapKey();
+  const bytes = new Uint8Array(rec.v);
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: bytes.subarray(0, 12) },
+    wk,
+    bytes.subarray(12),
+  );
+  return new TextDecoder().decode(plain);
+}
+export async function syncSecretDelete(key) {
+  await secretRun("kv", "readwrite", (s) => s.delete(key));
+}
+
 async function dirAt(root, segs, create) {
   let d = root;
   for (const s of segs) d = await d.getDirectoryHandle(s, { create });

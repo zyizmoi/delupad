@@ -12,19 +12,37 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::dsync::platform_random;
 use delu_crypt::{PairContext, VaultId, device_fingerprint};
-use delu_native::OsRandomSource;
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity};
 use gpui::*;
 
 use super::dsync::{DeluFailure, Ports, ServerDevice};
 use super::model::{Item, ItemKind, Status};
+#[cfg(not(target_family = "wasm"))]
 use super::native::Secrets;
 use super::prefs;
 use super::ui::{AddPhase, DeluSheet, JoinPhase, RecoverPhase, SyncUi, field};
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, ButtonSize};
+
+/// Runs a ceremony's work off the UI thread natively (the background
+/// executor); on the web the same future simply runs as the spawned task
+/// it already is (one thread, and the ports' futures are not `Send`
+/// there). Callers keep their `.await` on the result either way.
+macro_rules! off_ui {
+    ($cx:expr, $fut:expr) => {{
+        #[cfg(not(target_family = "wasm"))]
+        {
+            $cx.background_executor().spawn($fut)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            $fut
+        }
+    }};
+}
 
 fn ink(s: impl Into<SharedString>) -> Div {
     div()
@@ -239,12 +257,48 @@ impl Workspace {
             .clone()
     }
 
-    fn dsync_secrets_arc(&mut self) -> std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync> {
+    pub(crate) fn dsync_secrets_arc(
+        &mut self,
+    ) -> std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync> {
+        // The platform secret store, built once per window: the keychain
+        // store natively, the wrapped IndexedDB store in the browser.
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if self.sync.native.delu_secrets.is_none() {
+                self.sync.native.delu_secrets = Some(
+                    self.sync
+                        .native
+                        .secrets
+                        .get_or_insert_with(Secrets::open)
+                        .store_arc(),
+                );
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            if self.sync.native.delu_secrets.is_none() {
+                self.sync.native.delu_secrets =
+                    Some(std::sync::Arc::new(super::web::IndexedDbSecretStore));
+            }
+        }
         self.sync
             .native
-            .secrets
-            .get_or_insert_with(Secrets::open)
-            .store_arc()
+            .delu_secrets
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(delu_ports::MemorySecretStore::new()))
+    }
+
+    /// Whether built-in git sync is running (never on the web, where it does
+    /// not exist): Delu Sync rounds step aside for it natively.
+    fn git_running(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.sync.native.running
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            false
+        }
     }
 
     fn dsync_config(&self, creation_secret: Option<String>) -> ClientConfig {
@@ -288,12 +342,15 @@ impl Workspace {
         let secret_f = ui.delu_secret.clone();
         let device_f = ui.device.clone();
         let devices = ui.devices.clone();
+        #[cfg(not(target_family = "wasm"))]
         let saved_secret = self
             .sync
             .native
             .secrets
             .as_ref()
             .is_some_and(|s| s.creation_secret(&host).is_some());
+        #[cfg(target_family = "wasm")]
+        let saved_secret = self.sync.native.delu_creation_saved.contains(&host);
         let git_also_on = root.as_deref().is_some_and(|r| git_on_for(&p, r));
 
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -377,7 +434,7 @@ impl Workspace {
             } else {
                 "Not synced yet.".to_owned()
             };
-            let busy = self.sync.native.delu_running || self.sync.native.running;
+            let busy = self.sync.native.delu_running || self.git_running();
             rows.push(super::ui::row_pub(
                 "Sync now",
                 line,
@@ -1116,12 +1173,22 @@ impl Workspace {
         self.sync.native.delu_removed = false;
         self.sync.native.delu_stopped = false;
         self.sync.native.delu_failures = 0;
-        self.sync.native.delu_debounce = delu_git::CommitDebounce::default();
+        self.sync.native.delu_debounce = delu_ports::CommitDebounce::default();
         let ui = cx.global_mut::<SyncUi>();
         ui.sheet = DeluSheet::None;
         ui.consent_return = 0;
         ui.devices.clear();
         ui.poll_gen += 1;
+        // Drop every in-memory identity clone (a joiner in flight, a prepared
+        // vault's session): turning off ends this tab's hold on the seeds.
+        // The wrapped record itself stays, as on desktop, so turning back on
+        // resumes this device; the server vault is untouched (turn off is
+        // not delete).
+        ui.joiner = None;
+        ui.manual_join = None;
+        ui.manual_approver = None;
+        ui.prepared = None;
+        ui.recovery_text.clear();
         self.sync_poke();
         cx.notify();
     }
@@ -1147,12 +1214,13 @@ impl Workspace {
             self.sync
                 .native
                 .delu_debounce
-                .edited(crate::time::now_ms().saturating_sub(delu_git::COMMIT_IDLE_MS));
+                .edited(crate::time::now_ms().saturating_sub(delu_ports::COMMIT_IDLE_MS));
             self.sync_poke();
             cx.notify();
             return;
         }
         let host = p.delu_host();
+        #[cfg(not(target_family = "wasm"))]
         let saved = self
             .sync
             .native
@@ -1160,6 +1228,8 @@ impl Workspace {
             .get_or_insert_with(Secrets::open)
             .creation_secret(&host)
             .is_some();
+        #[cfg(target_family = "wasm")]
+        let saved = self.sync.native.delu_creation_saved.contains(&host);
         let ui = cx.global_mut::<SyncUi>();
         ui.delu_error = None;
         ui.sheet = if p.delu_is_hosted() && !saved {
@@ -1188,49 +1258,45 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc();
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rng = OsRandomSource;
-                    let mut client = match Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config.clone(),
-                        &mut rng,
-                    ) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            return AfterDelete::Failed(super::dsync::failure_of_client(&e, false));
-                        }
-                    };
-                    match client.load_session(vault_id).await {
-                        Ok(Some(session)) => match super::dsync::cancel_delete(
-                            &ports,
-                            &session.identity,
-                            &config,
-                            vault_id,
-                        )
-                        .await
-                        {
-                            Ok(()) => AfterDelete::Resumed,
-                            // H1: purged (404) or unreachable: fresh start.
-                            // Already cancelled elsewhere (409): resume.
-                            Err(
-                                DeluFailure::Expired
-                                | DeluFailure::Revoked
-                                | DeluFailure::VaultGone,
-                            ) => AfterDelete::Fresh,
-                            Err(DeluFailure::AlreadyActive) => AfterDelete::Resumed,
-                            Err(f) => AfterDelete::Failed(f),
-                        },
-                        // No local session: nothing can sign a cancel (evicted
-                        // keys, restored prefs). The vault is unreachable from
-                        // here either way — start fresh.
-                        Ok(None) | Err(_) => AfterDelete::Fresh,
+            let outcome = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let mut client = match Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config.clone(),
+                    &mut rng,
+                ) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return AfterDelete::Failed(super::dsync::failure_of_client(&e, false));
                     }
-                })
-                .await;
+                };
+                match client.load_session(vault_id).await {
+                    Ok(Some(session)) => match super::dsync::cancel_delete(
+                        &ports,
+                        &session.identity,
+                        &config,
+                        vault_id,
+                    )
+                    .await
+                    {
+                        Ok(()) => AfterDelete::Resumed,
+                        // H1: purged (404) or unreachable: fresh start.
+                        // Already cancelled elsewhere (409): resume.
+                        Err(
+                            DeluFailure::Expired | DeluFailure::Revoked | DeluFailure::VaultGone,
+                        ) => AfterDelete::Fresh,
+                        Err(DeluFailure::AlreadyActive) => AfterDelete::Resumed,
+                        Err(f) => AfterDelete::Failed(f),
+                    },
+                    // No local session: nothing can sign a cancel (evicted
+                    // keys, restored prefs). The vault is unreachable from
+                    // here either way — start fresh.
+                    Ok(None) | Err(_) => AfterDelete::Fresh,
+                }
+            })
+            .await;
             let _ = this.update(cx, |w, cx| {
                 cx.global_mut::<SyncUi>().busy = false;
                 match outcome {
@@ -1242,10 +1308,9 @@ impl Workspace {
                         w.sync.native.delu_removed = false;
                         w.sync.native.delu_stopped = false;
                         w.sync.native.delu_failures = 0;
-                        w.sync
-                            .native
-                            .delu_debounce
-                            .edited(crate::time::now_ms().saturating_sub(delu_git::COMMIT_IDLE_MS));
+                        w.sync.native.delu_debounce.edited(
+                            crate::time::now_ms().saturating_sub(delu_ports::COMMIT_IDLE_MS),
+                        );
                         w.sync_poke();
                         cx.notify();
                     }
@@ -1327,23 +1392,21 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc();
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rng = OsRandomSource;
-                    let mut client = Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config,
-                        &mut rng,
-                    )?;
-                    if let Some(old) = stale_id {
-                        let _ = client.discard_prepared(old).await;
-                    }
-                    client.prepare_vault().await
-                })
-                .await;
+            let result = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                )?;
+                if let Some(old) = stale_id {
+                    let _ = client.discard_prepared(old).await;
+                }
+                client.prepare_vault().await
+            })
+            .await;
             let _ = this.update(cx, |_w, cx| {
                 let ui = cx.global_mut::<SyncUi>();
                 ui.busy = false;
@@ -1388,32 +1451,30 @@ impl Workspace {
             creation_secret: None,
         };
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let created_secret =
-                        super::dsync::creation_secret_for(secrets.as_ref(), &config.server_origin)
-                            .await;
-                    let config = ClientConfig {
-                        creation_secret: created_secret,
-                        ..config
-                    };
-                    let mut rng = OsRandomSource;
-                    match Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config,
-                        &mut rng,
-                    ) {
-                        Ok(mut client) => match client.commit_create(&mut prepared).await {
-                            Ok(_) => Ok(prepared),
-                            Err(e) => Err((e, prepared)),
-                        },
+            let result = off_ui!(cx, async move {
+                let created_secret =
+                    super::dsync::creation_secret_for(secrets.as_ref(), &config.server_origin)
+                        .await;
+                let config = ClientConfig {
+                    creation_secret: created_secret,
+                    ..config
+                };
+                let mut rng = platform_random();
+                match Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                ) {
+                    Ok(mut client) => match client.commit_create(&mut prepared).await {
+                        Ok(_) => Ok(prepared),
                         Err(e) => Err((e, prepared)),
-                    }
-                })
-                .await;
+                    },
+                    Err(e) => Err((e, prepared)),
+                }
+            })
+            .await;
             let _ = this.update(cx, |w, cx| {
                 let ui = cx.global_mut::<SyncUi>();
                 ui.busy = false;
@@ -1458,21 +1519,19 @@ impl Workspace {
                             let secrets = w.dsync_secrets_arc();
                             let config = w.dsync_config(None);
                             cx.spawn(async move |this, cx| {
-                                let _ = cx
-                                    .background_executor()
-                                    .spawn(async move {
-                                        let mut rng = OsRandomSource;
-                                        if let Ok(mut client) = Client::try_new(
-                                            ports.http.as_ref(),
-                                            secrets.as_ref(),
-                                            &ports.clock,
-                                            config,
-                                            &mut rng,
-                                        ) {
-                                            let _ = client.discard_prepared(vid).await;
-                                        }
-                                    })
-                                    .await;
+                                let _ = off_ui!(cx, async move {
+                                    let mut rng = platform_random();
+                                    if let Ok(mut client) = Client::try_new(
+                                        ports.http.as_ref(),
+                                        secrets.as_ref(),
+                                        &ports.clock,
+                                        config,
+                                        &mut rng,
+                                    ) {
+                                        let _ = client.discard_prepared(vid).await;
+                                    }
+                                })
+                                .await;
                                 let _ = this.update(cx, |_w, cx| cx.notify());
                             })
                             .detach();
@@ -1499,21 +1558,19 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc();
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
-            let _ = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rng = OsRandomSource;
-                    if let Ok(mut client) = Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config,
-                        &mut rng,
-                    ) {
-                        let _ = client.discard_prepared(vault_id).await;
-                    }
-                })
-                .await;
+            let _ = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                if let Ok(mut client) = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                ) {
+                    let _ = client.discard_prepared(vault_id).await;
+                }
+            })
+            .await;
             let _ = this.update(cx, |_w, cx| {
                 let ui = cx.global_mut::<SyncUi>();
                 ui.recovery_text.clear();
@@ -1570,9 +1627,7 @@ impl Workspace {
             let Some(dir) = picked.await.ok().and_then(Result::ok).flatten().and_then(|v| v.into_iter().next()) else {
                 return;
             };
-            let written = cx
-                .background_executor()
-                .spawn(async move {
+            let written = off_ui!(cx, async move {
                     let path = dir.join("delu-recovery-key.txt");
                     let text = format!(
                         "Delu Sync recovery key\n\n{key}\n\nKeep this key somewhere safe. If you lose every device and this key, the synced copy can't be opened again. Your files on each device are not affected. Delu does not keep a copy of this key.\n"
@@ -1596,7 +1651,7 @@ impl Workspace {
 
     /// One Delu Sync round (manual, due, focus, background — same path).
     pub(crate) fn dsync_run(&mut self, cx: &mut Context<Self>) {
-        if self.sync.native.delu_running || self.sync.native.running {
+        if self.sync.native.delu_running || self.git_running() {
             return;
         }
         let Some(root) = self.dsync_effective_root() else {
@@ -1618,12 +1673,10 @@ impl Workspace {
         let at = super::ui::now_secs_pub();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    super::dsync::run_round(&ports, secrets.as_ref(), &p, &root, vault_id).await
-                })
-                .await;
+            let result = off_ui!(cx, async move {
+                super::dsync::run_round(&ports, secrets.as_ref(), &p, &root, vault_id).await
+            })
+            .await;
             let _ = this.update(cx, |w, cx| w.dsync_round_done(result, at, cx));
         })
         .detach();
@@ -1637,7 +1690,10 @@ impl Workspace {
     ) {
         let n = &mut self.sync.native;
         n.delu_running = false;
-        n.calm_until_ms = crate::time::now_ms() + super::native::SETTLE_MS;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            n.calm_until_ms = crate::time::now_ms() + super::native::SETTLE_MS;
+        }
         match result {
             Ok(report) => {
                 let unknown = report.stopped_unknown_version;
@@ -1699,7 +1755,7 @@ impl Workspace {
                     report.clashes.iter().map(|c| c.path.clone()).collect();
                 self.sync.last_clash_paths.sort();
                 self.sync.last_clash_paths.dedup();
-                n.delu_debounce = delu_git::CommitDebounce::default();
+                n.delu_debounce = delu_ports::CommitDebounce::default();
                 n.delu_failures = 0;
                 if unknown {
                     // M2: an un-understood vault version stops rounds (and
@@ -1746,13 +1802,11 @@ impl Workspace {
                     let _ = prefs::update(super::dsync::clear_dead_vault_binding);
                     if let Some(vault_id) = gone_id {
                         cx.spawn(async move |this, cx| {
-                            let store = super::dsync::FileSyncStateStore::new();
-                            let _ = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    super::dsync::clear_vault_state(&store, vault_id).await
-                                })
-                                .await;
+                            let store = super::dsync::platform_state_store();
+                            let _ = off_ui!(cx, async move {
+                                super::dsync::clear_vault_state(&store, vault_id).await
+                            })
+                            .await;
                             let _ = this.update(cx, |_w, cx| cx.notify());
                         })
                         .detach();
@@ -1760,7 +1814,7 @@ impl Workspace {
                 }
                 match &e {
                     delu_sync::engine::EngineError::BadState => {
-                        n.delu_debounce = delu_git::CommitDebounce::default();
+                        n.delu_debounce = delu_ports::CommitDebounce::default();
                     }
                     _ => {
                         let (at, failures) =
@@ -1768,7 +1822,7 @@ impl Workspace {
                         n.delu_failures = failures;
                         match at {
                             Some(t) => n.delu_debounce.edited(t),
-                            None => n.delu_debounce = delu_git::CommitDebounce::default(),
+                            None => n.delu_debounce = delu_ports::CommitDebounce::default(),
                         }
                     }
                 }
@@ -1795,67 +1849,59 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc();
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
-            let devices = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rows: Vec<ServerDevice> = Vec::new();
-                    let mut rng = OsRandomSource;
-                    if let Ok(mut client) = Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config.clone(),
-                        &mut rng,
-                    ) && let Ok(Some(session)) = client.load_session(vault_id).await
-                    {
-                        let own_fp =
-                            delu_crypt::device_fingerprint_text(&session.identity.ed_pub());
-                        match super::dsync::list_devices(
-                            &ports,
-                            &session.identity,
-                            &config,
-                            vault_id,
-                        )
+            let devices = off_ui!(cx, async move {
+                let mut rows: Vec<ServerDevice> = Vec::new();
+                let mut rng = platform_random();
+                if let Ok(mut client) = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config.clone(),
+                    &mut rng,
+                ) && let Ok(Some(session)) = client.load_session(vault_id).await
+                {
+                    let own_fp = delu_crypt::device_fingerprint_text(&session.identity.ed_pub());
+                    match super::dsync::list_devices(&ports, &session.identity, &config, vault_id)
                         .await
-                        {
-                            Ok(list) => {
-                                for mut d in list {
-                                    if let Some(r) = session
-                                        .roster
-                                        .iter()
-                                        .find(|r| r.fingerprint == d.fingerprint)
-                                        && !r.name.is_empty()
-                                    {
-                                        d.name = r.name.clone();
-                                    }
-                                    d.is_own = d.fingerprint == own_fp;
-                                    rows.push(d);
+                    {
+                        Ok(list) => {
+                            for mut d in list {
+                                if let Some(r) = session
+                                    .roster
+                                    .iter()
+                                    .find(|r| r.fingerprint == d.fingerprint)
+                                    && !r.name.is_empty()
+                                {
+                                    d.name = r.name.clone();
                                 }
-                            }
-                            Err(_) => {
-                                for r in &session.roster {
-                                    rows.push(ServerDevice {
-                                        fingerprint: r.fingerprint.clone(),
-                                        name: r.name.clone(),
-                                        is_own: r.fingerprint == own_fp,
-                                    });
-                                }
+                                d.is_own = d.fingerprint == own_fp;
+                                rows.push(d);
                             }
                         }
-                        if !rows.iter().any(|d| d.is_own) {
-                            rows.insert(
-                                0,
-                                ServerDevice {
-                                    fingerprint: own_fp,
-                                    name: config.device_name.clone(),
-                                    is_own: true,
-                                },
-                            );
+                        Err(_) => {
+                            for r in &session.roster {
+                                rows.push(ServerDevice {
+                                    fingerprint: r.fingerprint.clone(),
+                                    name: r.name.clone(),
+                                    is_own: r.fingerprint == own_fp,
+                                });
+                            }
                         }
                     }
-                    rows
-                })
-                .await;
+                    if !rows.iter().any(|d| d.is_own) {
+                        rows.insert(
+                            0,
+                            ServerDevice {
+                                fingerprint: own_fp,
+                                name: config.device_name.clone(),
+                                is_own: true,
+                            },
+                        );
+                    }
+                }
+                rows
+            })
+            .await;
             let _ = this.update(cx, |_w, cx| {
                 // Settings may never have been opened this run (the round that
                 // triggered this refresh runs on app start): no SyncUi global
@@ -1884,34 +1930,32 @@ impl Workspace {
         ui.poll_gen += 1;
         let stamp = ui.poll_gen;
         cx.spawn(async move |this, cx| {
-            let opened = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rng = OsRandomSource;
-                    let code = delu_crypt::generate_manual_code(&mut rng)?;
-                    let mut client = Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config.clone(),
-                        &mut rng,
-                    )?;
-                    let session = client
-                        .load_session(vault_id)
-                        .await?
-                        .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                    let head = super::dsync::approver_head(&session).ok_or(
-                        delu_sync::client::ClientError::WrongState(
-                            "sync once first, then add a device",
-                        ),
-                    )?;
-                    let invite = client.open_pairing(&session).await?;
-                    let (_hello, approver) = client
-                        .start_manual_approver(&session, invite.pairing_id, head, &code)
-                        .await?;
-                    Ok::<_, delu_sync::client::ClientError>((invite, code, approver))
-                })
-                .await;
+            let opened = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let code = delu_crypt::generate_manual_code(&mut rng)?;
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config.clone(),
+                    &mut rng,
+                )?;
+                let session = client
+                    .load_session(vault_id)
+                    .await?
+                    .ok_or(delu_sync::client::ClientError::BadResponse)?;
+                let head = super::dsync::approver_head(&session).ok_or(
+                    delu_sync::client::ClientError::WrongState(
+                        "sync once first, then add a device",
+                    ),
+                )?;
+                let invite = client.open_pairing(&session).await?;
+                let (_hello, approver) = client
+                    .start_manual_approver(&session, invite.pairing_id, head, &code)
+                    .await?;
+                Ok::<_, delu_sync::client::ClientError>((invite, code, approver))
+            })
+            .await;
             match opened {
                 Ok((invite, code, approver)) => {
                     let cut = 4.min(code.len());
@@ -2018,55 +2062,53 @@ impl Workspace {
                 let tick_invite = invite.take();
                 let tick_key = manual_key.clone();
                 let has_approver = approver.is_some();
-                let (outcome, back_invite) = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let mut rng = OsRandomSource;
-                        let outcome = async {
-                            let mut client = Client::try_new(
-                                tick_ports.http.as_ref(),
-                                tick_secrets.as_ref(),
-                                &tick_ports.clock,
-                                tick_config.clone(),
-                                &mut rng,
-                            )?;
-                            let session = client
-                                .load_session(vault_id)
-                                .await?
-                                .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                            // Typed-code PAKE only (L9): the QR poll is gone with
-                            // the QR image; a 410 surfaces as Expired (M1).
-                            let gone = |e: &delu_sync::client::ClientError| {
-                                matches!(
-                                    e,
-                                    delu_sync::client::ClientError::Rejected { code, .. }
-                                        if code == "gone"
-                                )
-                            };
-                            if has_approver && tick_key.is_none() {
-                                match client.poll_manual_msg_a(&session, ctx).await {
-                                    Ok(msg_a) => return Ok(Tick::MsgA(msg_a)),
-                                    Err(e) if gone(&e) => return Err(e),
-                                    Err(_) => {}
-                                }
+                let (outcome, back_invite) = off_ui!(cx, async move {
+                    let mut rng = platform_random();
+                    let outcome = async {
+                        let mut client = Client::try_new(
+                            tick_ports.http.as_ref(),
+                            tick_secrets.as_ref(),
+                            &tick_ports.clock,
+                            tick_config.clone(),
+                            &mut rng,
+                        )?;
+                        let session = client
+                            .load_session(vault_id)
+                            .await?
+                            .ok_or(delu_sync::client::ClientError::BadResponse)?;
+                        // Typed-code PAKE only (L9): the QR poll is gone with
+                        // the QR image; a 410 surfaces as Expired (M1).
+                        let gone = |e: &delu_sync::client::ClientError| {
+                            matches!(
+                                e,
+                                delu_sync::client::ClientError::Rejected { code, .. }
+                                    if code == "gone"
+                            )
+                        };
+                        if has_approver && tick_key.is_none() {
+                            match client.poll_manual_msg_a(&session, ctx).await {
+                                Ok(msg_a) => return Ok(Tick::MsgA(msg_a)),
+                                Err(e) if gone(&e) => return Err(e),
+                                Err(_) => {}
                             }
-                            if let Some(key) = &tick_key {
-                                let mut arr = [0u8; 32];
-                                if key.len() == 32 {
-                                    arr.copy_from_slice(key);
-                                }
-                                match client.poll_manual_join(&session, ctx, &arr).await {
-                                    Ok(payload) => return Ok(Tick::Found(payload)),
-                                    Err(e) if gone(&e) => return Err(e),
-                                    Err(_) => {}
-                                }
-                            }
-                            Ok(Tick::Waiting)
                         }
-                        .await;
-                        (outcome, tick_invite)
-                    })
+                        if let Some(key) = &tick_key {
+                            let mut arr = [0u8; 32];
+                            if key.len() == 32 {
+                                arr.copy_from_slice(key);
+                            }
+                            match client.poll_manual_join(&session, ctx, &arr).await {
+                                Ok(payload) => return Ok(Tick::Found(payload)),
+                                Err(e) if gone(&e) => return Err(e),
+                                Err(_) => {}
+                            }
+                        }
+                        Ok(Tick::Waiting)
+                    }
                     .await;
+                    (outcome, tick_invite)
+                })
+                .await;
                 invite = back_invite;
                 match outcome {
                     Ok(Tick::Found(payload)) => {
@@ -2153,47 +2195,43 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc();
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let approved = async {
-                        let mut rng = OsRandomSource;
-                        let mut client = Client::try_new(
-                            ports.http.as_ref(),
-                            secrets.as_ref(),
-                            &ports.clock,
-                            config,
-                            &mut rng,
-                        )?;
-                        let mut session = client
-                            .load_session(vault_id)
-                            .await?
-                            .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                        let head = super::dsync::approver_head(&session).ok_or(
-                            delu_sync::client::ClientError::WrongState(
-                                "sync once first, then approve",
-                            ),
-                        )?;
-                        if let (Some(key), Some(ctx)) = (&manual_key, manual_ctx) {
-                            let mut arr = [0u8; 32];
-                            if key.len() == 32 {
-                                arr.copy_from_slice(key);
-                            }
-                            client
-                                .approve_manual(&mut session, ctx, &arr, &payload, head)
-                                .await?;
-                        } else {
-                            // Typed-code only (L9): no QR wrap path remains.
-                            return Err(delu_sync::client::ClientError::WrongState(
-                                "no pairing in progress",
-                            ));
+            let result = off_ui!(cx, async move {
+                let approved = async {
+                    let mut rng = platform_random();
+                    let mut client = Client::try_new(
+                        ports.http.as_ref(),
+                        secrets.as_ref(),
+                        &ports.clock,
+                        config,
+                        &mut rng,
+                    )?;
+                    let mut session = client
+                        .load_session(vault_id)
+                        .await?
+                        .ok_or(delu_sync::client::ClientError::BadResponse)?;
+                    let head = super::dsync::approver_head(&session).ok_or(
+                        delu_sync::client::ClientError::WrongState("sync once first, then approve"),
+                    )?;
+                    if let (Some(key), Some(ctx)) = (&manual_key, manual_ctx) {
+                        let mut arr = [0u8; 32];
+                        if key.len() == 32 {
+                            arr.copy_from_slice(key);
                         }
-                        Ok::<(), delu_sync::client::ClientError>(())
+                        client
+                            .approve_manual(&mut session, ctx, &arr, &payload, head)
+                            .await?;
+                    } else {
+                        // Typed-code only (L9): no QR wrap path remains.
+                        return Err(delu_sync::client::ClientError::WrongState(
+                            "no pairing in progress",
+                        ));
                     }
-                    .await;
-                    (approved, invite)
-                })
+                    Ok::<(), delu_sync::client::ClientError>(())
+                }
                 .await;
+                (approved, invite)
+            })
+            .await;
             let (result, invite_back) = result;
             let _ = this.update(cx, |w, cx| {
                 let ui = cx.global_mut::<SyncUi>();
@@ -2239,10 +2277,10 @@ impl Workspace {
     /// 5 join-form, 7 join-waiting, 8 join-done, 9 recover-form,
     /// 10 recover-working, 11 recover-done, 12 remove, 13 delete,
     /// 14 consent-after-join, 15 consent-after-recover.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "debug-api"))]
     pub(crate) fn dsync_show_for_test(&mut self, cx: &mut Context<Self>, which: u8) {
         use delu_crypt::device_fingerprint_text;
-        let mut rng = OsRandomSource;
+        let mut rng = platform_random();
         let ui = cx.global_mut::<SyncUi>();
         ui.delu_error = None;
         ui.busy = false;
@@ -2381,26 +2419,23 @@ impl Workspace {
         let config = self.dsync_config(None);
         let device_name = prefs::get().device_name();
         cx.spawn(async move |this, cx| {
-            let joined = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rng = OsRandomSource;
-                    let identity =
-                        DeviceIdentity::load_or_create(secrets.as_ref(), &mut rng, vault_id)
-                            .await?;
-                    let mut client = Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config,
-                        &mut rng,
-                    )?;
-                    let progress = client
-                        .join_manual(vault_id, pairing_id, &code, &identity, &device_name)
-                        .await?;
-                    Ok::<_, delu_sync::client::ClientError>((identity, progress))
-                })
-                .await;
+            let joined = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let identity =
+                    DeviceIdentity::load_or_create(secrets.as_ref(), &mut rng, vault_id).await?;
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                )?;
+                let progress = client
+                    .join_manual(vault_id, pairing_id, &code, &identity, &device_name)
+                    .await?;
+                Ok::<_, delu_sync::client::ClientError>((identity, progress))
+            })
+            .await;
             match joined {
                 Ok((identity, progress)) => {
                     let _ = this.update(cx, |w, cx| {
@@ -2468,29 +2503,27 @@ impl Workspace {
                 let tick_config = config.clone();
                 let tick_progress = progress.take();
                 let tick_identity = identity.take();
-                let (result, back_progress, back_identity) = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let mut rng = OsRandomSource;
-                        let result = match (
-                            Client::try_new(
-                                tick_ports.http.as_ref(),
-                                tick_secrets.as_ref(),
-                                &tick_ports.clock,
-                                tick_config,
-                                &mut rng,
-                            ),
-                            &tick_progress,
-                            &tick_identity,
-                        ) {
-                            (Ok(mut client), Some(prog), Some(id)) => {
-                                client.collect_manual(prog, id).await
-                            }
-                            _ => Err(delu_sync::client::ClientError::BadResponse),
-                        };
-                        (result, tick_progress, tick_identity)
-                    })
-                    .await;
+                let (result, back_progress, back_identity) = off_ui!(cx, async move {
+                    let mut rng = platform_random();
+                    let result = match (
+                        Client::try_new(
+                            tick_ports.http.as_ref(),
+                            tick_secrets.as_ref(),
+                            &tick_ports.clock,
+                            tick_config,
+                            &mut rng,
+                        ),
+                        &tick_progress,
+                        &tick_identity,
+                    ) {
+                        (Ok(mut client), Some(prog), Some(id)) => {
+                            client.collect_manual(prog, id).await
+                        }
+                        _ => Err(delu_sync::client::ClientError::BadResponse),
+                    };
+                    (result, tick_progress, tick_identity)
+                })
+                .await;
                 progress = back_progress;
                 identity = back_identity;
                 match result {
@@ -2583,20 +2616,18 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc();
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rng = OsRandomSource;
-                    let mut client = Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config,
-                        &mut rng,
-                    )?;
-                    client.recover(vault_id, &recovery_key).await
-                })
-                .await;
+            let result = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                )?;
+                client.recover(vault_id, &recovery_key).await
+            })
+            .await;
             let _ = this.update(cx, |w, cx| match result {
                 Ok(session) => {
                     // M5: bind the vault, then consent before the first round.
@@ -2650,35 +2681,33 @@ impl Workspace {
         let config = self.dsync_config(None);
         let fingerprint = target.fingerprint.clone();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rng = OsRandomSource;
-                    let mut client = Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config.clone(),
-                        &mut rng,
-                    )?;
-                    let mut session = client
-                        .load_session(vault_id)
-                        .await?
-                        .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                    super::dsync::remove_device(
-                        &ports,
-                        &session.identity,
-                        &config,
-                        vault_id,
-                        &fingerprint,
-                    )
+            let result = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config.clone(),
+                    &mut rng,
+                )?;
+                let mut session = client
+                    .load_session(vault_id)
+                    .await?
+                    .ok_or(delu_sync::client::ClientError::BadResponse)?;
+                super::dsync::remove_device(
+                    &ports,
+                    &session.identity,
+                    &config,
+                    vault_id,
+                    &fingerprint,
+                )
+                .await?;
+                client
+                    .remove_from_roster(&mut session, &fingerprint)
                     .await?;
-                    client
-                        .remove_from_roster(&mut session, &fingerprint)
-                        .await?;
-                    Ok::<(), DeluFailure>(())
-                })
-                .await;
+                Ok::<(), DeluFailure>(())
+            })
+            .await;
             let _ = this.update(cx, |w, cx| match result {
                 Ok(()) => {
                     let ui = cx.global_mut::<SyncUi>();
@@ -2714,24 +2743,22 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc();
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rng = OsRandomSource;
-                    let mut client = Client::try_new(
-                        ports.http.as_ref(),
-                        secrets.as_ref(),
-                        &ports.clock,
-                        config.clone(),
-                        &mut rng,
-                    )?;
-                    let session = client
-                        .load_session(vault_id)
-                        .await?
-                        .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                    super::dsync::delete_vault(&ports, &session.identity, &config, vault_id).await
-                })
-                .await;
+            let result = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config.clone(),
+                    &mut rng,
+                )?;
+                let session = client
+                    .load_session(vault_id)
+                    .await?
+                    .ok_or(delu_sync::client::ClientError::BadResponse)?;
+                super::dsync::delete_vault(&ports, &session.identity, &config, vault_id).await
+            })
+            .await;
             let _ = this.update(cx, |_w, cx| match result {
                 Ok(()) => {
                     let delete_f = {
@@ -2775,10 +2802,8 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc();
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut rng = OsRandomSource;
+            let result = off_ui!(cx, async move {
+                    let mut rng = platform_random();
                     let mut client = Client::try_new(
                         ports.http.as_ref(),
                         secrets.as_ref(),
