@@ -23,18 +23,16 @@
 //! `clock_skew` answer (§7.5) — a protocol-level decision in the server
 //! slice, not a signing concern here.
 
-use base64::Engine as _;
 use ed25519_dalek::SigningKey;
 
 use crate::error::Error;
-use crate::hash::sha256;
 use crate::hash::to_hex;
 use crate::keys::{sign_bytes, verify_bytes};
 
 /// The nonce header value for 16 random bytes: base64url without padding.
 #[must_use]
 pub fn nonce_text(nonce: &[u8; 16]) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce)
+    b64_encode(nonce)
 }
 
 /// Parses a nonce header value back to 16 bytes.
@@ -45,9 +43,7 @@ pub fn parse_nonce_text(text: &str) -> Result<[u8; 16], Error> {
     if text.len() != 22 {
         return Err(Error::IdLength);
     }
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(text)
-        .map_err(|_| Error::IdCharacter)?;
+    let decoded = b64_decode(text).map_err(|_| Error::IdCharacter)?;
     let mut out = [0u8; 16];
     if decoded.len() != 16 {
         return Err(Error::IdLength);

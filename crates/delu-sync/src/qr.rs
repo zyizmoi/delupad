@@ -23,8 +23,7 @@
 /// Delu, never fetched).
 const QR_PREFIX: &str = concat!("delu-sync:", "//pair?");
 
-use base64::Engine as _;
-use delu_crypt::{PairingId, VaultId, parse_fingerprint_text};
+use delu_crypt::{PairingId, VaultId, b64_decode, b64_encode, parse_fingerprint_text};
 use zeroize::Zeroizing;
 
 /// Why a QR payload would not decode.
@@ -71,7 +70,7 @@ impl core::fmt::Debug for PairingInvite {
             .field("secret", &"REDACTED")
             .field(
                 "approver_fingerprint",
-                &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.approver_fingerprint),
+                &b64_encode(&self.approver_fingerprint),
             )
             .finish()
     }
@@ -237,8 +236,8 @@ impl PairingInvite {
             percent_encode(&self.server_origin),
             self.vault_id,
             self.pairing_id,
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&self.secret[..]),
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.approver_fingerprint),
+            b64_encode(&self.secret[..]),
+            b64_encode(&self.approver_fingerprint),
         )
     }
 

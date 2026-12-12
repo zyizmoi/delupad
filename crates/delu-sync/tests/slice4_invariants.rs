@@ -41,8 +41,7 @@ fn serial() -> MutexGuard<'static, ()> {
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 fn b64(bytes: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    delu_crypt::b64_encode(bytes)
 }
 
 struct FakeClock {
