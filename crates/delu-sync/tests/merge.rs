@@ -1487,3 +1487,233 @@ fn sentence_splice_never_creates_structure() {
         );
     }
 }
+
+// ---- fallback-spec oracle (step 3): recorded edits grade coverage/duplication ----
+
+#[derive(Debug)]
+struct RecordedEdit {
+    text: String,
+    touched: std::collections::HashSet<usize>,
+    deleted: Option<usize>,
+    inserted_bytes: usize,
+}
+
+fn many_blocks(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("p{i} x.")).collect()
+}
+
+fn join_blocks(blocks: &[String]) -> String {
+    blocks.join("\n\n") + "\n"
+}
+
+fn edit_blocks(rng: &mut Rng, base: &[String]) -> RecordedEdit {
+    let mut blocks = base.to_vec();
+    let mut touched = std::collections::HashSet::new();
+    let mut inserted_bytes = 0;
+    let mut deleted = None;
+    if !blocks.is_empty() {
+        let i = rng.below(blocks.len());
+        match rng.below(4) {
+            0 => {
+                blocks[i] = format!("p{i} ours{i} x.");
+                touched.insert(i);
+            }
+            1 => {
+                let pos = rng.below(blocks.len() + 1);
+                let nb = format!("new{} x.", rng.below(100_000));
+                inserted_bytes = nb.len() + 2;
+                blocks.insert(pos, nb);
+            }
+            2 => {
+                blocks.remove(i);
+                touched.insert(i);
+                deleted = Some(i);
+            }
+            _ => {
+                let add = format!(" extra{i}.");
+                inserted_bytes = add.len();
+                blocks[i].push_str(&add);
+                touched.insert(i);
+            }
+        }
+    }
+    RecordedEdit {
+        text: join_blocks(&blocks),
+        touched,
+        deleted,
+        inserted_bytes,
+    }
+}
+
+fn word_counts(s: &str) -> std::collections::HashMap<String, usize> {
+    let mut m = std::collections::HashMap::new();
+    for w in s.split_whitespace() {
+        *m.entry(w.to_string()).or_insert(0) += 1;
+    }
+    m
+}
+
+/// The §5.2 oracle: leg 1 nothing lost (multiset), leg 2 nothing settled twice,
+/// leg 3 pair coverage against recorded touched sets, leg 4 output size.
+fn check_oracle(
+    token_of: &dyn Fn(usize) -> String,
+    base_blocks: &[String],
+    base: &str,
+    ours: &RecordedEdit,
+    theirs: &RecordedEdit,
+    out: &delu_sync::MergeOutcome,
+) {
+    let stripped = out
+        .text
+        .replace("<!-- delu-clash -->", "")
+        .replace("<!-- delu-clash-also -->", "")
+        .replace("<!-- /delu-clash -->", "");
+    let oc = word_counts(&stripped);
+    // Leg 1: kept-by-both counts and added-word survival.
+    let (bc, xc, yc) = (
+        word_counts(base),
+        word_counts(&ours.text),
+        word_counts(&theirs.text),
+    );
+    for (side_counts, other_counts) in [(&xc, &yc), (&yc, &xc)] {
+        for (w, c) in side_counts {
+            let base_n = bc.get(w).copied().unwrap_or(0);
+            if *c >= base_n && other_counts.get(w).copied().unwrap_or(0) >= base_n {
+                let must = (*c).min(*other_counts.get(w).unwrap_or(&0));
+                assert!(
+                    oc.get(w).copied().unwrap_or(0) >= must,
+                    "leg1 lost {w}: side={c} out={:?}\nbase={base:?}\nours={:?}\ntheirs={:?}\nout={:?}",
+                    oc.get(w),
+                    ours.text,
+                    theirs.text,
+                    out.text
+                );
+            }
+            if *c > base_n {
+                assert!(oc.contains_key(w), "leg1 added word {w} lost: {}", out.text);
+            }
+        }
+    }
+    // Leg 2: unique token per block occurs per the touched sets.
+    let spans = delu_sync::find_clashes(&out.text);
+    for i in 0..base_blocks.len() {
+        let tok = token_of(i);
+        let count = oc.get(&tok).copied().unwrap_or(0);
+        let (in_o, in_t) = (ours.touched.contains(&i), theirs.touched.contains(&i));
+        match (in_o, in_t) {
+            (false, false) => assert_eq!(count, 1, "leg2 settled {tok} x{count}: {}", out.text),
+            (true, false) | (false, true) => {
+                let deleted = if in_o {
+                    ours.deleted == Some(i)
+                } else {
+                    theirs.deleted == Some(i)
+                };
+                if deleted {
+                    // A clean delete drops the token; a delete touching the other
+                    // side's edit keeps it once inside the pair (step 4 composes it).
+                    assert!(count <= 1, "leg2 deleted {tok} x{count}: {}", out.text);
+                } else {
+                    assert_eq!(count, 1, "leg2 one-sided {tok} x{count}: {}", out.text);
+                }
+            }
+            (true, true) => {
+                assert!(count <= 2, "leg2 both-changed {tok} x{count}: {}", out.text);
+                if count == 2 {
+                    assert!(
+                        spans
+                            .iter()
+                            .any(|s| s.first.split_whitespace().any(|w| w == tok)
+                                && s.second.split_whitespace().any(|w| w == tok)),
+                        "leg2 second {tok} inside a clash pair: {}",
+                        out.text
+                    );
+                }
+            }
+        }
+    }
+    // Leg 3: each pair's base span covers only touched blocks (±1 neighbour).
+    for region in &out.conflicts {
+        for j in 0..base_blocks.len() {
+            let covered = region.base.split_whitespace().any(|w| w == token_of(j));
+            if covered {
+                let near = [j, j.wrapping_sub(1), j + 1]
+                    .iter()
+                    .any(|k| ours.touched.contains(k) || theirs.touched.contains(k));
+                assert!(
+                    near,
+                    "leg3 pair covers settled block {j}: base={:?}",
+                    region.base
+                );
+            }
+        }
+    }
+    // Leg 4: no duplication beyond recorded inserts plus per-pair marks.
+    let bound =
+        base.len() + ours.inserted_bytes + theirs.inserted_bytes + out.conflicts.len() * 80 + 64;
+    assert!(
+        out.text.len() <= bound,
+        "leg4 duplication: out {} > bound {bound}\nbase={base:?}\nours={:?}\ntheirs={:?}",
+        out.text.len(),
+        ours.text,
+        theirs.text
+    );
+}
+
+#[test]
+fn property_oracle_many_blocks() {
+    let mut rng = Rng(99);
+    for case in 0..200 {
+        let n = [5usize, 22, 300, 2000, 2100][case % 5];
+        let base_blocks = many_blocks(n);
+        let base = join_blocks(&base_blocks);
+        let ours = edit_blocks(&mut rng, &base_blocks);
+        let theirs = edit_blocks(&mut rng, &base_blocks);
+        let out = merge_markdown(&base, &ours.text, &theirs.text, ("laptop", "phone"));
+        check_oracle(
+            &|i| format!("p{i}"),
+            &base_blocks,
+            &base,
+            &ours,
+            &theirs,
+            &out,
+        );
+    }
+}
+
+#[test]
+fn oracle_block_words_alternating_edits() {
+    // The H3 shape under the oracle: 20 paragraphs of 60 words, unique token
+    // u{i} per paragraph; ours edits even paragraphs, theirs odd ones.
+    let mk_para = |i: usize, ours: bool, theirs: bool| {
+        let mut words: Vec<String> = (0..60).map(|j| format!("w{j}")).collect();
+        words[0] = format!("u{i}");
+        if ours {
+            words[30] = format!("ours{i}");
+        }
+        if theirs {
+            words[45] = format!("theirs{i}");
+        }
+        words.join(" ")
+    };
+    let base_blocks: Vec<String> = (0..20).map(|i| mk_para(i, false, false)).collect();
+    let base = join_blocks(&base_blocks);
+    let ours_blocks: Vec<String> = (0..20).map(|i| mk_para(i, i % 2 == 0, false)).collect();
+    let theirs_blocks: Vec<String> = (0..20).map(|i| mk_para(i, false, i % 2 == 1)).collect();
+    let recorded = |blocks: Vec<String>, touched: std::collections::HashSet<usize>| RecordedEdit {
+        text: join_blocks(&blocks),
+        touched,
+        deleted: None,
+        inserted_bytes: 200,
+    };
+    let ours = recorded(ours_blocks, (0..20).filter(|i| i % 2 == 0).collect());
+    let theirs = recorded(theirs_blocks, (0..20).filter(|i| i % 2 == 1).collect());
+    let out = merge_markdown(&base, &ours.text, &theirs.text, ("laptop", "phone"));
+    check_oracle(
+        &|i| format!("u{i}"),
+        &base_blocks,
+        &base,
+        &ours,
+        &theirs,
+        &out,
+    );
+}
