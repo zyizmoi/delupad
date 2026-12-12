@@ -140,26 +140,52 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
     Alignment { map, inserts }
 }
 
-/// Whitespace-separated words containing at least one alphanumeric character.
-fn alnum_words(s: &str) -> Vec<&str> {
-    s.split_whitespace()
-        .filter(|w| w.chars().any(char::is_alphanumeric))
+/// Alphanumeric merge tokens: the units the word merge itself sees (CJK text
+/// segments between punctuation, Latin words, numbers), so overlap evidence
+/// matches what composing would produce (R6-M1).
+fn alnum_tokens(s: &str) -> Vec<&str> {
+    tokens(s)
+        .into_iter()
+        .filter(|t| t.chars().any(char::is_alphanumeric))
         .collect()
 }
 
 /// Whether `side` reads as a revision of `base`: at least 60% of the smaller
-/// alphanumeric word set is shared, or the first words match (case-insensitively)
-/// with at least one shared word. Units failing this are replacements, not edits.
+/// distinct alphanumeric token set is shared, or the first tokens match
+/// (case-insensitively) with at least one shared token. Units failing this
+/// are replacements, not edits.
 pub(crate) fn word_overlap(base: &str, side: &str) -> bool {
-    let (bw, sw) = (alnum_words(base), alnum_words(side));
+    let (mut bw, mut sw) = (alnum_tokens(base), alnum_tokens(side));
     if bw.is_empty() || sw.is_empty() {
         return false;
     }
-    let shared = bw.iter().filter(|w| sw.contains(w)).count();
     let first_match = bw
         .first()
         .zip(sw.first())
         .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    bw.sort_unstable();
+    bw.dedup();
+    sw.sort_unstable();
+    sw.dedup();
+    let need = bw.len().min(sw.len()).saturating_mul(3).div_ceil(5);
+    let (mut i, mut j, mut shared) = (0, 0, 0);
+    while i < bw.len() && j < sw.len() {
+        match bw[i].cmp(sw[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                shared += 1;
+                if shared >= need || (first_match && shared >= 1) {
+                    return true;
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+        if !first_match && shared + (bw.len() - i).min(sw.len() - j) < need {
+            return false;
+        }
+    }
     if shared * 5 >= bw.len().min(sw.len()) * 3 || (first_match && shared >= 1) {
         return true;
     }

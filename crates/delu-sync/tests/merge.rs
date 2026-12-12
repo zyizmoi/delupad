@@ -2196,3 +2196,110 @@ fn oracle_sweep_unique_fractions_past_bound() {
         );
     }
 }
+
+#[test]
+fn cjk_revisions_merge_clean() {
+    // R6-M1: CJK text has no spaces, so overlap measured on whitespace words
+    // never sees a revision. Overlap over merge tokens (CJK runs between
+    // punctuation) composes disjoint sentence edits again.
+    for (base, ours, theirs, want_o, want_t) in [
+        (
+            "今日は晴れです。明日も晴れるでしょう。\n",
+            "今日は曇りです。明日も晴れるでしょう。\n",
+            "今日は晴れです。明日は雨になるでしょう。\n",
+            "曇りです",
+            "雨になる",
+        ),
+        (
+            "きょうははれです。あしたもはれるでしょう。\n",
+            "きょうはくもりです。あしたもはれるでしょう。\n",
+            "きょうははれです。あしたもふるでしょう。\n",
+            "くもりです",
+            "ふるでしょう",
+        ),
+        (
+            "今日は晴れです。Tomorrow we hike.\n",
+            "今日は曇りです。Tomorrow we hike.\n",
+            "今日は晴れです。Tomorrow we swim.\n",
+            "曇りです",
+            "we swim",
+        ),
+    ] {
+        let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+        assert!(out.is_clean(), "conflicts in: {}", out.text);
+        assert!(out.text.contains(want_o), "ours edit kept: {}", out.text);
+        assert!(out.text.contains(want_t), "theirs edit kept: {}", out.text);
+    }
+}
+
+/// §9 budget, R6 shape: one paragraph of 10,000 words edited at both ends
+/// merges within 100 ms native release (the revision-overlap check used to be
+/// quadratic in paragraph length).
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ignored perf test times the merge; test-only code, never in the wasm build"
+)]
+#[ignore = "perf: run in release"]
+fn merge_long_paragraph_within_budget() {
+    use std::time::Instant;
+    let words: Vec<String> = (0..10_000).map(|i| format!("w{i}")).collect();
+    let base = words.join(" ") + ".\n";
+    let mut ours_words = words.clone();
+    ours_words[1] = "ours1".to_string();
+    let ours = ours_words.join(" ") + ".\n";
+    let mut theirs_words = words.clone();
+    theirs_words[9998] = "theirs9998".to_string();
+    let theirs = theirs_words.join(" ") + ".\n";
+    let run = || merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    let out = run();
+    assert!(out.is_clean(), "disjoint edits compose");
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..3 {
+        let t = Instant::now();
+        run();
+        best = best.min(t.elapsed());
+    }
+    assert!(
+        best <= std::time::Duration::from_millis(100),
+        "long paragraph merge: {best:?} over 100 ms"
+    );
+}
+
+/// §9 budget, R6 shape: a 1 MB single-line note edited at both ends merges
+/// within 500 ms native release.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ignored perf test times the merge; test-only code, never in the wasm build"
+)]
+#[ignore = "perf: run in release"]
+fn merge_one_line_1mb_within_budget() {
+    use std::time::Instant;
+    let n = 170_000;
+    let words: Vec<String> = (0..n).map(|i| format!("w{i}")).collect();
+    let base = words.join(" ") + ".\n";
+    let mut ours_words = words.clone();
+    ours_words[1] = "ours1".to_string();
+    let ours = ours_words.join(" ") + ".\n";
+    let mut theirs_words = words.clone();
+    theirs_words[n - 2] = "theirs_last".to_string();
+    let theirs = theirs_words.join(" ") + ".\n";
+    let run = || merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    let out = run();
+    assert!(out.is_clean(), "disjoint edits compose");
+    assert!(
+        out.text.contains("ours1") && out.text.contains("theirs_last"),
+        "both edits kept"
+    );
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..3 {
+        let t = Instant::now();
+        run();
+        best = best.min(t.elapsed());
+    }
+    assert!(
+        best <= std::time::Duration::from_millis(500),
+        "1 MB one-line merge: {best:?} over 500 ms"
+    );
+}
