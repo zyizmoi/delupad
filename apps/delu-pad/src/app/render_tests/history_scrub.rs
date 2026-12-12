@@ -8,25 +8,18 @@ use super::{draw, open_with_text};
 use crate::design::motion::{Level, set_test_level};
 use gpui::TestAppContext;
 
-/// A document from a fixture's Markdown shape (title line, then paragraphs
-/// separated by blank lines) — no inline formatting, which is all these
-/// fixtures use.
+/// A document from a fixture's Markdown (title line, then the body as
+/// written: paragraphs, tables, fenced code), through the same parser the
+/// store snapshots parse with.
 fn fixture_doc(markdown: &str) -> delu_doc::model::Document {
-    use delu_doc::model::{Block, BlockKind, Document, RichText};
-    let mut parts = markdown.split("\n\n");
-    let title_line = parts.next().unwrap_or_default();
-    let title = title_line.trim_start_matches('#').trim();
-    let blocks = parts
-        .map(|p| p.trim_end_matches('\n'))
-        .filter(|p| !p.is_empty())
-        .map(|p| Block::new(BlockKind::Text, RichText::plain(p.to_string())))
-        .collect();
-    Document {
-        title: RichText::plain(title.to_string()),
-        icon: None,
-        cover: None,
-        blocks,
-    }
+    let title = markdown
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('#')
+        .trim()
+        .to_string();
+    crate::markdown::parse_file(markdown, &title, None)
 }
 /// A note with `old` saved as v1, then `new` swapped in and saved as v2.
 /// Returns (id, v1 name, v2 name). History is opened (previewing v2).
@@ -510,6 +503,221 @@ fn frame_cost_of_a_scrub(cx: &mut TestAppContext) {
     assert!(
         median < std::time::Duration::from_millis(32),
         "a warm scrub frame stays cheap (median {median:?}, p95 {p95:?}): {times:?}"
+    );
+    set_test_level(None);
+}
+
+/// The id of the first block of `kind_text` holding `needle` (a table cell
+/// block, a code block), in the editor's current doc.
+fn block_with(e: &crate::editor::view::Editor, needle: &str) -> Option<crate::model::BlockId> {
+    fn walk(b: &delu_doc::model::Block, needle: &str) -> Option<crate::model::BlockId> {
+        if b.text.plain_text().contains(needle) {
+            return Some(b.id);
+        }
+        // Table cells are not children; their blocks live in the table data.
+        if let delu_doc::model::BlockKind::Table(t) = &b.kind {
+            for row in &t.rows {
+                for cell in row {
+                    for cb in &cell.blocks {
+                        if let Some(id) = walk(cb, needle) {
+                            return Some(id);
+                        }
+                    }
+                }
+            }
+        }
+        b.children.iter().find_map(|c| walk(c, needle))
+    }
+    e.core.doc.blocks.iter().find_map(|b| walk(b, needle))
+}
+
+/// A changed table crossfades whole (spec section 1.2): the older table
+/// paints over the newer at complementary alpha — both cell texts reach
+/// the glyph probe mid-blend, under their own block tags.
+#[gpui::test]
+fn a_table_crossfades_whole(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let old = "# Title\n\nIntro paragraph stays here for context lines.\n\n\
+               | Name | Count |\n|---|---|\n| one alpha end | 1 |\n| rows | 2 |\n";
+    let new = "# Title\n\nIntro paragraph stays here for context lines.\n\n\
+               | Name | Count |\n|---|---|\n| one beta beta end | 1 |\n| rows | 2 |\n";
+    let (ws, cx, _id, _v1, _v2) = two_versions(cx, old, new);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.scrub_to(0.25, window, cx));
+    });
+    let ed = ws.read_with(cx, |w, _| w.editor.clone()).expect("editor");
+    let (table_id, whole) = ed.read_with(cx, |e, _| {
+        let sm = e.scrub_morph.as_ref().expect("blend is up");
+        let tid = e
+            .core
+            .doc
+            .blocks
+            .iter()
+            .find(|b| matches!(b.kind, delu_doc::model::BlockKind::Table(_)))
+            .map(|b| b.id)
+            .expect("the table block");
+        (tid, sm.whole.get(&tid).cloned())
+    });
+    let old_cell = match &whole {
+        Some(crate::editor::view::WholeScrub::Crossfade(old)) => {
+            let txt = format!("{old:?}");
+            assert!(txt.contains("alpha"), "the older table is carried: {txt}");
+            block_with_in(old, "alpha")
+        }
+        other => panic!("a changed table crossfades whole, got {other:?}"),
+    };
+    let new_cell = ed
+        .read_with(cx, |e, _| block_with(e, "beta"))
+        .expect("the new cell");
+    gpui::start_glyph_probe();
+    draw(cx, &ws, (1280., 800.));
+    let probe = gpui::take_glyph_probe();
+    let painted = |tag: u64| {
+        probe
+            .iter()
+            .any(|(t, _, _, _, ix, _, _, _, _)| *t == tag && *ix == 0)
+    };
+    assert!(
+        painted(old_cell.0) && painted(new_cell.0),
+        "both tables paint mid-blend (old cell {old_cell:?}, new cell {new_cell:?})"
+    );
+    let _ = table_id;
+    set_test_level(None);
+}
+
+fn block_with_in(b: &delu_doc::model::Block, needle: &str) -> crate::model::BlockId {
+    fn walk(b: &delu_doc::model::Block, needle: &str) -> Option<crate::model::BlockId> {
+        if b.text.plain_text().contains(needle) {
+            return Some(b.id);
+        }
+        // Table cells are not children; their blocks live in the table data.
+        if let delu_doc::model::BlockKind::Table(t) = &b.kind {
+            for row in &t.rows {
+                for cell in row {
+                    for cb in &cell.blocks {
+                        if let Some(id) = walk(cb, needle) {
+                            return Some(id);
+                        }
+                    }
+                }
+            }
+        }
+        b.children.iter().find_map(|c| walk(c, needle))
+    }
+    walk(b, needle).expect("a block holding the needle")
+}
+
+/// A paragraph with an inline object (an equation) crossfades whole
+/// instead of blending word by word.
+#[gpui::test]
+fn an_inline_object_block_crossfades_whole(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    // Hand-built docs: a real inline equation object (U+FFFC run), which
+    // Markdown text alone does not produce.
+    fn eq_doc(word: &str) -> delu_doc::model::Document {
+        use delu_doc::model::{
+            Block, BlockKind, Document, Inline, InlineKind, Marks, RichText, Run,
+        };
+        let suffix = format!(" {word} follows after it.");
+        let text = format!("Before the equation \u{fffc}{suffix}");
+        let runs = vec![
+            Run {
+                len: 20,
+                marks: Marks::default(),
+            },
+            Run {
+                len: 3,
+                marks: Marks {
+                    inline: Some(Inline {
+                        kind: InlineKind::Equation("x^2".to_string()),
+                        xml: "<latex>x^2</latex>".to_string(),
+                    }),
+                    ..Default::default()
+                },
+            },
+            Run {
+                len: suffix.len(),
+                marks: Marks::default(),
+            },
+        ];
+        Document {
+            title: RichText::plain("Title".to_string()),
+            icon: None,
+            cover: None,
+            blocks: vec![Block::new(BlockKind::Text, RichText { text, runs })],
+        }
+    }
+    let (ws, cx) = open_with_text(cx, "# Title\n\nseed\n");
+    let id = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note is open");
+    draw(cx, &ws, (1280., 800.));
+    for word in ["alpha", "beta"] {
+        let doc = eq_doc(word);
+        ws.update(cx, |w, _| {
+            w.store.save(&id, &doc).expect("the doc saves");
+        });
+        if let Some(ed) = ws.read_with(cx, |w, _| w.editor.clone()) {
+            ed.update(cx, |e, cx| {
+                e.receive_document(&crate::editor::core::Core::new(doc), cx);
+            });
+        }
+        if word == "alpha" {
+            ws.update(cx, |w, _| {
+                for v in w.store.versions(&id) {
+                    let _ = w.store.delete_version(&id, &v.name);
+                }
+            });
+        }
+        ws.update(cx, |w, _| {
+            assert!(
+                w.store.save_version_now(&id).expect("the version saves"),
+                "a version is written for {word}"
+            );
+        });
+    }
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open_history(&id, window, cx));
+    });
+    draw(cx, &ws, (1280., 800.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.scrub_to(0.25, window, cx));
+    });
+    draw(cx, &ws, (1280., 800.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone()).expect("editor");
+    let (in_entries, in_whole) = ed.read_with(cx, |e, _| {
+        let bid = block_with(e, "follows after it").expect("the paragraph");
+        let sm = e.scrub_morph.as_ref().expect("blend is up");
+        (sm.entries.contains_key(&bid), sm.whole.contains_key(&bid))
+    });
+    assert!(!in_entries, "an inline-object block has no word morph");
+    assert!(in_whole, "an inline-object block crossfades whole");
+    set_test_level(None);
+}
+
+/// A changed code block crossfades whole at Playful (never word-blends).
+#[gpui::test]
+fn a_code_block_crossfades(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let old = "# Title\n\n```rust\nlet alpha = one;\nlet rows = two;\n```\n";
+    let new = "# Title\n\n```rust\nlet beta = one;\nlet rows = two;\n```\n";
+    let (ws, cx, _id, _v1, _v2) = two_versions(cx, old, new);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.scrub_to(0.25, window, cx));
+    });
+    draw(cx, &ws, (1280., 800.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone()).expect("editor");
+    let how = ed.read_with(cx, |e, _| {
+        let bid = block_with(e, "beta").expect("the code block");
+        e.cache
+            .borrow()
+            .get(&bid)
+            .and_then(|l| l.morph.as_ref().map(|m| m.block.how))
+    });
+    assert_eq!(
+        how,
+        Some(crate::editor::version_morph::How::Crossfade),
+        "a code block crossfades whole"
     );
     set_test_level(None);
 }

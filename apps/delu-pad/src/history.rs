@@ -248,6 +248,7 @@ fn scrub_union(
 ) -> Option<(
     delu_doc::model::Document,
     HashMap<BlockId, (crate::editor::text::MorphSide, bool)>,
+    HashMap<BlockId, crate::editor::view::WholeScrub>,
 )> {
     use delu_doc::changes::BlockPair;
     let pairs = delu_doc::changes::block_pairs(old, new)?;
@@ -255,6 +256,7 @@ fn scrub_union(
     blocks_by_id(&old.blocks, &mut old_by_id);
     blocks_by_id(&new.blocks, &mut new_by_id);
     let mut entries: HashMap<BlockId, (crate::editor::text::MorphSide, bool)> = HashMap::new();
+    let mut whole: HashMap<BlockId, crate::editor::view::WholeScrub> = HashMap::new();
     let mut blocks: Vec<delu_doc::model::Block> = new.blocks.clone();
     let mut inserted: HashSet<BlockId> = HashSet::new();
     for (pi, pair) in pairs.iter().enumerate() {
@@ -264,44 +266,61 @@ fn scrub_union(
                 let (Some(ob), Some(nb)) = (old_by_id.get(oid), new_by_id.get(nid)) else {
                     continue;
                 };
-                if has_inline_object(&ob.text) || has_inline_object(&nb.text) {
-                    continue;
-                }
-                if let Some(words) = morph_words(&nb.kind) {
-                    entries.insert(
-                        *nid,
-                        (
-                            crate::editor::text::MorphSide::Changed(ob.text.clone()),
-                            words_ok && words,
-                        ),
-                    );
+                let inline = has_inline_object(&ob.text) || has_inline_object(&nb.text);
+                match (!inline).then(|| morph_words(&nb.kind)).flatten() {
+                    Some(words) => {
+                        entries.insert(
+                            *nid,
+                            (
+                                crate::editor::text::MorphSide::Changed(ob.text.clone()),
+                                words_ok && words,
+                            ),
+                        );
+                    }
+                    None => {
+                        whole.insert(
+                            *nid,
+                            crate::editor::view::WholeScrub::Crossfade((*ob).clone()),
+                        );
+                    }
                 }
             }
             BlockPair::Added { new: nid } => {
                 let Some(nb) = new_by_id.get(nid) else {
                     continue;
                 };
-                if has_inline_object(&nb.text) {
-                    continue;
-                }
-                if let Some(words) = morph_words(&nb.kind) {
-                    entries.insert(
-                        *nid,
-                        (crate::editor::text::MorphSide::Opens, words_ok && words),
-                    );
+                match (!has_inline_object(&nb.text))
+                    .then(|| morph_words(&nb.kind))
+                    .flatten()
+                {
+                    Some(words) => {
+                        entries.insert(
+                            *nid,
+                            (crate::editor::text::MorphSide::Opens, words_ok && words),
+                        );
+                    }
+                    None => {
+                        whole.insert(*nid, crate::editor::view::WholeScrub::FadeIn);
+                    }
                 }
             }
             BlockPair::Cut { old: oid } => {
                 let Some(ob) = old_by_id.get(oid) else {
                     continue;
                 };
-                if !has_inline_object(&ob.text)
-                    && let Some(words) = morph_words(&ob.kind)
+                match (!has_inline_object(&ob.text))
+                    .then(|| morph_words(&ob.kind))
+                    .flatten()
                 {
-                    entries.insert(
-                        *oid,
-                        (crate::editor::text::MorphSide::Closes, words_ok && words),
-                    );
+                    Some(words) => {
+                        entries.insert(
+                            *oid,
+                            (crate::editor::text::MorphSide::Closes, words_ok && words),
+                        );
+                    }
+                    None => {
+                        whole.insert(*oid, crate::editor::view::WholeScrub::FadeOut);
+                    }
                 }
                 // Place the cut block after the nearest preceding pair's
                 // top-level block (or before the next one's, else at ends).
@@ -356,6 +375,94 @@ fn scrub_union(
             _ => {}
         }
     }
+    // Whole blocks the pairs never see (a table's own text is empty; its
+    // cells are not rows): match by kind in order, comparing content with
+    // ids stripped. Equal content crossfades nothing; a changed match
+    // crossfades whole, one-sided ones fade.
+    {
+        use delu_doc::changes::BlockPair as BP;
+        let paired: HashSet<BlockId> = pairs
+            .iter()
+            .flat_map(|p| match p {
+                BP::Same { old, new } | BP::Changed { old, new } => vec![*old, *new],
+                BP::Added { new } => vec![*new],
+                BP::Cut { old } => vec![*old],
+                _ => vec![],
+            })
+            .collect();
+        fn collect_whole<'a>(
+            blocks: &'a [delu_doc::model::Block],
+            paired: &HashSet<BlockId>,
+            out: &mut Vec<&'a delu_doc::model::Block>,
+        ) {
+            for b in blocks {
+                if morph_words(&b.kind).is_none() && !paired.contains(&b.id) {
+                    out.push(b);
+                }
+                collect_whole(&b.children, paired, out);
+                if let delu_doc::model::BlockKind::Table(t) = &b.kind {
+                    for row in &t.rows {
+                        for cell in row {
+                            collect_whole(&cell.blocks, paired, out);
+                        }
+                    }
+                }
+            }
+        }
+        fn content_key(b: &delu_doc::model::Block) -> String {
+            let mut s = format!(
+                "{:?}|{}",
+                std::mem::discriminant(&b.kind),
+                b.text.plain_text()
+            );
+            if let delu_doc::model::BlockKind::Table(t) = &b.kind {
+                for row in &t.rows {
+                    for cell in row {
+                        for cb in &cell.blocks {
+                            s.push_str(&content_key(cb));
+                            s.push(';');
+                        }
+                    }
+                }
+            }
+            for c in &b.children {
+                s.push_str(&content_key(c));
+                s.push(';');
+            }
+            s
+        }
+        let (mut olds, mut news) = (Vec::new(), Vec::new());
+        collect_whole(&old.blocks, &paired, &mut olds);
+        collect_whole(&new.blocks, &paired, &mut news);
+        let mut used_old: HashSet<BlockId> = HashSet::new();
+        for nb in &news {
+            let matched = olds.iter().find(|ob| {
+                !used_old.contains(&ob.id)
+                    && std::mem::discriminant(&ob.kind) == std::mem::discriminant(&nb.kind)
+            });
+            match matched {
+                Some(ob) => {
+                    used_old.insert(ob.id);
+                    if content_key(ob) != content_key(nb) {
+                        whole.insert(
+                            nb.id,
+                            crate::editor::view::WholeScrub::Crossfade((*ob).clone()),
+                        );
+                    }
+                }
+                None => {
+                    whole.insert(nb.id, crate::editor::view::WholeScrub::FadeIn);
+                }
+            }
+        }
+        for ob in olds.iter().filter(|ob| !used_old.contains(&ob.id)) {
+            whole.insert(ob.id, crate::editor::view::WholeScrub::FadeOut);
+            let at = top_level_index(&old.blocks, ob.id)
+                .unwrap_or(0)
+                .min(blocks.len());
+            blocks.insert(at, (*ob).clone());
+        }
+    }
     Some((
         delu_doc::model::Document {
             title: new.title.clone(),
@@ -364,6 +471,7 @@ fn scrub_union(
             blocks,
         },
         entries,
+        whole,
     ))
 }
 
@@ -597,7 +705,7 @@ impl Workspace {
             },
         };
         let words_ok = level == crate::design::motion::Level::Playful;
-        let Some((union, entries)) = scrub_union(&old_doc, &new_doc, words_ok) else {
+        let Some((union, entries, whole)) = scrub_union(&old_doc, &new_doc, words_ok) else {
             return false;
         };
         if self.preview.is_none()
@@ -619,6 +727,7 @@ impl Workspace {
                 e.scrub_morph = Some(crate::editor::view::ScrubMorph {
                     t,
                     entries,
+                    whole,
                     anchor_ix: e.page.logical_scroll_top().item_ix,
                     above_px: px(0.),
                     measured: false,
