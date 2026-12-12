@@ -86,6 +86,7 @@ fn unquote(line: &str) -> &str {
 /// let found = find_conflicts(text);
 /// assert_eq!(found.len(), 1);
 /// assert_eq!((found[0].ours.as_str(), found[0].theirs.as_str()), ("Ours.", "Theirs."));
+/// ```
 pub fn find_conflicts(text: &str) -> Vec<CalloutConflict> {
     let mut found = Vec::new();
     let mut offset = 0;
@@ -223,9 +224,12 @@ pub fn resolve_conflict(text: &str, conflict: &CalloutConflict, keep: Keep) -> S
 }
 
 /// Every clash pair in `text`, in order: block form, inline (sentence) form and
-/// the frontmatter-property form without a divider. An unpaired token is an
-/// ordinary HTML comment and never an error; a second open or divider token
-/// inside a pair is content, not structure.
+/// the frontmatter-property form without a divider. Matching is nesting-aware:
+/// a merge that edits inside an existing pair wraps it in a new pair, and each
+/// open is paired with its own divider and close (the result is ordered by open
+/// position, outermost first). An unpaired token is an ordinary HTML comment
+/// and never an error; a divider seen while its frame already has one is
+/// content.
 ///
 /// ```
 /// use delu_sync::{find_clashes, merge_markdown};
@@ -239,48 +243,60 @@ pub fn resolve_conflict(text: &str, conflict: &CalloutConflict, keep: Keep) -> S
 /// );
 /// ```
 pub fn find_clashes(text: &str) -> Vec<ClashConflict> {
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(open_at) = text
-        .get(from..)
-        .and_then(|rest| rest.find(CLASH_OPEN))
-        .map(|i| from + i)
-    {
-        let after_open = open_at + CLASH_OPEN.len();
-        let also_at = text
-            .get(after_open..)
-            .and_then(|rest| rest.find(CLASH_ALSO))
-            .map(|i| after_open + i);
-        let close_at = text
-            .get(after_open..)
-            .and_then(|rest| rest.find(CLASH_CLOSE))
-            .map(|i| after_open + i);
-        let trimmed = |range: Range<usize>| {
-            text.get(range)
-                .unwrap_or_default()
-                .trim_matches(['\r', '\n'])
-                .to_string()
-        };
-        match (also_at, close_at) {
-            (_, Some(close)) if also_at.is_none_or(|also| close < also) => {
-                found.push(ClashConflict {
-                    first: trimmed(after_open..close),
-                    second: String::new(),
-                    range: open_at..close + CLASH_CLOSE.len(),
-                });
-                from = close + CLASH_CLOSE.len();
-            }
-            (Some(also), Some(close)) if also < close => {
-                found.push(ClashConflict {
-                    first: trimmed(after_open..also),
-                    second: trimmed(also + CLASH_ALSO.len()..close),
-                    range: open_at..close + CLASH_CLOSE.len(),
-                });
-                from = close + CLASH_CLOSE.len();
-            }
-            _ => from = after_open,
-        }
+    struct Frame {
+        open_at: usize,
+        after_open: usize,
+        also_at: Option<usize>,
     }
+    let trimmed = |range: Range<usize>| {
+        text.get(range)
+            .unwrap_or_default()
+            .trim_matches(['\r', '\n'])
+            .to_string()
+    };
+    let mut found: Vec<ClashConflict> = Vec::new();
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        let mut best: Option<(usize, &str)> = None;
+        for tok in [CLASH_OPEN, CLASH_ALSO, CLASH_CLOSE] {
+            if let Some(i) = text.get(from..).and_then(|r| r.find(tok)) {
+                let at = from + i;
+                if best.is_none_or(|(b, _)| at < b) {
+                    best = Some((at, tok));
+                }
+            }
+        }
+        let Some((at, token)) = best else {
+            break;
+        };
+        if token == CLASH_OPEN {
+            stack.push(Frame {
+                open_at: at,
+                after_open: at + token.len(),
+                also_at: None,
+            });
+        } else if token == CLASH_ALSO {
+            if let Some(frame) = stack.last_mut().filter(|f| f.also_at.is_none()) {
+                frame.also_at = Some(at);
+            }
+        } else if let Some(frame) = stack.pop() {
+            let (first, second) = match frame.also_at {
+                Some(also) => (
+                    trimmed(frame.after_open..also),
+                    trimmed(also + CLASH_ALSO.len()..at),
+                ),
+                None => (trimmed(frame.after_open..at), String::new()),
+            };
+            found.push(ClashConflict {
+                first,
+                second,
+                range: frame.open_at..at + token.len(),
+            });
+        }
+        from = at + token.len();
+    }
+    found.sort_by_key(|c| c.range.start);
     found
 }
 

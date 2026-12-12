@@ -276,19 +276,19 @@ fn annotation_logs_from_both_devices_are_unioned() {
 }
 
 #[test]
-fn other_files_keep_both_versions() {
+fn other_text_files_merge_by_words() {
+    // §4 (review M4): UTF-8 text that is not Markdown merges by words; rows
+    // both sides appended are both kept, in device-name order, with no copy.
     let (_remote, a, b) = pair(&[("img/data.csv", "x,y\n1,2\n")]);
     a.write("img/data.csv", "x,y\n1,2\n3,4\n");
     b.write("img/data.csv", "x,y\n1,2\n5,6\n");
     a.sync(10);
     let report = b.sync(11);
-    assert_eq!(report.conflicts.len(), 1);
-    assert_eq!(report.conflicts[0].kind, ConflictKind::FileEditedOnBoth);
-    assert_eq!(b.read("img/data.csv"), "x,y\n1,2\n5,6\n");
-    assert_eq!(
-        b.read("img/data (conflict 2026-12-04 laptop).csv"),
-        "x,y\n1,2\n3,4\n"
-    );
+    assert!(report.conflicts.is_empty(), "{report:?}");
+    assert_eq!(b.read("img/data.csv"), "x,y\n1,2\n3,4\n5,6\n");
+    assert!(!b.exists("img/data (conflict 2026-12-04 laptop).csv"));
+    a.sync(12);
+    assert_eq!(a.read("img/data.csv"), "x,y\n1,2\n3,4\n5,6\n");
 }
 
 #[test]

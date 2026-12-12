@@ -324,13 +324,19 @@ pub struct ClashRecord {
     pub second: String,
 }
 
-/// Appends one clash record per clash pair in merged `text` at `path`.
-fn record_clashes(clashes: &mut Vec<ClashRecord>, path: &str, text: &str) {
-    for clash in crate::find_clashes(text) {
+/// Appends one clash record per clash pair the planner produced for `path`.
+/// The planner carries the spans it merged (L2), so pairs already present in
+/// both sides are not re-reported every round.
+fn record_spans(
+    clashes: &mut Vec<ClashRecord>,
+    path: &str,
+    spans: &[crate::resolve::ClashConflict],
+) {
+    for clash in spans {
         clashes.push(ClashRecord {
             path: path.to_string(),
-            first: clash.first,
-            second: clash.second,
+            first: clash.first.clone(),
+            second: clash.second.clone(),
         });
     }
 }
@@ -1505,6 +1511,17 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             None => BTreeMap::new(),
         };
         let mut acc = snapshot_at(graph, &folded.heads[0])?;
+        // `acc` holds heads[0]'s content, so every fold merge names it by that
+        // head's device — never by this device's name (H1).
+        let acc_device = graph
+            .get(&folded.heads[0])
+            .and_then(|node| {
+                node.snapshot
+                    .as_ref()
+                    .map(|s| s.device_name.clone())
+                    .or_else(|| node.delta.as_ref().map(|d| d.device_name.clone()))
+            })
+            .unwrap_or_default();
         for head in &folded.heads[1..] {
             let head_files = snapshot_at(graph, head)?;
             let merged = merge_head_entries(&base_files, &acc, &head_files);
@@ -1524,6 +1541,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     &base_files,
                     &head_files,
                     path,
+                    &acc_device,
                     &their_device,
                     &their_date,
                     &mut acc,
@@ -1550,6 +1568,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         base_files: &BTreeMap<String, crate::manifest::ManifestEntry>,
         head_files: &BTreeMap<String, crate::manifest::ManifestEntry>,
         path: &str,
+        our_device: &str,
         their_device: &str,
         their_date: &str,
         acc: &mut BTreeMap<String, crate::manifest::ManifestEntry>,
@@ -1595,7 +1614,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             &state1(&ours_entry),
             &state1(&theirs_entry),
             &PlannerNames {
-                our_device: &self.config.device_name,
+                our_device,
                 their_device,
                 date: their_date,
             },
@@ -1623,7 +1642,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     }
                 },
                 PlannedAction::Merged(text) => {
-                    record_clashes(clashes, path, &text);
+                    record_spans(clashes, path, &plan.clash_spans);
                     acc.insert(path.to_string(), placeholder_entry(&text));
                     texts.insert(path.to_string(), text);
                 }
@@ -1851,7 +1870,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     .write_path(path, text.as_bytes(), &expected, had_old)
                     .await?
                 {
-                    Ok(()) => record_clashes(clashes, path, text),
+                    Ok(()) => record_spans(clashes, path, &plan.clash_spans),
                     Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
                 }
                 Ok(())
@@ -2428,7 +2447,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     .map(|s| s.device_name.clone())
                     .or_else(|| node.delta.as_ref().map(|d| d.device_name.clone()))
             })
-            .unwrap_or_else(|| self.config.device_name.clone());
+            .unwrap_or_default();
         let today = self.today();
         let names = PlannerNames {
             our_device: &self.config.device_name,
