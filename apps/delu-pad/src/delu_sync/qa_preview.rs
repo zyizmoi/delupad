@@ -340,6 +340,75 @@ fn mono(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
+fn tinted_box(child: AnyElement) -> AnyElement {
+    div()
+        .w_full()
+        .rounded(px(10.))
+        .bg(crate::design::color::muted())
+        .px(px(16.))
+        .py(px(14.))
+        .child(child)
+        .into_any_element()
+}
+
+fn code_display(text: &str) -> AnyElement {
+    tinted_box(
+        div()
+            .w_full()
+            .text_center()
+            .font_family(crate::theme::MONO_FONT)
+            .text_size(px(20.))
+            .text_color(delu::color(Token::Ink))
+            .child(text.to_owned())
+            .into_any_element(),
+    )
+}
+
+fn fp_box(text: &str) -> AnyElement {
+    tinted_box(
+        div()
+            .w_full()
+            .text_center()
+            .font_family(crate::theme::MONO_FONT)
+            .text_size(px(13.))
+            .text_color(delu::color(Token::Ink))
+            .child(text.to_owned())
+            .into_any_element(),
+    )
+}
+
+fn mono_small(s: impl Into<SharedString>) -> Div {
+    div()
+        .font_family(crate::theme::MONO_FONT)
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(delu::color(Token::Ink3))
+        .child(s.into())
+}
+
+fn callout(lines: Vec<AnyElement>) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .rounded(px(10.))
+        .bg(crate::design::color::muted())
+        .px(px(14.))
+        .py(px(12.))
+        .child(crate::design::icon("info", 16., delu::color(Token::Ink3)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(lines),
+        )
+        .into_any_element()
+}
+
 fn mock_field(text: &str, w: f32) -> AnyElement {
     div()
         .w(px(w))
@@ -361,8 +430,25 @@ fn mock_field(text: &str, w: f32) -> AnyElement {
 }
 
 fn close_btn(cx: &mut Context<Workspace>, id: &'static str, label: &'static str) -> AnyElement {
-    Button::outline(id)
+    Button::ghost(id)
         .sized(ButtonSize::Sm)
+        .label(label)
+        .on_click(cx.listener(|_w, _, _, cx| {
+            close();
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+fn close_btn_icon(
+    cx: &mut Context<Workspace>,
+    id: &'static str,
+    label: &'static str,
+    icon: &'static str,
+) -> AnyElement {
+    Button::ghost(id)
+        .sized(ButtonSize::Sm)
+        .icon(icon)
         .label(label)
         .on_click(cx.listener(|_w, _, _, cx| {
             close();
@@ -414,16 +500,27 @@ fn spec_for(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Spec {
             width: 480.,
             alert: false,
             body: vec![
-                mono(d.recovery_key.clone()).into_any_element(),
-                dim("Written as it prints").into_any_element(),
+                tinted_box(
+                    div()
+                        .w_full()
+                        .text_center()
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_size(px(14.))
+                        .text_color(delu::color(Token::Ink))
+                        .child(d.recovery_key.clone())
+                        .into_any_element(),
+                ),
+                div().w_full().text_center().child(dim("Written as it prints")).into_any_element(),
                 div().flex().gap(px(8.)).flex_wrap()
-                    .child(close_btn(cx, "qa-key-print", "Print"))
-                    .child(close_btn(cx, "qa-key-save", "Save as file\u{2026}"))
+                    .child(close_btn_icon(cx, "qa-key-print", "Print", "printer"))
+                    .child(close_btn_icon(cx, "qa-key-save", "Save as file\u{2026}", "download"))
                     .into_any_element(),
-                ink("If you lose every device and this key, the synced copy can't be opened again.").into_any_element(),
-                dim("Your files on this device are not affected.").into_any_element(),
+                callout(vec![
+                    ink("If you lose every device and this key, the synced copy can't be opened again.").into_any_element(),
+                    dim("Your files on this device are not affected.").into_any_element(),
+                ]),
                 div().flex().items_center().gap(px(8.))
-                    .child(div().flex().items_center().justify_center().w(px(20.)).h(px(20.)).rounded(px(5.)).border_1().border_color(delu::color(Token::Ink3)).child("\u{2713}"))
+                    .child(crate::settings::switch("qa-kept", true))
                     .child(ink("I kept this recovery key somewhere safe"))
                     .into_any_element(),
             ],
@@ -453,10 +550,10 @@ fn spec_for(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Spec {
             width: 480.,
             alert: false,
             body: vec![
-                mono(d.code_display.clone()).into_any_element(),
-                dim("Expires in 9:41 \u{b7} after 10 minutes, make a new code").into_any_element(),
-                dim(format!("Vault ID {}", d.vault_id)).into_any_element(),
-                dim(format!("Pairing ID {}", d.pairing_id)).into_any_element(),
+                code_display(&d.code_display),
+                mono_small("Expires in 9:41 \u{b7} after 10 minutes, make a new code").into_any_element(),
+                mono_small(format!("Vault ID {}", d.vault_id)).into_any_element(),
+                mono_small(format!("Pairing ID {}", d.pairing_id)).into_any_element(),
                 ink("Waiting for a device \u{2014} the new device connects on its own. When it does, its name and fingerprint appear here for approval.").into_any_element(),
             ],
             footer: div().flex().items_center().gap(px(8.)).child(close_btn(cx, "qa-add-cancel", "Cancel")).into_any_element(),
@@ -468,7 +565,7 @@ fn spec_for(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Spec {
             alert: false,
             body: vec![
                 dim("Fingerprint on the new device \u{2014} check it matches its screen").into_any_element(),
-                mono(d.other_fp.clone()).into_any_element(),
+                fp_box(&d.other_fp),
                 ink("Approve only if the new device shows the same fingerprint.").into_any_element(),
             ],
             footer: div().flex().items_center().gap(px(8.)).flex_wrap()
@@ -483,15 +580,15 @@ fn spec_for(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Spec {
             alert: false,
             body: vec![
                 dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
-                mock_field(&format!("https://{HOST}"), 280.),
+                mock_field(&format!("https://{HOST}"), 420.),
                 dim("Vault ID \u{b7} from the other device's screen").into_any_element(),
-                mock_field(&d.vault_id, 280.),
+                mock_field(&d.vault_id, 420.),
                 dim("Pairing ID \u{b7} from the other device's screen").into_any_element(),
-                mock_field(&d.pairing_id, 280.),
+                mock_field(&d.pairing_id, 420.),
                 dim("Pairing code \u{b7} 8 digits").into_any_element(),
-                mock_field(&d.code_display, 160.),
+                mock_field(&d.code_display, 420.),
                 dim("This device's name").into_any_element(),
-                mock_field(&d.other_name, 160.),
+                mock_field(&d.other_name, 420.),
             ],
             footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                 .child(close_btn(cx, "qa-join-cancel", "Cancel"))
@@ -506,7 +603,7 @@ fn spec_for(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Spec {
             body: vec![
                 ink("The other device hasn't approved this device yet. Keep this screen open.").into_any_element(),
                 dim("This device's fingerprint \u{2014} the other device will show it to check").into_any_element(),
-                mono(d.other_fp.clone()).into_any_element(),
+                fp_box(&d.other_fp),
             ],
             footer: div().flex().items_center().gap(px(8.)).child(close_btn(cx, "qa-join-cancel2", "Cancel")).into_any_element(),
         },
@@ -527,11 +624,11 @@ fn spec_for(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Spec {
             alert: false,
             body: vec![
                 dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
-                mock_field(&format!("https://{HOST}"), 280.),
+                mock_field(&format!("https://{HOST}"), 420.),
                 dim("Vault ID").into_any_element(),
-                mock_field(&d.vault_id, 280.),
+                mock_field(&d.vault_id, 420.),
                 dim("Recovery key").into_any_element(),
-                mock_field("", 280.),
+                mock_field("", 420.),
                 dim("Paste or type it with or without dashes. The key stays on this device and is not stored after recovery.").into_any_element(),
             ],
             footer: div().flex().items_center().gap(px(8.)).flex_wrap()
@@ -749,20 +846,11 @@ fn group_spec(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Spec {
     }
     Spec {
         title: "Delu Sync".into(),
-        description: Some(if screen == "off" {
-            "Delu Sync \u{b7} off".into()
-        } else {
-            format!("Delu Sync \u{b7} {HOST}")
-        }),
+        description: None,
         width: 640.,
         alert: false,
         body,
-        footer: div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(close_btn(cx, "qa-group-close", "Close"))
-            .into_any_element(),
+        footer: div().into_any_element(),
     }
 }
 
@@ -797,6 +885,61 @@ pub(crate) fn overlay(
         f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
     if compact {
         return Some(compact_sheet(spec, window, cx));
+    }
+    if matches!(screen, "off" | "on" | "on-advanced" | "git-warning") {
+        // Group screens mirror the Settings page itself (mockup sections 1, 4
+        // and 8), not a dialog: a plain panel with the section caption and the
+        // rows, no title bar, no Close footer.
+        let vh = f32::from(window.viewport_size().height);
+        let panel = div()
+            .w(px(640.))
+            .max_h(px((vh - 80.).max(300.)))
+            .rounded(px(12.))
+            .bg(crate::design::color::popover())
+            .border_1()
+            .border_color(crate::design::color::border())
+            .shadow(crate::design::shadow::dialog())
+            .px(px(24.))
+            .py(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .line_height(px(16.))
+                    .font_weight(FontWeight(650.))
+                    .text_color(delu::color(Token::Ink3))
+                    .child("Delu Sync"),
+            )
+            .child(
+                div()
+                    .id("delu-sync-qa-panel-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(spec.body),
+            );
+        return Some(
+            deferred(
+                crate::design::scrim()
+                    .id("delu-sync-qa-scrim")
+                    .debug_selector(|| "delu-sync-qa-scrim".into())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_w, _, _, cx| {
+                            close();
+                            cx.notify();
+                        }),
+                    )
+                    .child(panel),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        );
     }
     let mut dialog = if spec.alert {
         crate::design::Dialog::alert("delu-sync-qa-dialog")
