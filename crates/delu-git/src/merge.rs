@@ -40,6 +40,8 @@ pub(crate) struct Merged {
     pub(crate) tree: Oid,
     pub(crate) paths: Vec<String>,
     pub(crate) conflicts: Vec<ConflictNotice>,
+    /// Paths whose merged text keeps clash pairs (for the sync report).
+    pub(crate) clashes: Vec<String>,
 }
 
 fn files(tree: Option<&Tree<'_>>) -> Result<Listed, Error> {
@@ -172,6 +174,7 @@ pub(crate) fn merge_trees(
     })?;
     let mut edits = Vec::new();
     let mut merged = Vec::new();
+    let mut clashes: Vec<String> = Vec::new();
     for plan in &plans {
         let copy_path = match &plan.action {
             PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
@@ -200,6 +203,9 @@ pub(crate) fn merge_trees(
                     omode,
                 ));
                 merged.push(plan.path.clone());
+                if !plan.clash_spans.is_empty() {
+                    clashes.push(plan.path.clone());
+                }
             }
             PlannedAction::ConflictCopy {
                 merged_text,
@@ -237,6 +243,7 @@ pub(crate) fn merge_trees(
         tree,
         paths: merged,
         conflicts,
+        clashes,
     })
 }
 

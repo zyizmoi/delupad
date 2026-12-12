@@ -61,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn two_devices_sync_through_a_bare_repo_and_a_conflict_is_reported() {
+    fn two_devices_sync_through_a_bare_repo_and_a_clash_is_recorded() {
         let remote = temp("remote");
         git2::Repository::init_bare(&remote).unwrap();
         let (a, b) = (temp("a"), temp("b"));
@@ -84,15 +84,21 @@ mod tests {
         std::fs::write(b.join("Plan.md"), "# Plan\n\nPhone.\n").unwrap();
         sync_once(&ta, &none, now + 2).unwrap();
         let r = sync_once(&tb, &none, now + 3).unwrap();
-        assert!(r.needs_attention(), "{r:?}");
+        // No-conflicts behaviour: the clash mark lands in the note at its path,
+        // the report records the clash path, and no conflict copy is made.
+        assert!(r.conflicts.is_empty(), "{r:?}");
+        assert!(!r.needs_attention(), "{r:?}");
+        assert_eq!(r.clashes, ["Plan.md".to_string()], "{r:?}");
         let text = std::fs::read_to_string(b.join("Plan.md")).unwrap();
         assert!(
-            text.contains("[!conflict]") && text.contains("Laptop.") && text.contains("Phone."),
+            text.contains("<!-- delu-clash -->")
+                && text.contains("Laptop.")
+                && text.contains("Phone."),
             "{text}"
         );
-        let copy = r.conflicts[0].copy.clone().unwrap();
-        assert_eq!(copy, "Plan (conflict 2026-12-04 laptop).md");
-        assert!(b.join(&copy).exists());
+        assert!(!b.join("Plan (conflict 2026-12-04 laptop).md").exists());
+        sync_once(&ta, &none, now + 4).unwrap();
+        assert_eq!(std::fs::read_to_string(a.join("Plan.md")).unwrap(), text);
         for d in [remote, a, b] {
             let _ = std::fs::remove_dir_all(d);
         }
