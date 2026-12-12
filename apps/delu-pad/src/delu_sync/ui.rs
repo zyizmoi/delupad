@@ -4,12 +4,12 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use super::model::{ItemKind, Status, banner_text};
+use super::model::Status;
 use super::native::Secrets;
-use super::{Choice, EmbedPhase, prefs};
+use super::{EmbedPhase, prefs};
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
-use crate::design::{Button, ButtonSize, Dialog, Field, FieldSize};
+use crate::design::{Button, ButtonSize, Field, FieldSize};
 use crate::input::{TextField, TextFieldEvent};
 
 /// A URL's host, without user info or port. `None` when there is no scheme and host yet.
@@ -242,192 +242,15 @@ impl Workspace {
                         .text_color(delu::color(if bad { Token::HlInk } else { Token::Ink3 }))
                         .child(format!("\u{b7} {line}")),
                 )
-                .on_click(cx.listener(move |w, _, _, cx| {
-                    if n > 0 {
-                        w.sync_open_merge(cx)
-                    } else {
-                        w.sync_run(cx)
-                    }
+                .when(self.sync.outcome.is_some(), |d| {
+                    d.child(div().text_color(delu::color(Token::Ink3)).child(format!(
+                        "\u{b7} {}",
+                        self.sync.outcome.as_deref().unwrap_or_default()
+                    )))
+                })
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    w.sync_review_first_item(window, cx);
                 }))
-                .into_any_element(),
-        )
-    }
-
-    /// Under the header: "2 notes were changed on two devices. Both versions are kept."
-    pub(crate) fn sync_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let n = self.sync_items().len();
-        if n == 0 || self.sync.banner_hidden {
-            return None;
-        }
-        Some(
-            div()
-                .id("sync-banner")
-                .flex_none()
-                .h(px(40.))
-                .px(px(16.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .bg(delu::color(Token::Hl))
-                .border_b_1()
-                .border_color(delu::color(Token::HlEdge))
-                .font_family(crate::theme::UI_FONT)
-                .text_size(px(13.))
-                .text_color(delu::color(Token::HlInk))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(banner_text(n)),
-                )
-                .child(
-                    Button::outline("sync-review")
-                        .sized(ButtonSize::Tool)
-                        .label("Review")
-                        .on_click(cx.listener(|w, _, _, cx| w.sync_open_merge(cx))),
-                )
-                .child(
-                    Button::ghost("sync-banner-hide")
-                        .sized(ButtonSize::Tool)
-                        .label("Not now")
-                        .on_click(cx.listener(|w, _, _, cx| w.sync_dismiss_banner(cx))),
-                )
-                .into_any_element(),
-        )
-    }
-
-    /// The merge view: both versions side by side, and what to keep.
-    pub(crate) fn sync_merge_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let v = self.sync.merge.as_ref()?;
-        let pane = |id: &'static str, heading: &'static str, text: &str| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(delu::color(Token::Ink3))
-                        .child(heading),
-                )
-                .child(
-                    div()
-                        .id(id)
-                        .h(px(220.))
-                        .overflow_y_scroll()
-                        .p(px(12.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(delu::color(Token::Rule2))
-                        .bg(delu::color(Token::Well))
-                        .font_family(crate::theme::PROSE_FONT)
-                        .text_size(px(14.))
-                        .line_height(px(21.))
-                        .text_color(delu::color(Token::Ink))
-                        .child(if text.is_empty() {
-                            SharedString::from("Deleted here.")
-                        } else {
-                            SharedString::from(text.to_owned())
-                        }),
-                )
-        };
-        let (kind, labels) = match &v.item.kind {
-            ItemKind::Callouts => (
-                "callouts",
-                ["Keep this device's", "Keep the other device's", "Keep both"],
-            ),
-            ItemKind::Copy { .. } => (
-                "copy",
-                [
-                    "Keep this note, delete the other",
-                    "Use the other version",
-                    "Keep both",
-                ],
-            ),
-            ItemKind::Kept => ("kept", ["Got it", "", ""]),
-            ItemKind::NotUtf8 { .. } => ("kept", ["Got it", "", ""]),
-        };
-        let title = format!("{} ({} of {})", v.item.path, v.pos, v.total);
-        let buttons = div()
-            .flex()
-            .justify_end()
-            .items_center()
-            .gap(px(8.))
-            .flex_wrap()
-            .when(v.total > 1, |d| {
-                d.child(
-                    Button::ghost("sync-skip")
-                        .sized(ButtonSize::Tool)
-                        .label("Next")
-                        .on_click(cx.listener(|w, _, _, cx| w.sync_skip(cx))),
-                )
-            })
-            .child(
-                Button::outline("sync-close")
-                    .label("Close")
-                    .on_click(cx.listener(|w, _, _, cx| w.sync_close_merge(cx))),
-            )
-            .when(kind != "kept", |d| {
-                d.child(
-                    Button::outline("sync-both")
-                        .label(labels[2])
-                        .on_click(cx.listener(|w, _, _, cx| w.sync_choose(Choice::Both, cx))),
-                )
-                .child(
-                    Button::outline("sync-other")
-                        .label(labels[1])
-                        .on_click(cx.listener(|w, _, _, cx| w.sync_choose(Choice::Other, cx))),
-                )
-            })
-            .child(
-                Button::primary("sync-this")
-                    .label(labels[0])
-                    .on_click(cx.listener(|w, _, _, cx| w.sync_choose(Choice::This, cx))),
-            );
-        let note = match &v.item.kind {
-            ItemKind::Callouts => {
-                "Both versions are in the note as a callout. Keeping one removes the callout. The other device's whole note also stays beside it as a copy until you delete it."
-            }
-            ItemKind::Copy { .. } => {
-                "The other device's whole note was kept beside this one, so nothing is lost."
-            }
-            ItemKind::Kept => {
-                "One device deleted this note and the other edited it. The edited note was kept."
-            }
-            ItemKind::NotUtf8 { .. } => {
-                "This file is not UTF-8. Delu Pad left it untouched; the other device's version is beside it as a copy."
-            }
-        };
-        let dialog = Dialog::new("sync-merge")
-            .title(title)
-            .description(note)
-            .w(px(760.))
-            .closable(cx.listener(|w, _, _, cx| w.sync_close_merge(cx)))
-            .when(kind != "kept", |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .gap(px(12.))
-                        .child(pane("sync-left", v.left.0, &v.left.1))
-                        .child(pane("sync-right", v.right.0, &v.right.1)),
-                )
-            })
-            .children(v.error.clone().map(|e| {
-                div()
-                    .text_size(px(12.5))
-                    .text_color(delu::color(Token::HlInk))
-                    .child(e)
-            }))
-            .footer(buttons);
-        Some(
-            crate::design::dialog::scrim()
-                .child(dialog)
                 .into_any_element(),
         )
     }
@@ -551,11 +374,29 @@ impl Workspace {
             ));
             let n = self.sync_items().len();
             if n > 0 {
+                // Review only names an action that reviews; anything else the
+                // row can do is set the item aside (files stay on disk).
+                let reviewable = self.current_has_clash()
+                    || !self.sync.last_clash_paths.is_empty()
+                    || self
+                        .sync_items()
+                        .first()
+                        .is_some_and(|i| matches!(i.kind, super::model::ItemKind::Callouts));
+                let action = if reviewable {
+                    crate::settings::button("sync-review-settings", "Review").on_click(
+                        cx.listener(|w, _, window, cx| w.sync_review_first_item(window, cx)),
+                    )
+                } else {
+                    crate::settings::button("sync-dismiss-settings", "Dismiss")
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_dismiss_first_item(cx)))
+                };
                 rows.push(row(
                     "Notes to look at",
-                    banner_text(n),
-                    crate::settings::button("sync-review-settings", "Review")
-                        .on_click(cx.listener(|w, _, _, cx| w.sync_open_merge(cx))),
+                    self.sync
+                        .outcome
+                        .clone()
+                        .unwrap_or_else(|| format!("{n} need a look.")),
+                    action,
                 ));
             }
         }

@@ -41,8 +41,9 @@ pub(crate) struct Merged {
     pub(crate) tree: Oid,
     pub(crate) paths: Vec<String>,
     pub(crate) conflicts: Vec<ConflictNotice>,
-    /// Paths whose merged text keeps clash pairs (for the sync report).
-    pub(crate) clashes: Vec<String>,
+    /// Clash paths with both sides' bytes, for snapshots before the write
+    /// (the sync report takes just the paths).
+    pub(crate) clashes: Vec<(String, Vec<u8>, Vec<u8>)>,
 }
 
 /// The accumulated result of applying planner decisions to a tree update.
@@ -51,7 +52,7 @@ struct Applied {
     edits: Vec<Edit>,
     merged: Vec<String>,
     conflicts: Vec<ConflictNotice>,
-    clashes: Vec<String>,
+    clashes: Vec<(String, Vec<u8>, Vec<u8>)>,
 }
 
 fn files(tree: Option<&Tree<'_>>) -> Result<Listed, Error> {
@@ -248,8 +249,10 @@ fn apply_plans(
                     omode,
                 ));
                 out.merged.push(plan.path.clone());
-                if !plan.clash_spans.is_empty() {
-                    out.clashes.push(plan.path.clone());
+                if !plan.clash_spans.is_empty()
+                    && let Some(pair) = clash_pair(repo, o, t, &plan.path)
+                {
+                    out.clashes.push(pair);
                 }
             }
             PlannedAction::ConflictCopy {
@@ -273,6 +276,24 @@ fn apply_plans(
         }
     }
     Ok(())
+}
+
+/// Both sides' bytes for a merged path whose text keeps a clash pair, for
+/// snapshots before the write; `None` for clean merges and one-sided paths.
+/// Blob read failures skip the snapshot, never the merge.
+fn clash_pair(
+    repo: &Repository,
+    ours: &Files,
+    theirs: &Files,
+    path: &str,
+) -> Option<(String, Vec<u8>, Vec<u8>)> {
+    let (oid, _) = ours.get(path)?;
+    let (tid, _) = theirs.get(path)?;
+    Some((
+        path.to_string(),
+        repo.find_blob(*oid).ok()?.content().to_vec(),
+        repo.find_blob(*tid).ok()?.content().to_vec(),
+    ))
 }
 
 #[cfg(test)]

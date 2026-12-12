@@ -4,8 +4,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ConflictKind {
-    /// Both devices changed the same part of a note. The note keeps both versions in a
-    /// `> [!conflict]` callout, and the other device's whole note is kept beside it.
+    /// Both devices changed the same part of a note. The merged note keeps both
+    /// versions in a clash pair (older reports may still carry a copy beside it).
     SameTextEdited,
     /// Both devices changed a file that is not a note. This device's version stays; the other
     /// device's is kept beside it.
@@ -17,7 +17,7 @@ pub enum ConflictKind {
     NameNotUtf8,
 }
 
-/// A file the person may want to look at after a sync (the banner in the UI).
+/// A file the person may want to look at after a sync (the status line counts these).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ConflictNotice {
     /// The file, relative to the vault.

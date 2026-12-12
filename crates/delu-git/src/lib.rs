@@ -35,7 +35,7 @@
 //! std::fs::write(laptop_dir.path().join("Plan.md"), "# Plan\n\nFirst.\n")?;
 //! let laptop = GitVault::open_or_init(laptop_dir.path(), GitConfig::new("laptop"))?;
 //! laptop.set_remote(remote.path().to_str().unwrap())?;
-//! let ctx = SyncContext { now_secs: 1_796_000_000, date: "2026-12-04" };
+//! let ctx = SyncContext { now_secs: 1_796_000_000, date: "2026-12-04", on_clash: None };
 //! let report = laptop.sync(&Credentials::none(), &ctx)?;
 //! assert!(report.pushed && !report.needs_attention());
 //!
@@ -66,13 +66,33 @@ pub use error::Error;
 pub use report::{ConflictKind, ConflictNotice, Pulled, SyncReport};
 pub use vault::{GitConfig, GitVault};
 
+/// The clash snapshot callback of [`SyncContext::on_clash`]:
+/// `(path, this device's name, this device's bytes, the other device's name,
+/// the other device's bytes)`.
+pub type ClashHook<'a> = &'a dyn Fn(&str, &str, &[u8], &str, &[u8]);
+
 /// When a sync runs, as the caller sees it. Time is an input: this crate never reads a clock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct SyncContext<'a> {
     /// Now, in Unix seconds. Stamps commits.
     pub now_secs: i64,
     /// Today as `YYYY-MM-DD`. Goes into the names of conflict copies.
     pub date: &'a str,
+    /// Called for each clash pair a merge is about to write, before the write:
+    /// `(path, this device's name, this device's bytes, the other device's name,
+    /// the other device's bytes)`. The app snapshots both sides for optional
+    /// review; `None` skips snapshots.
+    pub on_clash: Option<ClashHook<'a>>,
+}
+
+impl std::fmt::Debug for SyncContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncContext")
+            .field("now_secs", &self.now_secs)
+            .field("date", &self.date)
+            .field("on_clash", &self.on_clash.is_some())
+            .finish()
+    }
 }
 
 /// What the app needs from sync, so it can be replaced by a double in the app's tests.

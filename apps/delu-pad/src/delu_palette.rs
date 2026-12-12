@@ -87,6 +87,8 @@ pub(crate) enum Act {
     Forward,
     /// Replay the first-run tour (joyride.rs).
     Tour,
+    /// Review this merge: the open note's first clash pair or legacy callout, in History.
+    ReviewMerge,
 }
 
 /// One command row.
@@ -124,6 +126,7 @@ impl Cmd {
             | Act::WidthDefault
             | Act::WidthWide
             | Act::WidthFull
+            | Act::ReviewMerge
             | Act::OnTop => CmdCtx::Note,
             _ => CmdCtx::Always,
         }
@@ -131,7 +134,7 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 39] = [
+pub(crate) const COMMANDS: [Cmd; 40] = [
     Cmd {
         title: "Go back",
         // The place's name goes under it at draw time (the history's own words).
@@ -443,6 +446,14 @@ pub(crate) const COMMANDS: [Cmd; 39] = [
         icon: "dl-route",
         keys: &[],
         act: Act::Tour,
+        action: None,
+    },
+    Cmd {
+        title: "Review this merge",
+        sub: Some("clash or callout in this note, in History"),
+        icon: "history",
+        keys: &[],
+        act: Act::ReviewMerge,
         action: None,
     },
 ];
@@ -1213,6 +1224,7 @@ impl Workspace {
                     Act::Back => self.go(crate::nav_history::Dir::Back, window, cx),
                     Act::Forward => self.go(crate::nav_history::Dir::Forward, window, cx),
                     Act::Tour => self.joyride_replay(window, cx),
+                    Act::ReviewMerge => self.sync_review_merge(window, cx),
                 }
             }
             None => {}

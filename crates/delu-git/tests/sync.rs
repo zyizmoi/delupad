@@ -17,6 +17,7 @@ fn ctx(now: i64) -> SyncContext<'static> {
     SyncContext {
         now_secs: 1_796_000_000 + now,
         date: DATE,
+        on_clash: None,
     }
 }
 
@@ -255,6 +256,87 @@ fn the_same_text_edited_twice_keeps_both_in_a_clash_at_the_path() {
     a.sync(12);
     assert_eq!(a.read("Essays/Plan.md"), note);
     assert!(!a.exists("Essays/Plan (conflict 2026-12-04 laptop).md"));
+}
+
+#[test]
+fn an_old_clash_is_not_reported_again_on_a_clean_merge() {
+    // Review M2: a clash pair already in the note must not be re-reported when
+    // a later round merges cleanly around it.
+    let (_remote, a, b) = pair(&[("Plan.md", PLAN)]);
+    a.write(
+        "Plan.md",
+        "# Plan\n\nLaptop wording.\n\nSecond paragraph.\n",
+    );
+    b.write("Plan.md", "# Plan\n\nPhone wording.\n\nSecond paragraph.\n");
+    a.sync(10);
+    let r1 = b.sync(11);
+    assert_eq!(r1.clashes, ["Plan.md".to_string()], "{r1:?}");
+    a.sync(12);
+    // Round two: each side appends a different tail, cleanly around the pair.
+    let mut a_text = a.read("Plan.md");
+    a_text.push_str("\nA tail.\n");
+    a.write("Plan.md", &a_text);
+    let mut b_text = b.read("Plan.md");
+    b_text.push_str("\nB tail.\n");
+    b.write("Plan.md", &b_text);
+    a.sync(20);
+    let r2 = b.sync(21);
+    assert!(r2.clashes.is_empty(), "old clash re-reported: {r2:?}");
+    assert!(r2.conflicts.is_empty(), "{r2:?}");
+    let note = b.read("Plan.md");
+    assert!(
+        note.contains("<!-- delu-clash -->"),
+        "pair preserved: {note}"
+    );
+    assert!(
+        note.contains("A tail.") && note.contains("B tail."),
+        "{note}"
+    );
+}
+
+#[test]
+fn clash_hook_runs_before_the_note_write() {
+    // Review H2: the snapshot hook fires before checkout overwrites the note:
+    // inside the hook, the on-disk text is still this device's pre-sync text.
+    let (_remote, a, b) = pair(&[("Plan.md", PLAN)]);
+    a.write(
+        "Plan.md",
+        "# Plan\n\nLaptop wording.\n\nSecond paragraph.\n",
+    );
+    b.write("Plan.md", "# Plan\n\nPhone wording.\n\nSecond paragraph.\n");
+    a.sync(10);
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen2 = seen.clone();
+    let bpath = b.path("Plan.md");
+    let hook = move |path: &str, _our: &str, local: &[u8], _their: &str, _remote: &[u8]| {
+        let on_disk = std::fs::read_to_string(&bpath).unwrap_or_default();
+        seen2.borrow_mut().push((
+            path.to_string(),
+            String::from_utf8_lossy(local).into_owned(),
+            on_disk,
+        ));
+    };
+    let report = b
+        .vault
+        .sync(
+            &Credentials::none(),
+            &SyncContext {
+                now_secs: 11,
+                date: "2026-12-04",
+                on_clash: Some(&hook),
+            },
+        )
+        .unwrap();
+    assert_eq!(report.clashes, ["Plan.md".to_string()], "{report:?}");
+    let seen = seen.borrow();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        seen[0].1, seen[0].2,
+        "hook saw pre-write text: {:?}",
+        seen[0]
+    );
+    assert_eq!(seen[0].2, "# Plan\n\nPhone wording.\n\nSecond paragraph.\n");
+    assert!(b.read("Plan.md").contains("<!-- delu-clash -->"));
 }
 
 #[test]
