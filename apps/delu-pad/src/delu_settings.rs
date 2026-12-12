@@ -282,12 +282,14 @@ impl Provider {
 
     /// The providers this build lists: the ones that cannot run here are hidden, and the dev
     /// fake server is hidden unless `dev` (see [`dev_options`]). The "via dev proxy" entries are
-    /// for the web build only: a desktop build reads the dev keychain itself.
+    /// listed under the dev options on every platform: the web build has no keychain of its
+    /// own, and a native VM guest reaches the proxy with no key ever entering the guest
+    /// (docs/development/vm-testing.md). A build without the `dev-proxy` feature has no such
+    /// variants and `dev_options` is false there, so a saved dev-proxy choice read by a
+    /// release build still runs as the mock (X05-03).
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
         Provider::ALL.into_iter().filter(move |p| {
-            p.available()
-                && (dev || *p != Provider::LocalFake)
-                && (!p.is_dev_proxy() || (dev && cfg!(target_family = "wasm")))
+            p.available() && (dev || *p != Provider::LocalFake) && (!p.is_dev_proxy() || dev)
         })
     }
 
@@ -1412,17 +1414,17 @@ fn ink(t: Token) -> Hsla {
 }
 
 fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
-    crate::delu_reader::bridge::drive(secrets.get(p.secret_key()))
-        .and_then(Result::ok)
-        .flatten()
-        .is_some()
+    secret_of(secrets, p).is_some()
 }
 
-/// The saved key, still wrapped: it is unwrapped only where a header is built.
+/// The saved key, still wrapped: it is unwrapped only where a header is built. An empty
+/// stored value is no key: it must not shadow a built-in key in `resolve_key` (whose
+/// fallback fires only on `None`), nor read as saved in Settings.
 fn secret_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
     crate::delu_reader::bridge::drive(secrets.get(p.secret_key()))
         .and_then(Result::ok)
         .flatten()
+        .filter(|v| !v.expose().is_empty())
 }
 
 /// The saved key as text, for the masked field only.
@@ -4060,6 +4062,49 @@ mod tests {
         }
         p.provider = Provider::Anthropic;
         assert_eq!(effective_provider(&p), Provider::Anthropic);
+    }
+
+    /// An empty stored secret is no key: it must not shadow the built-in fallback in
+    /// `resolve_key` (the fallback fires only on `None`), nor read as saved in Settings.
+    /// A personal build whose store picked up an empty placeholder refused Check me with
+    /// "Add your key" although the baked key was there (sanity P13).
+    #[test]
+    fn an_empty_stored_secret_is_no_key_and_falls_through_to_the_builtin() {
+        let s = MemorySecretStore::new();
+        let p = Provider::OpenCodeGo;
+        crate::delu_reader::bridge::drive(s.set(p.secret_key(), SecretValue::new("")))
+            .expect("the memory store answers")
+            .expect("the set succeeds");
+        assert!(!has_key(&s, p));
+        assert_eq!(key_of(&s, p), None);
+        assert_eq!(secret_of(&s, p), None);
+        assert_eq!(
+            resolve_key(&s, p).map(|v| v.expose().to_owned()),
+            builtin::key(p).map(|v| v.expose().to_owned()),
+            "an empty store secret must reach the built-in key"
+        );
+    }
+
+    /// P3/X05-03: under the dev options a native build with the `dev-proxy` feature lists
+    /// and runs its proxy providers (the VM guests), and without them a saved proxy
+    /// choice still runs as the mock.
+    #[cfg(all(feature = "dev-proxy", not(target_family = "wasm")))]
+    #[test]
+    fn a_dev_proxy_provider_runs_native_under_dev_options_only() {
+        assert!(Provider::listed(true).any(|q| q == Provider::ProxyOpenCodeGo));
+        assert!(!Provider::listed(false).any(|q| q.is_dev_proxy()));
+        let p = ReaderPrefs {
+            provider: Provider::ProxyOpenCodeGo,
+            dev: true,
+            ..ReaderPrefs::default()
+        };
+        assert_eq!(effective_provider(&p), Provider::ProxyOpenCodeGo);
+        let p = ReaderPrefs {
+            provider: Provider::ProxyOpenCodeGo,
+            dev: false,
+            ..ReaderPrefs::default()
+        };
+        assert_eq!(effective_provider(&p), Provider::Mock);
     }
 
     /// A test never opens the app's real keychain entry, not even when Settings renders.
