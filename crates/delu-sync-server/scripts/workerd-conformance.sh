@@ -26,15 +26,14 @@ command -v worker-build >/dev/null 2>&1 || {
   exit 2
 }
 
-# Resolve a wrangler: PATH first, then the npx cache, then npx itself.
-if command -v wrangler >/dev/null 2>&1; then
-  WRANGLER=wrangler
-elif [ -x "$HOME/.npm/_npx/98216fe82ef7b7ed/node_modules/.bin/wrangler" ]; then
-  WRANGLER="$HOME/.npm/_npx/98216fe82ef7b7ed/node_modules/.bin/wrangler"
-else
-  WRANGLER="npx --yes wrangler"
-fi
-
+# Wrangler is a repo-local pinned dev dependency (owner decision):
+# always the copy in this crate's node_modules, never a global or
+# npx-fetched one. The cf CLI stays for everything else.
+WRANGLER="$crate/node_modules/.bin/wrangler"
+[ -x "$WRANGLER" ] || {
+  echo "local wrangler missing: cd crates/delu-sync-server && npm install" >&2
+  exit 2
+}
 # The [build] command in wrangler.toml runs worker-build; run it here
 # too so a stale build/ can never pass for the current code.
 worker-build --release --features worker
