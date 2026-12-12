@@ -249,7 +249,10 @@ mod tests {
         let plan_id = store_b.ids_at("Plan.md").into_iter().next().unwrap();
         drop(store_b);
         // Sabotage B's history dir for this note: a file where the dir belongs.
-        let hist = b.join(delu_doc::store::INTERNAL).join(&plan_id);
+        let hist = b
+            .join(delu_doc::store::INTERNAL)
+            .join("history")
+            .join(&plan_id);
         std::fs::create_dir_all(hist.parent().unwrap()).unwrap();
         if hist.is_dir() {
             std::fs::remove_dir_all(&hist).unwrap();

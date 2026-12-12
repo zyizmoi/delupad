@@ -491,7 +491,8 @@ pub(crate) fn note_has_clash(text: &str) -> bool {
 /// The other side's snapshot name from the newest clash-pair sidecar entry
 /// for `id` under `internal` (the versions root), if one was recorded.
 pub(crate) fn clash_other_snapshot(internal: &std::path::Path, id: &str) -> Option<String> {
-    let text = std::fs::read_to_string(internal.join(id).join("clash-pairs.jsonl")).ok()?;
+    let text = std::fs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
+        .ok()?;
     let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
     let v: serde_json::Value = serde_json::from_str(last).ok()?;
     v.get("other")?.as_str().map(str::to_string)
@@ -2183,5 +2184,32 @@ impl Workspace {
                 .child(footer)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod clash_sidecar_tests {
+    use super::clash_other_snapshot;
+
+    #[test]
+    fn clash_other_snapshot_reads_newest_sidecar_entry() {
+        // Review H3: the lookup must find the sidecar under history/<id>/,
+        // where the snapshot writer puts it, and return the newest pair's
+        // other-side snapshot name.
+        let internal =
+            std::env::temp_dir().join(format!("delu-clash-sidecar-{}", uuid::Uuid::new_v4()));
+        let dir = internal.join("history").join("note1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("clash-pairs.jsonl"),
+            "{\"ts\":1,\"local_device\":\"phone\",\"local\":\"a.md\",\"other_device\":\"laptop\",\"other\":\"b.md\"}\n{\"ts\":2,\"local_device\":\"phone\",\"local\":\"c.md\",\"other_device\":\"laptop\",\"other\":\"d.md\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            clash_other_snapshot(&internal, "note1").as_deref(),
+            Some("d.md")
+        );
+        assert_eq!(clash_other_snapshot(&internal, "missing"), None);
+        let _ = std::fs::remove_dir_all(&internal);
     }
 }
