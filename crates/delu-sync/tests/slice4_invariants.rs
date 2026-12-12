@@ -4628,7 +4628,7 @@ fn rm10_refused_conflict_copy_write_skips_note() {
     let vault_b = MemoryVault::new();
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
-    seed(&vault_a.inner, "a.bin", b"line\n");
+    seed(&vault_a.inner, "a.bin", b"\xff\xfev1\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
     let mut created = create_sync(&mut client_a);
     let session_b = pair_device(
@@ -4662,8 +4662,8 @@ fn rm10_refused_conflict_copy_write_skips_note() {
         session_b,
     );
     round(&mut eb);
-    seed(&vault_a.inner, "a.bin", b"from laptop\n");
-    seed(&vault_b, "a.bin", b"from phone\n");
+    seed(&vault_a.inner, "a.bin", b"\xff\xfev2 laptop\n");
+    seed(&vault_b, "a.bin", b"\xff\xfev2 phone\n");
     round(&mut eb);
     let report = round(&mut ea);
     assert!(
@@ -4676,9 +4676,9 @@ fn rm10_refused_conflict_copy_write_skips_note() {
     );
     round(&mut eb);
     assert_eq!(
-        read_text(&vault_b, "a.bin"),
-        "from phone\n",
-        "phone text survives on B"
+        read(&vault_b, "a.bin"),
+        Some(b"\xff\xfev2 phone\n".to_vec()),
+        "phone bytes survive on B"
     );
 }
 
@@ -5407,7 +5407,7 @@ fn x15_stale_intent_without_copy_does_not_suppress_binary_keep_both() {
     let vault_b = KillVault::new();
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
-    seed(&vault_a, "img.bin", &[1u8; 64]);
+    seed(&vault_a, "img.bin", &[0xff; 64]);
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
     let mut created = create_sync(&mut client_a);
     let vault_id = created.session.vault_id;
@@ -5442,7 +5442,7 @@ fn x15_stale_intent_without_copy_does_not_suppress_binary_keep_both() {
         session_b,
     );
     round(&mut eb);
-    seed(&vault_a, "img.bin", &[2u8; 64]);
+    seed(&vault_a, "img.bin", &[0xfe; 64]);
     tick(&h, 5_000);
     round(&mut ea);
     // B's take-theirs round stops at the chunk fetch: intent journaled, round aborts.
@@ -5457,7 +5457,7 @@ fn x15_stale_intent_without_copy_does_not_suppress_binary_keep_both() {
         kill_report.is_err(),
         "fetch kill leaves the intent journaled"
     );
-    seed(&vault_b.inner, "img.bin", &[3u8; 64]);
+    seed(&vault_b.inner, "img.bin", &[0xfd; 64]);
     tick(&h, 5_000);
     let report = round(&mut eb);
     assert!(
@@ -5474,12 +5474,12 @@ fn x15_stale_intent_without_copy_does_not_suppress_binary_keep_both() {
     tick(&h, 5_000);
     round(&mut ea);
     for vault in [&vault_a, &vault_b.inner] {
-        assert_eq!(read(vault, "img.bin"), Some(vec![3u8; 64]), "ours kept");
+        assert_eq!(read(vault, "img.bin"), Some(vec![0xfd; 64]), "ours kept");
         let copies = copy_paths(vault);
         assert_eq!(copies.len(), 1, "exactly one conflict copy: {copies:?}");
         assert_eq!(
             read(vault, &copies[0]),
-            Some(vec![2u8; 64]),
+            Some(vec![0xfe; 64]),
             "copy holds the other device's v2"
         );
     }

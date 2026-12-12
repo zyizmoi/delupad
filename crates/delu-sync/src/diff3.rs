@@ -22,7 +22,20 @@ struct Hunk {
     new: Range<usize>,
 }
 
+/// The most slice-diff cells `hunks` will walk. Past this the whole sequence is
+/// one replace hunk: the merge then falls back to per-block re-merging or a
+/// whole-span clash instead of a quadratic Myers run (review H4, §9 budgets).
+/// 4M cells keeps the token diff (capped at 2,000 a side) on the real diff and
+/// bounds a 50k-block rewrite to the fallback path.
+const MAX_DIFF_CELLS: usize = 4_000_000;
+
 fn hunks(base: &[&str], new: &[&str]) -> Vec<Hunk> {
+    if base != new && base.len().saturating_mul(new.len()) > MAX_DIFF_CELLS {
+        return vec![Hunk {
+            base: 0..base.len(),
+            new: 0..new.len(),
+        }];
+    }
     let mut out: Vec<Hunk> = Vec::new();
     for op in capture_diff_slices(Algorithm::Myers, base, new) {
         if op.tag() == DiffTag::Equal {

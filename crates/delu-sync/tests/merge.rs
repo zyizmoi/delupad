@@ -340,10 +340,13 @@ fn frontmatter_scalar_conflict_keeps_both_values() {
 fn empty_and_tiny_inputs() {
     assert_eq!(clean("", "a\n", ""), "a\n");
     assert_eq!(clean("", "", "b\n"), "b\n");
-    // Both sides created the whole text: §3.3 inserts at one anchor keep both, clean.
+    // Both sides created the whole text: one clash pair around both (§5).
     let out = merge_markdown("", "a\n", "b\n", ("laptop", "phone"));
-    assert!(out.is_clean(), "{}", out.text);
-    assert_eq!(out.text, "a\nb\n");
+    assert_eq!(out.conflicts.len(), 1, "{}", out.text);
+    assert_eq!(
+        out.text,
+        "<!-- delu-clash -->\na\n<!-- delu-clash-also -->\nb\n<!-- /delu-clash -->"
+    );
     assert_eq!(
         clean("x", "x\n\ny", "z\n\nx".trim_start_matches("z\n\n")),
         "x\n\ny"
@@ -440,6 +443,90 @@ fn edit_note(rng: &mut Rng, s: &str) -> String {
     paras.join("\n\n")
 }
 
+/// A richer note shape for the swap/nothing-lost properties (review M5):
+/// frontmatter scalars, headings, lists, tables, fences and quotes.
+fn rich_note(rng: &mut Rng, eol: &str) -> String {
+    let mut blocks: Vec<String> = Vec::new();
+    if rng.below(3) == 0 {
+        let mood = ["calm", "bright", "low"][rng.below(3)];
+        blocks.push(format!("---\nmood: {mood}\ntags: [a]\n---"));
+    }
+    if rng.below(2) == 0 {
+        blocks.push(format!("# Title {}", rng.below(100)));
+    }
+    for _ in 0..=rng.below(4) {
+        blocks.push(paragraph(rng));
+    }
+    if rng.below(2) == 0 {
+        blocks.push("- item one\n- item two".to_string());
+    }
+    if rng.below(3) == 0 {
+        blocks.push("| a | b |\n| - | - |\n| 1 | 2 |".to_string());
+    }
+    if rng.below(3) == 0 {
+        blocks.push("```\ncode x\n```".to_string());
+    }
+    if rng.below(3) == 0 {
+        blocks.push("> quoted words here.".to_string());
+    }
+    format!("{}\n", blocks.join("\n\n")).replace('\n', eol)
+}
+
+/// One rich edit: replace a word in place with a unique marker, append a
+/// marker sentence, insert a paragraph, or delete a block.
+fn edit_rich(rng: &mut Rng, s: &str) -> String {
+    let crlf = s.contains("\r\n");
+    let flat = s.replace("\r\n", "\n");
+    let mut blocks: Vec<String> = flat
+        .trim_end_matches('\n')
+        .split("\n\n")
+        .map(str::to_string)
+        .collect();
+    if blocks.is_empty() {
+        blocks.push(String::new());
+    }
+    let i = rng.below(blocks.len());
+    let marker = format!("zx{}", rng.below(100_000));
+    if blocks[i].starts_with("---") {
+        // Frontmatter edits change the mood value; appending past the fence
+        // would make the head unparsable, which is not a shape sync produces.
+        if let Some(pos) = blocks[i].find("mood:") {
+            let line_start = blocks[i][..pos].rfind('\n').map_or(0, |p| p + 1);
+            let line_end = blocks[i][pos..]
+                .find('\n')
+                .map_or(blocks[i].len(), |p| pos + p);
+            blocks[i].replace_range(line_start..line_end, &format!("mood: {marker}"));
+        }
+    } else {
+        match rng.below(4) {
+            0 => {
+                let mut words: Vec<&str> = blocks[i].split(' ').collect();
+                if words.len() > 1 {
+                    let w = rng.below(words.len());
+                    words[w] = &marker;
+                    blocks[i] = words.join(" ");
+                } else {
+                    blocks[i] = format!("{} {marker}", blocks[i]);
+                }
+            }
+            1 => {
+                use std::fmt::Write as _;
+                let _ = write!(blocks[i], " {marker}.");
+            }
+            2 => blocks.insert(i, paragraph(rng)),
+            _ => {
+                if blocks.len() > 1 {
+                    blocks.remove(i);
+                } else {
+                    blocks[i] = marker;
+                }
+            }
+        }
+    }
+    let out = blocks.join("\n\n") + "\n";
+    if crlf { out.replace('\n', "\r\n") } else { out }
+}
+
 #[test]
 fn property_identity_laws() {
     let mut rng = Rng(7);
@@ -493,46 +580,71 @@ fn property_edits_to_distant_paragraphs_compose() {
 
 #[test]
 fn property_merge_never_loses_a_side() {
-    // Whatever happens, every distinct paragraph of ours and theirs appears in the output
-    // (either merged in, or kept inside a conflict callout).
+    // Whatever happens, nothing either side kept is lost: the multiset leg below
+    // counts words, and every clash span keeps both versions whole.
     let mut rng = Rng(2024);
     for _ in 0..200 {
-        let base = note(&mut rng, "\n");
-        let x = edit_note(&mut rng, &base);
-        let y = edit_note(&mut rng, &base);
+        let base = rich_note(&mut rng, "\n");
+        let x = edit_rich(&mut rng, &base);
+        let y = edit_rich(&mut rng, &base);
         let out = merge_markdown(&base, &x, &y, ("laptop", "phone"));
-        for side in [&x, &y] {
-            for para in side.split("\n\n").filter(|p| !base.contains(*p)) {
-                let para = para.trim();
-                // Clash tokens stripped (§10.3): a paragraph kept inside a clash
-                // span appears verbatim once the tokens are gone. Same-anchor
-                // inserts can also compose cleanly and fuse a modified paragraph
-                // into its neighbour; its words must still all appear, in order.
-                let unquoted = out
-                    .text
-                    .replace("<!-- delu-clash -->", "")
-                    .replace("<!-- delu-clash-also -->", "")
-                    .replace("<!-- /delu-clash -->", "");
-                let words_in_order = |hay: &str| {
-                    let mut rest = hay;
-                    para.split_whitespace().all(|w| match rest.find(w) {
-                        Some(at) => {
-                            rest = &rest[at + w.len()..];
-                            true
-                        }
-                        None => false,
-                    })
+        // Multiset leg (M5): a word neither side removed survives at least the
+        // smaller count, and every word a side added survives at least once.
+        let counts = |s: &str| -> std::collections::HashMap<String, usize> {
+            let mut m = std::collections::HashMap::new();
+            for w in s.split_whitespace() {
+                *m.entry(w.to_string()).or_insert(0) += 1;
+            }
+            m
+        };
+        let (bc, xc, yc) = (counts(&base), counts(&x), counts(&y));
+        let stripped = out
+            .text
+            .replace("<!-- delu-clash -->", "")
+            .replace("<!-- delu-clash-also -->", "")
+            .replace("<!-- /delu-clash -->", "");
+        let oc = counts(&stripped);
+        for (side_counts, other_counts) in [(&xc, &yc), (&yc, &xc)] {
+            for (w, c) in side_counts {
+                let base_n = bc.get(w).copied().unwrap_or(0);
+                let must = if *c >= base_n && other_counts.get(w).copied().unwrap_or(0) >= base_n {
+                    (*c).min(*other_counts.get(w).unwrap_or(&0))
+                } else {
+                    0
                 };
                 assert!(
-                    para.is_empty()
-                        || out.text.contains(para)
-                        || unquoted.contains(para)
-                        || words_in_order(&out.text)
-                        || words_in_order(&unquoted),
-                    "lost {para:?}\nbase={base:?}\nx={x:?}\ny={y:?}\nout={:?}",
+                    oc.get(w).copied().unwrap_or(0) >= must,
+                    "lost {w}: side={c} other={:?} out={:?}\nbase={base:?}\nx={x:?}\ny={y:?}\nout={:?}",
+                    other_counts.get(w),
+                    oc.get(w),
                     out.text
                 );
+                if *c > bc.get(w).copied().unwrap_or(0) {
+                    assert!(
+                        oc.contains_key(w),
+                        "added word {w} lost\nbase={base:?}\nx={x:?}\ny={y:?}\nout={:?}",
+                        out.text
+                    );
+                }
             }
+        }
+        // Clash spans keep both versions whole once tokens are stripped (§10.3).
+        // Clean composition can fuse two sides' edits into one paragraph, so a
+        // modified paragraph need not survive verbatim; the multiset leg above
+        // is the count check for composed text.
+        for c in &out.conflicts {
+            assert!(
+                c.ours.is_empty() || stripped.contains(&c.ours),
+                "clash version lost: {:?}\nbase={base:?}\nx={x:?}\ny={y:?}\nout={:?}",
+                c.ours,
+                out.text
+            );
+            assert!(
+                c.theirs.is_empty() || stripped.contains(&c.theirs),
+                "clash version lost: {:?}\nbase={base:?}\nx={x:?}\ny={y:?}\nout={:?}",
+                c.theirs,
+                out.text
+            );
         }
     }
 }
@@ -692,13 +804,21 @@ fn property_full_note_swap_identical_bytes() {
     // §10.1 (slice 2): merged bytes — clash spans included — are identical with
     // sides swapped and names swapped with them, on the seeded generators.
     let mut rng = Rng(2024);
-    for _ in 0..200 {
-        let base = note(&mut rng, "\n");
-        let x = edit_note(&mut rng, &base);
-        let y = edit_note(&mut rng, &base);
+    for case in 0..200 {
+        let eol = if case % 4 == 0 { "\r\n" } else { "\n" };
+        let base = rich_note(&mut rng, eol);
+        let x = edit_rich(&mut rng, &base);
+        let y = edit_rich(&mut rng, &base);
         let forward = merge_markdown(&base, &x, &y, ("laptop", "phone"));
         let swapped = merge_markdown(&base, &y, &x, ("phone", "laptop"));
-        assert_eq!(forward, swapped, "base={base:?} x={x:?} y={y:?}");
+        assert_eq!(
+            forward, swapped,
+            "case={case} base={base:?} x={x:?} y={y:?}"
+        );
+        // Equal names fall back to byte order of the texts, still swap-stable.
+        let forward = merge_markdown(&base, &x, &y, ("dev", "dev"));
+        let swapped = merge_markdown(&base, &y, &x, ("dev", "dev"));
+        assert_eq!(forward, swapped, "equal names case={case}");
     }
 }
 
@@ -744,7 +864,7 @@ fn clash_cases_keep_both_versions() {
     assert_eq!(found[0].first, "See [[Other]].");
     assert_eq!(found[0].second, "See [[Third]].");
 
-    // A list item both sides changed differently keeps both items (block pair).
+    // A list item both sides changed differently clashes inside the item only.
     let out = merge_markdown(
         "# T\n\n- uno\n- two\n",
         "# T\n\n- eins\n- two\n",
@@ -753,8 +873,13 @@ fn clash_cases_keep_both_versions() {
     );
     let found = find_clashes(&out.text);
     assert_eq!(found.len(), 1, "{}", out.text);
-    assert!(found[0].first.contains("- eins"), "{}", out.text);
-    assert!(found[0].second.contains("- un"), "{}", out.text);
+    assert_eq!(found[0].first, "eins");
+    assert_eq!(found[0].second, "un");
+    assert!(
+        out.text.contains("- <!-- delu-clash -->eins"),
+        "{}",
+        out.text
+    );
 
     // Different items inserted at the same anchor are kept both, clean.
     let out = merge_markdown(
@@ -832,11 +957,12 @@ fn mark_round_trips_and_orphans_are_content() {
         "second\n<!-- delu-clash-also -->\nstill second"
     );
 
-    // A second open inside a pair is content of the first version.
+    // A second open starts a nested pair (matching is nesting-aware, M1); the
+    // outer open is then unpaired here and reads as an ordinary comment.
     let text = "<!-- delu-clash -->\nfirst\n<!-- delu-clash -->\nmore first\n<!-- delu-clash-also -->\nsecond\n<!-- /delu-clash -->\n";
     let found = find_clashes(text);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].first, "first\n<!-- delu-clash -->\nmore first");
+    assert_eq!(found[0].first, "more first");
     assert_eq!(found[0].second, "second");
 }
 
@@ -864,5 +990,395 @@ fn property_clash_carries_the_other_entry_verbatim() {
         out.text.contains("bio: line one\n  line ours\n---\n"),
         "{}",
         out.text
+    );
+}
+
+// ---- independent-review regressions (findings H2, H3, M1, M2, M3, M6, L1, L4) ----
+
+#[test]
+fn fence_clash_keeps_both_fences_and_following_text_visible() {
+    use delu_sync::find_clashes;
+    for (base, ours, theirs) in [
+        (
+            "~~~\ncode x\n~~~\n\nafter\n",
+            "~~~\ncode y\n~~~\n\nafter\n",
+            "~~~\ncode z\n~~~\n\nafter\n",
+        ),
+        (
+            "Text.\n```\nx = 1\n```\n",
+            "Text.\n```\nx = 2\n```\n",
+            "Text.\n```\nx = 3\n```\n",
+        ),
+    ] {
+        let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+        let found = find_clashes(&out.text);
+        assert_eq!(found.len(), 1, "{}", out.text);
+        assert!(
+            found[0].first.contains("code y") || found[0].first.contains("x = 2"),
+            "{}",
+            out.text
+        );
+        assert!(
+            found[0].second.contains("code z") || found[0].second.contains("x = 3"),
+            "{}",
+            out.text
+        );
+        // The following text is its own block again, not swallowed into a fence.
+        let doc = delu_md::parse(&out.text);
+        assert!(
+            doc.blocks()
+                .iter()
+                .any(|b| b.text == "after" || b.text == "Text."),
+            "following text visible: {:?}",
+            doc.blocks()
+                .iter()
+                .map(|b| b.text.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            out.text.matches("```").count() % 2,
+            0,
+            "backtick fences balanced: {}",
+            out.text
+        );
+    }
+}
+
+#[test]
+fn heading_quote_and_pipeless_table_clashes_keep_block_form() {
+    use delu_sync::find_clashes;
+    // Heading: both headings stay headings inside a block pair.
+    let out = merge_markdown("# Title\n", "# Mine\n", "# Yours\n", ("laptop", "phone"));
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert_eq!(found[0].first, "# Mine");
+    assert_eq!(found[0].second, "# Yours");
+    // Block form: the open token owns its line, the heading its own line after it.
+    assert!(
+        out.text.contains("<!-- delu-clash -->\n# Mine\n"),
+        "{}",
+        out.text
+    );
+    // Blockquote: markers stay with their versions.
+    let out = merge_markdown(
+        "> quoted words here.\n",
+        "> mine words here.\n",
+        "> yours words here.\n",
+        ("laptop", "phone"),
+    );
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert!(found[0].first.starts_with("> mine"), "{}", out.text);
+    assert!(found[0].second.starts_with("> yours"), "{}", out.text);
+    assert!(
+        out.text
+            .contains("<!-- delu-clash -->\n> mine words here.\n"),
+        "{}",
+        out.text
+    );
+    // Pipeless GFM table: both whole tables kept.
+    let out = merge_markdown(
+        "a | b\n--|--\n1 | 2\n",
+        "a | b\n--|--\n9 | 2\n",
+        "a | b\n--|--\n8 | 2\n",
+        ("laptop", "phone"),
+    );
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert!(found[0].first.contains("9 | 2"), "{}", out.text);
+    assert!(found[0].second.contains("8 | 2"), "{}", out.text);
+    assert!(
+        out.text.contains("<!-- delu-clash -->\na | b\n"),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
+fn neighbouring_block_edits_compose_without_duplication() {
+    // H3: alternating edits on adjacent paragraphs merge clean per block.
+    let para = |i: usize, ours: bool, theirs: bool| {
+        let mut words: Vec<String> = (0..60).map(|j| format!("p{i}w{j}")).collect();
+        if ours {
+            words[0] = format!("ours{i}");
+        }
+        if theirs {
+            words[25] = format!("theirs{i}");
+        }
+        words.join(" ")
+    };
+    let base = (0..20)
+        .map(|i| para(i, false, false))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+        + "\n";
+    let ours = (0..20)
+        .map(|i| para(i, i % 2 == 0, false))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+        + "\n";
+    let theirs = (0..20)
+        .map(|i| para(i, false, i % 2 == 1))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+        + "\n";
+    let out = merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    assert!(
+        out.is_clean(),
+        "conflicts: {:?}\n{}",
+        out.conflicts,
+        out.text
+    );
+    assert!(
+        out.text.contains("ours0") && out.text.contains("theirs1"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text.len() < base.len() + 200,
+        "no duplication: {} vs {}",
+        out.text.len(),
+        base.len()
+    );
+}
+
+#[test]
+fn ten_thousand_word_merge_composes_per_block() {
+    // §9 case shape: different words changed on both sides in every paragraph.
+    let para = |i: usize, ours: bool, theirs: bool| {
+        let mut words: Vec<String> = (0..50).map(|j| format!("p{i}w{j}")).collect();
+        if ours {
+            words[0] = format!("O{i}");
+        }
+        if theirs {
+            words[25] = format!("T{i}");
+        }
+        words.join(" ")
+    };
+    let at = |o: bool, t: bool| {
+        (0..200)
+            .map(|i| para(i, o, t))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+            + "\n"
+    };
+    let out = merge_markdown(
+        &at(false, false),
+        &at(true, false),
+        &at(false, true),
+        ("laptop", "phone"),
+    );
+    assert!(out.is_clean(), "conflicts: {}", out.conflicts.len());
+    assert!(
+        out.text.contains("O0") && out.text.contains("T199"),
+        "edges kept"
+    );
+}
+
+#[test]
+fn both_created_same_path_is_clash_marked() {
+    use delu_sync::find_clashes;
+    let out = merge_markdown("", "Mine.\n", "Yours.\n", ("laptop", "phone"));
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert_eq!(
+        (found[0].first.as_str(), found[0].second.as_str()),
+        ("Mine.", "Yours.")
+    );
+    let out = merge_markdown("", "- item one\n", "Plain text.\n", ("laptop", "phone"));
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert!(found[0].first.contains("- item one"), "{}", out.text);
+    assert!(found[0].second.contains("Plain text."), "{}", out.text);
+}
+
+#[test]
+fn hand_nested_block_pairs_scan_as_outer_pair() {
+    use delu_sync::find_clashes;
+    // The shape a re-merge of a block clash produces (review M1): the inner
+    // pair is the first version's content; the outer divider comes after it.
+    let text = "<!-- delu-clash -->\n<!-- delu-clash -->\n- a\n- x2\n<!-- delu-clash-also -->\n- a\n- x3\n<!-- /delu-clash -->\n\n<!-- delu-clash-also -->\n- a\n- y\n<!-- /delu-clash -->\n";
+    let found = find_clashes(text);
+    assert!(!found.is_empty(), "{text}");
+    assert!(
+        found[0].first.contains("<!-- delu-clash -->") && found[0].first.contains("- x3"),
+        "outer first carries the inner pair: {:?}",
+        found[0].first
+    );
+    assert_eq!(found[0].second, "- a\n- y");
+}
+
+#[test]
+fn list_item_clash_keeps_other_items_once() {
+    use delu_sync::find_clashes;
+    let base = "# T\n\n- one\n- two\n- three\n- four\n- five\n";
+    let ours = base.replace("- three", "- trois");
+    let theirs = base.replace("- three", "- tres");
+    let out = merge_markdown(base, &ours, &theirs, ("laptop", "phone"));
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert!(found[0].first.contains("trois"), "{}", out.text);
+    assert!(found[0].second.contains("tres"), "{}", out.text);
+    for item in ["one", "two", "four", "five"] {
+        assert_eq!(
+            out.text.matches(&format!("- {item}\n")).count(),
+            1,
+            "{item}: {}",
+            out.text
+        );
+    }
+}
+
+#[test]
+fn frontmatter_list_duplicates_keep_their_count() {
+    let base = "---\ntags: [a, a, b]\n---\n\nBody.\n";
+    let ours = "---\ntags: [a, a, b, c]\n---\n\nBody.\n";
+    let theirs = "---\ntags: [a, a, b, d]\n---\n\nBody.\n";
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+    assert!(out.text.contains("tags: [a, a, b, c, d]"), "{}", out.text);
+}
+
+#[test]
+fn nested_clash_pairs_scan_outer_first() {
+    use delu_sync::find_clashes;
+    // Merge-produced nesting: edit inside each version of a block clash.
+    let first = merge_markdown(
+        "# Head\n\nstart\n",
+        "# Mine\n\nstart\n",
+        "# Yours\n\nstart\n",
+        ("laptop", "phone"),
+    );
+    assert_eq!(first.conflicts.len(), 1, "{}", first.text);
+    let mut ours2 = first.text.clone();
+    ours2 = ours2.replacen("Mine", "Mine edited", 1);
+    let mut theirs2 = first.text.clone();
+    theirs2 = theirs2.replacen("Yours", "Yours edited", 1);
+    let out = merge_markdown(&first.text, &ours2, &theirs2, ("laptop", "phone"));
+    let found = find_clashes(&out.text);
+    assert!(!found.is_empty(), "{}", out.text);
+    // The outer pair (earliest open) carries both edited versions whole.
+    assert!(
+        found[0].first.contains("Mine edited"),
+        "first={:?}\n{}",
+        found[0].first,
+        out.text
+    );
+    assert!(
+        found[0].second.contains("Yours edited"),
+        "second={:?}\n{}",
+        found[0].second,
+        out.text
+    );
+}
+
+#[test]
+fn sentence_separator_follows_the_taken_side() {
+    // L1: ours changed the separator after sentence 1 to a newline; when its
+    // sentence is taken, the newline survives.
+    let out = merge_markdown(
+        "One two. Three four.\n",
+        "One 2.\nThree four.\n",
+        "One two! Three five.\n",
+        ("laptop", "phone"),
+    );
+    assert!(
+        out.text.contains("<!-- /delu-clash -->\nThree five."),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
+fn property_pair_is_followed_by_one_blank_line() {
+    let base = "---\ntitle: A\n---\n\nBody.\n";
+    let ours = "---\ntitle: B\n---\n\nBody.\n";
+    let theirs = "---\ntitle: C\n---\n\nBody.\n";
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+    assert!(
+        out.text.contains("<!-- /delu-clash -->\n\nBody.\n"),
+        "{}",
+        out.text
+    );
+    assert!(!out.text.contains("\n\n\n\n"), "{}", out.text);
+}
+
+/// §9 budget: a 10,000-word note with 10% of words changed on both sides at
+/// different words merges cleanly within 100 ms native release. Timed in
+/// release (`--release --ignored`); debug timings are not a verdict.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ignored perf test times the merge; test-only code, never in the wasm build"
+)]
+#[ignore = "perf: run in release"]
+fn merge_10k_word_note_within_budget() {
+    use std::time::Instant;
+    let para = |i: usize, ours: bool, theirs: bool| {
+        let mut words: Vec<String> = (0..50).map(|j| format!("p{i}w{j}")).collect();
+        if ours {
+            for j in [0, 10, 20, 30, 40] {
+                words[j] = format!("O{i}x{j}");
+            }
+        }
+        if theirs {
+            for j in [5, 15, 25, 35, 45] {
+                words[j] = format!("T{i}x{j}");
+            }
+        }
+        words.join(" ")
+    };
+    let at = |o: bool, t: bool| {
+        (0..200)
+            .map(|i| para(i, o, t))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+            + "\n"
+    };
+    let (base, ours, theirs) = (at(false, false), at(true, false), at(false, true));
+    let run = || merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    let out = run();
+    assert!(out.is_clean(), "disjoint word edits compose");
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..10 {
+        let t = Instant::now();
+        run();
+        best = best.min(t.elapsed());
+    }
+    assert!(
+        best <= std::time::Duration::from_millis(100),
+        "10k-word merge: {best:?} over 100 ms"
+    );
+}
+
+/// §9 budget and review H4: ~550 KB as 50,000 short paragraphs rewritten on
+/// both sides stays within 500 ms native release (was 178 s through the
+/// quadratic block diff; the bounded diff plus per-block re-merge is linear).
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ignored perf test times the merge; test-only code, never in the wasm build"
+)]
+#[ignore = "perf: run in release"]
+fn merge_many_short_paragraphs_within_budget() {
+    use std::time::Instant;
+    let at = |mark: &str| {
+        (0..50_000)
+            .map(|i| format!("kada {mark}{i} word\n"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let (base, ours, theirs) = (at("b"), at("o"), at("t"));
+    let run = || merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    let out = run();
+    assert_eq!(out.conflicts.len(), 50_000, "every paragraph clashes");
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..5 {
+        let t = Instant::now();
+        run();
+        best = best.min(t.elapsed());
+    }
+    assert!(
+        best <= std::time::Duration::from_millis(500),
+        "50k-paragraph merge: {best:?} over 500 ms"
     );
 }

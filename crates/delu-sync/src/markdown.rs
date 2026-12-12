@@ -200,6 +200,21 @@ fn clash_property(entry: &str, eol: &str) -> String {
     format!("{CLASH_OPEN}{eol}{entry}{eol}{CLASH_CLOSE}")
 }
 
+/// The block clash pair around two whole texts, in device-name order (byte
+/// order of the texts when the names are equal): the §4 form for non-Markdown
+/// text files, whose merged word pass found a clash.
+pub(crate) fn clash_pair_text(ours: &str, theirs: &str, names: (&str, &str)) -> String {
+    let (first, second) = if names.1 < names.0 || (names.0 == names.1 && theirs < ours) {
+        (theirs, ours)
+    } else {
+        (ours, theirs)
+    };
+    let eol = first_eol(first)
+        .or_else(|| first_eol(second))
+        .unwrap_or(Eol::Lf);
+    clash_block(first, second, eol.as_str())
+}
+
 /// Byte ranges of the sentences in `text`: a sentence ends at `.`, `!`, `?` or
 /// `。` followed by whitespace or the end of the text (the rule `pick` groups
 /// by). Ranges exclude the whitespace between sentences.
@@ -243,29 +258,31 @@ fn slice_of<'a>(s: &'a str, r: &Range<usize>) -> &'a str {
     s.get(r.clone()).unwrap_or_default()
 }
 
+/// Whether `text` parses as exactly one paragraph block. The sentence step
+/// takes only these: every other block kind (heading, fence, quote, table,
+/// list, HTML) keeps a block pair, so a clash mark can never split or wrap a
+/// block construct (review H2).
+fn single_paragraph(text: &str) -> bool {
+    let doc = delu_md::parse(text);
+    doc.blocks().len() == 1
+        && matches!(
+            doc.blocks().first().map(|b| &b.kind),
+            Some(delu_md::BlockKind::Paragraph)
+        )
+}
+
 /// Sentence-merged chunk text (§3.2 step 2), or `None` when the sentence step
-/// does not apply: the chunk is not one paragraph-sized piece (blank lines,
-/// list items, tables and code fences keep the block clash), or the sides
-/// have different sentence counts. A sentence changed on one side takes that
-/// side; the same sentence changed differently on both sides becomes an
-/// inline clash pair. Whitespace between sentences keeps the base bytes.
+/// does not apply: the chunk is not a single paragraph on every side, or the
+/// sides have different sentence counts. A sentence changed on one side takes
+/// that side; the same sentence changed differently on both sides becomes an
+/// inline clash pair. Whitespace between sentences keeps the taken side's bytes.
 fn sentence_merge(base: &str, ours: &str, theirs: &str) -> Option<(String, Vec<SentenceClash>)> {
     let (b, o, t) = (
         break_trimmed(base),
         break_trimmed(ours),
         break_trimmed(theirs),
     );
-    let list_line =
-        |line: &str| line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ");
-    let eligible = !b.is_empty()
-        && [b, o, t].iter().all(|s| {
-            !s.contains("\n\n")
-                && !s.contains("\r\n\r\n")
-                && !s.starts_with('|')
-                && !s.starts_with("```")
-                && !list_line(s.lines().next().unwrap_or_default())
-                && !s.lines().skip(1).any(list_line)
-        });
+    let eligible = !b.is_empty() && [b, o, t].iter().all(|s| single_paragraph(s));
     if !eligible {
         return None;
     }
@@ -278,18 +295,29 @@ fn sentence_merge(base: &str, ours: &str, theirs: &str) -> Option<(String, Vec<S
         out.push_str(b.get(..first.start).unwrap_or_default());
     }
     let mut spans = Vec::new();
+    let mut prev_src: Option<(&str, &[Range<usize>])> = None;
     for i in 0..bs.len() {
-        if i > 0 {
-            out.push_str(b.get(bs[i - 1].end..bs[i].start).unwrap_or_default());
-        }
         let range = &bs[i];
         let (bb, oo, tt) = (slice_of(b, range), slice_of(o, &os[i]), slice_of(t, &ts[i]));
+        // The whitespace before this sentence keeps the previous sentence's
+        // taken side's bytes (L1): a side that changed the separator after its
+        // sentence keeps it.
+        if i > 0 {
+            let (src, ranges) = prev_src.unwrap_or((o, &os));
+            out.push_str(
+                src.get(ranges[i - 1].end..ranges[i].start)
+                    .unwrap_or_default(),
+            );
+        }
         if oo == tt {
             out.push_str(oo);
+            prev_src = Some((o, &os));
         } else if oo == bb {
             out.push_str(tt);
+            prev_src = Some((t, &ts));
         } else if tt == bb {
             out.push_str(oo);
+            prev_src = Some((o, &os));
         } else {
             let start = out.len();
             out.push_str(&clash_inline(oo, tt));
@@ -299,10 +327,253 @@ fn sentence_merge(base: &str, ours: &str, theirs: &str) -> Option<(String, Vec<S
                 first: oo.to_string(),
                 second: tt.to_string(),
             });
+            prev_src = Some((o, &os));
         }
     }
-    if let Some(last) = bs.last() {
+    if let Some((src, ranges)) = prev_src
+        && let Some(last) = ranges.last()
+    {
+        out.push_str(src.get(last.end..).unwrap_or_default());
+    }
+    Some((out, spans))
+}
+
+/// The common list marker prefix (through the first space) of three items, if all share it.
+fn common_marker<'a>(base: &'a str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
+    let marker = |s: &'a str| s.get(..s.find(' ')? + 1);
+    let (mb, mo, mt) = (marker(base)?, marker(ours)?, marker(theirs)?);
+    (mb == mo && mo == mt).then_some(mb)
+}
+
+/// List-item merge for one list block (§3.2 list rule, review M6): items align
+/// by index (equal counts only); an item both sides changed merges inside the
+/// item (word, then sentence, else a pair for that item alone) while untouched
+/// items stay once.
+fn list_item_merge(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    names: (&str, &str),
+) -> Option<(String, Vec<SentenceClash>)> {
+    let (b, o, t) = (
+        break_trimmed(base),
+        break_trimmed(ours),
+        break_trimmed(theirs),
+    );
+    let list_ranges = |text: &str| -> Option<Vec<Range<usize>>> {
+        let doc = delu_md::parse(text);
+        let block = doc.blocks().first()?;
+        if doc.blocks().len() != 1 {
+            return None;
+        }
+        match &block.kind {
+            delu_md::BlockKind::List { items, .. } => {
+                let tops: Vec<Range<usize>> = items
+                    .iter()
+                    .filter(|i| i.depth == 0)
+                    .map(|i| i.range.clone())
+                    .collect();
+                (!tops.is_empty()).then_some(tops)
+            }
+            _ => None,
+        }
+    };
+    let (bi, oi, ti) = (list_ranges(b)?, list_ranges(o)?, list_ranges(t)?);
+    if bi.is_empty() || oi.len() != bi.len() || ti.len() != bi.len() {
+        return None;
+    }
+    let eol = first_eol(b)
+        .or_else(|| first_eol(o))
+        .or_else(|| first_eol(t))
+        .unwrap_or(Eol::Lf);
+    let mut out = String::new();
+    if let Some(first) = bi.first() {
+        out.push_str(b.get(..first.start).unwrap_or_default());
+    }
+    let mut spans = Vec::new();
+    for i in 0..bi.len() {
+        if i > 0 {
+            out.push_str(b.get(bi[i - 1].end..bi[i].start).unwrap_or_default());
+        }
+        let (b1, o1, t1) = (
+            slice_of(b, &bi[i]),
+            slice_of(o, &oi[i]),
+            slice_of(t, &ti[i]),
+        );
+        let start = out.len();
+        if o1 == t1 {
+            out.push_str(o1);
+            continue;
+        }
+        if o1 == b1 {
+            out.push_str(t1);
+            continue;
+        }
+        if t1 == b1 {
+            out.push_str(o1);
+            continue;
+        }
+        let (piece, subs) = submerge_item(b1, o1, t1, names, eol);
+        out.push_str(&piece);
+        for s in subs {
+            spans.push(SentenceClash {
+                range: start + s.range.start..start + s.range.end,
+                base: s.base,
+                first: s.first,
+                second: s.second,
+            });
+        }
+    }
+    if let Some(last) = bi.last() {
         out.push_str(b.get(last.end..).unwrap_or_default());
+    }
+    Some((out, spans))
+}
+
+/// One item both sides changed differently: word merge inside the item, then
+/// sentence merge, else a pair for this item alone (the shared marker stays
+/// outside the inner tries).
+fn submerge_item(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    names: (&str, &str),
+    eol: Eol,
+) -> (String, Vec<SentenceClash>) {
+    let prefix = common_marker(base, ours, theirs);
+    let (bp, op, tp) = match prefix {
+        Some(p) => (
+            base.get(p.len()..).unwrap_or_default(),
+            ours.get(p.len()..).unwrap_or_default(),
+            theirs.get(p.len()..).unwrap_or_default(),
+        ),
+        None => (base, ours, theirs),
+    };
+    let with_prefix = |body: String| match prefix {
+        Some(p) => format!("{p}{body}"),
+        None => body,
+    };
+    if let Some(merged) = merge_words(bp, op, tp, names) {
+        return (with_prefix(merged), Vec::new());
+    }
+    if let Some((merged, subs)) = sentence_merge(bp, op, tp) {
+        let off = prefix.map_or(0, str::len);
+        let spans = subs
+            .into_iter()
+            .map(|s| SentenceClash {
+                range: off + s.range.start..off + s.range.end,
+                base: s.base,
+                first: s.first,
+                second: s.second,
+            })
+            .collect();
+        return (with_prefix(merged), spans);
+    }
+    let text = clash_block(ours, theirs, eol.as_str());
+    let span = SentenceClash {
+        range: 0..text.len(),
+        base: break_trimmed(base).to_string(),
+        first: break_trimmed(ours).to_string(),
+        second: break_trimmed(theirs).to_string(),
+    };
+    (text, vec![span])
+}
+
+/// One aligned block triple: word merge, then sentence, then list items, else
+/// a block pair for this block alone. An empty base block both sides filled
+/// always pairs (never concatenates unmarked).
+fn submerge_block(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    names: (&str, &str),
+    eol: Eol,
+) -> (String, Vec<SentenceClash>) {
+    if !break_trimmed(base).is_empty() {
+        if let Some(merged) = merge_words(base, ours, theirs, names) {
+            return (merged, Vec::new());
+        }
+        if let Some(done) = sentence_merge(base, ours, theirs) {
+            return done;
+        }
+        if let Some(done) = list_item_merge(base, ours, theirs, names) {
+            return done;
+        }
+    }
+    let text = clash_block(ours, theirs, eol.as_str());
+    let span = SentenceClash {
+        range: 0..text.len(),
+        base: break_trimmed(base).to_string(),
+        first: break_trimmed(ours).to_string(),
+        second: break_trimmed(theirs).to_string(),
+    };
+    (text, vec![span])
+}
+
+/// Per-block re-merge of one conflict group (review H3): when the group aligns
+/// block-for-block, each block triple merges on its own instead of one
+/// whole-span clash duplicating the run. `None` when block counts differ.
+fn block_pair_merge(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    names: (&str, &str),
+) -> Option<(String, Vec<SentenceClash>)> {
+    let (b, o, t) = (
+        break_trimmed(base),
+        break_trimmed(ours),
+        break_trimmed(theirs),
+    );
+    let (bd, od, td) = (delu_md::parse(b), delu_md::parse(o), delu_md::parse(t));
+    let (bb, ob, tb) = (bd.blocks(), od.blocks(), td.blocks());
+    if bb.is_empty() || ob.len() != bb.len() || tb.len() != bb.len() {
+        return None;
+    }
+    let eol = first_eol(b)
+        .or_else(|| first_eol(o))
+        .or_else(|| first_eol(t))
+        .unwrap_or(Eol::Lf);
+    let mut out = String::new();
+    out.push_str(b.get(..bb.first()?.range.start).unwrap_or_default());
+    let mut spans = Vec::new();
+    for i in 0..bb.len() {
+        if i > 0 {
+            out.push_str(
+                b.get(bb.get(i - 1)?.range.end..bb.get(i)?.range.start)
+                    .unwrap_or_default(),
+            );
+        }
+        let (b1, o1, t1) = (
+            slice_of(b, &bb.get(i)?.range),
+            slice_of(o, &ob.get(i)?.range),
+            slice_of(t, &tb.get(i)?.range),
+        );
+        let start = out.len();
+        if o1 == t1 {
+            out.push_str(o1);
+            continue;
+        }
+        if o1 == b1 {
+            out.push_str(t1);
+            continue;
+        }
+        if t1 == b1 {
+            out.push_str(o1);
+            continue;
+        }
+        let (piece, subs) = submerge_block(b1, o1, t1, names, eol);
+        out.push_str(&piece);
+        for s in subs {
+            spans.push(SentenceClash {
+                range: start + s.range.start..start + s.range.end,
+                base: s.base,
+                first: s.first,
+                second: s.second,
+            });
+        }
+    }
+    if let Some(last) = bb.last() {
+        out.push_str(b.get(last.range.end..).unwrap_or_default());
     }
     Some((out, spans))
 }
@@ -327,6 +598,7 @@ fn property_clashes(
     head_open: &mut bool,
     key_conflicts: Vec<KeyConflict>,
     layout: &NoteLayout<'_>,
+    body_breaks: usize,
 ) -> Vec<ConflictRegion> {
     let mut conflicts = Vec::new();
     if key_conflicts.is_empty() {
@@ -335,12 +607,16 @@ fn property_clashes(
     let eol = head_eol(layout);
     text.push_str(eol.as_str());
     *head_open = false;
-    for KeyConflict {
-        key,
-        base,
-        ours,
-        theirs,
-    } in key_conflicts
+    let total = key_conflicts.len();
+    for (
+        idx,
+        KeyConflict {
+            key,
+            base,
+            ours,
+            theirs,
+        },
+    ) in key_conflicts.into_iter().enumerate()
     {
         let start = text.len();
         text.push_str(&clash_property(&theirs, eol.as_str()));
@@ -351,14 +627,82 @@ fn property_clashes(
             theirs,
             range: start..text.len(),
         });
-        text.push_str(eol.as_str());
-        // A blank line separates property pairs from each other and from the
-        // body (B10 C03-07).
-        text.push_str(eol.as_str());
+        if idx + 1 < total {
+            // A blank line separates property pairs from each other (B10 C03-07).
+            text.push_str(eol.as_str());
+            text.push_str(eol.as_str());
+        } else {
+            // One blank line before the body: top up the body's own leading
+            // breaks instead of stacking more on them (L4).
+            for _ in 0..2usize.saturating_sub(body_breaks.min(2)) {
+                text.push_str(eol.as_str());
+            }
+        }
     }
     conflicts
 }
 
+/// Both sides created the body (empty base): one clash pair around both whole
+/// texts (§5) instead of concatenating them unmarked. Writes it into `text`
+/// and returns true when it handled the body.
+fn empty_base_clash(
+    text: &mut String,
+    conflicts: &mut Vec<ConflictRegion>,
+    po: &Parts<'_>,
+    pt: &Parts<'_>,
+    head_open: &mut bool,
+    after_head_eol: &str,
+    body_eol: Eol,
+) -> bool {
+    if po.segments.is_empty() || pt.segments.is_empty() {
+        return false;
+    }
+    let (o_body, t_body): (String, String) = (po.segments.concat(), pt.segments.concat());
+    let breaks: String = leading_ws(&o_body)
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\r'))
+        .collect();
+    if *head_open {
+        if breaks.is_empty() {
+            text.push_str(after_head_eol);
+        }
+        *head_open = false;
+    }
+    text.push_str(&breaks);
+    let eol = Eol::before(text, text.len())
+        .or_else(|| first_eol(&o_body).or_else(|| first_eol(&t_body)))
+        .unwrap_or(body_eol);
+    let start = text.len();
+    text.push_str(&clash_block(&o_body, &t_body, eol.as_str()));
+    conflicts.push(ConflictRegion {
+        location: ConflictLocation::Body,
+        base: String::new(),
+        ours: break_trimmed(&o_body).to_string(),
+        theirs: break_trimmed(&t_body).to_string(),
+        range: start..text.len(),
+    });
+    true
+}
+
+/// A blank line must follow a clash pair or the next block would join it:
+/// top up the next clean piece's leading breaks to two.
+fn blank_after_clash(text: &mut String, chunks: &[Chunk<'_>], n: usize, eol: Eol) {
+    let next = chunks.get(n + 1).and_then(|c| match c {
+        Chunk::Clean(v) => v.iter().find(|s| !s.is_empty()).copied(),
+        Chunk::Conflict { .. } => None,
+    });
+    if let Some(next) = next
+        && !next.trim().is_empty()
+    {
+        let breaks = leading_ws(next).matches('\n').count();
+        for _ in breaks..2 {
+            text.push_str(eol.as_str());
+        }
+    }
+}
+
+// Reason: one loop over clean/conflict chunks with per-chunk text building; splitting it would scatter the merge table.
+#[allow(clippy::too_many_lines)]
 fn merge_same_eol(base: &str, ours: &str, theirs: &str, names: (&str, &str)) -> MergeOutcome {
     let (lb, lo, lt) = (locate(base), locate(ours), locate(theirs));
     let (pb, po, pt) = (split(&lb), split(&lo), split(&lt));
@@ -382,8 +726,31 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str, names: (&str, &str)) -> 
     }
     .as_str()
     .to_string();
-    let mut conflicts = property_clashes(&mut text, &mut head_open, key_conflicts, po.layout);
+    let body_breaks = po
+        .segments
+        .first()
+        .map_or(0, |s| leading_ws(s).matches('\n').count());
+    let mut conflicts = property_clashes(
+        &mut text,
+        &mut head_open,
+        key_conflicts,
+        po.layout,
+        body_breaks,
+    );
     let body_eol = po.layout.neighbour_eol(po.layout.body_start.0);
+    if pb.segments.is_empty()
+        && empty_base_clash(
+            &mut text,
+            &mut conflicts,
+            &po,
+            &pt,
+            &mut head_open,
+            &after_head_eol,
+            body_eol,
+        )
+    {
+        return MergeOutcome { text, conflicts };
+    }
     // Sides are already in device-name order (canonicalised in merge_markdown).
     let chunks = merge3(&pb.segments, &po.segments, &pt.segments, true);
     for (n, chunk) in chunks.iter().enumerate() {
@@ -415,9 +782,12 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str, names: (&str, &str)) -> 
                     head_open = false;
                 }
                 text.push_str(&breaks);
-                // Sentence step (§3.2 step 2): neighbours in different sentences
-                // compose, and a sentence both sides changed becomes an inline pair.
-                if let Some((merged, spans)) = sentence_merge(&b, &o, &t) {
+                // Sentence step (§3.2 step 2), then per-block re-merge (H3): neighbours
+                // in different sentences or blocks compose, and a sentence both sides
+                // changed becomes an inline pair.
+                if let Some((merged, spans)) =
+                    sentence_merge(&b, &o, &t).or_else(|| block_pair_merge(&b, &o, &t, names))
+                {
                     let chunk_start = text.len();
                     text.push_str(&merged);
                     let trail_len = b.len() - b.trim_end_matches(['\r', '\n']).len();
@@ -439,20 +809,7 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str, names: (&str, &str)) -> 
                 let start = text.len();
                 text.push_str(&clash_block(&o, &t, eol.as_str()));
                 let range = start..text.len();
-                // A clash pair must be followed by a blank line or the next block would join it.
-                let next = chunks.get(n + 1).and_then(|c| match c {
-                    Chunk::Clean(v) => v.iter().find(|s| !s.is_empty()).copied(),
-                    Chunk::Conflict { .. } => None,
-                });
-                match next {
-                    Some(next) if !next.trim().is_empty() => {
-                        let breaks = leading_ws(next).matches('\n').count();
-                        for _ in breaks..2 {
-                            text.push_str(eol.as_str());
-                        }
-                    }
-                    _ => {}
-                }
+                blank_after_clash(&mut text, &chunks, n, eol);
                 conflicts.push(ConflictRegion {
                     location: ConflictLocation::Body,
                     base: b.trim_matches(['\r', '\n']).to_string(),
