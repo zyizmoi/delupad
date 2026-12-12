@@ -1047,6 +1047,21 @@ impl Workspace {
             .unwrap_or_else(|| "Notes".into())
     }
 
+    /// The phone Back chevron's label (owner, 12 Dec 2026): `Some` only when history
+    /// holds a real Back entry to step to, unlike [`Self::back_name`], whose
+    /// no-history fallback names the default page. The phone draws no control at
+    /// all with nothing behind it, where the desktop arrow stays greyed on the
+    /// fallback. The place is named as the desktop arrow names it.
+    pub(crate) fn back_entry_label(&self) -> Option<String> {
+        let place = self.nav.peek(Dir::Back, |p| self.nav_exists(p))?;
+        let title = self.place_title(place);
+        Some(if title.is_empty() {
+            "Back".into()
+        } else {
+            format!("Back to {title}")
+        })
+    }
+
     #[cfg_attr(
         not(any(target_os = "android", test)),
         allow(dead_code, reason = "the Android Back enablement sync reads it")
