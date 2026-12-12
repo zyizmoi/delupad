@@ -194,6 +194,50 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
             _ => {}
         }),
     );
+    subs.push(
+        cx.subscribe(&delu_server_own, |w, f, ev: &TextFieldEvent, cx| {
+            if matches!(ev, TextFieldEvent::Changed) {
+                let t = f.read(cx).text.trim().to_owned();
+                let _ = prefs::update(|p| p.delu_server_own = t);
+                w.sync_poke();
+                cx.notify();
+            }
+        }),
+    );
+    subs.push(
+        cx.subscribe(&delu_secret, |w, f, ev: &TextFieldEvent, cx| match ev {
+            TextFieldEvent::Submit => {
+                let t = f.read(cx).text.trim().to_owned();
+                if !t.is_empty() {
+                    let prefs_now = prefs::get();
+                    let host = super::dsync::host_of(&prefs_now.delu_server_origin())
+                        .unwrap_or_else(|| "delu-sync.example.workers.dev".to_owned());
+                    w.sync
+                        .native
+                        .secrets
+                        .get_or_insert_with(Secrets::open)
+                        .set_creation_secret(&host, &t);
+                    w.show_toast("Creation secret saved for this server", cx);
+                }
+                f.update(cx, |f, cx| f.set_text("", cx));
+                cx.global_mut::<SyncUi>().editing_secret = false;
+                cx.notify();
+            }
+            TextFieldEvent::Cancel => {
+                f.update(cx, |f, cx| f.set_text("", cx));
+                cx.global_mut::<SyncUi>().editing_secret = false;
+                cx.notify();
+            }
+            _ => {}
+        }),
+    );
+    subs.push(
+        cx.subscribe(&delu_delete, |w, _f, ev: &TextFieldEvent, cx| {
+            if matches!(ev, TextFieldEvent::Changed) {
+                w.dsync_delete_typed(cx);
+            }
+        }),
+    );
     cx.set_global(SyncUi {
         remote,
         user,
