@@ -33,13 +33,88 @@ pub(crate) fn sync_once(
     let vault = GitVault::open_or_init(&t.root, GitConfig::new(t.device.clone()))?;
     vault.set_remote(&t.remote)?;
     let date = civil_date(now_secs);
+    let root = t.root.clone();
+    let on_clash = move |path: &str, our: &str, local: &[u8], their: &str, remote: &[u8]| {
+        snapshot_clash_pair(&root, path, our, local, their, remote);
+    };
     vault.sync(
         creds,
         &SyncContext {
             now_secs,
             date: &date,
+            on_clash: Some(&on_clash),
         },
     )
+}
+
+/// Snapshots both sides of one clash into the note's version history, labelled
+/// with each device's name, so History can offer the pair for review (§7).
+/// Best-effort: a failure here never fails the sync — the clash pair itself
+/// is already in the note.
+fn snapshot_clash_pair(
+    root: &std::path::Path,
+    path: &str,
+    our: &str,
+    local: &[u8],
+    their: &str,
+    remote: &[u8],
+) {
+    let Some(id) = clash_note_id(root, path) else {
+        return;
+    };
+    let internal = root.join(delu_doc::store::INTERNAL);
+    let now = delu_doc::time::now_ms();
+    for (bytes, device) in [(local, our), (remote, their)] {
+        let before: std::collections::HashSet<String> =
+            delu_doc::versions::list(&internal, &id, false)
+                .iter()
+                .map(|v| v.name.clone())
+                .collect();
+        if delu_doc::versions::snapshot_bytes(
+            &internal,
+            &id,
+            "md",
+            bytes,
+            now,
+            delu_doc::versions::DEFAULT_LIMIT,
+            true,
+        )
+        .is_err()
+        {
+            continue;
+        }
+        if let Some(newest) = delu_doc::versions::list(&internal, &id, false)
+            .into_iter()
+            .find(|v| !before.contains(&v.name))
+        {
+            let _ =
+                delu_doc::versions::set_label(&internal, &id, &newest.name, Some(device), false);
+        }
+    }
+}
+
+/// The note id the library index holds for `rel`, from either layout's index file.
+fn clash_note_id(root: &std::path::Path, rel: &str) -> Option<String> {
+    for index in [
+        root.join(delu_doc::store::INTERNAL).join("index.json"),
+        root.join("index.json"),
+    ] {
+        let Ok(text) = std::fs::read_to_string(&index) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if let Some(id) = value
+            .get(rel)
+            .and_then(|e| e.get("id"))
+            .and_then(|i| i.as_str())
+            .filter(|i| !i.is_empty())
+        {
+            return Some(id.to_string());
+        }
+    }
+    None
 }
 
 #[cfg(test)]

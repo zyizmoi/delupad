@@ -366,6 +366,12 @@ impl GitVault {
             // the attributes file, say): take theirs as it is, without a merge commit.
             return self.fast_forward(&theirs, report);
         }
+        report.clashes = merged.clashes.iter().map(|(p, _, _)| p.clone()).collect();
+        if let Some(on_clash) = ctx.on_clash {
+            for (path, local, remote) in &merged.clashes {
+                on_clash(path, our_device, local, &their_device, remote);
+            }
+        }
         let tree = self.repo.find_tree(merged.tree)?;
         let sig = self.signature(ctx.now_secs)?;
         let message = format!("Merge changes from {their_device}");
@@ -374,7 +380,6 @@ impl GitVault {
             .commit(None, &sig, &sig, &message, &tree, &[&ours, &theirs])?;
         self.checkout_and_move(&tree, id, "merge")?;
         report.pulled = Pulled::Merged;
-        report.clashes.clone_from(&merged.clashes);
         absorb(report, merged.paths, merged.conflicts);
         Ok(())
     }
