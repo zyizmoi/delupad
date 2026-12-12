@@ -38,7 +38,10 @@ pub(crate) fn demo_note_count() -> usize {
 
 /// Any entry but the lock file means an existing library, even if all
 /// documents were deleted (`.delu/library/` keeps its index); a pending directory is
-/// a first launch to finish. Other hidden files (`.DS_Store`) are not a library.
+/// a first launch to finish. Other hidden files (`.DS_Store`) are not a library,
+/// and neither is `logs/`: the app log's own scaffolding, which logging creates
+/// before the seed check whenever `DELU_LOG_DIR` points into the library (the
+/// release self-test does; counting it skipped the demo seed, sanity P2).
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
     if root.join(PENDING).fs_exists() {
@@ -51,7 +54,7 @@ pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
         || fs::read_dir(root)?.any(|e| {
             e.map_or(true, |e| {
                 let n = e.file_name().to_string_lossy().into_owned();
-                !n.starts_with('.') || n == crate::store::ASSETS
+                (!n.starts_with('.') && n != "logs") || n == crate::store::ASSETS
             })
         }))
 }
@@ -424,6 +427,18 @@ mod tests {
         }
         super::initialize(&root).unwrap();
         assert_eq!(docs(&root).len(), 0);
+        let _ = delu_doc::vfs::remove_dir_all(&root);
+    }
+
+    /// The app log's own `logs/` scaffolding in the root is not a library: logging
+    /// creates it before the seed check when `DELU_LOG_DIR` points into the library
+    /// (the release self-test), and counting it skipped the demo seed (P2).
+    #[test]
+    fn log_scaffolding_alone_is_not_a_library() {
+        let root = temp("logonly");
+        delu_doc::vfs::create_dir_all(root.join("logs")).unwrap();
+        super::initialize(&root).unwrap();
+        assert_eq!(docs(&root).len(), 152);
         let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
