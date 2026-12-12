@@ -113,6 +113,32 @@ pub fn hex_decode(text: &str) -> Result<Vec<u8>, Error> {
         .collect()
 }
 
+/// URL-safe base64 without padding: the one wire encoding of the sync
+/// protocol, shared by client, server and tests so the alphabet and
+/// padding can never drift between copies (B10 X03-05).
+///
+/// ```
+/// assert_eq!(delu_crypt::b64_encode(&[0xfb, 0xff]), "-_8");
+/// assert_eq!(delu_crypt::b64_decode("-_8"), Ok(vec![0xfb, 0xff]));
+/// assert!(delu_crypt::b64_decode("+/8=").is_err());
+/// ```
+#[must_use]
+pub fn b64_encode(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Decodes [`b64_encode`] output.
+///
+/// # Errors
+/// [`Error::BadEncoding`] for any malformed input.
+pub fn b64_decode(text: &str) -> Result<Vec<u8>, Error> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(text)
+        .map_err(|_| Error::BadEncoding)
+}
+
 /// Lowercase hex SHA-256 of `bytes` (64 characters).
 ///
 /// ```

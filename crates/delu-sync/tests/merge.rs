@@ -139,21 +139,25 @@ fn identical_insertions_at_same_spot_merge() {
 }
 
 #[test]
-fn different_insertions_at_same_spot_conflict() {
+fn different_insertions_at_same_spot_both_kept() {
+    // §3.3: inserts at one anchor never conflict; ours comes first until device
+    // names reach merge_markdown (slice 2).
     let ours = BASE.replace("Budget is tight.", "Ours first.\n\nBudget is tight.");
     let theirs = BASE.replace("Budget is tight.", "Theirs first.\n\nBudget is tight.");
     let out = merge_markdown(BASE, &ours, &theirs);
-    assert_eq!(out.conflicts.len(), 1);
-    assert!(out.text.contains("Ours first."));
-    assert!(out.text.contains("Theirs first."));
+    assert!(out.is_clean(), "{}", out.text);
+    let ours_at = out.text.find("Ours first.").expect("ours kept");
+    let theirs_at = out.text.find("Theirs first.").expect("theirs kept");
+    assert!(ours_at < theirs_at, "{}", out.text);
     assert!(out.text.ends_with("\n\nBudget is tight.\n"));
 }
 
 #[test]
-fn inserts_in_one_paragraph_at_same_spot_conflict() {
+fn inserts_in_one_paragraph_at_same_spot_both_kept() {
     let base = "Hello world.\n";
     let out = merge_markdown(base, "Hello big world.\n", "Hello small world.\n");
-    assert_eq!(out.conflicts.len(), 1);
+    assert!(out.is_clean(), "{}", out.text);
+    assert_eq!(out.text, "Hello big small world.\n");
 }
 
 #[test]
@@ -329,8 +333,10 @@ fn frontmatter_scalar_conflict_keeps_both_values() {
 fn empty_and_tiny_inputs() {
     assert_eq!(clean("", "a\n", ""), "a\n");
     assert_eq!(clean("", "", "b\n"), "b\n");
+    // Both sides created the whole text: §3.3 inserts at one anchor keep both, clean.
     let out = merge_markdown("", "a\n", "b\n");
-    assert_eq!(out.conflicts.len(), 1);
+    assert!(out.is_clean(), "{}", out.text);
+    assert_eq!(out.text, "a\nb\n");
     assert_eq!(
         clean("x", "x\n\ny", "z\n\nx".trim_start_matches("z\n\n")),
         "x\n\ny"
@@ -488,8 +494,25 @@ fn property_merge_never_loses_a_side() {
             for para in side.split("\n\n").filter(|p| !base.contains(*p)) {
                 let para = para.trim();
                 let unquoted = out.text.replace("\n> ", "\n").replace("\n>\n", "\n\n");
+                // §3.3 same-anchor inserts compose cleanly and can fuse a modified
+                // paragraph into its neighbour; its words must still all appear,
+                // in order (the clash-span form of this property is §10.3, slice 2).
+                let words_in_order = |hay: &str| {
+                    let mut rest = hay;
+                    para.split_whitespace().all(|w| match rest.find(w) {
+                        Some(at) => {
+                            rest = &rest[at + w.len()..];
+                            true
+                        }
+                        None => false,
+                    })
+                };
                 assert!(
-                    para.is_empty() || out.text.contains(para) || unquoted.contains(para),
+                    para.is_empty()
+                        || out.text.contains(para)
+                        || unquoted.contains(para)
+                        || words_in_order(&out.text)
+                        || words_in_order(&unquoted),
                     "lost {para:?}\nbase={base:?}\nx={x:?}\ny={y:?}\nout={:?}",
                     out.text
                 );
@@ -498,15 +521,104 @@ fn property_merge_never_loses_a_side() {
     }
 }
 
-/// Merge asymmetry (found by the prune property leg, inj5): both
-/// sides insert different lines at the same anchor against a
-/// one-line base. One order (superset as `ours`) merges cleanly;
-/// the other (superset as `theirs`) conflicts — the result depends
-/// on which head sorts first, which a merge must never do. Logged
-/// as a separate merge-quality question; NOT fixed in the prune
-/// round (no merge code changes there).
 #[test]
-#[ignore = "merge asymmetry: superset same-chunk insert"]
+fn frontmatter_deleted_on_one_side_keeps_the_fence_line_break() {
+    // B10 C03-01: the merged head ends at `---` with no break; a body from the
+    // side without frontmatter must not glue onto the fence.
+    let base = "---\ntags: [a]\nmood: calm\n---\n\n# Title\n\nText.\n";
+    let deleted = "# Title\n\nText.\n";
+    let edited = base.replace("mood: calm", "mood: happy");
+    for (ours, theirs) in [(deleted, edited.as_str()), (edited.as_str(), deleted)] {
+        let out = merge_markdown(base, ours, theirs);
+        assert!(out.is_clean(), "unexpected conflict in: {}", out.text);
+        assert_eq!(
+            out.text, "---\nmood: happy\n---\n# Title\n\nText.\n",
+            "ours={ours:?} theirs={theirs:?}"
+        );
+        assert_eq!(
+            delu_md::frontmatter_get(&out.text, "mood").as_deref(),
+            Some("happy")
+        );
+    }
+}
+
+#[test]
+fn frontmatter_added_with_first_block_conflict_stays_findable() {
+    // B10 C03-01, conflict arm: the callout after a one-sided head needs the
+    // fence's line break or find_conflicts never sees it.
+    let base = "Milk and eggs.\n";
+    let ours = "Oat milk and eggs.\n";
+    let theirs = "---\ntags: [shop]\n---\nMilk and eggs.\n";
+    let out = merge_markdown(base, ours, theirs);
+    assert_eq!(out.conflicts.len(), 1);
+    assert!(
+        out.text
+            .starts_with("---\ntags: [shop]\n---\n> [!conflict]"),
+        "{}",
+        out.text
+    );
+    assert_eq!(delu_sync::find_conflicts(&out.text).len(), 1);
+    assert!(delu_md::parse(&out.text).frontmatter().is_some());
+}
+
+#[test]
+fn duplicated_frontmatter_key_is_kept_whole_and_reported() {
+    // B10 C03-04: key-by-key merging wrote the first entry twice and dropped
+    // the second; a duplicated key now stays whole and reports a conflict.
+    let base = "---\nnote: first\nnote: second\nmood: calm\n---\n\nBody.\n";
+    let ours = base.replace("mood: calm", "mood: happy");
+    let theirs = base.replace("mood: calm", "mood: tired");
+    let out = merge_markdown(base, &ours, &theirs);
+    let head = out.text.split("\n---\n").next().unwrap_or("");
+    assert_eq!(head.matches("note: first").count(), 1, "{}", out.text);
+    assert!(head.contains("note: second"), "{}", out.text);
+    assert!(
+        out.conflicts
+            .iter()
+            .any(|c| c.location == ConflictLocation::Property("note".into())),
+        "{:?}",
+        out.conflicts
+    );
+}
+
+#[test]
+fn two_property_conflicts_are_separated_by_blank_lines() {
+    // B10 C03-07: back-to-back property callouts render as one blockquote.
+    let base = "---\ntitle: A\nmood: calm\n---\n\nBody.\n";
+    let ours = "---\ntitle: B\nmood: happy\n---\n\nBody.\n";
+    let theirs = "---\ntitle: C\nmood: tired\n---\n\nBody.\n";
+    let out = merge_markdown(base, ours, theirs);
+    assert_eq!(out.conflicts.len(), 2);
+    assert_eq!(delu_sync::find_conflicts(&out.text).len(), 2);
+    assert!(
+        out.text.contains("\n\n> [!conflict] Property"),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
+fn indented_block_conflict_callout_is_findable_and_keeps_indent() {
+    // B10 C03-03: an indented header is invisible to find_conflicts, and
+    // trimming used to drop the first line's indentation on resolve.
+    let base = "# T\n\n    code one\n\nAfter.\n";
+    let ours = "# T\n\n    code ours\n\nAfter.\n";
+    let theirs = "# T\n\n    code theirs\n\nAfter.\n";
+    let out = merge_markdown(base, ours, theirs);
+    assert_eq!(out.conflicts.len(), 1, "{}", out.text);
+    let found = delu_sync::find_conflicts(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    let text = delu_sync::resolve_conflict(&out.text, &found[0], delu_sync::Keep::Both);
+    assert!(text.contains("    code ours"), "{text}");
+    assert!(text.contains("    code theirs"), "{text}");
+}
+
+/// Merge asymmetry (found by the prune property leg, inj5): both sides insert
+/// different lines at the same anchor against a one-line base, and one side's
+/// insert is a prefix of the other's. Fixed by sync-no-conflicts §3.3
+/// (slice 1): a pure-insert group never conflicts, and a prefix loses to the
+/// longer sequence, so both orders merge clean to the superset.
+#[test]
 fn superset_same_chunk_insert_agrees_both_orders() {
     let base = "keep header\n";
     let subset = "keep header\nPR-line-one\n";
@@ -519,4 +631,42 @@ fn superset_same_chunk_insert_agrees_both_orders() {
     );
     assert_eq!(ours_superset.text, superset);
     assert_eq!(theirs_superset.text, superset);
+}
+
+#[test]
+fn property_word_merge_agrees_with_sides_swapped() {
+    // Sync-no-conflicts §10.1 (slice 1, word level): merged bytes are identical
+    // with sides swapped and names swapped with them, seeded like the other
+    // property tests here. The full-note form arrives with device names in
+    // merge_markdown (slice 2).
+    let mut rng = Rng(2024);
+    for _ in 0..200 {
+        let base = note(&mut rng, "\n");
+        let x = edit_note(&mut rng, &base);
+        let y = edit_note(&mut rng, &base);
+        let forward = delu_sync::merge_words(&base, &x, &y, ("laptop", "phone"));
+        let swapped = delu_sync::merge_words(&base, &y, &x, ("phone", "laptop"));
+        assert_eq!(forward, swapped, "base={base:?} x={x:?} y={y:?}");
+        let forward = delu_sync::merge_words(&base, &x, &y, ("phone", "laptop"));
+        let swapped = delu_sync::merge_words(&base, &y, &x, ("laptop", "phone"));
+        assert_eq!(forward, swapped, "base={base:?} x={x:?} y={y:?}");
+    }
+}
+
+#[test]
+fn clash_result_merges_against_itself() {
+    // §10.4: re-merging a clash result against itself is clean and byte-exact,
+    // and a one-sided edit of it merges cleanly either way round.
+    let ours = BASE.replace("Monday", "Tuesday");
+    let theirs = BASE.replace("Monday", "Friday");
+    let out = merge_markdown(BASE, &ours, &theirs);
+    assert_eq!(out.conflicts.len(), 1);
+    let again = merge_markdown(&out.text, &out.text, &out.text);
+    assert!(again.is_clean());
+    assert_eq!(again.text, out.text);
+    let edited = out
+        .text
+        .replace("We leave on Tuesday.", "We leave on Wednesday.");
+    assert_eq!(merge_markdown(&out.text, &edited, &out.text).text, edited);
+    assert_eq!(merge_markdown(&out.text, &out.text, &edited).text, edited);
 }

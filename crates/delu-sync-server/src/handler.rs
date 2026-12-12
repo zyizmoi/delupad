@@ -25,11 +25,10 @@
 //!   method+path combinations (including the later PATCH/DELETE-blob/nudge
 //!   endpoints) answer `404 not_found` in v1.
 
-use base64::Engine as _;
 use delu_crypt::{
-    BlobId, PairContext, PairingId, VaultId, canonical_request, device_fingerprint,
-    device_fingerprint_text, parse_fingerprint_text, parse_nonce_text, verify_enrolment,
-    verify_request, verify_wrap_signature,
+    BlobId, PairContext, PairingId, VaultId, b64_decode as crypt_b64_decode, b64_encode,
+    canonical_request, device_fingerprint, device_fingerprint_text, parse_fingerprint_text,
+    parse_nonce_text, verify_enrolment, verify_request, verify_wrap_signature,
 };
 use delu_ports::RandomSource;
 use hmac::{Hmac, Mac};
@@ -316,14 +315,8 @@ fn rate_limited(retry_after_secs: i64) -> Response {
         .with_header("Retry-After", retry_after_secs.max(1).to_string())
 }
 
-fn b64_encode(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-}
-
 fn b64_decode(text: &str) -> ApiResult<Vec<u8>> {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(text)
-        .map_err(|_| bad_request())
+    crypt_b64_decode(text).map_err(|_| bad_request())
 }
 
 fn decode32(text: &str) -> ApiResult<[u8; 32]> {
@@ -602,9 +595,7 @@ fn create_vault_inner<S: Store>(
         CreationGate::Secret(secret) if secret.is_empty() => return Err(closed()),
         CreationGate::Secret(secret) => {
             let presented = req.header("X-Delu-Creation-Secret").unwrap_or("");
-            let presented_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(presented)
-                .unwrap_or_default();
+            let presented_bytes = crypt_b64_decode(presented).unwrap_or_default();
             if !ct_eq_bytes(&presented_bytes, secret.as_bytes()) {
                 return Err(ApiError::new(
                     403,

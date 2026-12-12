@@ -8,7 +8,6 @@
 
 use core::fmt;
 
-use base64::Engine as _;
 use delu_ports::RandomSource;
 use ed25519_dalek::Signer;
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
@@ -16,7 +15,7 @@ use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
 use crate::error::Error;
-use crate::hash::{hkdf32, sha256};
+use crate::hash::{b64_decode, b64_encode, hkdf32, sha256};
 use crate::ids::VaultId;
 
 /// HKDF info label for the enrolment key (§7.2).
@@ -173,7 +172,7 @@ pub fn device_fingerprint(public: &[u8; 32]) -> [u8; 16] {
 /// The fingerprint as header text: base64url without padding (22 characters).
 #[must_use]
 pub fn device_fingerprint_text(public: &[u8; 32]) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(device_fingerprint(public))
+    b64_encode(&device_fingerprint(public))
 }
 
 /// Parses fingerprint header text back to 16 bytes.
@@ -184,9 +183,7 @@ pub fn parse_fingerprint_text(text: &str) -> Result<[u8; 16], Error> {
     if text.len() != 22 {
         return Err(Error::IdLength);
     }
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(text)
-        .map_err(|_| Error::IdCharacter)?;
+    let decoded = b64_decode(text).map_err(|_| Error::IdCharacter)?;
     let mut out = [0u8; 16];
     if decoded.len() != 16 {
         return Err(Error::IdLength);
