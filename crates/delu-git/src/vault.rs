@@ -374,7 +374,7 @@ impl GitVault {
             .commit(None, &sig, &sig, &message, &tree, &[&ours, &theirs])?;
         self.checkout_and_move(&tree, id, "merge")?;
         report.pulled = Pulled::Merged;
-        report.clashes = merged.clashes.clone();
+        report.clashes.clone_from(&merged.clashes);
         absorb(report, merged.paths, merged.conflicts);
         Ok(())
     }
