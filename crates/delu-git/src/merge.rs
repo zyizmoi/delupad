@@ -108,6 +108,24 @@ impl delu_sync::planner::TextLoader for GitLoader<'_> {
     }
 }
 
+/// Conflict notices for non-UTF-8 paths: this device's version stays
+/// (the tree is built on ours), and a change on the other side is
+/// reported as `NameNotUtf8`.
+fn odd_name_conflicts(lb: &Listed, lo: &Listed, lt: &Listed) -> Vec<ConflictNotice> {
+    let odd: BTreeSet<&String> = lo.odd.keys().chain(lt.odd.keys()).collect();
+    let mut conflicts = Vec::new();
+    for name in odd {
+        if lo.odd.get(name) != lt.odd.get(name) && lt.odd.get(name) != lb.odd.get(name) {
+            conflicts.push(ConflictNotice {
+                path: name.clone(),
+                kind: ConflictKind::NameNotUtf8,
+                copy: None,
+            });
+        }
+    }
+    conflicts
+}
+
 /// Three-way merges `ours` and `theirs` against `base` (`None` for unrelated histories, which
 /// merges as if both sides had added every file) and writes the result tree. The per-path
 /// decisions come from the pure planner in `delu-sync` (§7.4); this function only adapts
@@ -120,19 +138,7 @@ pub(crate) fn merge_trees(
     names: &Names<'_>,
 ) -> Result<Merged, Error> {
     let (lb, lo, lt) = (files(base)?, files(Some(ours))?, files(Some(theirs))?);
-    let mut conflicts = Vec::new();
-    // Paths that are not UTF-8 cannot be written through the tree builder: this device's
-    // version stays (the tree is built on ours), and a change on the other side is reported.
-    let odd: BTreeSet<&String> = lo.odd.keys().chain(lt.odd.keys()).collect();
-    for name in odd {
-        if lo.odd.get(name) != lt.odd.get(name) && lt.odd.get(name) != lb.odd.get(name) {
-            conflicts.push(ConflictNotice {
-                path: name.clone(),
-                kind: ConflictKind::NameNotUtf8,
-                copy: None,
-            });
-        }
-    }
+    let mut conflicts = odd_name_conflicts(&lb, &lo, &lt);
     let (b, o, t) = (lb.files, lo.files, lt.files);
     let states = |tree_files: &Files| {
         let mut out = FileStates::new();
