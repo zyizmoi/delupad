@@ -718,6 +718,33 @@ pub(crate) fn equation_numbers(doc: &crate::model::Document) -> HashMap<BlockId,
     out
 }
 
+/// The debug name of a clash token line's raw XML, or `None` for other raw blocks.
+pub(crate) fn clash_token(xml: &str) -> Option<&'static str> {
+    match xml.trim() {
+        delu_sync::CLASH_OPEN => Some("clash-token-open"),
+        delu_sync::CLASH_ALSO => Some("clash-token-also"),
+        delu_sync::CLASH_CLOSE => Some("clash-token-close"),
+        _ => None,
+    }
+}
+
+/// A clash token line (mockup: faint mono line between prose, taller
+/// centred rows on phone widths).
+fn clash_token_div(xml: &str, env: &Env) -> AnyElement {
+    let debug = clash_token(xml).unwrap_or_default();
+    let mut el = div()
+        .debug_selector(move || debug.to_string())
+        .font_family(theme::MONO_FONT)
+        .text_size(px(11.))
+        .line_height(px(20.))
+        .text_color(Theme::text_caption())
+        .child(xml.trim().to_string());
+    if env.width < 600. {
+        el = el.h(px(48.)).flex().items_center();
+    }
+    el.into_any_element()
+}
+
 impl R<'_> {
     /// Delegates to [`Editor::spec_for_block`]: the page's decoration layer needs the same
     /// look without an `R`.
@@ -1244,6 +1271,7 @@ impl R<'_> {
             BlockKind::Table(t) => self.table(b, t, env.root, env.width, env.row_shift, cx),
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
+            BlockKind::Raw { xml, .. } if clash_token(xml).is_some() => clash_token_div(xml, &env),
             BlockKind::Raw { tag, .. } => div()
                 .px(px(12.))
                 .py(px(8.))
@@ -3922,6 +3950,7 @@ impl R<'_> {
             BlockKind::Table(t) => self.table(b, t, env.root, env.width, env.row_shift, cx),
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
+            BlockKind::Raw { xml, .. } if clash_token(xml).is_some() => clash_token_div(xml, &env),
             BlockKind::Raw { tag, .. } => div()
                 .px(px(12.))
                 .py(px(8.))

@@ -1459,6 +1459,25 @@ fn md_blocks(
             i += 1;
             continue;
         }
+        // Clash tokens (sync-no-conflicts §3.4) are their own raw lines, so
+        // the editor draws them as token rows and taps open Review. The
+        // literals must match delu-sync's CLASH_* tokens (pinned by a
+        // delu-sync test).
+        if matches!(
+            body,
+            "<!-- delu-clash -->" | "<!-- delu-clash-also -->" | "<!-- /delu-clash -->"
+        ) {
+            out.push(Block::new(
+                BlockKind::Raw {
+                    tag: "!--".to_string(),
+                    xml: body.to_string(),
+                },
+                RichText::plain(""),
+            ));
+            last_list = false;
+            i += 1;
+            continue;
+        }
         if let Some((b, n)) = display_math(&lines[i..]) {
             out.push(b);
             i += n;
@@ -3294,6 +3313,31 @@ mod tests {
         assert_eq!(
             link("[a](https://x.org/(b) c"),
             ("a c".to_string(), Some("https://x.org/(b".to_string()))
+        );
+    }
+
+    #[test]
+    fn clash_token_lines_become_raw_blocks() {
+        // Pins the literals to delu-sync's CLASH_* tokens (sync-no-conflicts
+        // §3.4): the editor draws them as token rows and taps open Review.
+        use super::{Off, markdown_to_blocks};
+        let text =
+            "<!-- delu-clash -->\nLocal.\n<!-- delu-clash-also -->\nOther.\n<!-- /delu-clash -->\n";
+        let blocks = markdown_to_blocks(text, Off::default());
+        let raws: Vec<&str> = blocks
+            .iter()
+            .filter_map(|b| match &b.kind {
+                crate::model::BlockKind::Raw { xml, .. } => Some(xml.trim()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            raws,
+            vec![
+                "<!-- delu-clash -->",
+                "<!-- delu-clash-also -->",
+                "<!-- /delu-clash -->"
+            ]
         );
     }
 }

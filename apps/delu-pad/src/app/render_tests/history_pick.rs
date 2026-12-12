@@ -371,3 +371,226 @@ fn escape_asks_before_dropping_picks(cx: &mut TestAppContext) {
     );
     set_test_level(None);
 }
+
+const CLASH_LOCAL: &str =
+    "# Title\n\nLocal version of the middle paragraph here.\n\nTail paragraph stays.\n";
+const CLASH_OTHER: &str =
+    "# Title\n\nOther version of the middle paragraph here.\n\nTail paragraph stays.\n";
+const CLASH_LIVE: &str = "# Title\n\n<!-- delu-clash -->\nLocal version of the middle paragraph here.\n<!-- delu-clash-also -->\nOther version of the middle paragraph here.\n<!-- /delu-clash -->\n\nTail paragraph stays.\n";
+
+/// A clash fixture: v1 = local snapshot, current doc = the live note with
+/// the pair, plus the other side's snapshot and its sidecar entry written
+/// exactly as the sync snapshot path leaves them.
+fn clash_fixture(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<crate::app::Workspace>,
+    &mut gpui::VisualTestContext,
+    String,
+    String,
+) {
+    let (ws, cx, id, v1, _v2) = two_versions(cx, CLASH_LOCAL, CLASH_LIVE);
+    let internal = ws
+        .read_with(cx, |w, _| {
+            w.store
+                .file_path(&id)
+                .and_then(|p| p.parent().map(|r| r.join(delu_doc::store::INTERNAL)))
+        })
+        .expect("note file path");
+    let before: std::collections::HashSet<String> = delu_doc::versions::list(&internal, &id, false)
+        .iter()
+        .map(|v| v.name.clone())
+        .collect();
+    delu_doc::versions::snapshot_bytes(
+        &internal,
+        &id,
+        "md",
+        CLASH_OTHER.as_bytes(),
+        1_800_000_002_000,
+        20,
+        true,
+    )
+    .unwrap();
+    let other_name = delu_doc::versions::list(&internal, &id, false)
+        .into_iter()
+        .find(|v| !before.contains(&v.name))
+        .expect("other snapshot written")
+        .name;
+    let sidecar = internal.join("history").join(&id).join("clash-pairs.jsonl");
+    std::fs::write(
+        &sidecar,
+        serde_json::json!({
+            "ts": 1_800_000_002_000u64,
+            "local_device": "phone",
+            "local": v1,
+            "other_device": "laptop",
+            "other": other_name,
+        })
+        .to_string()
+            + "\n",
+    )
+    .unwrap();
+    (ws, cx, id, v1)
+}
+
+fn token_block_id(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+) -> crate::model::BlockId {
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        fn find(blocks: &[delu_doc::model::Block]) -> Option<crate::model::BlockId> {
+            for b in blocks {
+                if matches!(&b.kind, delu_doc::model::BlockKind::Raw { xml, .. } if xml.trim() == delu_sync::CLASH_OPEN)
+                    || b.text.plain_text().contains("<!-- delu-clash -->")
+                {
+                    return Some(b.id);
+                }
+                if let Some(found) = find(&b.children) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("DBGBLOCKS {:?}", ed.core.doc.blocks.iter().map(|b| format!("{:?}|{}", b.kind, b.text.plain_text())).collect::<Vec<_>>());
+        }
+        find(&ed.core.doc.blocks).expect("open token block")
+    })
+}
+
+#[gpui::test]
+fn clash_token_tap_opens_the_pick_view(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id, _v1) = clash_fixture(cx);
+    #[allow(clippy::print_stderr)]
+    {
+        eprintln!(
+            "DBGTEXT {:?}",
+            ws.read_with(cx, |w, _| w.store.current_text(&_id).unwrap_or_default())
+                .chars()
+                .take(300)
+                .collect::<String>()
+        );
+    }
+    let token_id = token_block_id(&ws, cx);
+    draw(cx, &ws, (1280., 800.));
+    let point = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        let b = ed
+            .block_bounds
+            .borrow()
+            .get(&token_id)
+            .copied()
+            .expect("token block laid out");
+        b.center()
+    });
+    cx.simulate_mouse_down(point, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    let (has_pick, is_clash, title) = ws.read_with(cx, |w, _| {
+        w.history
+            .as_ref()
+            .and_then(|h| h.pick.as_ref())
+            .map(|p| (true, p.clash.is_some(), p.title.clone()))
+            .unwrap_or((false, false, String::new()))
+    });
+    assert!(has_pick && is_clash, "tap opens the clash pick view");
+    assert_eq!(title, "Review this merge");
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn clash_pick_save_splices_the_span_and_snapshots_live(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id, _v1) = clash_fixture(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let live = w.store.current_text(&id).unwrap();
+            let pair = delu_sync::find_clashes(&live)
+                .into_iter()
+                .next()
+                .expect("the pair");
+            w.open_clash_pick(pair, window, cx);
+        });
+    });
+    draw(cx, &ws, (1280., 800.));
+    let hunk_ids: Vec<delu_sync::HunkId> = ws.read_with(cx, |w, _| {
+        w.history
+            .as_ref()
+            .and_then(|h| h.pick.as_ref())
+            .map(|p| p.hunks.as_slice().iter().map(|h| h.id).collect())
+            .unwrap_or_default()
+    });
+    assert!(!hunk_ids.is_empty(), "the clash paragraph differs");
+    cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            for h in &hunk_ids {
+                w.toggle_pick_hunk(*h, cx);
+            }
+        });
+    });
+    let taken = ws.read_with(cx, |w, _| {
+        w.history
+            .as_ref()
+            .and_then(|h| h.pick.as_ref())
+            .map(|p| p.take_a.len())
+            .unwrap_or(0)
+    });
+    assert!(taken > 0, "toggles took effect");
+    draw(cx, &ws, (1280., 800.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.save_pick(window, cx));
+    });
+    draw(cx, &ws, (1280., 800.));
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    assert_eq!(text, CLASH_OTHER, "span replaced by the other version");
+    // The live (clash-bearing) text was snapshotted before the write.
+    let internal = ws
+        .read_with(cx, |w, _| {
+            w.store
+                .file_path(&id)
+                .and_then(|p| p.parent().map(|r| r.join(delu_doc::store::INTERNAL)))
+        })
+        .expect("note file path");
+    let has_live_snap = delu_doc::versions::list(&internal, &id, false)
+        .iter()
+        .any(|v| {
+            delu_doc::versions::read_bytes(&internal, &id, &v.name, false)
+                .map(|b| {
+                    let t = String::from_utf8_lossy(&b);
+                    t.contains("<!-- delu-clash -->")
+                        && t.contains("Local version of the middle paragraph here.")
+                        && t.contains("Other version of the middle paragraph here.")
+                })
+                .unwrap_or(false)
+        });
+    assert!(has_live_snap, "live text snapshotted before the splice");
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn clash_page_frames_stay_cheap(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id, _v1) = clash_fixture(cx);
+    draw(cx, &ws, (1280., 800.));
+    let mut cpu_times: Vec<std::time::Duration> = Vec::new();
+    let mut wall_times: Vec<std::time::Duration> = Vec::new();
+    for _ in 0..20 {
+        let clocks = super::FrameClocks::start();
+        super::plain_frame(cx);
+        let (cpu, wall) = clocks.elapsed();
+        cpu_times.push(cpu);
+        wall_times.push(wall);
+    }
+    set_test_level(None);
+    cpu_times.sort();
+    let median = cpu_times[cpu_times.len() / 2];
+    let wall_min = wall_times.iter().min().copied().expect("frames were timed");
+    let budget = std::time::Duration::from_millis(32);
+    assert!(
+        median < budget && wall_min < budget,
+        "a clash page frame stays cheap (cpu median {median:?}, wall min {wall_min:?})"
+    );
+}

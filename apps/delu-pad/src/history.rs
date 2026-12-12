@@ -20,6 +20,7 @@ use delu_doc::model::BlockId;
 use delu_doc::versions::Version;
 use gpui::{prelude::FluentBuilder, *};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 /// The drawer sits inside the note, flush with its right edge.
 pub const DRAWER_W: f32 = 300.;
@@ -487,16 +488,28 @@ fn scrub_union(
 pub(crate) fn note_has_clash(text: &str) -> bool {
     !delu_sync::find_clashes(text).is_empty() || !delu_sync::find_conflicts(text).is_empty()
 }
+/// The newest recorded clash pair for `id`: (local snapshot name, other
+/// snapshot name, other device name) from the sidecar under `history/<id>/`.
+pub(crate) fn clash_pair_names(
+    internal: &std::path::Path,
+    id: &str,
+) -> Option<(String, String, String)> {
+    let text = std::fs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
+        .ok()?;
+    let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    let v: serde_json::Value = serde_json::from_str(last).ok()?;
+    Some((
+        v.get("local")?.as_str()?.to_string(),
+        v.get("other")?.as_str()?.to_string(),
+        v.get("other_device")?.as_str()?.to_string(),
+    ))
+}
 
 /// The other side's snapshot name from the newest clash-pair sidecar entry
 /// for `id` under `internal` (the versions root), if one was recorded.
 #[cfg(any(not(target_family = "wasm"), test))]
 pub(crate) fn clash_other_snapshot(internal: &std::path::Path, id: &str) -> Option<String> {
-    let text = std::fs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
-        .ok()?;
-    let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
-    let v: serde_json::Value = serde_json::from_str(last).ok()?;
-    v.get("other")?.as_str().map(str::to_string)
+    clash_pair_names(internal, id).map(|(_, other, _)| other)
 }
 
 impl Workspace {
@@ -1134,6 +1147,126 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The library folder the person is in: the top-level folder of the open note.
+    pub(crate) fn sync_library_root(&self) -> Option<PathBuf> {
+        let top = self
+            .current
+            .as_ref()
+            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
+            .map(|e| e.top.clone())
+            .or_else(|| self.store.top_folders().into_iter().next().map(|r| r.0))?;
+        self.store.top_path(&top)
+    }
+    /// Tap on a clash token line: open Review for the pair containing it.
+    pub fn open_clash_pick_at(
+        &mut self,
+        block_id: delu_doc::model::BlockId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.flush(cx) {
+            return;
+        }
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        let Ok(live) = self.store.current_text(&id) else {
+            return;
+        };
+        fn collect(blocks: &[delu_doc::model::Block], out: &mut Vec<delu_doc::model::BlockId>) {
+            for b in blocks {
+                if matches!(&b.kind, delu_doc::model::BlockKind::Raw { xml, .. } if crate::editor::render::clash_token(xml).is_some())
+                {
+                    out.push(b.id);
+                }
+                collect(&b.children, out);
+            }
+        }
+        let Some(doc) = self.editor.as_ref().map(|ed| ed.read(cx).core.doc.clone()) else {
+            return;
+        };
+        let mut token_blocks = Vec::new();
+        collect(&doc.blocks, &mut token_blocks);
+        let Some(ordinal) = token_blocks.iter().position(|x| *x == block_id) else {
+            return;
+        };
+        let mut seen = 0usize;
+        for pair in delu_sync::find_clashes(&live) {
+            let slice = &live[pair.range.clone()];
+            let toks = slice.matches(delu_sync::CLASH_OPEN).count()
+                + slice.matches(delu_sync::CLASH_ALSO).count()
+                + slice.matches(delu_sync::CLASH_CLOSE).count();
+            if ordinal < seen + toks {
+                self.open_clash_pick(pair, window, cx);
+                return;
+            }
+            seen += toks;
+        }
+    }
+
+    /// Review for one clash pair: the History pick view over the two
+    /// snapshots taken at sync time; saving splices the composed span into
+    /// the live note (snapshot first, through the normal pick save).
+    pub fn open_clash_pick(
+        &mut self,
+        pair: delu_sync::ClashConflict,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        let Some(root) = self.sync_library_root() else {
+            return;
+        };
+        let internal = root.join(delu_doc::store::INTERNAL);
+        let Some((local_name, other_name, other_device)) = clash_pair_names(&internal, &id) else {
+            self.show_toast(
+                "No snapshots to review this clash from yet; both versions are in the note text.",
+                cx,
+            );
+            return;
+        };
+        let read = |name: &str| {
+            delu_doc::versions::read_bytes(&internal, &id, name, false)
+                .ok()
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+        };
+        let (Some(a_raw), Some(b_local)) = (read(&other_name), read(&local_name)) else {
+            self.show_toast(
+                "No snapshots to review this clash from yet; both versions are in the note text.",
+                cx,
+            );
+            return;
+        };
+        let Ok(live) = self.store.current_text(&id) else {
+            return;
+        };
+        self.open_history(&id, window, cx);
+        let when = self
+            .history
+            .as_ref()
+            .and_then(|h| h.versions.iter().find(|v| v.name == other_name))
+            .map_or_else(String::new, |v| {
+                format!("{}, {}", format_date(v.ms / 1000), hhmm(v.ms / 1000))
+            });
+        let mut pick = crate::pick_view::PickState::new(
+            other_name.clone(),
+            format!("This device · {other_device} · {when}"),
+            a_raw,
+            b_local,
+        );
+        pick.title = crate::settings::tr("复查此次合并", "Review this merge").to_string();
+        pick.clash = Some(crate::pick_view::ClashPick {
+            live_text: live,
+            span: pair.range.clone(),
+        });
+        if let Some(h) = self.history.as_mut() {
+            h.pick = Some(pick);
+        }
+        cx.notify();
+    }
+
     /// Save as new version: compose, snapshot-then-write through
     /// `replace_text`, land the result as one undo step, close History.
     /// A note changed on disk writes nothing and re-lines the picks up
@@ -1163,7 +1296,24 @@ impl Workspace {
                 return;
             }
         };
-        match self.store.replace_text(&id, &result, &pick.b_text.clone()) {
+        // Clash picks splice the composed span into the live note instead of
+        // replacing it wholesale with the snapshot compose.
+        let (result, expect) = if let Some(clash) = &pick.clash {
+            let span_text = crate::pick_view::splice_region(&result, &pick.b_text);
+            let live = &clash.live_text;
+            (
+                format!(
+                    "{}{}{}",
+                    &live[..clash.span.start],
+                    span_text,
+                    &live[clash.span.end..]
+                ),
+                clash.live_text.clone(),
+            )
+        } else {
+            (result, pick.b_text.clone())
+        };
+        match self.store.replace_text(&id, &result, &expect) {
             Ok(doc) => {
                 let taken = pick.take_a.len();
                 let when = self

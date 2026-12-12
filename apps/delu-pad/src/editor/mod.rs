@@ -26,7 +26,7 @@ pub(crate) mod overlays;
 mod page;
 mod reading;
 pub mod reminder;
-mod render;
+pub(crate) mod render;
 mod scrollbar;
 #[cfg(test)]
 pub(crate) use render::Reveal;
