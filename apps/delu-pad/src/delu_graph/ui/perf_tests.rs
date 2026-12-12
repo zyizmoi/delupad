@@ -575,6 +575,66 @@ fn an_idle_canvas_with_a_product_card_draws_no_frames(cx: &mut TestAppContext) {
     assert_eq!(COUNTS.with(Cell::get), (0, 0, 0));
 }
 
+/// Gate row 4 (slice 4): the landing frame at the landing zoom, with the
+/// card's text already shaped, stays inside the 100 ms open-a-note budget.
+/// Wall-clock, so ignored like the other benches; the structural landing
+/// (the canvas tells LandCard once) is covered by the app render tests.
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn landing_frame_time_within_budget(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 100);
+    rig.canvas.update(vcx, |c, _| {
+        if let Some(inp) = &mut c.input {
+            inp.excerpts = true;
+        }
+    });
+    let cam = rig.cells.cam.get().expect("fitted");
+    rig.cells.cam.set(Some(Camera { zoom: 8., ..cam }));
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    let node = rig
+        .cells
+        .frame
+        .borrow()
+        .as_ref()
+        .and_then(|f| f.card)
+        .map(|card| card.node)
+        .expect("a card at zoom 8");
+    let key = rig.canvas.read_with(vcx, |c, _| {
+        c.input.as_ref().expect("input").scene.nodes[node as usize]
+            .key
+            .as_str()
+            .to_owned()
+    });
+    rig.canvas.update(vcx, |c, _| {
+        c.put_card_for_test(&key, "# Note\n\nSome card words for the landing check.\n")
+    });
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    assert!(
+        rig.canvas.read_with(vcx, |c, _| c.painted_card()),
+        "the card paints before the landing zoom"
+    );
+    let cam = rig.cells.cam.get().expect("fitted");
+    rig.cells.cam.set(Some(Camera {
+        zoom: crate::delu_graph::ui::scene::LAND_ZOOM,
+        ..cam
+    }));
+    let t = Instant::now();
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    println!("graph landing frame: {ms:.1} ms");
+    assert!(
+        rig.seen
+            .borrow()
+            .iter()
+            .any(|o| matches!(o, super::canvas::Out::LandCard { .. })),
+        "the landing was told"
+    );
+    assert!(ms < 100., "the landing frame inside 100 ms: {ms:.1} ms");
+}
+
 /// A click on a note reports it; a click on nothing reports nothing under the pointer.
 #[gpui::test]
 fn a_click_reports_what_is_under_it(cx: &mut TestAppContext) {

@@ -1219,6 +1219,11 @@ impl Workspace {
                 }
             }
             Out::Click { node, area, edge } => self.gx_click(node, area, edge, cx),
+            Out::LandCard { node, pre_cam } => {
+                self.gx.pending_land =
+                    Some((node, pre_cam.map(|[x, y, zoom]| Camera { x, y, zoom })));
+                cx.notify();
+            }
         }
     }
 
