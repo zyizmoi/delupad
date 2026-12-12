@@ -31,6 +31,8 @@ mod engine;
 mod focus;
 #[cfg(not(target_family = "wasm"))]
 mod native;
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
+mod qa_preview;
 #[cfg(not(target_family = "wasm"))]
 mod scan;
 #[cfg(target_family = "wasm")]
