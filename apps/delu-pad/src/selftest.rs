@@ -448,8 +448,18 @@ impl Run {
     /// An empty library is seeded with the Demo library, the window draws, and it
     /// opens on its first note.
     async fn first_launch(&mut self) -> Step {
-        self.until("the notes in the list", 30, |w, _, _| !w.entries.is_empty())
-            .await?;
+        // The list holds top-folder rows before the background listing lands, so
+        // non-empty is not "listed": wait for the demo's notes themselves. (Counting
+        // on the first non-empty poll reported "0 notes" in the VM guests, P2.)
+        let expected = crate::welcome::demo_note_count();
+        self.until("the notes in the list", 30, move |w, _, _| {
+            w.entries
+                .iter()
+                .filter(|e| e.meta.rel.ends_with(".md"))
+                .count()
+                >= expected
+        })
+        .await?;
         let root = crate::store::Store::active_dir();
         if !crate::welcome::seeded(&root).map_err(|e| e.to_string())? {
             return Err("library not marked as seeded".into());
@@ -461,7 +471,6 @@ impl Run {
                 .map(|e| e.id.clone())
                 .collect()
         })?;
-        let expected = crate::welcome::demo_note_count();
         if ids.len() != expected {
             return Err(format!(
                 "{} notes in the demo library, not {expected}",
@@ -522,11 +531,63 @@ impl Run {
         // Draw that frame and wait for the editor to hold the keys — state,
         // not a fixed delay. (The render-test platform routes at once.)
         self.draw();
+        // The first-launch tour holds the keys while it is shown (`joyride_key`
+        // swallows plain keys by design, and its layer takes the focus): a user
+        // creating a note has dismissed it first, so dismiss it the same way —
+        // Esc — before typing, then refocus the new editor (P2).
+        if self.ws(|w, _, _| w.joyride.current().is_some())? {
+            // Esc must reach the tour, not the editor behind it (the editor's
+            // own Esc action would spend it there): put the keys on the tour's
+            // scope first, as its autofocus button would hold them.
+            self.ws(|w, window, cx| {
+                if let Some(s) = &w.joyride.scope {
+                    let h = s.handle.clone();
+                    window.focus(&h, cx);
+                }
+            })?;
+            self.draw();
+            self.key("escape")?;
+            self.until("the tour to be dismissed", 5, |w, _, _| {
+                w.joyride.current().is_none()
+            })
+            .await?;
+            self.ws(|w, window, cx| {
+                if let Some(e) = &w.editor {
+                    let f = e.read(cx).focus.clone();
+                    window.focus(&f, cx);
+                }
+            })?;
+            self.draw();
+        }
         let editor = self.ws(|w, _, _| w.editor.clone())?.ok_or("nothing open")?;
-        self.until("the editor to hold the keys", 10, move |_, window, cx| {
-            editor.read(cx).focus.is_focused(window)
-        })
-        .await?;
+        let held = self
+            .until("the editor to hold the keys", 10, move |_, window, cx| {
+                editor.read(cx).focus.is_focused(window)
+            })
+            .await;
+        if let Err(e) = held {
+            let dump = self
+                .ws(|w, window, cx| {
+                    let ed_focused = w
+                        .editor
+                        .as_ref()
+                        .is_some_and(|ed| ed.read(cx).focus.is_focused(window));
+                    let still_loading = w.still_loading(cx);
+                    format!(
+                        "view={:?} current={:?} editor={} editor_focused={} window_focused={} tour={:?} still_loading={} entries={}",
+                        w.view,
+                        w.current,
+                        w.editor.is_some(),
+                        ed_focused,
+                        window.focused(cx).is_some(),
+                        w.joyride.current(),
+                        still_loading,
+                        w.entries.len()
+                    )
+                })
+                .unwrap_or_default();
+            return Err(format!("{e}; workspace: {dump}"));
+        }
         let id = self
             .ws(|w, _, _| w.current.clone())?
             .ok_or("nothing open")?;
