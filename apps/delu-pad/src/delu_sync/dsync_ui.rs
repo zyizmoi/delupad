@@ -301,7 +301,7 @@ impl Workspace {
             }
             rows.push(super::ui::row_pub(
                 "Add a device",
-                "Pair another device with a QR code or an 8-digit code.",
+                "Pair another device with an 8-digit code.",
                 crate::settings::button("delu-add-device", "Add a device")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_add_begin(cx))),
             ));
@@ -758,7 +758,7 @@ impl Workspace {
                     mono(ui.manual_code.clone()).into_any_element(),
                     dim(self.dsync_expiry_text(cx)).into_any_element(),
                     dim(format!("Vault ID {}", p.delu_vault_id)).into_any_element(),
-                    dim(format!("Pairing ID {}", ui.invite.as_ref().map(|i| i.pairing_id.to_string()).unwrap_or_default())).into_any_element(),
+                    dim(format!("Pairing ID {}", ui.pairing_id_text)).into_any_element(),
                     ink("Waiting for a device \u{2014} the new device connects on its own. When it does, its name and fingerprint appear here for approval.").into_any_element(),
                     err_el.unwrap_or_else(|| div().into_any_element()),
                 ],
@@ -1492,6 +1492,7 @@ impl Workspace {
                             return;
                         }
                         ui.busy = false;
+                        ui.pairing_id_text = invite.pairing_id.to_string();
                         ui.invite = Some(invite);
                         ui.manual_code = display;
                         ui.manual_approver = Some(approver);
@@ -1801,6 +1802,7 @@ impl Workspace {
                 ui.sheet = DeluSheet::AddDevice;
                 ui.add_phase = AddPhase::ShowCode;
                 ui.manual_code = "4829 1357".into();
+                ui.pairing_id_text = "3F8A9H3F7K2Q4M9X8T3A".into();
                 ui.pairing_expiry_ms = crate::time::now_ms() as i64 + 9 * 60 * 1000;
             }
             4 => {
