@@ -4119,6 +4119,7 @@ fn x13_rollback_still_detected_after_the_pin_moved() {
 /// ancestors were already pruned, which the pre-fix trigger mistook
 /// for a stall on every fork.
 #[test]
+#[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
 fn ordinary_fork_merge_publishes_delta_not_snapshot() {
     let _g = serial();
     two_devices!(
@@ -4164,12 +4165,12 @@ fn ordinary_fork_merge_publishes_delta_not_snapshot() {
             vault_id,
             bid(0xA1, i),
             format!("file {i}\n").as_bytes(),
-            1000 + u64::try_from(i).unwrap_or(0),
+            1000 + u64::from(i),
         );
         files.insert(fname.clone(), serde_json::from_str(&entry).unwrap());
         let body = format!(
             r#"{{"v":1,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
-            NOW + i64::try_from(i).unwrap_or(0)
+            NOW + i64::from(i)
         );
         put_manifest(
             &h,
@@ -4179,7 +4180,7 @@ fn ordinary_fork_merge_publishes_delta_not_snapshot() {
             vault_id,
             bid(0xA2, i),
             &body,
-            2000 + u64::try_from(i).unwrap_or(0),
+            2000 + u64::from(i),
         );
         prev = BlobId::from_bytes(bid(0xA2, i)).to_string();
     }
@@ -4400,6 +4401,7 @@ fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
 /// (the pre-fix shape added a state save per fetch on top of the
 /// inherent ~16 KiB sealed-envelope put per fetched manifest).
 #[test]
+#[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
 fn frontier_walk_batches_saves_within_budget() {
     let _g = serial();
     two_devices!(
@@ -4445,12 +4447,12 @@ fn frontier_walk_batches_saves_within_budget() {
             vault_id,
             bid(0xB1, i),
             format!("file {i}\n").as_bytes(),
-            1000 + u64::try_from(i).unwrap_or(0),
+            1000 + u64::from(i),
         );
         files.insert(fname.clone(), serde_json::from_str(&entry).unwrap());
         let body = format!(
             r#"{{"v":1,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
-            NOW + i64::try_from(i).unwrap_or(0)
+            NOW + i64::from(i)
         );
         put_manifest(
             &h,
@@ -4460,13 +4462,13 @@ fn frontier_walk_batches_saves_within_budget() {
             vault_id,
             bid(0xB2, i),
             &body,
-            2000 + u64::try_from(i).unwrap_or(0),
+            2000 + u64::from(i),
         );
         prev = BlobId::from_bytes(bid(0xB2, i)).to_string();
         if i % 100 == 0 {
             let snap_body = format!(
                 r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
-                NOW + 500 + i64::try_from(i).unwrap_or(0),
+                NOW + 500 + i64::from(i),
                 serde_json::Value::Object(files.clone())
             );
             put_snapshot(
@@ -4477,7 +4479,7 @@ fn frontier_walk_batches_saves_within_budget() {
                 vault_id,
                 bid(0xB3, i / 100),
                 &snap_body,
-                3000 + u64::try_from(i).unwrap_or(0),
+                3000 + u64::from(i),
             );
             prev = BlobId::from_bytes(bid(0xB3, i / 100)).to_string();
         }
@@ -4681,10 +4683,15 @@ fn n9_stalled_fork_fold_memory_budget() {
 }
 
 /// C1 joiner budget (probe PB shape): a fresh device's first round
-/// over a 1,200-manifest history must stay within the 8 MiB fold
-/// budget. The pre-fix prune built one reachable set per stored
-/// node (O(n²) heap: 68 MiB measured at n=1200 by probe PB), so a
-/// joiner could never finish joining.
+/// over a 1,200-manifest history. The pre-fix prune built one
+/// reachable set per stored node (O(n²) heap and time: probe PB
+/// measured 8,546 KiB / 1.64 s at n=300, 22,708 KiB / 5.53 s at
+/// n=600, 68,417 KiB / 18.78 s at n=1200, debug build), so a joiner
+/// could never finish joining. Post-fix the prune is O(snapshots x
+/// n); the joiner round still decodes the whole history (linear
+/// ~19 KiB/manifest retained, bounded at 24 MiB below), and its
+/// time stays superlinear in manifest count until window-loading
+/// (FM5 follow-up) lands.
 #[test]
 fn joiner_first_round_over_1200_manifests_within_memory_budget() {
     let _g = serial();
@@ -4769,4 +4776,159 @@ fn joiner_first_round_over_1200_manifests_within_memory_budget() {
     );
     assert_eq!(read_text(&vault_c, "a.md"), format!("a v{n}\n"));
     assert_converged(&[&vault_a, &vault_c]);
+}
+
+/// I3 cap leg: a frontier walk needing more than the per-round cap
+/// (512 fetches) falls back to the gap refold (repull from since=0)
+/// and still converges IN that round, with progress kept — the next
+/// round is idle (no re-walk). Discriminator: the cap path repulls,
+/// so the round's pulled count is the whole feed (>512 rows), where
+/// an uncapped walk pulls only the late delta's few rows.
+#[test]
+#[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
+fn frontier_walk_cap_falls_back_to_refold_and_converges() {
+    let _g = serial();
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "a.md", b"a v1\n");
+    seed(&vault_a, "del.md", b"deleted by the late writer\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let bid = |tag: u8, i: u32| {
+        let mut b = [0u8; 16];
+        b[0] = tag;
+        b[1] = (i >> 8) as u8;
+        b[2] = i as u8;
+        b
+    };
+    let st = state_json(&state_a, &format!("state/{vault_id}"));
+    let roster = st["roster"].to_string();
+    let mut files = st["snapshot"].as_object().unwrap().clone();
+    let mut prev = d1.clone();
+    for i in 1..=600u32 {
+        let fname = format!("f{}.md", i % 10);
+        let entry = put_data(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            bid(0xC1, i),
+            format!("file {i}\n").as_bytes(),
+            1000 + u64::from(i),
+        );
+        files.insert(fname.clone(), serde_json::from_str(&entry).unwrap());
+        let body = format!(
+            r#"{{"v":1,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
+            NOW + i64::from(i)
+        );
+        put_manifest(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            bid(0xC2, i),
+            &body,
+            2000 + u64::from(i),
+        );
+        prev = BlobId::from_bytes(bid(0xC2, i)).to_string();
+        if i % 100 == 0 {
+            let snap_body = format!(
+                r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
+                NOW + 500 + i64::from(i),
+                serde_json::Value::Object(files.clone())
+            );
+            put_snapshot(
+                &h,
+                &ea.session().identity,
+                &key,
+                epoch,
+                vault_id,
+                bid(0xC3, i / 100),
+                &snap_body,
+                3000 + u64::from(i),
+            );
+            prev = BlobId::from_bytes(bid(0xC3, i / 100)).to_string();
+        }
+    }
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    assert!(
+        manifest_ids_of(&state_b, &vault_id).len() < 50,
+        "B pruned behind the newest snapshot: {}",
+        manifest_ids_of(&state_b, &vault_id).len()
+    );
+    let late_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        bid(0xC1, 900),
+        b"late file\n",
+        4000,
+    );
+    let late_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"late600.md":{late_entry}}},"deletes":["del.md"]}}"#,
+        NOW + 600
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        bid(0xC2, 900),
+        &late_body,
+        4001,
+    );
+    tick(&h, 5_000);
+    let report = round(&mut eb);
+    assert!(
+        report.pulled > 512,
+        "cap path repulled the feed this round (pulled={})",
+        report.pulled
+    );
+    assert!(report.conflicts.is_empty(), "cap round clean: {report:?}");
+    assert_eq!(read_text(&vault_b, "late600.md"), "late file\n");
+    assert!(read(&vault_b, "del.md").is_none(), "late delete stands");
+    // Progress kept: the next round does not re-walk (0 blob GETs).
+    let gets0 = h.blob_gets();
+    tick(&h, 5_000);
+    let idle = round(&mut eb);
+    assert!(idle.conflicts.is_empty(), "{idle:?}");
+    assert_eq!(
+        h.blob_gets(),
+        gets0,
+        "idle round after cap makes no refetch GETs"
+    );
+    tick(&h, 5_000);
+    round(&mut ea);
+    assert_converged(&[&vault_a, &vault_b]);
 }
