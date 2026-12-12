@@ -19,6 +19,7 @@
 mod browser_secret;
 mod clock;
 mod credential;
+mod debounce;
 mod error;
 mod future;
 mod http;
@@ -37,6 +38,7 @@ mod vault;
 pub use browser_secret::EncryptedBrowserStore;
 pub use clock::{Clock, IdGen, ulid};
 pub use credential::{Credential, CredentialError, OAuthTokens, ProviderCredentials};
+pub use debounce::{COMMIT_IDLE_MS, CommitDebounce};
 pub use error::PortError;
 pub use future::PortFuture;
 pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse, ProgressReporter};
