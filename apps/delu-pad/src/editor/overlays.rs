@@ -487,6 +487,11 @@ impl Editor {
                 Some(Menu::Reminder { block, offset }) => {
                     self.reminder_popover(block, offset, window, cx)
                 }
+                Some(Menu::Clash {
+                    ordinal,
+                    selected,
+                    first,
+                }) => self.clash_menu(ordinal, selected, first, window, cx),
                 _ => None,
             });
         if ghost.is_some() {
@@ -995,6 +1000,316 @@ impl Editor {
             at(self.rel(anchor_bottom), Anchor::TopLeft, el)
         });
         Some(())
+    }
+
+    /// A clash pair's label menu (mockup-sync-clash frames 2/5): a floating
+    /// popover under the label on desktop; on phone widths a bottom sheet
+    /// over a flat scrim quoting the other version. Rows emit
+    /// `EditorEvent::ClashAction` through `clash_menu_choose`.
+    fn clash_menu(
+        &self,
+        ordinal: usize,
+        selected: usize,
+        first: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use super::view::ClashChoice;
+        let ink = crate::delu_theme::color(crate::delu_theme::Token::Ink);
+        let ink2 = crate::delu_theme::color(crate::delu_theme::Token::Ink2);
+        let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
+        let rule = crate::delu_theme::color(crate::delu_theme::Token::Rule);
+        let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
+        let proven = self.clash_info.is_proven(ordinal);
+        let rows: Vec<(ClashChoice, &str, &str, &str, &str)> = if proven {
+            vec![
+                (
+                    ClashChoice::KeepMine,
+                    "Keep mine",
+                    "your words stay",
+                    "Your words stay; the other goes to History",
+                    "clash-keep-mine",
+                ),
+                (
+                    ClashChoice::UseThisOne,
+                    "Use this one",
+                    "version below stays",
+                    "The version below stays; yours goes to History",
+                    "clash-use-this-one",
+                ),
+                (
+                    ClashChoice::KeepBoth,
+                    "Keep both",
+                    "both stay",
+                    "Both versions stay, one after the other",
+                    "clash-keep-both",
+                ),
+                (
+                    ClashChoice::Review,
+                    "Review…",
+                    "pick words and sentences",
+                    "Pick words and sentences from both",
+                    "clash-review",
+                ),
+            ]
+        } else {
+            vec![
+                (
+                    ClashChoice::KeepThisOne,
+                    "Keep this one",
+                    "this version stays",
+                    "This version stays; the other goes to History",
+                    "clash-keep-this-one",
+                ),
+                (
+                    ClashChoice::KeepBoth,
+                    "Keep both",
+                    "both stay",
+                    "Both versions stay, one after the other",
+                    "clash-keep-both",
+                ),
+                (
+                    ClashChoice::Review,
+                    "Review…",
+                    "pick words and sentences",
+                    "Pick words and sentences from both",
+                    "clash-review",
+                ),
+            ]
+        };
+        let act = |choice: ClashChoice| {
+            cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                e.clash_menu_choose(ordinal, choice, window, cx);
+            })
+        };
+        let make_close = || {
+            cx.listener(move |e: &mut Editor, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                e.menu = None;
+                cx.notify();
+            })
+        };
+        if self.phone {
+            let info = &self.clash_info;
+            let quote = info.other_texts.get(ordinal).cloned().unwrap_or_default();
+            let sub_line = if info.rel_at(ordinal).is_empty() {
+                "from another device".to_string()
+            } else {
+                format!("{} · from another device", info.rel_at(ordinal))
+            };
+            let mut sheet = div()
+                .flex()
+                .flex_col()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .bg(crate::delu_theme::color(crate::delu_theme::Token::Raised))
+                .border_t_1()
+                .border_color(rule2)
+                .rounded_t(px(22.))
+                .px(px(20.))
+                .pt(px(10.))
+                .pb(px(18.))
+                .child(
+                    div().flex().justify_center().w_full().child(
+                        div()
+                            .w(px(36.))
+                            .h(px(5.))
+                            .rounded(px(3.))
+                            .bg(rule2)
+                            .mb(px(12.)),
+                    ),
+                )
+                .child(
+                    div()
+                        .text_size(px(17.))
+                        .font_weight(gpui::FontWeight(700.))
+                        .text_color(ink)
+                        .child(if proven {
+                            format!("Also from {}", info.device_at(ordinal))
+                        } else {
+                            format!(
+                                "Version {} · from {}",
+                                if first { "A" } else { "B" },
+                                info.neutral_device(ordinal, first)
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .mt(px(2.))
+                        .text_size(px(12.5))
+                        .text_color(ink3)
+                        .child(sub_line),
+                );
+            if !quote.is_empty() {
+                sheet = sheet.child(
+                    div()
+                        .mt(px(12.))
+                        .pl(px(14.))
+                        .border_l_2()
+                        .border_color(rule2)
+                        .font_family(crate::editor_theme::body_font())
+                        .text_size(px(17.))
+                        .line_height(px(25.))
+                        .text_color(ink2)
+                        .child(quote),
+                );
+            }
+            let mut rows_el = div().flex().flex_col().mt(px(8.)).w_full();
+            for (idx, (choice, title, _sub, phone_sub, dbg)) in rows.iter().enumerate() {
+                let dbg = *dbg;
+                rows_el = rows_el.child(
+                    div()
+                        .id(("clash-sheet-row", idx))
+                        .role(Role::Button)
+                        .debug_selector(move || dbg.to_string())
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .w_full()
+                        .min_h(px(56.))
+                        .py(px(8.))
+                        .border_t_1()
+                        .border_color(rule)
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, act(*choice))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(px(15.5))
+                                        .font_weight(gpui::FontWeight(650.))
+                                        .text_color(ink)
+                                        .child(title.to_string()),
+                                )
+                                .child(
+                                    div()
+                                        .mt(px(1.))
+                                        .text_size(px(12.5))
+                                        .text_color(ink3)
+                                        .child(phone_sub.to_string()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .ml_auto()
+                                .text_size(px(18.))
+                                .text_color(ink3)
+                                .child("›"),
+                        ),
+                );
+            }
+            sheet = sheet.child(rows_el).child(
+                div()
+                    .id("clash-sheet-cancel")
+                    .role(Role::Button)
+                    .debug_selector(|| "clash-cancel".to_string())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .min_h(px(48.))
+                    .mt(px(8.))
+                    .border_1()
+                    .border_color(rule2)
+                    .rounded(px(10.))
+                    .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+                    .text_size(px(14.))
+                    .font_weight(gpui::FontWeight(600.))
+                    .text_color(ink2)
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, make_close())
+                    .child("Cancel"),
+            );
+            let el = div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(ink.opacity(0.28))
+                        .on_mouse_down(MouseButton::Left, make_close()),
+                )
+                .child(sheet);
+            return Some(el.into_any_element());
+        }
+        let rect = self.clash_bounds.borrow().get(&ordinal).copied()?;
+        let vw = f32::from(window.viewport_size().width);
+        let lx = (f32::from(rect.left()) - 2.).min((vw - 260.).max(8.));
+        let hover = |idx: usize| {
+            cx.listener(move |e: &mut Editor, _: &MouseMoveEvent, _, cx| {
+                if let Some(Menu::Clash { selected: s, .. }) = &mut e.menu
+                    && *s != idx
+                {
+                    *s = idx;
+                    cx.notify();
+                }
+            })
+        };
+        let mut m = Popover::new("clash-menu")
+            .menu()
+            .w(px(252.))
+            .role(Role::Menu);
+        for (idx, (choice, title, sub, _phone_sub, dbg)) in rows.iter().enumerate() {
+            if idx == rows.len() - 1 {
+                m = m.child(div().h(px(1.)).bg(rule).mx(px(10.)).my(px(5.)));
+            }
+            let dbg = *dbg;
+            m = m.child(
+                div()
+                    .id(("clash-menu-row", idx))
+                    .debug_selector(move || dbg.to_string())
+                    .role(Role::MenuItem)
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .w_full()
+                    .min_h(px(38.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(6.))
+                    .when(idx == selected, |d| {
+                        d.bg(crate::delu_theme::color(crate::delu_theme::Token::Paper3))
+                    })
+                    .cursor_pointer()
+                    .on_mouse_move(hover(idx))
+                    .on_mouse_down(MouseButton::Left, act(*choice))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(gpui::FontWeight(600.))
+                            .text_color(ink)
+                            .child(title.to_string()),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .text_size(px(11.5))
+                            .text_color(ink3)
+                            .whitespace_nowrap()
+                            .child(sub.to_string()),
+                    ),
+            );
+        }
+        let el = div()
+            .relative()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(m);
+        Some(at(
+            self.rel(point(px(lx), rect.bottom() + px(6.))),
+            Anchor::TopLeft,
+            el,
+        ))
     }
 
     // ---- block menu

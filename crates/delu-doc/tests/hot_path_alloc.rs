@@ -54,6 +54,9 @@ fn blocks(f: impl FnOnce()) -> u64 {
 #[test]
 fn hot_path_allocations_stay_exact() {
     // Pinned from the measured run (ALLOC line below): parse 30, units 2, char 10, word 11.
+    // Back at the pre-clash counts: token work is gated by the
+    // clash_maybe fast-path flag (round-2 review (c)), so notes without
+    // clash tokens pay nothing on the keystroke path.
     const PARSE_BLOCKS: u64 = 30;
     const UNITS_BLOCKS: u64 = 2;
     const TYPE_CHAR_BLOCKS: u64 = 10;

@@ -13,6 +13,7 @@ use quick_xml::{Reader, XmlVersion};
 enum Node {
     El(Element),
     Text(String),
+    Comment(String),
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +92,14 @@ fn parse_dom(xml: &str) -> Result<Vec<Node>> {
                         .ok_or_else(|| anyhow!("unknown entity &{name};"))?,
                 };
                 push_text(stack.last_mut().unwrap(), s);
+            }
+            Event::Comment(c) => {
+                let s = c.xml_content(XmlVersion::Implicit1_0);
+                stack
+                    .last_mut()
+                    .unwrap()
+                    .children
+                    .push(Node::Comment(s.into_owned()));
             }
             Event::Eof => break,
             _ => {}
@@ -246,6 +255,18 @@ fn parse_block_node(n: &Node, out: &mut Vec<Block>) {
             }
         }
         Node::El(e) => parse_block(e, out),
+        Node::Comment(c)
+            if matches!(c.trim(), "delu-clash" | "delu-clash-also" | "/delu-clash") =>
+        {
+            out.push(Block::new(
+                BlockKind::Raw {
+                    tag: "!--".to_string(),
+                    xml: format!("<!--{c}-->"),
+                },
+                RichText::default(),
+            ));
+        }
+        Node::Comment(_) => {}
     }
 }
 
@@ -257,6 +278,7 @@ fn parse_blocks(children: &[Node]) -> Vec<Block> {
         if pending.iter().any(|n| match n {
             Node::Text(t) => !t.trim().is_empty(),
             Node::El(_) => true,
+            Node::Comment(_) => false,
         }) {
             let mut b = Block::new(BlockKind::Text, inline_text(pending));
             trim_rich(&mut b.text);
@@ -269,6 +291,18 @@ fn parse_blocks(children: &[Node]) -> Vec<Block> {
             Node::El(e) if is_block_tag(&e.name) || e.name == "title" => {
                 flush(&mut pending, &mut out);
                 parse_block(e, &mut out);
+            }
+            Node::Comment(c)
+                if matches!(c.trim(), "delu-clash" | "delu-clash-also" | "/delu-clash") =>
+            {
+                flush(&mut pending, &mut out);
+                out.push(Block::new(
+                    BlockKind::Raw {
+                        tag: "!--".to_string(),
+                        xml: format!("<!--{c}-->"),
+                    },
+                    RichText::default(),
+                ));
             }
             other => pending.push(other.clone()),
         }
@@ -870,7 +904,7 @@ pub fn raw_summary(xml: &str) -> (String, Option<String>) {
             .iter()
             .find_map(|k| e.attr(k))
             .map(str::to_string),
-        Node::Text(_) => None,
+        Node::Text(_) | Node::Comment(_) => None,
     });
     (code_text(&nodes).trim().to_string(), link)
 }
@@ -880,6 +914,7 @@ fn code_text(nodes: &[Node]) -> String {
     for n in nodes {
         match n {
             Node::Text(t) => s.push_str(t),
+            Node::Comment(_) => {}
             Node::El(e) if e.name == "br" => s.push('\n'),
             Node::El(e) => s.push_str(&code_text(&e.children)),
         }
@@ -909,6 +944,7 @@ fn walk_inline(nodes: &[Node], marks: &Marks, out: &mut RichText) {
                     t[t[..body_start].rfind('\n').map_or(0, |k| k + 1)..].replace(['\n', '\r'], "");
                 out.push(&t, marks.clone());
             }
+            Node::Comment(_) => {}
             Node::El(e) => {
                 let mut m = marks.clone();
                 match e.name.as_str() {
@@ -1442,6 +1478,7 @@ fn serialize_el(e: &Element) -> String {
     for c in &e.children {
         match c {
             Node::Text(t) => s.push_str(&esc(t)),
+            Node::Comment(c) => s.push_str(&format!("<!--{c}-->")),
             Node::El(c) => s.push_str(&serialize_el(c)),
         }
     }
