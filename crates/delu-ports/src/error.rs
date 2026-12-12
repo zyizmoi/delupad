@@ -21,4 +21,7 @@ pub enum PortError {
     /// Any other storage or network failure, described for the user.
     #[error("i/o error: {0}")]
     Io(String),
+    /// The file changed since it was read (conditional-write guard failed).
+    #[error("changed since it was read: {0}")]
+    Changed(String),
 }

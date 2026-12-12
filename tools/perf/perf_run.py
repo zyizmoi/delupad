@@ -295,17 +295,44 @@ def metrics(idle_j, bench_j):
     return m
 
 
-# Every metric metrics() can produce. A measured or stated budget among these that the run did
-# not produce is reported missing and fails the report, so a lost bench.json cannot pass silently.
+# Every metric metrics() can produce, by the result file it comes from. A measured or
+# stated budget among these that the run did not produce is reported missing and fails
+# the report, so a lost bench.json cannot pass silently — but only when that file was
+# part of this run: the file exists, or a required metric comes from it. A run that
+# never probed a source (main CI's idle-only perf-report: no bench.json and no bench
+# metric in --required) is not missing that source's metrics.
 PRODUCED = {
-    "idle.cpu_pct.2k", "idle.cpu_pct.15k", "idle.footprint_mib.2k", "idle.footprint_mib.15k",
-    "idle.settle_seconds.2k", "idle.settle_seconds.15k", "idle.cpu_pct.hidden", "idle.wakeups_per_s",
-    "external_change.added_seconds", "external_change.renamed_seconds",
-    "latency.typing_p95_ms", "latency.typing_step_p95_ms", "latency.scroll_p95_ms",
-    "latency.autosave_main_ms", "latency.note_scroll_p95_ms", "shell.idle_draws", "graph.idle_draws",
-    "shell.idle_after_typing_draws", "graph.pan_frame_p95_ms", "shell.hover_frame_p95_ms",
-    "latency.open_note_ms", "latency.search_keystroke_ms",
+    "idle.cpu_pct.2k": "idle.json", "idle.cpu_pct.15k": "idle.json",
+    "idle.footprint_mib.2k": "idle.json", "idle.footprint_mib.15k": "idle.json",
+    "idle.settle_seconds.2k": "idle.json", "idle.settle_seconds.15k": "idle.json",
+    "idle.cpu_pct.hidden": "idle.json", "idle.wakeups_per_s": "idle.json",
+    "external_change.added_seconds": "idle.json", "external_change.renamed_seconds": "idle.json",
+    "latency.typing_p95_ms": "bench.json", "latency.typing_step_p95_ms": "bench.json",
+    "latency.scroll_p95_ms": "bench.json", "latency.autosave_main_ms": "bench.json",
+    "latency.note_scroll_p95_ms": "bench.json", "latency.open_note_ms": "bench.json",
+    "latency.search_keystroke_ms": "bench.json", "shell.idle_draws": "bench.json",
+    "graph.idle_draws": "bench.json", "shell.idle_after_typing_draws": "bench.json",
+    "graph.pan_frame_p95_ms": "bench.json", "shell.hover_frame_p95_ms": "bench.json",
 }
+
+# What report requires when --required is not given: the full perf DAG's set
+# (cicd/perf.yaml runs idle and bench, then report with no --required).
+DEFAULT_REQUIRED = ["idle.cpu_pct.2k", "idle.cpu_pct.15k", "idle.settle_seconds.2k",
+                    "idle.settle_seconds.15k", "latency.typing_p95_ms",
+                    "latency.typing_step_p95_ms", "latency.open_note_ms",
+                    "latency.search_keystroke_ms"]
+
+
+def missing_metrics(m, budgets, required, sources):
+    """Required metrics with no value, plus binding (measured or stated) budgets
+    metrics() could produce from a source this run included but did not. `sources`
+    are the result files present in this run; a required metric's source counts as
+    included too, so the full perf DAG still fails when its bench.json is lost."""
+    expected = set(sources) | {PRODUCED[k] for k in required if k in PRODUCED}
+    binding = [k for k, b in budgets.items()
+               if PRODUCED.get(k) in expected and isinstance(b, dict)
+               and b.get("status") in ("measured", "stated")]
+    return sorted({k for k in required + binding if k not in m})
 
 
 def verdict(value, budget):
@@ -328,7 +355,9 @@ def load(name):
 
 def report(_a):
     budgets = json.load(open(BUDGETS))
-    m = metrics(load("idle.json"), load("bench.json"))
+    idle_j, bench_j = load("idle.json"), load("bench.json")
+    graph_j, web_j = load("graph.json"), load("web.json")
+    m = metrics(idle_j, bench_j)
     rows, failed = [], False
     for key, value in sorted(m.items()):
         b = budgets.get(key)
@@ -336,15 +365,11 @@ def report(_a):
         failed |= v in ("OVER", "UNDER")
         rows.append({"metric": key, "value": value, "max": b.get("max") if b else None,
                      "min": b.get("min") if b else None, "status": b["status"] if b else None, "verdict": v})
-    required = [k for k in _a.required.split(",") if k] if _a.required else \
-        ["idle.cpu_pct.2k", "idle.cpu_pct.15k", "idle.settle_seconds.2k", "idle.settle_seconds.15k",
-         "latency.typing_p95_ms", "latency.typing_step_p95_ms", "latency.open_note_ms", "latency.search_keystroke_ms"]
-    # A budget this report could measure, binding (measured or stated), with no value: missing too.
-    binding = [k for k, b in budgets.items()
-               if k in PRODUCED and isinstance(b, dict) and b.get("status") in ("measured", "stated")]
-    missing = sorted({k for k in required + binding if k not in m})
+    required = [k for k in _a.required.split(",") if k] if _a.required else DEFAULT_REQUIRED
+    sources = {name for name, data in (("idle.json", idle_j), ("bench.json", bench_j),
+                                       ("graph.json", graph_j), ("web.json", web_j)) if data is not None}
+    missing = missing_metrics(m, budgets, required, sources)
     failed |= bool(missing)
-    graph_j, web_j = load("graph.json"), load("web.json")
     # Diff against the last run (perf-results/latest.json), then make this run the latest.
     latest = os.path.join(ROOT, "perf-results", "latest.json")
     previous = json.load(open(latest)) if os.path.exists(latest) else None

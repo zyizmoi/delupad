@@ -109,4 +109,7 @@ pub enum Error {
         /// The epoch with two links.
         epoch: u16,
     },
+    /// A base64url wire string that does not decode.
+    #[error("bad base64url encoding")]
+    BadEncoding,
 }

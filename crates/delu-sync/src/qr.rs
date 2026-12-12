@@ -23,8 +23,7 @@
 /// Delu, never fetched).
 const QR_PREFIX: &str = concat!("delu-sync:", "//pair?");
 
-use base64::Engine as _;
-use delu_crypt::{PairingId, VaultId, parse_fingerprint_text};
+use delu_crypt::{PairingId, VaultId, b64_decode, b64_encode, parse_fingerprint_text};
 use zeroize::Zeroizing;
 
 /// Why a QR payload would not decode.
@@ -71,7 +70,7 @@ impl core::fmt::Debug for PairingInvite {
             .field("secret", &"REDACTED")
             .field(
                 "approver_fingerprint",
-                &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.approver_fingerprint),
+                &b64_encode(&self.approver_fingerprint),
             )
             .finish()
     }
@@ -107,15 +106,19 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-/// Validates a server origin for pairing and client construction (M4):
-/// `https` only, or `http` to a loopback host (a local dev server), with a
-/// bare host authority (no path, query or userinfo).
-///
-/// # Errors
-/// [`QrError::BadParam`] for anything outside that shape.
-pub fn validate_server_origin(origin: &str) -> Result<(), QrError> {
+/// Parses an origin into (lowercased scheme, lowercased host). Validates
+/// the authority shape and host characters: letters/digits/`-`/`.` for
+/// names, hex/`:`/`.` inside brackets (review N4).
+fn parse_origin(origin: &str) -> Result<(String, String), QrError> {
     let trimmed = origin.trim_end_matches('/');
     let (scheme, rest) = trimmed.split_once("://").ok_or(QrError::BadParam)?;
+    if scheme.is_empty()
+        || !scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return Err(QrError::BadParam);
+    }
     if rest.is_empty()
         || rest.contains('/')
         || rest.contains('@')
@@ -127,6 +130,14 @@ pub fn validate_server_origin(origin: &str) -> Result<(), QrError> {
     let host: &str = if let Some(stripped) = rest.strip_prefix('[') {
         let end = stripped.find(']').ok_or(QrError::BadParam)?;
         let host = &rest[..end + 2];
+        let interior = &host[1..host.len() - 1];
+        if interior.is_empty()
+            || !interior
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
+        {
+            return Err(QrError::BadParam);
+        }
         let tail = &rest[end + 2..];
         if !tail.is_empty()
             && !tail
@@ -147,12 +158,42 @@ pub fn validate_server_origin(origin: &str) -> Result<(), QrError> {
             None => rest,
         }
     };
-    if host.is_empty() {
+    if host.is_empty()
+        || (!host.starts_with('[')
+            && !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.')))
+    {
         return Err(QrError::BadParam);
     }
-    let scheme = scheme.to_ascii_lowercase();
-    let host = host.to_ascii_lowercase();
+    Ok((scheme.to_ascii_lowercase(), host.to_ascii_lowercase()))
+}
+
+/// Validates a server origin for pairing and client construction (M4):
+/// `https` only, or `http` to a loopback host (a local dev server), with a
+/// bare host authority (no path, query or userinfo).
+///
+/// # Errors
+/// [`QrError::BadParam`] for anything outside that shape.
+pub fn validate_server_origin(origin: &str) -> Result<(), QrError> {
+    let (scheme, host) = parse_origin(origin)?;
     let loopback = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]");
+    if scheme == "https" || (scheme == "http" && loopback) {
+        Ok(())
+    } else {
+        Err(QrError::BadParam)
+    }
+}
+
+/// Validates a QR-carried server origin (slice 3 verification N4):
+/// `https` only, or `http` to a loopback *literal* (`127.0.0.1`, `[::1]`) —
+/// the name `localhost` in a scanned code is refused.
+///
+/// # Errors
+/// [`QrError::BadParam`] for anything outside that shape.
+pub fn validate_qr_origin(origin: &str) -> Result<(), QrError> {
+    let (scheme, host) = parse_origin(origin)?;
+    let loopback = matches!(host.as_str(), "127.0.0.1" | "[::1]");
     if scheme == "https" || (scheme == "http" && loopback) {
         Ok(())
     } else {
@@ -195,8 +236,8 @@ impl PairingInvite {
             percent_encode(&self.server_origin),
             self.vault_id,
             self.pairing_id,
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&self.secret[..]),
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.approver_fingerprint),
+            b64_encode(&self.secret[..]),
+            b64_encode(&self.approver_fingerprint),
         )
     }
 
@@ -222,7 +263,7 @@ impl PairingInvite {
             match key {
                 "u" => {
                     let decoded = percent_decode(value)?;
-                    validate_server_origin(&decoded)?;
+                    validate_qr_origin(&decoded)?;
                     if server.replace(decoded).is_some() {
                         return Err(QrError::UnknownParam);
                     }
@@ -244,11 +285,7 @@ impl PairingInvite {
                     }
                 }
                 "s" => {
-                    let bytes = Zeroizing::new(
-                        base64::engine::general_purpose::URL_SAFE_NO_PAD
-                            .decode(value)
-                            .map_err(|_| QrError::BadParam)?,
-                    );
+                    let bytes = Zeroizing::new(b64_decode(value).map_err(|_| QrError::BadParam)?);
                     let mut out = Zeroizing::new([0u8; 32]);
                     if bytes.len() != 32 {
                         return Err(QrError::BadParam);
@@ -376,6 +413,17 @@ mod tests {
         };
         assert_eq!(
             PairingInvite::decode(&http_invite.encode()),
+            Err(QrError::BadParam)
+        );
+        // Scanned QR origins: loopback literals only, never the name.
+        assert_eq!(
+            validate_qr_origin("http://localhost:8080"),
+            Err(QrError::BadParam)
+        );
+        assert!(validate_qr_origin("http://127.0.0.1:8080").is_ok());
+        assert!(validate_qr_origin("http://[::1]:8080").is_ok());
+        assert_eq!(
+            validate_server_origin("https://sync_example"),
             Err(QrError::BadParam)
         );
     }

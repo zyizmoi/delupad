@@ -580,7 +580,7 @@ Rules:
 
 - **Input first.** State changes at once and motion plays on top. Typing, the caret, selection and focus rings never animate, and a click on something still arriving works.
 - **Finite and triggered.** Every animation is one shot, started by a user action or an app event. No loops, spinners, shimmer or pulses. In GPUI a running animation requests frames, so when the last one ends the app must be asking for none: idle CPU is 0 %. The only periodic repaint is the caret blink, and it stops after a few idle seconds and when the window is inactive.
-- **Opacity plus one axis.** A surface fades and moves along the axis it came from: a card out of the margin, a sheet from the bottom edge, a menu from its button. An underline is drawn along its words.
+- **Opacity plus one axis.** A surface fades and moves along the axis it came from: a card out of the margin, a sheet from the bottom edge, a menu from its button. An underline is drawn along its words. One exception: in the Graph, the target note's card follows the zoom; the hand drives it and nothing plays by itself, and leaving a note entered that way — Back, Esc or the Back swipe — plays the growth in reverse to the camera before the zoom, cutting at once at Motion Off ([motion.md](design/motion.md) §4 "Graph", owner decision 12 Dec 2026).
 - **Bounce is for small things.** Panels, pages and text never overshoot. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page keeps its width and glides by a prepaint x offset, and the room is laid out once, when the move lands (motion v2 §2.3). An opening note still pushes neighbours at once, and the in-flow card appears at full height.
 - **Delu has character.** The pad in the sidebar peeks at a new note, hops on "Check me", nods at "Fair point", looks sheepish at "Dismiss", perks up at "Argue back" and naps in focus mode. Every moment answers something the writer did, is rate-limited, and is dropped while they type ([motion.md §5](design/motion.md)). In the voice surfaces it listens: perked up while you speak, one hop when you file (§11b).
 - Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
@@ -621,7 +621,7 @@ the width-driven jump between them is gone. See
 | | Phone 390 | Tablet portrait 820 | Tablet landscape 1180 |
 |---|---|---|---|
 | Columns | handle 32, text 326, glyphs 32 | text 620 centred, glyphs 44 | text 620, gap 44, margin 340 |
-| Top bar | 48: a chevron with the name of the place it goes back to (§10b), reader pill, more | 56: sidebar, Back and Forward, title, reader status (its counter alone in portrait), Check me, more | Same, plus folder crumb |
+| Top bar | 48: library drawer button, Back chevron when history holds a place (name in its tooltip and accessible label), folder title (gives way first, ellipsis), Links slot (always in place), reader count pill (36 drawn, 48 hit), More | 56: sidebar, Back and Forward, title, reader status (its counter alone in portrait), Check me, more | Same, plus folder crumb |
 | Bottom | Dock: search, notes pill, Check me (48 controls) | Status strip 28 | Status strip 28 |
 | Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
 | H2, title | 21, 29 | 23, 34 | 23, 34 |
@@ -706,7 +706,7 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 | Settings | Before "Settings › page" |
 | Medium window, pointer | The 56 bar: after the drawer button, as 44 targets. The title alone |
 | Tablet, touch | After the sidebar button, as 48 targets, with no hover and no tooltip. Portrait shows the title alone and folds the reader status to its counter; landscape keeps the folder |
-| Phone | No pair. See "Phone" below |
+| Phone | No Forward. Back is a visible 48 chevron after the sidebar button, only when history holds a place. See "Phone" below |
 | Focus mode | Hidden with the rest of the bar. The keys still work |
 
 **When the bar runs out of room** the folder leaves the crumb first, then the title is cut with an ellipsis. The pair and the right side never move and never shrink. Keep 16 px between the title and the reader status. At 1440 wide with the longest status line the bar is exactly full.
@@ -729,9 +729,9 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 **Settings on a tablet and a phone.** Landscape has the column, so it has the row. In portrait the sidebar button and the pair stay where they are in a note; the button opens the section list as the 320 drawer, with the same exit row first. On a phone Settings is a list of pages with "‹ *place*" above it, and each page says "‹ Settings". This is the design for discrepancy 32.
 
-**Phone.** One chevron, and the name of the place it goes to, in the 48 bar: "‹ Essays" when you opened the note from its folder, "‹ Parking reform" after following a link, "‹ Notes" when there is nothing before. The name gives way first when it is long; the right side never moves. There is no Forward button: Forward is the palette command "Go forward" and ⌘] on a keyboard. The Graph and Trash are full screens with the same chevron.
+**Phone.** The top-left control of a note is the sidebar icon (label "Show sidebar"), which opens the library as a drawer over the page with a scrim (owner, 5 Dec 2026). Right after it, when navigation history holds a Back entry, sits a 48 px Back chevron ("‹", icon only): its tooltip and accessible label name the place ("Back to *Parking reform*", "Back to Graph", a folder by its name), and the tap runs the same history step as the system Back, so leaving a note landed from the Graph plays the Graph zoom in reverse. With nothing behind it there is no control at all, not even a disabled one. The folder title gives way first (ellipsis); the controls never shrink. There is no Forward button: Forward is the palette command "Go forward" and ⌘] on a keyboard. The Graph and Trash are full screens with the same sidebar control. Settings sub-pages keep their "‹ Settings" chevron.
 
-**Owner's change (5 Dec 2026), which overrides the phone frames above:** on the phone the top-left control of a note, the Graph, Trash, a folder page and the Settings list is the sidebar icon (label "Show sidebar"), which opens the library as a drawer over the page with a scrim; Back and Forward stay on the system and Android back and the history entries, and Settings sub-pages keep their "‹ Settings" chevron.
+**Owner's change (12 Dec 2026), which overrides the phone frames above:** the visible Back chevron described here replaces the system-back-only phone bar. The rest of the phone bar is held stable as links come and go: the Links slot is always drawn (enabled whenever the Connections panel can render, its empty state included; inert `--ink-4` with no fill only when no panel could render), and the reader count pill keeps its 36 px look inside a 48 px hit area, like every other control in the bar.
 
 **The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>`. The tab says "Delu Pad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
 
@@ -851,6 +851,7 @@ Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc
 | Mid | Note dots; labels for large or well-connected notes, one per 120 × 32 px cell; the focused neighbourhood always labelled |
 | Near | All labels that fit, edge tiles, arrowheads |
 | Close (zoom over 1.6) | Near, plus the first two lines of each note that has room, at most 12 |
+| Over 4.0 | The target note's dot becomes its card and grows with the zoom. At 12.0 (or at 85 % of the canvas) it lands on the normal note page: the same top bar and sidebar as opening the note any other way, no special expanded-card chrome. Back, Esc and the Back swipe reverse the growth to the camera before the zoom, with that note selected; Motion Off cuts at once. A pinch inside a note does nothing: pinch zooms only the Graph |
 
 At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 3,000, the Graph shows area links only and the status strip says so: "Showing area links only · Show all". Similar lines are drawn only around a focused note.
 
@@ -870,7 +871,7 @@ Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with
 <a href="design/ideas/desktop-connections-proposed.png"><img src="design/ideas/desktop-connections-proposed.png" width="460" alt="A proposed relation in the Connections panel"></a>
 <a href="design/ideas/desktop-connections-confirmed.png"><img src="design/ideas/desktop-connections-confirmed.png" width="460" alt="After Confirm: the frontmatter and the undo toast"></a>
 
-**Still at rest.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy. One addition: an excerpt whose text arrives late after a zoom fades in over 160 ms, then the Graph is at rest again.
+**Still at rest.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy. One addition: an excerpt whose text arrives late after a zoom fades in over 160 ms, then the Graph is at rest again. Leaving a note entered by zoom plays the growth in reverse on Back, Esc or the Back swipe (none of it at rest; Motion Off cuts at once).
 
 ---
 
