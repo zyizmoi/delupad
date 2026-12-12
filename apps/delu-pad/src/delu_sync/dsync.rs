@@ -1251,9 +1251,17 @@ mod flow_tests {
 
     /// Live check against the deployed server (owner approved, ignored by
     /// default): two harness devices over real HTTPS with throwaway notes,
-    /// a deliberate clash, then Delete vault on server. The creation secret
-    /// comes from `DELU_SYNC_CREATION_SECRET` in the environment only and is
-    /// never printed. Run with:
+    /// a deliberate clash, then Delete vault on server.
+    ///
+    /// Secret confinement: the creation secret is read from
+    /// `DELU_SYNC_CREATION_SECRET` by this ignored test process only. The
+    /// caller puts it there from the keychain (service
+    /// `delu-sync-creation-secret`) without echoing it, e.g.
+    /// `DELU_SYNC_CREATION_SECRET=$(security find-generic-password -s delu-sync-creation-secret -w) cargo test ...`.
+    /// It is never printed, logged, or included in any output of this test
+    /// (test output shows only step markers), and it must never be committed,
+    /// written to a file by the test, or passed anywhere else.
+    /// Run with:
     /// `cargo test -p delu-pad --bin delu-pad live_deployed -- --ignored --nocapture`
     #[test]
     #[ignore = "live: needs the creation secret in DELU_SYNC_CREATION_SECRET"]
@@ -1532,5 +1540,241 @@ mod flow_tests {
         let _ = std::fs::remove_dir_all(a.vault.root());
         let _ = std::fs::remove_dir_all(b.vault.root());
         eprintln!("live: PASS");
+    }
+
+    /// Live pairing with the owner's Pixel (owner approved, ignored by
+    /// default): this harness is the Mac-side approver over real HTTPS; the
+    /// phone joins by typed code in the app. The pairing code and ids are
+    /// printed (eprintln, test log only) for the operator typing them —
+    /// they are the short-lived (10-minute) pairing credential, shown on the
+    /// Mac screen exactly as the app's Add-a-device sheet shows them. The
+    /// creation secret follows the confinement rules of
+    /// `live_deployed_server_two_devices` and is never printed.
+    #[test]
+    #[ignore = "live: pairs the owner's Pixel; needs DELU_SYNC_CREATION_SECRET"]
+    fn live_pixel_pairing() {
+        use delu_native::OsRandomSource;
+        use std::time::Duration;
+        let secret = std::env::var("DELU_SYNC_CREATION_SECRET").expect("creation secret env");
+        assert!(!secret.is_empty());
+        let origin = std::env::var("DELU_SYNC_LIVE_ORIGIN")
+            .unwrap_or_else(|_| super::super::prefs::SyncPrefs::delu_hosted_origin().to_owned());
+        let ports = super::Ports::default();
+        let a = Device::new();
+        let mut rng_a = OsRandomSource;
+        let cfg_a = ClientConfig {
+            server_origin: origin.clone(),
+            device_name: "Studio Mac".into(),
+            creation_secret: None,
+        };
+        fn live_load(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            vault: VaultId,
+        ) -> VaultSession {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &ports.clock,
+                cfg.clone(),
+                rng,
+            )
+            .expect("client");
+            futures::executor::block_on(client.load_session(vault))
+                .expect("load")
+                .expect("session")
+        }
+        fn live_round(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            session: VaultSession,
+        ) -> delu_sync::engine::RoundReport {
+            let mut engine = SyncEngine::new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &dev.vault,
+                &dev.state,
+                &ports.clock,
+                rng,
+                NoopHistory,
+                cfg.clone(),
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round()).expect("round")
+        }
+        a.write("Plan.md", "# Plan\n\nFirst version from the Mac.\n");
+        let mut prepared = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let cfg = ClientConfig {
+                creation_secret: Some(secret),
+                ..cfg_a.clone()
+            };
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg,
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.commit_create(&mut prepared))
+                .expect("commit create");
+        }
+        live_round(&a, &ports, &mut rng_a, &cfg_a, prepared.session);
+        eprintln!("pixel-live: Mac vault created and first round published");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        let head = session_a.head_manifest_id.expect("head");
+        let invite = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open pairing")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let approver = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        eprintln!(
+            "PIXEL JOIN vault_id={vault_id} pairing_id={} code={code}",
+            invite.pairing_id
+        );
+        eprintln!(
+            "pixel-live: type the code on the Pixel (Settings > Sync > Delu Sync > Add this device), server prefilled"
+        );
+        // Poll for the phone's join, then approve.
+        let mut approver = Some(approver);
+        let mut pake_key: Option<Vec<u8>> = None;
+        let mut approved = false;
+        for _ in 0..270 {
+            let mut session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            if pake_key.is_none()
+                && let Some(app) = approver.take()
+            {
+                match futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx)) {
+                    Ok(msg_a) => {
+                        let key = app.finish(&msg_a).expect("finish pake");
+                        pake_key = Some(key.to_vec());
+                    }
+                    Err(_) => {
+                        approver = Some(app);
+                    }
+                }
+            }
+            if let Some(key) = &pake_key {
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(key);
+                if let Ok(payload) =
+                    futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &arr))
+                {
+                    let head_now = session_a.head_manifest_id.expect("head");
+                    futures::executor::block_on(client.approve_manual(
+                        &mut session_a,
+                        ctx,
+                        &arr,
+                        &payload,
+                        head_now,
+                    ))
+                    .expect("approve");
+                    approved = true;
+                    eprintln!("pixel-live: approved {} joining", payload.device_name);
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        assert!(approved, "the Pixel did not join within the pairing window");
+        // Wait for the phone's first edit to arrive (it syncs on Sync now or
+        // after its edit debounce), polling rounds on the Mac side.
+        let mut saw_pixel_edit = false;
+        for _ in 0..150 {
+            let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+            live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+            if a.read("Plan.md").is_some_and(|t| t.contains("Pixel edit")) {
+                saw_pixel_edit = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        assert!(saw_pixel_edit, "the Pixel edit never arrived");
+        eprintln!("pixel-live: Mac pulled the Pixel edit");
+        // Mac edits, then both edit the same words for the clash.
+        a.write("Plan.md", "# Plan\n\nMac wording for the clash.\n");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+        eprintln!(
+            "pixel-live: now edit the same paragraph on the Pixel to BRAVO wording and sync there"
+        );
+        let mut saw_clash = false;
+        for _ in 0..150 {
+            let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+            let report = live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+            let _ = report;
+            if a.read("Plan.md").is_some_and(|t| t.contains("delu-clash")) {
+                saw_clash = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        assert!(saw_clash, "clash tokens never arrived on the Mac side");
+        eprintln!("pixel-live: clash kept both versions");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        futures::executor::block_on(super::delete_vault(
+            &ports,
+            &session_a.identity,
+            &cfg_a,
+            vault_id,
+        ))
+        .expect("delete vault");
+        eprintln!("pixel-live: vault deleted on server");
+        let _ = std::fs::remove_dir_all(a.vault.root());
+        eprintln!("pixel-live: PASS");
     }
 }
