@@ -1518,9 +1518,14 @@ fn kill_mid_apply_never_doubles_conflict_copy() {
     seed(&vault_b, "a.md", b"from phone\n");
     round(&mut eb);
     armed.store(true, Ordering::SeqCst);
+    let killed = futures::executor::block_on(ea.sync_round())
+        .expect("IO kill mid-apply skips dirty instead of aborting (FI5)");
     assert!(
-        futures::executor::block_on(ea.sync_round()).is_err(),
-        "kill mid-apply aborts the round"
+        killed
+            .skip_reasons
+            .iter()
+            .any(|r| r.path == "a.md" && r.reason == delu_sync::engine::SkipReason::UnwritablePath),
+        "a.md skipped as unwritable after the kill: {killed:?}"
     );
     // Restart (fresh engine over the same stores/vault): the intent for
     // a.md is still journaled; the retry must not double the conflict copy.
