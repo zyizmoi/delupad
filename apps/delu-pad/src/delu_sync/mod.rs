@@ -20,6 +20,10 @@ pub(crate) mod capability;
 pub(crate) mod model;
 pub(crate) mod prefs;
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod dsync;
+#[cfg(not(target_family = "wasm"))]
+mod dsync_ui;
 pub(crate) mod embed;
 #[cfg(not(target_family = "wasm"))]
 mod engine;

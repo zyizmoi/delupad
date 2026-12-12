@@ -163,10 +163,47 @@ impl FsVault {
             modified_ms: to_unix_ms(modified),
         })
     }
+    fn write_guarded_now(
+        &self,
+        path: &VaultPath,
+        expected_hash: &str,
+        bytes: &[u8],
+    ) -> Result<(), PortError> {
+        let _guard = self.guards.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.read_now(path) {
+            Ok(current) => {
+                if sha256_hex(&current) != expected_hash {
+                    return Err(PortError::Changed(path.as_str().to_owned()));
+                }
+            }
+            Err(PortError::NotFound(_)) => {
+                if !expected_hash.is_empty() {
+                    return Err(PortError::Changed(path.as_str().to_owned()));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+        self.write_now(path, bytes)
+    }
+
+    fn remove_guarded_now(&self, path: &VaultPath, expected_hash: &str) -> Result<(), PortError> {
+        let _guard = self.guards.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.read_now(path) {
+            Ok(current) => {
+                if sha256_hex(&current) != expected_hash {
+                    return Err(PortError::Changed(path.as_str().to_owned()));
+                }
+            }
+            Err(PortError::NotFound(_)) => return Ok(()),
+            Err(e) => return Err(e),
+        }
+        self.remove_now(path)
+    }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
     use core::fmt::Write as _;
+    use sha2::{Digest, Sha256};
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
     for b in digest {
