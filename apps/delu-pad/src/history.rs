@@ -52,6 +52,12 @@ pub struct HistoryView {
     /// The neighbouring pair currently blended in the page: (older version,
     /// newer version — `None` is the live note). `None` when no blend runs.
     pub scrub_pair: Option<(String, Option<String>)>,
+    /// Pick changes (slice 5): the in-progress picks from the previewed
+    /// version, while the pick view replaces the page.
+    pub pick: Option<crate::pick_view::PickState>,
+    /// The drawer face is up (it hides while the pick view replaces the
+    /// page, so the pick toolbar is not under it).
+    pub drawer_open: bool,
     /// Snapshots that failed to parse: dimmed ticks, never chosen.
     pub unreadable: HashSet<String>,
 }
@@ -499,6 +505,8 @@ impl Workspace {
             scrub_pos: 1.,
             scrub_hover: None,
             scrub_pair: None,
+            pick: None,
+            drawer_open: true,
             scrub_dragging: false,
             unreadable,
         });
@@ -873,6 +881,337 @@ impl Workspace {
         }
     }
 
+    // ── Pick changes (slice 5) ──────────────────────────────────────────
+
+    /// 选择改动: line the previewed version up against the note now. Only
+    /// for Markdown notes; the XML format has no pick in this version.
+    pub fn open_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = window;
+        let Some(h) = self.history.as_ref() else {
+            return;
+        };
+        let Some(p) = self.preview.as_ref() else {
+            return;
+        };
+        if self.editor.as_ref().is_none_or(|e| !e.read(cx).markdown) {
+            return;
+        }
+        let (id, version_name) = (h.id.clone(), p.name.clone());
+        let a_raw = match self.store.version_text(&id, &version_name) {
+            Ok(t) => t,
+            Err(e) => return self.set_history_error(e.to_string(), cx),
+        };
+        let b_text = match self.store.current_text(&id) {
+            Ok(t) => t,
+            Err(e) => return self.set_history_error(e.to_string(), cx),
+        };
+        let label = h
+            .versions
+            .iter()
+            .find(|v| v.name == version_name)
+            .map(tick_label)
+            .unwrap_or_else(|| version_name.clone());
+        if let Some(h) = self.history.as_mut() {
+            h.pick = Some(crate::pick_view::PickState::new(
+                version_name,
+                label,
+                a_raw,
+                b_text,
+            ));
+            h.drawer_open = false;
+        }
+        cx.notify();
+    }
+
+    fn restore_pick(&mut self, pick: crate::pick_view::PickState) {
+        if let Some(h) = self.history.as_mut() {
+            h.pick = Some(pick);
+        }
+    }
+
+    /// Drop the picks and put the version back in the page.
+    pub fn close_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pick) = self.history.as_mut().and_then(|h| h.pick.take()) else {
+            return;
+        };
+        if let Some(h) = self.history.as_mut() {
+            h.drawer_open = true;
+        }
+        if pick.previewed_result {
+            self.preview_version(&pick.version_name, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn keep_picking(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.confirm_drop = false;
+        }
+        cx.notify();
+    }
+
+    /// Esc/Cancel in the pick view: Preview → back to the picks; picks →
+    /// ask first; nothing taken → back to the version.
+    pub fn pick_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        enum Step {
+            BackToList,
+            Close,
+            Confirm,
+            None,
+        }
+        let step = match self.history.as_ref().and_then(|h| h.pick.as_ref()) {
+            Some(p) if p.preview => Step::BackToList,
+            Some(p) if p.confirm_drop => Step::Close,
+            Some(p) if p.take_a.is_empty() => Step::Close,
+            Some(_) => Step::Confirm,
+            None => Step::None,
+        };
+        match step {
+            Step::BackToList => self.back_to_picks(cx),
+            Step::Close => self.close_pick(window, cx),
+            Step::Confirm => {
+                if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+                    p.confirm_drop = true;
+                }
+                cx.notify();
+            }
+            Step::None => {}
+        }
+    }
+
+    pub fn back_to_picks(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.preview = false;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_pick_hunk(&mut self, id: delu_sync::HunkId, cx: &mut Context<Self>) {
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.confirm_drop = false;
+            p.toggle_hunk(id);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_pick_block(&mut self, block: usize, cx: &mut Context<Self>) {
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.confirm_drop = false;
+            p.toggle_block(block);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_pick_sentence(&mut self, block: usize, sentence: usize, cx: &mut Context<Self>) {
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.confirm_drop = false;
+            p.menu_sentence = None;
+            p.toggle_sentence(block, sentence);
+        }
+        cx.notify();
+    }
+
+    pub fn pick_take_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.confirm_drop = false;
+            p.take_a = p.hunks.as_slice().iter().map(|h| h.id).collect();
+        }
+        cx.notify();
+    }
+
+    pub fn pick_clear_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.confirm_drop = false;
+            p.take_a.clear();
+        }
+        cx.notify();
+    }
+
+    pub fn open_pick_sentence_menu(
+        &mut self,
+        block: usize,
+        sentence: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.menu_sentence = Some((block, sentence));
+        }
+        cx.notify();
+    }
+
+    /// A click on a change: once takes the run, twice in the same sentence
+    /// (within 400 ms) takes the sentence instead.
+    pub fn pick_span_clicked(
+        &mut self,
+        hid: delu_sync::HunkId,
+        block: usize,
+        sentence: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = web_time::Instant::now();
+        let double = matches!(
+            self.history.as_ref().and_then(|h| h.pick.as_ref()).and_then(|p| p.last_click),
+            Some((b, s, t)) if b == block && s == sentence
+                && now.duration_since(t) < std::time::Duration::from_millis(400)
+        );
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.last_click = Some((block, sentence, now));
+            p.confirm_drop = false;
+            if double {
+                p.menu_sentence = None;
+                p.toggle_sentence(block, sentence);
+            } else {
+                p.toggle_hunk(hid);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Preview: the composed result rendered read-only in the page.
+    pub fn preview_pick(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pick) = self.history.as_ref().and_then(|h| h.pick.as_ref()) else {
+            return;
+        };
+        let result = match pick.result_text() {
+            Ok(r) => r,
+            Err(_) => {
+                if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+                    p.error = Some((
+                        crate::settings::tr("预览失败", "Preview failed").to_string(),
+                        crate::settings::tr("什么都没有改动", "Nothing was changed").to_string(),
+                    ));
+                }
+                cx.notify();
+                return;
+            }
+        };
+        let title = self
+            .preview
+            .as_ref()
+            .map_or_else(String::new, |p| p.core.doc.title.plain_text());
+        let doc = crate::markdown::parse_file(&result, &title, None);
+        if let Some(ed) = &self.editor {
+            ed.update(cx, |e, cx| {
+                e.receive_document(&Core::new(doc), cx);
+                e.set_read_only(true, cx);
+                e.set_preview(true, cx);
+                e.diff_marks = None;
+                e.scrub_morph = None;
+                cx.notify();
+            });
+        }
+        if let Some(p) = self.history.as_mut().and_then(|h| h.pick.as_mut()) {
+            p.preview = true;
+            p.previewed_result = true;
+            p.menu_sentence = None;
+        }
+        cx.notify();
+    }
+
+    /// Save as new version: compose, snapshot-then-write through
+    /// `replace_text`, land the result as one undo step, close History.
+    /// A note changed on disk writes nothing and re-lines the picks up
+    /// against the new text.
+    pub fn save_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut pick) = self.history.as_mut().and_then(|h| h.pick.take()) else {
+            return;
+        };
+        if pick.take_a.is_empty() {
+            self.restore_pick(pick);
+            return;
+        }
+        let id = self
+            .history
+            .as_ref()
+            .map_or_else(String::new, |h| h.id.clone());
+        let fail = (
+            crate::settings::tr("保存失败", "Save failed").to_string(),
+            crate::settings::tr("当前版本保持原样", "The note stays as it was").to_string(),
+        );
+        let result = match pick.result_text() {
+            Ok(r) => r,
+            Err(_) => {
+                pick.error = Some(fail);
+                self.restore_pick(pick);
+                cx.notify();
+                return;
+            }
+        };
+        match self.store.replace_text(&id, &result, &pick.b_text.clone()) {
+            Ok(doc) => {
+                let taken = pick.take_a.len();
+                let when = self
+                    .history
+                    .as_ref()
+                    .and_then(|h| h.versions.iter().find(|v| v.name == pick.version_name))
+                    .map_or_else(String::new, |v| {
+                        format!("{}, {}", format_date(v.ms / 1000), hhmm(v.ms / 1000))
+                    });
+                self.exit_preview(cx);
+                if let Some(ed) = &self.editor {
+                    ed.update(cx, |e, cx| e.replace_document_undoable(doc, cx));
+                }
+                self.history = None;
+                self.mark_history_drawer(false, cx);
+                self.unsaved = false;
+                self.status = crate::app::SaveStatus::Saved;
+                self.sync_document(window, cx);
+                self.entries.set(self.store.list());
+                self.sort();
+                self.show_toast_with(
+                    crate::design::Toast::new(
+                        crate::editor_ui::ToastKind::Success,
+                        crate::settings::tr("已保存一个新版本", "Saved a new version"),
+                    )
+                    .description(if taken == 1 {
+                        format!("1 change taken from {when}. The text before is in History.")
+                    } else {
+                        format!("{taken} changes taken from {when}. The text before is in History.")
+                    }),
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(e) if e.downcast_ref::<delu_doc::store::ChangedOnDisk>().is_some() => {
+                match self.store.current_text(&id) {
+                    Ok(new_b) => {
+                        pick.b_text = new_b;
+                        let a_raw = pick.a_raw.clone();
+                        let b_text = pick.b_text.clone();
+                        pick.hunks = delu_sync::hunks(&a_raw, &b_text);
+                        pick.take_a.clear();
+                        pick.confirm_drop = false;
+                        pick.menu_sentence = None;
+                        pick.preview = false;
+                        if pick.previewed_result {
+                            let name = pick.version_name.clone();
+                            self.preview_version(&name, window, cx);
+                        }
+                        pick.error = Some((
+                            crate::settings::tr("此笔记在磁盘上已更改", "This note changed on disk")
+                                .to_string(),
+                            crate::settings::tr(
+                                "什么都没有保存。你的选择已清空；请对着新文本重新选择。",
+                                "Nothing was saved. Your picks were cleared; pick again against the new text.",
+                            )
+                            .to_string(),
+                        ));
+                    }
+                    Err(_) => pick.error = Some(fail),
+                }
+                self.restore_pick(pick);
+                cx.notify();
+            }
+            Err(_) => {
+                pick.error = Some(fail);
+                self.restore_pick(pick);
+                cx.notify();
+            }
+        }
+    }
+
     pub fn close_history(&mut self, cx: &mut Context<Self>) {
         self.exit_preview(cx);
         self.history = None;
@@ -988,6 +1327,11 @@ impl Workspace {
         };
         let id = h.id.clone();
         let keep = h.selected.clone();
+        // The list moved under the picks: drop them rather than compose
+        // against a version the preview no longer shows.
+        if let Some(h) = self.history.as_mut() {
+            h.pick = None;
+        }
         let versions = self.store.versions(&id);
         let delta = version_line_deltas(&self.store, &id, &versions);
         let unreadable: HashSet<String> = versions
@@ -1240,6 +1584,52 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let h = self.history.as_ref()?;
         let p = self.preview.as_ref()?;
+        // Pick view: the list carries its own header; its Preview shows a
+        // plain bar with the way back to the picks.
+        if let Some(pick) = &h.pick {
+            if !pick.preview {
+                return None;
+            }
+            let compact_pre =
+                f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+            return Some(
+                div()
+                    .id("history-banner")
+                    .debug_selector(|| "history-banner".to_owned())
+                    .flex_none()
+                    .h(px(if compact_pre {
+                        COMPACT_BANNER_H
+                    } else {
+                        BANNER_H
+                    }))
+                    .px(px(16.))
+                    .when(!compact_pre, |d| d.pr(px(DRAWER_W + 24.)))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .bg(theme::ca(crate::theme::craft::O50, 0.6))
+                    .border_b_1()
+                    .border_color(Theme::line_divider())
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(Theme::text())
+                            .child(crate::settings::tr(
+                                "正在预览你的选择",
+                                "Previewing your picks",
+                            )),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::outline("pick-back")
+                            .sized(ButtonSize::Tool)
+                            .label(crate::settings::tr("返回选择", "Back to picks"))
+                            .on_click(cx.listener(|w, _, _, cx| w.back_to_picks(cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
         let v = h.versions.iter().find(|v| v.name == p.name);
         let when = v.map_or_default(|v| format_time(v.ms / 1000));
         let title = match v.and_then(|v| v.label.clone()) {
@@ -1294,6 +1684,17 @@ impl Workspace {
             .child(delta);
         let compact =
             f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        let pick_btn = Button::outline("history-pick")
+            .sized(ButtonSize::Tool)
+            .disabled(!self.editor.as_ref().is_some_and(|e| e.read(cx).markdown))
+            .label(if compact {
+                crate::settings::tr("选改动", "Pick")
+            } else {
+                crate::settings::tr("选择改动", "Pick changes")
+            })
+            .on_click(cx.listener(|w, _, window, cx| w.open_pick(window, cx)))
+            .debug_name("history-pick")
+            .into_any_element();
         if compact {
             // Stacked, full width, and the drawer starts below it (render_history):
             // the wide row's DRAWER_W reserve would squeeze the buttons under the
@@ -1349,6 +1750,7 @@ impl Workspace {
                     .child(div().flex().items_center().gap(px(10.)).children([
                         show_changes,
                         back_now,
+                        pick_btn,
                         restore,
                     ]))
                     .into_any_element(),
@@ -1371,7 +1773,7 @@ impl Workspace {
                 .child(title_el)
                 .child(delta_el)
                 .child(div().flex_1())
-                .children([show_changes, back_now, restore])
+                .children([show_changes, back_now, pick_btn, restore])
                 .into_any_element(),
         )
     }
@@ -1385,6 +1787,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let h = self.history.as_ref()?;
+        if !h.drawer_open {
+            return None;
+        }
         let selected = h.selected.clone();
         let renaming = self
             .version_rename
