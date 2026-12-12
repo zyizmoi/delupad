@@ -1,6 +1,7 @@
 //! The [`Vault`] port: where notes live.
 
 use crate::{PortError, PortFuture, VaultPath};
+use sha2::{Digest, Sha256};
 
 /// File metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -11,6 +12,15 @@ pub struct Meta {
     pub modified_ms: i64,
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    use core::fmt::Write as _;
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
 /// A folder of files (the user's notes), behind whatever storage the platform has.
 ///
 /// Native: the file system. Web: OPFS or a picked folder. Paths are always [`VaultPath`]s.
@@ -56,4 +66,71 @@ pub trait Vault {
 
     /// Size and modification time. [`PortError::NotFound`] if the file does not exist.
     fn stat<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Meta, PortError>>;
+
+    /// Replaces a file only if its current content still hashes to
+    /// `expected_hash` (hex SHA-256; the empty string means "must not
+    /// exist"). This is the safe-apply check of the sync engine (§7.4):
+    /// a file the person edited since the plan is left dirty for the next
+    /// round instead of being overwritten. The default implementation
+    /// re-reads and hashes here; adapters may override with an atomic
+    /// compare-and-rename so the check and the write are one step.
+    ///
+    /// # Errors
+    /// [`PortError::Changed`] when the content no longer matches,
+    /// otherwise as [`Vault::write`].
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>>
+    where
+        Self: Sync,
+    {
+        Box::pin(async move {
+            match self.read(path).await {
+                Ok(current) => {
+                    if sha256_hex(&current) != expected_hash {
+                        return Err(PortError::Changed(path.as_str().to_string()));
+                    }
+                }
+                Err(PortError::NotFound(_)) => {
+                    if !expected_hash.is_empty() {
+                        return Err(PortError::Changed(path.as_str().to_string()));
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+            self.write(path, bytes).await
+        })
+    }
+    /// Deletes a file only if its current content still hashes to
+    /// `expected_hash` (hex SHA-256). A missing file is already deleted
+    /// and answers Ok. The sync engine's delete counterpart to
+    /// [`Vault::write_if_unchanged`]; adapters may override atomically.
+    ///
+    /// # Errors
+    /// [`PortError::Changed`] when the content no longer matches,
+    /// otherwise as [`Vault::remove`].
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>>
+    where
+        Self: Sync,
+    {
+        Box::pin(async move {
+            match self.read(path).await {
+                Ok(current) => {
+                    if sha256_hex(&current) != expected_hash {
+                        return Err(PortError::Changed(path.as_str().to_string()));
+                    }
+                }
+                Err(PortError::NotFound(_)) => return Ok(()),
+                Err(e) => return Err(e),
+            }
+            self.remove(path).await
+        })
+    }
 }
