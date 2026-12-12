@@ -348,7 +348,9 @@ fn two_vaults_that_started_apart_merge_as_if_both_added_everything() {
         note.contains("Laptop.") && note.contains("Phone."),
         "{note}"
     );
-    assert!(report.needs_attention());
+    // §3.3 (slice 1): both-created inserts at one anchor keep both texts clean,
+    // so nothing needs attention yet; slice 2 clash-marks this case.
+    assert!(report.conflicts.is_empty(), "{report:?}");
     a.sync(2);
     assert!(a.exists("Only B.md"));
 }
