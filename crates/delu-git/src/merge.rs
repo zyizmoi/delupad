@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use delu_sync::planner::{
-    FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, plan_paths,
+    FileState, FileStates, PathPlan, PlannedAction, PlannedConflict, PlannerError, PlannerNames,
+    plan_paths,
 };
 use git2::build::TreeUpdateBuilder;
 use git2::{FileMode, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
@@ -42,6 +43,15 @@ pub(crate) struct Merged {
     pub(crate) conflicts: Vec<ConflictNotice>,
     /// Paths whose merged text keeps clash pairs (for the sync report).
     pub(crate) clashes: Vec<String>,
+}
+
+/// The accumulated result of applying planner decisions to a tree update.
+#[derive(Default)]
+struct Applied {
+    edits: Vec<Edit>,
+    merged: Vec<String>,
+    conflicts: Vec<ConflictNotice>,
+    clashes: Vec<String>,
 }
 
 fn files(tree: Option<&Tree<'_>>) -> Result<Listed, Error> {
@@ -172,61 +182,15 @@ pub(crate) fn merge_trees(
     .map_err(|e| match e {
         PlannerError::Annotation(inner) => Error::Merge(inner),
     })?;
-    let mut edits = Vec::new();
-    let mut merged = Vec::new();
-    let mut clashes: Vec<String> = Vec::new();
-    for plan in &plans {
-        let copy_path = match &plan.action {
-            PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
-            _ => None,
-        };
-        if let Some(kind) = plan.conflict {
-            conflicts.push(ConflictNotice {
-                path: plan.path.clone(),
-                kind: match kind {
-                    PlannedConflict::EditedAndDeleted => ConflictKind::EditedAndDeleted,
-                    PlannedConflict::FileEditedOnBoth | _ => ConflictKind::FileEditedOnBoth,
-                },
-                copy: copy_path,
-            });
-        }
-        match &plan.action {
-            PlannedAction::TakeTheirs => match t.get(&plan.path) {
-                Some((id, m)) => edits.push(Edit::Put(plan.path.clone(), *id, *m)),
-                None => edits.push(Edit::Remove(plan.path.clone())),
-            },
-            PlannedAction::Merged(content) => {
-                let omode = o.get(&plan.path).map_or(0o100_644, |e| e.1);
-                edits.push(Edit::Put(
-                    plan.path.clone(),
-                    repo.blob(content.as_bytes())?,
-                    omode,
-                ));
-                merged.push(plan.path.clone());
-                if !plan.clash_spans.is_empty() {
-                    clashes.push(plan.path.clone());
-                }
-            }
-            PlannedAction::ConflictCopy {
-                merged_text,
-                copy_path,
-            } => {
-                if let Some(content) = merged_text {
-                    let omode = o.get(&plan.path).map_or(0o100_644, |e| e.1);
-                    edits.push(Edit::Put(
-                        plan.path.clone(),
-                        repo.blob(content.as_bytes())?,
-                        omode,
-                    ));
-                    merged.push(plan.path.clone());
-                }
-                if let Some((tid, tmode)) = t.get(&plan.path) {
-                    edits.push(Edit::Put(copy_path.clone(), *tid, *tmode));
-                }
-            }
-            PlannedAction::KeepOurs | _ => {}
-        }
-    }
+    let mut applied = Applied::default();
+    apply_plans(repo, &plans, &o, &t, &mut applied)?;
+    let Applied {
+        edits,
+        merged,
+        conflicts: plan_conflicts,
+        clashes,
+    } = applied;
+    conflicts.extend(plan_conflicts);
     let mut builder = TreeUpdateBuilder::new();
     for edit in &edits {
         match edit {
@@ -245,6 +209,70 @@ pub(crate) fn merge_trees(
         conflicts,
         clashes,
     })
+}
+
+/// Applies planner decisions to tree edits, recording merged paths, clash
+/// paths and conflict notices into `out`.
+fn apply_plans(
+    repo: &Repository,
+    plans: &[PathPlan],
+    o: &Files,
+    t: &Files,
+    out: &mut Applied,
+) -> Result<(), Error> {
+    for plan in plans {
+        let copy_path = match &plan.action {
+            PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
+            _ => None,
+        };
+        if let Some(kind) = plan.conflict {
+            out.conflicts.push(ConflictNotice {
+                path: plan.path.clone(),
+                kind: match kind {
+                    PlannedConflict::EditedAndDeleted => ConflictKind::EditedAndDeleted,
+                    PlannedConflict::FileEditedOnBoth | _ => ConflictKind::FileEditedOnBoth,
+                },
+                copy: copy_path,
+            });
+        }
+        match &plan.action {
+            PlannedAction::TakeTheirs => match t.get(&plan.path) {
+                Some((id, m)) => out.edits.push(Edit::Put(plan.path.clone(), *id, *m)),
+                None => out.edits.push(Edit::Remove(plan.path.clone())),
+            },
+            PlannedAction::Merged(content) => {
+                let omode = o.get(&plan.path).map_or(0o100_644, |e| e.1);
+                out.edits.push(Edit::Put(
+                    plan.path.clone(),
+                    repo.blob(content.as_bytes())?,
+                    omode,
+                ));
+                out.merged.push(plan.path.clone());
+                if !plan.clash_spans.is_empty() {
+                    out.clashes.push(plan.path.clone());
+                }
+            }
+            PlannedAction::ConflictCopy {
+                merged_text,
+                copy_path,
+            } => {
+                if let Some(content) = merged_text {
+                    let omode = o.get(&plan.path).map_or(0o100_644, |e| e.1);
+                    out.edits.push(Edit::Put(
+                        plan.path.clone(),
+                        repo.blob(content.as_bytes())?,
+                        omode,
+                    ));
+                    out.merged.push(plan.path.clone());
+                }
+                if let Some((tid, tmode)) = t.get(&plan.path) {
+                    out.edits.push(Edit::Put(copy_path.clone(), *tid, *tmode));
+                }
+            }
+            PlannedAction::KeepOurs | _ => {}
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
