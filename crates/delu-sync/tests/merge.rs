@@ -1513,7 +1513,7 @@ fn edit_blocks(rng: &mut Rng, base: &[String]) -> RecordedEdit {
     let mut touched = std::collections::HashSet::new();
     let mut deleted = std::collections::HashSet::new();
     let mut inserted_bytes = 0;
-    for _ in 0..1 + rng.below(3) {
+    for _ in 0..=rng.below(3) {
         if work.is_empty() {
             break;
         }
@@ -1542,7 +1542,7 @@ fn edit_blocks(rng: &mut Rng, base: &[String]) -> RecordedEdit {
                 }
             }
             3 => {
-                let add = format!(" extra{}.", work[k].0.map_or(0, |i| i));
+                let add = format!(" extra{}.", work[k].0.unwrap_or(0));
                 inserted_bytes += add.len();
                 work[k].1.push_str(&add);
                 if let Some(i) = work[k].0 {
@@ -1576,8 +1576,27 @@ fn word_counts(s: &str) -> std::collections::HashMap<String, usize> {
     m
 }
 
+/// Block-kind names for the oracle's kind leg.
+fn kind_name(kind: &delu_md::BlockKind) -> &'static str {
+    match kind {
+        delu_md::BlockKind::Heading { .. } => "heading",
+        delu_md::BlockKind::Paragraph => "paragraph",
+        delu_md::BlockKind::List { .. } => "list",
+        delu_md::BlockKind::Quote => "quote",
+        delu_md::BlockKind::Callout { .. } => "callout",
+        delu_md::BlockKind::CodeBlock { .. } => "code",
+        delu_md::BlockKind::Table => "table",
+        delu_md::BlockKind::ThematicBreak => "break",
+        delu_md::BlockKind::Html => "html",
+        delu_md::BlockKind::Math => "math",
+        delu_md::BlockKind::Footnote { .. } => "footnote",
+        _ => "other",
+    }
+}
+
 /// The §5.2 oracle: leg 1 nothing lost (multiset), leg 2 nothing settled twice,
 /// leg 3 pair coverage against recorded touched sets, leg 4 output size.
+#[allow(clippy::too_many_lines)]
 fn check_oracle(
     token_of: &dyn Fn(usize) -> String,
     base_blocks: &[String],
@@ -1617,36 +1636,45 @@ fn check_oracle(
             }
         }
     }
-    // Leg 2: unique token per block occurs per the touched sets.
+    // Leg 2: unique token per block, by actual presence in each side (recorded
+    // touched sets miss displacement by another block's move).
     let spans = delu_sync::find_clashes(&out.text);
     for i in 0..base_blocks.len() {
         let tok = token_of(i);
         let count = oc.get(&tok).copied().unwrap_or(0);
-        let (in_o, in_t) = (ours.touched.contains(&i), theirs.touched.contains(&i));
+        let in_o = xc.get(&tok).copied().unwrap_or(0) > 0;
+        let in_t = yc.get(&tok).copied().unwrap_or(0) > 0;
+        let settled = !ours.touched.contains(&i) && !theirs.touched.contains(&i);
         match (in_o, in_t) {
-            (false, false) => assert_eq!(count, 1, "leg2 settled {tok} x{count}: {}", out.text),
+            (false, false) => {
+                assert_eq!(count, 0, "leg2 absent {tok} x{count}: {}", out.text);
+                assert!(
+                    ours.deleted.contains(&i) && theirs.deleted.contains(&i),
+                    "leg2 absent {tok} not deleted by both"
+                );
+            }
             (true, false) | (false, true) => {
-                let deleted = if in_o {
-                    ours.deleted.contains(&i)
-                } else {
-                    theirs.deleted.contains(&i)
-                };
-                if deleted {
-                    // A clean delete drops the token; a delete touching the other
-                    // side's edit keeps it once inside the pair (step 4 composes it).
-                    assert!(count <= 1, "leg2 deleted {tok} x{count}: {}", out.text);
-                } else {
-                    assert_eq!(count, 1, "leg2 one-sided {tok} x{count}: {}", out.text);
+                assert!(count <= 1, "leg2 one-sided {tok} x{count}: {}", out.text);
+                if settled {
+                    assert_eq!(count, 1, "leg2 settled {tok} x{count}: {}", out.text);
                 }
             }
             (true, true) => {
-                assert!(count <= 2, "leg2 both-changed {tok} x{count}: {}", out.text);
+                assert!(count <= 2, "leg2 both-present {tok} x{count}: {}", out.text);
+                if settled {
+                    assert_eq!(
+                        count, 1,
+                        "leg2 settled-present {tok} x{count}: {}",
+                        out.text
+                    );
+                }
                 if count == 2 {
                     assert!(
-                        spans
-                            .iter()
-                            .any(|s| s.first.split_whitespace().any(|w| w == tok)
-                                && s.second.split_whitespace().any(|w| w == tok)),
+                        spans.iter().any(|s| {
+                            out.text[s.range.clone()]
+                                .split_whitespace()
+                                .any(|w| w == tok)
+                        }),
                         "leg2 second {tok} inside a clash pair: {}",
                         out.text
                     );
@@ -1672,22 +1700,6 @@ fn check_oracle(
     }
     // Leg 5 (kind): output block kinds come from the inputs (clash-token
     // blocks aside) — no invented structure (R2-M1/R3-M1).
-    fn kind_name(kind: &delu_md::BlockKind) -> &'static str {
-        match kind {
-            delu_md::BlockKind::Heading { .. } => "heading",
-            delu_md::BlockKind::Paragraph => "paragraph",
-            delu_md::BlockKind::List { .. } => "list",
-            delu_md::BlockKind::Quote => "quote",
-            delu_md::BlockKind::Callout { .. } => "callout",
-            delu_md::BlockKind::CodeBlock { .. } => "code",
-            delu_md::BlockKind::Table => "table",
-            delu_md::BlockKind::ThematicBreak => "break",
-            delu_md::BlockKind::Html => "html",
-            delu_md::BlockKind::Math => "math",
-            delu_md::BlockKind::Footnote { .. } => "footnote",
-            _ => "other",
-        }
-    }
     let input_kinds: std::collections::HashSet<&'static str> = [base, &ours.text, &theirs.text]
         .iter()
         .flat_map(|s| {
@@ -1699,7 +1711,8 @@ fn check_oracle(
         })
         .collect();
     for block in delu_md::parse(&out.text).blocks() {
-        if block.text.contains("<!-- delu-clash") {
+        let raw = out.text.get(block.range.clone()).unwrap_or_default();
+        if raw.contains("delu-clash") {
             continue;
         }
         assert!(
@@ -1844,7 +1857,7 @@ fn past_the_bound_insert_plus_far_edit_stays_narrow() {
     assert!(!out.text.contains("p10 "), "deleted paragraph gone");
     for kept in ["p11", "p2501", "p4999"] {
         assert_eq!(
-            out.text.matches(kept).count(),
+            out.text.split_whitespace().filter(|w| *w == kept).count(),
             1,
             "{kept} once: {}",
             out.text.len()
