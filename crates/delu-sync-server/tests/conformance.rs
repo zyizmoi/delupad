@@ -816,11 +816,82 @@ fn pairing_happy_path_forged_wrap_and_wrong_secret_impl<S: TestStore>() {
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     assert_eq!(json(&resp)["status"], "ready");
     let ack_path = h.vpath(&format!("/pairings/{pairing_id}/join-status/ack"));
+    // Unsigned ack (C02-04 review): a pairing-id holder who saw the QR
+    // must not delete the approved wrap before collection.
     let resp = h.call(&Client::unsigned("POST", &ack_path, b""));
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (401, "bad_signature")
+    );
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    assert_eq!(json(&resp)["status"], "ready");
+    // Signed by another enrolled device (the approver): still refused —
+    // only the wrap's pending joiner may acknowledge.
+    let req = a.signed_at("POST", &ack_path, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (403, "wrong_scope")
+    );
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    assert_eq!(json(&resp)["status"], "ready");
+    // The joiner's own signed ack deletes the session for good.
+    let req = joiner.signed_at("POST", &ack_path, b"", h.now_ms);
+    let resp = h.call(&req);
     assert_eq!(json(&resp)["status"], "done");
     let resp = h.call(&Client::unsigned("GET", &path, b""));
     assert_eq!(resp.status, 404);
     let _ = &mut joiner;
+}
+fn pairing_creation_rate_cap_and_prune_impl<S: TestStore>() {
+    // Rate class (C02-01 review): default 10 creations per vault per
+    // minute; the 11th signed POST /pairings answers 429.
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/pairings");
+    for _ in 0..10 {
+        let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+        assert_eq!(h.call(&req).status, 201);
+    }
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    assert_eq!(h.store.open_pairing_count(&h.vault_id, h.now_ms), 10);
+
+    // Cap: with the rate raised, the 17th live session is refused even
+    // though the minute budget is not spent.
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    h.config.limits.pairings_per_min = 1_000_000;
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let path = h.vpath("/pairings");
+    let mut ids = Vec::new();
+    for _ in 0..16 {
+        let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+        let resp = h.call(&req);
+        assert_eq!(resp.status, 201);
+        ids.push(json(&resp)["pairing_id"].as_str().unwrap().to_string());
+    }
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (429, "rate_limited")
+    );
+    assert_eq!(h.store.open_pairing_count(&h.vault_id, h.now_ms), 16);
+
+    // Prune on create: past every session's expiry, the next creation
+    // sweeps the abandoned rows instead of counting them against the cap.
+    h.now_ms += 600_001;
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    assert_eq!(h.call(&req).status, 201);
+    assert_eq!(h.store.open_pairing_count(&h.vault_id, h.now_ms), 1);
+    let first: PairingId = ids[0].parse().unwrap();
+    assert_eq!(h.store.pairing(&h.vault_id, &first), None);
 }
 
 fn pairing_expires_impl<S: TestStore>() {
@@ -1634,4 +1705,38 @@ fn lower_case_vault_id_in_path_is_refused() {
 #[test]
 fn lower_case_vault_id_in_path_is_refused_sql() {
     lower_case_vault_id_in_path_is_refused_impl::<SqlStore<RusqliteExec>>();
+}
+#[test]
+fn pairing_creation_rate_cap_and_prune() {
+    pairing_creation_rate_cap_and_prune_impl::<MemoryStore>();
+}
+#[test]
+fn pairing_creation_rate_cap_and_prune_sql() {
+    pairing_creation_rate_cap_and_prune_impl::<SqlStore<RusqliteExec>>();
+}
+#[test]
+fn request_debug_redacts_secrets_and_body() {
+    // C02-03 review: an adapter logging a rejected request with {:?}
+    // must not write the creation secret, the request signature, or a
+    // (possibly 16 MiB) body to the log in clear.
+    let req = Request {
+        method: "POST".into(),
+        path: "/v1/vaults".into(),
+        headers: vec![
+            (
+                "X-Delu-Creation-Secret".into(),
+                b64(b"operator-secret-value"),
+            ),
+            ("x-delu-signature".into(), "signature-value-1234".into()),
+            ("X-Delu-Device".into(), "fp-value".into()),
+        ],
+        body: b"body-bytes-here".to_vec(),
+    };
+    let shown = format!("{req:?}");
+    assert!(!shown.contains("operator-secret-value"), "{shown}");
+    assert!(!shown.contains("signature-value-1234"), "{shown}");
+    assert!(!shown.contains("body-bytes-here"), "{shown}");
+    assert!(shown.contains("REDACTED"), "{shown}");
+    assert!(shown.contains("body_len: 15"), "{shown}");
+    assert!(shown.contains("fp-value"), "{shown}");
 }

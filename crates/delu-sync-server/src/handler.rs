@@ -15,9 +15,13 @@
 //! - Replay protection records the nonce of every accepted admin-class call
 //!   (device enrol/revoke, pairing approve, vault delete) per device; a
 //!   repeat answers `401 replay`. Blob reads/writes are not recorded.
-//! - Recovery attempts (`POST …/devices/recovery`) are counted before the
-//!   enrolment signature is checked — that endpoint is unauthenticated by
-//!   design and the count is its throttle — at 5/hour per vault.
+//! - Recovery challenges are stateless (verification N2): the server
+//!   stores nothing when issuing one — the challenge is an HMAC over
+//!   (vault, expiry) under the single stable `challenge_secret` every
+//!   instance shares (see [`ServerConfig`]) — so unauthenticated `GET`s
+//!   cannot evict the owner's challenge. A used challenge is recorded
+//!   once in the store and refused on replay; there is no per-vault
+//!   recovery counter to exhaust.
 //! - Creation gate secret arrives as `X-Delu-Creation-Secret` (base64url),
 //!   compared in constant time. Codes added beyond §7.5's list: `bad_request`
 //!   (400), `vault_not_found` (404), `device_exists` (409), `invalid_state`
@@ -33,7 +37,7 @@ use delu_crypt::{
 use delu_ports::RandomSource;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use crate::store::{
     ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass, Store,
@@ -63,7 +67,7 @@ fn challenge_mac(
 /// One parsed HTTP-shaped request. Adapters fill this from their native
 /// request and pass the full path **including the query string**, because
 /// the signature binds it (§7.5).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Request {
     /// Uppercase HTTP method (`GET`, `PUT`, …), used exactly as supplied.
     pub method: String,
@@ -73,6 +77,34 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     /// Whole request body (blob PUTs are chunk-bounded by the protocol).
     pub body: Vec<u8>,
+}
+impl core::fmt::Debug for Request {
+    /// Redacting Debug (C02-03 review): a self-host adapter may log a
+    /// rejected request with `{:?}`; the creation-gate secret and the
+    /// request signature must never reach logs in clear, and a body of
+    /// up to 16 MiB (blob PUT) prints as its length only.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let headers: Vec<(&str, &str)> = self
+            .headers
+            .iter()
+            .map(|(name, value)| {
+                let shown = if name.eq_ignore_ascii_case("X-Delu-Creation-Secret")
+                    || name.eq_ignore_ascii_case("X-Delu-Signature")
+                {
+                    "REDACTED"
+                } else {
+                    value.as_str()
+                };
+                (name.as_str(), shown)
+            })
+            .collect();
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("headers", &headers)
+            .field("body_len", &self.body.len())
+            .finish()
+    }
 }
 
 impl Request {
@@ -157,6 +189,7 @@ impl Response {
 
 /// The v1 vault-creation gate (§7.5).
 #[derive(Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CreationGate {
     /// Anyone with a valid creator signature may create (self-host "none").
     Open,
@@ -187,9 +220,12 @@ pub struct Limits {
     pub get_blob_per_min: u32,
     /// Changes polls per vault per minute.
     pub changes_per_min: u32,
-    /// (Recovery has no core rate limit: unauthenticated callers cannot be
-    /// told apart in the core, so throttling is the adapter's per-source
-    /// job — verification N2.)
+    /// Pairing-session creations per vault per minute.
+    pub pairings_per_min: u32,
+    // Recovery has no core rate limit: unauthenticated callers cannot be
+    // told apart in the core, so throttling is the adapter's per-source
+    // job — verification N2. (A plain comment, not a field doc: it
+    // documents the absence of a field, C02-02 review.)
     /// Largest data-kind envelope (bytes) accepted on PUT.
     pub data_envelope_max: usize,
     /// Largest manifest-kind envelope (bytes) accepted on PUT.
@@ -202,6 +238,7 @@ impl Default for Limits {
             put_per_min: 120,
             get_blob_per_min: 600,
             changes_per_min: 60,
+            pairings_per_min: 10,
             data_envelope_max: 2 * 1024 * 1024,
             manifest_envelope_max: 16 * 1024 * 1024,
         }
@@ -251,6 +288,10 @@ const APPROVED_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_JOIN_SEALED_LEN: usize = 1024;
 const MAX_SLOT_LEN: usize = 4096;
 const MAX_CHANGES_PAGE: usize = 500;
+/// Cap on simultaneously open pairing sessions per vault (C02-01 review):
+/// creation past this answers `429` until sessions expire or complete.
+/// Expired rows are pruned before the count, so the cap bounds live rows.
+const MAX_OPEN_PAIRINGS: usize = 16;
 
 #[derive(Debug, Clone)]
 struct ApiError {
@@ -318,6 +359,9 @@ fn rate_limited(retry_after_secs: i64) -> Response {
         .with_header("Retry-After", retry_after_secs.max(1).to_string())
 }
 
+// URL-safe base64 without padding is the wire encoding everywhere (one
+// definition in `delu-crypt`, shared with the client); this wrapper only
+// maps its error to this crate's `bad_request`.
 fn b64_decode(text: &str) -> ApiResult<Vec<u8>> {
     crypt_b64_decode(text).map_err(|_| bad_request())
 }
@@ -379,18 +423,21 @@ fn load_vault<S: Store>(store: &mut S, vault_id: VaultId, now_ms: i64) -> ApiRes
 struct Authed {
     record: DeviceRecord,
 }
+/// The four signature headers every signed call carries, parsed once for
+/// both signed paths (device calls and vault creation, C02-06 review):
+/// fingerprint text + bytes, timestamp, nonce text + bytes, signature.
+/// Any malformed or missing header is `401 bad_signature` — callers must
+/// not learn which part failed.
+struct SignedHeaders<'a> {
+    fingerprint_text: &'a str,
+    fingerprint: [u8; 16],
+    timestamp: i64,
+    nonce_text: String,
+    nonce: [u8; 16],
+    signature: [u8; 64],
+}
 
-/// The §7.5 check order for an authenticated call (see module docs). On
-/// success for admin-class calls the nonce is recorded for replay refusal.
-#[allow(clippy::too_many_arguments)]
-fn authenticate<S: Store>(
-    store: &mut S,
-    cfg: &ServerConfig,
-    req: &Request,
-    vault_id: VaultId,
-    now_ms: i64,
-    admin_class: bool,
-) -> ApiResult<Authed> {
+fn parse_signed_headers(req: &Request) -> ApiResult<SignedHeaders<'_>> {
     let fingerprint_text = req.header("X-Delu-Device").ok_or_else(bad_signature)?;
     let fingerprint = parse_fingerprint_text(fingerprint_text).map_err(|_| bad_signature())?;
     let timestamp: i64 = req
@@ -411,6 +458,34 @@ fn authenticate<S: Store>(
         return Err(bad_signature());
     }
     signature.copy_from_slice(&signature_bytes);
+    Ok(SignedHeaders {
+        fingerprint_text,
+        fingerprint,
+        timestamp,
+        nonce_text,
+        nonce,
+        signature,
+    })
+}
+
+/// The §7.5 check order for an authenticated call (see module docs). On
+/// success for admin-class calls the nonce is recorded for replay refusal.
+fn authenticate<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    vault_id: VaultId,
+    now_ms: i64,
+    admin_class: bool,
+) -> ApiResult<Authed> {
+    let SignedHeaders {
+        fingerprint_text,
+        fingerprint,
+        timestamp,
+        nonce_text,
+        nonce,
+        signature,
+    } = parse_signed_headers(req)?;
 
     if store.is_revoked(&vault_id, &fingerprint) {
         return Err(ApiError::new(
@@ -443,11 +518,7 @@ fn authenticate<S: Store>(
             "This device cannot do that.",
         ));
     }
-    if now_ms.saturating_sub(timestamp).unsigned_abs()
-        > u64::try_from(CLOCK_WINDOW_MS).unwrap_or(u64::MAX)
-    {
-        return Err(ApiError::clock_skew(now_ms));
-    }
+    check_clock_skew(timestamp, now_ms)?;
     if admin_class {
         if store.replay_seen(&vault_id, &fingerprint, &nonce_text, now_ms) {
             return Err(ApiError::new(
@@ -553,41 +624,24 @@ fn create_vault_inner<S: Store>(
     if slot.is_empty() || slot.len() > MAX_SLOT_LEN {
         return Err(bad_request());
     }
-    // Creator signature over the body, verified with the body’s own key; the
-    // fingerprint header must be that key’s fingerprint (§7.5 creation).
-    let fingerprint_text = req.header("X-Delu-Device").ok_or_else(bad_signature)?;
-    if parse_fingerprint_text(fingerprint_text).map_err(|_| bad_signature())?
-        != device_fingerprint(&ed_pub)
-    {
+    // Creator signature over the body, verified with the body's own key; the
+    // fingerprint header must be that key's fingerprint (§7.5 creation).
+    let signed = parse_signed_headers(req)?;
+    if signed.fingerprint != device_fingerprint(&ed_pub) {
         return Err(bad_signature());
     }
-    let timestamp: i64 = req
-        .header("X-Delu-Timestamp")
-        .ok_or_else(bad_signature)?
-        .trim()
-        .parse()
-        .map_err(|_| bad_signature())?;
-    let nonce = parse_nonce_text(req.header("X-Delu-Nonce").ok_or_else(bad_signature)?)
-        .map_err(|_| bad_signature())?;
-    let sig_bytes = b64_decode(req.header("X-Delu-Signature").ok_or_else(bad_signature)?)
-        .map_err(|_| bad_signature())?;
-    let mut signature = [0u8; 64];
-    if sig_bytes.len() != 64 {
-        return Err(bad_signature());
-    }
-    signature.copy_from_slice(&sig_bytes);
     let canonical = canonical_request(
         &req.method,
         &cfg.origin,
         &req.path,
         &req.body,
-        timestamp,
-        &nonce,
-        fingerprint_text,
+        signed.timestamp,
+        &signed.nonce,
+        signed.fingerprint_text,
     )
     .map_err(|_| bad_signature())?;
-    verify_request(&ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
-    check_clock_skew(timestamp, now_ms)?;
+    verify_request(&ed_pub, &canonical, &signed.signature).map_err(|_| bad_signature())?;
+    check_clock_skew(signed.timestamp, now_ms)?;
     let closed = || {
         ApiError::new(
             403,
@@ -604,7 +658,12 @@ fn create_vault_inner<S: Store>(
         CreationGate::Secret(secret) => {
             let presented = req.header("X-Delu-Creation-Secret").unwrap_or("");
             let presented_bytes = crypt_b64_decode(presented).unwrap_or_default();
-            if !ct_eq_bytes(&presented_bytes, secret.as_bytes()) {
+            // Compare SHA-256 digests of both secrets: the constant-time
+            // compare then runs over equal-length inputs whatever was
+            // presented, so its timing leaks no length (C02-03 review).
+            let presented_digest = Sha256::digest(&presented_bytes);
+            let secret_digest = Sha256::digest(secret.as_bytes());
+            if !ct_eq_bytes(&presented_digest, &secret_digest) {
                 return Err(ApiError::new(
                     403,
                     "creation_closed",
@@ -752,7 +811,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         && req.method == "POST"
     {
         let pairing_id: PairingId = rest[1].parse().map_err(|_| bad_request())?;
-        return pairing_ack(store, vault_id, pairing_id, now_ms);
+        return pairing_ack(store, cfg, req, vault_id, pairing_id, now_ms);
     }
 
     // Everything else needs the vault to be live, then an enrolled device.
@@ -800,6 +859,23 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["pairings"] if req.method == "POST" => {
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
+            // Bound abandoned sessions (C02-01 review): sweep this vault's
+            // expired rows first, then the creation rate class, then the
+            // open-session cap — an enrolled device looping here gets 429,
+            // never unbounded rows.
+            store.prune_expired_pairings(&vault_id, now_ms);
+            if let Some(limited) = rate_check(
+                store,
+                vault_id,
+                RateClass::Pairing,
+                cfg.limits.pairings_per_min,
+                now_ms,
+            ) {
+                return Ok(limited);
+            }
+            if store.open_pairing_count(&vault_id, now_ms) >= MAX_OPEN_PAIRINGS {
+                return Ok(rate_limited(retry_after_secs(now_ms)));
+            }
             let pairing_id = PairingId::generate(rng).map_err(|_| internal())?;
             let expires_at_ms = now_ms.saturating_add(PAIRING_TTL_MS);
             store
@@ -1232,19 +1308,49 @@ fn pairing_join_status<S: Store>(
     }
 }
 
+/// The pending (joiner) device a sealed wrap names, verified under the
+/// approver key embedded in the wrap itself (the `pairing_approve` rule).
+fn wrap_pending_device(wrap: &[u8], ctx: PairContext) -> ApiResult<delu_crypt::WrapPendingDevice> {
+    let mut embedded_approver = [0u8; 32];
+    embedded_approver.copy_from_slice(wrap.get(1..33).ok_or_else(internal)?);
+    verify_wrap_signature(&embedded_approver, ctx, wrap).map_err(|_| internal())
+}
+
 fn pairing_ack<S: Store>(
     store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
     vault_id: VaultId,
     pairing_id: PairingId,
     now_ms: i64,
 ) -> ApiResult<Response> {
     load_vault(store, vault_id, now_ms)?;
+    // Signed by the joining device (C02-04 review): the pairing id alone
+    // is visible to anyone who saw the QR, so an unsigned ack would let
+    // an onlooker delete an approved wrap before the joiner collects it.
+    // The joiner was enrolled at approval, so the ordinary signed-call
+    // checks apply; the handler then pins the signer to the wrap's
+    // pending device — any other enrolled device is refused too.
+    let auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
     let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
     if record.state != PairingState::Approved {
         return Err(ApiError::new(
             409,
             "invalid_state",
             "This pairing session has no wrap to acknowledge.",
+        ));
+    }
+    let wrap = record.wrap_sealed.clone().ok_or_else(internal)?;
+    let ctx = PairContext {
+        vault_id,
+        pairing_id,
+    };
+    let pending = wrap_pending_device(&wrap, ctx)?;
+    if device_fingerprint(&pending.ed_public) != auth.record.fingerprint {
+        return Err(ApiError::new(
+            403,
+            "wrong_scope",
+            "Only the joining device can acknowledge this pairing.",
         ));
     }
     store.delete_pairing(&vault_id, &pairing_id);

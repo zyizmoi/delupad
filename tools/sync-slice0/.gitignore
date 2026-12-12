@@ -1,6 +1,0 @@
-# Generated deploy output (contains the pinned device public key), worker-build
-# output, and the standalone crate's build directory. None of this is committed.
-cf-out/
-worker/build/
-worker/target/
-__pycache__/
