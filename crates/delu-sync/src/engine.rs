@@ -464,6 +464,10 @@ const MAX_CHUNKS: usize = 1024;
 /// Snapshot trigger: deltas since the last snapshot (§7.4).
 const SNAPSHOT_AFTER_DELTAS: usize = 100;
 
+/// Per-round cap on frontier-walk fetches (I3): past it the fold falls
+/// into the gap refold instead of walking further this round.
+const REFETCH_WALK_CAP: usize = 512;
+
 /// Current persisted-state layout version (see [`SyncState::version`]).
 pub const STATE_VERSION: u32 = 2;
 
@@ -1250,26 +1254,23 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             // Decode before storing (m1): undecodable bytes (stored or
             // freshly fetched) are dropped and refetched once, never
             // left in the sealed store to fail every later round.
-            let node = match self.decode_manifest(blob_id, kind_of(&bytes), &bytes) {
-                Ok(node) => {
-                    if !was_stored {
-                        self.state_store.put(&key, &bytes).await?;
+            let node = if let Ok(node) = self.decode_manifest(blob_id, kind_of(&bytes), &bytes) {
+                if !was_stored {
+                    self.state_store.put(&key, &bytes).await?;
+                }
+                node
+            } else {
+                self.state_store.delete(&key).await?;
+                let fresh = match self.signed_get(&path).await {
+                    Ok(bytes) => bytes,
+                    Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
+                        return Ok(RefetchOutcome::Gap);
                     }
-                    node
-                }
-                Err(_) => {
-                    self.state_store.delete(&key).await?;
-                    let fresh = match self.signed_get(&path).await {
-                        Ok(bytes) => bytes,
-                        Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
-                            return Ok(RefetchOutcome::Gap);
-                        }
-                        Err(error) => return Err(error),
-                    };
-                    let node = self.decode_manifest(blob_id, kind_of(&fresh), &fresh)?;
-                    self.state_store.put(&key, &fresh).await?;
-                    node
-                }
+                    Err(error) => return Err(error),
+                };
+                let node = self.decode_manifest(blob_id, kind_of(&fresh), &fresh)?;
+                self.state_store.put(&key, &fresh).await?;
+                node
             };
             graph.insert(id.clone(), node);
             if !state.manifest_ids.contains(id) {
@@ -2179,7 +2180,6 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         // stays put and the next round retries from it.
         let mut gap_reset_done = false;
         let mut fetched_total = 0usize;
-        const WALK_CAP: usize = 512;
         let folded = loop {
             match fold(&graph) {
                 Ok(folded) => break folded,
@@ -2187,7 +2187,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     error @ (crate::graph::GraphError::MissingParent(_)
                     | crate::graph::GraphError::NeedsRefetch(_)),
                 ) => {
-                    let outcome = if fetched_total > WALK_CAP {
+                    let outcome = if fetched_total > REFETCH_WALK_CAP {
                         RefetchOutcome::Gap
                     } else {
                         self.refetch_for_error("fold", &mut state, &mut graph, error)
@@ -2827,7 +2827,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             // plus forward descendant walks cost O(snapshots x n), not
             // one reachable set per stored node.
             let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
-            for (id, node) in stored.iter() {
+            for (id, node) in stored {
                 for parent in &node.parents {
                     if stored.contains_key(parent) {
                         children
