@@ -1253,6 +1253,23 @@ impl Workspace {
                     .map(|rel| Camera::from_rel(rel, self.gx_bounds()))
             })
             .or_else(|| Some(scene.fit(self.gx.size.get(), 72.)));
+        // The note entry behind takes the top as its restored scroll/caret:
+        // the restore applies whenever the editor's load lands, which can be
+        // after land_reset_editor ran (the Pixel landing still showed the
+        // saved mid-note position). gx_open_note resolves the same id.
+        if let Some(id) = self
+            .entries
+            .iter()
+            .find(|e| e.meta.rel == path)
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .find(|e| e.meta.rel.eq_ignore_ascii_case(&path))
+            })
+            .map(|e| e.id.clone())
+        {
+            self.nav.set_note_back_pos(&id);
+        }
         self.gx_open_note(&path, window, cx);
         self.land_reset_editor(window, cx);
         if let Some(cam) = pre {
@@ -1273,22 +1290,18 @@ impl Workspace {
     /// Note the deviation is deliberate: a plain library open on Android
     /// does focus the editor (open_focuses_editor), landing does not.
     fn land_reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ed) = self.editor.clone() {
-            ed.update(cx, |e, cx| {
-                e.restore_top = Some((0, 0.));
-                if let Some(first) = e.core.doc.blocks.first() {
-                    let head = delu_doc::editor::core::Pos::new(first.id, 0);
-                    e.core.sel = delu_doc::editor::core::Selection { anchor: head, head };
-                }
-                cx.notify();
-            });
-        }
+        self.land_scroll_top(cx);
         if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
             self.dismiss_soft_keyboard(window, cx);
             // The open's focus lands after this frame (it was set during
             // render), so blur+dismiss again once it has: a synchronous blur
             // here races the focus it means to drop and the IME still rises.
+            // The scroll reset rides the same defer: the cached editor paint
+            // can reuse the pre-landing layout for the landing frame itself
+            // (Pixel landing still showed the saved mid-note scroll), so
+            // restore_top must be set again after that frame.
             cx.defer_in(window, |w, window, cx| {
+                w.land_scroll_top(cx);
                 if window.focused(cx).is_some() {
                     window.blur(cx);
                 }
@@ -1302,6 +1315,20 @@ impl Workspace {
             if !f.is_focused(window) {
                 window.focus(&f, cx);
             }
+        }
+    }
+
+    /// Scroll and caret to the first block's start (the hand-off's first screen).
+    fn land_scroll_top(&mut self, cx: &mut Context<Self>) {
+        if let Some(ed) = self.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.restore_top = Some((0, 0.));
+                if let Some(first) = e.core.doc.blocks.first() {
+                    let head = delu_doc::editor::core::Pos::new(first.id, 0);
+                    e.core.sel = delu_doc::editor::core::Selection { anchor: head, head };
+                }
+                cx.notify();
+            });
         }
     }
     fn gx_click(
