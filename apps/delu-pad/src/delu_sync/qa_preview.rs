@@ -44,7 +44,6 @@ struct QaData {
     vault_id: String,
     pairing_id: String,
     code_display: String,
-    qr_payload: String,
     recovery_key: String,
     own_name: String,
     own_fp: String,
@@ -195,7 +194,6 @@ fn ensure_data(cx: &mut Context<Workspace>) {
                     .expect("qa client");
             futures::executor::block_on(client.open_pairing(&session_a)).expect("qa open pairing")
         };
-        let qr_payload = invite.encode();
         let pairing_id = invite.pairing_id.to_string();
         let code = generate_manual_code(&mut rng_a).expect("qa code");
         let cut = 4.min(code.len());
@@ -266,7 +264,6 @@ fn ensure_data(cx: &mut Context<Workspace>) {
             vault_id: vault_id.to_string(),
             pairing_id,
             code_display,
-            qr_payload,
             recovery_key,
             own_name: "Studio Mac".into(),
             own_fp,
@@ -295,7 +292,6 @@ pub(crate) fn open(_ws: &mut Workspace, name: &str, cx: &mut Context<Workspace>)
         "add" => "add",
         "approve" => "approve",
         "join" => "join",
-        "join-camera" => "join-camera",
         "join-waiting" => "join-waiting",
         "join-done" => "join-done",
         "recover" => "recover",
@@ -453,14 +449,12 @@ fn spec_for(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Spec {
         },
         "add" => Spec {
             title: "Add a device".into(),
-            description: Some("Scan this with Delu on the new device.".into()),
-            width: 520.,
+            description: Some("Type this code on the new device, with the vault id and pairing id below.".into()),
+            width: 480.,
             alert: false,
             body: vec![
-                qr_element(&d.qr_payload),
-                dim("Expires in 9:41 \u{b7} after 10 minutes, make a new code").into_any_element(),
-                dim("No camera? Type this code on the new device").into_any_element(),
                 mono(d.code_display.clone()).into_any_element(),
+                dim("Expires in 9:41 \u{b7} after 10 minutes, make a new code").into_any_element(),
                 dim(format!("Vault ID {}", d.vault_id)).into_any_element(),
                 dim(format!("Pairing ID {}", d.pairing_id)).into_any_element(),
                 ink("Waiting for a device \u{2014} the new device connects on its own. When it does, its name and fingerprint appear here for approval.").into_any_element(),
@@ -502,21 +496,6 @@ fn spec_for(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Spec {
             footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                 .child(close_btn(cx, "qa-join-cancel", "Cancel"))
                 .child(primary_btn(cx, "qa-join-go", "Join".into()))
-                .into_any_element(),
-        },
-        "join-camera" => Spec {
-            title: "Join Delu Sync".into(),
-            description: None,
-            width: 448.,
-            alert: false,
-            body: vec![
-                ink("Allow Delu to use the camera?").into_any_element(),
-                dim("Only to scan the pairing QR. Nothing is uploaded, and the camera turns off when you leave this screen.").into_any_element(),
-                dim("Point at the QR code on the other device").into_any_element(),
-            ],
-            footer: div().flex().items_center().gap(px(8.)).flex_wrap()
-                .child(close_btn(cx, "qa-join-enter-code", "Enter code instead"))
-                .child(close_btn(cx, "qa-join-allow-cam", "Allow camera"))
                 .into_any_element(),
         },
         "join-waiting" => Spec {
@@ -958,64 +937,6 @@ fn compact_sheet(spec: Spec, window: &mut Window, cx: &mut Context<Workspace>) -
                     .child(inner),
             )
             .with_priority(3),
-        )
-        .into_any_element()
-}
-
-fn qr_element(payload: &str) -> AnyElement {
-    let modules: Vec<Vec<bool>> = match qrcode::QrCode::new(payload.as_bytes()) {
-        Ok(code) => {
-            let img = code
-                .render::<image::Luma<u8>>()
-                .module_dimensions(1, 1)
-                .build();
-            let (w, h) = img.dimensions();
-            let raw = img.as_raw();
-            let width = w as usize;
-            (0..h as usize)
-                .map(|y| {
-                    (0..width)
-                        .map(|x| raw.get(y * width + x).is_some_and(|p| *p < 128))
-                        .collect()
-                })
-                .collect()
-        }
-        Err(_) => Vec::new(),
-    };
-    let dark = std::sync::Arc::new(modules);
-    div()
-        .w(px(180.))
-        .h(px(180.))
-        .rounded(px(8.))
-        .bg(gpui::white())
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let n = dark.len() as f32;
-                    if n == 0.0 {
-                        return;
-                    }
-                    let cell_w = bounds.size.width / n;
-                    let cell_h = bounds.size.height / n;
-                    for (row_i, row) in dark.iter().enumerate() {
-                        for (col_i, &is_dark) in row.iter().enumerate() {
-                            if !is_dark {
-                                continue;
-                            }
-                            let origin = gpui::point(
-                                bounds.origin.x + cell_w * col_i as f32,
-                                bounds.origin.y + cell_h * row_i as f32,
-                            );
-                            window.paint_quad(gpui::fill(
-                                gpui::Bounds::new(origin, gpui::size(cell_w, cell_h)),
-                                gpui::black(),
-                            ));
-                        }
-                    }
-                },
-            )
-            .size_full(),
         )
         .into_any_element()
 }

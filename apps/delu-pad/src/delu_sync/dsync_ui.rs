@@ -751,14 +751,12 @@ impl Workspace {
         match ui.add_phase {
             AddPhase::ShowCode => DialogSpec {
                 title: "Add a device".into(),
-                description: Some("Scan this with Delu on the new device.".into()),
-                width: 520.,
+                description: Some("Type this code on the new device, with the vault id and pairing id below.".into()),
+                width: 480.,
                 alert: false,
                 body: vec![
-                    qr_element(&ui.qr_payload.clone()),
-                    dim(self.dsync_expiry_text(cx)).into_any_element(),
-                    dim("No camera? Type this code on the new device").into_any_element(),
                     mono(ui.manual_code.clone()).into_any_element(),
+                    dim(self.dsync_expiry_text(cx)).into_any_element(),
                     dim(format!("Vault ID {}", p.delu_vault_id)).into_any_element(),
                     dim(format!("Pairing ID {}", ui.invite.as_ref().map(|i| i.pairing_id.to_string()).unwrap_or_default())).into_any_element(),
                     ink("Waiting for a device \u{2014} the new device connects on its own. When it does, its name and fingerprint appear here for approval.").into_any_element(),
@@ -802,27 +800,6 @@ impl Workspace {
         let err_el = (!err.is_empty()).then(|| dim(err.to_owned()).into_any_element());
         let busy = ui.busy;
         match ui.join_phase {
-            JoinPhase::CameraPrompt => DialogSpec {
-                title: "Join Delu Sync".into(),
-                description: None,
-                width: 448.,
-                alert: false,
-                body: vec![
-                    ink("Allow Delu to use the camera?").into_any_element(),
-                    dim("Only to scan the pairing QR. Nothing is uploaded, and the camera turns off when you leave this screen.").into_any_element(),
-                    dim("Point at the QR code on the other device").into_any_element(),
-                ],
-                footer: div().flex().items_center().gap(px(8.)).flex_wrap()
-                    .child(Button::outline("delu-join-enter-code").sized(ButtonSize::Sm).label("Enter code instead").on_click(cx.listener(|_w, _, _, cx| {
-                        cx.global_mut::<SyncUi>().join_phase = JoinPhase::Form;
-                        cx.notify();
-                    })))
-                    .child(Button::outline("delu-join-allow-cam").sized(ButtonSize::Sm).label("Allow camera").on_click(cx.listener(|_w, _, _, cx| {
-                        cx.global_mut::<SyncUi>().join_phase = JoinPhase::Form;
-                        cx.notify();
-                    })))
-                    .into_any_element(),
-            },
             JoinPhase::Form => DialogSpec {
                 title: "Join a Delu Sync library".into(),
                 description: Some("Type the code from a device that is already in.".into()),
@@ -1507,7 +1484,6 @@ impl Workspace {
                 .await;
             match opened {
                 Ok((invite, code, approver)) => {
-                    let payload = invite.encode();
                     let cut = 4.min(code.len());
                     let display = format!("{} {}", &code[..cut], &code[cut..]);
                     let _ = this.update(cx, |w, cx| {
@@ -1517,7 +1493,6 @@ impl Workspace {
                         }
                         ui.busy = false;
                         ui.invite = Some(invite);
-                        ui.qr_payload = payload;
                         ui.manual_code = display;
                         ui.manual_approver = Some(approver);
                         ui.manual_key = None;
@@ -1797,11 +1772,8 @@ impl Workspace {
     fn dsync_join_open(&mut self, cx: &mut Context<Self>) {
         let ui = cx.global_mut::<SyncUi>();
         ui.sheet = DeluSheet::Join;
-        ui.join_phase = if cfg!(target_os = "android") {
-            JoinPhase::CameraPrompt
-        } else {
-            JoinPhase::Form
-        };
+        // Pairing is by typed code only (owner decision): the form is the join.
+        ui.join_phase = JoinPhase::Form;
         ui.delu_error = None;
         cx.notify();
     }
@@ -1828,7 +1800,6 @@ impl Workspace {
             3 => {
                 ui.sheet = DeluSheet::AddDevice;
                 ui.add_phase = AddPhase::ShowCode;
-                ui.qr_payload = "delu-sync://pair?v=1&u=https%3A%2F%2Fsync.example&id=7K2Q4M9X8T3A6BPDK5R92W7C9H&p=3F8A9H3F7K2Q4M9X8T3A6BPD&s=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&f=7KQ24M9X8T3A6BPDK5R92W7C".into();
                 ui.manual_code = "4829 1357".into();
                 ui.pairing_expiry_ms = crate::time::now_ms() as i64 + 9 * 60 * 1000;
             }
@@ -1848,7 +1819,7 @@ impl Workspace {
             }
             6 => {
                 ui.sheet = DeluSheet::Join;
-                ui.join_phase = JoinPhase::CameraPrompt;
+                ui.join_phase = JoinPhase::Form;
             }
             7 => {
                 ui.sheet = DeluSheet::Join;
@@ -2341,65 +2312,4 @@ enum Tick {
     Waiting,
     MsgA(Vec<u8>),
     Found(delu_crypt::JoinPayload),
-}
-
-/// The pairing QR as painted squares (mockup section 5): modules from the
-/// `qrcode` encoder, drawn on canvas so no image asset is needed.
-fn qr_element(payload: &str) -> AnyElement {
-    let modules: Vec<Vec<bool>> = match qrcode::QrCode::new(payload.as_bytes()) {
-        Ok(code) => {
-            let img = code
-                .render::<image::Luma<u8>>()
-                .module_dimensions(1, 1)
-                .build();
-            let (w, h) = img.dimensions();
-            let raw = img.as_raw();
-            let width = w as usize;
-            (0..h as usize)
-                .map(|y| {
-                    (0..width)
-                        .map(|x| raw.get(y * width + x).is_some_and(|p| *p < 128))
-                        .collect()
-                })
-                .collect()
-        }
-        Err(_) => Vec::new(),
-    };
-    let dark = std::sync::Arc::new(modules);
-    div()
-        .w(px(180.))
-        .h(px(180.))
-        .rounded(px(8.))
-        .bg(gpui::white())
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let n = dark.len() as f32;
-                    if n == 0.0 {
-                        return;
-                    }
-                    let cell_w = bounds.size.width / n;
-                    let cell_h = bounds.size.height / n;
-                    let ink_black = gpui::black();
-                    for (row_i, row) in dark.iter().enumerate() {
-                        for (col_i, &is_dark) in row.iter().enumerate() {
-                            if !is_dark {
-                                continue;
-                            }
-                            let origin = gpui::point(
-                                bounds.origin.x + cell_w * col_i as f32,
-                                bounds.origin.y + cell_h * row_i as f32,
-                            );
-                            window.paint_quad(gpui::fill(
-                                gpui::Bounds::new(origin, gpui::size(cell_w, cell_h)),
-                                ink_black,
-                            ));
-                        }
-                    }
-                },
-            )
-            .size_full(),
-        )
-        .into_any_element()
 }

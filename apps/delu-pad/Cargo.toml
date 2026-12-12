@@ -139,9 +139,6 @@ delu-embed.workspace = true
 delu-sync.workspace = true
 # Hex and SHA-256 helpers shared with the other crates (model pins in src/delu_sync/embed.rs).
 delu-crypt.workspace = true
-# Pairing QR modules (mockup section 5): the native Add-device sheet and the
-# debug-api web QA preview draw them; pure Rust, wasm-safe.
-qrcode.workspace = true
 
 # Hot-patching (feature `hotpatch`): the same pinned version as GPUI's hot-reload feature and dx 0.7.10.
 subsecond = { version = "=0.7.10", optional = true }

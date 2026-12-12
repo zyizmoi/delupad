@@ -59,7 +59,6 @@ pub(crate) enum AddPhase {
 pub(crate) enum JoinPhase {
     #[default]
     Form,
-    CameraPrompt,
     Waiting,
     Done,
 }
@@ -96,7 +95,6 @@ pub(crate) struct SyncUi {
     pub(crate) kept_recovery: bool,
     pub(crate) recovery_text: String,
     pub(crate) manual_code: String,
-    pub(crate) qr_payload: String,
     pub(crate) invite: Option<delu_sync::qr::PairingInvite>,
     pub(crate) joiner: Option<delu_sync::client::DeviceIdentity>,
     pub(crate) manual_join: Option<delu_sync::client::ManualJoinProgress>,
@@ -260,7 +258,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         kept_recovery: false,
         recovery_text: String::new(),
         manual_code: String::new(),
-        qr_payload: String::new(),
         invite: None,
         joiner: None,
         manual_join: None,

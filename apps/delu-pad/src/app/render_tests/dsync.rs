@@ -165,7 +165,7 @@ fn section5_add_and_approve(cx: &mut TestAppContext) {
     open_page(&ws, cx, "settings", false);
     show(&ws, cx, 3);
     draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 5 add device QR");
+    budget(cx, &ws, "section 5 add device code");
     draw(cx, &ws, (390., 844.));
     budget(cx, &ws, "section 5 add device bottom sheet");
     close(&ws, cx);
@@ -177,15 +177,14 @@ fn section5_add_and_approve(cx: &mut TestAppContext) {
     close(&ws, cx);
 }
 
-/// Section 6: Join (camera prompt, typed form, waiting, done).
+/// Section 6: Join by typed code (form, waiting, done).
 #[gpui::test]
 fn section6_join_states(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     open_page(&ws, cx, "settings", false);
     for (which, label) in [
-        (6u8, "join camera prompt"),
-        (5, "join typed form"),
+        (5u8, "join typed form"),
         (7, "join waiting"),
         (8, "join done"),
     ] {
