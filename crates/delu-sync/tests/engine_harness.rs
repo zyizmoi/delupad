@@ -160,7 +160,7 @@ impl Harness {
         }
     }
 
-    fn client<'a, R: RandomSource>(
+    fn client<'a, R: RandomSource + Send>(
         &'a self,
         secrets: &'a MemorySecretStore,
         rng: &'a mut R,
@@ -233,13 +233,13 @@ fn has_conflict_copy(vault: &MemoryVault) -> bool {
         .any(|p| p.as_str().contains("conflict"))
 }
 
-fn round<V: Vault + Sync, R: RandomSource>(
+fn round<V: Vault + Sync, R: RandomSource + Send>(
     engine: &mut SyncEngine<'_, V, R, RecordingHistory>,
 ) -> delu_sync::engine::RoundReport {
     futures::executor::block_on(engine.sync_round()).expect("round")
 }
 #[allow(clippy::too_many_arguments)]
-fn engine<'a, R: RandomSource>(
+fn engine<'a, R: RandomSource + Send>(
     h: &'a Harness,
     secrets: &'a MemorySecretStore,
     vault: &'a MemoryVault,
@@ -295,7 +295,7 @@ fn pair_b(
     futures::executor::block_on(b.collect_pairing(&progress, &identity_b)).expect("collect")
 }
 /// prepare + commit, returning the prepared vault (session head pinned).
-fn create_sync<R: RandomSource>(a: &mut Client<'_, R>) -> delu_sync::client::PreparedVault {
+fn create_sync<R: RandomSource + Send>(a: &mut Client<'_, R>) -> delu_sync::client::PreparedVault {
     let mut prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
     futures::executor::block_on(a.commit_create(&mut prepared)).expect("commit");
     prepared

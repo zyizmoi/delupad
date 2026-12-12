@@ -3,6 +3,13 @@
 //! straight to a file for PDF, or behind the system print panel for 打印.
 //! Windows: the same page in a hidden WebView2, then `PrintToPdf`, or the
 //! system print dialog followed by WebView2's `Print` to the chosen printer.
+//!
+//! Temp pages (Windows draws from a file; macOS from a uniquely named one):
+//! created with `create_new` under a per-user print dir (never a shared temp
+//! dir), removed when the page drops. A crashed run's residue — which for a
+//! Delu Sync recovery-key print would contain the key — is swept at the next
+//! Windows start (`sweep_leftovers`, 5 min) and before each new page is
+//! created (1 h), so key material never sits on disk beyond one session.
 #![allow(
     unsafe_code,
     reason = "WebView2, Win32 and AppKit printing through COM and Objective-C messages"

@@ -291,7 +291,7 @@ impl Harness {
         }
     }
 
-    fn client<'a, R: RandomSource>(
+    fn client<'a, R: RandomSource + Send>(
         &'a self,
         secrets: &'a MemorySecretStore,
         rng: &'a mut R,
@@ -769,24 +769,24 @@ fn assert_converged(vaults: &[&MemoryVault]) {
     }
 }
 
-fn round<V: Vault + Sync, R: RandomSource>(
+fn round<V: Vault + Sync, R: RandomSource + Send>(
     engine: &mut SyncEngine<'_, V, R, RecordingHistory>,
 ) -> RoundReport {
     futures::executor::block_on(engine.sync_round()).expect("round")
 }
 
-fn try_round<V: Vault + Sync, R: RandomSource>(
+fn try_round<V: Vault + Sync, R: RandomSource + Send>(
     e: &mut SyncEngine<'_, V, R, RecordingHistory>,
 ) -> Result<RoundReport, String> {
     futures::executor::block_on(e.sync_round()).map_err(|e| e.to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
-fn eng<'a, V: Vault + Sync, R: RandomSource>(
+fn eng<'a, V: Vault + Sync, R: RandomSource + Send>(
     h: &'a Harness,
     secrets: &'a MemorySecretStore,
     vault: &'a V,
-    state: &'a dyn SyncStateStore,
+    state: &'a (dyn SyncStateStore + Send + Sync),
     rng: &'a mut R,
     history: RecordingHistory,
     name: &str,
@@ -841,7 +841,7 @@ fn pair_device(
 }
 
 /// prepare + commit, returning the prepared vault (session head pinned).
-fn create_sync<R: RandomSource>(a: &mut Client<'_, R>) -> delu_sync::client::PreparedVault {
+fn create_sync<R: RandomSource + Send>(a: &mut Client<'_, R>) -> delu_sync::client::PreparedVault {
     let mut prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
     futures::executor::block_on(a.commit_create(&mut prepared)).expect("commit");
     prepared
@@ -1076,11 +1076,11 @@ fn mids(store: &dyn SyncStateStore, vault_id: &VaultId) -> String {
 /// Like `eng`, but for a read-only (§2 data-epoch) device: it pulls and
 /// pull-commits every round and never push-commits.
 #[allow(clippy::too_many_arguments)]
-fn eng_ro<'a, V: Vault + Sync, R: RandomSource>(
+fn eng_ro<'a, V: Vault + Sync, R: RandomSource + Send>(
     h: &'a Harness,
     secrets: &'a MemorySecretStore,
     vault: &'a V,
-    state: &'a dyn SyncStateStore,
+    state: &'a (dyn SyncStateStore + Send + Sync),
     rng: &'a mut R,
     history: RecordingHistory,
     name: &str,
@@ -1106,7 +1106,7 @@ fn eng_ro<'a, V: Vault + Sync, R: RandomSource>(
 
 /// A round that must succeed; the label names the shape and round so an
 /// `--ignored` failure points at the broken prune obligation.
-fn must_round<V: Vault + Sync, R: RandomSource>(
+fn must_round<V: Vault + Sync, R: RandomSource + Send>(
     e: &mut SyncEngine<'_, V, R, RecordingHistory>,
     label: &str,
 ) -> RoundReport {
@@ -1139,7 +1139,7 @@ fn feed_counts(h: &Harness, vault_id: &VaultId) -> (usize, usize) {
 /// state (n8 idle budget on a fork shape). This is what kills the
 /// refetch-only design A0, which refetches the dropped ancestor on
 /// every round while appearing to converge.
-fn assert_idle_rounds<V: Vault + Sync, R: RandomSource>(
+fn assert_idle_rounds<V: Vault + Sync, R: RandomSource + Send>(
     h: &Harness,
     ea: &mut SyncEngine<'_, V, R, RecordingHistory>,
     eb: &mut SyncEngine<'_, V, R, RecordingHistory>,

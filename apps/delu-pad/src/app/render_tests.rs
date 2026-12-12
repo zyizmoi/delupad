@@ -18,6 +18,8 @@ mod drag_qa;
 
 mod drag_v4;
 
+mod dsync;
+
 mod editor;
 
 mod formatting;

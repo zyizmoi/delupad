@@ -247,33 +247,6 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
 </style>
 </head>
 <body>
-<!-- shared QR drawing: fixed light modules on purpose, so it stays scannable in dark -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="qr" viewBox="0 0 21 21">
-    <rect x="0" y="0" width="21" height="21" fill="#fdfcf8"/>
-    <g fill="#1c1712">
-      <rect x="1" y="1" width="7" height="7"/><rect x="13" y="1" width="7" height="7"/><rect x="1" y="13" width="7" height="7"/>
-      <rect x="9" y="1" width="1" height="1"/><rect x="11" y="3" width="1" height="1"/><rect x="9" y="5" width="2" height="1"/>
-      <rect x="4" y="9" width="1" height="1"/><rect x="6" y="10" width="2" height="1"/><rect x="9" y="9" width="1" height="2"/>
-      <rect x="11" y="10" width="2" height="1"/><rect x="13" y="9" width="1" height="1"/><rect x="15" y="10" width="2" height="2"/>
-      <rect x="18" y="9" width="1" height="1"/><rect x="19" y="11" width="1" height="2"/><rect x="10" y="12" width="1" height="1"/>
-      <rect x="12" y="13" width="2" height="1"/><rect x="15" y="13" width="1" height="2"/><rect x="17" y="14" width="3" height="1"/>
-      <rect x="19" y="16" width="1" height="1"/><rect x="17" y="17" width="2" height="1"/><rect x="14" y="18" width="1" height="1"/>
-      <rect x="12" y="17" width="2" height="2"/><rect x="10" y="19" width="1" height="1"/><rect x="9" y="16" width="1" height="1"/>
-      <rect x="9" y="14" width="2" height="1"/><rect x="4" y="11" width="1" height="2"/><rect x="1" y="10" width="2" height="1"/>
-      <rect x="2" y="12" width="1" height="1"/><rect x="5" y="14" width="2" height="1"/><rect x="8" y="15" width="1" height="2"/>
-      <rect x="3" y="18" width="2" height="1"/><rect x="6" y="19" width="1" height="1"/><rect x="4" y="17" width="1" height="1"/>
-      <rect x="18" y="4" width="1" height="1"/><rect x="16" y="6" width="1" height="2"/><rect x="19" y="7" width="1" height="1"/>
-      <rect x="14" y="5" width="1" height="1"/><rect x="11" y="7" width="2" height="1"/>
-    </g>
-    <g fill="#fdfcf8">
-      <rect x="2" y="2" width="5" height="5"/><rect x="14" y="2" width="5" height="5"/><rect x="2" y="14" width="5" height="5"/>
-    </g>
-    <g fill="#1c1712">
-      <rect x="3" y="3" width="3" height="3"/><rect x="15" y="3" width="3" height="3"/><rect x="3" y="15" width="3" height="3"/>
-    </g>
-  </symbol>
-</svg>
 
 <div class="board">
   <div class="board-head">
@@ -286,8 +259,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
       <li><span class="k">2 — Consent</span><span>&sect;7.7 words before the first upload. One decision, remembered per library.</span></li>
       <li><span class="k">3 — Recovery key</span><span>Shown once at creation, with Print and Save as file&hellip;. Creation finishes only after &ldquo;I kept it&rdquo;.</span></li>
       <li><span class="k">4 — On</span><span>Status, what&rsquo;s stored, enrolled devices (Remove&hellip; on each row), Add a device, Turn off, Delete vault on server&hellip;.</span></li>
-      <li><span class="k">5 — Add a device</span><span>QR for 10 minutes, typed code beside it. Approving is the human step: name and fingerprint first.</span></li>
-      <li><span class="k">6 — Join</span><span>Camera on the phone; type the code on desktop and web. Then waiting, then done.</span></li>
+      <li><span class="k">5 — Add a device</span><span>Typed code only (owner decision, 13 Dec): the 8-digit code with the vault id and pairing id, for 10 minutes. Approving is the human step: name and fingerprint first. There is no QR image and no camera scanning.</span></li>
+      <li><span class="k">6 — Join</span><span>Type the code (server prefilled, plus vault id and pairing id) on every platform. Then waiting, then done.</span></li>
       <li><span class="k">7 — Recover</span><span>Server, vault and recovery key in; progress; plain errors. The key is never stored after.</span></li>
       <li><span class="k">8 — Ongoing</span><span>Status-line wording, a failed round, a removed device&rsquo;s view, the git-on warning, and &sect;9: &ldquo;Sync isn&rsquo;t open yet&rdquo;.</span></li>
     </ul>
@@ -310,7 +283,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
         <li><b>Note words and file names in the clear.</b> Blobs are encrypted first and carry random ids.</li>
         <li><b>The vault key in the clear.</b> Only wrapped copies exist; the server never holds it.</li>
         <li><b>Device private keys.</b> The server stores public keys and fingerprints only.</li>
-        <li><b>The pairing secret.</b> Screen to camera in the QR, or a typed code through PAKE — never through the server.</li>
+        <li><b>The pairing secret.</b> The typed code runs PAKE between the devices — the secret itself never goes through the server.</li>
         <li><b>The recovery key.</b> It unwraps the slot on this device and is sent nowhere.</li>
         <li>The server can still see <b>sizes, times, counts, device public keys, and your address while connected</b> (&sect;7.1, in the consent words).</li>
       </ul>
@@ -881,7 +854,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
   <figure class="shot">
     <figcaption>
       <h2>5 · Add a device, from this device</h2>
-      <p>Three states, top to bottom. <b>Show the code:</b> a QR with a <b>10-minute</b> expiry, and the 8-digit typed code beside it for a device with no camera. <b>Waiting</b> for the new device to connect. <b>Approve:</b> the joining device&rsquo;s name and fingerprint, checked against its own screen before approving — the human step (&sect;7.2 step 3).</p>
+      <p>Three states, top to bottom. <b>Show the code:</b> pairing is by typed code only (owner decision, 13 Dec) — the 8-digit code with the vault id and pairing id the new device types, expiring in <b>10 minutes</b>. There is no QR image and no camera scanning. <b>Waiting</b> for the new device to connect. <b>Approve:</b> the joining device&rsquo;s name and fingerprint, checked against its own screen before approving — the human step (&sect;7.2 step 3).</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -890,12 +863,10 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
         <div class="th-light"><div class="stack">
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Add a device</h3>
-            <p class="sub">Scan this with Delu on the new device.</p>
-            <div class="qrwrap" style="margin-top:16px">
-              <div class="qrbox"><svg aria-label="Pairing QR code example"><use href="#qr"/></svg></div>
-              <p class="expires">Expires in 9:41 · after 10 minutes, make a new code</p>
-            </div>
-            <div class="codebox"><div class="lab">No camera? Type this code on the new device</div><div class="code">4829 1357</div></div>
+            <p class="sub">Type this code on the new device, with the vault id and pairing id below.</p>
+            <div class="codebox"><div class="lab">Pairing code</div><div class="code">4829 1357</div></div>
+            <p class="expires">Expires in 9:41 · after 10 minutes, make a new code</p>
+            <p class="sub">Vault ID 7K2Q4M9X8T3A6BPDK5R92W7C9H<br>Pairing ID 3F8A9H3F7K2Q4M9X8T3A</p>
             <div class="acts"><span class="btn ghost">Cancel</span></div>
           </div>
           <div class="dlg" style="width:100%">
@@ -920,12 +891,10 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
         <div class="th-dark"><div class="stack">
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Add a device</h3>
-            <p class="sub">Scan this with Delu on the new device.</p>
-            <div class="qrwrap" style="margin-top:16px">
-              <div class="qrbox"><svg aria-label="Pairing QR code example"><use href="#qr"/></svg></div>
-              <p class="expires">Expires in 9:41 · after 10 minutes, make a new code</p>
-            </div>
-            <div class="codebox"><div class="lab">No camera? Type this code on the new device</div><div class="code">4829 1357</div></div>
+            <p class="sub">Type this code on the new device, with the vault id and pairing id below.</p>
+            <div class="codebox"><div class="lab">Pairing code</div><div class="code">4829 1357</div></div>
+            <p class="expires">Expires in 9:41 · after 10 minutes, make a new code</p>
+            <p class="sub">Vault ID 7K2Q4M9X8T3A6BPDK5R92W7C9H<br>Pairing ID 3F8A9H3F7K2Q4M9X8T3A</p>
             <div class="acts"><span class="btn ghost">Cancel</span></div>
           </div>
           <div class="dlg" style="width:100%">
@@ -956,7 +925,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="ptop"><span class="back">‹</span><span class="ttl">Add a device</span></div>
             <div class="pscrim">
               <div class="pqr" aria-hidden="true" style="opacity:.35">
-                <div class="qrbox"><svg><use href="#qr"/></svg></div>
+                <p class="code" style="font-size:22px">4829 1357</p>
                 <p class="expires">Expires in 9:41</p>
               </div>
               <div style="position:absolute;left:0;right:0;bottom:0;background:var(--raised);border-top:1px solid var(--rule-2);border-radius:22px 22px 0 0;box-shadow:var(--shadow-pop);padding:10px 22px 22px">
@@ -980,7 +949,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="ptop"><span class="back">‹</span><span class="ttl">Add a device</span></div>
             <div class="pscrim">
               <div class="pqr" aria-hidden="true" style="opacity:.35">
-                <div class="qrbox"><svg><use href="#qr"/></svg></div>
+                <p class="code" style="font-size:22px">4829 1357</p>
                 <p class="expires">Expires in 9:41</p>
               </div>
               <div style="position:absolute;left:0;right:0;bottom:0;background:var(--raised);border-top:1px solid var(--rule-2);border-radius:22px 22px 0 0;box-shadow:var(--shadow-pop);padding:10px 22px 22px">
@@ -998,14 +967,14 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
       </div>
 
     </div></div>
-    <p class="note"><b>The QR carries the secret screen-to-camera (&sect;7.2 step 1); the server never sees it.</b> The typed code runs the PAKE fallback (step 6). Expiry is a mono countdown, not a spinner — nothing moves at rest. After 10 minutes the code is dead and <b>Make a new code</b> replaces Cancel&rsquo;s slot.</p>
+    <p class="note"><b>Pairing is by typed code only (owner decision, 13 Dec):</b> the 8-digit code runs PAKE between the devices (&sect;7.2 step 6); the server never sees the secret. Expiry is a mono countdown, not a spinner — nothing moves at rest. After 10 minutes the code is dead and <b>Make a new code</b> replaces Cancel&rsquo;s slot.</p>
   </figure>
 
   <!-- ============ 6. JOIN (NEW DEVICE) ============ -->
   <figure class="shot">
     <figcaption>
       <h2>6 · Join, on the new device</h2>
-      <p>On a phone, <b>scan with the camera</b> — shown here at its permission prompt, and scanning. On desktop and web there may be no camera, so <b>type the code</b>: the 8 digits, with the vault id and pairing id from the other device&rsquo;s screen and our server prefilled. Then <b>waiting for approval</b>, showing this device&rsquo;s fingerprint to compare, and done.</p>
+      <p>Pairing is by typed code on every platform (owner decision, 13 Dec): the 8 digits, with the vault id and pairing id from the other device&rsquo;s screen and our server prefilled. There is no camera step. Then <b>waiting for approval</b>, showing this device&rsquo;s fingerprint to compare, and done.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -1019,6 +988,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="field mono full">https://delu-sync.example.workers.dev</div>
             <span class="flabel">Vault ID <span class="opt">· from the other device&rsquo;s screen</span></span>
             <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
+            <span class="flabel">Pairing ID <span class="opt">· from the other device&rsquo;s screen</span></span>
+            <div class="field mono full">3F8A9H3F7K2Q4M9X8T3A</div>
             <span class="flabel">Pairing code <span class="opt">· 8 digits</span></span>
             <div class="field mono full" style="font-size:16px;letter-spacing:.14em">4829 1357</div>
             <span class="flabel">This device&rsquo;s name</span>
@@ -1051,6 +1022,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="field mono full">https://delu-sync.example.workers.dev</div>
             <span class="flabel">Vault ID <span class="opt">· from the other device&rsquo;s screen</span></span>
             <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
+            <span class="flabel">Pairing ID <span class="opt">· from the other device&rsquo;s screen</span></span>
+            <div class="field mono full">3F8A9H3F7K2Q4M9X8T3A</div>
             <span class="flabel">Pairing code <span class="opt">· 8 digits</span></span>
             <div class="field mono full" style="font-size:16px;letter-spacing:.14em">4829 1357</div>
             <span class="flabel">This device&rsquo;s name</span>
@@ -1078,19 +1051,26 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
     <div class="stage" style="margin-top:28px"><div class="pair">
 
       <div>
-        <span class="tag">Light — phone 390, camera permission</span>
+        <span class="tag">Light — phone 390, typed code</span>
         <div class="th-light">
           <div class="phone"><div class="scr">
             <div class="ptop"><span class="back">‹</span><span class="ttl">Join Delu Sync</span></div>
-            <div class="pscrim">
-              <div class="viewfinder"><span class="corner c1"></span><span class="corner c2"></span><span class="corner c3"></span><span class="corner c4"></span><span>Point at the QR code<br>on the other device</span></div>
-              <div style="background:var(--raised);border:1px solid var(--rule-2);border-radius:14px;box-shadow:var(--shadow-pop);padding:18px 20px 18px;margin-top:14px">
-                <h3 style="font-size:17px;font-weight:700">Allow Delu to use the camera?</h3>
-                <p class="body" style="font-size:14px;line-height:1.5;color:var(--ink-2);margin-top:6px">Only to scan the pairing QR. Nothing is uploaded, and the camera turns off when you leave this screen.</p>
-                <div class="pacts" style="margin-top:14px">
-                  <button class="pbtn pri" type="button">Allow camera</button>
-                  <button class="pbtn line" type="button">Enter code instead</button>
-                </div>
+            <div class="pbody">
+              <h1>Join a Delu Sync library</h1>
+              <p class="psub">Type the code from a device that is already in.</p>
+              <span class="flabel">Delu Sync server <span class="opt">· prefilled</span></span>
+              <div class="field mono full">https://delu-sync.example.workers.dev</div>
+              <span class="flabel">Vault ID <span class="opt">· from the other device&rsquo;s screen</span></span>
+              <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
+              <span class="flabel">Pairing ID <span class="opt">· from the other device&rsquo;s screen</span></span>
+              <div class="field mono full">3F8A9H3F7K2Q4M9X8T3A</div>
+              <span class="flabel">Pairing code <span class="opt">· 8 digits</span></span>
+              <div class="field mono full" style="font-size:16px;letter-spacing:.14em">4829 1357</div>
+              <span class="flabel">This device&rsquo;s name</span>
+              <div class="field full">Pixel 9</div>
+              <div class="pacts">
+                <button class="pbtn line" type="button">Cancel</button>
+                <button class="pbtn pri" type="button">Join</button>
               </div>
             </div>
           </div></div>
@@ -1098,16 +1078,16 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
       </div>
 
       <div>
-        <span class="tag">Dark — phone 390, scanning</span>
+        <span class="tag">Dark — phone 390, waiting</span>
         <div class="th-dark">
           <div class="phone"><div class="scr">
             <div class="ptop"><span class="back">‹</span><span class="ttl">Join Delu Sync</span></div>
             <div class="pbody" style="display:flex;flex-direction:column">
-              <h1>Scan the QR code</h1>
-              <p class="psub">On Studio Mac: Settings › Sync › Add a device.</p>
-              <div class="viewfinder" style="flex:1"><span class="corner c1"></span><span class="corner c2"></span><span class="corner c3"></span><span class="corner c4"></span><span>Point at the QR code<br>on the other device</span></div>
+              <h1>Waiting for approval</h1>
+              <p class="psub">Studio Mac hasn&rsquo;t approved this device yet. Keep this screen open.</p>
+              <span class="flabel">This device&rsquo;s fingerprint — Studio Mac will show it to check</span>
+              <div class="fpblock"><div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
               <div class="pacts">
-                <button class="pbtn line" type="button">Enter code instead</button>
                 <button class="pbtn ghost" type="button">Cancel</button>
               </div>
             </div>
@@ -1116,7 +1096,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
       </div>
 
     </div></div>
-    <p class="note"><b>Entry points:</b> Settings › Sync › Delu Sync › <b>Add this device&hellip;</b> on a device that is not in yet, offering both routes. If the camera is refused, <b>Enter code instead</b> is the same typed screen as desktop — the permission prompt never blocks joining. Wrong or expired codes fail plainly: &ldquo;That code doesn&rsquo;t work. Check it, or make a new one on the other device.&rdquo;</p>
+    <p class="note"><b>Entry point:</b> Settings › Sync › Delu Sync › <b>Add this device&hellip;</b> on a device that is not in yet — the same typed screen on every platform (owner decision, 13 Dec: no QR image, no camera). Wrong or expired codes fail plainly: &ldquo;That code doesn&rsquo;t work. Check it, or make a new one on the other device.&rdquo;</p>
   </figure>
 
   <!-- ============ 7. RECOVER ============ -->
