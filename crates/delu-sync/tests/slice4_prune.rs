@@ -4393,6 +4393,163 @@ fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
     assert_converged(&[&vault_a, &vault_b]);
 }
 
+/// I3/PD-shaped walk budget: a late delta forked 300 manifests behind
+/// the horizon walks the frontier back to its fork point in one
+/// round. Fetched ids persist in ONE batched save (plus the round's
+/// normal saves), never one full-state save per fetched manifest
+/// (the pre-fix shape added a state save per fetch on top of the
+/// inherent ~16 KiB sealed-envelope put per fetched manifest).
+#[test]
+fn frontier_walk_batches_saves_within_budget() {
+    let _g = serial();
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "a.md", b"a v1\n");
+    seed(&vault_a, "del.md", b"deleted by the late writer\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let bid = |tag: u8, i: u32| {
+        let mut b = [0u8; 16];
+        b[0] = tag;
+        b[1] = (i >> 8) as u8;
+        b[2] = i as u8;
+        b
+    };
+    let st = state_json(&state_a, &format!("state/{vault_id}"));
+    let roster = st["roster"].to_string();
+    let mut files = st["snapshot"].as_object().unwrap().clone();
+    let mut prev = d1.clone();
+    for i in 1..=300u32 {
+        let fname = format!("f{}.md", i % 10);
+        let entry = put_data(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            bid(0xB1, i),
+            format!("file {i}\n").as_bytes(),
+            1000 + u64::try_from(i).unwrap_or(0),
+        );
+        files.insert(fname.clone(), serde_json::from_str(&entry).unwrap());
+        let body = format!(
+            r#"{{"v":1,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
+            NOW + i64::try_from(i).unwrap_or(0)
+        );
+        put_manifest(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            bid(0xB2, i),
+            &body,
+            2000 + u64::try_from(i).unwrap_or(0),
+        );
+        prev = BlobId::from_bytes(bid(0xB2, i)).to_string();
+        if i % 100 == 0 {
+            let snap_body = format!(
+                r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
+                NOW + 500 + i64::try_from(i).unwrap_or(0),
+                serde_json::Value::Object(files.clone())
+            );
+            put_snapshot(
+                &h,
+                &ea.session().identity,
+                &key,
+                epoch,
+                vault_id,
+                bid(0xB3, i / 100),
+                &snap_body,
+                3000 + u64::try_from(i).unwrap_or(0),
+            );
+            prev = BlobId::from_bytes(bid(0xB3, i / 100)).to_string();
+        }
+    }
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut eb);
+    assert!(
+        manifest_ids_of(&state_b, &vault_id).len() < 50,
+        "B pruned behind the newest snapshot: {}",
+        manifest_ids_of(&state_b, &vault_id).len()
+    );
+    let late_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        bid(0xB1, 900),
+        b"late file\n",
+        4000,
+    );
+    let late_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"late300.md":{late_entry}}},"deletes":["del.md"]}}"#,
+        NOW + 600
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        bid(0xB2, 900),
+        &late_body,
+        4001,
+    );
+    state_b.reset_counters();
+    let gets0 = h.blob_gets();
+    tick(&h, 5_000);
+    let report = round(&mut eb);
+    let walk_puts = state_b.total_puts();
+    let walk_bytes = state_b.total_bytes();
+    let walk_gets = h.blob_gets() - gets0;
+    eprintln!("PD walk: puts={walk_puts} bytes={walk_bytes} gets={walk_gets}");
+    assert!(report.conflicts.is_empty(), "walk round clean: {report:?}");
+    assert!(
+        walk_puts <= 400,
+        "walk persists batched, not per manifest (puts={walk_puts})"
+    );
+    assert!(
+        walk_bytes <= 6 * 1024 * 1024,
+        "walk writes bounded (bytes={walk_bytes}; sealed envelope puts are ~16 KiB per fetched manifest inherent, per-fetch state saves are gone)"
+    );
+    assert!(
+        walk_gets <= 750,
+        "walk GETs within spec bound (gets={walk_gets})"
+    );
+    assert_eq!(read_text(&vault_b, "late300.md"), "late file\n");
+    assert!(read(&vault_b, "del.md").is_none(), "late delete stands");
+    tick(&h, 5_000);
+    round(&mut ea);
+    assert_converged(&[&vault_a, &vault_b]);
+}
+
 /// Budget leg for the stalled-prune window (spec-check section 3):
 /// the FC2 graph shape at reference size — base snapshot, two forked
 /// snapshots, their merge, then 99 deltas (the stall lasts until the
