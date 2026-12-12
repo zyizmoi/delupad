@@ -1243,4 +1243,289 @@ mod flow_tests {
             "expired maps Expired: {err:?}"
         );
     }
+
+    /// Live check against the deployed server (owner approved, ignored by
+    /// default): two harness devices over real HTTPS with throwaway notes,
+    /// a deliberate clash, then Delete vault on server. The creation secret
+    /// comes from `DELU_SYNC_CREATION_SECRET` in the environment only and is
+    /// never printed. Run with:
+    /// `cargo test -p delu-pad --bin delu-pad live_deployed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "live: needs the creation secret in DELU_SYNC_CREATION_SECRET"]
+    fn live_deployed_server_two_devices() {
+        use delu_native::OsRandomSource;
+        let secret = std::env::var("DELU_SYNC_CREATION_SECRET").expect("creation secret env");
+        assert!(!secret.is_empty());
+        let origin = std::env::var("DELU_SYNC_LIVE_ORIGIN")
+            .unwrap_or_else(|_| super::super::prefs::SyncPrefs::delu_hosted_origin().to_owned());
+        let ports = super::Ports::default();
+        let a = Device::new();
+        let b = Device::new();
+        let mut rng_a = OsRandomSource;
+        let mut rng_b = OsRandomSource;
+        let cfg_a = ClientConfig {
+            server_origin: origin.clone(),
+            device_name: "live-a".into(),
+            creation_secret: None,
+        };
+        let cfg_b = ClientConfig {
+            server_origin: origin.clone(),
+            device_name: "live-b".into(),
+            creation_secret: None,
+        };
+        fn live_load(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            vault: VaultId,
+        ) -> VaultSession {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &ports.clock,
+                cfg.clone(),
+                rng,
+            )
+            .expect("client");
+            futures::executor::block_on(client.load_session(vault))
+                .expect("load")
+                .expect("session")
+        }
+        fn live_round(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            session: VaultSession,
+        ) -> delu_sync::engine::RoundReport {
+            let mut engine = SyncEngine::new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &dev.vault,
+                &dev.state,
+                &ports.clock,
+                rng,
+                NoopHistory,
+                cfg.clone(),
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round()).expect("round")
+        }
+        a.write("Plan.md", "# Plan\n\nFirst version.\n");
+        let mut prepared = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let cfg = ClientConfig {
+                creation_secret: Some(secret),
+                ..cfg_a.clone()
+            };
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg,
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.commit_create(&mut prepared))
+                .expect("commit create");
+        }
+        let report = live_round(&a, &ports, &mut rng_a, &cfg_a, prepared.session);
+        assert!(report.published.is_some());
+        eprintln!("live: A created vault and published first round");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        let head = session_a.head_manifest_id.expect("head");
+        let invite = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open pairing")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let approver = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &b.secrets, &mut rng_b, vault_id,
+        ))
+        .expect("identity b");
+        let progress_b = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &b.secrets,
+                &ports.clock,
+                cfg_b.clone(),
+                &mut rng_b,
+            )
+            .expect("client");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                invite.pairing_id,
+                &code,
+                &identity_b,
+                "live-b",
+            ))
+            .expect("join")
+        };
+        let pake_key = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            let msg_a = futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx))
+                .expect("msg a");
+            approver.finish(&msg_a).expect("finish pake")
+        };
+        let payload = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &pake_key))
+                .expect("poll join")
+        };
+        {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            let mut session_a = session_a;
+            futures::executor::block_on(client.approve_manual(
+                &mut session_a,
+                ctx,
+                &pake_key,
+                &payload,
+                head,
+            ))
+            .expect("approve");
+        }
+        {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &b.secrets,
+                &ports.clock,
+                cfg_b.clone(),
+                &mut rng_b,
+            )
+            .expect("client");
+            let _session_b =
+                futures::executor::block_on(client.collect_manual(&progress_b, &identity_b))
+                    .expect("collect");
+        }
+        let session_b = live_load(&b, &ports, &mut rng_b, &cfg_b, vault_id);
+        let report_b = live_round(&b, &ports, &mut rng_b, &cfg_b, session_b);
+        eprintln!(
+            "live: B first round pulled={} conflicts={}",
+            report_b.pulled,
+            report_b.conflicts.len()
+        );
+        assert_eq!(
+            b.read("Plan.md").as_deref(),
+            Some("# Plan\n\nFirst version.\n")
+        );
+        eprintln!("live: B paired and pulled A's note");
+        b.write("Plan.md", "# Plan\n\nEdited on B.\n");
+        let session_b = live_load(&b, &ports, &mut rng_b, &cfg_b, vault_id);
+        live_round(&b, &ports, &mut rng_b, &cfg_b, session_b);
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+        assert_eq!(
+            a.read("Plan.md").as_deref(),
+            Some("# Plan\n\nEdited on B.\n")
+        );
+        eprintln!("live: A pulled B's edit");
+        a.write("Plan.md", "# Plan\n\nAlpha live wording.\n");
+        b.write("Plan.md", "# Plan\n\nBravo live wording.\n");
+        let session_b = live_load(&b, &ports, &mut rng_b, &cfg_b, vault_id);
+        live_round(&b, &ports, &mut rng_b, &cfg_b, session_b);
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        let report = live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+        let merged = a.read("Plan.md").expect("merged");
+        assert!(
+            merged.contains("delu-clash"),
+            "live clash keeps both versions"
+        );
+        assert!(!report.clashes.is_empty() || !report.conflicts.is_empty());
+        eprintln!("live: clash kept both versions");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        futures::executor::block_on(super::delete_vault(
+            &ports,
+            &session_a.identity,
+            &cfg_a,
+            vault_id,
+        ))
+        .expect("delete vault");
+        eprintln!("live: vault deleted on server");
+        let after = {
+            let mut engine = SyncEngine::new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &a.vault,
+                &a.state,
+                &ports.clock,
+                &mut rng_a,
+                NoopHistory,
+                cfg_a.clone(),
+                session_a,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round())
+        };
+        assert!(after.is_err(), "rounds fail after vault deletion");
+        assert!(
+            a.read("Plan.md").is_some(),
+            "local files untouched by server deletion"
+        );
+        let _ = std::fs::remove_dir_all(a.vault.root());
+        let _ = std::fs::remove_dir_all(b.vault.root());
+        eprintln!("live: PASS");
+    }
 }
