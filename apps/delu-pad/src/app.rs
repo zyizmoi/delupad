@@ -2120,6 +2120,7 @@ impl Workspace {
     }
 
     pub fn open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.gx.zoom_landed = None;
         self.try_open(id, window, cx);
     }
 
@@ -3121,6 +3122,7 @@ impl Workspace {
 
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.gx.zoom_landed = None;
         #[cfg(feature = "perf-hud")]
         gpui::render_counts::set_trigger(if view == View::Settings {
             "settings:open"
@@ -4200,6 +4202,9 @@ impl Render for Workspace {
         // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
         // when the dock draws)
         self.mobile.check_dock.set(None);
+        if let Some((node, pre_cam)) = self.gx.pending_land.take() {
+            self.land_from_graph(node, pre_cam, window, cx);
+        }
         // Android system Back enablement follows the UI state (delu 0151): the platform
         // callback is enabled exactly while Back has in-app work and the IME is down.
         #[cfg(target_os = "android")]
@@ -5727,6 +5732,13 @@ impl Workspace {
                         w.esc_spend();
                         cx.stop_propagation();
                         cx.notify();
+                    }
+                    // Esc from a note landed from the Graph leaves the same
+                    // way Back does (graph-zoom slice 4): the growth reverses.
+                    if w.gx.zoom_landed.is_some() {
+                        w.esc_spend();
+                        cx.stop_propagation();
+                        w.leave_zoomed_note(window, cx);
                     }
                 }),
             )

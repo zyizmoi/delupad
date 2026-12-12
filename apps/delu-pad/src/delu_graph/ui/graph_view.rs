@@ -9,7 +9,7 @@ use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num
 use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
 use super::panel::PANEL_W;
 use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS};
-use super::{Mode, PathState};
+use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
@@ -1138,6 +1138,7 @@ impl Workspace {
                 .library()
                 .map(std::path::Path::to_path_buf),
             excerpt_drops: self.graph.update(cx, |g, _| g.take_excerpt_drops()),
+            page_dy: -super::page::chips_h(self.gx_touch()),
         })
     }
 
@@ -1218,7 +1219,49 @@ impl Workspace {
                 }
             }
             Out::Click { node, area, edge } => self.gx_click(node, area, edge, cx),
+            Out::LandCard { node, pre_cam } => {
+                self.gx.pending_land =
+                    Some((node, pre_cam.map(|[x, y, zoom]| Camera { x, y, zoom })));
+                cx.notify();
+            }
         }
+    }
+
+    /// Slice 4 landing: the canvas reached the landing trigger on `node`.
+    /// Opens the note on the normal page (the same `open` every other way
+    /// uses) and remembers the zoom entry: the Graph history entry behind
+    /// takes the pre-zoom camera and this note as its focus, so Back (in
+    /// any of its forms) reverses the growth to exactly that camera.
+    pub(crate) fn land_from_graph(
+        &mut self,
+        node: u32,
+        pre_cam: Option<Camera>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(scene) = self.gx.scene.clone() else {
+            return;
+        };
+        let Some(n) = scene.nodes.get(node as usize) else {
+            return;
+        };
+        let path = n.key.as_str().to_owned();
+        let pre = pre_cam
+            .or_else(|| {
+                self.nav
+                    .graph_cam()
+                    .map(|rel| Camera::from_rel(rel, self.gx_bounds()))
+            })
+            .or_else(|| Some(scene.fit(self.gx.size.get(), 72.)));
+        self.gx_open_note(&path, window, cx);
+        if let Some(cam) = pre {
+            let rel = cam.to_rel(self.gx_bounds());
+            self.nav.set_graph_back_pos(rel, &path);
+        }
+        self.gx.zoom_landed = Some(ZoomLanded {
+            key: path,
+            pre_cam: pre,
+        });
     }
 
     fn gx_click(
