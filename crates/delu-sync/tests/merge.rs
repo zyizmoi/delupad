@@ -1887,3 +1887,175 @@ fn moved_block_at_group_start_does_not_fuse() {
     );
     assert!(!out.text.contains("C c.A a."), "not fused: {}", out.text);
 }
+
+#[test]
+fn oracle_past_bound_insert_delete_far_edits() {
+    // R4-M1: deterministic past-bound shape through the oracle legs: ours
+    // inserts near the top and edits paragraph 2,500; theirs deletes
+    // paragraph 10 and edits paragraph 2,500 too. Reverting the anchor
+    // alignment fails this (whole-middle pair duplicates settled blocks).
+    let n = 2600;
+    let base_blocks = many_blocks(n);
+    let base = join_blocks(&base_blocks);
+    let mut ours_blocks = base_blocks.clone();
+    ours_blocks.insert(5, "new424242 x.".to_string());
+    ours_blocks[2501] = "p2500 ours2500 x.".to_string();
+    let ours = RecordedEdit {
+        text: join_blocks(&ours_blocks),
+        touched: [2500].into_iter().collect(),
+        deleted: std::collections::HashSet::new(),
+        inserted_bytes: "new424242 x.\n\n".len(),
+    };
+    let mut theirs_blocks = base_blocks.clone();
+    theirs_blocks.remove(10);
+    theirs_blocks[2499] = "p2500 theirs2500 x.".to_string();
+    let theirs = RecordedEdit {
+        text: join_blocks(&theirs_blocks),
+        touched: [10, 2500].into_iter().collect(),
+        deleted: [10].into_iter().collect(),
+        inserted_bytes: 0,
+    };
+    let out = merge_markdown(&base, &ours.text, &theirs.text, ("laptop", "phone"));
+    check_oracle(
+        &|i| format!("p{i}"),
+        &base_blocks,
+        &base,
+        &ours,
+        &theirs,
+        &out,
+    );
+}
+
+/// §9 budget, R4 shape: a 50k-paragraph note reversed on one side (the other
+/// edits one paragraph) merges within 500 ms native release.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ignored perf test times the merge; test-only code, never in the wasm build"
+)]
+#[ignore = "perf: run in release"]
+fn merge_reversed_50k_within_budget() {
+    use std::time::Instant;
+    let base_blocks: Vec<String> = (0..50_000).map(|i| format!("p{i} x.")).collect();
+    let base = join_blocks(&base_blocks);
+    let mut ours_blocks = base_blocks.clone();
+    ours_blocks.reverse();
+    let ours = join_blocks(&ours_blocks);
+    let mut theirs_blocks = base_blocks.clone();
+    theirs_blocks[25_000] = "p25000 edited x.".to_string();
+    let theirs = join_blocks(&theirs_blocks);
+    let run = || merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    run();
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..3 {
+        let t = Instant::now();
+        run();
+        best = best.min(t.elapsed());
+    }
+    assert!(
+        best <= std::time::Duration::from_millis(500),
+        "reversed 50k merge: {best:?} over 500 ms"
+    );
+}
+
+/// §9 budget, R4 shape: 25k paragraphs with a new paragraph interleaved
+/// between every pair on one side merges within 500 ms native release.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ignored perf test times the merge; test-only code, never in the wasm build"
+)]
+#[ignore = "perf: run in release"]
+fn merge_interleaved_inserts_within_budget() {
+    use std::time::Instant;
+    let base_blocks: Vec<String> = (0..25_000).map(|i| format!("p{i} x.")).collect();
+    let base = join_blocks(&base_blocks);
+    let mut ours_blocks: Vec<String> = Vec::with_capacity(50_000);
+    for (i, b) in base_blocks.iter().enumerate() {
+        ours_blocks.push(format!("new{i} x."));
+        ours_blocks.push(b.clone());
+    }
+    let ours = join_blocks(&ours_blocks);
+    let mut theirs_blocks = base_blocks.clone();
+    theirs_blocks[100] = "p100 edited x.".to_string();
+    theirs_blocks.remove(200);
+    let theirs = join_blocks(&theirs_blocks);
+    let run = || merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    run();
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..3 {
+        let t = Instant::now();
+        run();
+        best = best.min(t.elapsed());
+    }
+    assert!(
+        best <= std::time::Duration::from_millis(500),
+        "interleaved inserts merge: {best:?} over 500 ms"
+    );
+}
+
+/// §9 budget, R4 shape: 50k two-word paragraphs from a 1,000-word vocabulary
+/// rewritten on both sides (few unique units, anchoring cannot help).
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ignored perf test times the merge; test-only code, never in the wasm build"
+)]
+#[ignore = "perf: run in release"]
+fn merge_shared_vocab_rewrite_within_budget() {
+    use std::time::Instant;
+    let para = |i: usize, mark: &str| format!("w{} {} x.", i % 1000, mark);
+    let base_blocks: Vec<String> = (0..50_000).map(|i| para(i, "b")).collect();
+    let base = join_blocks(&base_blocks);
+    let ours_blocks: Vec<String> = (0..50_000).map(|i| para(i, "o")).collect();
+    let ours = join_blocks(&ours_blocks);
+    let theirs_blocks: Vec<String> = (0..50_000).map(|i| para(i, "t")).collect();
+    let theirs = join_blocks(&theirs_blocks);
+    let run = || merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    let out = run();
+    assert_eq!(out.conflicts.len(), 50_000, "every paragraph clashes");
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..3 {
+        let t = Instant::now();
+        run();
+        best = best.min(t.elapsed());
+    }
+    assert!(
+        best <= std::time::Duration::from_millis(500),
+        "shared-vocab rewrite: {best:?} over 500 ms"
+    );
+}
+
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
+
+/// §9 memory row (review R4-M3): peak heap of one 50k-paragraph rewrite merge
+/// over its inputs. Ignored measurement; run in release.
+#[test]
+#[ignore = "measurement, not a check"]
+fn merge_peak_memory_50k_rewrite() {
+    let at = |mark: &str| {
+        (0..50_000)
+            .map(|i| format!("kada {mark}{i} word\n"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let (base, ours, theirs) = (at("b"), at("o"), at("t"));
+    let input = base.len() + ours.len() + theirs.len();
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let out = merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    let stats = dhat::HeapStats::get();
+    assert_eq!(out.conflicts.len(), 50_000);
+    assert!(
+        stats.max_bytes <= input * 20,
+        "peak {} over 20x input {input}",
+        stats.max_bytes
+    );
+    #[allow(clippy::print_stderr)]
+    {
+        eprintln!(
+            "MERGE-PEAK input_bytes={input} peak_extra_bytes={} total_alloc_bytes={}",
+            stats.max_bytes, stats.total_bytes
+        );
+    }
+}

@@ -69,7 +69,7 @@ steps:
     timeout_sec: 1800
     run: |
       . scripts/cargo-cache.sh
-      CARGO_INCREMENTAL=0 cargo test --release --locked -p delu-sync --test merge -- --ignored merge_10k_word_note_within_budget merge_many_short_paragraphs_within_budget
+      CARGO_INCREMENTAL=0 cargo test --release --locked -p delu-sync --test merge -- --ignored --test-threads=1 merge_10k_word_note_within_budget merge_many_short_paragraphs_within_budget merge_reversed_50k_within_budget merge_interleaved_inserts_within_budget merge_shared_vocab_rewrite_within_budget merge_peak_memory_50k_rewrite
 
   - name: tokens
     description: token report over the mock eval run (and cassettes when there are any), against evals/results/token-baseline.json
