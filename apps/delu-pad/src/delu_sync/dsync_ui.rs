@@ -165,6 +165,11 @@ impl Workspace {
             crate::settings::switch("delu-sync-enabled", on_here)
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_toggle(cx))),
         ));
+        if ui.sheet == DeluSheet::None
+            && let Some(err) = &ui.delu_error
+        {
+            rows.push(super::ui::row_pub("Delu Sync", err.clone(), div()));
+        }
         if p.delu_deleting {
             rows.push(super::ui::row_pub(
                 "Deleting from the server",
@@ -1513,13 +1518,14 @@ impl Workspace {
                     });
                 }
                 Err(e) => {
-                    let _ = this.update(cx, |_w, cx| {
+                    crate::logging::write(&format!("Delu Sync add-device failed: {e}"));
+                    let _ = this.update(cx, |w, cx| {
+                        let sentence = super::dsync::failure_of_client(&e, false)
+                            .sentence(&prefs::get().delu_host());
                         let ui = cx.global_mut::<SyncUi>();
                         ui.busy = false;
-                        ui.delu_error = Some(
-                            super::dsync::failure_of_client(&e, false)
-                                .sentence(&prefs::get().delu_host()),
-                        );
+                        ui.delu_error = Some(sentence.clone());
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &sentence, cx);
                         cx.notify();
                     });
                 }
