@@ -2593,13 +2593,18 @@ fn x7_three_snapshot_fork_merges_against_real_base() {
 fn property_forks_across_snapshots_reach_prune_and_converge() {
     let _g = serial();
     // Seed count: default 4 for CI; run locally with
-    // DELU_SYNC_PRUNE_PROPERTY_SEEDS=2000 (or more) for the full sweep.
+    // DELU_SYNC_PRUNE_PROPERTY_SEEDS=2000 (or more) for the full sweep;
+    // DELU_SYNC_PRUNE_PROPERTY_START offsets it for chunked runs.
     let seed_count: u64 = std::env::var("DELU_SYNC_PRUNE_PROPERTY_SEEDS")
         .ok()
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(4)
         .max(1);
-    for seed_idx in 0..seed_count {
+    let seed_start: u64 = std::env::var("DELU_SYNC_PRUNE_PROPERTY_START")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(0);
+    for seed_idx in seed_start..seed_start + seed_count {
         two_devices!(
             h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
         );
