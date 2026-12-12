@@ -49,14 +49,19 @@ fn trimmed_ends(base: &[&str], side: &[&str]) -> (usize, usize) {
 }
 
 /// How one side's units align to the base units, from their pairwise diff
-/// (fallback spec §4 step 5): never by counting.
+/// (fallback spec §4 step 5): never by counting. Ranges, not per-unit vecs:
+/// alignment is contiguous, and per-unit allocation was the R4-M3 hot spot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Alignment {
-    /// Per base unit index: the side unit indices aligned to it (empty = deleted).
-    pub map: Vec<Vec<usize>>,
+    /// Per base unit index: the side unit index range aligned to it
+    /// (`usize::MAX..usize::MAX` when the side deleted it).
+    pub map: Vec<Range<usize>>,
     /// Per base position (`0..=base.len()`): side unit indices inserted there.
-    pub inserts: Vec<Vec<usize>>,
+    pub inserts: Vec<Range<usize>>,
 }
+
+/// The empty alignment range sentinel.
+const NO_UNITS: Range<usize> = usize::MAX..usize::MAX;
 
 /// Aligns `side` units to `base` units by diff: equal stretches pair 1:1,
 /// equal-length replaces zip, deletes map empty, inserts collect at their
@@ -65,8 +70,8 @@ pub(crate) struct Alignment {
 /// no anchors degrades to per-unit pairs over its overlap, never one unequal
 /// replace mapped onto a single base unit (fallback spec §4, review R3-H1).
 pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
-    let mut map = vec![Vec::new(); base.len()];
-    let mut inserts = vec![Vec::new(); base.len() + 1];
+    let mut map = vec![NO_UNITS.clone(); base.len()];
+    let mut inserts = vec![NO_UNITS.clone(); base.len() + 1];
     let mut stack = vec![(0, base.len(), 0, side.len())];
     while let Some((b0, b1, s0, s1)) = stack.pop() {
         let (mb, ms) = (
@@ -76,13 +81,13 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
         let (pre, suf) = trimmed_ends(mb, ms);
         for k in 0..pre {
             if let Some(m) = map.get_mut(b0 + k) {
-                *m = vec![s0 + k];
+                *m = s0 + k..s0 + k + 1;
             }
         }
         let (mb0, mb1, ms0, ms1) = (b0 + pre, b1 - suf, s0 + pre, s1 - suf);
         for k in 0..suf {
             if let Some(m) = map.get_mut(mb1 + k) {
-                *m = vec![ms1 + k];
+                *m = ms1 + k..ms1 + k + 1;
             }
         }
         if mb0 >= mb1 && ms0 >= ms1 {
@@ -101,20 +106,20 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
             base.get(mb0..mb1).unwrap_or_default(),
             side.get(ms0..ms1).unwrap_or_default(),
         );
-        if anchors.is_empty() {
+        if anchors.is_empty() || anchors.len() * 20 < blen {
             // Per-unit pairs over the overlap (spec §4.2): zip the ranges by
             // index; extra side units insert after the span, extra base units
             // stay deleted. Never one whole-middle insert block.
             let zip = blen.min(nlen);
             for k in 0..zip {
                 if let Some(m) = map.get_mut(mb0 + k) {
-                    *m = vec![ms0 + k];
+                    *m = ms0 + k..ms0 + k + 1;
                 }
             }
             if nlen > blen
                 && let Some(slot) = inserts.get_mut(mb1)
             {
-                *slot = (ms0 + zip..ms1).collect();
+                *slot = ms0 + zip..ms1;
             }
             continue;
         }
@@ -122,7 +127,7 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
         for (ab, as_) in anchors {
             let (ab, as_) = (mb0 + ab, ms0 + as_);
             if let Some(m) = map.get_mut(ab) {
-                *m = vec![as_];
+                *m = as_..as_ + 1;
             }
             stack.push((pb, ab, ps, as_));
             pb = ab + 1;
@@ -140,14 +145,14 @@ fn apply_hunks(
     b_off: usize,
     s_off: usize,
     base_mid_len: usize,
-    map: &mut [Vec<usize>],
-    inserts: &mut [Vec<usize>],
+    map: &mut [Range<usize>],
+    inserts: &mut [Range<usize>],
 ) {
     let (mut bpos, mut spos) = (0, 0);
     for h in hs {
         for k in 0..(h.base.start - bpos) {
             if let Some(m) = map.get_mut(b_off + bpos + k) {
-                *m = vec![s_off + spos + k];
+                *m = s_off + spos + k..s_off + spos + k + 1;
             }
         }
         let blen = h.base.end - h.base.start;
@@ -155,56 +160,63 @@ fn apply_hunks(
         if blen == nlen {
             for k in 0..blen {
                 if let Some(m) = map.get_mut(b_off + h.base.start + k) {
-                    *m = vec![s_off + h.new.start + k];
+                    let at = s_off + h.new.start + k;
+                    *m = at..at + 1;
                 }
             }
         } else if blen == 0 {
             if let Some(slot) = inserts.get_mut(b_off + h.base.start) {
-                *slot = (s_off + h.new.start..s_off + h.new.end).collect();
+                *slot = s_off + h.new.start..s_off + h.new.end;
             }
         } else if nlen > 0
             && let Some(m) = map.get_mut(b_off + h.base.start)
         {
-            *m = (s_off + h.new.start..s_off + h.new.end).collect();
+            *m = s_off + h.new.start..s_off + h.new.end;
         }
         bpos = h.base.end;
         spos = h.new.end;
     }
     for k in 0..(base_mid_len - bpos) {
         if let Some(m) = map.get_mut(b_off + bpos + k) {
-            *m = vec![s_off + spos + k];
+            *m = s_off + spos + k..s_off + spos + k + 1;
         }
     }
 }
 
-/// Occurrence counts per distinct unit text.
-fn unit_counts<'x>(v: &[&'x str]) -> std::collections::HashMap<&'x str, usize> {
-    let mut m = std::collections::HashMap::new();
-    for x in v {
-        *m.entry(*x).or_insert(0) += 1;
-    }
-    m
+/// `(unit, index)` pairs sorted by unit text, for the anchor join.
+fn sorted_units<'x>(v: &[&'x str]) -> Vec<(&'x str, usize)> {
+    let mut p: Vec<(&str, usize)> = v.iter().enumerate().map(|(i, &x)| (x, i)).collect();
+    p.sort_unstable();
+    p
 }
 
 /// Anchor pairs for patience-style narrowing: units occurring exactly once in
 /// both middles, joined by a longest increasing run over side positions.
 fn anchor_pairs(base: &[&str], side: &[&str]) -> Vec<(usize, usize)> {
-    use std::collections::HashMap;
-    let (bc, sc) = (unit_counts(base), unit_counts(side));
-    let mut side_pos: HashMap<&str, usize> = HashMap::new();
-    for (j, x) in side.iter().enumerate() {
-        if sc.get(x) == Some(&1) {
-            side_pos.insert(x, j);
-        }
-    }
+    use std::cmp::Ordering;
+    let (bs, ss) = (sorted_units(base), sorted_units(side));
     let mut cand: Vec<(usize, usize)> = Vec::new();
-    for (i, x) in base.iter().enumerate() {
-        if bc.get(x) == Some(&1)
-            && let Some(&j) = side_pos.get(x)
-        {
-            cand.push((i, j));
+    let (mut i, mut j) = (0, 0);
+    while i < bs.len() && j < ss.len() {
+        let (bx, bi) = bs[i];
+        let (sx, sj) = ss[j];
+        match bx.cmp(sx) {
+            Ordering::Less => i += 1,
+            Ordering::Greater => j += 1,
+            Ordering::Equal => {
+                let buniq = (i + 1 >= bs.len() || bs.get(i + 1).is_none_or(|n| n.0 != bx))
+                    && (i == 0 || bs.get(i - 1).is_none_or(|p| p.0 != bx));
+                let suniq = (j + 1 >= ss.len() || ss.get(j + 1).is_none_or(|n| n.0 != sx))
+                    && (j == 0 || ss.get(j - 1).is_none_or(|p| p.0 != sx));
+                if buniq && suniq {
+                    cand.push((bi, sj));
+                }
+                i += 1;
+                j += 1;
+            }
         }
     }
+    cand.sort_unstable();
     let mut piles: Vec<usize> = Vec::new();
     let mut prev: Vec<Option<usize>> = vec![None; cand.len()];
     for (idx, &(_, sj)) in cand.iter().enumerate() {
@@ -395,7 +407,7 @@ pub(crate) fn tokens(s: &str) -> Vec<&str> {
             Class::Other
         }
     };
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(s.len() / 4);
     let mut start = 0;
     let mut prev: Option<Class> = None;
     for (i, c) in s.char_indices() {
@@ -410,6 +422,30 @@ pub(crate) fn tokens(s: &str) -> Vec<&str> {
         out.push(s.get(start..).unwrap_or_default());
     }
     out
+}
+
+/// Word runs in `side`'s char-trimmed middle against `base`: a lower bound on
+/// its token middle (every word run holds at least one token).
+fn middle_word_runs(base: &str, side: &str) -> usize {
+    let mut pre_bytes = 0;
+    for ((_, bc), (si, sc)) in base.char_indices().zip(side.char_indices()) {
+        if bc != sc {
+            break;
+        }
+        pre_bytes = si + sc.len_utf8();
+    }
+    let mut suf_bytes = 0;
+    for ((_, bc), (_, sc)) in base.char_indices().rev().zip(side.char_indices().rev()) {
+        if bc != sc {
+            break;
+        }
+        suf_bytes += sc.len_utf8();
+    }
+    let suf_bytes = suf_bytes.min(side.len().saturating_sub(pre_bytes));
+    side.get(pre_bytes..side.len() - suf_bytes)
+        .unwrap_or_default()
+        .split_whitespace()
+        .count()
 }
 
 /// Merges three texts word by word. `names` are the two device names travelling with
@@ -447,6 +483,13 @@ pub(crate) fn tokens(s: &str) -> Vec<&str> {
 /// ```
 #[must_use]
 pub fn merge_words(base: &str, ours: &str, theirs: &str, names: (&str, &str)) -> Option<String> {
+    // Early cap skip (R4-M3): refuse without tokenizing megabytes first when
+    // a word-run lower bound already exceeds the token cap.
+    if middle_word_runs(base, ours) > crate::MAX_TOKENS
+        || middle_word_runs(base, theirs) > crate::MAX_TOKENS
+    {
+        return None;
+    }
     let (bt, ot, tt) = (tokens(base), tokens(ours), tokens(theirs));
     let middle_len = |side: &[&str]| {
         let (prefix, suffix) = trimmed_ends(&bt, side);

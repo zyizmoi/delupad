@@ -170,6 +170,12 @@
     "source": "Sync-without-conflicts spec section 9: three-way merge of a 1 MB note rewritten on both sides, native (1 s web); pairs past MAX_TOKENS fall back to a block clash so no quadratic term survives. Proposed with slice 1",
     "measured": null
   },
+  "memory.merge_50k_rewrite_max_bytes": {
+    "max": 52428800,
+    "status": "proposed",
+    "source": "Sync-without-conflicts fallback spec section 9 (review R4-M3): dhat live-heap peak of one three-way merge of 50,000 short paragraphs rewritten on both sides (2.67 MB of inputs), asserted in merge_peak_memory_50k_rewrite at 20x inputs; measured 35 MB at round 4. The earlier 4x-file-size row was not attainable with token/alignment structures over three whole texts; this row replaces it for the merge",
+    "measured": 35061791
+  },
   "latency.note_scroll_p95_ms": {
     "max": 6,
     "status": "measured",
