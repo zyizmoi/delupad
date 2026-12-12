@@ -1,9 +1,9 @@
-//! The header "…" menu, six rows (ux-simplify slice 8): View ▸ first (one submenu holding
+//! The header "…" menu, seven rows (ux-simplify slice 8, plus Move): View ▸ first (one submenu holding
 //! the Write / Read / Focus presets, derived from the note's reading flag and the window's
 //! focus mode, plus Page width and Keep window on top as secondary rows), then Outline on
 //! a phone, find & replace, Connections, Note… (document info, properties, version
-//! history), 下载为 (PDF / Markdown / 复制为 Markdown / 打印 inside it), delete.
-//! Move, pin, duplicate, a child note, a new window, copy as Markdown, print and the
+//! history), Move to folder…, 下载为 (PDF / Markdown / 复制为 Markdown / 打印 inside it), delete.
+//! Pin, duplicate, a child note, a new window, copy as Markdown, print and the
 //! shortcuts page stay reachable from the sidebar row menu, the Download submenu and the
 //! palette (`>` lists them all).
 
@@ -55,10 +55,10 @@ thread_local! {
     static ROWS: std::cell::RefCell<std::collections::HashMap<&'static str, Bounds<Pixels>>> = Default::default();
 }
 
-/// What a page's 「…」 holds: six rows (ux-simplify slice 8) — View ▸ first, then what is
+/// What a page's 「…」 holds: seven rows (ux-simplify slice 8, plus Move) — View ▸ first, then what is
 /// done to the note. The phone's Outline row stays here, beside View ▸, never inside it;
-/// on a wide window (no Outline row) the menu is exactly the six. Everything this list
-/// lost already lives where it landed: move / pin / duplicate / child / new window in the
+/// on a wide window (no Outline row) the menu is exactly the seven. Everything else this list
+/// lost already lives where it landed: pin / duplicate / child / new window in the
 /// sidebar row menu, copy as Markdown and print in Download ▸, shortcuts in Settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Item {
@@ -67,6 +67,7 @@ enum Item {
     Find,
     Connections,
     Note,
+    Move,
     Download,
     Delete,
     Rule,
@@ -79,7 +80,17 @@ fn items_with(outline: bool) -> Vec<Item> {
     if outline {
         list.push(Outline);
     }
-    list.extend([Rule, Find, Connections, Note, Rule, Download, Rule, Delete]);
+    list.extend([
+        Rule,
+        Find,
+        Connections,
+        Note,
+        Move,
+        Rule,
+        Download,
+        Rule,
+        Delete,
+    ]);
     list
 }
 
@@ -935,6 +946,22 @@ impl Workspace {
                     .on_hover(hover_sub(None))
                     .on_click(cx.listener(|w, _, window, cx| w.open_note_sheet(window, cx)))
                     .into_any_element(),
+                    Item::Move => menu_item(
+                        "dm-move",
+                        "folder-input",
+                        crate::settings::tr("移动到文件夹…", "Move to folder…"),
+                        false,
+                        false,
+                    )
+                    .debug_selector(|| "dm-move".into())
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(|w, _, window, cx| {
+                        w.close_doc_menu(cx);
+                        if let Some(id) = w.current.clone() {
+                            w.open_move(vec![id], window, cx);
+                        }
+                    }))
+                    .into_any_element(),
                     Item::Delete => menu_item(
                         "dm-delete",
                         "bin",
@@ -1280,12 +1307,14 @@ pub(crate) fn loss_label(l: crate::markdown::Loss) -> &'static str {
 mod tests {
     use super::{Item, ViewPreset, items_with, view_preset};
 
-    /// Slice 8: the ⋯ menu is six rows — View ▸, Find, Connections, Note…, Download as,
-    /// Delete — plus the phone's Outline row after View ▸ when the note has headings.
-    /// Move, pin, child, new window, duplicate, copy as Markdown, print and shortcuts
-    /// left the menu (their homes are the sidebar row menu, Download ▸ and the palette).
+    /// Slice 8: the ⋯ menu is seven rows — View ▸, Find, Connections, Note…, Move to
+    /// folder…, Download as, Delete — plus the phone's Outline row after View ▸ when
+    /// the note has headings. Pin, child, new window, duplicate, copy as Markdown,
+    /// print and shortcuts stay out (their homes are the sidebar row menu, Download ▸
+    /// and the palette). Move is in the menu so a phone (no sidebar row menu) can
+    /// reach it (sanity P10).
     #[test]
-    fn the_menu_is_cut_to_six_rows() {
+    fn the_menu_is_seven_rows_with_move() {
         let rows = |outline: bool| -> Vec<Item> {
             items_with(outline)
                 .into_iter()
@@ -1299,6 +1328,7 @@ mod tests {
                 Item::Find,
                 Item::Connections,
                 Item::Note,
+                Item::Move,
                 Item::Download,
                 Item::Delete
             ]
@@ -1311,6 +1341,7 @@ mod tests {
                 Item::Find,
                 Item::Connections,
                 Item::Note,
+                Item::Move,
                 Item::Download,
                 Item::Delete
             ]
