@@ -187,6 +187,25 @@ impl Workspace {
         }
         let now_ms = crate::time::now_ms();
         self.sync.native.delu_debounce.edited(now_ms);
+        self.web_arm_debounce(cx);
+    }
+
+    /// Arms the one wake-up at the debounce deadline (also after a round,
+    /// for its failure retry). Each arm supersedes the previous: the
+    /// generation check keeps a typing burst to one live timer.
+    pub(crate) fn web_arm_debounce(&mut self, cx: &mut Context<Self>) {
+        if !self.sync.native.delu_debounce.pending() {
+            return;
+        }
+        thread_local! {
+            static ARM_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        }
+        let generation = ARM_GEN.with(|g| {
+            let next = g.get().wrapping_add(1);
+            g.set(next);
+            next
+        });
+        let now_ms = crate::time::now_ms();
         let wait = self
             .sync
             .native
@@ -197,6 +216,9 @@ impl Workspace {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(wait))
                 .await;
+            if !ARM_GEN.with(|g| g.get() == generation) {
+                return;
+            }
             let _ = this.update(cx, |w, cx| {
                 let now = crate::time::now_ms();
                 if w.sync.native.delu_debounce.due(now) && !w.sync.native.delu_running {
