@@ -97,6 +97,7 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         depth: Default::default(),
         card: None,
         excerpts: None,
+        zoom_card: None,
     }
 }
 
@@ -468,6 +469,41 @@ fn frame_cost_with_excerpts() {
     assert!(
         with_us <= without_us + 300.,
         "excerpts add at most 0.3 ms in this dev-profile bench: {with_us} vs {without_us} us"
+    );
+}
+
+/// Slice 3, gate row 1's scene half: the card's geometry adds no measurable frame
+/// cost (the shaped text is painted, not shaped, per frame; the spike test owns
+/// the paint timing).
+#[test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn frame_cost_with_card() {
+    let s = grid_scene(500);
+    let fit = s.fit([1200., 800.], 72.);
+    let cam = Camera { zoom: 8., ..fit };
+    let p_without = params(cam);
+    let p_with = Params {
+        zoom_card: Some(CardParams {
+            target: None,
+            focus: [600., 400.],
+        }),
+        ..params(cam)
+    };
+    let f = s.frame(&p_with);
+    assert!(f.card.is_some(), "the bench must actually draw a card");
+    let without_us = avg_us(50, || {
+        std::hint::black_box(s.frame(&p_without));
+    });
+    let with_us = avg_us(50, || {
+        std::hint::black_box(s.frame(&p_with));
+    });
+    println!(
+        "graph frame with card: {with_us:.0} us vs {without_us:.0} us without (delta {:.0} us)",
+        with_us - without_us
+    );
+    assert!(
+        with_us <= without_us + 300.,
+        "the card adds at most 0.3 ms in this dev-profile bench: {with_us} vs {without_us} us"
     );
 }
 

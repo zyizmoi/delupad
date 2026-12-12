@@ -15,6 +15,17 @@ fn tok(t: Token) -> Hsla {
     delu::color(t)
 }
 
+/// A colour mixed between two tokens (the card fill travels from the dot's ink
+/// to `--raised` as the dot opens).
+fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    Hsla {
+        h: a.h + (b.h - a.h) * t,
+        s: a.s + (b.s - a.s) * t,
+        l: a.l + (b.l - a.l) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
 fn pt(p: [f32; 2], o: Point<Pixels>) -> Point<Pixels> {
     point(o.x + px(p[0]), o.y + px(p[1]))
 }
@@ -507,6 +518,10 @@ pub(crate) fn paint_frame_cached(
     }
     // notes
     for n in &f.nodes {
+        // The zoom card's note is drawn as the card below, not as a dot.
+        if f.card.as_ref().is_some_and(|c| c.node == n.ix) {
+            continue;
+        }
         let b = Bounds::new(
             pt([n.p[0] - n.r, n.p[1] - n.r], o),
             size(px(2. * n.r), px(2. * n.r)),

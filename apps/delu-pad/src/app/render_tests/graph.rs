@@ -3062,6 +3062,27 @@ fn poll_excerpt(ws: &Entity<Workspace>, cx: &mut VisualTestContext, needle: &str
     painted_excerpts(ws, cx)
 }
 
+fn painted_card(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    let canvas = ws.read_with(cx, |w, _| w.gx.canvas.clone());
+    match canvas {
+        Some(c) => c.read_with(cx, |c, _| c.painted_card()),
+        None => false,
+    }
+}
+
+/// Draws until the zoom card's text is painted (its read is background).
+fn poll_card(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    for _ in 0..200 {
+        draw(cx, ws, (1440., 900.));
+        cx.run_until_parked();
+        if painted_card(ws, cx) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    painted_card(ws, cx)
+}
+
 #[gpui::test]
 fn zooming_in_shows_two_lines_under_a_label(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
