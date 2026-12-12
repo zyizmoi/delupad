@@ -606,6 +606,9 @@ pub(crate) fn start() {
             if g != seen {
                 seen = g;
                 changed_at = now();
+                // Delu Sync's edit debounce listens on the same tick (its
+                // watcher-free spelling of "the library changed").
+                crate::delu_sync::web::vfs_changed();
             }
             if vfs::has_changes()
                 && now() - changed_at >= DEBOUNCE_MS

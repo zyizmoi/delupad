@@ -39,6 +39,8 @@ impl Workspace {
         // library is its moment (slice E).
         #[cfg(target_family = "wasm")]
         self.web_embed_kick(cx);
+        #[cfg(target_family = "wasm")]
+        self.web_dsync_kick(cx);
         let embedder = self.graph_embedder();
         let spend = self.reader.spend.clone();
         self.graph.update(cx, |g, cx| {
