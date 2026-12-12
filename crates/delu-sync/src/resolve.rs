@@ -116,7 +116,7 @@ fn parse(lines: &[&str], range: Range<usize>) -> CalloutConflict {
     }
     let [ours, theirs] = sections.map(|s| {
         let joined = s.join("\n");
-        let t = joined.trim();
+        let t = joined.trim_matches(['\r', '\n']);
         if t.starts_with("_Deleted on ") && t.ends_with("device._") {
             String::new()
         } else {
@@ -187,7 +187,13 @@ pub fn resolve_conflict(text: &str, conflict: &CalloutConflict, keep: Keep) -> S
         out.push_str(tail);
     }
     if let (Some(key), Keep::OtherDevice) = (property, keep) {
+        // Property conflicts carry whole entry lines (`mood: tired`); writing the
+        // line as the value would store `mood: "mood: tired"` (B10 C03-02).
         let value = conflict.theirs.trim();
+        let value = value
+            .strip_prefix(key)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .map_or(value, str::trim);
         if !value.is_empty() && !value.contains('\n') {
             return delu_md::frontmatter_set(&out, key, value);
         }
@@ -270,9 +276,16 @@ mod tests {
             "{mine}"
         );
         let theirs = resolve_conflict(&out.text, c, Keep::OtherDevice);
-        assert!(
-            theirs.contains("mood: tired") && !theirs.contains("[!conflict]"),
+        assert_eq!(
+            delu_md::frontmatter_get(&theirs, "mood").as_deref(),
+            Some("tired"),
             "{theirs}"
+        );
+        assert!(!theirs.contains("\"mood:"), "{theirs}");
+        assert_eq!(
+            delu_md::frontmatter_get(&mine, "mood").as_deref(),
+            Some("happy"),
+            "{mine}"
         );
     }
 
