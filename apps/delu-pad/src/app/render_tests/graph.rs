@@ -3104,6 +3104,11 @@ fn zooming_in_opens_the_card(cx: &mut TestAppContext) {
         (node, want)
     });
     assert_eq!(card_node, want, "the card belongs to the zoomed note");
+    zoom_graph_on(&ws, cx, "Note 0.md", 5.);
+    assert!(
+        poll_card(&ws, cx),
+        "the card's text paints under the veil mid-morph"
+    );
     zoom_graph_on(&ws, cx, "Note 0.md", 1.);
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
