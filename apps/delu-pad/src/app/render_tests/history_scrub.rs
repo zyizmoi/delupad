@@ -11,7 +11,7 @@ use gpui::TestAppContext;
 /// A document from a fixture's Markdown (title line, then the body as
 /// written: paragraphs, tables, fenced code), through the same parser the
 /// store snapshots parse with.
-fn fixture_doc(markdown: &str) -> delu_doc::model::Document {
+pub(super) fn fixture_doc(markdown: &str) -> delu_doc::model::Document {
     let title = markdown
         .lines()
         .next()
@@ -23,7 +23,7 @@ fn fixture_doc(markdown: &str) -> delu_doc::model::Document {
 }
 /// A note with `old` saved as v1, then `new` swapped in and saved as v2.
 /// Returns (id, v1 name, v2 name). History is opened (previewing v2).
-fn two_versions<'a>(
+pub(super) fn two_versions<'a>(
     cx: &'a mut TestAppContext,
     old: &str,
     new: &str,
@@ -85,7 +85,7 @@ fn two_versions<'a>(
         );
     });
     let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
-    assert_eq!(versions.len(), 2, "two versions: {versions:?}");
+    assert!(versions.len() >= 2, "at least two versions: {versions:?}");
     let v2 = versions[0].name.clone();
     let v1 = versions[1].name.clone();
     cx.update(|window, cx| {

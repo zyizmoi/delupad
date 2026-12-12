@@ -7478,6 +7478,12 @@ impl Store {
         crate::versions::read(&self.history_base(), id, name, false)
     }
 
+    /// The note's current on-disk text, exactly as saved (the base a pick
+    /// composes against, and the `expect_current` its save checks).
+    pub fn current_text(&self, id: &str) -> Result<String> {
+        self.read_doc_text(id)
+    }
+
     pub fn delete_version(&self, id: &str, name: &str) -> Result<()> {
         crate::versions::remove(&self.history_base(), id, name, false)
     }

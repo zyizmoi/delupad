@@ -26,6 +26,8 @@ mod graph;
 
 mod history_scrub;
 
+mod history_pick;
+
 mod joyride;
 
 mod navigation;

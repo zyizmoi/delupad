@@ -116,6 +116,7 @@ mod note_sheet;
 mod on_top;
 mod outline_sheet;
 mod page_keys;
+mod pick_view;
 mod plural;
 mod printing;
 mod regions;
