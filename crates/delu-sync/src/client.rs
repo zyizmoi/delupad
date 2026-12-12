@@ -365,7 +365,6 @@ fn decode32_zeroizing(text: &str) -> Result<Zeroizing<[u8; 32]>, ClientError> {
     Ok(out)
 }
 
-
 /// The ceremony client: one device's view of one server, over ports. The
 /// RNG is generic (not a trait object) because `delu-crypt`'s generators
 /// are generic over `R: RandomSource`; concrete adapters pass directly.
@@ -640,7 +639,10 @@ impl<'a, R: RandomSource> Client<'a, R> {
             return self.load_session(vault_id).await;
         }
         let slot_path = format!("/v1/vaults/{vault_id}/slot");
-        match self.call_json("GET", &slot_path, b"", None, false).await {
+        match self
+            .call_json(HttpMethod::Get, &slot_path, b"", None, false)
+            .await
+        {
             Ok(_) => {
                 self.secrets
                     .delete(&secret_key(vault_id, "pending"))
@@ -800,7 +802,9 @@ impl<'a, R: RandomSource> Client<'a, R> {
     ) -> Result<VaultSession, ClientError> {
         let identity = DeviceIdentity::load_or_create(self.secrets, self.rng, vault_id).await?;
         let slot_path = format!("/v1/vaults/{vault_id}/slot");
-        let slot_json = self.call_json("GET", &slot_path, b"", None, false).await?;
+        let slot_json = self
+            .call_json(HttpMethod::Get, &slot_path, b"", None, false)
+            .await?;
         let slot_text = slot_json["slot"].as_str().ok_or(ClientError::BadResponse)?;
         let slot = b64_decode(slot_text)?;
         let (epoch, vault_key, wrapping) = open_slot(vault_id, recovery_key, &slot)?;
@@ -841,7 +845,10 @@ impl<'a, R: RandomSource> Client<'a, R> {
         // (review I3): the server answers that only after verifying this
         // device's enrolment signature, so for this key it means enrolled —
         // finish by storing the vault key.
-        match self.call("POST", &recovery_path, &body, None, false).await {
+        match self
+            .call(HttpMethod::Post, &recovery_path, &body, None, false)
+            .await
+        {
             Ok(_) => {}
             Err(ClientError::Rejected {
                 status: 409, code, ..
@@ -871,7 +878,13 @@ impl<'a, R: RandomSource> Client<'a, R> {
     ) -> Result<PairingInvite, ClientError> {
         let path = format!("/v1/vaults/{}/pairings", session.vault_id);
         let json = self
-            .call_json("POST", &path, b"{}", Some(&session.identity), false)
+            .call_json(
+                HttpMethod::Post,
+                &path,
+                b"{}",
+                Some(&session.identity),
+                false,
+            )
             .await?;
         let pairing_text = json["pairing_id"]
             .as_str()
@@ -924,7 +937,8 @@ impl<'a, R: RandomSource> Client<'a, R> {
         let body = serde_json::json!({ "sealed": b64_encode(&sealed) })
             .to_string()
             .into_bytes();
-        self.call("POST", &path, &body, None, false).await?;
+        self.call(HttpMethod::Post, &path, &body, None, false)
+            .await?;
         Ok(JoinProgress {
             ctx,
             invite: PairingInvite {
@@ -965,7 +979,9 @@ impl<'a, R: RandomSource> Client<'a, R> {
             "/v1/vaults/{}/pairings/{}/join-status",
             progress.ctx.vault_id, progress.ctx.pairing_id
         );
-        let json = self.call_json("GET", &path, b"", None, false).await?;
+        let json = self
+            .call_json(HttpMethod::Get, &path, b"", None, false)
+            .await?;
         if json["status"].as_str() != Some("ready") {
             return Err(ClientError::Pending);
         }
@@ -1071,8 +1087,14 @@ impl<'a, R: RandomSource> Client<'a, R> {
         let body = serde_json::json!({ "sealed_wrap": b64_encode(&wrap) })
             .to_string()
             .into_bytes();
-        self.call("POST", &path, &body, Some(&session.identity), false)
-            .await?;
+        self.call(
+            HttpMethod::Post,
+            &path,
+            &body,
+            Some(&session.identity),
+            false,
+        )
+        .await?;
         let entry = approved_roster_entry(joiner);
         if !session
             .roster
@@ -1118,8 +1140,14 @@ impl<'a, R: RandomSource> Client<'a, R> {
         let body = serde_json::json!({ "hello": b64_encode(&hello.encode()) })
             .to_string()
             .into_bytes();
-        self.call("POST", &path, &body, Some(&session.identity), false)
-            .await?;
+        self.call(
+            HttpMethod::Post,
+            &path,
+            &body,
+            Some(&session.identity),
+            false,
+        )
+        .await?;
         Ok((hello, ManualApprover { state, ctx }))
     }
 
@@ -1200,8 +1228,14 @@ impl<'a, R: RandomSource> Client<'a, R> {
         let body = serde_json::json!({ "sealed_wrap": b64_encode(&wrap) })
             .to_string()
             .into_bytes();
-        self.call("POST", &path, &body, Some(&session.identity), false)
-            .await?;
+        self.call(
+            HttpMethod::Post,
+            &path,
+            &body,
+            Some(&session.identity),
+            false,
+        )
+        .await?;
         let entry = approved_roster_entry(joiner);
         if !session
             .roster
@@ -1234,7 +1268,9 @@ impl<'a, R: RandomSource> Client<'a, R> {
             pairing_id,
         };
         let hello_path = format!("/v1/vaults/{vault_id}/pairings/{pairing_id}/hello");
-        let json = self.call_json("GET", &hello_path, b"", None, false).await?;
+        let json = self
+            .call_json(HttpMethod::Get, &hello_path, b"", None, false)
+            .await?;
         if json["status"].as_str() != Some("ready") {
             return Err(ClientError::Pending);
         }
@@ -1247,7 +1283,8 @@ impl<'a, R: RandomSource> Client<'a, R> {
         let body = serde_json::json!({ "pake_msg_a": b64_encode(&msg_a) })
             .to_string()
             .into_bytes();
-        self.call("POST", &join_path, &body, None, false).await?;
+        self.call(HttpMethod::Post, &join_path, &body, None, false)
+            .await?;
         let ephemeral_secret = generate_wrap_secret(self.rng)?;
         let early = pair_key(&pake_key, ctx)?;
         let payload = JoinPayload {
@@ -1260,7 +1297,8 @@ impl<'a, R: RandomSource> Client<'a, R> {
         let body = serde_json::json!({ "sealed": b64_encode(&sealed) })
             .to_string()
             .into_bytes();
-        self.call("POST", &join_path, &body, None, false).await?;
+        self.call(HttpMethod::Post, &join_path, &body, None, false)
+            .await?;
         Ok(ManualJoinProgress {
             ctx,
             hello,
@@ -1286,7 +1324,9 @@ impl<'a, R: RandomSource> Client<'a, R> {
             "/v1/vaults/{}/pairings/{}/join-status",
             progress.ctx.vault_id, progress.ctx.pairing_id
         );
-        let json = self.call_json("GET", &path, b"", None, false).await?;
+        let json = self
+            .call_json(HttpMethod::Get, &path, b"", None, false)
+            .await?;
         if json["status"].as_str() != Some("ready") {
             return Err(ClientError::Pending);
         }

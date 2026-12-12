@@ -285,11 +285,7 @@ impl PairingInvite {
                     }
                 }
                 "s" => {
-                    let bytes = Zeroizing::new(
-                        base64::engine::general_purpose::URL_SAFE_NO_PAD
-                            .decode(value)
-                            .map_err(|_| QrError::BadParam)?,
-                    );
+                    let bytes = Zeroizing::new(b64_decode(value).map_err(|_| QrError::BadParam)?);
                     let mut out = Zeroizing::new([0u8; 32]);
                     if bytes.len() != 32 {
                         return Err(QrError::BadParam);
