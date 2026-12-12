@@ -1159,6 +1159,44 @@ impl Workspace {
         self.go_nth(dir, 0, window, cx);
     }
 
+    /// Leaving a zoom-landed note (graph-zoom slice 4): step Back to the
+    /// Graph entry (which the landing retargeted to the pre-zoom camera with
+    /// this note focused), then play the growth in reverse on its canvas.
+    pub(crate) fn leave_zoomed_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(zl) = self.gx.zoom_landed.take() else {
+            return;
+        };
+        cx.defer_in(window, move |w, window, cx| {
+            w.step(Dir::Back, 0, window, cx);
+            w.begin_zoom_reverse(&zl, cx);
+        });
+    }
+
+    /// Starts the reverse playback on the Graph canvas (slice 4): from the
+    /// landing zoom centred on the note to the pre-zoom camera. Motion Off
+    /// cuts (begin_reverse lands on the restored camera at once).
+    fn begin_zoom_reverse(
+        &mut self,
+        zl: &crate::delu_graph::ui::ZoomLanded,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(canvas), Some(scene), Some(pre)) =
+            (self.gx.canvas.clone(), self.gx.scene.clone(), zl.pre_cam)
+        else {
+            return;
+        };
+        let Some(ix) = scene.by_path.get(&zl.key).copied() else {
+            return;
+        };
+        let pos = scene.pos(ix as usize);
+        let from = crate::delu_graph::ui::scene::Camera {
+            x: pos[0],
+            y: pos[1],
+            zoom: crate::delu_graph::ui::scene::LAND_ZOOM,
+        };
+        canvas.update(cx, |c, cx| c.begin_reverse(&zl.key, from, pre, cx));
+    }
+
     /// A step to the `n`th place in `dir` (the history list's rows), deferred to after
     /// the event that asked, as Zed's pane does, so a step from a key handler never re-enters.
     pub(crate) fn go_nth(

@@ -485,7 +485,8 @@ impl GraphCanvas {
         let bounds = Bounds::new(
             point(b.origin.x + px(dc.rect[0]), b.origin.y + px(dc.rect[1])),
             gpui::size(px(dc.rect[2] - dc.rect[0]), px(dc.rect[3] - dc.rect[1])),
-        );
+        )
+        .intersect(&b);
         super::card::paint_card_text(&text, origin, dc.text_scale, bounds, window, cx);
         if dc.text_fade > 0. {
             // One quad over the card in the card's fill, at the veil's opacity:
