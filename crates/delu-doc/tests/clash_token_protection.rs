@@ -364,3 +364,179 @@ fn copy_carries_both_versions_without_tokens() {
     assert!(text.contains("Other para."), "other copied: {text:?}");
     assert!(!text.contains("<!--"), "no tokens in the copy: {text:?}");
 }
+
+#[test]
+fn undo_restores_pair_protection() {
+    // Round-3 review R3-H1: after Cmd+Z brings a resolved pair back, the
+    // pair must be locked again (typing clamps out, Backspace at the seam
+    // deletes the whole pair atomically).
+    let out = edited_bytes(BLOCK, &|c| {
+        let other = c.doc.blocks[idx_of(c, "Other para.")].id;
+        c.sel = Selection::caret(Pos::new(other, 0));
+        c.backspace();
+        let end = c.doc.blocks[idx_of(c, "End.")].id;
+        c.sel = Selection::caret(Pos::new(end, 4));
+        c.insert_text("!");
+        c.undo();
+        c.undo();
+        let mine = c.doc.blocks[idx_of(c, "Mine para.")].id;
+        c.sel = Selection::caret(Pos::new(mine, 4));
+        c.insert_text("X");
+        assert!(
+            !c.doc.blocks.iter().any(|b| b.text.text.contains("MineX")),
+            "typing stayed out of the restored pair"
+        );
+        let other = c
+            .doc
+            .blocks
+            .iter()
+            .find(|b| b.text.text.starts_with("Other"))
+            .unwrap()
+            .id;
+        c.sel = Selection::caret(Pos::new(other, 0));
+        c.backspace();
+    });
+    assert!(
+        !out.contains("MineX") && !out.contains("Mine para."),
+        "typing stayed out and the seam Backspace deleted the pair whole: {out:?}"
+    );
+    assert!(!out.contains("delu-clash"), "no tokens remain: {out:?}");
+}
+
+#[test]
+fn replace_document_rearms_pair_protection() {
+    // R3-H1 via the toast-Undo path (replace_document_undoable/replace).
+    let out = edited_bytes(BLOCK, &|c| {
+        c.replace_document(delu_doc::markdown::parse_file(
+            "Intro stays.\n\nMine para.\n\nEnd.\n",
+            "",
+            None,
+        ));
+        let end = c.doc.blocks[idx_of(c, "End.")].id;
+        c.sel = Selection::caret(Pos::new(end, 0));
+        c.insert_text("Y");
+        c.replace_document(delu_doc::markdown::parse_file(BLOCK, "", None));
+        let mine = c.doc.blocks[idx_of(c, "Mine para.")].id;
+        c.sel = Selection::caret(Pos::new(mine, 4));
+        c.insert_text("X");
+    });
+    assert!(
+        !out.contains("MineX"),
+        "typing stayed out of the restored pair: {out:?}"
+    );
+    assert!(
+        out.contains("<!-- delu-clash -->"),
+        "the pair itself is intact: {out:?}"
+    );
+}
+
+#[test]
+fn stale_cache_backspace_after_insert_still_hits_the_pair() {
+    // Round-3 probe r3b: a text-only edit must not leave pair spans stale.
+    let out = edited_bytes(INLINE, &|c| {
+        let id = c.doc.blocks[1].id;
+        c.sel = Selection::caret(Pos::new(id, 0));
+        c.insert_text("abc");
+        let t = c.doc.blocks[1].text.text.clone();
+        let at = t.find("/delu-clash -->").unwrap() + "/delu-clash -->".len();
+        c.sel = Selection::caret(Pos::new(id, at));
+        c.backspace();
+    });
+    assert!(
+        !out.contains("Two mine!") && !out.contains("delu-clash"),
+        "the whole pair went: {out:?}"
+    );
+}
+
+#[test]
+fn stale_cache_delete_forward_after_insert_still_hits_the_pair() {
+    let out = edited_bytes(INLINE, &|c| {
+        let id = c.doc.blocks[1].id;
+        c.sel = Selection::caret(Pos::new(id, 0));
+        c.insert_text("abcdefghijklmnopqrstuvwxyz0123456789");
+        let t = c.doc.blocks[1].text.text.clone();
+        let at = t.find("<!-- delu-clash -->").unwrap();
+        c.sel = Selection::caret(Pos::new(id, at));
+        c.delete_forward();
+    });
+    assert!(
+        !out.contains("Two mine!") && !out.contains("delu-clash"),
+        "the whole pair went: {out:?}"
+    );
+}
+
+#[test]
+fn multicaret_typing_cannot_enter_a_block_pair() {
+    // Round-3 review R3-H2: an extra caret in a locked pair types outside it.
+    let out = edited_bytes(BLOCK, &|c| {
+        let end = c.doc.blocks[idx_of(c, "End.")].id;
+        let mine = c.doc.blocks[idx_of(c, "Mine para.")].id;
+        c.sel = Selection::caret(Pos::new(end, 0));
+        c.add_caret(Pos::new(mine, 4));
+        c.insert_text("Z");
+    });
+    assert!(
+        out.contains("Mine para.") && !out.contains("MineZ"),
+        "no typing inside the pair: {out:?}"
+    );
+    assert!(out.contains("delu-clash-also"), "pair intact: {out:?}");
+}
+
+#[test]
+fn select_all_occurrences_skips_pairs() {
+    let out = edited_bytes(
+        "Intro para.\n\n<!-- delu-clash -->\nMine para.\n<!-- delu-clash-also -->\nOther para.\n<!-- /delu-clash -->\n\nEnd.\n",
+        &|c| {
+            let intro = c.doc.blocks[idx_of(c, "Intro para.")].id;
+            c.sel = Selection {
+                anchor: Pos::new(intro, 6),
+                head: Pos::new(intro, 10),
+            };
+            c.select_all_occurrences();
+            c.insert_text("Q");
+        },
+    );
+    assert!(
+        out.contains("Intro Q."),
+        "outside occurrence replaced: {out:?}"
+    );
+    assert!(
+        out.contains("Mine para.") && out.contains("Other para."),
+        "pair occurrences untouched: {out:?}"
+    );
+}
+
+#[test]
+fn inline_multicaret_typing_cannot_enter_the_pair() {
+    let out = edited_bytes(INLINE, &|c| {
+        let id = c.doc.blocks[1].id;
+        let at = c.doc.blocks[1].text.text.find("mine").unwrap();
+        let end = c.doc.blocks[idx_of(c, "End.")].id;
+        c.sel = Selection::caret(Pos::new(end, 0));
+        c.add_caret(Pos::new(id, at));
+        c.insert_text("Z");
+    });
+    assert!(
+        out.contains("Two mine!") && out.contains("Two theirs?"),
+        "the pair is intact, not wiped by typing: {out:?}"
+    );
+    assert!(out.contains("delu-clash-also"), "tokens intact: {out:?}");
+}
+
+#[test]
+fn partial_selection_typing_expands_to_the_whole_pair() {
+    let out = edited_bytes(BLOCK, &|c| {
+        let intro = c.doc.blocks[idx_of(c, "Intro stays.")].id;
+        let mine = c.doc.blocks[idx_of(c, "Mine para.")].id;
+        c.sel = Selection {
+            anchor: Pos::new(intro, 6),
+            head: Pos::new(mine, 4),
+        };
+        c.insert_text("W");
+    });
+    assert!(
+        !out.contains("Mine para.") && !out.contains("delu-clash"),
+        "the touched pair went whole: {out:?}"
+    );
+    assert!(out.contains("W"), "the typed text landed: {out:?}");
+}

@@ -1046,6 +1046,7 @@ impl Core {
     }
 
     pub fn text_mut(&mut self, id: BlockId) -> Option<&mut RichText> {
+        self.clash_cache.borrow_mut().0 = u64::MAX;
         if id == TITLE {
             return Some(&mut self.doc.title);
         }
@@ -1182,6 +1183,7 @@ impl Core {
     /// already is.
     pub fn add_caret(&mut self, p: Pos) -> bool {
         self.expansions.clear();
+        let p = self.clash_clamp_pos_dir(p, true);
         if self.block_sel.is_some() || self.cell_sel.is_some() || p.block == TITLE {
             return false;
         }
@@ -1234,6 +1236,17 @@ impl Core {
 
     /// Sort the secondary carets into document order.
     fn sort_extras(&mut self) {
+        if self.clash_maybe.get() {
+            let clamped: Vec<Selection> = self
+                .extras
+                .iter()
+                .map(|s| Selection {
+                    anchor: self.clash_clamp_pos_dir(s.anchor, true),
+                    head: self.clash_clamp_pos_dir(s.head, true),
+                })
+                .collect();
+            self.extras = clamped;
+        }
         let us = self.units();
         let mut keyed: Vec<(Selection, (usize, usize))> = self
             .extras
@@ -1397,6 +1410,15 @@ impl Core {
             for (i, _) in t.text.match_indices(needle) {
                 let r = i..i + needle.len();
                 if whole_word && word_at(&t.text, i) != r {
+                    continue;
+                }
+                if self.in_clash_pair_block(u.id)
+                    && (self.inline_pair_ranges(u.id).is_empty()
+                        || self
+                            .inline_pair_ranges(u.id)
+                            .iter()
+                            .any(|pr| pr.start < r.end && r.start < pr.end))
+                {
                     continue;
                 }
                 out.push(Selection {
@@ -1937,6 +1959,7 @@ impl Core {
         }
         self.dirty = false;
         self.fix_selection();
+        self.rearm_clash_tokens();
     }
 
     /// Points every image whose source is `from` at `to`, in the document and
@@ -2131,6 +2154,15 @@ impl Core {
         self.generation += 1;
     }
 
+    /// Re-arms clash token tracking after the document was swapped whole
+    /// (undo/redo/restore/replace): the flag and the pair cache must
+    /// describe the new document, or a restored pair reads as editable
+    /// text (round-3 review R3-H1).
+    fn rearm_clash_tokens(&mut self) {
+        self.clash_maybe.set(doc_has_clash_tokens(&self.doc.blocks));
+        *self.clash_cache.borrow_mut() = (u64::MAX, Vec::new());
+    }
+
     pub fn undo(&mut self) -> bool {
         self.typed_in_equation = None;
         let Some(s) = self.undo.pop_back() else {
@@ -2158,6 +2190,7 @@ impl Core {
         self.dirty = true;
         self.unhide_selection();
         self.fix_selection();
+        self.rearm_clash_tokens();
         true
     }
 
@@ -2174,6 +2207,7 @@ impl Core {
         self.last_edit = None;
         self.dirty = false;
         self.fix_selection();
+        self.rearm_clash_tokens();
         self.break_coalescing();
     }
 
@@ -2204,6 +2238,7 @@ impl Core {
         self.dirty = true;
         self.unhide_selection();
         self.fix_selection();
+        self.rearm_clash_tokens();
         true
     }
 
@@ -2443,11 +2478,9 @@ impl Core {
     }
 
     /// Every clash pair as one atomic span (round-2 owner decision),
-    /// in document order; empty when the fast-path flag is off.
+    /// in document order. Not flag-gated: the scan refreshes the flag, so
+    /// a token that arrived by a path which did not set it is still found.
     pub(crate) fn pair_spans(&self) -> Vec<PairSpan> {
-        if !self.clash_maybe.get() {
-            return Vec::new();
-        }
         let us = self.units();
         let ix = |id: BlockId| self.unit_index(&us, id);
         let mut out = Vec::new();
@@ -4896,8 +4929,19 @@ impl Core {
         let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
         for sel in list {
             let (id, lo, hi) = Self::single_block_range(sel);
-            let lo_hi = self.expand_over_inline_tokens(id, lo..hi);
-            let (lo, hi) = (lo_hi.start, lo_hi.end);
+            if self.in_clash_pair_block(id)
+                && (self.inline_pair_ranges(id).is_empty()
+                    || self.inline_pair_ranges(id).iter().any(|pr| {
+                        if lo < hi {
+                            pr.start < hi && lo < pr.end
+                        } else {
+                            pr.start < lo && lo < pr.end
+                        }
+                    }))
+            {
+                carets.push((sel, Pos::new(id, lo)));
+                continue;
+            }
             let mut m = marks
                 .clone()
                 .or_else(|| self.text_of(id).map(|t| t.marks_at(lo)))
