@@ -102,6 +102,9 @@ pub(crate) struct SyncUi {
     pub(crate) join_payload: Option<delu_crypt::JoinPayload>,
     pub(crate) manual_approver: Option<delu_sync::client::ManualApprover>,
     pub(crate) manual_ctx: Option<delu_crypt::PairContext>,
+    /// 0 = create consent, 1 = consent after Join collect, 2 = after Recover
+    /// (M5): nothing uploads until the person accepts on this device.
+    pub(crate) consent_return: u8,
     pub(crate) manual_key: Option<Vec<u8>>,
     pub(crate) prepared: Option<delu_sync::client::PreparedVault>,
     pub(crate) devices: Vec<super::dsync::ServerDevice>,
@@ -270,6 +273,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         join_payload: None,
         manual_approver: None,
         manual_ctx: None,
+        consent_return: 0,
         manual_key: None,
         prepared: None,
         devices: Vec::new(),
