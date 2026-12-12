@@ -1,52 +1,16 @@
-//! Delu Sync Settings screens (mockup sections 1-9): the group renders in its
-//! off, gated, on and paused states within the frame budget the other
-//! settings surfaces are held to (debug guard; the release figure is tighter).
+//! Delu Sync screens (mockup sections 1-9): every screen and state draws —
+//! as a dialog on desktop widths and a bottom sheet at phone width — within
+//! the frame budget the other settings surfaces are held to (32 ms debug
+//! guard; the release figure is tighter).
 
 use super::{FrameClocks, draw, open_files, open_page, plain_frame};
 use crate::app::Workspace;
-use gpui::TestAppContext;
+use gpui::{Entity, TestAppContext, VisualTestContext};
 
-/// Settings › Sync with Delu Sync off, gated, on and paused: every frame the
-/// group asks for stays cheap, and the gated sheet (section 9) draws.
-#[gpui::test]
-fn delu_sync_settings_frames_stay_under_budget(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
-    cx.run_until_parked();
-    open_page(&ws, cx, "settings", false);
-    draw(cx, &ws, (1100., 820.));
-
-    // Turning on against our hosted server with no saved creation secret shows
-    // section 9's calm gated sheet, not an error.
-    ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
-    cx.run_until_parked();
-    draw(cx, &ws, (1100., 820.));
-    ws.update(cx, |w: &mut Workspace, cx| w.dsync_close_sheet(cx));
-
-    // On for this library, with a vault id and a last-sync time: the section 4
-    // group (status, devices header, actions, what's-stored note).
-    let root = ws.read_with(cx, |w, _| w.sync_library_root());
-    let root = root.expect("library root");
-    let _ = crate::delu_sync::prefs::update(|p| {
-        p.delu_enabled = true;
-        p.delu_root = root.to_string_lossy().into_owned();
-        p.delu_vault_id = "7K2Q4M9X8T3A6BPDK5R92W7C9H".to_owned();
-        p.delu_last_sync_secs = crate::time::now_ms() / 1000;
-        p.delu_paused = false;
-        p.delu_keep_both = false;
-    });
-    ws.update(cx, |w: &mut Workspace, cx| {
-        w.sync_poke();
-        cx.notify();
-    });
-    draw(cx, &ws, (1100., 820.));
-
-    // Warm, then frames that flip the paused state (a real re-render of the
-    // group each time), timed like the scrub budget test.
+fn budget(cx: &mut VisualTestContext, ws: &Entity<Workspace>, label: &str) {
     let mut cpu_times: Vec<std::time::Duration> = Vec::new();
     let mut wall_times: Vec<std::time::Duration> = Vec::new();
-    for step in 0..12 {
-        let paused = step % 2 == 0;
-        let _ = crate::delu_sync::prefs::update(|p| p.delu_paused = paused);
+    for _ in 0..6 {
         let clocks = FrameClocks::start();
         ws.update(cx, |w: &mut Workspace, cx| {
             w.sync_poke();
@@ -63,6 +27,220 @@ fn delu_sync_settings_frames_stay_under_budget(cx: &mut TestAppContext) {
     let budget = std::time::Duration::from_millis(32);
     assert!(
         median < budget && wall_min < budget,
-        "a Delu Sync settings frame stays cheap (cpu median {median:?}, wall min {wall_min:?}, budget {budget:?})"
+        "{label}: frame cpu median {median:?}, wall min {wall_min:?}, budget {budget:?}"
     );
+}
+
+fn show(ws: &Entity<Workspace>, cx: &mut VisualTestContext, which: u8) {
+    // The Settings page draws first (it creates the sync UI state).
+    draw(cx, ws, (1100., 820.));
+    ws.update(cx, |w: &mut Workspace, cx| w.dsync_show_for_test(cx, which));
+    cx.run_until_parked();
+}
+
+fn close(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w: &mut Workspace, cx| w.dsync_close_sheet(cx));
+    cx.run_until_parked();
+}
+
+fn delu_prefs(on: bool, root: &std::path::Path) {
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_enabled = on;
+        p.delu_root = root.to_string_lossy().into_owned();
+        p.delu_vault_id = "7K2Q4M9X8T3A6BPDK5R92W7C9H".to_owned();
+        p.delu_last_sync_secs = crate::time::now_ms() / 1000;
+        p.delu_paused = false;
+        p.delu_keep_both = false;
+        p.delu_deleting = false;
+        p.delu_server_own = String::new();
+    });
+}
+
+/// Section 1 (off, Advanced) and section 4 (on, paused flips) group frames.
+#[gpui::test]
+fn section1_off_and_section4_on_frames(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(false, &root);
+    open_page(&ws, cx, "settings", false);
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 1 off state");
+    draw(cx, &ws, (390., 844.));
+    budget(cx, &ws, "section 1 off state at phone width");
+
+    delu_prefs(true, &root);
+    ws.update(cx, |w: &mut Workspace, cx| {
+        w.sync_poke();
+        cx.notify();
+    });
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 4 on state");
+    // Paused flips re-render the group (the budget loop's working set).
+    for step in 0..4 {
+        let _ = crate::delu_sync::prefs::update(|p| p.delu_paused = step % 2 == 0);
+        draw(cx, &ws, (1100., 820.));
+        budget(cx, &ws, "section 4 paused flip");
+    }
+}
+
+/// Sections 2 (consent) and 9 (Sync isn't open yet).
+#[gpui::test]
+fn section2_consent_and_section9_gated(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(false, &root);
+    // Own server: the consent sheet is deterministic.
+    let _ =
+        crate::delu_sync::prefs::update(|p| p.delu_server_own = "https://sync.example.com".into());
+    open_page(&ws, cx, "settings", false);
+    draw(cx, &ws, (1100., 820.));
+    ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 2 consent dialog");
+    draw(cx, &ws, (390., 844.));
+    budget(cx, &ws, "section 2 consent bottom sheet");
+    close(&ws, cx);
+    // Hosted with no saved secret shows section 9 (or consent where a secret
+    // is saved on this machine): either dialog must draw within budget.
+    let _ = crate::delu_sync::prefs::update(|p| p.delu_server_own = String::new());
+    ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 9 gated sheet");
+    draw(cx, &ws, (390., 844.));
+    budget(cx, &ws, "section 9 gated sheet at phone width");
+    close(&ws, cx);
+}
+
+/// Section 3: the recovery key, shown once (unticked and ticked).
+#[gpui::test]
+fn section3_recovery_key(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    open_page(&ws, cx, "settings", false);
+    show(&ws, cx, 1);
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 3 recovery key unticked");
+    draw(cx, &ws, (390., 844.));
+    budget(cx, &ws, "section 3 recovery key bottom sheet");
+    close(&ws, cx);
+}
+
+/// Section 4b: Remove a device and Delete vault on server (alert dialogs).
+#[gpui::test]
+fn section4b_remove_and_delete(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(true, &root);
+    open_page(&ws, cx, "settings", false);
+    show(&ws, cx, 12);
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 4b remove dialog");
+    draw(cx, &ws, (390., 844.));
+    budget(cx, &ws, "section 4b remove bottom sheet");
+    close(&ws, cx);
+    show(&ws, cx, 13);
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 4b delete dialog");
+    draw(cx, &ws, (390., 844.));
+    budget(cx, &ws, "section 4b delete bottom sheet");
+    close(&ws, cx);
+}
+
+/// Section 5: Add a device (QR + typed code) and the approval sheet.
+#[gpui::test]
+fn section5_add_and_approve(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    open_page(&ws, cx, "settings", false);
+    show(&ws, cx, 3);
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 5 add device QR");
+    draw(cx, &ws, (390., 844.));
+    budget(cx, &ws, "section 5 add device bottom sheet");
+    close(&ws, cx);
+    show(&ws, cx, 4);
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 5 approve device");
+    draw(cx, &ws, (390., 844.));
+    budget(cx, &ws, "section 5 approve bottom sheet");
+    close(&ws, cx);
+}
+
+/// Section 6: Join (camera prompt, typed form, waiting, done).
+#[gpui::test]
+fn section6_join_states(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    open_page(&ws, cx, "settings", false);
+    for (which, label) in [
+        (6u8, "join camera prompt"),
+        (5, "join typed form"),
+        (7, "join waiting"),
+        (8, "join done"),
+    ] {
+        show(&ws, cx, which);
+        draw(cx, &ws, (1100., 820.));
+        budget(cx, &ws, label);
+        draw(cx, &ws, (390., 844.));
+        budget(cx, &ws, label);
+        close(&ws, cx);
+    }
+}
+
+/// Section 7: Recover (form, working, done).
+#[gpui::test]
+fn section7_recover_states(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    open_page(&ws, cx, "settings", false);
+    for (which, label) in [
+        (9u8, "recover form"),
+        (10, "recover working"),
+        (11, "recover done"),
+    ] {
+        show(&ws, cx, which);
+        draw(cx, &ws, (1100., 820.));
+        budget(cx, &ws, label);
+        draw(cx, &ws, (390., 844.));
+        budget(cx, &ws, label);
+        close(&ws, cx);
+    }
+}
+
+/// Section 8: the git-on warning rows and the removed-device panel.
+#[gpui::test]
+fn section8_git_warning_and_removed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(true, &root);
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.enabled = true;
+        p.root = root.to_string_lossy().into_owned();
+        p.remote = "https://github.com/you/notes.git".into();
+    });
+    open_page(&ws, cx, "settings", false);
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 8 git warning");
+    ws.update(cx, |w: &mut Workspace, cx| {
+        w.sync.native.delu_removed = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 8 removed panel");
+    draw(cx, &ws, (390., 844.));
+    budget(cx, &ws, "section 8 removed panel at phone width");
 }

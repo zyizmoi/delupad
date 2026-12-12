@@ -49,25 +49,16 @@ fn mono(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
-fn card(title: impl Into<SharedString>, body: Vec<AnyElement>) -> AnyElement {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .p(px(14.))
-        .rounded(px(10.))
-        .border_1()
-        .border_color(delu::color(Token::Rule))
-        .child(
-            div()
-                .text_size(px(14.))
-                .font_weight(FontWeight(650.))
-                .text_color(delu::color(Token::Ink))
-                .child(title.into()),
-        )
-        .children(body)
-        .into_any_element()
+/// One Delu Sync sheet (mockup sections 2-9) as a dialog: title, description,
+/// body and footer, drawn by `dsync_overlay` over a scrim on desktop and as a
+/// bottom sheet on the phone — the app's existing modal components.
+struct DialogSpec {
+    title: String,
+    description: Option<String>,
+    width: f32,
+    alert: bool,
+    body: Vec<AnyElement>,
+    footer: AnyElement,
 }
 
 /// Whether Delu Sync is on for `root` (before pause rules).
@@ -402,10 +393,9 @@ impl Workspace {
         }
         let _ = sheet;
         let group = crate::settings::group("group-delu-sync", Some("Delu Sync"), rows);
+        // Sheets draw as dialogs over the window (`dsync_overlay`, wired in the
+        // workspace root), not as cards in this group.
         let mut stack = div().w_full().flex().flex_col().gap(px(10.)).child(group);
-        if let Some(el) = self.dsync_sheet(cx) {
-            stack = stack.child(el);
-        }
         if on_here {
             let where_note = if p.delu_is_hosted() {
                 format!("our hosted server, {host}")
@@ -419,7 +409,7 @@ impl Workspace {
         stack.into_any_element()
     }
 
-    fn dsync_sheet(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn dsync_sheet(&self, cx: &mut Context<Self>) -> Option<DialogSpec> {
         let p = prefs::get();
         let host = p.delu_host();
         let ui = cx.global::<SyncUi>();
@@ -434,51 +424,67 @@ impl Workspace {
                     format!("{host} is a server you chose. There is no account and no email. Nothing is uploaded until you turn this on.")
                 };
                 let busy = ui.busy;
-                Some(card("Delu Sync", vec![
-                    dim(host.clone()).into_any_element(),
-                    ink(format!("Delu Sync keeps an encrypted copy of this library on {host}. Your notes are encrypted on this device first. The server gets scrambled blobs with random names \u{2014} never your file names or your words. It can see blob sizes, times, and how many changes you make.")).into_any_element(),
-                    ink("Delu Sync creates a recovery key for this library and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can't be opened again. Your files on this device are not affected.").into_any_element(),
-                    dim(hosted_note).into_any_element(),
-                    err_el.unwrap_or_else(|| div().into_any_element()),
-                    div().flex().items_center().gap(px(8.)).flex_wrap()
+                Some(DialogSpec {
+                    title: "Delu Sync".into(),
+                    description: Some(host.clone()),
+                    width: 480.,
+                    alert: false,
+                    body: vec![
+                        ink(format!("Delu Sync keeps an encrypted copy of this library on {host}. Your notes are encrypted on this device first. The server gets scrambled blobs with random names \u{2014} never your file names or your words. It can see blob sizes, times, and how many changes you make.")).into_any_element(),
+                        ink("Delu Sync creates a recovery key for this library and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can't be opened again. Your files on this device are not affected.").into_any_element(),
+                        dim(hosted_note).into_any_element(),
+                        err_el.unwrap_or_else(|| div().into_any_element()),
+                    ],
+                    footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                         .child(Button::outline("delu-not-now").sized(ButtonSize::Sm).label("Not now").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                        .child(Button::outline("delu-consent-yes").sized(ButtonSize::Sm).label("Turn on Delu Sync").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_consent_confirm(cx))))
+                        .child(Button::primary("delu-consent-yes").sized(ButtonSize::Sm).label("Turn on Delu Sync").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_consent_confirm(cx))))
                         .into_any_element(),
-                ]))
+                })
             }
             DeluSheet::Recovery => {
                 let kept = ui.kept_recovery;
                 let busy = ui.busy;
                 let key_text = ui.recovery_text.clone();
                 let hosted = if p.delu_is_hosted() { " \u{2014} our hosted server" } else { "" };
-                Some(card("Keep this recovery key", vec![
-                    dim(format!("Delu Sync is on for this library on {host}{hosted}. This key is shown once \u{2014} Delu does not keep a copy.")).into_any_element(),
-                    mono(key_text).into_any_element(),
-                    dim("Written as it prints").into_any_element(),
-                    div().flex().gap(px(8.)).flex_wrap()
-                        .child(crate::settings::button("delu-key-print", "Print").on_click(cx.listener(|w, _, window, cx| w.dsync_print_recovery(window, cx))))
-                        .child(crate::settings::button("delu-key-save", "Save as file\u{2026}").on_click(cx.listener(|w, _, window, cx| w.dsync_save_recovery(window, cx))))
-                        .into_any_element(),
-                    ink("If you lose every device and this key, the synced copy can't be opened again.").into_any_element(),
-                    dim("Your files on this device are not affected.").into_any_element(),
-                    div().flex().items_center().gap(px(8.))
-                        .child(crate::settings::switch("delu-kept", kept).on_click(cx.listener(|_w, _, _, cx| {
-                            cx.global_mut::<SyncUi>().kept_recovery = !cx.global::<SyncUi>().kept_recovery;
-                            cx.notify();
-                        })))
-                        .child(ink("I kept this recovery key somewhere safe"))
-                        .into_any_element(),
-                    err_el.unwrap_or_else(|| div().into_any_element()),
-                    div().flex().items_center().gap(px(8.)).flex_wrap()
+                Some(DialogSpec {
+                    title: "Keep this recovery key".into(),
+                    description: Some(format!("Delu Sync is on for this library on {host}{hosted}. This key is shown once \u{2014} Delu does not keep a copy.")),
+                    width: 480.,
+                    alert: false,
+                    body: vec![
+                        mono(key_text).into_any_element(),
+                        dim("Written as it prints").into_any_element(),
+                        div().flex().gap(px(8.)).flex_wrap()
+                            .child(crate::settings::button("delu-key-print", "Print").on_click(cx.listener(|w, _, window, cx| w.dsync_print_recovery(window, cx))))
+                            .child(crate::settings::button("delu-key-save", "Save as file\u{2026}").on_click(cx.listener(|w, _, window, cx| w.dsync_save_recovery(window, cx))))
+                            .into_any_element(),
+                        ink("If you lose every device and this key, the synced copy can't be opened again.").into_any_element(),
+                        dim("Your files on this device are not affected.").into_any_element(),
+                        div().flex().items_center().gap(px(8.))
+                            .child(crate::settings::switch("delu-kept", kept).on_click(cx.listener(|_w, _, _, cx| {
+                                cx.global_mut::<SyncUi>().kept_recovery = !cx.global::<SyncUi>().kept_recovery;
+                                cx.notify();
+                            })))
+                            .child(ink("I kept this recovery key somewhere safe"))
+                            .into_any_element(),
+                        err_el.unwrap_or_else(|| div().into_any_element()),
+                    ],
+                    footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                         .child(Button::outline("delu-rec-not-now").sized(ButtonSize::Sm).label("Not now").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_recovery_cancel(cx))))
-                        .child(Button::outline("delu-rec-finish").sized(ButtonSize::Sm).label("Finish").disabled(busy || !kept).on_click(cx.listener(|w, _, _, cx| w.dsync_recovery_finish(cx))))
+                        .child(Button::primary("delu-rec-finish").sized(ButtonSize::Sm).label("Finish").disabled(busy || !kept).on_click(cx.listener(|w, _, _, cx| w.dsync_recovery_finish(cx))))
                         .into_any_element(),
-                ]))
+                })
             }
-            DeluSheet::Gated => Some(card("Sync isn't open yet", vec![
-                ink(format!("Our hosted server, {host}, opens to everyone when the hosted beta starts. Until then, creating a vault there needs a creation secret from us.")).into_any_element(),
-                ink("You can still turn on Delu Sync with your own server under Advanced in Settings, or use git sync instead. Your files on this device are unchanged.").into_any_element(),
-                div().flex().items_center().gap(px(8.)).flex_wrap()
+            DeluSheet::Gated => Some(DialogSpec {
+                title: "Sync isn't open yet".into(),
+                description: None,
+                width: 480.,
+                alert: false,
+                body: vec![
+                    ink(format!("Our hosted server, {host}, opens to everyone when the hosted beta starts. Until then, creating a vault there needs a creation secret from us.")).into_any_element(),
+                    ink("You can still turn on Delu Sync with your own server under Advanced in Settings, or use git sync instead. Your files on this device are unchanged.").into_any_element(),
+                ],
+                footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                     .child(Button::outline("delu-gated-not-now").sized(ButtonSize::Sm).label("Not now").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
                     .child(Button::outline("delu-gated-git").sized(ButtonSize::Sm).label("Use git sync").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
                     .child(Button::outline("delu-gated-own").sized(ButtonSize::Sm).label("Use your own server").on_click(cx.listener(|_w, _, _, cx| {
@@ -488,7 +494,7 @@ impl Workspace {
                         cx.notify();
                     })))
                     .into_any_element(),
-            ])),
+            }),
             DeluSheet::AddDevice => Some(self.dsync_add_sheet(cx, &err)),
             DeluSheet::Join => Some(self.dsync_join_sheet(cx, &err)),
             DeluSheet::Recover => Some(self.dsync_recover_sheet(cx, &err)),
@@ -496,32 +502,225 @@ impl Workspace {
                 let target = ui.remove_target.clone().unwrap_or(ServerDevice { fingerprint: String::new(), name: String::new(), is_own: false });
                 let name = if target.name.is_empty() { "That device".to_owned() } else { target.name.clone() };
                 let busy = ui.busy;
-                Some(card(format!("Remove {name}?"), vec![
-                    ink(format!("{name} can no longer sync, starting now. It keeps whatever it already downloaded \u{2014} removing it can't reach into a device you don't have, and it can still read copies it already has. It cannot re-join by recovery: that needs your recovery key, which devices never store. Keep that key like a vault key.")).into_any_element(),
-                    err_el.unwrap_or_else(|| div().into_any_element()),
-                    div().flex().items_center().gap(px(8.)).flex_wrap()
+                Some(DialogSpec {
+                    title: format!("Remove {name}?"),
+                    description: None,
+                    width: 448.,
+                    alert: true,
+                    body: vec![
+                        ink(format!("{name} can no longer sync, starting now. It keeps whatever it already downloaded \u{2014} removing it can't reach into a device you don't have, and it can still read copies it already has. It cannot re-join by recovery: that needs your recovery key, which devices never store. Keep that key like a vault key.")).into_any_element(),
+                        err_el.unwrap_or_else(|| div().into_any_element()),
+                    ],
+                    footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                         .child(Button::outline("delu-remove-cancel").sized(ButtonSize::Sm).label("Cancel").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                        .child(Button::outline("delu-remove-confirm").sized(ButtonSize::Sm).label("Remove device").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_remove_confirm(cx))))
+                        .child(Button::destructive("delu-remove-confirm").sized(ButtonSize::Sm).label("Remove device").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_remove_confirm(cx))))
                         .into_any_element(),
-                ]))
+                })
             }
             DeluSheet::DeleteVault => {
                 let typed = ui.delu_delete.read(cx).text.clone();
                 let ready = typed.trim() == "DELETE";
                 let busy = ui.busy;
                 let delete_f = ui.delu_delete.clone();
-                Some(card("Delete vault on server?", vec![
-                    ink(format!("This permanently deletes the encrypted copy on {host}: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered \u{2014} by us either. Files on this device are not deleted.")).into_any_element(),
-                    dim("Type DELETE to begin").into_any_element(),
-                    field("delu-delete-type", &delete_f, 220.).into_any_element(),
-                    err_el.unwrap_or_else(|| div().into_any_element()),
-                    div().flex().items_center().gap(px(8.)).flex_wrap()
+                Some(DialogSpec {
+                    title: "Delete vault on server?".into(),
+                    description: None,
+                    width: 448.,
+                    alert: true,
+                    body: vec![
+                        ink(format!("This permanently deletes the encrypted copy on {host}: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered \u{2014} by us either. Files on this device are not deleted.")).into_any_element(),
+                        dim("Type DELETE to begin").into_any_element(),
+                        field("delu-delete-type", &delete_f, 220.).into_any_element(),
+                        err_el.unwrap_or_else(|| div().into_any_element()),
+                    ],
+                    footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                         .child(Button::outline("delu-delete-cancel").sized(ButtonSize::Sm).label("Cancel").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                        .child(Button::outline("delu-delete-confirm").sized(ButtonSize::Sm).label("Delete vault").disabled(busy || !ready).on_click(cx.listener(|w, _, _, cx| w.dsync_delete_confirm(cx))))
+                        .child(Button::destructive("delu-delete-confirm").sized(ButtonSize::Sm).label("Delete vault").disabled(busy || !ready).on_click(cx.listener(|w, _, _, cx| w.dsync_delete_confirm(cx))))
                         .into_any_element(),
-                ]))
+                })
             }
         }
+    }
+    /// Whether a Delu Sync dialog is up (the workspace root's focus sync).
+    pub(crate) fn dsync_sheet_is_open(&self, cx: &App) -> bool {
+        cx.try_global::<SyncUi>()
+            .is_some_and(|ui| ui.sheet != DeluSheet::None)
+    }
+
+    /// Dismisses the open sheet the way its own dismissal button does: the
+    /// recovery ceremony's "Not now" discards the prepared vault.
+    pub(crate) fn dsync_dismiss(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<SyncUi>().sheet == DeluSheet::Recovery {
+            self.dsync_recovery_cancel(cx);
+        } else {
+            self.dsync_close_sheet(cx);
+        }
+    }
+
+    /// The open Delu Sync sheet as a dialog over a scrim (desktop) or a bottom
+    /// sheet (phone): the app's existing modal components, the same pattern as
+    /// the note sheet and the refused-files dialog.
+    pub(crate) fn dsync_overlay(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.dsync_sheet_is_open(cx) {
+            return None;
+        }
+        let spec = self.dsync_sheet(cx)?;
+        let compact =
+            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
+        if compact {
+            return Some(self.dsync_compact_sheet(spec, window, cx));
+        }
+        let ws = cx.entity().downgrade();
+        let mut dialog = if spec.alert {
+            crate::design::Dialog::alert("delu-sync-dialog")
+        } else {
+            crate::design::Dialog::new("delu-sync-dialog")
+        }
+        .keys(
+            &self.dialog_focus,
+            move |_, cx| {
+                let _ = ws.update(cx, |w, cx| w.dsync_dismiss(cx));
+            },
+            None::<fn(&mut Window, &mut App)>,
+        )
+        .w(px(spec.width))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .title(spec.title.clone());
+        if let Some(description) = &spec.description {
+            dialog = dialog.description(description.clone());
+        }
+        for el in spec.body {
+            dialog = dialog.child(el);
+        }
+        let dialog = dialog.footer(spec.footer);
+        Some(
+            deferred(
+                crate::design::scrim()
+                    .id("delu-sync-scrim")
+                    .debug_selector(|| "delu-sync-scrim".into())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|w, _, _, cx| w.dsync_dismiss(cx)),
+                    )
+                    .child(dialog),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        )
+    }
+
+    /// The Compact placement: the same title, body and footer as a sheet rising
+    /// from the bottom edge (the note sheet's pattern).
+    fn dsync_compact_sheet(
+        &self,
+        spec: DialogSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let vh = f32::from(window.viewport_size().height);
+        let vw = f32::from(window.viewport_size().width);
+        let safe_b = crate::delu_mobile::env(cx).safe.bottom;
+        let mut body_col = div()
+            .id("delu-sync-sheet-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(20.))
+            .py(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(10.));
+        if let Some(description) = &spec.description {
+            body_col = body_col.child(dim(description.clone()));
+        }
+        for el in spec.body {
+            body_col = body_col.child(el);
+        }
+        let inner = div()
+            .id("delu-sync-sheet")
+            .debug_selector(|| "delu-sync-sheet".into())
+            .relative()
+            .w(px(vw))
+            .h(px(vh * 0.85))
+            .flex()
+            .flex_col()
+            .bg(crate::design::color::popover())
+            .border_t_1()
+            .border_color(crate::design::color::border())
+            .rounded_t(px(crate::delu_mobile::sheet::RADIUS))
+            .shadow(crate::design::shadow::popover())
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .w(px(36.))
+                    .h(px(5.))
+                    .rounded(px(3.))
+                    .bg(crate::design::color::border())
+                    .mx_auto()
+                    .mt(px(8.))
+                    .mb(px(2.)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(48.))
+                    .px(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .line_height(px(20.))
+                            .child(spec.title.clone()),
+                    )
+                    .child(
+                        crate::design::Button::ghost("delu-sync-close")
+                            .debug_selector(|| "delu-sync-close".into())
+                            .sized(crate::design::ButtonSize::Sm)
+                            .icon("x")
+                            .on_click(cx.listener(|w, _, _, cx| w.dsync_dismiss(cx))),
+                    ),
+            )
+            .child(body_col)
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(20.))
+                    .pb(px(safe_b + 12.))
+                    .child(spec.footer),
+            );
+        let scrim = div()
+            .id("delu-sync-scrim")
+            .debug_selector(|| "delu-sync-scrim".into())
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(crate::design::color::overlay())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, _, cx| w.dsync_dismiss(cx)),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .child(scrim)
+            .child(
+                deferred(
+                    anchored()
+                        .position(point(px(0.), px(vh)))
+                        .anchor(Anchor::BottomLeft)
+                        .child(inner),
+                )
+                .with_priority(3),
+            )
+            .into_any_element()
     }
 
     fn dsync_expiry_text(&self, cx: &App) -> String {
@@ -538,7 +737,7 @@ impl Workspace {
         )
     }
 
-    fn dsync_add_sheet(&self, cx: &mut Context<Self>, err: &str) -> AnyElement {
+    fn dsync_add_sheet(&self, cx: &mut Context<Self>, err: &str) -> DialogSpec {
         let p = prefs::get();
         let host = p.delu_host();
         let ui = cx.global::<SyncUi>();
@@ -550,18 +749,23 @@ impl Workspace {
             .disabled(busy)
             .on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx)));
         match ui.add_phase {
-            AddPhase::ShowCode => card("Add a device", vec![
-                dim("Scan this with Delu on the new device.").into_any_element(),
-                qr_element(&ui.qr_payload.clone()),
-                dim(self.dsync_expiry_text(cx)).into_any_element(),
-                dim("No camera? Type this code on the new device").into_any_element(),
-                mono(ui.manual_code.clone()).into_any_element(),
-                dim(format!("Vault ID {}", p.delu_vault_id)).into_any_element(),
-                dim(format!("Pairing ID {}", ui.invite.as_ref().map(|i| i.pairing_id.to_string()).unwrap_or_default())).into_any_element(),
-                ink("Waiting for a device \u{2014} the new device connects on its own. When it does, its name and fingerprint appear here for approval.").into_any_element(),
-                err_el.unwrap_or_else(|| div().into_any_element()),
-                div().flex().items_center().gap(px(8.)).child(cancel).into_any_element(),
-            ]),
+            AddPhase::ShowCode => DialogSpec {
+                title: "Add a device".into(),
+                description: Some("Scan this with Delu on the new device.".into()),
+                width: 520.,
+                alert: false,
+                body: vec![
+                    qr_element(&ui.qr_payload.clone()),
+                    dim(self.dsync_expiry_text(cx)).into_any_element(),
+                    dim("No camera? Type this code on the new device").into_any_element(),
+                    mono(ui.manual_code.clone()).into_any_element(),
+                    dim(format!("Vault ID {}", p.delu_vault_id)).into_any_element(),
+                    dim(format!("Pairing ID {}", ui.invite.as_ref().map(|i| i.pairing_id.to_string()).unwrap_or_default())).into_any_element(),
+                    ink("Waiting for a device \u{2014} the new device connects on its own. When it does, its name and fingerprint appear here for approval.").into_any_element(),
+                    err_el.unwrap_or_else(|| div().into_any_element()),
+                ],
+                footer: div().flex().items_center().gap(px(8.)).child(cancel).into_any_element(),
+            },
             AddPhase::Approve => {
                 let payload = ui.join_payload.clone();
                 let name = payload
@@ -572,32 +776,43 @@ impl Workspace {
                     .as_ref()
                     .map(|j| super::dsync::format_fingerprint(&device_fingerprint(&j.ed_public)))
                     .unwrap_or_default();
-                card(format!("{name} wants to join"), vec![
-                    dim(format!("{host} \u{b7} this library")).into_any_element(),
-                    dim("Fingerprint on the new device \u{2014} check it matches its screen").into_any_element(),
-                    mono(fp).into_any_element(),
-                    ink("Approve only if the new device shows the same fingerprint.").into_any_element(),
-                    err_el.unwrap_or_else(|| div().into_any_element()),
-                    div().flex().items_center().gap(px(8.)).flex_wrap()
+                DialogSpec {
+                    title: format!("{name} wants to join"),
+                    description: Some(format!("{host} \u{b7} this library")),
+                    width: 480.,
+                    alert: false,
+                    body: vec![
+                        dim("Fingerprint on the new device \u{2014} check it matches its screen").into_any_element(),
+                        mono(fp).into_any_element(),
+                        ink("Approve only if the new device shows the same fingerprint.").into_any_element(),
+                        err_el.unwrap_or_else(|| div().into_any_element()),
+                    ],
+                    footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                         .child(Button::outline("delu-approve-not-now").sized(ButtonSize::Sm).label("Not now").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                        .child(Button::outline("delu-approve-go").sized(ButtonSize::Sm).label(format!("Approve {name}")).disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_approve(cx))))
+                        .child(Button::primary("delu-approve-go").sized(ButtonSize::Sm).label(format!("Approve {name}")).disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_approve(cx))))
                         .into_any_element(),
-                ])
+                }
             }
         }
     }
 
-    fn dsync_join_sheet(&self, cx: &mut Context<Self>, err: &str) -> AnyElement {
+    fn dsync_join_sheet(&self, cx: &mut Context<Self>, err: &str) -> DialogSpec {
         let p = prefs::get();
         let ui = cx.global::<SyncUi>();
         let err_el = (!err.is_empty()).then(|| dim(err.to_owned()).into_any_element());
         let busy = ui.busy;
         match ui.join_phase {
-            JoinPhase::CameraPrompt => card("Join Delu Sync", vec![
-                ink("Allow Delu to use the camera?").into_any_element(),
-                dim("Only to scan the pairing QR. Nothing is uploaded, and the camera turns off when you leave this screen.").into_any_element(),
-                dim("Point at the QR code on the other device").into_any_element(),
-                div().flex().items_center().gap(px(8.)).flex_wrap()
+            JoinPhase::CameraPrompt => DialogSpec {
+                title: "Join Delu Sync".into(),
+                description: None,
+                width: 448.,
+                alert: false,
+                body: vec![
+                    ink("Allow Delu to use the camera?").into_any_element(),
+                    dim("Only to scan the pairing QR. Nothing is uploaded, and the camera turns off when you leave this screen.").into_any_element(),
+                    dim("Point at the QR code on the other device").into_any_element(),
+                ],
+                footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                     .child(Button::outline("delu-join-enter-code").sized(ButtonSize::Sm).label("Enter code instead").on_click(cx.listener(|_w, _, _, cx| {
                         cx.global_mut::<SyncUi>().join_phase = JoinPhase::Form;
                         cx.notify();
@@ -607,84 +822,118 @@ impl Workspace {
                         cx.notify();
                     })))
                     .into_any_element(),
-            ]),
-            JoinPhase::Form => card("Join a Delu Sync library", vec![
-                dim("Type the code from a device that is already in.").into_any_element(),
-                dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
-                field("delu-join-server", &ui.delu_server_own.clone(), 280.).into_any_element(),
-                dim("Vault ID \u{b7} from the other device's screen").into_any_element(),
-                field("delu-join-vault", &ui.delu_vault.clone(), 280.).into_any_element(),
-                dim("Pairing ID \u{b7} from the other device's screen").into_any_element(),
-                field("delu-join-pairing", &ui.delu_pairing.clone(), 280.).into_any_element(),
-                dim("Pairing code \u{b7} 8 digits").into_any_element(),
-                field("delu-join-code", &ui.delu_code.clone(), 160.).into_any_element(),
-                dim("This device's name").into_any_element(),
-                field("delu-join-device", &ui.device.clone(), 160.).into_any_element(),
-                err_el.unwrap_or_else(|| div().into_any_element()),
-                div().flex().items_center().gap(px(8.)).flex_wrap()
+            },
+            JoinPhase::Form => DialogSpec {
+                title: "Join a Delu Sync library".into(),
+                description: Some("Type the code from a device that is already in.".into()),
+                width: 480.,
+                alert: false,
+                body: vec![
+                    dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
+                    field("delu-join-server", &ui.delu_server_own.clone(), 280.).into_any_element(),
+                    dim("Vault ID \u{b7} from the other device's screen").into_any_element(),
+                    field("delu-join-vault", &ui.delu_vault.clone(), 280.).into_any_element(),
+                    dim("Pairing ID \u{b7} from the other device's screen").into_any_element(),
+                    field("delu-join-pairing", &ui.delu_pairing.clone(), 280.).into_any_element(),
+                    dim("Pairing code \u{b7} 8 digits").into_any_element(),
+                    field("delu-join-code", &ui.delu_code.clone(), 160.).into_any_element(),
+                    dim("This device's name").into_any_element(),
+                    field("delu-join-device", &ui.device.clone(), 160.).into_any_element(),
+                    err_el.unwrap_or_else(|| div().into_any_element()),
+                ],
+                footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                     .child(Button::outline("delu-join-cancel").sized(ButtonSize::Sm).label("Cancel").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                    .child(Button::outline("delu-join-go").sized(ButtonSize::Sm).label("Join").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_join_submit(cx))))
+                    .child(Button::primary("delu-join-go").sized(ButtonSize::Sm).label("Join").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_join_submit(cx))))
                     .into_any_element(),
-            ]),
+            },
             JoinPhase::Waiting => {
                 let fp = ui
                     .joiner
                     .as_ref()
                     .map(|i| super::dsync::format_fingerprint(&device_fingerprint(&i.ed_pub())))
                     .unwrap_or_default();
-                card("Waiting for approval", vec![
-                    ink("The other device hasn't approved this device yet. Keep this screen open.").into_any_element(),
-                    dim("This device's fingerprint \u{2014} the other device will show it to check").into_any_element(),
-                    mono(fp).into_any_element(),
-                    err_el.unwrap_or_else(|| div().into_any_element()),
-                    div().flex().items_center().gap(px(8.))
+                DialogSpec {
+                    title: "Waiting for approval".into(),
+                    description: None,
+                    width: 448.,
+                    alert: false,
+                    body: vec![
+                        ink("The other device hasn't approved this device yet. Keep this screen open.").into_any_element(),
+                        dim("This device's fingerprint \u{2014} the other device will show it to check").into_any_element(),
+                        mono(fp).into_any_element(),
+                        err_el.unwrap_or_else(|| div().into_any_element()),
+                    ],
+                    footer: div().flex().items_center().gap(px(8.))
                         .child(Button::outline("delu-join-cancel2").sized(ButtonSize::Sm).label("Cancel").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
                         .into_any_element(),
-                ])
+                }
             }
-            JoinPhase::Done => card(format!("{} is in", p.device_name()), vec![
-                ink(format!("This device now syncs with {}. Notes already here stay; the first sync merges them with the synced copy.", p.delu_host())).into_any_element(),
-                div().flex().items_center().gap(px(8.))
-                    .child(Button::outline("delu-join-open-lib").sized(ButtonSize::Sm).label("Open library").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
+            JoinPhase::Done => DialogSpec {
+                title: format!("{} is in", p.device_name()),
+                description: None,
+                width: 448.,
+                alert: false,
+                body: vec![
+                    ink(format!("This device now syncs with {}. Notes already here stay; the first sync merges them with the synced copy.", p.delu_host())).into_any_element(),
+                ],
+                footer: div().flex().items_center().gap(px(8.))
+                    .child(Button::primary("delu-join-open-lib").sized(ButtonSize::Sm).label("Open library").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
                     .into_any_element(),
-            ]),
+            },
         }
     }
 
-    fn dsync_recover_sheet(&self, cx: &mut Context<Self>, err: &str) -> AnyElement {
+    fn dsync_recover_sheet(&self, cx: &mut Context<Self>, err: &str) -> DialogSpec {
         let ui = cx.global::<SyncUi>();
         let err_el = (!err.is_empty()).then(|| dim(err.to_owned()).into_any_element());
         let busy = ui.busy;
         match ui.recover_phase {
-            RecoverPhase::Form | RecoverPhase::Failed => card("Recover on this device", vec![
-                dim("Use the recovery key from when Delu Sync was turned on.").into_any_element(),
-                dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
-                field("delu-rec-server", &ui.delu_server_own.clone(), 280.).into_any_element(),
-                dim("Vault ID").into_any_element(),
-                field("delu-rec-vault", &ui.delu_vault.clone(), 280.).into_any_element(),
-                dim("Recovery key").into_any_element(),
-                field("delu-rec-key", &ui.delu_recovery.clone(), 280.).into_any_element(),
-                dim("Paste or type it with or without dashes. The key stays on this device and is not stored after recovery.").into_any_element(),
-                err_el.unwrap_or_else(|| div().into_any_element()),
-                div().flex().items_center().gap(px(8.)).flex_wrap()
+            RecoverPhase::Form | RecoverPhase::Failed => DialogSpec {
+                title: "Recover on this device".into(),
+                description: Some("Use the recovery key from when Delu Sync was turned on.".into()),
+                width: 480.,
+                alert: false,
+                body: vec![
+                    dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
+                    field("delu-rec-server", &ui.delu_server_own.clone(), 280.).into_any_element(),
+                    dim("Vault ID").into_any_element(),
+                    field("delu-rec-vault", &ui.delu_vault.clone(), 280.).into_any_element(),
+                    dim("Recovery key").into_any_element(),
+                    field("delu-rec-key", &ui.delu_recovery.clone(), 280.).into_any_element(),
+                    dim("Paste or type it with or without dashes. The key stays on this device and is not stored after recovery.").into_any_element(),
+                    err_el.unwrap_or_else(|| div().into_any_element()),
+                ],
+                footer: div().flex().items_center().gap(px(8.)).flex_wrap()
                     .child(Button::outline("delu-rec-cancel").sized(ButtonSize::Sm).label("Cancel").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                    .child(Button::outline("delu-rec-go").sized(ButtonSize::Sm).label("Recover").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_recover_submit(cx))))
+                    .child(Button::primary("delu-rec-go").sized(ButtonSize::Sm).label("Recover").disabled(busy).on_click(cx.listener(|w, _, _, cx| w.dsync_recover_submit(cx))))
                     .into_any_element(),
-            ]),
-            RecoverPhase::Working => card("Recover on this device", vec![
-                ink("Opening the synced copy\u{2026}").into_any_element(),
-                dim("\u{2713} Recovery key checked on this device").into_any_element(),
-                dim(format!("Downloading encrypted notes from {} \u{b7} First sync", prefs::get().delu_host())).into_any_element(),
-                div().flex().items_center().gap(px(8.))
+            },
+            RecoverPhase::Working => DialogSpec {
+                title: "Recover on this device".into(),
+                description: None,
+                width: 448.,
+                alert: false,
+                body: vec![
+                    ink("Opening the synced copy\u{2026}").into_any_element(),
+                    dim("\u{2713} Recovery key checked on this device").into_any_element(),
+                    dim(format!("Downloading encrypted notes from {} \u{b7} First sync", prefs::get().delu_host())).into_any_element(),
+                ],
+                footer: div().flex().items_center().gap(px(8.))
                     .child(Button::outline("delu-rec-cancel2").sized(ButtonSize::Sm).label("Cancel").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
                     .into_any_element(),
-            ]),
-            RecoverPhase::Done => card("Library recovered", vec![
-                ink(format!("This device is in Devices, and syncs with {}. Keep the recovery key where it is \u{2014} it is still the only way back in if every device is lost.", prefs::get().delu_host())).into_any_element(),
-                div().flex().items_center().gap(px(8.))
-                    .child(Button::outline("delu-rec-open-lib").sized(ButtonSize::Sm).label("Open library").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
+            },
+            RecoverPhase::Done => DialogSpec {
+                title: "Library recovered".into(),
+                description: None,
+                width: 448.,
+                alert: false,
+                body: vec![
+                    ink(format!("This device is in Devices, and syncs with {}. Keep the recovery key where it is \u{2014} it is still the only way back in if every device is lost.", prefs::get().delu_host())).into_any_element(),
+                ],
+                footer: div().flex().items_center().gap(px(8.))
+                    .child(Button::primary("delu-rec-open-lib").sized(ButtonSize::Sm).label("Open library").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
                     .into_any_element(),
-            ]),
+            },
         }
     }
 
@@ -1554,6 +1803,86 @@ impl Workspace {
             JoinPhase::Form
         };
         ui.delu_error = None;
+        cx.notify();
+    }
+
+    /// Test-only sheet opener for the render tests (mockup sections 1-9):
+    /// `which` 0 consent, 1 recovery, 2 gated, 3 add-show, 4 add-approve,
+    /// 5 join-form, 6 join-camera, 7 join-waiting, 8 join-done, 9 recover-form,
+    /// 10 recover-working, 11 recover-done, 12 remove, 13 delete.
+    #[cfg(test)]
+    pub(crate) fn dsync_show_for_test(&mut self, cx: &mut Context<Self>, which: u8) {
+        use delu_crypt::device_fingerprint_text;
+        let mut rng = OsRandomSource;
+        let ui = cx.global_mut::<SyncUi>();
+        ui.delu_error = None;
+        ui.busy = false;
+        match which {
+            0 => ui.sheet = DeluSheet::Consent,
+            1 => {
+                ui.sheet = DeluSheet::Recovery;
+                ui.recovery_text = "7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F".into();
+                ui.kept_recovery = false;
+            }
+            2 => ui.sheet = DeluSheet::Gated,
+            3 => {
+                ui.sheet = DeluSheet::AddDevice;
+                ui.add_phase = AddPhase::ShowCode;
+                ui.qr_payload = "delu-sync://pair?v=1&u=https%3A%2F%2Fsync.example&id=7K2Q4M9X8T3A6BPDK5R92W7C9H&p=3F8A9H3F7K2Q4M9X8T3A6BPD&s=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&f=7KQ24M9X8T3A6BPDK5R92W7C".into();
+                ui.manual_code = "4829 1357".into();
+                ui.pairing_expiry_ms = crate::time::now_ms() as i64 + 9 * 60 * 1000;
+            }
+            4 => {
+                ui.sheet = DeluSheet::AddDevice;
+                ui.add_phase = AddPhase::Approve;
+                ui.join_payload = Some(delu_crypt::JoinPayload {
+                    ed_public: [3u8; 32],
+                    x25519_public: [4u8; 32],
+                    ephemeral_public: [5u8; 32],
+                    device_name: "Pixel 9".into(),
+                });
+            }
+            5 => {
+                ui.sheet = DeluSheet::Join;
+                ui.join_phase = JoinPhase::Form;
+            }
+            6 => {
+                ui.sheet = DeluSheet::Join;
+                ui.join_phase = JoinPhase::CameraPrompt;
+            }
+            7 => {
+                ui.sheet = DeluSheet::Join;
+                ui.join_phase = JoinPhase::Waiting;
+                ui.joiner = DeviceIdentity::generate(&mut rng).ok();
+            }
+            8 => {
+                ui.sheet = DeluSheet::Join;
+                ui.join_phase = JoinPhase::Done;
+            }
+            9 => {
+                ui.sheet = DeluSheet::Recover;
+                ui.recover_phase = RecoverPhase::Form;
+            }
+            10 => {
+                ui.sheet = DeluSheet::Recover;
+                ui.recover_phase = RecoverPhase::Working;
+            }
+            11 => {
+                ui.sheet = DeluSheet::Recover;
+                ui.recover_phase = RecoverPhase::Done;
+            }
+            12 => {
+                ui.sheet = DeluSheet::RemoveDevice;
+                ui.remove_target = Some(super::dsync::ServerDevice {
+                    fingerprint: device_fingerprint_text(&[7u8; 32]),
+                    name: "Pixel 9".into(),
+                    is_own: false,
+                });
+            }
+            _ => {
+                ui.sheet = DeluSheet::DeleteVault;
+            }
+        }
         cx.notify();
     }
 

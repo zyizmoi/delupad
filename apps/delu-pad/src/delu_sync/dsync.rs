@@ -1116,9 +1116,8 @@ mod flow_tests {
             ),
             200
         );
-        match a.round(&h, &mut rng_a, session_a5) {
-            Ok(_) => panic!("a deleted vault must not sync"),
-            Err(_) => {}
+        if a.round(&h, &mut rng_a, session_a5).is_ok() {
+            panic!("a deleted vault must not sync");
         }
         assert!(a.read("Plan.md").is_some());
     }
@@ -1216,8 +1215,8 @@ mod flow_tests {
                 .expect("msg a");
             let key = approver.finish(&msg_a).expect("responder derives its key");
             futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &key))
-                .err()
-                .expect("wrong-code join must not open")
+                .map(|_| ())
+                .expect_err("wrong-code join must not open")
         };
         assert!(
             matches!(err, delu_sync::client::ClientError::Crypto(_)),
@@ -1234,8 +1233,8 @@ mod flow_tests {
                 &identity_b,
                 "bravo",
             ))
-            .err()
-            .expect("expired must fail")
+            .map(|_| ())
+            .expect_err("expired must fail")
         };
         assert_eq!(
             failure_of_client(&err, false),

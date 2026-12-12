@@ -48,7 +48,7 @@ dev-seed = []
 # `render-counts` adds the per-frame ring and the shaped-line and atlas counters `__delu.perf()` reads
 # (vendor patch 0099): the probe draws a frame itself (`__delu.draw()`), because a browser tab the
 # compositor is not driving gets almost no animation frames to time.
-debug-api = ["gpui/debug-selectors", "gpui/render-counts"]
+debug-api = ["gpui/debug-selectors", "gpui/render-counts", "dep:delu-sync-server"]
 # Scripted UI driver and perf harness probes (src/devtools.rs). `gpui/render-counts` adds the per-view
 # render and cache-reuse counters that `bench` and `idle` report (vendor patch 0099).
 devtools = ["gpui/render-counts"]
@@ -139,6 +139,9 @@ delu-embed.workspace = true
 delu-sync.workspace = true
 # Hex and SHA-256 helpers shared with the other crates (model pins in src/delu_sync/embed.rs).
 delu-crypt.workspace = true
+# Pairing QR modules (mockup section 5): the native Add-device sheet and the
+# debug-api web QA preview draw them; pure Rust, wasm-safe.
+qrcode.workspace = true
 
 # Hot-patching (feature `hotpatch`): the same pinned version as GPUI's hot-reload feature and dx 0.7.10.
 subsecond = { version = "=0.7.10", optional = true }
@@ -151,8 +154,6 @@ gpui_platform = { path = "../../vendor/gpui/crates/gpui_platform", features = ["
 # folder watcher and the local embedding model.
 delu-git.workspace = true
 delu-native.workspace = true
-# Pairing QR modules (mockup section 5); native only, the web stub shows no QR.
-qrcode.workspace = true
 # Runs the ChatGPT sign-in's token request (reqwest needs a tokio runtime).
 tokio = { version = "1", default-features = false, features = ["rt"] }
 
@@ -175,6 +176,9 @@ dioxus-cli-config = { version = "=0.7.10", optional = true }
 web-sys = { version = "0.3", features = ["Window", "Navigator", "Location", "Document", "Element", "Request", "Response", "Url", "UrlSearchParams"] }
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
+# Delu Sync QA preview (`__delu.dsyncOpen`, debug-api only): the in-memory
+# server the web quick build drives for pixel checks. Never in release.
+delu-sync-server = { workspace = true, optional = true }
 
 # Android (platforms/android, scripts/android-build.sh): the platform backend and its logger.
 [target.'cfg(target_os = "android")'.dependencies]
