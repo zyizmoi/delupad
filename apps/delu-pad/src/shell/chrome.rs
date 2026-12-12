@@ -320,6 +320,37 @@ pub(crate) fn leading(
         .when(title_gap, |d| d.child(div().flex_none().w(px(TITLE_GAP))))
 }
 
+/// The phone bar's Back chevron (owner, 12 Dec 2026; DESIGN.md 10b): a 48 px
+/// target right after the sidebar toggle, shown only when `label` names a real
+/// history entry (`back_entry_label`). Icon only at phone width: the name rides
+/// in the tooltip and the accessible label. The click is the system Back step
+/// (`Workspace::go` with `Dir::Back`), so a note landed from the Graph plays
+/// the Graph zoom in reverse on the way back.
+pub(crate) fn phone_back(
+    label: String,
+    cx: &mut gpui::Context<Workspace>,
+) -> impl gpui::IntoElement {
+    div()
+        .id("phone-back")
+        .debug_selector(|| "phone-back".into())
+        .no_drag()
+        .flex_none()
+        .size(px(48.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(10.))
+        .cursor_pointer()
+        .hover(|s| s.bg(c(Token::Paper3)))
+        .active(|s| s.top(px(1.)))
+        .child(icon("chevron-left", 20., c(Token::Ink2)))
+        .aria_label(label.clone())
+        .tip(&label, None)
+        .on_click(cx.listener(|w, _, window, cx| {
+            w.go(crate::nav_history::Dir::Back, window, cx);
+        }))
+}
+
 /// The close at the bar's right end: one size and one component on every screen (DESIGN.md 10b).
 pub(crate) fn close(
     w: &Workspace,
