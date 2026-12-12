@@ -185,14 +185,14 @@ impl HistoryHook for AppHistory {
 /// The ports one Delu Sync operation needs, built from the app's adapters.
 #[derive(Clone)]
 pub(crate) struct Ports {
-    pub(crate) http: Arc<delu_llm::FetchHttp>,
+    pub(crate) http: Arc<dyn HttpClient + Send + Sync>,
     pub(crate) clock: SystemClock,
 }
 
 impl Default for Ports {
     fn default() -> Self {
         Self {
-            http: Arc::new(delu_llm::FetchHttp::new()),
+            http: crate::delu_egress::sync_http(),
             clock: SystemClock,
         }
     }
@@ -663,7 +663,7 @@ mod flow_tests {
     use std::sync::{Arc, Mutex};
 
     use delu_crypt::{
-        PairContext, b64_encode, canonical_request, device_fingerprint_text, nonce_text,
+        PairContext, VaultId, b64_encode, canonical_request, device_fingerprint_text, nonce_text,
         sign_request,
     };
     use delu_native::FsVault;

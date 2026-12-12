@@ -57,6 +57,15 @@ fn lazy_http() -> HttpArc {
     Arc::new(LazyFetch::default())
 }
 
+/// The raw HTTP transport for Delu Sync (`delu_sync::dsync`): the one place
+/// outside this module allowed a transport handle, because Delu Sync has its
+/// own consent sheet and sends only encrypted envelopes after the person
+/// turns it on — the AI draft gate does not apply to it.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn sync_http() -> HttpArc {
+    lazy_http()
+}
+
 /// A shared LLM client (the native one must cross threads for a run off the UI thread).
 #[cfg(not(target_family = "wasm"))]
 pub(crate) type Shared = SharedLlm<dyn LlmClient + Send + Sync>;
