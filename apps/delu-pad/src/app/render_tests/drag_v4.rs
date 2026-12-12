@@ -2614,7 +2614,7 @@ fn text_drag_v4_row_shift_moves_the_blocks_below_together(cx: &mut TestAppContex
 #[ignore = "wall-clock bench: run with --ignored --nocapture"]
 fn frame_cost_of_a_slot_change(cx: &mut TestAppContext) {
     use crate::design::motion;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     let big = "alpha beta gamma delta ".repeat(1500);
     for (name, body) in [("normal", V4_P2.to_owned()), ("30k", big)] {
         motion::set_test_level(Some(motion::Level::Playful));
@@ -2666,32 +2666,38 @@ fn frame_cost_of_a_slot_change(cx: &mut TestAppContext) {
             out.truncate(12);
             out
         });
-        let mut times = Vec::new();
+        let mut cpu_times = Vec::new();
+        let mut wall_times = Vec::new();
         for aim in aims {
             cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-            let t = Instant::now();
+            let clocks = super::FrameClocks::start();
             frame(&ws, cx);
-            times.push(t.elapsed().as_secs_f64() * 1000.);
+            let (cpu, wall) = clocks.elapsed();
+            cpu_times.push(cpu.as_secs_f64() * 1000.);
+            wall_times.push(wall.as_secs_f64() * 1000.);
         }
-        assert!(!times.is_empty(), "{name}: no slots were timed");
-        times.sort_by(|a, b| a.total_cmp(b));
-        let p50 = times[times.len() / 2];
-        let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
-        let max = times[times.len() - 1];
-        println!(
-            "slot change {name}: {} frames, p50 {p50:.2} ms, p95 {p95:.2} ms, max {max:.2} ms",
-            times.len()
-        );
-        // Budget asserted (A16-08): one frame in release; debug guardrail ~3x
-        // the measured debug p95 (~75 ms on a loaded machine).
-        let budget = if cfg!(debug_assertions) { 250.0 } else { 16.0 };
-        assert!(
-            p95 <= budget,
-            "slot change {name}: p95 {p95:.2} ms is over the {budget} ms budget"
-        );
         motion::freeze(None);
         motion::set_reflow_for_test(false);
         motion::set_test_level(None);
+        assert!(!cpu_times.is_empty(), "{name}: no slots were timed");
+        cpu_times.sort_by(|a, b| a.total_cmp(b));
+        let p50 = cpu_times[cpu_times.len() / 2];
+        let p95 = cpu_times[(cpu_times.len() * 95 / 100).min(cpu_times.len() - 1)];
+        let max = cpu_times[cpu_times.len() - 1];
+        let wall_min = wall_times.iter().copied().fold(f64::INFINITY, f64::min);
+        println!(
+            "slot change {name}: {} cpu frames, p50 {p50:.2} ms, p95 {p95:.2} ms, max {max:.2} ms, wall min {wall_min:.2} ms",
+            cpu_times.len()
+        );
+        // Budget asserted (A16-08): one frame in release; debug guardrail ~3x
+        // the measured debug p95 (~75 ms on a loaded machine). Both clocks, per
+        // `FrameClocks`: cpu p95 without descheduling, wall minimum against a
+        // frame that blocks instead of working.
+        let budget = if cfg!(debug_assertions) { 250.0 } else { 16.0 };
+        assert!(
+            p95 <= budget && wall_min <= budget,
+            "slot change {name}: cpu p95 {p95:.2} ms, wall min {wall_min:.2} ms is over the {budget} ms budget"
+        );
     }
 }
 

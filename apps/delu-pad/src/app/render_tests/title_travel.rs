@@ -483,26 +483,32 @@ fn frame_cost_of_a_title_travel(cx: &mut TestAppContext) {
     click_row(cx, box_);
     draw(cx, &ws, SIZE);
     assert!(travelling(&ws, cx).is_some());
-    let mut draws = Vec::new();
+    let mut draws_cpu = Vec::new();
+    let mut draws_wall = Vec::new();
     for step in 0..30u64 {
         crate::design::motion::freeze(Some(std::time::Duration::from_millis(step * 8)));
-        let t = std::time::Instant::now();
+        let clocks = super::FrameClocks::start();
         frame(&ws, cx);
-        draws.push(t.elapsed().as_secs_f64() * 1000.);
+        let (cpu, wall) = clocks.elapsed();
+        draws_cpu.push(cpu.as_secs_f64() * 1000.);
+        draws_wall.push(wall.as_secs_f64() * 1000.);
     }
-    draws.sort_by(|a, b| a.total_cmp(b));
-    let p95 = draws[(draws.len() * 95 / 100).min(draws.len() - 1)];
+    unfreeze();
+    draws_cpu.sort_by(|a, b| a.total_cmp(b));
+    let p95 = draws_cpu[(draws_cpu.len() * 95 / 100).min(draws_cpu.len() - 1)];
+    let wall_min = draws_wall.iter().copied().fold(f64::INFINITY, f64::min);
     println!(
-        "title travel frames: median {:.2} ms, p95 {p95:.2} ms, max {:.2} ms (budget: p95 6 ms native, 16 ms web)",
-        draws[draws.len() / 2],
-        draws[draws.len() - 1]
+        "title travel cpu frames: median {:.2} ms, p95 {p95:.2} ms, max {:.2} ms, wall min {wall_min:.2} ms (budget: p95 6 ms native, 16 ms web)",
+        draws_cpu[draws_cpu.len() / 2],
+        draws_cpu[draws_cpu.len() - 1]
     );
     // The budget this printout states, asserted (A16-08): one frame in release; in a
-    // debug build on a loaded machine the measured p95 was ~80 ms, so ~3x that.
+    // debug build on a loaded machine the measured p95 was ~80 ms, so ~3x that. Both
+    // clocks, per `FrameClocks`: cpu p95 is the honest tail without descheduling,
+    // and the wall minimum catches a frame that blocks.
     let budget = if cfg!(debug_assertions) { 250.0 } else { 16.0 };
     assert!(
-        p95 <= budget,
-        "title travel p95 {p95:.2} ms is over the {budget} ms budget"
+        p95 <= budget && wall_min <= budget,
+        "title travel cpu p95 {p95:.2} ms, wall min {wall_min:.2} ms is over the {budget} ms budget"
     );
-    unfreeze();
 }

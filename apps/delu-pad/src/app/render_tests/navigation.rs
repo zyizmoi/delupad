@@ -2752,13 +2752,14 @@ fn the_view_submenu_shows_the_checked_preset_at_both_widths(cx: &mut TestAppCont
     }
 }
 
-/// UX slice 8 (B1): the ⋯ menu is six rows — View ▸, Find, Connections, Note…,
-/// Download as, Delete — plus Outline on a phone when the note has headings. Move,
-/// pin, duplicate, child, new window, copy as Markdown, print and shortcuts left the
-/// menu; Copy as Markdown and Print live inside Download ▸ now (PDF/Print only where
+/// UX slice 8 (B1) + P10: the ⋯ menu is seven rows — View ▸, Find, Connections, Note…,
+/// Move to folder…, Download as, Delete — plus Outline on a phone when the note has
+/// headings. Move returned so a phone (no sidebar row menu) can move a note; pin,
+/// duplicate, child, new window, copy as Markdown, print and shortcuts stay out;
+/// Copy as Markdown and Print live inside Download ▸ now (PDF/Print only where
 /// printing runs).
 #[gpui::test]
-fn the_doc_menu_is_cut_to_six_rows_at_both_widths(cx: &mut TestAppContext) {
+fn the_doc_menu_is_seven_rows_with_move_at_both_widths(cx: &mut TestAppContext) {
     use crate::docmenu::DocSub;
     let (ws, cx) = open_with_text(cx, "# Parking\n\n## Head\n\nWords here.\n");
     for (w, h) in [(1440., 900.), (390., 844.)] {
@@ -2775,10 +2776,11 @@ fn the_doc_menu_is_cut_to_six_rows_at_both_widths(cx: &mut TestAppContext) {
             "dm-find",
             "dm-connections",
             "dm-note",
+            "dm-move",
             "dm-download",
             "dm-delete",
         ] {
-            assert!(cx.debug_bounds(row).is_some(), "{w}: {row} in the six");
+            assert!(cx.debug_bounds(row).is_some(), "{w}: {row} in the seven");
         }
         if w < 500. {
             assert!(
@@ -2787,7 +2789,6 @@ fn the_doc_menu_is_cut_to_six_rows_at_both_widths(cx: &mut TestAppContext) {
             );
         }
         for gone in [
-            "dm-move",
             "dm-pin",
             "dm-child",
             "dm-window",

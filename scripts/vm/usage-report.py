@@ -4,6 +4,8 @@
   usage-report.py poll <app-log>        prints "<calls> <cost_micro_usd>"
   usage-report.py extract <app-log> <out.jsonl> <totals.txt>
 
+Mock rows (model=mock) never count as calls: a silent fallback to the mock reads as
+zero live calls, and the `mock` subcommand counts them so a guest guard can fail at once.
 The spend guard (scripts/vm-test.sh): guests poll while the app runs and
 stop it at 40 calls or about $0.50 estimated (500_000 micro-USD);
 `extract` writes the per-call JSON rows and the printout totals the host
@@ -30,9 +32,14 @@ def rows(path):
     return out
 
 
+def mock_rows(rs):
+    return [r for r in rs if r.get("model") == "mock"]
+
+
 def totals(rs):
-    calls = len(rs)
-    micro = sum(int(r.get("cost_micro_usd") or 0) for r in rs)
+    real = [r for r in rs if r.get("model") != "mock"]
+    calls = len(real)
+    micro = sum(int(r.get("cost_micro_usd") or 0) for r in real)
     return calls, micro
 
 
@@ -41,6 +48,8 @@ def main():
     if cmd == "poll":
         calls, micro = totals(rows(sys.argv[2]))
         print(f"{calls} {micro}")
+    elif cmd == "mock":
+        print(len(mock_rows(rows(sys.argv[2]))))
     elif cmd == "extract":
         rs = rows(sys.argv[2])
         with open(sys.argv[3], "w") as f:
@@ -52,6 +61,7 @@ def main():
             by_task[r.get("task", "?")] = by_task.get(r.get("task", "?"), 0) + 1
         with open(sys.argv[4], "w") as f:
             f.write(f"calls={calls} cost_micro_usd={micro} (${micro / 1e6:.4f})\n")
+            f.write(f"mock_calls={len(mock_rows(rs))}\n")
             for task in sorted(by_task):
                 f.write(f"task {task}: {by_task[task]}\n")
             for r in rs:
