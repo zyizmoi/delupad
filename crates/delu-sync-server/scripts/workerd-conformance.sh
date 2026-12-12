@@ -8,9 +8,9 @@
 # per-run --persist-to directory, never in the crate.
 set -eu
 
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 crate=$(dirname -- "$here")
-repo=$(CDPATH= cd -- "$crate/../.." && pwd)
+repo=$(CDPATH='' cd -- "$crate/../.." && pwd)
 
 if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
   exec "$repo/scripts/queue.sh" sh "$here/workerd-conformance.sh" "$@"
