@@ -505,6 +505,19 @@ pub(crate) fn clash_pair_names(
     ))
 }
 
+/// The other device and change time (ms) from the newest clash-pair sidecar
+/// entry for `id`, for the label line (mockup-sync-clash frame 1).
+pub(crate) fn clash_pair_info(internal: &std::path::Path, id: &str) -> Option<(String, u64)> {
+    let text = std::fs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
+        .ok()?;
+    let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    let v: serde_json::Value = serde_json::from_str(last).ok()?;
+    Some((
+        v.get("other_device")?.as_str()?.to_string(),
+        v.get("ts")?.as_u64()?,
+    ))
+}
+
 /// The other side's snapshot name from the newest clash-pair sidecar entry
 /// for `id` under `internal` (the versions root), if one was recorded.
 #[cfg(any(not(target_family = "wasm"), test))]
@@ -1157,52 +1170,6 @@ impl Workspace {
             .or_else(|| self.store.top_folders().into_iter().next().map(|r| r.0))?;
         self.store.top_path(&top)
     }
-    /// Tap on a clash token line: open Review for the pair containing it.
-    pub fn open_clash_pick_at(
-        &mut self,
-        block_id: delu_doc::model::BlockId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.flush(cx) {
-            return;
-        }
-        let Some(id) = self.current.clone() else {
-            return;
-        };
-        let Ok(live) = self.store.current_text(&id) else {
-            return;
-        };
-        fn collect(blocks: &[delu_doc::model::Block], out: &mut Vec<delu_doc::model::BlockId>) {
-            for b in blocks {
-                if matches!(&b.kind, delu_doc::model::BlockKind::Raw { xml, .. } if crate::editor::render::clash_token(xml).is_some())
-                {
-                    out.push(b.id);
-                }
-                collect(&b.children, out);
-            }
-        }
-        let Some(doc) = self.editor.as_ref().map(|ed| ed.read(cx).core.doc.clone()) else {
-            return;
-        };
-        let mut token_blocks = Vec::new();
-        collect(&doc.blocks, &mut token_blocks);
-        let Some(ordinal) = token_blocks.iter().position(|x| *x == block_id) else {
-            return;
-        };
-        let mut seen = 0usize;
-        for pair in delu_sync::find_clashes(&live) {
-            let slice = &live[pair.range.clone()];
-            let toks = slice.matches(delu_sync::CLASH_OPEN).count()
-                + slice.matches(delu_sync::CLASH_ALSO).count()
-                + slice.matches(delu_sync::CLASH_CLOSE).count();
-            if ordinal < seen + toks {
-                self.open_clash_pick(pair, window, cx);
-                return;
-            }
-            seen += toks;
-        }
-    }
 
     /// Review for one clash pair: the History pick view over the two
     /// snapshots taken at sync time; saving splices the composed span into
@@ -1265,6 +1232,193 @@ impl Workspace {
             h.pick = Some(pick);
         }
         cx.notify();
+    }
+
+    /// Hands the editor its clash label data (mockup-sync-clash frame 1):
+    /// the other device and when it changed there (newest sidecar entry),
+    /// plus each pair's shown version for the phone sheet's quote.
+    pub(crate) fn refresh_clash_info(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
+            return;
+        };
+        let live = self.store.current_text(&id).unwrap_or_default();
+        let pairs = delu_sync::find_clashes(&live);
+        let other_texts: Vec<String> = pairs
+            .iter()
+            .map(|p| {
+                if delu_sync::is_property_pair(&live, p) {
+                    p.first.clone()
+                } else {
+                    p.second.clone()
+                }
+            })
+            .collect();
+        let info = match self
+            .sync_library_root()
+            .and_then(|root| clash_pair_info(&root.join(delu_doc::store::INTERNAL), &id))
+        {
+            Some((device, ts)) if !device.is_empty() => {
+                let rel = crate::ui::when(ts);
+                let spoken = if rel.is_empty() {
+                    format!("Also from {device}. Choose what to keep.")
+                } else {
+                    let spoken_rel = rel
+                        .replace(
+                            " min ago",
+                            if rel.starts_with("1 ") {
+                                " minute ago"
+                            } else {
+                                " minutes ago"
+                            },
+                        )
+                        .replace(
+                            " h ago",
+                            if rel.starts_with("1 ") {
+                                " hour ago"
+                            } else {
+                                " hours ago"
+                            },
+                        );
+                    format!("Also from {device}, {spoken_rel}. Choose what to keep.")
+                };
+                crate::editor::view::ClashInfo {
+                    device,
+                    rel,
+                    spoken,
+                    other_texts,
+                }
+            }
+            _ => crate::editor::view::ClashInfo {
+                device: "another device".to_string(),
+                spoken: "Also from another device. Choose what to keep.".to_string(),
+                other_texts,
+                ..Default::default()
+            },
+        };
+        ed.update(cx, |e, cx| {
+            if e.clash_info != info {
+                e.clash_info = info;
+                cx.notify();
+            }
+        });
+    }
+
+    /// Review… for pair `ordinal`: the History pick view (existing flow).
+    pub(crate) fn open_clash_review(
+        &mut self,
+        ordinal: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.flush(cx) {
+            return;
+        }
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        let Ok(live) = self.store.current_text(&id) else {
+            return;
+        };
+        match delu_sync::find_clashes(&live).get(ordinal).cloned() {
+            Some(pair) => self.open_clash_pick(pair, window, cx),
+            None => self.refresh_clash_info(cx),
+        }
+    }
+
+    /// One label-menu choice for pair `ordinal` (mockup-sync-clash frames
+    /// 2/5): snapshot-then-write through `replace_text` (History snapshots
+    /// the live bytes first), then a toast offering Undo.
+    pub(crate) fn resolve_clash(
+        &mut self,
+        ordinal: usize,
+        choice: crate::editor::view::ClashChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::editor::view::ClashChoice;
+        if matches!(choice, ClashChoice::Review) {
+            return self.open_clash_review(ordinal, window, cx);
+        }
+        if !self.flush(cx) {
+            return;
+        }
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        let Ok(live) = self.store.current_text(&id) else {
+            return;
+        };
+        let pairs = delu_sync::find_clashes(&live);
+        let Some(pair) = pairs.get(ordinal) else {
+            self.refresh_clash_info(cx);
+            return;
+        };
+        let (action, toast_msg) = match choice {
+            ClashChoice::KeepMine => (
+                delu_sync::ClashAction::KeepMine,
+                "Kept yours · the other is in History",
+            ),
+            ClashChoice::UseThisOne => (
+                delu_sync::ClashAction::UseOther,
+                "Used that one · yours is in History",
+            ),
+            ClashChoice::KeepBoth => (delu_sync::ClashAction::KeepBoth, "Kept both versions"),
+            ClashChoice::Review => (delu_sync::ClashAction::KeepBoth, "Kept both versions"),
+        };
+        let new_text = delu_sync::apply_clash_action(&live, pair, action);
+        match self.store.replace_text(&id, &new_text, &live) {
+            Ok(doc) => {
+                if let Some(ed) = &self.editor {
+                    ed.update(cx, |e, cx| e.replace_document_undoable(doc, cx));
+                }
+                self.unsaved = false;
+                self.status = crate::app::SaveStatus::Saved;
+                self.refresh_clash_info(cx);
+                let ws = cx.entity().downgrade();
+                let undo_id = id.clone();
+                let undo_text = live;
+                self.show_toast_with(
+                    crate::design::Toast::new(crate::editor_ui::ToastKind::Success, toast_msg)
+                        .action("Undo", move |window, cx| {
+                            let _ = ws.update(cx, |w, cx| {
+                                w.undo_clash_text(&undo_id, &undo_text, window, cx)
+                            });
+                        }),
+                    cx,
+                );
+            }
+            Err(_) => {
+                self.show_toast(
+                    crate::settings::tr("无法解决此冲突", "Could not resolve this clash"),
+                    cx,
+                );
+                self.refresh_clash_info(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The clash toast's Undo: put the pre-action bytes back (snapshotting
+    /// the action's result first, like every write).
+    pub(crate) fn undo_clash_text(
+        &mut self,
+        id: &str,
+        text: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(current) = self.store.current_text(id) else {
+            return;
+        };
+        if let Ok(doc) = self.store.replace_text(id, text, &current) {
+            if self.current.as_deref() == Some(id)
+                && let Some(ed) = &self.editor
+            {
+                ed.update(cx, |e, cx| e.replace_document_undoable(doc, cx));
+            }
+            self.refresh_clash_info(cx);
+            cx.notify();
+        }
     }
 
     /// Save as new version: compose, snapshot-then-write through
@@ -1332,6 +1486,7 @@ impl Workspace {
                 self.unsaved = false;
                 self.status = crate::app::SaveStatus::Saved;
                 self.sync_document(window, cx);
+                self.refresh_clash_info(cx);
                 self.entries.set(self.store.list());
                 self.sort();
                 self.show_toast_with(

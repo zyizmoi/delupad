@@ -611,17 +611,11 @@ impl Workspace {
                     .iter()
                     .filter(|c| c.kind == delu_git::ConflictKind::EditedAndDeleted)
                     .count();
-                let mut outcome = super::model::outcome_sentence(
+                let outcome = super::model::outcome_sentence(
                     report.clashes.len(),
                     binary_copies,
                     kept_after_delete,
                 );
-                if report.clashes.len() == 1 && binary_copies == 0 && kept_after_delete == 0 {
-                    outcome = format!(
-                        "Merged {} changed on two devices. Both versions kept in the note.",
-                        report.clashes[0]
-                    );
-                }
                 self.sync.outcome = if outcome.is_empty() {
                     None
                 } else {

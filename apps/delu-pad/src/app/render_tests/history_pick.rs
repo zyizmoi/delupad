@@ -376,6 +376,7 @@ const CLASH_LOCAL: &str =
     "# Title\n\nLocal version of the middle paragraph here.\n\nTail paragraph stays.\n";
 const CLASH_OTHER: &str =
     "# Title\n\nOther version of the middle paragraph here.\n\nTail paragraph stays.\n";
+const CLASH_BOTH: &str = "# Title\n\nLocal version of the middle paragraph here.\n\nOther version of the middle paragraph here.\n\nTail paragraph stays.\n";
 const CLASH_LIVE: &str = "# Title\n\n<!-- delu-clash -->\nLocal version of the middle paragraph here.\n<!-- delu-clash-also -->\nOther version of the middle paragraph here.\n<!-- /delu-clash -->\n\nTail paragraph stays.\n";
 
 /// A clash fixture: v1 = local snapshot, current doc = the live note with
@@ -430,64 +431,61 @@ fn clash_fixture(
             + "\n",
     )
     .unwrap();
+    // The fixture leaves the editor in History preview (covered and
+    // read-only, so no floating layer draws); leave it live and uncovered
+    // so the clash label menu can draw.
+    leave_fixture_preview(&ws, cx);
     (ws, cx, id, v1)
 }
 
-fn token_block_id(
+/// Leaves the History preview the two-version fixtures end in: live
+/// document restored, drawer closed, editor uncovered.
+fn leave_fixture_preview(
     ws: &gpui::Entity<crate::app::Workspace>,
     cx: &mut gpui::VisualTestContext,
-) -> crate::model::BlockId {
-    ws.read_with(cx, |w, cx| {
-        let ed = w.editor.as_ref().expect("the note").read(cx);
-        fn find(blocks: &[delu_doc::model::Block]) -> Option<crate::model::BlockId> {
-            for b in blocks {
-                if matches!(&b.kind, delu_doc::model::BlockKind::Raw { xml, .. } if xml.trim() == delu_sync::CLASH_OPEN)
-                    || b.text.plain_text().contains("<!-- delu-clash -->")
-                {
-                    return Some(b.id);
-                }
-                if let Some(found) = find(&b.children) {
-                    return Some(found);
-                }
-            }
-            None
-        }
-        #[allow(clippy::print_stderr)]
-        {
-            eprintln!("DBGBLOCKS {:?}", ed.core.doc.blocks.iter().map(|b| format!("{:?}|{}", b.kind, b.text.plain_text())).collect::<Vec<_>>());
-        }
-        find(&ed.core.doc.blocks).expect("open token block")
-    })
+) {
+    cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            w.exit_preview(cx);
+            w.history = None;
+        });
+    });
+}
+
+/// Clicks the clash label for pair 0, opening its menu (mockup-sync-clash).
+fn open_clash_menu(ws: &gpui::Entity<crate::app::Workspace>, cx: &mut gpui::VisualTestContext) {
+    let label = cx
+        .debug_bounds("clash-label-0")
+        .expect("the clash label is drawn");
+    cx.simulate_mouse_down(
+        label.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    draw(cx, ws, (1280., 800.));
 }
 
 #[gpui::test]
-fn clash_token_tap_opens_the_pick_view(cx: &mut TestAppContext) {
+fn clash_label_opens_menu_and_review_opens_the_pick(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
     let (ws, cx, _id, _v1) = clash_fixture(cx);
-    #[allow(clippy::print_stderr)]
-    {
-        eprintln!(
-            "DBGTEXT {:?}",
-            ws.read_with(cx, |w, _| w.store.current_text(&_id).unwrap_or_default())
-                .chars()
-                .take(300)
-                .collect::<String>()
-        );
-    }
-    let token_id = token_block_id(&ws, cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
     draw(cx, &ws, (1280., 800.));
-    let point = ws.read_with(cx, |w, cx| {
-        let ed = w.editor.as_ref().expect("the note").read(cx);
-        let b = ed
-            .block_bounds
-            .borrow()
-            .get(&token_id)
-            .copied()
-            .expect("token block laid out");
-        b.center()
-    });
-    cx.simulate_mouse_down(point, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("clash-token-open").is_none(),
+        "token lines are hidden in the editor"
+    );
+    assert!(
+        cx.debug_bounds("clash-label-0").is_some(),
+        "the also label is drawn"
+    );
+    open_clash_menu(&ws, cx);
+    assert!(
+        cx.debug_bounds("clash-keep-mine").is_some(),
+        "the menu rows are drawn"
+    );
+    click_selector(cx, "clash-review");
     draw(cx, &ws, (1280., 800.));
     let (has_pick, is_clash, title) = ws.read_with(cx, |w, _| {
         w.history
@@ -496,8 +494,126 @@ fn clash_token_tap_opens_the_pick_view(cx: &mut TestAppContext) {
             .map(|p| (true, p.clash.is_some(), p.title.clone()))
             .unwrap_or((false, false, String::new()))
     });
-    assert!(has_pick && is_clash, "tap opens the clash pick view");
+    assert!(has_pick && is_clash, "Review opens the clash pick view");
     assert_eq!(title, "Review this merge");
+    set_test_level(None);
+}
+
+/// One label-menu action end to end: label → row → stored bytes, with the
+/// live (clash-bearing) text snapshotted to History before the write.
+fn clash_action_bytes(cx: &mut TestAppContext, selector: &'static str) -> (String, bool) {
+    let (ws, cx, id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    open_clash_menu(&ws, cx);
+    click_selector(cx, selector);
+    draw(cx, &ws, (1280., 800.));
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let internal = ws
+        .read_with(cx, |w, _| {
+            w.store
+                .file_path(&id)
+                .and_then(|p| p.parent().map(|r| r.join(delu_doc::store::INTERNAL)))
+        })
+        .expect("note file path");
+    let has_live_snap = delu_doc::versions::list(&internal, &id, false)
+        .iter()
+        .any(|v| {
+            delu_doc::versions::read_bytes(&internal, &id, &v.name, false)
+                .map(|b| {
+                    let t = String::from_utf8_lossy(&b);
+                    t.contains("<!-- delu-clash -->")
+                        && t.contains("Local version of the middle paragraph here.")
+                        && t.contains("Other version of the middle paragraph here.")
+                })
+                .unwrap_or(false)
+        });
+    (text, has_live_snap)
+}
+
+#[gpui::test]
+fn clash_keep_mine_keeps_only_this_devices_words(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (text, snapped) = clash_action_bytes(cx, "clash-keep-mine");
+    assert_eq!(
+        text, CLASH_LOCAL,
+        "the other version and the tokens are gone"
+    );
+    assert!(snapped, "the live text was snapshotted first");
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn clash_use_this_one_keeps_only_the_shown_version(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (text, snapped) = clash_action_bytes(cx, "clash-use-this-one");
+    assert_eq!(
+        text, CLASH_OTHER,
+        "this device's words and the tokens are gone"
+    );
+    assert!(snapped, "the live text was snapshotted first");
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn clash_keep_both_drops_only_the_tokens(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (text, snapped) = clash_action_bytes(cx, "clash-keep-both");
+    assert_eq!(text, CLASH_BOTH, "both versions stay, this device's first");
+    assert!(snapped, "the live text was snapshotted first");
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn clash_undo_restores_the_live_bytes(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    let live_before = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    draw(cx, &ws, (1280., 800.));
+    open_clash_menu(&ws, cx);
+    click_selector(cx, "clash-keep-mine");
+    draw(cx, &ws, (1280., 800.));
+    assert_ne!(
+        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        live_before,
+        "the action changed the note"
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.undo_clash_text(&id, &live_before, window, cx));
+    });
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        live_before,
+        "undo puts the pair back byte for byte"
+    );
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn clash_sentence_steps_out_with_its_label(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let live_sentence = "# Title\n\nOne stays. <!-- delu-clash -->Mine sentence.<!-- delu-clash-also -->Other sentence.<!-- /delu-clash --> Three stays.\n";
+    let (ws, cx, id, _v1, _v2) = two_versions(
+        cx,
+        "# Title\n\nOne stays. Mine sentence. Three stays.\n",
+        live_sentence,
+    );
+    leave_fixture_preview(&ws, cx);
+    draw(cx, &ws, (1280., 800.));
+    assert!(
+        cx.debug_bounds("clash-label-0").is_some(),
+        "the sentence label is drawn"
+    );
+    open_clash_menu(&ws, cx);
+    click_selector(cx, "clash-keep-mine");
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        "# Title\n\nOne stays. Mine sentence. Three stays.\n",
+        "the other sentence and the tokens are gone"
+    );
     set_test_level(None);
 }
 
