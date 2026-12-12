@@ -1,5 +1,8 @@
-//! Wall-clock time and local civil dates, without a time-zone database:
-//! the offset comes from `date +%z` once per run.
+//! Wall-clock time and local civil dates, without a time-zone database: the
+//! app passes in how far local time is from UTC at a given moment
+//! (`set_offset_probe`), so daylight saving time is followed. Without one, the
+//! browser's `Date` answers on the web, and natively `date +%z` is asked once
+//! per run (UTC when it does not answer).
 
 /// Wall-clock unix seconds.
 pub fn now() -> u64 {
@@ -8,9 +11,9 @@ pub fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Local (fixed +08:00 fallback when TZ unknown) civil time from a unix timestamp.
+/// Local civil time from a unix timestamp (see `offset_at`).
 pub fn civil(secs: u64) -> (i64, u32, u32, u32, u32) {
-    let off = local_offset();
+    let off = offset_at(secs as i64);
     let t = secs as i64 + off;
     let days = t.div_euclid(86_400);
     let rem = t.rem_euclid(86_400);
@@ -40,9 +43,13 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Unix seconds of a local date and time (inverse of `civil`).
+/// Unix seconds of a local date and time (inverse of `civil`). A time a
+/// daylight-saving change skips or repeats takes the offset of the moment
+/// found first.
 pub fn local_to_unix(y: i64, m: u32, d: u32, h: u32, mi: u32) -> i64 {
-    days_from_civil(y, m, d) * 86_400 + (h * 3600 + mi * 60) as i64 - local_offset()
+    let wall = days_from_civil(y, m, d) * 86_400 + (h * 3600 + mi * 60) as i64;
+    let guess = wall - offset_at(wall);
+    wall - offset_at(guess)
 }
 
 /// Unix seconds of a date as front matter writes one: `2024-03-05` or
@@ -95,15 +102,17 @@ pub fn parse_date(s: &str) -> Option<u64> {
         if z == "Z" || z == "z" {
             zone = Some(0);
         } else if !z.is_empty() {
-            let sign = match z.as_bytes()[0] {
-                b'+' => 1,
-                b'-' => -1,
-                _ => return None,
+            let (sign, z) = match z.strip_prefix('+') {
+                Some(z) => (1, z),
+                None => (-1, z.strip_prefix('-')?),
             };
-            let z = &z[1..];
+            // Sliced by bytes only once it is all ASCII digits (and a colon).
+            if !z.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+                return None;
+            }
             let (zh, zm) = match z.split_once(':') {
                 Some((a, b)) => (num(a, 1, 2)?, num(b, 2, 2)?),
-                None if z.len() == 4 => (num(&z[..2], 2, 2)?, num(&z[2..], 2, 2)?),
+                None if z.len() == 4 => (num(z.get(..2)?, 2, 2)?, num(z.get(2..)?, 2, 2)?),
                 None => (num(z, 1, 2)?, 0),
             };
             if zh > 14 || zm > 59 {
@@ -140,18 +149,50 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+static OFFSET_PROBE: std::sync::OnceLock<fn(i64) -> i64> = std::sync::OnceLock::new();
+
+/// How the app tells the core local time's distance from UTC, in seconds, at a
+/// unix moment (daylight saving time included); the core has no time-zone
+/// data of its own. Set once, at launch; later calls are ignored.
+///
+/// ```
+/// delu_doc::time::set_offset_probe(|_| 0);
+/// assert_eq!(delu_doc::time::civil(86_400), (1970, 1, 2, 0, 0));
+/// ```
+pub fn set_offset_probe(probe: fn(i64) -> i64) {
+    let _ = OFFSET_PROBE.set(probe);
+}
+
+/// Local time's distance from UTC, in seconds, now.
 pub fn local_offset() -> i64 {
+    offset_at(now() as i64)
+}
+
+/// Local time's distance from UTC, in seconds, at unix second `secs`: the
+/// app's probe, else the system's fallback.
+pub fn offset_at(secs: i64) -> i64 {
+    match OFFSET_PROBE.get() {
+        Some(probe) => probe(secs),
+        None => fallback_offset(secs),
+    }
+}
+
+/// The browser knows the zone at any moment; there is no `date` to run.
+#[cfg(target_family = "wasm")]
+fn fallback_offset(secs: i64) -> i64 {
+    let at = js_sys::Date::new_0();
+    at.set_time(secs as f64 * 1000.0);
+    -(at.get_timezone_offset() as i64) * 60
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn fallback_offset(_secs: i64) -> i64 {
     use std::sync::OnceLock;
     static OFF: OnceLock<i64> = OnceLock::new();
     *OFF.get_or_init(system_offset)
 }
 
-/// The browser knows the zone; there is no `date` to run.
-#[cfg(target_family = "wasm")]
-fn system_offset() -> i64 {
-    -(js_sys::Date::new_0().get_timezone_offset() as i64) * 60
-}
-
+/// Natively, until the app sets a probe: `date +%z`, once; UTC when it does not answer.
 #[cfg(not(target_family = "wasm"))]
 fn system_offset() -> i64 {
     // `date +%z` prints e.g. +0800.
@@ -174,7 +215,7 @@ fn system_offset() -> i64 {
             let m: i64 = digits.get(2..4)?.parse().ok()?;
             Some(sign * (h * 3600 + m * 60))
         })
-        .unwrap_or(8 * 3600)
+        .unwrap_or(0)
 }
 
 /// `format` with the local date and time of unix `secs` filled in, for the names quick notes
@@ -262,6 +303,11 @@ mod tests {
             "2024-03-05-06",
             "1969-12-31T00:00:00Z",
             "[2024-03-05]",
+            // A zone of other scripts: no slicing inside a character.
+            "2024-03-05 10:00 +中1",
+            "2024-03-05 10:00 -é12",
+            "2024-03-05 10:00 +1é",
+            "2024-03-05 10:00 +",
         ] {
             assert_eq!(parse_date(bad), None, "{bad}");
         }

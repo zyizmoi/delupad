@@ -1,6 +1,6 @@
 //! Scripted UI driver for development: `FDL_SCRIPT=steps.txt` replays input
 //! into the window and `shot <name>` saves PNGs of the window to `FDL_SHOTS`
-//! (default /tmp). One step per line:
+//! (default `target/shots` in the repo, never shared /tmp: A14-12). One step per line:
 //!   wait <ms> | key <keystroke> | type <text> | move x y | click x y |
 //!   dclick x y | rclick x y | drag x1 y1 x2 y2 | shot <name> | burst <name> n |
 //!   mods shift|cmd|alt|ctrl… (held for the mouse steps after it; `mods none` lets go) |
@@ -621,7 +621,7 @@ pub fn start(window: &mut Window, cx: &mut App) {
             // `burst name n`: n captures ~8ms apart, to catch transient frames.
             if cmd == "burst" {
                 let (name, n) = rest.trim().split_once(' ').unwrap_or((rest.trim(), "10"));
-                let dir = std::env::var("FDL_SHOTS").unwrap_or_else(|_| "/tmp".into());
+                let dir = shots_dir();
                 for i in 0..n.trim().parse().unwrap_or(10) {
                     let path = format!("{dir}/{name}-{i:02}.png");
                     let _ = handle.update(cx, |_, window, cx| capture(window, cx, &path));
@@ -1034,6 +1034,7 @@ thread_local! { static FRAME_INSTR: std::cell::Cell<u64> = const { std::cell::Ce
 /// time, does not depend on the core it ran on or on what else the machine is doing.
 fn instructions() -> u64 {
     #[cfg(target_os = "macos")]
+    // SAFETY: `buf` is a live 64-u64 stack buffer the call fills on success.
     unsafe {
         unsafe extern "C" {
             fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
@@ -1252,6 +1253,8 @@ mod native {
         extern "C" fn no_animation(_: &Object, _: Sel) -> isize {
             2
         } // NSWindowAnimationBehaviorNone
+        // SAFETY: each class is a live GPUI window class; the IMPs match the
+        // selectors' signatures and type encodings.
         unsafe {
             for name in ["GPUIWindow", "GPUIPanel"] {
                 let Some(cls) = Class::get(name) else {
@@ -1283,6 +1286,7 @@ mod native {
     pub fn no_nap() {
         // NSActivityUserInitiated | NSActivityLatencyCritical
         let options: u64 = 0x00FFFFFF | 0xFF00000000;
+        // SAFETY: processInfo is the singleton; the token is retained for the process lifetime.
         unsafe {
             let info: *mut Object = msg_send![class!(NSProcessInfo), processInfo];
             let reason: *mut Object =
@@ -1309,6 +1313,7 @@ mod native {
     /// the windows on the main display. The caller tries them until one stays
     /// visible (a sliver behind the Dock counts as occluded).
     pub fn park_candidates(ns_view: usize) -> Vec<CGPoint> {
+        // SAFETY: `ns_view` is this window's NSView; its window is live for the call.
         let w: CGRect = unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
             msg_send![win, frame]
@@ -1323,6 +1328,7 @@ mod native {
     /// the display's id and the top-left corner measured from that display's top-left.
     pub fn open_spot(ww: f64, wh: f64) -> Option<(u64, f64, f64)> {
         let (screen, o) = spots(ww, wh).into_iter().next()?;
+        // SAFETY: `screen` indexes the same screens list `spots` enumerated.
         unsafe {
             let list: *mut Object = msg_send![class!(NSScreen), screens];
             let sc: *mut Object = msg_send![list, objectAtIndex: screen];
@@ -1356,6 +1362,7 @@ mod native {
                 && a.origin.y < b.origin.y + b.size.height
                 && b.origin.y < a.origin.y + a.size.height
         }
+        // SAFETY: every index comes from this list's own count.
         unsafe {
             let list: *mut Object = msg_send![class!(NSScreen), screens];
             let n: usize = msg_send![list, count];
@@ -1396,6 +1403,7 @@ mod native {
     /// `place` with the origin given as the top-left corner in screen
     /// coordinates (y down from the main display's top).
     pub fn place_top_left(ns_view: usize, x: f64, y: f64) {
+        // SAFETY: `ns_view` is this window's NSView; its window is live for the call.
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
             let frame: CGRect = msg_send![win, frame];
@@ -1411,6 +1419,7 @@ mod native {
 
     pub fn place(ns_view: usize, origin: CGPoint) {
         behind(ns_view);
+        // SAFETY: `ns_view` is this window's NSView; its window is live for the call.
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
             let _: () = msg_send![win, setFrameOrigin: origin];
@@ -1421,6 +1430,7 @@ mod native {
     /// the main display is covered by another app: an occluded window gets no display-link
     /// ticks at all). No-op with fewer than two screens.
     pub fn place_second(ns_view: usize) {
+        // SAFETY: `count` is checked ≥ 2 before `objectAtIndex: 1`.
         unsafe {
             let view = ns_view as *mut Object;
             let win: *mut Object = msg_send![view, window];
@@ -1448,6 +1458,7 @@ mod native {
     /// `window.rs` opens with `orderFront` (no `makeKey`) when `focus` is false and keeps the
     /// normal level for ordinary windows (only popups and floating panels get another level).
     pub fn behind(ns_view: usize) {
+        // SAFETY: `ns_view` is this window's NSView; its window is live for the call.
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
             let _: () = msg_send![win, setLevel: 0isize]; // NSNormalWindowLevel
@@ -1463,6 +1474,7 @@ mod native {
     /// (a click, a key) makes it the active app. Windows still draw and take scripted input,
     /// which reaches the view directly, not through the window server.
     pub fn accessory() {
+        // SAFETY: sharedApplication is the AppKit singleton.
         unsafe {
             let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
             let _: bool = msg_send![app, setActivationPolicy: 1isize]; // NSApplicationActivationPolicyAccessory
@@ -1471,6 +1483,7 @@ mod native {
 
     /// Most of the window is past every display's edge (a sliver at most shows).
     pub fn off_screen(ns_view: usize) -> bool {
+        // SAFETY: `ns_view` is this window's NSView; indices come from this list's count.
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
             let w: CGRect = msg_send![win, frame];
@@ -1494,6 +1507,8 @@ mod native {
     /// Opts out of App Nap, which otherwise stretches timers to ~1s while
     /// the (unfocused, mostly off-screen) window is scripted.
     pub fn no_app_nap() {
+        // SAFETY: processInfo is the singleton; `text` is a live &str copied by
+        // initWithBytes, and the activity token is retained for the process lifetime.
         unsafe {
             let info: *mut Object = msg_send![class!(NSProcessInfo), processInfo];
             let reason: *mut Object = msg_send![class!(NSString), alloc];
@@ -1508,6 +1523,7 @@ mod native {
 
     pub fn is_visible(ns_view: usize) -> bool {
         const NS_WINDOW_OCCLUSION_STATE_VISIBLE: u64 = 1 << 1;
+        // SAFETY: `ns_view` is this window's NSView; its window is live for the call.
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
             let state: u64 = msg_send![win, occlusionState];
@@ -1523,11 +1539,13 @@ mod native {
             location: usize,
             length: usize,
         }
+        // SAFETY: NSRange is two NSUInteger fields, matching "{_NSRange=QQ}".
         unsafe impl objc::Encode for NSRange {
             fn encode() -> objc::Encoding {
                 unsafe { objc::Encoding::from_str("{_NSRange=QQ}") }
             }
         }
+        // SAFETY: `view` is this window's NSView; `text` is a live &str copied by initWithBytes.
         unsafe {
             let view = ns_view as *mut Object;
             let s: *mut Object = msg_send![class!(NSString), alloc];
@@ -1556,6 +1574,7 @@ mod native {
     /// Makes the window key in the active app, so the input method serves it.
     /// Only for IME checks: it takes focus from whatever the user is doing.
     pub fn activate(ns_view: usize) {
+        // SAFETY: the view's window and sharedApplication are live for the call.
         unsafe {
             let win: *mut Object = msg_send![ns_view as *mut Object, window];
             let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
@@ -1573,6 +1592,7 @@ mod native {
         let Some(code) = CODES.find(letter) else {
             return;
         };
+        // SAFETY: `view` is this window's NSView; `letter` is a live &str copied by initWithBytes.
         unsafe {
             let view = ns_view as *mut Object;
             let win: *mut Object = msg_send![view, window];
@@ -1603,6 +1623,8 @@ mod native {
     }
 
     pub fn send(ns_view: usize, kind: u64, x: f32, y: f32, clicks: i64) {
+        // SAFETY: `view` is this window's NSView; the events are fresh
+        // autoreleased NSEvents delivered once to the view.
         unsafe {
             let view = ns_view as *mut Object;
             let win: *mut Object = msg_send![view, window];
@@ -1933,7 +1955,7 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
             let mut it = rest.split_whitespace();
             let name = it.next().unwrap_or("desk").to_string();
             let margin: f64 = it.next().and_then(|m| m.parse().ok()).unwrap_or(48.);
-            let dir = std::env::var("FDL_SHOTS").unwrap_or_else(|_| "/tmp".into());
+            let dir = shots_dir();
             let path = format!("{dir}/{name}.png");
             match desk_grab(window, margin).and_then(|(w, h, mut px)| {
                 for p in px.as_chunks_mut::<4>().0 {
@@ -1949,7 +1971,7 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
         }
         "shot" => {
             let name = rest.trim().to_string();
-            let dir = std::env::var("FDL_SHOTS").unwrap_or_else(|_| "/tmp".into());
+            let dir = shots_dir();
             let path = format!("{dir}/{name}.png");
             match capture(window, cx, &path) {
                 Ok(()) => eprintln!("devtools: saved {path}"),
@@ -2015,6 +2037,17 @@ fn frame(window: &mut Window, cx: &mut App) -> anyhow::Result<(usize, usize, Vec
     grab(window)
 }
 
+/// Where `shot`/`burst`/`deskshot` PNGs go: `FDL_SHOTS`, or the repo's
+/// `target/shots` — never shared /tmp, where another user's files (and a
+/// screenshot of this window) would sit world-readable (A14-12).
+fn shots_dir() -> String {
+    if let Ok(d) = std::env::var("FDL_SHOTS") {
+        return d;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/shots");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.to_string_lossy().into_owned()
+}
 #[cfg(target_os = "macos")]
 fn capture(window: &mut Window, cx: &mut App, path: &str) -> anyhow::Result<()> {
     let (w, h, mut px) = frame(window, cx)?;
@@ -2035,22 +2068,24 @@ fn capture(window: &mut Window, cx: &mut App, path: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// The screen around the window (`margin` pt each side): the window and
-/// everything below it, as tightly packed BGRA.
+/// The window as it sits on screen, tightly packed BGRA. Only this window
+/// is captured (A14-12): the margin is ignored, so no other app's pixels
+/// land in the PNG.
 #[cfg(target_os = "macos")]
-fn desk_grab(window: &Window, margin: f64) -> anyhow::Result<(usize, usize, Vec<u8>)> {
+fn desk_grab(window: &Window, _margin: f64) -> anyhow::Result<(usize, usize, Vec<u8>)> {
     use core_graphics::geometry::{CGPoint, CGRect, CGSize};
     use core_graphics::window::{
         create_image, kCGWindowImageBestResolution, kCGWindowListOptionIncludingWindow,
-        kCGWindowListOptionOnScreenBelowWindow,
     };
     use objc::{class, msg_send, sel, sel_impl};
     let view = ns_view_of(window).ok_or_else(|| anyhow::anyhow!("not an AppKit window"))?
         as *mut objc::runtime::Object;
+    // SAFETY: `view` is this window's NSView; its window and the main
+    // screen are live for the call.
     let (number, frame, screen_h): (isize, CGRect, f64) = unsafe {
         let win: *mut objc::runtime::Object = msg_send![view, window];
-        let list: *mut objc::runtime::Object = msg_send![class!(NSScreen), screens];
-        let main: *mut objc::runtime::Object = msg_send![list, objectAtIndex: 0usize];
+        let list: *mut Object = msg_send![class!(NSScreen), screens];
+        let main: *mut Object = msg_send![list, objectAtIndex: 0usize];
         let screen: CGRect = msg_send![main, frame];
         (
             msg_send![win, windowNumber],
@@ -2060,15 +2095,12 @@ fn desk_grab(window: &Window, margin: f64) -> anyhow::Result<(usize, usize, Vec<
     };
     let top = screen_h - frame.origin.y - frame.size.height;
     let rect = CGRect::new(
-        &CGPoint::new(frame.origin.x - margin, top - margin),
-        &CGSize::new(
-            frame.size.width + 2. * margin,
-            frame.size.height + 2. * margin,
-        ),
+        &CGPoint::new(frame.origin.x, top),
+        &CGSize::new(frame.size.width, frame.size.height),
     );
     let img = create_image(
         rect,
-        kCGWindowListOptionOnScreenBelowWindow | kCGWindowListOptionIncludingWindow,
+        kCGWindowListOptionIncludingWindow,
         number as u32,
         kCGWindowImageBestResolution,
     )
@@ -2100,6 +2132,7 @@ fn grab(window: &Window) -> anyhow::Result<(usize, usize, Vec<u8>)> {
         anyhow::bail!("not an AppKit window")
     };
     let view = h.ns_view.as_ptr() as *mut objc::runtime::Object;
+    // SAFETY: `view` is the window's NSView from its handle, live for the call.
     let number: isize = unsafe {
         let ns_window: *mut objc::runtime::Object = msg_send![view, window];
         msg_send![ns_window, windowNumber]

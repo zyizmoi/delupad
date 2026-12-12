@@ -2,7 +2,7 @@ delu: a missing web font degrades to the app's own face instead of panicking (QA
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_web/src/text_system.rs b/crates/gpui_platform_web/src/text_system.rs
-index c16d7febafce69623557c7af8dfa1f227fb27caa..bf7802e41ae7ba43764af4c0962dc0c4f70fc6b8 100644
+index b8e2b88a48aea577ff55c7ca1a3e17eeef29a0ad..f6eaba2d247cb152064572ba9e4fa995a906e4f9 100644
 --- a/crates/gpui_platform_web/src/text_system.rs
 +++ b/crates/gpui_platform_web/src/text_system.rs
 @@ -21,6 +21,10 @@ pub(crate) struct WebTextSystem {

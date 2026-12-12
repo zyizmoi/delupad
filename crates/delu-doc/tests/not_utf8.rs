@@ -198,3 +198,31 @@ fn the_labels_are_the_ones_the_surfaces_show() {
     assert_eq!(NOT_UTF8_LABEL, "Not UTF-8 — left untouched");
     assert_eq!(NOT_UTF8_BADGE, "Not UTF-8");
 }
+
+/// C04-01: a note another app rewrote as UTF-16 while its history was open is not overwritten by a
+/// restore (or a pick) that read it as empty: the call fails and the bytes stay.
+#[test]
+fn restore_and_replace_leave_a_file_that_became_utf16() {
+    let mut lib = Lib::new(&[("Note.md", b"First.\n")]);
+    let id = lib
+        .store
+        .list()
+        .into_iter()
+        .find(|e| e.meta.rel == "Note.md")
+        .expect("listed")
+        .id;
+    assert!(lib.store.save_version_now(&id).expect("version"));
+    let name = lib.store.versions(&id)[0].name.clone();
+    let elsewhere = utf16("Elsewhere.\n");
+    lib.write("Note.md", &elsewhere);
+    assert!(lib.store.restore_version(&id, &name).is_err());
+    assert_eq!(
+        std::fs::read(lib.dir.join("Note.md")).expect("read"),
+        elsewhere
+    );
+    assert!(lib.store.replace_text(&id, "Picked.\n", "").is_err());
+    assert_eq!(
+        std::fs::read(lib.dir.join("Note.md")).expect("read"),
+        elsewhere
+    );
+}

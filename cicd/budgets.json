@@ -95,26 +95,26 @@
   "idle.cpu_pct.2k": {
     "max": 0.3,
     "status": "measured",
-    "source": "fork-history.md: 0.1 to 0.3 % (stated target is 0 %)",
-    "measured": 0.169
+    "source": "fork-history.md: 0.1 to 0.3 % (stated target is 0 %); measured 0.025 in main CI's perf-results/latest.json (11 Dec 2026, 20:30)",
+    "measured": 0.025
   },
   "idle.cpu_pct.15k": {
     "max": 0.5,
     "status": "proposed",
-    "source": "CONSTITUTION Article 2: < 0.5 % over 60 s",
-    "measured": null
+    "source": "CONSTITUTION Article 2: < 0.5 % over 60 s; measured 0.023 in main CI's perf-results/latest.json (11 Dec 2026, 20:30)",
+    "measured": 0.023
   },
   "idle.cpu_pct.hidden": {
     "max": 0.1,
     "status": "proposed",
-    "source": "CONSTITUTION Article 2",
-    "measured": 0.201
+    "source": "CONSTITUTION Article 2; measured 0.021 in main CI's perf-results/latest.json (11 Dec 2026, 20:30)",
+    "measured": 0.021
   },
   "idle.footprint_mib.2k": {
     "max": 150,
     "status": "stated",
-    "source": "BRIEF §7 idle memory < 150 MB at 5k notes",
-    "measured": 148.9
+    "source": "BRIEF §7 idle memory < 150 MB at 5k notes; measured 74.3 in main CI's perf-results/latest.json (11 Dec 2026, 20:30)",
+    "measured": 74.3
   },
   "idle.footprint_mib.15k": {
     "max": 300,
@@ -125,8 +125,8 @@
   "idle.wakeups_per_s": {
     "max": 5,
     "status": "measured",
-    "source": "CONSTITUTION Article 2 timers and wake-ups while idle (target 0 recurring; one notify watcher costs about 2/s while calm). Measured 10 Dec 2026: max 2.42/s over the visible and hidden samples of the 2k and 15k idle scenes (tools/perf/idle_probe.py rusage wake-ups); guardrail at about twice that",
-    "measured": 2.42
+    "source": "CONSTITUTION Article 2 timers and wake-ups while idle (target 0 recurring; one notify watcher costs about 2/s while calm). Measured 10 Dec 2026: max 2.42/s over the visible and hidden samples of the 2k and 15k idle scenes (tools/perf/idle_probe.py rusage wake-ups); guardrail at about twice that; measured 1.97 in main CI's perf-results/latest.json (11 Dec 2026, 20:30)",
+    "measured": 1.97
   },
   "idle.settle_seconds.2k": {
     "max": 75,
@@ -320,7 +320,7 @@
   "ai.precision": {
     "min": 0.85,
     "status": "proposed",
-    "source": "CONSTITUTION Article 3, a target: 0.826 on 4 Dec 2026 (deepseek low, app mode, all 90)",
+    "source": "CONSTITUTION Article 3, a target: 0.826 on 4 Dec 2026 (deepseek low, app mode, all 90). Produced by hand with the delu-evals suite (crates/delu-evals report, precision), not by any perf DAG, so tools/perf/perf_run.py never sees it; a min budget, not a max",
     "measured": 0.826
   },
   "ai.hard_negative_false_alarm_rate": {

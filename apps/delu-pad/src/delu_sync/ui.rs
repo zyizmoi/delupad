@@ -465,9 +465,17 @@ impl Workspace {
             let host = host_of(&p.remote);
             let token_host = host.clone().unwrap_or_else(|| "the host".to_owned());
             let remote_note = match &host {
-                Some(h) if p.remote.trim_start().starts_with("http://") => format!(
-                    "Plain http sends your notes and token unencrypted. Use https. {h} receives this folder, including .delu/, when sync runs."
-                ),
+                // Sync refuses plain http and git:// (they would send the notes and the token
+                // unencrypted); the note says so before the first sync fails.
+                Some(h)
+                    if ["http://", "git://"]
+                        .iter()
+                        .any(|s| p.remote.trim_start().to_ascii_lowercase().starts_with(s)) =>
+                {
+                    format!(
+                        "{h} would get your notes and token unencrypted, so sync will not use this address. Use an https or ssh address."
+                    )
+                }
                 Some(h) => format!(
                     "{h} \u{b7} the host receives this folder, including .delu/, when sync runs."
                 ),

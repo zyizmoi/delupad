@@ -1464,6 +1464,9 @@ impl Workspace {
 /// mouth instead and the tray steps back.
 pub(crate) struct FileDrop {
     paths: Vec<std::path::PathBuf>,
+    /// Per-path kind at drag start (0 other, 1 dir, 2 markdown, 3 DocxXML):
+    /// classified once here, never re-stated per move or frame (A13-10).
+    kinds: Vec<u8>,
     md: usize,
     xml: usize,
     dirs: usize,
@@ -1499,19 +1502,26 @@ const ART_H: f32 = 168.;
 impl FileDrop {
     fn new(paths: Vec<std::path::PathBuf>) -> Self {
         let (mut md, mut xml, mut dirs, mut other) = (0, 0, 0, 0);
+        let mut kinds = Vec::with_capacity(paths.len());
         for p in &paths {
-            if p.fs_is_dir() {
+            let kind = if p.fs_is_dir() {
                 dirs += 1;
+                1
             } else if crate::local_files::is_markdown_path(p) {
                 md += 1;
+                2
             } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xml")) {
                 xml += 1;
+                3
             } else {
                 other += 1;
-            }
+                0
+            };
+            kinds.push(kind);
         }
         Self {
             paths,
+            kinds,
             md,
             xml,
             dirs,
@@ -1620,7 +1630,19 @@ impl Workspace {
             }
             return;
         }
-        let paths = ev.drag(cx).paths().to_vec();
+        // The path list is cloned only when a drop starts (A13-10): later
+        // moves reuse the FileDrop's own copy.
+        let fresh = self
+            .folder_page
+            .folders
+            .file_drop
+            .as_ref()
+            .is_none_or(|d| d.landed.is_some());
+        let paths = if fresh {
+            ev.drag(cx).paths().to_vec()
+        } else {
+            Vec::new()
+        };
         self.file_drag_at(ev.event.position, paths, cx);
     }
 
@@ -1748,12 +1770,9 @@ impl Workspace {
         let paths: Vec<_> = d
             .paths
             .iter()
-            .filter(|p| {
-                p.fs_is_dir()
-                    || crate::local_files::is_markdown_path(p)
-                    || p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xml"))
-            })
-            .cloned()
+            .zip(&d.kinds)
+            .filter(|(_, kind)| **kind != 0)
+            .map(|(p, _)| p.clone())
             .collect();
         if !paths.is_empty() {
             self.import_paths(&paths, target, false, window, cx);
@@ -1930,14 +1949,17 @@ impl Workspace {
         };
         let tag = d.tag();
         // The front paper's name: the first file of the kind it shows.
+        let want = match tag {
+            Some("MD") => 2,
+            Some(_) => 3,
+            None => 1,
+        };
         let first = d
             .paths
             .iter()
-            .find(|p| match tag {
-                Some("MD") => crate::local_files::is_markdown_path(p),
-                Some(_) => p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xml")),
-                None => p.fs_is_dir(),
-            })
+            .zip(&d.kinds)
+            .find(|(_, kind)| **kind == want)
+            .map(|(p, _)| p)
             .or(d.paths.first())
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())

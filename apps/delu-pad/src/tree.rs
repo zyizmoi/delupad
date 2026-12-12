@@ -208,6 +208,22 @@ fn one_top(mut keys: impl Iterator<Item = Option<String>>) -> Option<String> {
         .then_some(first)
 }
 
+/// The 移动到 dialog's per-generation cache (A13-05): the tree, hidden set
+/// and lowered folder titles rebuilt only when the entries or the expanded
+/// set change, not every frame the dialog renders.
+struct MoveCache {
+    generation: u64,
+    expanded: HashSet<String>,
+    hidden: HashSet<String>,
+    /// Parents with at least one child the dialog does not hide (a chevron).
+    has_kids: HashSet<String>,
+    /// [`Workspace::move_rows`] as (entry index, depth).
+    rows: Vec<(usize, usize)>,
+    /// Folder entries as (entry index, lowercase display title), for the
+    /// query branch.
+    lowered: Vec<(usize, String)>,
+}
+
 /// The 移动到 dialog.
 pub struct MoveDialog {
     /// Pages being moved (each with its subtree).
@@ -219,6 +235,7 @@ pub struct MoveDialog {
     pub search: Entity<TextField>,
     pub scroll: ScrollHandle,
     _subs: Vec<Subscription>,
+    cache: std::cell::RefCell<Option<MoveCache>>,
 }
 
 impl Workspace {
@@ -482,6 +499,7 @@ impl Workspace {
             search,
             scroll: ScrollHandle::new(),
             _subs: subs,
+            cache: Default::default(),
         });
         cx.notify();
     }
@@ -586,11 +604,66 @@ impl Workspace {
     /// The 移动到 dialog: where the pages are from on the left, the top-level folders' trees
     /// on the right (no 我的文档 above them: each top-level folder is a place of its own).
     /// Delu Pad selection fills, a 30pt search field, the modal buttons.
-    pub(crate) fn render_move_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let dlg = self.move_dlg.as_ref()?;
+    /// Builds the dialog's cache for the current entries generation and
+    /// expanded set (A13-05): one tree build per change, not per frame.
+    fn build_move_cache(&self, dlg: &MoveDialog, generation: u64) -> MoveCache {
         let tree = Tree::new(&self.entries);
-        let from = self.move_source(&dlg.ids).map(|k| self.folder_name(&k));
         let hidden: HashSet<String> = dlg.ids.iter().flat_map(|id| tree.subtree(id)).collect();
+        let by_id: HashMap<&str, usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.id.as_str(), i))
+            .collect();
+        let rows = self
+            .move_rows(&tree, &dlg.expanded)
+            .into_iter()
+            .filter_map(|(e, depth)| by_id.get(e.id.as_str()).map(|&ix| (ix, depth)))
+            .collect();
+        let has_kids: HashSet<String> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                tree.children(Some(&e.id))
+                    .iter()
+                    .any(|c| !hidden.contains(&c.id))
+            })
+            .map(|e| e.id.clone())
+            .collect();
+        let lowered = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.meta.folder.is_some())
+            .map(|(i, e)| (i, display_title(&e.title).to_lowercase()))
+            .collect();
+        MoveCache {
+            generation,
+            expanded: dlg.expanded.clone(),
+            hidden,
+            has_kids,
+            rows,
+            lowered,
+        }
+    }
+
+    pub(crate) fn render_move_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let generation = self.entries.generation();
+        {
+            let dlg = self.move_dlg.as_ref()?;
+            let mut cache = dlg.cache.borrow_mut();
+            if cache
+                .as_ref()
+                .is_none_or(|c| c.generation != generation || c.expanded != dlg.expanded)
+            {
+                *cache = Some(self.build_move_cache(dlg, generation));
+            }
+        }
+        let dlg = self.move_dlg.as_ref()?;
+        let cache = dlg.cache.borrow();
+        let cache = cache.as_ref()?;
+        let from = self.move_source(&dlg.ids).map(|k| self.folder_name(&k));
+        let hidden = &cache.hidden;
         let q = dlg.search.read(cx).text.trim().to_lowercase();
         let border = crate::design::color::border();
 
@@ -690,14 +763,14 @@ impl Workspace {
         );
         if q.is_empty() {
             // The top-level folders' rows (`top_row`) are the tree's first level.
-            for (e, depth) in self.move_rows(&tree, &dlg.expanded) {
+            for &(ix, depth) in &cache.rows {
+                let Some(e) = self.entries.get(ix) else {
+                    continue;
+                };
                 if hidden.contains(&e.id) || e.meta.folder.is_none() {
                     continue;
                 }
-                let kids = tree
-                    .children(Some(&e.id))
-                    .iter()
-                    .any(|c| !hidden.contains(&c.id));
+                let kids = cache.has_kids.contains(&e.id);
                 let open = dlg.expanded.contains(&e.id);
                 let (pick, toggle) = (e.id.clone(), e.id.clone());
                 list = list.child(
@@ -753,14 +826,12 @@ impl Workspace {
                 );
             }
         } else {
-            let hits: Vec<&Entry> = self
-                .entries
+            let hits: Vec<&Entry> = cache
+                .lowered
                 .iter()
-                .filter(|e| {
-                    e.meta.folder.is_some()
-                        && !hidden.contains(&e.id)
-                        && display_title(&e.title).to_lowercase().contains(&q)
-                })
+                .filter(|(_, lower)| lower.contains(&q))
+                .filter_map(|&(ix, _)| self.entries.get(ix))
+                .filter(|e| !hidden.contains(&e.id))
                 .collect();
             if hits.is_empty() {
                 list = list.child(

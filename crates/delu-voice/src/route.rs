@@ -4,7 +4,7 @@
 //! options the app built; the output types hold indexes, enums and numbers, never a string the
 //! model wrote. The reason line of each option is a quote from the user's own note.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use delu_ai::{ChoiceAnswer, ChoiceOption, ChoiceQuestion};
 use delu_embed::Embedder;
@@ -148,15 +148,6 @@ impl Suggestion {
     pub fn p1(&self) -> f32 {
         self.options.first().map_or(0.0, |o| o.p)
     }
-
-    /// The folder for a new note: the top note option's folder (past filings and meaning decide the
-    /// order), else the root.
-    pub fn new_note_folder(&self) -> &str {
-        self.options
-            .iter()
-            .find(|o| matches!(o.target, Target::Note(_)))
-            .map_or("", |o| o.folder.as_str())
-    }
 }
 
 fn recency(now_ms: i64, modified_ms: i64) -> f32 {
@@ -194,29 +185,50 @@ pub fn suggest_weighted(
     let max_past = ctx.past.iter().map(|p| p.1).max().unwrap_or(0).max(1) as f32;
 
     // Graph: notes linked to or from one of the three closest notes share a part of its score.
-    let top3: Vec<(&NoteText, f32)> = hits
+    // The three notes' link targets are parsed once here; a candidate's own links are parsed
+    // only when it is relevant without a meaning hit (see the loop), never for the whole library.
+    let top3: Vec<TopNote<'_>> = hits
         .iter()
         .take(3)
-        .map(|h| (eligible[h.note], h.meaning))
+        .filter_map(|h| {
+            let o = eligible.get(h.note)?;
+            Some(TopNote {
+                key: &o.key,
+                meaning: h.meaning,
+                title: flat(&o.title),
+                targets: links(&o.body).iter().map(|l| flat(&l.target)).collect(),
+            })
+        })
         .collect();
     let linked = |n: &NoteText| -> f32 {
+        let others: Vec<&TopNote<'_>> = top3.iter().filter(|o| *o.key != n.key).collect();
+        if others.is_empty() {
+            return 0.0;
+        }
         let mine = flat(&n.title);
-        top3.iter()
-            .filter(|(o, _)| o.key != n.key)
-            .map(|(o, m)| {
-                let to = links(&o.body).iter().any(|l| flat(&l.target) == mine);
-                let from = links(&n.body)
-                    .iter()
-                    .any(|l| flat(&l.target) == flat(&o.title));
-                if to || from { 0.5 * m } else { 0.0 }
+        let own: HashSet<String> = links(&n.body).iter().map(|l| flat(&l.target)).collect();
+        others
+            .iter()
+            .map(|o| {
+                let to = o.targets.contains(&mine);
+                let from = own.contains(&o.title);
+                if to || from { 0.5 * o.meaning } else { 0.0 }
             })
             .fold(0.0, f32::max)
     };
+    // How many notes use each tag (ASCII case folded), counted once for the library.
+    let mut tag_counts: HashMap<String, usize> = HashMap::new();
+    for n in &eligible {
+        let own: HashSet<String> = n.tags.iter().map(|x| x.to_ascii_lowercase()).collect();
+        for tag in own {
+            *tag_counts.entry(tag).or_default() += 1;
+        }
+    }
     let tag_use = |tag: &str| -> f32 {
-        let used = eligible
-            .iter()
-            .filter(|n| n.tags.iter().any(|x| x.eq_ignore_ascii_case(tag)))
-            .count();
+        let used = tag_counts
+            .get(&tag.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0);
         used as f32 / eligible.len().max(1) as f32
     };
 
@@ -239,7 +251,8 @@ pub fn suggest_weighted(
             open,
             continuing,
             recency: recency(ctx.now_ms, n.modified_ms),
-            graph: if hit.is_some() { 0.0 } else { linked(n) },
+            // Filled in below, only for a relevant note (it never makes a note relevant).
+            graph: 0.0,
             past: ctx
                 .past
                 .iter()
@@ -252,6 +265,10 @@ pub fn suggest_weighted(
         if !relevant {
             continue;
         }
+        let signals = Signals {
+            graph: if hit.is_some() { 0.0 } else { linked(n) },
+            ..signals
+        };
         cands.push(ScoredOption {
             target: Target::Note(n.key.clone()),
             p: signals.score(weights),
@@ -295,6 +312,14 @@ pub fn suggest_weighted(
         band,
         with_model: false,
     }
+}
+
+/// One of the three closest notes, with its flattened title and link targets.
+struct TopNote<'a> {
+    key: &'a NoteKey,
+    meaning: f32,
+    title: String,
+    targets: HashSet<String>,
 }
 
 fn key_of(o: &ScoredOption) -> String {
@@ -533,6 +558,42 @@ mod tests {
             None,
         );
         assert_eq!(s.options[0].title, "Parking minimums");
+    }
+
+    #[test]
+    fn a_relevant_note_linked_from_a_close_note_gets_the_graph_signal() {
+        let mut lib = library();
+        lib[0].body.push_str("\nSee [[Garden soil]].\n");
+        let ctx = RouteContext {
+            open_note: Some(NoteKey::new("soil.md")),
+            ..RouteContext::default()
+        };
+        let s = suggest(
+            &voice("rent caps cut the supply of housing and landlords stop building"),
+            &lib,
+            &ctx,
+            None,
+        );
+        let soil = s
+            .options
+            .iter()
+            .find(|o| o.title == "Garden soil")
+            .expect("the open note is an option");
+        assert_eq!(soil.signals.meaning, 0.0);
+        assert!(soil.signals.graph > 0.0, "{:?}", soil.signals);
+        // Without the link there is no graph signal.
+        let s = suggest(
+            &voice("rent caps cut the supply of housing and landlords stop building"),
+            &library(),
+            &ctx,
+            None,
+        );
+        let soil = s
+            .options
+            .iter()
+            .find(|o| o.title == "Garden soil")
+            .expect("soil");
+        assert_eq!(soil.signals.graph, 0.0);
     }
 
     #[test]

@@ -10,10 +10,10 @@ Verified on emulator-5554: ten fast Back-and-tap cycles reopen the keyboard 10 o
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index 37de76bbae8157521cbee0659e5942649b6601bd..3bae5a7612fe544b93163672f2622589ef793695 100644
+index 3cc300224bcae2b8132a5aa463d9aca1c0ecb573..612e424a5d4cb931dae433096d251e8d12117823 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
-@@ -98,13 +98,34 @@ struct WindowState {
+@@ -102,13 +102,34 @@ struct WindowState {
      /// echo: when we apply an edit and Android re-broadcasts the resulting
      /// state, the broadcast matches `last_ime_state` and we drop it.
      last_ime_state: Option<TextInputStateSnapshot>,
@@ -52,7 +52,7 @@ index 37de76bbae8157521cbee0659e5942649b6601bd..3bae5a7612fe544b93163672f2622589
      /// Whether the app would handle the system Back action (navigation depth > 0).
      back_enabled: bool,
      /// Whether frames drawn now are shown (a surface is alive).
-@@ -240,6 +261,10 @@ impl AndroidWindow {
+@@ -244,6 +265,10 @@ impl AndroidWindow {
                  gpu_specs: None,
                  last_ime_state: None,
                  keyboard_visible: false,
@@ -63,7 +63,7 @@ index 37de76bbae8157521cbee0659e5942649b6601bd..3bae5a7612fe544b93163672f2622589
                  focused_field_bottom_y: None,
                  insets: WindowInsets::default(),
                  back_enabled: false,
-@@ -512,10 +537,32 @@ impl AndroidWindow {
+@@ -516,10 +541,32 @@ impl AndroidWindow {
              self.state.borrow_mut().last_ime_state = Some(snapshot);
              return;
          };
@@ -98,7 +98,7 @@ index 37de76bbae8157521cbee0659e5942649b6601bd..3bae5a7612fe544b93163672f2622589
          let new_compose = state
              .compose_region
              .as_ref()
-@@ -679,6 +726,34 @@ impl AndroidWindow {
+@@ -683,6 +730,34 @@ impl AndroidWindow {
          self.state.borrow_mut().input_handler.take()
      }
  
@@ -133,7 +133,7 @@ index 37de76bbae8157521cbee0659e5942649b6601bd..3bae5a7612fe544b93163672f2622589
      /// Sync the soft-keyboard visibility with whatever input handler the
      /// last fully-drawn frame ended up registering. Called once per
      /// run-loop iteration from `AndroidPlatform::run`, *after*
-@@ -686,8 +761,6 @@ impl AndroidWindow {
+@@ -690,8 +765,6 @@ impl AndroidWindow {
      /// `take → draw → set` cycle. Without this debouncer the IME would
      /// pop and dismiss on every frame.
      pub(crate) fn reconcile_keyboard(&self) {
@@ -142,7 +142,7 @@ index 37de76bbae8157521cbee0659e5942649b6601bd..3bae5a7612fe544b93163672f2622589
          // Drain the widget-supplied IME descriptor every iteration so that
          // focus-switching between e.g. a text field and a number field
          // updates the keyboard layout even when the IME was already up
-@@ -695,6 +768,23 @@ impl AndroidWindow {
+@@ -699,6 +772,23 @@ impl AndroidWindow {
          let Some(app) = super::android_app() else {
              return;
          };
@@ -166,7 +166,7 @@ index 37de76bbae8157521cbee0659e5942649b6601bd..3bae5a7612fe544b93163672f2622589
          let requested = self
              .state
              .borrow_mut()
-@@ -723,6 +813,12 @@ impl AndroidWindow {
+@@ -727,6 +817,12 @@ impl AndroidWindow {
                  app.set_ime_editor_info(input_type, action, options);
              }
              app.show_soft_input(false);
@@ -179,7 +179,7 @@ index 37de76bbae8157521cbee0659e5942649b6601bd..3bae5a7612fe544b93163672f2622589
              // Sync the IME's view of the editor with what the input handler
              // thinks is current. Without this the IME starts with an empty
              // buffer and the first delta would replace position 0 — even if
-@@ -1093,12 +1189,32 @@ impl PlatformWindow for AndroidWindow {
+@@ -1097,12 +1193,32 @@ impl PlatformWindow for AndroidWindow {
  
      fn show_soft_keyboard(&self) {
          if let Some(app) = super::android_app() {

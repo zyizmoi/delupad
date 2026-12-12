@@ -86,9 +86,78 @@ fn a_worse_report_is_a_regression_and_a_missing_metric_too() {
     assert_eq!(missing.regressions(&base, 0.02), ["areas.ari: missing"]);
 }
 
+/// The committed baseline names exactly the metrics the run measures. An entry for a metric with
+/// nothing to measure (`relations.same_question` once) fails the CI compare as missing; a measured
+/// metric the baseline lacks would pass unjudged.
+#[test]
+fn the_baseline_names_exactly_the_measured_metrics() {
+    let mut i = input();
+    i.api_source = Some(reader_sources());
+    let r = run_graph(&i).unwrap();
+    let base: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/results/baseline-graph.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let want: std::collections::BTreeSet<&str> = base["metrics"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let got: std::collections::BTreeSet<&str> = r.metrics.keys().map(String::as_str).collect();
+    assert_eq!(got, want);
+}
+
 #[test]
 fn a_gold_row_naming_an_unknown_note_is_an_error() {
     let mut i = input();
     i.gold = parse_gold(r#"{"kind":"link","a":"nope.md","b":"also-nope.md"}"#).unwrap();
     assert!(run_graph(&i).is_err());
+}
+
+/// Every `.rs` file of every crate the reader reaches, joined: the scan the CLI defaults to.
+fn reader_sources() -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut src = String::new();
+    for c in [
+        "delu-graph",
+        "delu-md",
+        "delu-ai",
+        "delu-reader",
+        "delu-annot",
+        "delu-core",
+    ] {
+        sources(&root.join("crates").join(c).join("src"), &mut src);
+    }
+    src
+}
+
+/// Every `.rs` file under `dir`, joined.
+fn sources(dir: &Path, out: &mut String) {
+    let mut es: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    es.sort();
+    for p in es {
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|e| e == "rs") {
+            out.push_str(&std::fs::read_to_string(&p).unwrap());
+            out.push('\n');
+        }
+    }
+}
+
+#[test]
+fn no_crate_the_reader_reaches_has_a_public_api_that_writes_its_words_into_a_note() {
+    let src = reader_sources();
+    assert_eq!(delu_evals::api_violations(&src), Vec::<String>::new());
+    let mut i = input();
+    i.api_source = Some(src);
+    let r = run_graph(&i).unwrap();
+    assert_eq!(r.metrics["no_write.violations"].value, 0.0);
 }

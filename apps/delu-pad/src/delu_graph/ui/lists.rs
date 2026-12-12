@@ -1040,6 +1040,7 @@ fn group_tensions(
         ep.note()
             .map_or_else(String::new, |k| k.as_str().to_owned())
     };
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut groups: Vec<(String, TensionGroup)> = Vec::new();
     for t in list {
         let areas = t.areas.map(|(a, b)| (a.0, b.0));
@@ -1070,9 +1071,10 @@ fn group_tensions(
                 )
             }
         };
-        if let Some((_, g)) = groups.iter_mut().find(|(k, _)| *k == key) {
-            g.items.push(t.clone());
+        if let Some(&i) = at.get(&key) {
+            groups[i].1.items.push(t.clone());
         } else {
+            at.insert(key.clone(), groups.len());
             groups.push((
                 key,
                 TensionGroup {

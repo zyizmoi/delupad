@@ -87,6 +87,19 @@ steps:
     description: no host outside cicd/network-allowlist.txt in the shipped sources (cargo xtask guard network)
     run: 'scripts/xtask.sh guard network'
 
+  # vendor/gpui/crates is upstream at vendor/gpui/upstream.toml's rev plus vendor/gpui/patches, and nothing else:
+  # an edit there that was not saved as a patch fails here. It reads the upstream clone in ~/.cache/delu-pad/gpui
+  # (DELU_GPUI_DIR) and fetches the pinned rev only when the cache lacks it.
+  - name: vendor-check
+    depends: xtask-build
+    description: vendor/gpui/crates matches upstream plus the patch series (cargo xtask vendor check)
+    run: 'scripts/xtask.sh vendor check'
+
+  - name: patches
+    depends: xtask-build
+    description: every [patch.crates-io] entry of the root Cargo.toml is used, so a vendored fix is what the build links (cargo xtask guard patches)
+    run: 'scripts/xtask.sh guard patches'
+
   - name: big-files
     depends: xtask-build
     description: no new tracked file over 1 MB unless cicd/budgets.json lists it (cargo xtask guard size)
@@ -129,6 +142,20 @@ steps:
     description: the build-time dev proxy port reaches the page, the CSP and the scripts without binding (scripts/tests/proxy-port.test.sh)
     run: 'scripts/tests/proxy-port.test.sh'
 
+  # Off the build path: nothing depends on it, so the compile-heavy steps do not wait for it.
+  - name: script-tests
+    description: the script self-tests (just test-scripts) - the Python unit tests in scripts/tests (size-gate, token-report) and tools/perf (perf_run, idle_probe), the Pixel lock and clean-agents in throwaway repos; no phone, no build
+    run: |
+      python3 -m unittest discover -s scripts/tests -p '*_test.py'
+      python3 -m unittest discover -s tools/perf -p 'test_*.py'
+      zsh scripts/test-pixel-lock.sh
+      scripts/test-clean-agents.sh
+      scripts/test-clean-agents-auto.sh
+
+  - name: android-ime-host
+    description: the Android IME edit helpers' unit tests on the host (vendor/gpui android/ime_edit.rs via plain rustc, about 2 s; no NDK, no device), including the check that window.rs logs no note text
+    run: 'scripts/test-android-ime.sh'
+
   - name: deny
     description: licences, bans and sources of every dependency (cargo deny check bans licenses sources; deny.toml)
     run: 'cargo deny check bans licenses sources'
@@ -142,7 +169,7 @@ steps:
         expected: "full"
     continue_on:
       skipped: true
-    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, demo-seed, check-shell, proxy-port, deny]
+    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, vendor-check, patches, big-files, secrets, check-screenshots, check-links, demo-seed, check-shell, proxy-port, deny]
     run: 'cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings'
 
   # Everything below depends only on the gates. max_active_steps caps how many run at once; the file order is the order
@@ -233,14 +260,15 @@ steps:
     run: 'cargo build -p delu-pad --locked --features dev-keys'
 
   # The app compiled for Android with the APK build's target, profile and features: a cfg break on
-  # that target alone (nav_history.rs once) is invisible to app-build and the wasm steps. The script
-  # prints a notice and passes where the NDK, cargo-ndk or the target is missing, so this step never
-  # makes CI unusable on a machine without an Android toolchain.
+  # that target alone (nav_history.rs once) is invisible to app-build and the wasm steps. Run by hand,
+  # the script passes with a notice where the NDK, cargo-ndk or the target is missing; here
+  # DELU_ANDROID_CHECK_REQUIRED=1 makes a missing toolchain fail the step, so the gate cannot go green
+  # having compiled nothing (repo review I03-14).
   - name: app-check-android
-    description: the app compiles for aarch64-linux-android as the APK build targets it (zsh scripts/android-check.sh; passes with a notice without an NDK)
+    description: the app compiles for aarch64-linux-android as the APK build targets it (zsh scripts/android-check.sh; a missing NDK, cargo-ndk or target fails the step)
     depends: clippy
     timeout_sec: 5400
-    run: 'zsh scripts/android-check.sh'
+    run: 'DELU_ANDROID_CHECK_REQUIRED=1 zsh scripts/android-check.sh'
 
   # The app's clippy gates: the native lint over every app target, and the wasm32 build of delu-pad (web).
   # The pre-merge gate runs all three; post-gate mode skips them.

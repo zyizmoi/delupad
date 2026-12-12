@@ -6,10 +6,7 @@ use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
 pub fn html_to_blocks(html: &str) -> Vec<Block> {
-    let Ok(dom) = html5ever::parse_document(RcDom::default(), Default::default())
-        .from_utf8()
-        .read_from(&mut html.as_bytes())
-    else {
+    let Some(dom) = parse_html(html) else {
         return vec![];
     };
     let root = find(&dom.document, "body").unwrap_or_else(|| dom.document.clone());
@@ -18,6 +15,58 @@ pub fn html_to_blocks(html: &str) -> Vec<Block> {
     // Markdown typed into another app's rich text still converts (inline).
     if !has_class(&dom.document, "lark-doc") {
         reparse_markdown(&mut out);
+    }
+    out
+}
+
+/// Deeper than this, an element's descendants are read as their text alone: every walk over
+/// the tree below recurses once per level, and a stack overflow aborts the app (C06-01).
+const MAX_HTML_DEPTH: usize = 64;
+
+/// `html` as a tree no deeper than `MAX_HTML_DEPTH` elements.
+fn parse_html(html: &str) -> Option<RcDom> {
+    let dom = html5ever::parse_document(RcDom::default(), Default::default())
+        .from_utf8()
+        .read_from(&mut html.as_bytes())
+        .ok()?;
+    flatten_deep(&dom.document);
+    Some(dom)
+}
+
+/// Replaces what lies below `MAX_HTML_DEPTH` with its text, without recursing.
+fn flatten_deep(root: &Handle) {
+    let mut stack = vec![(root.clone(), 0usize)];
+    while let Some((n, d)) = stack.pop() {
+        if d < MAX_HTML_DEPTH {
+            stack.extend(n.children.borrow().iter().map(|c| (c.clone(), d + 1)));
+            continue;
+        }
+        let deep = n
+            .children
+            .borrow()
+            .iter()
+            .any(|c| matches!(c.data, NodeData::Element { .. }));
+        if deep {
+            let text = markup5ever_rcdom::Node::new(NodeData::Text {
+                contents: std::cell::RefCell::new(text_below(&n).as_str().into()),
+            });
+            text.parent.set(Some(std::rc::Rc::downgrade(&n)));
+            // (the old subtree drops without recursing: `markup5ever_rcdom::Node`'s own `Drop`)
+            *n.children.borrow_mut() = vec![text];
+        }
+    }
+}
+
+/// The text under `n` in document order, scripts and styles left out, without recursing.
+fn text_below(n: &Handle) -> String {
+    let mut out = String::new();
+    let mut stack: Vec<Handle> = n.children.borrow().iter().rev().cloned().collect();
+    while let Some(c) = stack.pop() {
+        match &c.data {
+            NodeData::Text { contents } => out.push_str(&contents.borrow()),
+            NodeData::Element { .. } if tag(&c).is_some_and(|t| SKIP.contains(&t.as_str())) => {}
+            _ => stack.extend(c.children.borrow().iter().rev().cloned()),
+        }
     }
     out
 }
@@ -311,6 +360,10 @@ fn inline_ctx(n: &Handle, t: &str, st: &[(String, String)], ctx: &Ctx) -> Ctx {
 fn parse_color(v: &str) -> Option<(u8, u8, u8, f32)> {
     let v = v.trim().trim_end_matches("!important").trim();
     if let Some(h) = v.strip_prefix('#') {
+        // (sliced by bytes below: `#日日` is six bytes but no colour)
+        if !h.is_ascii() {
+            return None;
+        }
         let x = |s: &str| u8::from_str_radix(s, 16).ok();
         return match h.len() {
             3 => {
@@ -884,15 +937,15 @@ fn col_widths(table: &Handle, trs: &[(Handle, bool)], ncols: usize) -> Vec<f32> 
             _ => {}
         }
     }
-    let mut i = 0;
+    let mut i: usize = 0;
     for col in &cols {
         let span: usize = attr(col, "span").and_then(|s| s.parse().ok()).unwrap_or(1);
-        for _ in 0..span {
-            if let Some(x) = w.get_mut(i) {
-                *x = width_px(col);
-            }
-            i += 1;
+        // (only the table's own columns: a span of 2^64 would loop that many times)
+        let px = width_px(col);
+        for x in w.iter_mut().skip(i).take(span) {
+            *x = px;
         }
+        i = i.saturating_add(span);
     }
     if let Some((tr, _)) = trs.first() {
         let mut c = 0;
@@ -912,7 +965,7 @@ fn col_widths(table: &Handle, trs: &[(Handle, bool)], ncols: usize) -> Vec<f32> 
             {
                 *x = width_px(td);
             }
-            c += span;
+            c = c.saturating_add(span);
         }
     }
     w.into_iter()
@@ -933,6 +986,8 @@ fn table(n: &Handle, ctx: &Ctx) -> Option<Block> {
     }
     let mut trs = vec![];
     rows_of(n, &mut trs, false);
+    trs.truncate(Table::MAX_CELLS);
+    let max_cols = Table::col_budget(trs.len());
     let mut rows: Vec<Vec<TableCell>> = vec![];
     let mut taken: Vec<Vec<bool>> = vec![];
     let mut all_th = vec![];
@@ -952,10 +1007,15 @@ fn table(n: &Handle, ctx: &Ctx) -> Option<Block> {
             while taken[r].get(c).copied().unwrap_or(false) {
                 c += 1;
             }
+            // Past the columns a table may have (C06-04, C06-05): left out.
+            if c >= max_cols {
+                continue;
+            }
             let colspan: usize = attr(td, "colspan")
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(1)
-                .clamp(1, 64);
+                .clamp(1, 64)
+                .min(max_cols - c);
             let rowspan: usize = attr(td, "rowspan")
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(1)
@@ -1036,7 +1096,7 @@ pub fn markdown_to_blocks(text: &str, off: Off) -> Vec<Block> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
     let _file = FileRules::set(off.file);
-    md_blocks(&lines, off, None)
+    md_blocks(&lines, off, None, 0)
 }
 
 thread_local! { static FILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
@@ -1062,7 +1122,7 @@ pub fn markdown_to_blocks_with_lines(text: &str, off: Off) -> (Vec<Block>, Vec<(
     let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
     let mut spans = vec![];
     let _file = FileRules::set(off.file);
-    let blocks = md_blocks(&lines, off, Some(&mut spans));
+    let blocks = md_blocks(&lines, off, Some(&mut spans), 0);
     (blocks, spans)
 }
 
@@ -1346,7 +1406,24 @@ fn item_todo(s: &str) -> Option<(bool, &str)> {
     })
 }
 
-fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)>>) -> Vec<Block> {
+/// Deeper nesting than this (quotes, list items, callouts; inline marks and links) is read
+/// as plain words: each level recurses, and a stack overflow aborts the app (C06-01). The
+/// editor nests blocks at most `MAX_NEST_DEPTH` (16) deep, so no note it writes comes near.
+const MAX_MD_DEPTH: usize = 32;
+
+fn md_blocks(
+    lines: &[&str],
+    off: Off,
+    mut spans: Option<&mut Vec<(usize, usize)>>,
+    depth: usize,
+) -> Vec<Block> {
+    if depth > MAX_MD_DEPTH {
+        return lines
+            .iter()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| Block::text(l.trim()))
+            .collect();
+    }
     let mut out: Vec<Block> = vec![];
     let mut i = 0;
     // Ordered items continue the previous item's numbering.
@@ -1496,7 +1573,12 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
                 },
             };
             out.push(
-                Block::new(kind, md_inline(text.trim())).with_children(md_blocks(&sub, off, None)),
+                Block::new(kind, md_inline(text.trim())).with_children(md_blocks(
+                    &sub,
+                    off,
+                    None,
+                    depth + 1,
+                )),
             );
             last_list = true;
             i = j;
@@ -1565,7 +1647,7 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
                 i += 1;
             }
             // In a Markdown file edited as itself too: the callout keeps its `[!type]` (`md`) to be written back.
-            if let Some(b) = md_callout(&sub, off) {
+            if let Some(b) = md_callout(&sub, off, depth) {
                 out.push(b);
                 continue;
             }
@@ -1577,6 +1659,7 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
                     ..off
                 },
                 None,
+                depth + 1,
             );
             if !kids.is_empty() {
                 out.push(Block::new(BlockKind::Quote, RichText::default()).with_children(kids));
@@ -1665,10 +1748,7 @@ fn html_image_line(s: &str) -> Option<(String, String, Option<f32>)> {
     if !s.get(..4)?.eq_ignore_ascii_case("<img") || !s.ends_with('>') {
         return None;
     }
-    let dom = html5ever::parse_document(RcDom::default(), Default::default())
-        .from_utf8()
-        .read_from(&mut s.as_bytes())
-        .ok()?;
+    let dom = parse_html(s)?;
     let body = find(&dom.document, "body")?;
     let kids = body.children.borrow();
     let [img] = &kids[..] else { return None };
@@ -1689,7 +1769,7 @@ fn html_image_line(s: &str) -> Option<(String, String, Option<f32>)> {
 /// first line, or the `💡 text` our own Markdown export writes. Unknown
 /// `[!TYPE]`s still become a callout, with 💡. The type as written and its
 /// folding sign (`+` / `-`) are kept (`md`), the title is a bold first paragraph.
-fn md_callout(lines: &[&str], off: Off) -> Option<Block> {
+fn md_callout(lines: &[&str], off: Off, depth: usize) -> Option<Block> {
     let first = lines.first()?.trim_start();
     let (emoji, hue, title, rest, md) = if let Some(r) = first.strip_prefix("[!") {
         let (ty, after) = r.split_once(']')?;
@@ -1744,6 +1824,7 @@ fn md_callout(lines: &[&str], off: Off) -> Option<Block> {
             ..off
         },
         None,
+        depth + 1,
     );
     if let Some(t) = title {
         let mut t = md_inline(&t);
@@ -2008,6 +2089,14 @@ pub(crate) fn char_ref(s: &str) -> Option<(char, usize)> {
 }
 
 pub fn md_inline(s: &str) -> RichText {
+    md_inline_at(s, 0)
+}
+
+/// `md_inline` `depth` marks or links deep: past `MAX_MD_DEPTH` the words are plain.
+fn md_inline_at(s: &str, depth: usize) -> RichText {
+    if depth > MAX_MD_DEPTH {
+        return RichText::plain(s);
+    }
     let mut out = RichText::default();
     let mut plain = String::new();
     let flush = |plain: &mut String, out: &mut RichText| {
@@ -2170,7 +2259,7 @@ pub fn md_inline(s: &str) -> RichText {
             let open = 0;
             if let Some((label, url, used)) = link_at(&rest[open..]) {
                 flush(&mut plain, &mut out);
-                let mut t = md_inline(label);
+                let mut t = md_inline_at(label, depth + 1);
                 if t.is_empty() {
                     t = RichText::plain(url);
                 }
@@ -2185,7 +2274,7 @@ pub fn md_inline(s: &str) -> RichText {
             && let Some((label, url, used)) = cjk_link_at(rest)
         {
             flush(&mut plain, &mut out);
-            let mut t = md_inline(label);
+            let mut t = md_inline_at(label, depth + 1);
             if t.is_empty() {
                 t = RichText::plain(url);
             }
@@ -2221,7 +2310,7 @@ pub fn md_inline(s: &str) -> RichText {
             && let Some(end) = find_u_close(body).filter(|&e| e > 0)
         {
             flush(&mut plain, &mut out);
-            let mut t = md_inline(&body[..end]);
+            let mut t = md_inline_at(&body[..end], depth + 1);
             let len = t.len();
             t.update_marks(0..len, |m| m.underline = true);
             out.append(&t);
@@ -2239,7 +2328,7 @@ pub fn md_inline(s: &str) -> RichText {
                 if !inner.starts_with(char::is_whitespace) && !inner.ends_with(char::is_whitespace)
                 {
                     flush(&mut plain, &mut out);
-                    let mut t = md_inline(inner);
+                    let mut t = md_inline_at(inner, depth + 1);
                     let len = t.len();
                     t.update_marks(0..len, |m| {
                         m.bold |= n != 1;
@@ -2285,7 +2374,7 @@ pub fn md_inline(s: &str) -> RichText {
                     && (!bounded || is_boundary(after))
                 {
                     flush(&mut plain, &mut out);
-                    let mut t = md_inline(inner);
+                    let mut t = md_inline_at(inner, depth + 1);
                     let len = t.len();
                     t.update_marks(0..len, set);
                     out.append(&t);
@@ -2501,7 +2590,7 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     let close = close?;
     let rest = &s[close + 1..];
     let inner = rest.strip_prefix('(')?;
-    let end = inner.find(')')?;
+    let end = dest_end(inner, '(', ')')?;
     let target = inner[..end].trim();
     let url = if let Some(inner) = target.strip_prefix('<').and_then(|s| s.split_once('>')) {
         inner.0
@@ -2516,6 +2605,28 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
         return None;
     }
     Some((&s[1..close], url, close + 1 + 1 + end + 1))
+}
+
+/// Where a link's destination `inner` (what follows its `(`) closes: at the `close` that
+/// balances the `open`s inside it, as CommonMark reads `wiki/Rust_(language)` (C06-07), escapes
+/// skipped. With none balanced (a `(` alone in the address, as the writer leaves it), the
+/// first `close`, as before.
+fn dest_end(inner: &str, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut chars = inner.char_indices();
+    while let Some((k, c)) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else if c == open {
+            depth += 1;
+        } else if c == close {
+            if depth == 0 {
+                return Some(k);
+            }
+            depth -= 1;
+        }
+    }
+    inner.find(close)
 }
 
 /// The length of the bare address `s` starts with, as read in a line's words (`https://…`, `www.…`).
@@ -2547,7 +2658,11 @@ fn cjk_link_at(s: &str) -> Option<(&str, &str, usize)> {
             tail.strip_prefix('\u{ff08}')
                 .map(|inner| (inner, '\u{ff09}'))
         })?;
-    let end = inner.find(close_ch)?;
+    let end = dest_end(
+        inner,
+        if close_ch == ')' { '(' } else { '\u{ff08}' },
+        close_ch,
+    )?;
     let url = inner[..end].trim();
     let used = s.len() - inner.len() + end + close_ch.len_utf8();
     (!url.is_empty() && (link_ok(url) || url.starts_with("www."))).then_some((label, url, used))
@@ -3151,5 +3266,34 @@ mod tests {
         let x = xml("<table><tr><th>a</th><th>b</th></tr><tr><td colspan=2>c</td></tr></table>");
         assert!(x.contains("<table"), "{x}");
         assert!(x.contains("colspan=\"2\""), "{x}");
+    }
+    #[test]
+    fn link_destinations_keep_balanced_parentheses() {
+        let link = |s: &str| {
+            let t = super::md_inline(s);
+            (
+                t.text.clone(),
+                t.runs.iter().find_map(|r| r.marks.link.clone()),
+            )
+        };
+        assert_eq!(
+            link("[Rust](https://en.wikipedia.org/wiki/Rust_(programming_language))"),
+            (
+                "Rust".to_string(),
+                Some("https://en.wikipedia.org/wiki/Rust_(programming_language)".to_string())
+            )
+        );
+        assert_eq!(
+            link("【维基】(https://x.org/a_(b)) 后"),
+            (
+                "维基 后".to_string(),
+                Some("https://x.org/a_(b)".to_string())
+            )
+        );
+        // A `(` alone in the address still ends at the first `)`.
+        assert_eq!(
+            link("[a](https://x.org/(b) c"),
+            ("a c".to_string(), Some("https://x.org/(b".to_string()))
+        );
     }
 }

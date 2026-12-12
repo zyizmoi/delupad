@@ -55,9 +55,9 @@ steps:
   # the FAST wasm (release profile with dev-proxy, which must contain the entries) and the web build above left the
   # web-profile wasm (which must not). This is where the per-merge CI's no-dev-proxy-web check moved (8 Dec 2026).
   - name: no-dev-proxy-web
-    description: the nightly release web wasm has no "via dev proxy" providers, and app-web's FAST wasm has them (cargo xtask guard no-dev-keys --no-build --web --web-built)
+    description: the nightly release web wasm has no "via dev proxy" providers, and app-web's FAST wasm has them (cargo xtask guard no-dev-keys --no-build --web --web-built); the shipped dist/delu-nightly-web wasm and scripts are scanned too, not only the cargo target's copy
     depends: web
-    run: 'scripts/xtask.sh guard no-dev-keys --no-build --web --web-built'
+    run: 'scripts/xtask.sh guard no-dev-keys --no-build --web --web-built dist/delu-nightly-web/*.wasm dist/delu-nightly-web/*.js'
 
   # The release web build and its download budgets moved out of the per-merge CI (owner, 8 Dec 2026). They
   # run on this nightly build, and cicd/release-web.yaml checks them again before a web deploy: no second build.

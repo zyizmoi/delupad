@@ -15,6 +15,13 @@ use std::{fs::OpenOptions, path::PathBuf};
 static FILE: OnceLock<Mutex<File>> = OnceLock::new();
 #[cfg(not(target_family = "wasm"))]
 static OPENED: OnceLock<PathBuf> = OnceLock::new();
+/// Bytes written to the current log file this session (plus its size at
+/// open): past the cap, `write` rotates it aside (A05-04).
+#[cfg(not(target_family = "wasm"))]
+static WRITTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(not(target_family = "wasm"))]
+const LOG_CAP: u64 = 1 << 20;
 
 /// `~/Library/Logs/delu-pad` on macOS, `%LOCALAPPDATA%\delu-pad\logs` on
 /// Windows; independent of where the program itself lives. Always the app's own
@@ -184,7 +191,7 @@ struct Logger;
 #[cfg(not(target_family = "wasm"))]
 impl log::Log for Logger {
     fn enabled(&self, m: &log::Metadata) -> bool {
-        m.level() <= log::Level::Warn || m.target().starts_with("delu-pad")
+        m.level() <= log::Level::Warn || m.target().starts_with("delu_pad")
     }
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {
@@ -202,11 +209,15 @@ pub fn init() {
     let open = |dir: PathBuf| -> std::io::Result<File> {
         private_dir(&dir)?;
         let p = dir.join("delu-pad.log");
-        let big = std::fs::metadata(&p).is_ok_and(|m| m.len() > 1 << 20);
+        let big = std::fs::metadata(&p).is_ok_and(|m| m.len() > LOG_CAP);
         if big {
             let _ = std::fs::rename(&p, dir.join("delu-pad.old.log"));
         }
         let f = open_private(&p)?;
+        WRITTEN.store(
+            std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let _ = OPENED.set(p);
         Ok(f)
     };
@@ -308,6 +319,23 @@ pub fn write(line: &str) {
         .unwrap_or(0);
     let _ = writeln!(f, "[{secs}] {line}");
     let _ = f.flush();
+    // Rotate mid-session too (A05-04): past the cap, the file moves aside
+    // to .old.log and a fresh one takes its place.
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use std::sync::atomic::Ordering;
+        let n = WRITTEN.fetch_add(line.len() as u64 + 24, Ordering::Relaxed) + line.len() as u64;
+        if n > LOG_CAP
+            && let Some(p) = OPENED.get()
+        {
+            let old = p.with_file_name("delu-pad.old.log");
+            let _ = std::fs::rename(p, &old);
+            if let Ok(fresh) = open_private(p) {
+                *f = fresh;
+            }
+            WRITTEN.store(0, Ordering::Relaxed);
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -331,6 +359,20 @@ mod tests {
         assert!(!ok(Path::new("relative/logs")));
         assert!(scratch_log_dir(&temp.join("x"), &temp, None, None).is_some());
         assert!(scratch_log_dir(Path::new("/elsewhere"), &temp, None, None).is_none());
+    }
+
+    /// A05-02: the app's own info records are written (module targets are
+    /// `delu_pad::…`, with an underscore, not `delu-pad`).
+    #[test]
+    fn own_crate_info_records_are_enabled() {
+        use log::Log as _;
+        let enabled = |target: &str, level: log::Level| {
+            Logger.enabled(&log::Metadata::builder().target(target).level(level).build())
+        };
+        assert!(enabled("delu_pad::app", log::Level::Info));
+        assert!(enabled("gpui::platform", log::Level::Warn));
+        assert!(!enabled("gpui::platform", log::Level::Info));
+        assert!(!enabled("delu-pad", log::Level::Info));
     }
 
     #[test]

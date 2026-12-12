@@ -21,17 +21,26 @@ use crate::model::{Block, BlockKind};
 /// the same 20 MB (`src/editor/image.rs`).
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
 
+/// Most bytes one file's pictures write in all: past it the rest stay inline (C06-09).
+const MAX_TOTAL: u64 = 100 * 1024 * 1024;
+
 /// Writes every inline image under `root/assets` and rewrites its `src` to the
 /// library-relative path. Returns how many were written. A payload that is too
 /// big, isn't an image this app can show, or doesn't decode is left alone — the
 /// block then shows `图片不可用` and the file keeps its own bytes.
+/// At most `MAX_TOTAL` bytes are written per call.
 pub fn absorb(blocks: &mut [Block], root: &Path) -> usize {
+    let mut budget = MAX_TOTAL;
+    absorb_within(blocks, root, &mut budget)
+}
+
+fn absorb_within(blocks: &mut [Block], root: &Path, budget: &mut u64) -> usize {
     let mut n = 0;
     for b in blocks.iter_mut() {
-        n += absorb(&mut b.children, root);
+        n += absorb_within(&mut b.children, root, budget);
         if let BlockKind::Table(t) = &mut b.kind {
             for cell in t.rows.iter_mut().flatten() {
-                n += absorb(&mut cell.blocks, root);
+                n += absorb_within(&mut cell.blocks, root, budget);
             }
         }
         let BlockKind::Image { src_kind, src, .. } = &mut b.kind else {
@@ -40,7 +49,7 @@ pub fn absorb(blocks: &mut [Block], root: &Path) -> usize {
         let Some((bytes, ext)) = inline_image(src) else {
             continue;
         };
-        let name = format!("b64-{:016x}.{ext}", hash(&bytes));
+        let name = format!("b64-{}.{ext}", hash(&bytes));
         // The library's asset folder for its layout (`.assets`, or `assets` before real folders).
         let dir = crate::store::Store::assets_in(root);
         let path = dir.join(&name);
@@ -52,7 +61,12 @@ pub fn absorb(blocks: &mut [Block], root: &Path) -> usize {
         let ready = match path.fs_symlink_metadata() {
             Ok(m) => m.is_file(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                crate::store::write_atomic(&path, &bytes).is_ok()
+                let len = bytes.len() as u64;
+                let ok = len <= *budget && crate::store::write_atomic(&path, &bytes).is_ok();
+                if ok {
+                    *budget -= len;
+                }
+                ok
             }
             _ => false,
         };
@@ -138,15 +152,10 @@ pub fn image_mime(b: &[u8]) -> Option<&'static str> {
     })
 }
 
-/// FNV-1a, 64 bit: a short, stable name for the payload. A collision only
-/// costs a wrong picture, so the bar is "never happens by accident".
-fn hash(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in bytes {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h ^ (bytes.len() as u64)
+/// SHA-1 of the payload, in hex: a stable name, and one a crafted payload cannot make collide
+/// with another library picture's (FNV-1a could, C06-09).
+fn hash(bytes: &[u8]) -> String {
+    sha1_smol::Sha1::from(bytes).digest().to_string()
 }
 
 #[cfg(test)]
@@ -248,7 +257,7 @@ mod tests {
         // The file a link (to nothing yet) elsewhere.
         crate::vfs::remove_file(root.join(".assets")).unwrap();
         crate::vfs::create_dir_all(root.join(".assets")).unwrap();
-        let name = format!("b64-{:016x}.png", hash(bytes));
+        let name = format!("b64-{}.png", hash(bytes));
         std::os::unix::fs::symlink(
             outside.join("planted.png"),
             root.join(".assets").join(&name),
@@ -260,6 +269,18 @@ mod tests {
             "not written through the link"
         );
         crate::vfs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn one_file_writes_at_most_its_budget() {
+        let root = crate::vfs::temp_dir().join(format!("delu-b64-{}", uuid::Uuid::new_v4()));
+        let mut blocks: Vec<Block> = (0..3u8)
+            .map(|i| image_block(&png(&[b"\x89PNG\r\n\x1a\n".as_slice(), &[i; 100]].concat())))
+            .collect();
+        // Room for two of the three.
+        assert_eq!(absorb_within(&mut blocks, &root, &mut 250), 2);
+        assert!(src_of(&blocks[2]).starts_with("data:"), "left inline");
+        crate::vfs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

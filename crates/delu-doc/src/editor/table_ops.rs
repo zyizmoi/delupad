@@ -110,10 +110,13 @@ impl Core {
         let Some((id, r)) = self.cell_range() else {
             return vec![];
         };
-        let t = self.table(id).unwrap();
+        let Some(t) = self.table(id) else {
+            return vec![];
+        };
         t.cells_in(r)
             .into_iter()
-            .flat_map(|(row, col)| t.rows[row][col].blocks.iter().map(|b| b.id))
+            .filter_map(|(row, col)| t.rows.get(row)?.get(col))
+            .flat_map(|cell| cell.blocks.iter().map(|b| b.id))
             .collect()
     }
 
@@ -122,10 +125,14 @@ impl Core {
         let Some((id, r)) = self.cell_range() else {
             return vec![];
         };
-        let t = self.table(id).unwrap();
+        let Some(t) = self.table(id) else {
+            return vec![];
+        };
         let mut out = vec![];
         for (row, col) in t.cells_in(r) {
-            text_blocks(&t.rows[row][col].blocks, &mut out);
+            if let Some(cell) = t.rows.get(row).and_then(|cells| cells.get(col)) {
+                text_blocks(&cell.blocks, &mut out);
+            }
         }
         out
     }
@@ -196,7 +203,9 @@ impl Core {
             return false;
         }
         self.checkpoint(EditKind::Other);
-        let t = self.table_mut(id).unwrap();
+        let Some(t) = self.table_mut(id) else {
+            return false;
+        };
         f(t);
         t.repair();
         true
@@ -337,7 +346,9 @@ impl Core {
         let Some((id, r, c)) = self.merged_selected() else {
             return;
         };
-        let cell = &self.table(id).unwrap().rows[r][c];
+        let Some(cell) = self.table(id).and_then(|t| t.rows.get(r)?.get(c)) else {
+            return;
+        };
         let head = (r + cell.rowspan as usize - 1, c + cell.colspan as usize - 1);
         self.edit_table(id, |t| t.unmerge(r, c));
         self.select_cells(CellSel {

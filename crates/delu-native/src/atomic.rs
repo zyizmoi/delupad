@@ -20,6 +20,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// A reader sees the old content or the new content, never a mix. If anything fails, the
 /// temporary file is removed and the target is left as it was. The folder of `target` must
 /// already exist.
+#[cfg(test)]
 pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_as(target, bytes, Access::Default)
 }
@@ -35,7 +36,7 @@ pub(crate) enum Access {
     Private,
 }
 
-/// [`write_atomic`] with an explicit [`Access`]; a replaced file takes the new access.
+/// Writes `bytes` to `target` atomically with an explicit [`Access`]; a replaced file takes the new access.
 pub(crate) fn write_atomic_as(target: &Path, bytes: &[u8], access: Access) -> io::Result<()> {
     let dir = target
         .parent()

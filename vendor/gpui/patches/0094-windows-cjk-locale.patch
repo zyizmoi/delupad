@@ -2,10 +2,10 @@ Lay text out in a CJK locale on Windows so Han falls back to a Simplified Chines
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_windows/src/direct_write.rs b/crates/gpui_platform_windows/src/direct_write.rs
-index c3d727623e4d8c5feaa7c913030039e6f355ca4e..79cbb8885a9b5224f9dfe60b597e344de8e0f94c 100644
+index 71c0488ea8b65bce6f7e7e1de37fd015b615c05f..9fa5b50db615e195da89c33e46d8479045e193a7 100644
 --- a/crates/gpui_platform_windows/src/direct_write.rs
 +++ b/crates/gpui_platform_windows/src/direct_write.rs
-@@ -39,6 +39,8 @@ pub(crate) struct DirectWriteTextSystem {
+@@ -84,6 +84,8 @@ pub(crate) struct DirectWriteTextSystem {
  
  struct DirectWriteComponents {
      locale: HSTRING,
@@ -14,7 +14,7 @@ index c3d727623e4d8c5feaa7c913030039e6f355ca4e..79cbb8885a9b5224f9dfe60b597e344d
      factory: IDWriteFactory5,
      in_memory_loader: IDWriteInMemoryFontFileLoader,
      builder: IDWriteFontSetBuilder1,
-@@ -72,6 +74,11 @@ struct DirectWriteState {
+@@ -117,6 +119,11 @@ struct DirectWriteState {
  
  impl DirectWriteTextSystem {
      pub(crate) fn new() -> Result<Self> {
@@ -26,7 +26,7 @@ index c3d727623e4d8c5feaa7c913030039e6f355ca4e..79cbb8885a9b5224f9dfe60b597e344d
          let factory: IDWriteFactory5 = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
          // The `IDWriteInMemoryFontFileLoader` here is supported starting from
          // Windows 10 Creators Update, which consequently requires the entire
-@@ -82,12 +89,16 @@ impl DirectWriteTextSystem {
+@@ -127,12 +134,16 @@ impl DirectWriteTextSystem {
          let mut locale = [0u16; LOCALE_NAME_MAX_LENGTH as usize];
          unsafe { GetUserDefaultLocaleName(&mut locale) };
          let locale = HSTRING::from_wide(&locale);
@@ -43,7 +43,7 @@ index c3d727623e4d8c5feaa7c913030039e6f355ca4e..79cbb8885a9b5224f9dfe60b597e344d
              factory,
              in_memory_loader,
              builder,
-@@ -554,7 +565,7 @@ impl DirectWriteState {
+@@ -599,7 +610,7 @@ impl DirectWriteState {
                          font_info.font_face.GetStyle(),
                          DWRITE_FONT_STRETCH_NORMAL,
                          font_size.as_f32(),
@@ -52,7 +52,7 @@ index c3d727623e4d8c5feaa7c913030039e6f355ca4e..79cbb8885a9b5224f9dfe60b597e344d
                      )?
                      .cast()?;
                  if let Some(ref fallbacks) = font_info.fallbacks {
-@@ -1896,6 +1907,48 @@ fn other_names(family: &str, families: impl IntoIterator<Item = Vec<String>>) ->
+@@ -1946,6 +1957,48 @@ fn other_names(family: &str, families: impl IntoIterator<Item = Vec<String>>) ->
      out
  }
  
@@ -101,7 +101,7 @@ index c3d727623e4d8c5feaa7c913030039e6f355ca4e..79cbb8885a9b5224f9dfe60b597e344d
  #[cfg(test)]
  mod family_name_tests {
      use super::other_names;
-@@ -2077,6 +2130,42 @@ mod tests {
+@@ -2127,6 +2180,42 @@ mod tests {
          Ok(())
      }
  

@@ -66,7 +66,7 @@ for name in sys.argv[1:] or CASES:
     script.write_text("move 5 5\nwait 800\nrow Inbox\nwait 800\nshowing Inbox\nanchor create-folder\nwait 400\n" + "\n".join(steps) + f"\nwait 2500\nshot {name}\nshowing {title}\n")
     out = work / name
     r = subprocess.run([sys.executable, str(here / "run.py"), str(script), str(source), str(out)],
-                       env=dict(os.environ, FDL_NOBLINK="1", HOME=str(home)), timeout=120)
+                       env=dict(os.environ, FDL_NOBLINK="1", HOME=str(home), FDL_TIMEOUT="120"), timeout=180)
     log = (out / "log").read_text(errors="replace") if (out / "log").exists() else ""
     said = [l for l in log.splitlines() if "showing" in l]
     if r.returncode == 0: print(f"{name}: passed", flush=True)

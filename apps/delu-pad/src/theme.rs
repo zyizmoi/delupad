@@ -32,7 +32,31 @@ pub fn window_background() -> WindowBackgroundAppearance {
     }
 }
 
+#[cfg(not(test))]
 static DARK: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
+thread_local! {
+    /// A test's own look, so tests running in parallel cannot flip each other's
+    /// dark/black via the process-wide atomics (`settings::sync_dark` writes here).
+    static TEST_DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_BLACK_DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+fn dark_flag() -> bool {
+    TEST_DARK.with(std::cell::Cell::get)
+}
+#[cfg(not(test))]
+fn dark_flag() -> bool {
+    DARK.load(Ordering::Relaxed)
+}
+#[cfg(test)]
+fn swap_dark_flag(on: bool) -> bool {
+    TEST_DARK.with(|c| c.replace(on))
+}
+#[cfg(not(test))]
+fn swap_dark_flag(on: bool) -> bool {
+    DARK.swap(on, Ordering::Relaxed)
+}
 thread_local! {
     /// Exports and printing draw light whatever the window shows.
     static FORCE_LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -42,10 +66,7 @@ thread_local! {
 }
 
 pub fn dark() -> bool {
-    !FORCE_LIGHT.with(|f| f.get())
-        && SCHEME
-            .with(|s| s.get())
-            .unwrap_or_else(|| DARK.load(Ordering::Relaxed))
+    !FORCE_LIGHT.with(|f| f.get()) && SCHEME.with(|s| s.get()).unwrap_or_else(dark_flag)
 }
 
 /// Full screen: no desktop behind the window, so the sidebar is a solid colour, not glass.
@@ -59,18 +80,33 @@ pub fn set_fullscreen(on: bool) -> bool {
 }
 /// Switch the look; true when it changed.
 pub fn set_dark(on: bool) -> bool {
-    DARK.swap(on, Ordering::Relaxed) != on
+    swap_dark_flag(on) != on
 }
 
 /// The black dark style (paper-mode spec section 9): in the dark look the page surfaces are
 /// pure black. Effective only while dark; `settings::sync_dark` folds it into the look change.
+#[cfg(not(test))]
 static BLACK_DARK: AtomicBool = AtomicBool::new(false);
 pub fn black_dark() -> bool {
-    BLACK_DARK.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        TEST_BLACK_DARK.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        BLACK_DARK.load(Ordering::Relaxed)
+    }
 }
 /// Sets the black dark style; true when it changed.
 pub fn set_black_style(on: bool) -> bool {
-    BLACK_DARK.swap(on, Ordering::Relaxed) != on
+    #[cfg(test)]
+    {
+        TEST_BLACK_DARK.with(|c| c.replace(on)) != on
+    }
+    #[cfg(not(test))]
+    {
+        BLACK_DARK.swap(on, Ordering::Relaxed) != on
+    }
 }
 /// Run `f` in the dark look (`true`) or the light one, whatever the window shows.
 #[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
@@ -711,9 +747,6 @@ impl Theme {
     pub fn sidebar_drop() -> Hsla {
         ca(craft::N1000, 0.05)
     }
-    pub fn sidebar_drop_slot() -> Hsla {
-        ca(craft::N1000, 0.08)
-    }
     /// Section headers on the sidebar; dark: `sidebar-foreground`.
     pub fn sidebar_section() -> Hsla {
         delu::color(Token::Ink3)
@@ -786,11 +819,11 @@ impl Theme {
 /// 外观 › 界面字号: the sidebar and the settings page scale together.
 /// Module level on purpose — callers reach it as `theme::ui_font()`.
 pub fn ui_font() -> f32 {
-    match crate::settings::prefs().ui_font.as_str() {
+    crate::settings::with_prefs(|p| match p.ui_font.as_str() {
         "small" => 12.,
         "large" => 15.,
         _ => 13.,
-    }
+    })
 }
 
 /// The same scale for secondary rows (descriptions, counts).
@@ -974,7 +1007,8 @@ pub fn heading_metrics(level: u8) -> BlockMetrics {
 /// Body text: 15pt, 1.25 × natural line height ≈ 22pt; single-line
 /// paragraphs repeat every 35pt, so 13pt between blocks.
 ///
-/// These are the Delu Pad fork's constants, not Delu Pad's: the "Delu" document theme (`themes.rs`, the
+/// These are the constants inherited from the upstream editor this app was forked from, not
+/// the design's: the "Delu" document theme (`themes.rs`, the
 /// `feishu` entry) overrides the page to the design's 20 / 31 prose, 24 H2 and a 620 wide column, so
 /// what the screen shows follows the theme, not `BODY_SIZE` or `heading_metrics` (H2 19). Only a theme
 /// that leaves those properties unset falls back to them.

@@ -39,14 +39,25 @@ pub fn is_block(src: &str) -> bool {
     false
 }
 
-/// Register the KaTeX fonts (MIT, bundled under assets/fonts/katex).
-pub fn load_fonts(cx: &App) {
+thread_local! {
+    /// The text system the KaTeX faces were registered with (its address; an
+    /// app has one, a test run one per test app).
+    static FONTS_IN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Registers the 20 KaTeX faces the first time a formula is laid out, so a
+/// session without math never loads them (X04-14).
+fn ensure_fonts(ts: &TextSystem) {
+    let at = std::ptr::from_ref(ts) as usize;
+    if FONTS_IN.with(|f| f.replace(at)) == at {
+        return;
+    }
     let fonts = crate::assets::FILES
         .iter()
         .filter(|(p, _)| p.starts_with("fonts/katex/") && p.ends_with(".ttf"))
         .map(|(_, b)| std::borrow::Cow::Borrowed(*b))
         .collect();
-    let _ = cx.text_system().add_fonts(fonts);
+    let _ = ts.add_fonts(fonts);
 }
 
 static SVGS: LazyLock<Mutex<HashMap<String, Vec<u8>>>> = LazyLock::new(Default::default);
@@ -55,13 +66,35 @@ pub fn svg_asset(path: &str) -> Option<Vec<u8>> {
     SVGS.lock().ok()?.get(path).cloned()
 }
 
+/// Bytes of generated SVG markup held in [`SVGS`].
+static SVG_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Past this many bytes of SVG markup (or 2000 cached layouts) both caches
+/// start over, so a long session of distinct formulas stays bounded (A03-05).
+const SVG_BUDGET: usize = 4 * 1024 * 1024;
+
+/// Empties the layout cache and, with it, the SVG markup its layouts name.
+fn trim_caches() {
+    let over = SVG_BYTES.load(std::sync::atomic::Ordering::Relaxed) > SVG_BUDGET
+        || CACHE.with(|c| c.borrow().len() > 2000);
+    if over {
+        CACHE.with(|c| c.borrow_mut().clear());
+        if let Ok(mut m) = SVGS.lock() {
+            m.clear();
+        }
+        SVG_BYTES.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 fn register_svg(markup: String) -> SharedString {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     markup.hash(&mut h);
     let key = format!("{SVG_PREFIX}{:016x}.svg", h.finish());
     if let Ok(mut m) = SVGS.lock() {
-        m.entry(key.clone()).or_insert_with(|| markup.into_bytes());
+        m.entry(key.clone()).or_insert_with(|| {
+            SVG_BYTES.fetch_add(markup.len(), std::sync::atomic::Ordering::Relaxed);
+            markup.into_bytes()
+        });
     }
     key.into()
 }
@@ -221,6 +254,9 @@ pub fn layout(
     if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return hit;
     }
+    // Before this layout registers its SVGs, so none of them is dropped.
+    trim_caches();
+    ensure_fonts(window.text_system());
     let math = render_html(src, display).and_then(|html| {
         let root = parse(&html)?;
         let mut eng = Engine {
@@ -229,18 +265,63 @@ pub fn layout(
         };
         Some(Rc::new(eng.root(&root, display, font_px, color)))
     });
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.len() > 2000 {
-            c.clear();
-        }
-        c.insert(key, math.clone());
-    });
+    CACHE.with(|c| c.borrow_mut().insert(key, math.clone()));
     math
 }
 
+/// The longest formula source rendered, in bytes.
+const MAX_SOURCE: usize = 16 * 1024;
+/// The deepest nesting of groups (`{`, `\left`, `\begin`) rendered: KaTeX's
+/// parser and our layout recurse per level, and a stack overflow is an abort
+/// `catch_unwind` cannot stop (A03-04).
+const MAX_DEPTH: usize = 64;
+/// The largest `\rule` or space size KaTeX accepts, in em.
+const MAX_SIZE_EM: f64 = 100.;
+
+/// Whether `src` is small and shallow enough to render safely.
+fn within_limits(src: &str) -> bool {
+    if src.len() > MAX_SOURCE {
+        return false;
+    }
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    let mut rest = src;
+    while let Some(i) = rest.find(['{', '}', '\\']) {
+        let tail = &rest[i..];
+        let (opens, closes, skip) = if tail.starts_with('{') {
+            (true, false, 1)
+        } else if tail.starts_with('}') {
+            (false, true, 1)
+        } else if tail.starts_with("\\left") || tail.starts_with("\\begin") {
+            (true, false, 5)
+        } else if tail.starts_with("\\right") {
+            (false, true, 6)
+        } else if tail.starts_with("\\end") {
+            (false, true, 4)
+        } else {
+            // An escaped character (`\{`) is not a group.
+            (
+                false,
+                false,
+                tail.chars().nth(1).map_or(1, |c| 1 + c.len_utf8()),
+            )
+        };
+        if opens {
+            depth += 1;
+            deepest = deepest.max(depth);
+        } else if closes {
+            depth = depth.saturating_sub(1);
+        }
+        rest = &tail[skip.min(tail.len())..];
+    }
+    deepest <= MAX_DEPTH
+}
+
 fn render_html(src: &str, display: bool) -> Option<String> {
+    if !within_limits(src) {
+        return None;
+    }
     let mut settings = katex::types::Settings::default();
+    settings.max_size = MAX_SIZE_EM;
     settings.display_mode = display;
     settings.output = katex::types::OutputFormat::Html;
     settings.throw_on_error = true;
@@ -277,7 +358,11 @@ pub fn valid(src: &str) -> bool {
 
 /// The equation as MathML (`<math>…</math>`), for HTML export.
 pub fn mathml(src: &str) -> Option<String> {
+    if !within_limits(src) {
+        return None;
+    }
     let mut settings = katex::types::Settings::default();
+    settings.max_size = MAX_SIZE_EM;
     settings.display_mode = is_block(src);
     settings.output = katex::types::OutputFormat::Mathml;
     settings.throw_on_error = true;
@@ -1399,7 +1484,9 @@ impl Engine<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FONT_PX, is_block, on_pixels, parse, render_html, snap};
+    use super::{
+        FONT_PX, MAX_SOURCE, is_block, on_pixels, parse, render_html, snap, within_limits,
+    };
 
     #[test]
     fn block_detection() {
@@ -1444,6 +1531,22 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 20);
+    }
+
+    /// A deeply nested or huge formula is refused before KaTeX or our layout
+    /// recurse into it: a stack overflow would abort the app (A03-04).
+    #[test]
+    fn deep_or_huge_formulas_are_refused() {
+        let deep = format!("{}x{}", "{".repeat(50_000), "}".repeat(50_000));
+        assert!(render_html(&deep, false).is_none());
+        assert!(!within_limits(&deep));
+        let lefts = format!("{}x{}", "\\left(".repeat(100), "\\right)".repeat(100));
+        assert!(!within_limits(&lefts));
+        assert!(!within_limits(&"x+".repeat(MAX_SOURCE)));
+        assert!(within_limits(
+            "\\frac{\\sqrt{x}}{\\left( y \\right)} \\{a\\}"
+        ));
+        assert!(render_html("\\frac{a}{b}", false).is_some());
     }
 
     #[test]

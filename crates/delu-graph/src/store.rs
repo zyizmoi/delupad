@@ -300,35 +300,74 @@ impl Decisions {
                 written: None,
                 timeline: Vec::new(),
             });
-            match e {
-                RelationEvent::Proposed {
-                    evidence,
-                    model,
-                    reason,
-                    confidence,
-                    basis,
-                    at,
-                    ..
-                } => {
-                    d.proposal = Some(Proposal {
-                        evidence: evidence.clone(),
-                        model: model.clone(),
-                        reason: reason.clone(),
-                        confidence: *confidence,
-                        basis: basis.clone(),
-                        at: *at,
-                    });
-                }
-                RelationEvent::Confirmed { wrote, .. } => d.written = Some(wrote.clone()),
-                RelationEvent::Removed { .. } => d.written = None,
-                RelationEvent::Dismissed { .. } => {}
-            }
-            d.status = e.status(d.proposal.is_some());
-            d.timeline.push((e.at(), d.status));
+            Self::apply_to(d, e);
         }
         Self {
             by_edge,
             events: ordered.into_iter().cloned().collect(),
+        }
+    }
+
+    /// Folds one event into a decision (the step `fold` applies in (time, eid) order).
+    fn apply_to(d: &mut Decision, e: &RelationEvent) {
+        match e {
+            RelationEvent::Proposed {
+                evidence,
+                model,
+                reason,
+                confidence,
+                basis,
+                at,
+                ..
+            } => {
+                d.proposal = Some(Proposal {
+                    evidence: evidence.clone(),
+                    model: model.clone(),
+                    reason: reason.clone(),
+                    confidence: *confidence,
+                    basis: basis.clone(),
+                    at: *at,
+                });
+            }
+            RelationEvent::Confirmed { wrote, .. } => d.written = Some(wrote.clone()),
+            RelationEvent::Removed { .. } => d.written = None,
+            RelationEvent::Dismissed { .. } => {}
+        }
+        d.status = e.status(d.proposal.is_some());
+        d.timeline.push((e.at(), d.status));
+    }
+
+    /// Takes one more event into account without cloning and refolding the whole log:
+    /// the event is inserted in (time, eid) order (a duplicate eid is ignored, as in
+    /// `fold`), and only its edge's decision is folded again from that edge's events.
+    pub fn apply_event(&mut self, event: RelationEvent) {
+        if self.events.iter().any(|e| e.eid() == event.eid()) {
+            return;
+        }
+        let edge = event.edge().clone();
+        let key = (event.at(), event.eid());
+        let pos = self
+            .events
+            .binary_search_by(|e| (e.at(), e.eid()).cmp(&key))
+            .unwrap_or_else(|p| p);
+        self.events.insert(pos, event);
+        let mut rebuilt: Option<Decision> = None;
+        for e in self.events.iter().filter(|e| e.edge() == &edge) {
+            let (ty, a, b) = e.ends();
+            let d = rebuilt.get_or_insert_with(|| Decision {
+                edge: edge.clone(),
+                ty: *ty,
+                a: a.clone(),
+                b: b.clone(),
+                status: Status::Live,
+                proposal: None,
+                written: None,
+                timeline: Vec::new(),
+            });
+            Self::apply_to(d, e);
+        }
+        if let Some(d) = rebuilt {
+            self.by_edge.insert(edge, d);
         }
     }
 
@@ -578,10 +617,16 @@ impl<'v, V: Vault> GraphStore<'v, V> {
 
     /// Appends one event.
     ///
+    /// Each chunk is prefixed with a newline: if the file's last line was torn by a
+    /// power cut (no trailing newline), the new event then lands on its own line
+    /// instead of gluing onto the torn one and losing both. Blank lines are skipped
+    /// by the parser, so the prefix costs nothing on a well-formed file.
+    ///
     /// # Errors
     /// [`GraphError::Serialize`] or [`GraphError::Port`].
     pub async fn append(&self, event: &RelationEvent) -> Result<(), GraphError> {
-        let mut line = serde_json::to_string(event)?;
+        let mut line = String::from("\n");
+        line.push_str(&serde_json::to_string(event)?);
         line.push('\n');
         self.vault.append(&Self::path()?, line.as_bytes()).await?;
         Ok(())
@@ -629,13 +674,22 @@ impl<'v, V: Vault> GraphStore<'v, V> {
     /// Merges a log that arrived from another device into the local one and writes the result.
     /// Returns how many events the local log gained.
     ///
+    /// A local log that is not valid UTF-8 is refused rather than rewritten lossily:
+    /// the bytes are left untouched for the file owner to repair. The read-then-write
+    /// is not compare-and-swap (the vault port has no such operation), so a caller
+    /// that merges while appends are landing must serialize the two itself.
+    ///
     /// # Errors
-    /// [`GraphError::Port`] or [`GraphError::Serialize`].
+    /// [`GraphError::Port`], [`GraphError::Serialize`], or [`GraphError::Invalid`] when
+    /// the local log is not UTF-8.
     pub async fn merge_remote(&self, remote: &str) -> Result<usize, GraphError> {
         // Merge the local file as it is on disk, not its parsed events: re-encoding would drop
         // the lines (and fields) this version does not know.
         let local = match self.vault.read(&Self::path()?).await {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Ok(bytes) => String::from_utf8(bytes).map_err(|_| GraphError::Invalid {
+                what: "relations log",
+                why: "not valid UTF-8; left untouched".to_owned(),
+            })?,
             Err(PortError::NotFound(_)) => String::new(),
             Err(e) => return Err(e.into()),
         };
@@ -843,5 +897,54 @@ mod tests {
         let d = block_on(store.decisions()).unwrap();
         assert_eq!(d.events().len(), 3);
         assert_eq!(d.iter().next().unwrap().status, Status::Dismissed);
+    }
+
+    #[test]
+    fn an_append_after_an_unterminated_tail_keeps_the_new_event() {
+        use delu_ports::MemoryVault;
+        use futures::executor::block_on;
+        let vault = MemoryVault::new();
+        // A torn last line: a power cut mid-append left no trailing newline.
+        block_on(vault.write(
+            &VaultPath::new(RELATIONS_PATH).unwrap(),
+            b"{\"ev\":\"dismissed\",\"eid\":\"torn\"".as_slice(),
+        ))
+        .unwrap();
+        let store = GraphStore::new(&vault);
+        block_on(store.append(&ev("d", "e2", 2))).unwrap();
+        let loaded = block_on(store.load()).unwrap();
+        assert_eq!(
+            loaded.events.len(),
+            1,
+            "the new event stands on its own line"
+        );
+        assert_eq!(loaded.events[0].eid(), "e2");
+        assert_eq!(loaded.skipped, vec![1], "only the torn line is skipped");
+    }
+
+    #[test]
+    fn merge_remote_refuses_a_non_utf8_local_log_without_touching_it() {
+        use delu_ports::MemoryVault;
+        use futures::executor::block_on;
+        let vault = MemoryVault::new();
+        let path = VaultPath::new(RELATIONS_PATH).unwrap();
+        block_on(vault.write(&path, &[0xff, 0xfe, b'\n'])).unwrap();
+        let store = GraphStore::new(&vault);
+        assert!(block_on(store.merge_remote("{}")).is_err());
+        assert_eq!(
+            block_on(vault.read(&path)).unwrap(),
+            vec![0xff, 0xfe, b'\n'],
+            "the bytes are left exactly as they were"
+        );
+    }
+
+    #[test]
+    fn apply_event_keeps_the_folded_state_even_out_of_order() {
+        let mut d = Decisions::fold(&[ev("p", "e1", 10)]);
+        d.apply_event(ev("d", "e2", 30));
+        d.apply_event(ev("c", "e3", 20));
+        d.apply_event(ev("d", "e2", 30));
+        let folded = Decisions::fold(&[ev("p", "e1", 10), ev("c", "e3", 20), ev("d", "e2", 30)]);
+        assert_eq!(d, folded);
     }
 }

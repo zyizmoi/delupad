@@ -640,6 +640,10 @@ pub struct Workspace {
     /// on OS events; this is only a nudge.
     #[cfg(not(target_family = "wasm"))]
     library_wake: Option<futures::channel::mpsc::Sender<()>>,
+    /// The watcher task itself: dropped (aborted) on quit so its executor
+    /// clones go away and the platform dispatcher can close (V02-12).
+    #[cfg(not(target_family = "wasm"))]
+    library_task: Option<Task<()>>,
     /// The open note the library watcher last saw: a change may bring another top-level
     /// folder's theme files into play, so the watcher re-points.
     #[cfg(not(target_family = "wasm"))]
@@ -775,7 +779,6 @@ pub struct Workspace {
     pub create_nav: crate::folders::CreateNav,
     /// A breadcrumb's "…" open: the crumbs it folds, where its menu hangs.
     pub crumb_menu: Option<(Vec<crate::folders::Crumb>, Point<Pixels>, Anchor)>,
-    pub folder_drag: crate::sidebar_drag::SidebarDrag,
     /// Moves and renames shown before they are on disk (`tree_writes.rs`).
     pub(crate) tree_writes: crate::tree_writes::TreeWrites,
     /// This window, for what comes back from the background and needs it.
@@ -848,6 +851,13 @@ pub struct Workspace {
     /// 命名版本: the row's name being typed.
     pub version_rename: Option<crate::history::VersionRename>,
     pub(crate) synced_note_generation: u64,
+    /// The (entries generation, note, top folder, editor) `sync_links` last
+    /// built for: unchanged, the vault walk is skipped (X04-09). The editor
+    /// is in the key because reopening a note makes a new editor entity.
+    pub(crate) links_key: Option<(u64, String, String, EntityId)>,
+    /// The `sync_links` list shared with the editor (B04's set_links_shared):
+    /// one Rc for the workspace list and the editor's title map (X04-09).
+    pub(crate) links_docs: std::rc::Rc<Vec<crate::editor::links::DocRef>>,
     pub list_scroll: ScrollHandle,
     pub search_scroll: ScrollHandle,
     /// The Pinned page's list scroll (the page starts at its top again when it opens).
@@ -856,8 +866,8 @@ pub struct Workspace {
     pub search_cache: std::cell::RefCell<crate::search::SearchCache>,
     /// The palette's rows for the last (query, entries generation, case option); see `palette_rows`.
     pub palette_memo: std::cell::RefCell<Option<crate::delu_palette::RowsMemo>>,
-    /// The library's tags with note counts for the palette's "#", for one entries generation.
-    pub palette_tags: std::cell::RefCell<Option<(u64, Rc<crate::delu_palette::TagIndex>)>>,
+    /// The library's tags for the palette's "#", cached per entry; see `palette_tags`.
+    pub palette_tags: std::cell::RefCell<Option<crate::delu_palette::TagCache>>,
     /// Last-frame bounds of the row menu's 下载 submenu.
     pub row_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// 批量操作 mode: the checked docs of 我的文档, in check order.
@@ -1111,13 +1121,8 @@ impl Workspace {
         #[cfg(feature = "perf-hud")]
         crate::perf_hud::init(cx);
         crate::settings::check_fonts(cx);
-        // 文档字体's download list shows progress and what arrived.
-        cx.observe_global::<crate::font_downloads::Tick>(|ws, cx| {
-            if ws.font_menu.is_some() {
-                cx.notify()
-            }
-        })
-        .detach();
+        // 文档字体's download list shows progress and what arrived. (The Tick
+        // observer is gone with the empty catalog's download pipeline, A06-06.)
         cx.observe_global::<crate::font_downloads::Changed>(|_, cx| cx.notify())
             .detach();
         if !cx.has_global::<SharedStore>() {
@@ -1245,7 +1250,6 @@ impl Workspace {
                     cx.notify();
                 } else if !this.store.file_task_busy() {
                     this.cancel_card_drag(cx);
-                    this.end_folder_drag(true, cx);
                     this.cancel_shortcut_recording(cx);
                     if !this.tree_writes_pending() {
                         this.flush(cx);
@@ -1284,6 +1288,13 @@ impl Workspace {
             cx.on_app_quit(|this, cx| {
                 crate::quick_note::persist(cx);
                 this.flush_view_state();
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    // Drop the watcher task (V02-12): its executor clones
+                    // keep the platform dispatcher alive past exit.
+                    this.library_task = None;
+                    this.library_wake = None;
+                }
                 // A rename or move still on its way is made before the app goes.
                 if !this.store.file_task_busy() {
                     this.settle_tree_writes(cx);
@@ -1330,7 +1341,9 @@ impl Workspace {
         // the open note changed, a theme file saved), so a calm window sleeps instead of polling;
         // a missing top-level folder (an unplugged disk) keeps the old 2 s cadence until it is
         // back. See `fs_watch` and `library_watch_start`.
-        Self::library_watch_start(cx);
+        let watch_task = Self::library_watch_start(cx);
+        #[cfg(target_family = "wasm")]
+        let _ = &watch_task;
         // 日期提醒: one wake-up at the next due time (`sync_reminders`), not a look every 15 s.
         let settings = store.settings();
         let (sidebar_open, sidebar_width) = if quick {
@@ -1357,6 +1370,8 @@ impl Workspace {
             perf_hud: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             library_wake: None,
+            #[cfg(not(target_family = "wasm"))]
+            library_task: watch_task,
             #[cfg(not(target_family = "wasm"))]
             watch_seen_note: None,
             external_stamp: None,
@@ -1420,7 +1435,6 @@ impl Workspace {
             create_menu: None,
             create_nav: Default::default(),
             crumb_menu: None,
-            folder_drag: Default::default(),
             tree_writes: Default::default(),
             window: window.window_handle(),
             search_open: false,
@@ -1462,6 +1476,8 @@ impl Workspace {
             preview: None,
             version_rename: None,
             synced_note_generation: 0,
+            links_key: None,
+            links_docs: Default::default(),
             list_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
             pinned_scroll: UniformListScrollHandle::new(),
@@ -1687,11 +1703,34 @@ impl Workspace {
         };
         if !lost.is_empty() {
             if in_lost(self, &self.current) {
+                // Unsaved text gets a recovery copy before the editor goes
+                // (A05-06): the folder is gone, so the save cannot land.
+                let mut kept = false;
+                if self.unsaved
+                    && let Some(ed) = &self.editor
+                {
+                    match self.store.recover_later(&ed.read(cx).core.doc) {
+                        Ok(()) => kept = true,
+                        Err(e) => crate::logging::write(&format!(
+                            "Could not preserve unsaved note: {e:#}"
+                        )),
+                    }
+                }
                 self.current = None;
                 self.editor = None;
                 self.editor_sub = None;
                 if self.view == View::Doc {
                     self.view = View::Default;
+                }
+                if kept {
+                    self.show_toast_kind(
+                        crate::ui::ToastKind::Info,
+                        crate::settings::tr(
+                            "文件夹不见了，你的修改已存为恢复副本",
+                            "That folder is gone — your changes were kept as a recovery copy",
+                        ),
+                        cx,
+                    );
                 }
             }
             if in_lost(self, &self.folder_current)
@@ -1726,12 +1765,13 @@ impl Workspace {
     /// Starts this window's library watcher: OS events for each top-level folder and the theme
     /// folder, plus the 2 s fallback while a top-level folder is missing. Replaces the old 2 s
     /// shape/folder/open-file poll and the 800 ms theme poll.
-    fn library_watch_start(cx: &mut Context<Self>) {
+    fn library_watch_start(cx: &mut Context<Self>) -> Option<Task<()>> {
         #[cfg(target_family = "wasm")]
         {
             // The browser has no other programs writing the library or theme folders; the
             // in-app paths reload as they change.
             let _ = cx;
+            None
         }
         #[cfg(not(target_family = "wasm"))]
         {
@@ -1748,7 +1788,7 @@ impl Workspace {
                 })
                 .detach();
             }
-            cx.spawn(async move |this, cx| {
+            let task = cx.spawn(async move |this, cx| {
                 let bg = cx.background_executor().clone();
                 let shape =
                     |mut previous: HashMap<std::path::PathBuf, crate::store::FolderShape>,
@@ -1778,6 +1818,9 @@ impl Workspace {
                 // wakes a task it spawned (Zed's tests use a fake FS the same way). They keep the
                 // old 2 s cadence on the test clock, without the OS watcher.
                 let mut fallback = cfg!(test);
+                // Fallback poll cadence (X04-05): 2 s while things change,
+                // backing off to 30 s while a folder stays missing.
+                let mut poll = Duration::from_secs(2);
                 if this
                     .update(cx, |w, _| w.library_wake = Some(tx.clone()))
                     .is_err()
@@ -1806,9 +1849,14 @@ impl Workspace {
                         .update(cx, |w, _| w.any_top_folder_missing())
                         .unwrap_or(false);
                     if fallback || missing {
-                        let timer = bg.timer(Duration::from_secs(2));
+                        let timer = bg.timer(poll);
                         futures::pin_mut!(timer);
-                        let _ = futures::future::select(rx.next(), timer).await;
+                        if matches!(
+                            futures::future::select(rx.next(), timer).await,
+                            futures::future::Either::Left(_)
+                        ) {
+                            poll = Duration::from_secs(2);
+                        }
                     } else if rx.next().await.is_none() {
                         break;
                     }
@@ -1879,9 +1927,12 @@ impl Workspace {
                         last_file = if settled { file } else { None };
                     }
                     if now == last {
+                        if !cfg!(test) {
+                            poll = (poll * 2).min(Duration::from_secs(30));
+                        }
                         continue;
                     }
-                    // Only what changed; a top-level folder just added is listed as it is added.
+                    poll = Duration::from_secs(2);
                     let changed: Vec<String> = now
                         .iter()
                         .filter(|(k, s)| last.iter().any(|(l, t)| l == k && t != s))
@@ -1905,8 +1956,8 @@ impl Workspace {
                         Err(_) => break,
                     }
                 }
-            })
-            .detach();
+            });
+            Some(task)
         }
     }
 
@@ -2069,6 +2120,7 @@ impl Workspace {
     }
 
     pub fn open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.gx.zoom_landed = None;
         self.try_open(id, window, cx);
     }
 
@@ -2520,6 +2572,13 @@ impl Workspace {
                             }
                         });
                     });
+                }
+                EditorEvent::ScrubSettled(target) => {
+                    // From inside the editor's render: land once it finishes.
+                    let target = target.clone();
+                    cx.defer_in(window, move |w, window, cx| {
+                        w.scrub_settled(target, window, cx)
+                    })
                 }
                 EditorEvent::Duplicate => {
                     if let Some(id) = this.current.clone() {
@@ -3063,6 +3122,7 @@ impl Workspace {
 
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.gx.zoom_landed = None;
         #[cfg(feature = "perf-hud")]
         gpui::render_counts::set_trigger(if view == View::Settings {
             "settings:open"
@@ -3680,7 +3740,10 @@ impl Workspace {
 
     /// What a save that landed changes in the window: the entry's row, the graph, links, the open editor's
     /// modified time and the status. `clean`: nothing was typed since the text that was written was taken.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per saved fact the window refresh touches"
+    )]
     pub(crate) fn saved_ok(
         &mut self,
         id: String,
@@ -3925,6 +3988,16 @@ impl Workspace {
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
         if self.store.file_task_busy() {
+            // Not silent (A05-01): quit/close/open used to do nothing at all
+            // while a file task ran, with no sign anything was wrong.
+            self.show_toast_kind(
+                crate::ui::ToastKind::Info,
+                crate::settings::tr(
+                    "正在处理文件，请稍候再试",
+                    "Still working on files — please try again in a moment",
+                ),
+                cx,
+            );
             return false;
         }
         if self.flush(cx) {
@@ -4032,11 +4105,23 @@ impl Workspace {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             return;
         };
+        let top = self.store.top_of(&id).unwrap_or_default();
+        // Unchanged library, note and top folder: the vault walk and the
+        // title-list rebuild would only reproduce the editor's lists (X04-09).
+        let key = (
+            self.entries.generation(),
+            id.clone(),
+            top.clone(),
+            ed.entity_id(),
+        );
+        if self.links_key.as_ref() == Some(&key) {
+            self.shell_sync_props(cx);
+            return;
+        }
+        self.links_key = Some(key);
         // A file in two nested top-level folders is offered once, as the open document's top-level folder has it.
-        let twins = self
-            .store
-            .twins(&self.entries, &self.store.top_of(&id).unwrap_or_default());
-        let docs = self
+        let twins = self.store.twins(&self.entries, &top);
+        let docs: Vec<crate::editor::links::DocRef> = self
             .entries
             .iter()
             .zip(&twins)
@@ -4052,7 +4137,9 @@ impl Workspace {
                 opened: e.meta.opened,
             })
             .collect();
-        ed.update(cx, |e, cx| e.set_links(id, docs, cx));
+        let docs = std::rc::Rc::new(docs);
+        self.links_docs = docs.clone();
+        ed.update(cx, |e, cx| e.set_links_shared(id, docs, cx));
         self.shell_sync_props(cx);
     }
 
@@ -4115,6 +4202,9 @@ impl Render for Workspace {
         // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
         // when the dock draws)
         self.mobile.check_dock.set(None);
+        if let Some((node, pre_cam)) = self.gx.pending_land.take() {
+            self.land_from_graph(node, pre_cam, window, cx);
+        }
         // Android system Back enablement follows the UI state (delu 0151): the platform
         // callback is enabled exactly while Back has in-app work and the IME is down.
         #[cfg(target_os = "android")]
@@ -4797,7 +4887,6 @@ impl Workspace {
             && !self.sidebar_progress.moving())
         .then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
-        let folder_drag_overlay = self.render_folder_drag_overlay(cx);
         let card_drag_overlay = self.render_card_drag_overlay(window, cx);
         let file_drop = self.render_file_drop(window, cx);
         let create_menu = self.render_create_menu(window, cx);
@@ -5246,13 +5335,6 @@ impl Workspace {
             .text_color(Theme::text())
             // Window keys act on the window they were pressed in, not on
             // whichever window macOS considers active.
-            .on_mouse_move(cx.listener(|w, ev: &MouseMoveEvent, window, cx| {
-                w.track_sidebar_press(ev, window, cx)
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|w, _, window, cx| w.finish_sidebar_click(window, cx)),
-            )
             .on_action(cx.listener(|w, _: &CloseWindow, window, cx| w.close_window(window, cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
@@ -5651,6 +5733,13 @@ impl Workspace {
                         cx.stop_propagation();
                         cx.notify();
                     }
+                    // Esc from a note landed from the Graph leaves the same
+                    // way Back does (graph-zoom slice 4): the growth reverses.
+                    if w.gx.zoom_landed.is_some() {
+                        w.esc_spend();
+                        cx.stop_propagation();
+                        w.leave_zoomed_note(window, cx);
+                    }
                 }),
             )
             // ↩ is the editor's action too: the voice card takes it first while it is open
@@ -5739,16 +5828,20 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                if ev.keystroke.key == "escape" && w.has_card_drag() {
-                    w.cancel_card_drag(cx);
-                    w.esc_spend();
+                // 版本历史: Left/Right step the version track while the
+                // drawer is open (not while renaming a version).
+                if w.history.is_some()
+                    && w.version_rename.is_none()
+                    && !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && matches!(k.key.as_str(), "left" | "right")
+                {
+                    let dir = if k.key == "right" { 1 } else { -1 };
+                    w.scrub_step(dir, window, cx);
                     cx.stop_propagation();
                     return;
                 }
-                if ev.keystroke.key == "escape"
-                    && (w.folder_drag.active.is_some() || w.folder_drag.pins.active.is_some())
-                {
-                    w.end_folder_drag(true, cx);
+                if ev.keystroke.key == "escape" && w.has_card_drag() {
+                    w.cancel_card_drag(cx);
                     w.esc_spend();
                     cx.stop_propagation();
                     return;
@@ -5870,7 +5963,6 @@ impl Workspace {
             .children(network_guide)
             .children(search)
             .children(resize_overlay)
-            .children(folder_drag_overlay)
             .when(self.file_history.busy || self.store.file_task_busy(), |d| {
                 d.child(
                     deferred(

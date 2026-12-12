@@ -205,14 +205,17 @@ impl DailyBudget {
         self.cap = cap;
     }
 
+    /// Spent on `day`. A day before the latest one recorded counts as that day: a clock that
+    /// stepped back must not reopen a cap already spent (C09-07).
     fn spent_on(&self, day: u64) -> u64 {
-        if self.day == day { self.spent } else { 0 }
+        if day <= self.day { self.spent } else { 0 }
     }
 
-    /// Adds spending for `day`.
+    /// Adds spending for `day`. A record for an earlier day than the latest one is added to
+    /// the latest day, so the day's spending is never forgotten.
     pub fn record(&mut self, day: u64, cost: MicroUsd) {
         self.spent = self.spent_on(day).saturating_add(cost.0);
-        self.day = day;
+        self.day = self.day.max(day);
     }
 
     /// Spent so far on `day`.
@@ -348,5 +351,23 @@ mod tests {
         assert_eq!(b.spent(2), MicroUsd(u64::MAX));
         b.set_cap(MicroUsd(5));
         assert_eq!(b.cap(), MicroUsd(5));
+    }
+
+    /// C09-07: a clock that steps back a day never reopens a cap already spent.
+    #[test]
+    fn a_record_for_an_earlier_day_keeps_todays_spending() {
+        let mut b = DailyBudget::new(MicroUsd(1_000_000));
+        b.record(7, MicroUsd(950_000));
+        b.record(6, MicroUsd(10_000));
+        assert_eq!(b.spent(7), MicroUsd(960_000));
+        assert!(!b.allows(7, MicroUsd(1_000_000)));
+        assert!(
+            !b.allows(6, MicroUsd(100_000)),
+            "an earlier day counts as today"
+        );
+        assert!(
+            b.allows(8, MicroUsd(1_000_000)),
+            "the next day still starts empty"
+        );
     }
 }

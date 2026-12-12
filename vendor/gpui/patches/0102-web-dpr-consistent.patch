@@ -3,8 +3,6 @@ gpui_web: take the logical size from the CSS box, not the device box divided by 
 The resize observer took the logical size as the device-pixel box divided by the live `devicePixelRatio`. When the box and the ratio disagree (Orca's phone emulation reports the 1x box at ratio 2 or 3, and a ratio that changes without a new layout does too) the whole UI came out 2 to 3 times too big and clipped. The logical size is now the CSS content box; the device-pixel box is used only while it agrees with the ratio. `surface::surface_size` holds the rule and its tests (DPR 1, 2, 3 across the width matrix).
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
-
-
 diff --git a/crates/gpui_platform_web/src/gpui_platform_web.rs b/crates/gpui_platform_web/src/gpui_platform_web.rs
 index f74cc3d3a509f4adf9cef73a765781267068c320..a2578f2c3df256e6e6d531a339b418bf1b75282e 100644
 --- a/crates/gpui_platform_web/src/gpui_platform_web.rs

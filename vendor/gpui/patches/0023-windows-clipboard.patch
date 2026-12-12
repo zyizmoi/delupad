@@ -11,7 +11,7 @@ line, when there is no text.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_windows/src/clipboard.rs b/crates/gpui_platform_windows/src/clipboard.rs
-index 11eb2a8129bdd2aef5c9bf9ebfa4608d82f6c564..096caf018dae1fb3bd443532f8b83f1e3f6dcebe 100644
+index f81b2f439943bb83081990ca5f34a1eacf1d2947..48f317f378e1250f1e34d11ba4c30f719ce17ece 100644
 --- a/crates/gpui_platform_windows/src/clipboard.rs
 +++ b/crates/gpui_platform_windows/src/clipboard.rs
 @@ -8,8 +8,8 @@ use windows::Win32::{

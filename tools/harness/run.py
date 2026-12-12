@@ -12,10 +12,33 @@ here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.dirname(os.path.dirname(here))
 lib_src = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(here, 'lib_clean')
 work = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else '/tmp/fdl-run'
+def _safe_lib(work, name):
+    """The library folder inside `work`, refusing any name that could point elsewhere.
+
+    The folder is deleted and recreated on every run, so a bad FDL_LIB_NAME (absolute, with a
+    separator, '.', '..') or a work folder outside this repo (target/ included) and the temp
+    folders would delete a real library. AGENTS.md: a library path outside target/, the repo and
+    $TMPDIR is refused."""
+    if (not name or name in ('.', '..') or os.path.isabs(name)
+            or '/' in name or '\\' in name or (os.altsep and os.altsep in name)):
+        sys.exit(f'FDL_LIB_NAME {name!r} must be a plain folder name')
+    work_real = os.path.realpath(work)
+    lib_path = os.path.realpath(os.path.join(work_real, name))
+    if os.path.dirname(lib_path) != work_real:
+        sys.exit(f'library {lib_path} is not directly inside the work folder {work_real}')
+    import tempfile
+    roots = {os.path.realpath(repo), os.path.realpath(tempfile.gettempdir()),
+             os.path.realpath('/tmp')}
+    if os.environ.get('TMPDIR'):
+        roots.add(os.path.realpath(os.environ['TMPDIR']))
+    if not any(lib_path.startswith(r.rstrip(os.sep) + os.sep) for r in roots):
+        sys.exit(f'refusing library {lib_path}: outside the repo, target/ and the temp folders')
+    return lib_path
+
+lib = _safe_lib(work, os.environ.get('FDL_LIB_NAME') or 'lib')
 os.makedirs(work, exist_ok=True)
 script = os.path.join(work, 's.txt')
 open(script, 'w').write(open(sys.argv[1]).read() + '\nquit\n')
-lib = os.path.join(work, os.environ.get('FDL_LIB_NAME') or 'lib')
 shutil.rmtree(lib, ignore_errors=True); shutil.copytree(lib_src, lib)
 binary = os.environ.get('FDL_BIN') or os.path.join(repo, 'target', 'release', 'delu-pad')
 # Release builds leave the script driver out and would just sit there.

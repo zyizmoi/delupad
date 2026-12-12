@@ -73,7 +73,7 @@ pub fn set_label(
     label: Option<&str>,
     trashed: bool,
 ) -> Result<()> {
-    anyhow::ensure!(safe_name(name), "无效的历史版本文件名");
+    anyhow::ensure!(safe_name(name), "Not a version file name");
     let dir = base(internal_dir, trashed).join(id);
     let path = label_path(&dir, name);
     let text: String = label
@@ -112,13 +112,13 @@ fn safe_name(name: &str) -> bool {
 
 /// Where a snapshot is.
 pub fn path(internal_dir: &Path, id: &str, name: &str, trashed: bool) -> Result<PathBuf> {
-    anyhow::ensure!(safe_name(name), "无效的历史版本文件名");
+    anyhow::ensure!(safe_name(name), "Not a version file name");
     Ok(base(internal_dir, trashed).join(id).join(name))
 }
 
 pub fn read_bytes(internal_dir: &Path, id: &str, name: &str, trashed: bool) -> Result<Vec<u8>> {
     crate::vfs::read(path(internal_dir, id, name, trashed)?)
-        .with_context(|| format!("读取历史版本 {name} 失败"))
+        .with_context(|| format!("Could not read version {name}"))
 }
 
 /// A label file moves and dies with its snapshot.
@@ -128,6 +128,12 @@ fn is_label(name: &str) -> bool {
 
 /// Newest first. A missing directory is simply an empty history.
 pub fn list(internal_dir: &Path, id: &str, trashed: bool) -> Vec<Version> {
+    list_with(internal_dir, id, trashed, true)
+}
+
+/// `list`, reading each snapshot's label only when `labels` (the history UI);
+/// a save needs only names, times and sizes.
+fn list_with(internal_dir: &Path, id: &str, trashed: bool, labels: bool) -> Vec<Version> {
     let mut out = vec![];
     let dir = base(internal_dir, trashed).join(id);
     let Ok(entries) = crate::vfs::read_dir(&dir) else {
@@ -140,7 +146,7 @@ pub fn list(internal_dir: &Path, id: &str, trashed: bool) -> Vec<Version> {
             continue;
         }
         let size = e.metadata().map_or(0, |m| m.len());
-        let label = label_of(&dir, &name);
+        let label = if labels { label_of(&dir, &name) } else { None };
         out.push(Version {
             name,
             ms,
@@ -153,13 +159,13 @@ pub fn list(internal_dir: &Path, id: &str, trashed: bool) -> Vec<Version> {
 }
 
 pub fn read(internal_dir: &Path, id: &str, name: &str, trashed: bool) -> Result<String> {
-    anyhow::ensure!(safe_name(name), "无效的历史版本文件名");
+    anyhow::ensure!(safe_name(name), "Not a version file name");
     crate::vfs::read_to_string(base(internal_dir, trashed).join(id).join(name))
-        .with_context(|| format!("读取历史版本 {name} 失败"))
+        .with_context(|| format!("Could not read version {name}"))
 }
 
 pub fn remove(internal_dir: &Path, id: &str, name: &str, trashed: bool) -> Result<()> {
-    anyhow::ensure!(safe_name(name), "无效的历史版本文件名");
+    anyhow::ensure!(safe_name(name), "Not a version file name");
     let dir = base(internal_dir, trashed).join(id);
     let p = dir.join(name);
     let _ = crate::vfs::remove_file(label_path(&dir, name));
@@ -197,8 +203,10 @@ pub fn snapshot_bytes(
     limit: u32,
     force: bool,
 ) -> Result<()> {
-    snapshot_unbudgeted(internal_dir, id, ext, previous, ms, limit, force)?;
-    trim_library(internal_dir);
+    // The library's budget can only be passed when a snapshot was written.
+    if write_snapshot(internal_dir, id, ext, previous, ms, limit, force)? {
+        trim_library(internal_dir);
+    }
     Ok(())
 }
 
@@ -209,24 +217,37 @@ pub fn snapshot_unbudgeted(
     id: &str,
     ext: &str,
     previous: &[u8],
-    mut ms: u64,
+    ms: u64,
     limit: u32,
     force: bool,
 ) -> Result<()> {
+    write_snapshot(internal_dir, id, ext, previous, ms, limit, force).map(|_| ())
+}
+
+/// `snapshot_unbudgeted`, saying whether a snapshot was written.
+fn write_snapshot(
+    internal_dir: &Path,
+    id: &str,
+    ext: &str,
+    previous: &[u8],
+    mut ms: u64,
+    limit: u32,
+    force: bool,
+) -> Result<bool> {
     if previous.is_empty() || !matches!(ext, "xml" | "md") {
-        return Ok(());
+        return Ok(false);
     }
-    let mut versions = list(internal_dir, id, false);
+    let mut versions = list_with(internal_dir, id, false, false);
     if let Some(last) = versions.first() {
         // The same text never adds a snapshot, forced or not: 保存当前版本
         // twice in a row leaves one row.
         if read_bytes(internal_dir, id, &last.name, false).is_ok_and(|s| s == previous) {
-            return Ok(());
+            return Ok(false);
         }
         // Autosave fires on a 500ms debounce; the interval keeps a long
         // editing session from filling the list.
         if !force && ms.saturating_sub(last.ms) < MIN_INTERVAL * 1000 {
-            return Ok(());
+            return Ok(false);
         }
         // Two saves within a millisecond (a forced one right after an autosave) still list in order:
         // the names sort by time, and the random suffix would otherwise decide.
@@ -246,7 +267,7 @@ pub fn snapshot_unbudgeted(
         },
     );
     trim(internal_dir, id, &mut versions, limit);
-    Ok(())
+    Ok(true)
 }
 
 /// The library's history back under `LIBRARY_BUDGET`, after `snapshot_unbudgeted`.
@@ -254,55 +275,81 @@ pub fn fit_budget(internal_dir: &Path) {
     trim_library(internal_dir)
 }
 
+/// The document's limit on unnamed snapshots (newest first in `versions`). A
+/// snapshot the user named stays out of that count: it goes only once more
+/// than `MAX_LIMIT` named ones are kept, the oldest first.
 fn trim(internal_dir: &Path, id: &str, versions: &mut Vec<Version>, limit: u32) {
     let keep = clamp_limit(limit) as usize;
-    if versions.len() <= keep {
-        return;
-    }
     let dir = history_dir(internal_dir).join(id);
-    for v in versions.drain(keep..) {
-        let _ = crate::vfs::remove_file(label_path(&dir, &v.name));
-        let _ = crate::vfs::remove_file(dir.join(&v.name));
-    }
+    let (mut plain, mut named) = (0usize, 0usize);
+    versions.retain(|v| {
+        let kept = if label_path(&dir, &v.name).fs_is_file() {
+            named += 1;
+            named <= MAX_LIMIT as usize
+        } else {
+            plain += 1;
+            plain <= keep
+        };
+        if !kept {
+            let _ = crate::vfs::remove_file(label_path(&dir, &v.name));
+            let _ = crate::vfs::remove_file(dir.join(&v.name));
+        }
+        kept
+    });
     if versions.is_empty() {
         let _ = crate::vfs::remove_dir(&dir);
     }
 }
 
-/// Global ceiling: drop the oldest snapshots across all documents until the
-/// library fits again. Per-document limits are applied first, so a single
-/// long note cannot starve the rest.
+/// Global ceiling: drop the oldest snapshots across all documents, the
+/// 回收站's included (theirs first), until the library fits again. Named
+/// snapshots count but are never dropped here. Per-document limits are applied
+/// first, so a single long note cannot starve the rest.
 fn trim_library(internal_dir: &Path) {
-    let mut all: Vec<(u64, u64, PathBuf)> = vec![];
-    let Ok(dirs) = crate::vfs::read_dir(history_dir(internal_dir)) else {
-        return;
-    };
-    for d in dirs.flatten() {
-        let Ok(files) = crate::vfs::read_dir(d.path()) else {
+    // (in the trash, ms, size, path, named)
+    let mut all: Vec<(bool, u64, u64, PathBuf, bool)> = vec![];
+    for (trashed, root) in [
+        (false, history_dir(internal_dir)),
+        (true, trash_dir(internal_dir)),
+    ] {
+        let Ok(dirs) = crate::vfs::read_dir(root) else {
             continue;
         };
-        for f in files.flatten() {
-            let name = f.file_name().to_string_lossy().into_owned();
-            let Some(ms) = stamp(&name) else { continue };
-            if !safe_name(&name) {
+        for d in dirs.flatten() {
+            let Ok(files) = crate::vfs::read_dir(d.path()) else {
                 continue;
+            };
+            let files: Vec<_> = files.flatten().collect();
+            let named = |name: &str| {
+                let label = format!("{name}.name");
+                files
+                    .iter()
+                    .any(|f| f.file_name().to_string_lossy() == label.as_str())
+            };
+            for f in &files {
+                let name = f.file_name().to_string_lossy().into_owned();
+                let Some(ms) = stamp(&name) else { continue };
+                if !safe_name(&name) {
+                    continue;
+                }
+                let size = f.metadata().map_or(0, |m| m.len());
+                all.push((trashed, ms, size, f.path(), named(&name)));
             }
-            let size = f.metadata().map_or(0, |m| m.len());
-            all.push((ms, size, f.path()));
         }
     }
-    let total: u64 = all.iter().map(|(_, n, _)| *n).sum();
+    let total: u64 = all.iter().map(|(_, _, n, _, _)| *n).sum();
     let mut over = total.saturating_sub(LIBRARY_BUDGET);
     if over == 0 {
         return;
     }
-    all.sort_by_key(|(ms, _, _)| *ms);
-    for (_, size, path) in all {
+    all.sort_by_key(|(trashed, ms, _, _, _)| (!*trashed, *ms));
+    for (_, _, size, path, named) in all {
         if over == 0 {
             break;
         }
-        let label = PathBuf::from(format!("{}.name", path.display()));
-        let _ = crate::vfs::remove_file(label);
+        if named {
+            continue;
+        }
         if crate::vfs::remove_file(&path).is_ok() {
             over = over.saturating_sub(size)
         }
@@ -518,7 +565,7 @@ mod tests {
         // An empty name clears it.
         set_label(&internal_dir, "a", &v[0].name, Some("  "), false).unwrap();
         assert_eq!(list(&internal_dir, "a", false)[0].label, None);
-        // Trimmed away: the label file goes with the snapshot.
+        // A named snapshot stays out of the limit: the unnamed ones go first.
         set_label(&internal_dir, "a", &v[0].name, Some("旧稿"), false).unwrap();
         snapshot(&internal_dir, "a", "xml", "two", base + 1_000_000, 2, true).unwrap();
         snapshot(
@@ -532,11 +579,15 @@ mod tests {
         )
         .unwrap();
         let v = list(&internal_dir, "a", false);
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[2].label.as_deref(), Some("旧稿"), "the named one is kept");
+        assert!(v[..2].iter().all(|v| v.label.is_none()));
+        // Unnamed again: it counts, and the limit takes it with its label file.
+        set_label(&internal_dir, "a", &v[2].name, None, false).unwrap();
+        snapshot(&internal_dir, "a", "xml", "four", base + 3_000_000, 2, true).unwrap();
+        let v = list(&internal_dir, "a", false);
         assert_eq!(v.len(), 2);
-        assert!(
-            v.iter().all(|v| v.label.is_none()),
-            "the oldest snapshot took its label along"
-        );
+        assert!(v.iter().all(|v| v.label.is_none()));
         // Trash: both the snapshot and its label follow the document.
         set_label(&internal_dir, "a", &v[0].name, Some("最新"), false).unwrap();
         move_to_trash(&internal_dir, "a");

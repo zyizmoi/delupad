@@ -90,7 +90,7 @@ Code asks `motion::level()` and never reads the setting itself: `motion::animati
 2. **Triggered.** A user action or an app event starts it: a key, a click, a note arriving, a file event. A clock never does.
 3. **Input first.** Change state, then animate. Hit areas are at their final place from the first frame. A second action during an animation retargets from the current position; nothing queues.
 4. **Enter is slower than exit.** Arrive in `--dur-short` or `--dur-medium` on `--ease-out`, leave in `--dur-exit` on `--ease-in`.
-5. **Opacity plus one axis.** A surface fades and moves along the axis it came from. No scale on surfaces, no rotation. One exception: the title of a note opened from a row (section 4) moves on both axes and scales as text, never as a surface. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page glides by a prepaint x offset and the room is laid out once, when the move lands (motion v2 §2.3). An opening card still pushes neighbours at once.
+5. **Opacity plus one axis.** A surface fades and moves along the axis it came from. No scale on surfaces, no rotation. One exception: the title of a note opened from a row (section 4) moves on both axes and scales as text, never as a surface. A second exception: in the Graph, the target note's card follows the zoom. The hand drives it; nothing plays by itself. Leaving a note entered by zooming in plays that growth in reverse on Back, Esc and the Back swipe (§4, "Graph"); at Off it cuts at once. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page glides by a prepaint x offset and the room is laid out once, when the move lands (motion v2 §2.3). An opening card still pushes neighbours at once.
 6. **Bounce is for small things.** `--spring-soft` lands things the user was dragging. `--spring-pop` is for marks no bigger than a button. `--spring-hop` belongs to Delu and the pear button. Panels, pages and text never overshoot.
 7. **Focus rings are instant, and so is the caret under a key.** At Playful only, a caret moved by a pointer or a named jump (the palette, a margin note, the outline) glides when the move is more than about a line (§4, "Typing and the caret"); it never lags a typed key.
 8. **One at a time.** At most one decorative animation per surface. A new one replaces the old one.
@@ -128,7 +128,7 @@ Back and Forward, the history list and the exits of Settings, the Graph and Tras
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Back or Forward to a note | The same as "Open a note": drawn at once at the restored place, typable on that frame; title and body fade from 0. No slide and no direction cue: pages never travel (§3 rule 5) | `--dur-short`, `--ease-out` | Instant |
+| Back or Forward to a note | The same as "Open a note": drawn at once at the restored place, typable on that frame; title and body fade from 0. No slide and no direction cue: pages never travel (§3 rule 5). The exception is Back from a note entered by zooming in the Graph, which plays that growth in reverse (see "Leaving a note entered by zoom" under "Graph"); at Off it cuts at once | `--dur-short`, `--ease-out` | Instant |
 | The restored scroll and caret | Applied on the first frame. Never an animated scroll, and no flash on the caret's line | | Same |
 | Landing on a block from a link, search or a backlink | The block landing that move already has. Back does not replay it: you are returning, not arriving | | |
 | Arrow press | 1 px down. The step itself happens on release | `--dur-micro`, `--nudge` | Colour only |
@@ -200,6 +200,30 @@ Paint only: one layout, no second pass, no shaping (`editor/reflow_anim.rs`; the
   and the frames after it were 2–5 ms with the caches warm. A viewport change asks for one
   follow-up frame, at every level, so a frame that laid out from the pre-resize width is
   followed by the right one.
+
+### History scrub (dragging the version track)
+
+Dragging the History track blends the two neighbouring versions in the page, driven by the
+hand: the pointer is the clock, a frame is drawn only for a pointer move or the settle, and
+releasing settles on the nearest tick over at most `--dur-short` (160 ms). Cut words fade out
+over the first third while stayed words hold still, then stayed words slide (both axes, as in
+Re-wraps) and added words fade in over the second half, so no two overlapping glyphs are ever
+both above 0.45 opacity. The first visible block is the anchor: block heights lerp through
+layout and the page scrolls by the summed change above the anchor, so the text under the eye
+does not jump. Nothing moves at rest, and closing History drops the blend tables.
+
+| Block pair | Playful | Gentle | Off |
+|---|---|---|---|
+| Same in both | Still | Still | Still |
+| Changed, under half its words | Stayed words slide, cut words fade out, added words fade in; the block's height follows | Crossfade the block | Switch at the midpoint (the nearer version) |
+| Changed, half its words or more | Crossfade | Crossfade | Switch at the midpoint |
+| Only in one version | Opens or closes: the block's height follows and the rows below slide | Fades in or out | Switch at the midpoint |
+| Right-to-left, past the glyph-flow caps (480 units, 2,400 clusters), or with an inline object | Crossfade (blocks with inline objects do not blend: they switch) | Crossfade | Switch |
+| Table, image, code block, math | Whole: still when equal, crossfade when not (code only; the rest switch) | Crossfade | Switch |
+
+With Motion Off the scrubber still works and steps between versions; named versions are rings,
+unreadable ones dimmed ticks, and the end labels and hover label are the track's, in
+`design/mockup-history-scrub.html`.
 
 ### Text drag (a carried run)
 
@@ -337,6 +361,9 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 | Zoom buttons, Focus, Tidy | The camera eases: a spring (ζ 0.65, 420 ms) at Playful, `--ease-move` 160 ms at Gentle. Tidy runs the layout once, capped at 3 s on battery. A wheel, pinch or pan stays direct and cancels the move | spring 420 ms / `--ease-move` | Jump |
 | Pan and pinch | Follow the fingers. Momentum is the platform's | | Same |
 | Excerpts at close zoom | Fade with the zoom over the stage band; a late one fades over `--dur-short` | `--dur-short` | Off: no fade (appear and go at the threshold) |
+| Zoom into a note: the card | The second exception to rule 5 (owner decision, 12 Dec 2026). Past zoom 4.0 the target note, the one nearest the zoom point, becomes a card and follows the zoom: the hand drives it and nothing plays by itself. From 6.0 on it is the note's first screen, inert (no caret, no selection), at zoom ÷ 12 of its size, its centre moving from the note's dot to the page's place. Only one note is a card at a time | none, it follows the zoom | Same at Gentle; at Off the same stages, with the label and excerpts cutting instead of fading |
+| Landing | At zoom 12.0, or when the card covers 85 % of the canvas, the editor takes the card's place on one frame, typable, on the normal note page: the same top bar and sidebar as opening the note any other way, and no special expanded-card chrome. The Graph is the previous place in history. Colour glyphs, which cannot follow the zoom, crossfade | one frame; `--dur-short` for colour glyphs | Off: no crossfade |
+| Leaving a note entered by zoom | Back, Esc and the Back swipe play the growth in reverse, always: the page shrinks into its card and the Graph zooms out to the camera it had before the zoom, with that note selected. A pinch inside a note does not leave it; pinch stays the Graph's | spring (ζ 0.65, 420 ms) at Playful, `--ease-move` 160 ms at Gentle | Off: cuts at once to the Graph at the pre-zoom camera |
 
 ### Focus mode
 
@@ -570,7 +597,9 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | Focus mode | The desktop top bar fades out as the focus strip fades in; the margin notes fade back on leaving. Not built: the margin notes fading out on entering |
 | Graph empty state, node settle, camera, hover | Built. Nodes settle on their spring (ζ 0.60, 520 ms, 9.5 % overshoot) and the camera eases to a pick, Focus and the zoom buttons (ζ 0.65, 420 ms; a wheel, pinch or one-finger pan cancels it). A finger's pan arrives as GPUI's touch-recognized scroll steps and follows it 1:1 on both axes at once (the canvas opts out of the recognizer's dominant-axis lock, which lists keep), and the platform's fling carries the pan on in the same direction after the finger lifts; a tap is a click. Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |
 | Graph confirm | Built: the line is dashed first and drawn solid along its length over `--dur-medium`. Undo is instant, as designed |
+| Graph zoom into a note (the card, landing, leaving) | Not built. Designed in [mockup-graph-zoom.html](mockup-graph-zoom.html); slices 3 to 5 of [graph-zoom-into-note.md](../docs/plans/graph-zoom-into-note.md), owner decisions 12 Dec 2026 |
 | Slash menu rows stagger | Built |
+| History scrub track and blend (§4) | Built: the drawer track (desktop) and the compact-banner track (phone) drive the same blend in the preview page (`editor/version_morph.rs`, painted through the editor's text element). Playful slides and fades words, Gentle crossfades blocks, Off steps at the midpoint. The handle label shows on hover and drag; end labels are the oldest date and Now |
 | Drag lift | Not built |
 | Navigation (§4): arrows, the history list, leaving Settings, the Graph and Trash | Arrows, the history list and leaving Settings are built: Settings — its section column and its page — stays drawn at the place it had while it fades (`--dur-exit`, `ease_in`), the place underneath drawn at once, and a close mid-open or an open mid-close turns around from where it is (`motion::Fade`). On a phone the open is the same move backwards: the screen it was opened from (the note's bar and editor, or the library) stays drawn under the sheet while the sheet fades in, paint only, so the first frame is not the bare page (QA 62). The Graph and Trash exits are not built. Back and Forward use the note open fade. Designed in [mockup-navigation.html](mockup-navigation.html) |
 | Voice capture (§4) and Delu while you speak (§5) | The surface moves of §4 are not built. Delu's held poses and the glad hop are (`Held` and `glad_hop` in `delu_face.rs`, in the voice header and the filed toast), with their mouths. Designed in [mockup-voice.html](mockup-voice.html) |

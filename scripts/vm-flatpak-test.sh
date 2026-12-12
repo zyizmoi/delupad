@@ -4,8 +4,7 @@
 # flatpak system-wide inside the guest, and drives the smoke paths under sway
 # headless (first launch, open a folder through the portal, type and save
 # a note, cold relaunch, panic-free logs). Screenshots and logs land in
-# target/vm-test/flatpak-<timestamp>/out; cited shots are copied to
-# ~/Documents/repos/delu-pad/internal-notes/flatpak/.
+# target/vm-test/flatpak-<timestamp>/out.
 #
 # The personal (key-bearing) bundle never enters a guest: only the
 # non-personal test bundle from scripts/linux-flatpak.sh --test-arm64 does.
@@ -28,7 +27,6 @@ else
 fi
 export TART_HOME="${TART_HOME:-$default_tart_home}"
 LINUX_BASE=delu-linux-base
-SHOTS_DIR=~/Documents/repos/delu-pad/internal-notes/flatpak
 WAIT_S=${DELU_VM_WAIT_S:-240}
 
 die() { echo "vm-flatpak-test: $*" >&2; exit 1; }
@@ -108,9 +106,7 @@ if command -v identify >/dev/null 2>&1; then
   done
 fi
 
-mkdir -p "$SHOTS_DIR"
-cp "$rundir"/out/shot-*.png "$SHOTS_DIR"/ 2>/dev/null || true
-info "screenshots copied to $SHOTS_DIR"
+info "screenshots and logs in $rundir/out"
 cleanup
 trap - EXIT
 exit "$code"

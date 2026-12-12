@@ -1,9 +1,12 @@
 //! `delu-evals graph`: relation-quality evals for the idea graph.
 //!
 //! ```text
-//! cargo run -p delu-evals -- graph [--data evals/graph] [--src crates/delu-graph/src]
+//! cargo run -p delu-evals -- graph [--data evals/graph] [--src DIR]...
 //!     [--out report.json] [--compare baseline.json] [--tolerance 0.02]
 //! ```
+//!
+//! The no-write check scans every crate the reader's code can reach ([`SCANNED`]); each `--src`
+//! replaces that list (repeat it for several folders).
 //!
 //! Exit status: 0 on success, 1 when a must-hold metric fails or `--compare` finds a regression, 2 on a
 //! usage or file error.
@@ -12,7 +15,18 @@ use delu_evals::{GraphEvalInput, GraphReport, parse_cassette, parse_gold, run_gr
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: delu-evals graph [--data DIR] [--src DIR] [--out report.json]
+/// The crates the reader's code can reach, scanned by the no-write check: the graph, the
+/// Markdown writers, the AI engine and the reader loop, annotations and the core.
+const SCANNED: [&str; 6] = [
+    "crates/delu-graph/src",
+    "crates/delu-md/src",
+    "crates/delu-ai/src",
+    "crates/delu-reader/src",
+    "crates/delu-annot/src",
+    "crates/delu-core/src",
+];
+
+const USAGE: &str = "usage: delu-evals graph [--data DIR] [--src DIR]... [--out report.json]
                         [--compare baseline.json] [--tolerance 0.02]";
 
 fn read(p: &Path) -> Result<String, String> {
@@ -44,7 +58,8 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>, ext: &str) -> 
 fn run(args: &[String]) -> Result<(GraphReport, Vec<String>), String> {
     let root = crate::paths::root();
     let mut data = root.join("evals/graph");
-    let mut src = root.join("crates/delu-graph/src");
+    let mut src: Vec<PathBuf> = SCANNED.iter().map(|s| root.join(s)).collect();
+    let mut src_given = false;
     let (mut out, mut compare): (Option<PathBuf>, Option<PathBuf>) = (None, None);
     let mut tolerance = 0.02_f64;
     let mut it = args.iter();
@@ -56,7 +71,13 @@ fn run(args: &[String]) -> Result<(GraphReport, Vec<String>), String> {
         };
         match flag.as_str() {
             "--data" => data = value()?.into(),
-            "--src" => src = value()?.into(),
+            "--src" => {
+                if !src_given {
+                    src.clear();
+                    src_given = true;
+                }
+                src.push(value()?.into());
+            }
             "--out" => out = Some(value()?.into()),
             "--compare" => compare = Some(value()?.into()),
             "--tolerance" => {
@@ -73,7 +94,9 @@ fn run(args: &[String]) -> Result<(GraphReport, Vec<String>), String> {
     let mut notes = Vec::new();
     walk(&data.join("vault"), &data.join("vault"), &mut notes, "md")?;
     let mut api = Vec::new();
-    walk(&src, &src, &mut api, "rs")?;
+    for dir in &src {
+        walk(dir, dir, &mut api, "rs")?;
+    }
     let input = GraphEvalInput {
         notes,
         gold: parse_gold(&read(&data.join("gold.jsonl"))?).map_err(|e| e.to_string())?,

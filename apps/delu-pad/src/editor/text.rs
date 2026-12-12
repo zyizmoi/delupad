@@ -127,6 +127,128 @@ pub struct TextLayout {
     pub total_rows: usize,
     /// Per hard line: first row, top, height, rows, uniform.
     line_rows: Rc<Vec<LineRows>>,
+    /// The History scrub morph side data of this layout (slice 2): the blend
+    /// table and the older side's shaped lines. `None` unless this block
+    /// blends between two versions.
+    pub morph: Option<Rc<MorphPrepared>>,
+}
+
+/// The older side of a scrub blend, shaped beside this block's own text: the
+/// morph table both sides' places came from, and the older lines to paint
+/// (cut words and the crossfade). Carried by the layout cache with the block.
+pub struct MorphPrepared {
+    pub block: super::version_morph::MorphBlock,
+    pub old_lines: Vec<super::version_morph::PreparedLine>,
+}
+
+impl TextLayout {
+    /// This layout's blend heights (older, newer), for the scrub anchor's
+    /// scroll compensation in the editor renderer.
+    pub fn morph_heights(&self) -> Option<(Pixels, Pixels)> {
+        self.morph.as_ref().map(|m| (m.block.h_old, m.block.h_new))
+    }
+}
+
+/// The height a measured layout reports for blend `m.t`: the lerped morph
+/// height when this layout carries a morph table, else its own height.
+fn morph_height(p: &Prepared, m: Option<&MorphPaint>) -> Pixels {
+    match (m, &p.morph) {
+        (Some(m), Some(mp)) => super::version_morph::frame(&mp.block, m.t).height,
+        _ => p.height,
+    }
+}
+
+/// Builds the morph side data for one element layout (slice 2): places for
+/// both shapings at this width, then the blend table. The element's own
+/// lines are the newer side (the older side for `Closes`); `Changed` shapes
+/// the older text again with this element's look. Word eligibility is the
+/// caller's `words` plus the glyph-flow caps (`stream_glyphs_for`) on both
+/// shapings; past them the table crossfades whole.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one morph table per block layout; each input is a shaping fact"
+)]
+fn build_morph_prepared(
+    id: BlockId,
+    m: &MorphPaint,
+    element_text: Option<&RichText>,
+    new_text: &str,
+    prepared: &Prepared,
+    spec: &TextSpec,
+    font_size: Pixels,
+    wrap_width: Option<Pixels>,
+    window: &Window,
+) -> Option<Rc<MorphPrepared>> {
+    use super::reflow_anim::stream_glyphs_for;
+    use super::version_morph::{build, prepare_side};
+    let lh = prepared.line_height;
+    let (own_places, _own_h, own_glyphs) =
+        super::version_morph::side_places(new_text, &prepared.lines, lh);
+    let eligible =
+        |text: &str, places: usize, glyphs: usize| stream_glyphs_for(text, places, glyphs);
+    let (block, old_lines) = match &m.side {
+        MorphSide::Changed(old) => {
+            let runs = build_runs(old, spec, None, None);
+            let shaped = window
+                .text_system()
+                .shape_text(old.text.clone().into(), font_size, &runs, wrap_width, None)
+                .unwrap_or_default()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let (old_lines, old_places, h_old, old_glyphs) =
+                prepare_side(old.text.as_str(), shaped, lh);
+            let words = m.words
+                && eligible(old.text.as_str(), old_places.len(), old_glyphs)
+                && eligible(new_text, own_places.len(), own_glyphs);
+            (
+                build(
+                    id,
+                    Some(old.text.as_str()),
+                    Some(new_text),
+                    &old_places,
+                    &own_places,
+                    h_old,
+                    prepared.height,
+                    words,
+                ),
+                old_lines,
+            )
+        }
+        MorphSide::Opens => {
+            let words = m.words && eligible(new_text, own_places.len(), own_glyphs);
+            (
+                build(
+                    id,
+                    None,
+                    Some(new_text),
+                    &[],
+                    &own_places,
+                    px(0.),
+                    prepared.height,
+                    words,
+                ),
+                Vec::new(),
+            )
+        }
+        MorphSide::Closes => {
+            let _ = element_text;
+            let words = m.words && eligible(new_text, own_places.len(), own_glyphs);
+            (
+                build(
+                    id,
+                    Some(new_text),
+                    None,
+                    &own_places,
+                    &[],
+                    prepared.height,
+                    px(0.),
+                    words,
+                ),
+                Vec::new(),
+            )
+        }
+    };
+    Some(Rc::new(MorphPrepared { block, old_lines }))
 }
 
 impl TextLayout {
@@ -477,17 +599,18 @@ impl TextLayout {
                     parts.push((x, x));
                 }
                 if range.end > r.range.end && last_of_hard {
+                    // `parts` is never empty here (filled above); no panic if it were.
                     if bidi::rtl_line(&line.text) {
-                        let first = parts
+                        if let Some(first) = parts
                             .iter_mut()
                             .min_by(|p, q| f32::from(p.0).total_cmp(&f32::from(q.0)))
-                            .unwrap();
-                        first.0 -= px(5.);
-                    } else {
-                        let last = parts
-                            .iter_mut()
-                            .max_by(|p, q| f32::from(p.1).total_cmp(&f32::from(q.1)))
-                            .unwrap();
+                        {
+                            first.0 -= px(5.);
+                        }
+                    } else if let Some(last) = parts
+                        .iter_mut()
+                        .max_by(|p, q| f32::from(p.1).total_cmp(&f32::from(q.1)))
+                    {
                         last.1 += px(5.);
                     }
                 }
@@ -916,6 +1039,30 @@ pub struct TitleTravelPaint {
     pub line: Rc<RefCell<Option<gpui::ShapedLine>>>,
 }
 
+/// Which side of a History scrub blend this element's block is on
+/// (docs/plans/history-scrub.md slice 2).
+#[derive(Clone, Debug)]
+pub enum MorphSide {
+    /// In both versions with different text: the element shows the new
+    /// text; the older text shapes beside it.
+    Changed(RichText),
+    /// Only in the newer version: the element's text opens.
+    Opens,
+    /// Only in the older version: the element's text closes.
+    Closes,
+}
+
+/// A History scrub blend on this element: its side, whether words may
+/// slide (`words`, else the block crossfades whole), and the blend `t`
+/// (0 is the older version, 1 the newer). The measured layout builds the
+/// morph table at the element's width; a frame only reads it.
+#[derive(Clone, Debug)]
+pub struct MorphPaint {
+    pub side: MorphSide,
+    pub words: bool,
+    pub t: f32,
+}
+
 pub struct RichTextElement {
     pub id: BlockId,
     pub text: RichText,
@@ -1009,6 +1156,9 @@ pub struct RichTextElement {
     /// they are not painted, but a hit test or drag target just off the viewport still reads
     /// exact geometry.
     pub overdraw: Pixels,
+    /// A History scrub blend (slice 2): this block paints between two
+    /// versions while the History track drags. `None` paints as before.
+    pub morph: Option<Rc<MorphPaint>>,
 }
 
 /// One hard line's visual rows in a block's height map: enough to find a row by position
@@ -1043,6 +1193,10 @@ pub struct Prepared {
     /// The longest line, the width of a `fit_content` element.
     width: Pixels,
     eqs: Vec<Rc<EqGeom>>,
+    /// The scrub morph side data shaped with this layout, when the element
+    /// carried a [`MorphPaint`]; cached with the layout (the cache key
+    /// hashes the older text, so a different pair never reuses it).
+    morph: Option<Rc<MorphPrepared>>,
 }
 
 /// What `request_layout` hands to `prepaint`: the shaped layout measured for this frame, and the
@@ -1329,7 +1483,28 @@ enum ObjSrc {
 thread_local! {
     /// Live titles and icons of the library's documents, for @文档 links
     /// (set by the editor from the workspace).
-    pub static DOC_TITLES: std::cell::RefCell<std::collections::HashMap<String, (String, Option<String>)>> = Default::default();
+    pub static DOC_TITLES: std::cell::RefCell<DocTitles> = Default::default();
+}
+
+/// The library's documents (shared with the editor's link list) and each one's
+/// place in it by id, for live @文档 titles without a copy of every title.
+#[derive(Default)]
+pub struct DocTitles {
+    pub docs: Rc<Vec<super::links::DocRef>>,
+    pub by_id: std::collections::HashMap<String, usize>,
+}
+
+impl DocTitles {
+    /// The live title and icon of document `id`.
+    pub fn get(&self, id: &str) -> Option<(String, Option<String>)> {
+        let d = self.docs.get(*self.by_id.get(id)?)?;
+        Some((d.title.clone(), d.icon.clone()))
+    }
+
+    /// Whether document `id` is in the library.
+    pub fn contains_key(&self, id: &str) -> bool {
+        self.by_id.contains_key(id)
+    }
 }
 
 /// `.embed-inline-link.mention-doc`: the 1em page icon and the live title
@@ -1342,7 +1517,7 @@ fn doc_geom(
     window: &mut Window,
 ) -> EqGeom {
     let (fs, lh) = (spec.size, spec.line_height);
-    let live = DOC_TITLES.with(|t| t.borrow().get(&l.id).cloned());
+    let live = DOC_TITLES.with(|t| t.borrow().get(&l.id));
     let deleted = live.is_none();
     let (title, emoji) = match live {
         Some((t, e)) => (crate::settings::display_title(&t).to_string(), e),
@@ -1845,6 +2020,14 @@ fn layout_seed(
     spec.font.hash(&mut kh);
     spec.italic.hash(&mut kh);
     spec.caption_math.hash(&mut kh);
+    // Shaped lines bake colour, dimming, strike and underline into their runs (A02-07: a
+    // ticked to-do kept its old colour and no strike).
+    for c in [spec.color.h, spec.color.s, spec.color.l, spec.color.a] {
+        c.to_bits().hash(&mut kh);
+    }
+    spec.dim_marks.hash(&mut kh);
+    spec.strike_all.hash(&mut kh);
+    spec.link_underline.hash(&mut kh);
     f32::from(spec.shift.x).to_bits().hash(&mut kh);
     f32::from(spec.shift.y).to_bits().hash(&mut kh);
     crate::themes::generation().hash(&mut kh);
@@ -2057,6 +2240,9 @@ pub fn build_runs(
     } else {
         vec![]
     };
+    // A lexer's spans come in order and apart: each cut window then finds its span by
+    // binary search, not a scan of all of them (A02-06: quadratic on a long code block).
+    let ordered = highlight.is_some_and(|h| h.windows(2).all(|w| w[0].0.end <= w[1].0.start));
     for (range, m) in text.spans() {
         // Split by the marked (IME) range and syntax highlight boundaries.
         let mut cuts = vec![range.start, range.end];
@@ -2065,7 +2251,10 @@ pub fn build_runs(
             cuts.push(mr.end.clamp(range.start, range.end));
         }
         if let Some(h) = highlight {
-            for (r, _, _) in h {
+            for (r, _, _) in h
+                .iter()
+                .filter(|(r, _, _)| r.start < range.end && r.end > range.start)
+            {
                 cuts.push(r.start.clamp(range.start, range.end));
                 cuts.push(r.end.clamp(range.start, range.end));
             }
@@ -2073,12 +2262,19 @@ pub fn build_runs(
         // Curly quotes render in a Latin-width face (QUOTE_FONT) rather
         // than the body face's full-width ones, but in Chinese text in the
         // Chinese one (`cjk_quotes`).
-        for (i, ch) in text.text[range.clone()].char_indices() {
+        for (i, ch) in text
+            .text
+            .get(range.clone())
+            .unwrap_or_default()
+            .char_indices()
+        {
             if is_quote(ch) || is_cjk_punct(ch) {
                 cuts.push(range.start + i);
                 cuts.push(range.start + i + ch.len_utf8());
             }
         }
+        // An off-boundary IME or highlight edge is dropped, never sliced at (A02-10).
+        cuts.retain(|&c| text.text.is_char_boundary(c));
         cuts.sort();
         cuts.dedup();
         for w in cuts.windows(2) {
@@ -2088,9 +2284,15 @@ pub fn build_runs(
             }
             let mut color = span_color(spec, m);
             let mut hl_italic = false;
-            if let Some(h) = highlight
-                && let Some((_, hc, it)) = h.iter().find(|(r, _, _)| r.start <= a && b <= r.end)
-            {
+            let span = highlight.and_then(|h| {
+                if ordered {
+                    h.get(h.partition_point(|(r, _, _)| r.end <= a))
+                        .filter(|(r, _, _)| r.start <= a && b <= r.end)
+                } else {
+                    h.iter().find(|(r, _, _)| r.start <= a && b <= r.end)
+                }
+            });
+            if let Some((_, hc, it)) = span {
                 color = *hc;
                 hl_italic = *it;
             }
@@ -2125,7 +2327,13 @@ pub fn build_runs(
             if !spec.mono && !m.code {
                 // A family the reader picked keeps the ones it draws itself.
                 let own = crate::fonts::own_glyphs(&font.family);
-                if text.text[a..b].chars().all(is_quote) {
+                if text
+                    .text
+                    .get(a..b)
+                    .unwrap_or_default()
+                    .chars()
+                    .all(is_quote)
+                {
                     // Cut one by one, so `a` is the quote.
                     // In Chinese text the Chinese face's; without one (not
                     // installed here), as in Latin text.
@@ -2140,7 +2348,12 @@ pub fn build_runs(
                         _ => {}
                     }
                 } else if !own.cjk_punct
-                    && text.text[a..b].chars().all(is_cjk_punct)
+                    && text
+                        .text
+                        .get(a..b)
+                        .unwrap_or_default()
+                        .chars()
+                        .all(is_cjk_punct)
                     && let Some(f) = cjk_punct_font()
                 {
                     font.family = f.into();
@@ -2158,7 +2371,7 @@ pub fn build_runs(
             }
             let background_color = mark_bg(spec, m);
             let fonts = match &spec.font_runs {
-                Some(f) => f(&text.text[a..b]),
+                Some(f) => f(text.text.get(a..b).unwrap_or_default()),
                 None => vec![(b - a, font)],
             };
             for (len, font) in fonts {
@@ -2430,27 +2643,63 @@ impl Element for RichTextElement {
                     continue;
                 };
                 if let Some(src) = obj.equation() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::Eq(src.to_string())));
                     }
                 } else if let Some(f) = obj.file() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::File(f.clone())));
                     }
                 } else if let Some(l) = obj.doc_link() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::Doc(l.clone())));
                     }
                 } else if let Some(id) = obj.footnote() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::Note(id.to_string())));
                     }
                 } else if let Some(&rm) = obj.reminder() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         eq_src.push((r.start + i, ObjSrc::Rem(rm)));
                     }
                 } else if let Some(b) = obj.button() {
-                    for (i, _) in self.text.text[r.clone()].char_indices() {
+                    for (i, _) in self
+                        .text
+                        .text
+                        .get(r.clone())
+                        .unwrap_or_default()
+                        .char_indices()
+                    {
                         let ix = r.start + i;
                         match &self.button_edit {
                             Some((e, pb)) if *e == ix => {
@@ -2500,6 +2749,8 @@ impl Element for RichTextElement {
         } else {
             style.size.width = relative(1.).into()
         }
+        let morph_paint = self.morph.clone();
+        let morph_text = morph_paint.is_some().then(|| self.text.clone());
         let st = state.prepared.clone();
         let anim = self.reflow_anim.clone();
         let reflow_id = self.id;
@@ -2510,7 +2761,7 @@ impl Element for RichTextElement {
         // key, so it takes the old path. The theme generation covers font and zoom changes.
         let cacheable =
             eq_src.is_empty() && self.spec.breaks.is_none() && self.spec.font_runs.is_none();
-        let key_seed = layout_seed(
+        let mut key_seed = layout_seed(
             self.id,
             text.as_ref(),
             &self.text.runs,
@@ -2519,6 +2770,21 @@ impl Element for RichTextElement {
             self.hidden.as_ref(),
             &self.spec,
         );
+        if let Some(m) = &morph_paint {
+            // The older side shapes beside this one: its text is part of the
+            // layout's identity, or a different pair would reuse this table.
+            let mut h = FxHasher::default();
+            match &m.side {
+                MorphSide::Changed(rt) => {
+                    rt.text.hash(&mut h);
+                    rt.runs.len().hash(&mut h);
+                }
+                MorphSide::Opens => 1u8.hash(&mut h),
+                MorphSide::Closes => 2u8.hash(&mut h),
+            }
+            m.words.hash(&mut h);
+            key_seed ^= h.finish().rotate_left(17);
+        }
         let cache = self.cache.clone();
         let layout_id =
             window.request_measured_layout(style, move |known, available, window, _cx| {
@@ -2532,10 +2798,11 @@ impl Element for RichTextElement {
                 };
                 if let Some(p) = st.borrow().as_ref()
                     && p.wrap_width == wrap_width
+                    && (morph_paint.is_none() || p.morph.is_some())
                 {
                     return size(
                         known.width.unwrap_or(if fit { p.width } else { px(0.) }),
-                        p.height,
+                        morph_height(p, morph_paint.as_deref()),
                     );
                 }
                 let key = cacheable.then(|| {
@@ -2565,7 +2832,10 @@ impl Element for RichTextElement {
                     }
                     let w = if fit { p.width } else { px(0.) };
                     *st.borrow_mut() = Some(p.clone());
-                    return size(known.width.unwrap_or(w), p.height);
+                    return size(
+                        known.width.unwrap_or(w),
+                        morph_height(&p, morph_paint.as_deref()),
+                    );
                 }
                 let custom =
                     spacing != px(0.) || !eq_src.is_empty() || breaks.is_some() || !wiki.is_empty();
@@ -2699,7 +2969,7 @@ impl Element for RichTextElement {
                     h = line_height;
                 }
                 let width = known.width.unwrap_or(w);
-                let prepared = Prepared {
+                let mut prepared = Prepared {
                     lines: Rc::new(out),
                     wrap_width,
                     line_height,
@@ -2708,7 +2978,28 @@ impl Element for RichTextElement {
                     height: h,
                     width: w,
                     eqs,
+                    morph: None,
                 };
+                // History scrub (slice 2): shape the older side beside this
+                // one and build the blend table at this width. Only on the
+                // plain path: equations and custom geometry have no second
+                // shaping to mirror, so those blocks simply do not blend.
+                if cacheable
+                    && !custom
+                    && let Some(m) = morph_paint.as_ref()
+                {
+                    prepared.morph = build_morph_prepared(
+                        reflow_id,
+                        m,
+                        morph_text.as_ref(),
+                        text.as_ref(),
+                        &prepared,
+                        &spec,
+                        font_size,
+                        wrap_width,
+                        window,
+                    );
+                }
                 // Shaped once per (text, look, width), never once per frame.
                 if let Some(key) = key {
                     cache.borrow_mut().remember(key, &prepared);
@@ -2730,8 +3021,9 @@ impl Element for RichTextElement {
                     });
                     *paint_slot.borrow_mut() = paint;
                 }
+                let ret = size(width, morph_height(&prepared, morph_paint.as_deref()));
                 *st.borrow_mut() = Some(prepared);
-                size(width, h)
+                ret
             });
         (layout_id, state)
     }
@@ -2945,6 +3237,7 @@ impl Element for RichTextElement {
             first_row,
             total_rows: p.rows.len(),
             line_rows: Rc::new(p.line_rows.clone()),
+            morph: p.morph.clone(),
         };
         let mut placed = vec![];
         for e in p.eqs {
@@ -3041,7 +3334,7 @@ impl Element for RichTextElement {
         // `[[wiki]]` chips: the paper-3 fill, radius 4, 5 px beyond the glyphs (mockup `.wl`).
         // The fill follows its words: the re-flow's offset when the block moves, the page row's
         // shift when only the row does, so it always sits behind the glyphs it marks.
-        if !self.text.is_empty() && !self.spec.mono {
+        if !self.text.is_empty() && !self.spec.mono && self.morph.is_none() {
             for (range, m) in self.text.spans() {
                 if !is_wiki(m) {
                     continue;
@@ -3080,7 +3373,7 @@ impl Element for RichTextElement {
         }
         // Inline code chips behind the text: a grey chip with a 1pt rim,
         // radius 3, 4.5pt beyond the glyphs.
-        if !self.text.is_empty() && !self.spec.mono {
+        if !self.text.is_empty() && !self.spec.mono && self.morph.is_none() {
             for (range, m) in self.text.spans() {
                 if !m.code {
                     continue;
@@ -3135,7 +3428,7 @@ impl Element for RichTextElement {
         };
         let sx = prepaint.sx;
         let o = point(bounds.left() + dx - sx, bounds.top());
-        if reflow.is_none() {
+        if reflow.is_none() && self.morph.is_none() {
             for (hi, first, count, tops_at) in layout.painted_lines() {
                 let line = &layout.lines[hi].1;
                 let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
@@ -3335,6 +3628,53 @@ impl Element for RichTextElement {
                 window.paint_quad(fill(eq.view, bg).corner_radii(px(4.)));
             }
         }
+        // History scrub (slice 2): the older side paints first (under the
+        // new), its cut words at their old places fading out; the loop below
+        // paints this element's own lines through the blend. A block that
+        // only closes paints its own lines through the older units instead.
+        let morph_frame = self
+            .morph
+            .as_ref()
+            .zip(layout.morph.as_ref())
+            .map(|(m, mp)| super::version_morph::frame(&mp.block, m.t));
+        if let (Some(f), Some(mp)) = (&morph_frame, &layout.morph) {
+            use super::version_morph::How;
+            if matches!(f.how, How::Words | How::Crossfade) {
+                let t = self.morph.as_ref().map_or(1., |m| m.t.clamp(0., 1.));
+                let rest = if f.how == How::Crossfade { 1. - t } else { 0. };
+                for pl in &mp.old_lines {
+                    let base = pl.base;
+                    let units = &f.old;
+                    let by = |byte: usize| {
+                        let abs = base + byte;
+                        let i = units.partition_point(|u| u.range.end <= abs);
+                        units
+                            .get(i)
+                            .filter(|u| u.range.contains(&abs))
+                            .map_or(Point::default(), |u| u.by)
+                    };
+                    let fade = |byte: usize| {
+                        let abs = base + byte;
+                        let i = units.partition_point(|u| u.range.end <= abs);
+                        units
+                            .get(i)
+                            .filter(|u| u.range.contains(&abs))
+                            .map_or(rest, |u| u.opacity)
+                    };
+                    let _ = pl.line.paint_rows_with_offsets_and_fade(
+                        o,
+                        lh,
+                        &pl.tops,
+                        gpui_align(&pl.line),
+                        Some(bounds),
+                        &by,
+                        &fade,
+                        window,
+                        cx,
+                    );
+                }
+            }
+        }
         for (hi, first, count, tops_at) in layout.painted_lines() {
             let (start, line) = &layout.lines[hi];
             let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
@@ -3350,6 +3690,60 @@ impl Element for RichTextElement {
                 let late = travel.late;
                 let by = |_: usize| Point::default();
                 let opacity = |byte: usize| if base + byte < hide { 0. } else { late };
+                let _ = if windowed {
+                    line.paint_rows_with_offsets_and_fade_window(
+                        o,
+                        lh,
+                        first,
+                        rows,
+                        gpui_align(line),
+                        Some(bounds),
+                        &by,
+                        &opacity,
+                        window,
+                        cx,
+                    )
+                } else {
+                    line.paint_rows_with_offsets_and_fade(
+                        o,
+                        lh,
+                        tops,
+                        gpui_align(line),
+                        Some(bounds),
+                        &by,
+                        &opacity,
+                        window,
+                        cx,
+                    )
+                };
+            } else if let Some(f) = &morph_frame {
+                // History scrub: this side's units at their offsets and
+                // opacities; a crossfade rides on `rest`, a closing block
+                // paints through the older units.
+                use super::version_morph::How;
+                let t = self.morph.as_ref().map_or(1., |m| m.t.clamp(0., 1.));
+                let (units, rest): (&[super::version_morph::FrameUnit], f32) = match f.how {
+                    How::Closes => (&f.old, 0.),
+                    How::Crossfade => (&f.new, t),
+                    _ => (&f.new, 1.),
+                };
+                let base = *start;
+                let by = |byte: usize| {
+                    let abs = base + byte;
+                    let i = units.partition_point(|u| u.range.end <= abs);
+                    units
+                        .get(i)
+                        .filter(|u| u.range.contains(&abs))
+                        .map_or(Point::default(), |u| u.by)
+                };
+                let opacity = |byte: usize| {
+                    let abs = base + byte;
+                    let i = units.partition_point(|u| u.range.end <= abs);
+                    units
+                        .get(i)
+                        .filter(|u| u.range.contains(&abs))
+                        .map_or(rest, |u| u.opacity)
+                };
                 let _ = if windowed {
                     line.paint_rows_with_offsets_and_fade_window(
                         o,
@@ -4710,47 +5104,6 @@ mod tests {
         }
     }
 
-    /// QA 54 G: a mark change reshapes the line. Bold, italic and code choose other faces, so
-    /// the layout key must move; it used to see only the text, and a bold toggle repainted the
-    /// regular's layout (the screenshots were pixel-identical).
-    #[test]
-    fn a_hidden_run_moves_the_layout_key() {
-        let spec = super::TextSpec::body();
-        let text = crate::model::RichText::plain("a lifted run");
-        let id = crate::model::BlockId(1);
-        let plain = super::layout_seed(id, &text.text, &text.runs, None, None, None, &spec);
-        let hidden =
-            super::layout_seed(id, &text.text, &text.runs, None, None, Some(&(0..6)), &spec);
-        assert_ne!(plain, hidden, "the lifted run is a new layout");
-    }
-
-    #[test]
-    fn a_mark_change_moves_the_layout_key() {
-        let spec = super::TextSpec::body();
-        let mut text = crate::model::RichText::plain("a bold word");
-        let id = crate::model::BlockId(1);
-        let seed = |t: &crate::model::RichText| {
-            super::layout_seed(id, &t.text, &t.runs, None, None, None, &spec)
-        };
-        let plain = seed(&text);
-        assert_eq!(plain, seed(&text), "the same text and marks: one layout");
-        text.runs[0].marks.bold = true;
-        let bold = seed(&text);
-        assert_ne!(plain, bold, "bold is a new layout");
-        text.runs[0].marks.bold = false;
-        text.runs[0].marks.italic = true;
-        assert_ne!(plain, seed(&text), "italic is a new layout");
-        text.runs[0].marks.italic = false;
-        text.runs[0].marks.code = true;
-        assert_ne!(plain, seed(&text), "code is a new layout");
-        text.runs[0].marks.code = false;
-        text.runs[0].marks.underline = true;
-        assert_ne!(plain, seed(&text), "underline is a new layout");
-        text.runs[0].marks.underline = false;
-        text.runs[0].marks.strike = true;
-        assert_ne!(plain, seed(&text), "strike is a new layout");
-    }
-
     /// #419: curly quotes are drawn in `QUOTE_FONT` whatever the run's weight
     /// and style, so it must be a family the platform has: a missing one
     /// resolves every weight and style to one regular fallback face.
@@ -4863,6 +5216,7 @@ mod window_tests {
             height: top,
             width: px(100.),
             eqs: vec![],
+            morph: None,
         }
     }
 
@@ -4920,5 +5274,105 @@ mod window_tests {
         let w = RowWindow { first, count };
         assert_eq!(w.first, 0);
         assert_eq!(w.count, 3);
+    }
+}
+
+/// The layout key's tests: pure hashing, run on every platform (A02-11).
+#[cfg(test)]
+mod layout_key_tests {
+    /// QA 54 G: a mark change reshapes the line. Bold, italic and code choose other faces, so
+    /// the layout key must move; it used to see only the text, and a bold toggle repainted the
+    /// regular's layout (the screenshots were pixel-identical).
+    #[test]
+    fn a_hidden_run_moves_the_layout_key() {
+        let spec = super::TextSpec::body();
+        let text = crate::model::RichText::plain("a lifted run");
+        let id = crate::model::BlockId(1);
+        let plain = super::layout_seed(id, &text.text, &text.runs, None, None, None, &spec);
+        let hidden =
+            super::layout_seed(id, &text.text, &text.runs, None, None, Some(&(0..6)), &spec);
+        assert_ne!(plain, hidden, "the lifted run is a new layout");
+    }
+
+    #[test]
+    fn a_mark_change_moves_the_layout_key() {
+        let spec = super::TextSpec::body();
+        let mut text = crate::model::RichText::plain("a bold word");
+        let id = crate::model::BlockId(1);
+        let seed = |t: &crate::model::RichText| {
+            super::layout_seed(id, &t.text, &t.runs, None, None, None, &spec)
+        };
+        let plain = seed(&text);
+        assert_eq!(plain, seed(&text), "the same text and marks: one layout");
+        text.runs[0].marks.bold = true;
+        let bold = seed(&text);
+        assert_ne!(plain, bold, "bold is a new layout");
+        text.runs[0].marks.bold = false;
+        text.runs[0].marks.italic = true;
+        assert_ne!(plain, seed(&text), "italic is a new layout");
+        text.runs[0].marks.italic = false;
+        text.runs[0].marks.code = true;
+        assert_ne!(plain, seed(&text), "code is a new layout");
+        text.runs[0].marks.code = false;
+        text.runs[0].marks.underline = true;
+        assert_ne!(plain, seed(&text), "underline is a new layout");
+        text.runs[0].marks.underline = false;
+        text.runs[0].marks.strike = true;
+        assert_ne!(plain, seed(&text), "strike is a new layout");
+    }
+
+    /// A02-06: the binary search over a lexer's ordered spans colours runs exactly as the
+    /// linear scan does for any other list.
+    #[test]
+    fn ordered_highlight_spans_colour_like_the_scan() {
+        let spec = super::TextSpec::body();
+        let text = crate::model::RichText::plain("let x = 10; // done");
+        let (red, blue, grey) = (
+            gpui::hsla(0., 1., 0.5, 1.),
+            gpui::hsla(0.6, 1., 0.5, 1.),
+            gpui::hsla(0., 0., 0.5, 1.),
+        );
+        let ordered = vec![
+            (0..3, red, false),
+            (8..10, blue, false),
+            (12..19, grey, true),
+        ];
+        let mut shuffled = ordered.clone();
+        shuffled.reverse();
+        let look = |h: &Vec<crate::highlight::Span>| {
+            super::build_runs(&text, &spec, None, Some(h))
+                .into_iter()
+                .map(|r| (r.len, r.color, r.font.style))
+                .collect::<Vec<_>>()
+        };
+        let a = look(&ordered);
+        assert_eq!(a, look(&shuffled));
+        assert_eq!(a.iter().map(|r| r.0).sum::<usize>(), text.text.len());
+        assert_eq!(a[0].1, red);
+    }
+
+    /// A02-07: colour, dimming, strike and underline are baked into the shaped runs, so each
+    /// one moves the key (a ticked to-do must not keep its old colour).
+    #[test]
+    fn a_colour_or_decoration_change_moves_the_layout_key() {
+        let base = super::TextSpec::body();
+        let text = crate::model::RichText::plain("buy milk");
+        let id = crate::model::BlockId(1);
+        let seed = |s: &super::TextSpec| {
+            super::layout_seed(id, &text.text, &text.runs, None, None, None, s)
+        };
+        let plain = seed(&base);
+        let mut s = super::TextSpec::body();
+        s.color = gpui::hsla(0.5, 0.5, 0.5, 1.);
+        assert_ne!(plain, seed(&s), "colour");
+        let mut s = super::TextSpec::body();
+        s.strike_all = !s.strike_all;
+        assert_ne!(plain, seed(&s), "strike");
+        let mut s = super::TextSpec::body();
+        s.dim_marks = !s.dim_marks;
+        assert_ne!(plain, seed(&s), "dim");
+        let mut s = super::TextSpec::body();
+        s.link_underline = !s.link_underline;
+        assert_ne!(plain, seed(&s), "underline");
     }
 }

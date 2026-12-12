@@ -262,7 +262,10 @@ pub(crate) fn ubiquitous(path: &Path) -> bool {
         }
     }
     let s = p.to_string_lossy();
-    unsafe {
+    // SAFETY: Foundation messages to objects made here, inside `pooled`'s autorelease pool;
+    // the URL and its resource value are only read (a BOOL) before the pool drains, and the
+    // manually released `ns` balances its alloc (A07-09).
+    crate::macos_access::pooled(|| unsafe {
         let ns: *mut Object = msg_send![class!(NSString), alloc];
         let ns: *mut Object =
             msg_send![ns, initWithBytes:s.as_ptr() length:s.len() encoding:4usize];
@@ -275,7 +278,7 @@ pub(crate) fn ubiquitous(path: &Path) -> bool {
         }
         let on: BOOL = msg_send![value, boolValue];
         on != NO
-    }
+    })
 }
 
 /// A path as people know it: 文稿 › Delu Pad, iCloud 云盘 › Notes, Dropbox › …;

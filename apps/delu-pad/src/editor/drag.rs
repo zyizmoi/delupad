@@ -28,6 +28,8 @@ const FLASH: Duration = Duration::from_millis(2000);
 const PAD: f32 = 4.;
 /// A taller card is cut here (the slot keeps the blocks' height).
 const CARD_MAX_H: f32 = 360.;
+/// The least height a block takes on the card (a short line).
+const MIN_BLOCK_H: f32 = 16.;
 
 /// What moved blocks are drawn in: the page's rows, or the blocks of one
 /// block drawn inside it (a quote, callout or column, a list nested there).
@@ -504,8 +506,13 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The button is up but no mouse-up came (released outside the window):
+        // the drag is abandoned, not dropped where the pointer last was (A02-09).
         if !pressed {
-            return self.end_block_drag(None, window, cx);
+            if !self.cancel_block_drag(cx) {
+                self.end_block_drag(None, window, cx);
+            }
+            return;
         }
         let Some(d) = &mut self.block_drag else {
             return;
@@ -526,6 +533,21 @@ impl Editor {
         }
         self.update_block_drop();
         cx.notify();
+    }
+
+    /// Abandons a started block drag: nothing moves, the gap closes. Whether
+    /// there was one.
+    pub(super) fn cancel_block_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.block_drag.as_ref().is_some_and(|d| d.started) {
+            return false;
+        }
+        self.block_drag = None;
+        let fx = self.drag_fx.get_mut();
+        fx.moves.clear();
+        fx.slot = None;
+        self.toolbar_hidden = false;
+        cx.notify();
+        true
     }
 
     pub(super) fn end_block_drag(
@@ -1329,7 +1351,10 @@ impl Editor {
         let core = &self.core;
         let mut col = div().flex().flex_col().pl(px(PAD)).w(b.width);
         let mut prev_mb: Option<f32> = None;
-        for id in &d.ids {
+        // A block is at least a line tall, so the card (cut at CARD_MAX_H) never shows more
+        // than this many: 300 dragged blocks are not all shaped every frame (A02-08).
+        let most = (CARD_MAX_H / MIN_BLOCK_H).ceil() as usize + 1;
+        for id in d.ids.iter().take(most) {
             let Some(path) = core.path(*id) else { continue };
             let Some((list, ix)) = siblings_at(&core.doc.blocks, &path) else {
                 continue;

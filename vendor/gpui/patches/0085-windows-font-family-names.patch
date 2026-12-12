@@ -4,10 +4,10 @@ delu: on Windows a font set matches a family by its name in the system's languag
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_windows/src/direct_write.rs b/crates/gpui_platform_windows/src/direct_write.rs
-index 13379933e86d681088b019101f51a14c448849a5..56a7c6e06524b546ff9b4a80718b2c73bbe28b35 100644
+index c8f891b25b466b76a663fe98b2803589582c8eb7..71c0488ea8b65bce6f7e7e1de37fd015b615c05f 100644
 --- a/crates/gpui_platform_windows/src/direct_write.rs
 +++ b/crates/gpui_platform_windows/src/direct_write.rs
-@@ -316,16 +316,14 @@ impl DirectWriteState {
+@@ -368,16 +368,14 @@ impl DirectWriteState {
              let font_set = &system_font_collection.GetFontSet()?;
              let mut unicode_ranges = Vec::new();
              for family_name in fallback_list {
@@ -32,7 +32,7 @@ index 13379933e86d681088b019101f51a14c448849a5..56a7c6e06524b546ff9b4a80718b2c73
                      continue;
                  };
                  let Ok(font_face) = fonts.GetFontFaceReference(0) else {
-@@ -389,16 +387,9 @@ impl DirectWriteState {
+@@ -441,16 +439,9 @@ impl DirectWriteState {
              gpui::font_name_with_fallbacks_shared(&family, &system_ui_font_name)
          };
          let fontset = unsafe { collection.GetFontSet().log_err()? };
@@ -52,7 +52,7 @@ index 13379933e86d681088b019101f51a14c448849a5..56a7c6e06524b546ff9b4a80718b2c73
          };
          let total_number = unsafe { font.GetFontCount() };
          for index in 0..total_number {
-@@ -1764,6 +1755,99 @@ const fn make_direct_write_tag(tag_name: &str) -> DWRITE_FONT_FEATURE_TAG {
+@@ -1881,6 +1872,99 @@ const fn make_direct_write_tag(tag_name: &str) -> DWRITE_FONT_FEATURE_TAG {
  }
  
  #[inline]

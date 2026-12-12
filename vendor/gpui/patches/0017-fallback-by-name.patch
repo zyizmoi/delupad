@@ -11,7 +11,7 @@ stays.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_apple/src/open_type.rs b/crates/gpui_platform_apple/src/open_type.rs
-index d23a09b5a39cf9741f3f5ea2309b41223cc069a1..200ce9e5e9b80316b986c882ad4890b1629a337e 100644
+index d23a09b5a39cf9741f3f5ea2309b41223cc069a1..bdb22ceb9f353874cae44b8a9974a9c50dc360bb 100644
 --- a/crates/gpui_platform_apple/src/open_type.rs
 +++ b/crates/gpui_platform_apple/src/open_type.rs
 @@ -10,14 +10,11 @@ use core_foundation::{

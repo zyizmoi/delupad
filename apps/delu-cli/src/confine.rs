@@ -47,7 +47,6 @@ const COMMANDS: &[(&str, usize)] = &[
     ("unpin", usize::MAX),
     ("duplicate", 1),
     ("cp", 1),
-    ("table", 3),
     ("props", 1),
     ("convert", 1),
     ("tidy-spacing", 1),
@@ -56,43 +55,30 @@ const COMMANDS: &[(&str, usize)] = &[
     ("substitute", 1),
 ];
 
-/// Options (and flags) an agent may pass. Absent on purpose: `library` (switching),
-/// `code`, `timeout` (scripts), `open` (launching the app), `o` (an output file),
-/// `path`, `op`, `args`, `trash-days`, `history-limit` (settings). `cover`, `csv` and `to`
-/// are allowed only with the values checked in `check`.
+/// Options (and flags) an agent may pass, each one a command reads. Absent on purpose: `library`
+/// (switching), `code`, `timeout` (scripts), `open` (launching the app), `o` (an output file),
+/// `path`, `op`, `args`, `trash-days`, `history-limit` (settings). `to` is allowed only with
+/// the values checked in `check`.
 const OPTIONS: &[&str] = &[
     "after",
     "align",
     "all",
-    "any",
     "as",
     "at",
     "before",
     "bg",
     "child-of",
     "color",
-    "cover",
-    "cover-x",
-    "cover-y",
-    "create-fields",
-    "csv",
-    "date",
-    "description",
     "done",
     "dry-run",
-    "elements",
     "end",
     "end-of",
     "expect-rev",
-    "fields",
-    "fill",
     "find",
     "force",
     "format",
-    "formula",
     "full",
     "grep",
-    "group",
     "help",
     "highlight",
     "icon",
@@ -102,49 +88,30 @@ const OPTIONS: &[&str] = &[
     "json",
     "kind",
     "label",
-    "lang",
     "limit",
-    "link",
-    "lookup",
     "markdown",
     "max-chars",
     "md",
     "no-heading",
     "no-seq-auto",
-    "offset",
-    "opacity",
-    "options",
     "outline",
     "reading",
     "recursive",
-    "refs",
     "regex",
     "relative",
     "replace",
-    "rollup",
-    "rows",
     "section",
     "seq-auto",
     "set",
-    "single",
     "sort",
-    "stack",
     "start",
     "stats",
-    "stroke",
-    "table",
     "text",
     "to",
-    "two-way",
-    "type",
     "undone",
     "version",
-    "view",
-    "where",
     "width",
     "with",
-    "x",
-    "y",
 ];
 
 /// Options whose value names a place in the library.
@@ -170,6 +137,14 @@ pub(crate) fn check(argv: &[String], args: &Args, roots: &[PathBuf]) -> Result<(
         "guide" | "skill" if rest.first().is_some_and(|s| s == "import") => {
             return Err("guide import is not available to agents".into());
         }
+        // Listing and reading versions is fine; deleting them is the user's (C13-01).
+        "history"
+            if rest
+                .first()
+                .is_some_and(|s| matches!(s.as_str(), "delete" | "rm")) =>
+        {
+            return Err("history delete is not available to agents: versions are how the user undoes an edit".into());
+        }
         // `trash` lists; purging for good is the user's.
         "trash" if !rest.is_empty() => {
             return Err("agents may list the trash, not empty or purge it".into());
@@ -189,20 +164,6 @@ pub(crate) fn check(argv: &[String], args: &Args, roots: &[PathBuf]) -> Result<(
         }
     }
     let one = |k: &str| args.opt.get(k).into_iter().flatten().map(String::as_str);
-    for v in one("cover") {
-        if !matches!(v, "none" | "") {
-            return Err(
-                "--cover FILE reads a file; agents may only clear a cover (--cover none)".into(),
-            );
-        }
-    }
-    for v in one("csv") {
-        if v != "-" && !v.contains('\n') {
-            return Err(
-                "--csv FILE reads a file; pass the CSV text itself, or - with stdin".into(),
-            );
-        }
-    }
     if cmd == "convert" {
         for v in one("to") {
             if !matches!(v, "md" | "doc") {

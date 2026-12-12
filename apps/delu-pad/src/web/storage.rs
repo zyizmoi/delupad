@@ -11,9 +11,11 @@
 //! The browser calls are in `persist.js`. A failed save keeps the changes in memory, tells
 //! the user once with a small notice, and is tried again a few seconds later.
 
+use super::policy::{self, Mode, Route};
 use delu_doc::vfs::{self, Change};
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use wasm_bindgen::prelude::*;
@@ -28,7 +30,7 @@ extern "C" {
     async fn request_persist() -> JsValue;
     async fn sleep(ms: f64);
     #[wasm_bindgen(js_name = installLifecycle)]
-    fn install_lifecycle(cb: &js_sys::Function);
+    fn install_lifecycle(cb: &js_sys::Function, unsaved: &js_sys::Function);
     #[wasm_bindgen(js_name = reloadPage)]
     fn reload_page();
     fn notice(text: &str);
@@ -41,6 +43,7 @@ extern "C" {
         target: &JsValue,
         name: &str,
         changes: &Array,
+        real: bool,
     ) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = readTree, catch)]
     async fn read_tree(
@@ -166,6 +169,16 @@ pub(crate) enum Restored {
     Fresh,
 }
 
+impl FolderState {
+    fn mode(&self) -> Mode {
+        match self {
+            FolderState::None => Mode::Browser,
+            FolderState::Linked(_) => Mode::Folder,
+            FolderState::NeedsPermission(_) => Mode::FolderAwaitingPermission,
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     lib: String,
@@ -179,6 +192,14 @@ struct State {
     saving_all: bool,
     failing: bool,
     retry_at: f64,
+    /// A save was asked for while one ran: run again when it ends, so no edit waits for the next one.
+    again: bool,
+    /// Library-root edits made while the folder waits for permission ([`Route::Hold`]): saved
+    /// into the folder once it is allowed again.
+    held: Vec<PathBuf>,
+    /// Each folder file's last-modified time (ms) as this tab last read or wrote it, by path
+    /// under the root: a save writes over a file only while the folder still holds that version.
+    disk_times: HashMap<String, f64>,
 }
 
 thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); static STARTED: Cell<bool> = const { Cell::new(false) }; }
@@ -228,6 +249,90 @@ fn js_changes(changes: &[Change], base: &Path) -> Array {
     out
 }
 
+/// [`js_changes`] for the user's folder: each change carries the file's last-modified time as this
+/// tab knows it (`expect`, null for a file it never read) and the name its version takes when the
+/// folder's copy changed meanwhile (`copy`).
+fn js_changes_real(changes: &[Change], base: &Path) -> Array {
+    let out = js_changes(changes, base);
+    let date = crate::delu_sync::model::civil_date((now() / 1000.) as i64);
+    state(|s| {
+        for o in out.iter() {
+            let Some(path) = Reflect::get(&o, &"path".into())
+                .ok()
+                .and_then(|p| p.as_string())
+            else {
+                continue;
+            };
+            let expect = s
+                .disk_times
+                .get(&path)
+                .map_or(JsValue::NULL, |t| JsValue::from_f64(*t));
+            let copy = delu_sync::conflict_copy_name(&path, "browser tab", &date);
+            let _ = Reflect::set(&o, &"expect".into(), &expect);
+            let _ = Reflect::set(&o, &"copy".into(), &copy.into());
+        }
+    });
+    out
+}
+
+/// What a checked folder save did, file by file (`applyChanges` with `real`): times are
+/// remembered, a file the folder changed meanwhile is shown as the folder has it (the tab's
+/// version beside it as a copy), and the paths that failed come back to be tried again.
+fn take_results(results: &JsValue, root: &Path, sent: &[Change]) -> (Vec<PathBuf>, Vec<String>) {
+    let ours: HashMap<&Path, &Vec<u8>> = sent
+        .iter()
+        .filter_map(|c| match c {
+            Change::File { path, bytes } => Some((path.as_path(), bytes)),
+            _ => None,
+        })
+        .collect();
+    let (mut failed, mut conflicts) = (Vec::new(), Vec::new());
+    let list: Array = results.clone().into();
+    for r in list.iter() {
+        let get = |k: &str| Reflect::get(&r, &k.into()).unwrap_or(JsValue::UNDEFINED);
+        let Some(path) = get("path").as_string() else {
+            continue;
+        };
+        if !policy::safe_rel(&path) {
+            continue;
+        }
+        let at = root.join(&path);
+        if get("error").as_string().is_some() {
+            failed.push(at);
+            continue;
+        }
+        if get("gone").as_bool() == Some(true) {
+            state(|s| s.disk_times.remove(&path));
+            continue;
+        }
+        let modified = get("modified").as_f64();
+        if let Some(m) = modified {
+            state(|s| s.disk_times.insert(path.clone(), m));
+        }
+        let disk = get("disk");
+        if !disk.is_undefined() {
+            // The folder's version is the note now; the tab's goes beside it.
+            let bytes = Uint8Array::new(&disk).to_vec();
+            vfs::seed_with_time(&at, bytes, modified.unwrap_or(f64::NAN));
+            if get("conflict").as_bool() == Some(true)
+                && let Some(copy) = get("copy").as_string().filter(|c| policy::safe_rel(c))
+            {
+                if let Some(b) = ours.get(at.as_path()) {
+                    let m = get("copyModified").as_f64().unwrap_or(f64::NAN);
+                    vfs::seed_with_time(&root.join(&copy), (*b).clone(), m);
+                    state(|s| {
+                        if let Some(m) = get("copyModified").as_f64() {
+                            s.disk_times.insert(copy.clone(), m);
+                        }
+                    });
+                }
+                conflicts.push(copy);
+            }
+        }
+    }
+    (failed, conflicts)
+}
+
 thread_local! {
     /// Set when the saved copy was loaded under a new folder name and must be written out again in full.
     static MIGRATED: Cell<bool> = const { Cell::new(false) };
@@ -266,7 +371,7 @@ async fn load_tree(
         let Some(path) = get("path").as_string() else {
             continue;
         };
-        if path.split('/').any(|c| c == ".." || c.is_empty()) {
+        if !policy::safe_rel(&path) {
             continue;
         }
         let path = match &rename {
@@ -278,7 +383,11 @@ async fn load_tree(
             vfs::seed_dir(&at);
         } else {
             let bytes = Uint8Array::new(&get("bytes")).to_vec();
-            vfs::seed_with_time(&at, bytes, get("modified").as_f64().unwrap_or(f64::NAN));
+            let modified = get("modified").as_f64();
+            if real && let Some(m) = modified {
+                state(|s| s.disk_times.insert(path.clone(), m));
+            }
+            vfs::seed_with_time(&at, bytes, modified.unwrap_or(f64::NAN));
             files += 1;
         }
     }
@@ -344,9 +453,11 @@ async fn restore_inner(lib: &str, root: &Path) -> Result<Restored, StorageError>
     let root_rel = rel(root, Path::new("/")).unwrap_or_default();
     let mut loaded = false;
     let mut files = 0;
+    let mode = state(|s| s.folder.mode());
     if ready {
-        // With a folder linked, the library root comes from the folder, not from the older browser copy.
-        let skip = if linked.is_some() {
+        // With a folder holding the library, the root comes from the folder, not from the older
+        // browser copy, even while the folder waits for permission (policy::browser_copy_shadowed).
+        let skip = if policy::browser_copy_shadowed(mode) {
             root_rel.as_str()
         } else {
             ""
@@ -364,6 +475,19 @@ async fn restore_inner(lib: &str, root: &Path) -> Result<Restored, StorageError>
         crate::startup::note("restore:folder", &format!("{n} files"));
         files += n;
         loaded = true;
+    }
+    if mode == Mode::FolderAwaitingPermission {
+        // The library stays empty until the folder is allowed again: never the stale browser
+        // copy, and never the sample (which would be saved over the folder's notes).
+        vfs::seed_dir(root);
+        loaded = true;
+        let name = state(|s| match &s.folder {
+            FolderState::NeedsPermission(n) => n.clone(),
+            _ => String::new(),
+        });
+        notice(&format!(
+            "The folder \u{201c}{name}\u{201d} needs your permission again. Choose Reconnect folder\u{2026} in the menu to open its notes."
+        ));
     }
     if loaded {
         apply_times(root);
@@ -414,11 +538,21 @@ pub(crate) async fn save_all() {
     }
     state(|s| s.saving_all = true);
     crate::startup::mark("save:start");
-    let lib = state(|s| s.lib.clone());
-    let changes = vfs::snapshot();
+    let (lib, root, mode) = state(|s| (s.lib.clone(), s.root.clone(), s.folder.mode()));
+    // The folder holds the library root: its notes are never written over the browser copy.
+    let changes: Vec<Change> = vfs::snapshot()
+        .into_iter()
+        .filter(|c| !(policy::browser_copy_shadowed(mode) && c.path().starts_with(&root)))
+        .collect();
     let count = changes.len();
     let res = async {
-        apply_changes(&JsValue::NULL, &lib, &js_changes(&changes, Path::new("/"))).await?;
+        apply_changes(
+            &JsValue::NULL,
+            &lib,
+            &js_changes(&changes, Path::new("/")),
+            false,
+        )
+        .await?;
         opfs_mark_ready(&lib).await
     }
     .await;
@@ -452,8 +586,18 @@ pub(crate) fn start() {
         let _ = request_persist().await;
     });
     let cb = Closure::<dyn FnMut()>::new(|| wasm_bindgen_futures::spawn_local(flush()));
-    install_lifecycle(cb.as_ref().unchecked_ref());
+    let unsaved = Closure::<dyn FnMut() -> bool>::new(|| {
+        !policy::may_reload(
+            vfs::has_changes() || state(|s| s.flushing),
+            state(|s| s.held.len()),
+        )
+    });
+    install_lifecycle(
+        cb.as_ref().unchecked_ref(),
+        unsaved.as_ref().unchecked_ref(),
+    );
     cb.forget();
+    unsaved.forget();
     wasm_bindgen_futures::spawn_local(async {
         let (mut seen, mut changed_at) = (vfs::journal_generation(), now());
         loop {
@@ -473,14 +617,27 @@ pub(crate) fn start() {
     });
 }
 
-/// Saves what changed since the last save. Does nothing while another save runs.
+/// Saves what changed since the last save. Asked while another save runs, it runs again
+/// right after it, so the last edits before a tab closes are not left for a timer.
 async fn flush() {
-    if state(|s| !s.enabled || s.saving_all || std::mem::replace(&mut s.flushing, true)) {
-        return;
+    let _ = flush_once().await;
+}
+
+async fn flush_once() -> Result<(), StorageError> {
+    if state(|s| {
+        if s.flushing || s.saving_all {
+            s.again = true;
+        }
+        !s.enabled || s.saving_all || std::mem::replace(&mut s.flushing, true)
+    }) {
+        return Ok(());
     }
-    let res = flush_inner().await;
+    let mut res = flush_inner().await;
+    while res.is_ok() && state(|s| std::mem::replace(&mut s.again, false)) {
+        res = flush_inner().await;
+    }
     state(|s| s.flushing = false);
-    match res {
+    match &res {
         Ok(()) => {
             if state(|s| std::mem::replace(&mut s.failing, false)) {
                 notice("Saved.")
@@ -499,13 +656,29 @@ async fn flush() {
             }
         }
     }
+    res
 }
 
-async fn flush_and_wait() {
-    while state(|s| s.flushing) {
+/// Waits for any save in flight (a whole-tree save too), saves what is left, and says whether
+/// everything reached storage: a reload must not follow a save that failed.
+async fn flush_and_wait() -> Result<(), StorageError> {
+    while state(|s| s.flushing || s.saving_all) {
         sleep(50.).await;
     }
-    flush().await;
+    flush_once().await?;
+    while state(|s| s.flushing || s.saving_all) {
+        sleep(50.).await;
+    }
+    let (unsaved, held) = (vfs::has_changes(), state(|s| s.held.len()));
+    if policy::may_reload(unsaved, held) {
+        Ok(())
+    } else if held > 0 {
+        Err(StorageError(
+            "notes written while the folder waited for permission are not saved yet".into(),
+        ))
+    } else {
+        Err(StorageError("some edits are not saved yet".into()))
+    }
 }
 
 async fn flush_inner() -> Result<(), StorageError> {
@@ -513,10 +686,11 @@ async fn flush_inner() -> Result<(), StorageError> {
     if changes.is_empty() {
         return Ok(());
     }
-    let (lib, root, handle) = state(|s| {
+    let (lib, root, mode, handle) = state(|s| {
         (
             s.lib.clone(),
             s.root.clone(),
+            s.folder.mode(),
             matches!(s.folder, FolderState::Linked(_))
                 .then(|| s.handle.clone())
                 .flatten(),
@@ -524,25 +698,60 @@ async fn flush_inner() -> Result<(), StorageError> {
     });
     let (mut real, mut browser) = (Vec::new(), Vec::new());
     for c in changes {
-        if handle.is_some() && c.path().starts_with(&root) {
-            real.push(c)
-        } else {
-            browser.push(c)
+        match policy::route(c.path(), &root, mode) {
+            Route::Folder if handle.is_some() => real.push(c),
+            Route::Hold => state(|s| {
+                let p = c.path().to_path_buf();
+                if !s.held.contains(&p) {
+                    s.held.push(p);
+                }
+            }),
+            _ => browser.push(c),
         }
     }
     let mut result = Ok(());
     if !browser.is_empty()
-        && let Err(e) =
-            apply_changes(&JsValue::NULL, &lib, &js_changes(&browser, Path::new("/"))).await
+        && let Err(e) = apply_changes(
+            &JsValue::NULL,
+            &lib,
+            &js_changes(&browser, Path::new("/")),
+            false,
+        )
+        .await
     {
         vfs::requeue_changes(browser.iter().map(|c| c.path().to_path_buf()));
         result = Err(e.into());
     }
-    if let (Some(h), false) = (handle, real.is_empty())
-        && let Err(e) = apply_changes(&h, &lib, &js_changes(&real, &root)).await
-    {
-        vfs::requeue_changes(real.iter().map(|c| c.path().to_path_buf()));
-        result = Err(StorageError::from(e));
+    if let (Some(h), false) = (handle, real.is_empty()) {
+        match apply_changes(&h, &lib, &js_changes_real(&real, &root), true).await {
+            Ok(results) => {
+                let (failed, conflicts) = take_results(&results, &root, &real);
+                if let Some(first) = conflicts.first() {
+                    notice(&format!(
+                        "{} changed in the folder while it was open here. The folder's version is kept; this tab's is saved beside it as \u{201c}{first}\u{201d}{}.",
+                        if conflicts.len() == 1 {
+                            "A note"
+                        } else {
+                            "Some notes"
+                        },
+                        if conflicts.len() > 1 {
+                            format!(" and {} more copies", conflicts.len() - 1)
+                        } else {
+                            String::new()
+                        }
+                    ));
+                }
+                if !failed.is_empty() {
+                    let n = failed.len();
+                    vfs::requeue_changes(failed);
+                    result = Err(StorageError(format!("{n} files could not be written")));
+                }
+            }
+            Err(e) => {
+                vfs::requeue_changes(real.iter().map(|c| c.path().to_path_buf()));
+                result = Err(StorageError::from(e));
+            }
+        }
     }
     result
 }
@@ -614,49 +823,113 @@ pub(crate) fn run(action: Action) {
     });
 }
 
+/// Makes the remembered folder the place the library is saved again, once the browser allows it,
+/// and saves the edits held for it. False when access was not allowed.
+async fn relink(h: &JsValue) -> Result<bool, StorageError> {
+    if permission(h, true).await.as_string().as_deref() != Some("granted") {
+        return Ok(false);
+    }
+    state(|s| {
+        let name = handle_name(h);
+        s.folder = FolderState::Linked(name);
+        s.handle = Some(h.clone());
+    });
+    let held = state(|s| std::mem::take(&mut s.held));
+    vfs::requeue_changes(held);
+    flush_and_wait().await?;
+    Ok(true)
+}
+
 async fn run_inner(action: Action) -> Result<(), StorageError> {
-    let (lib, root, handle) = state(|s| (s.lib.clone(), s.root.clone(), s.handle.clone()));
+    let (lib, root, handle, mode) = state(|s| {
+        (
+            s.lib.clone(),
+            s.root.clone(),
+            s.handle.clone(),
+            s.folder.mode(),
+        )
+    });
     match action {
         Action::OpenFolder => {
             let picked = pick_folder().await?;
             if picked.is_null() {
                 return Ok(());
             }
-            flush_and_wait().await;
+            // The page reloads into the folder: only once every edit is stored.
+            flush_and_wait().await?;
             // An empty folder starts as a copy of the library; one with files is read as it is.
             if folder_is_empty(&picked).await?.as_bool() == Some(true) {
                 let own: Vec<Change> = vfs::snapshot()
                     .into_iter()
                     .filter(|c| c.path().starts_with(&root))
                     .collect();
-                apply_changes(&picked, &lib, &js_changes(&own, &root)).await?;
+                let results =
+                    apply_changes(&picked, &lib, &js_changes_real(&own, &root), true).await?;
+                let (failed, _) = take_results(&results, &root, &own);
+                if !failed.is_empty() {
+                    return Err(StorageError(format!(
+                        "{} files could not be copied into the folder",
+                        failed.len()
+                    )));
+                }
             }
             save_handle(&picked).await?;
             reload_page();
         }
         Action::Reconnect => {
             let h = handle.ok_or_else(|| StorageError("no remembered folder".into()))?;
-            if permission(&h, true).await.as_string().as_deref() != Some("granted") {
-                notice("Access to the folder wasn't allowed, so the notes stay in this browser.");
+            if !relink(&h).await? {
+                notice("Access to the folder wasn't allowed, so its notes stay closed.");
                 return Ok(());
             }
             reload_page();
         }
         Action::UseBrowserStorage => {
-            flush_and_wait().await;
+            if mode == Mode::FolderAwaitingPermission {
+                // The folder's notes are not in the tab yet: open it to copy them, or leave it
+                // only when nothing written here would be lost.
+                let h = handle
+                    .clone()
+                    .ok_or_else(|| StorageError("no remembered folder".into()))?;
+                if relink(&h).await? {
+                    vfs::seed_dir(&root);
+                    load_tree(&h, &lib, &root, "", true).await?;
+                } else if state(|s| s.held.is_empty()) {
+                    clear_handle().await?;
+                    reload_page();
+                    return Ok(());
+                } else {
+                    return Err(StorageError(
+                        "the folder wasn't allowed, and notes written here would be lost; reconnect the folder first".into(),
+                    ));
+                }
+            }
+            flush_and_wait().await?;
             let mut copy = vec![Change::Remove(root.clone())];
             copy.extend(
                 vfs::snapshot()
                     .into_iter()
                     .filter(|c| c.path().starts_with(&root)),
             );
-            apply_changes(&JsValue::NULL, &lib, &js_changes(&copy, Path::new("/"))).await?;
+            apply_changes(
+                &JsValue::NULL,
+                &lib,
+                &js_changes(&copy, Path::new("/")),
+                false,
+            )
+            .await?;
             opfs_mark_ready(&lib).await?;
             clear_handle().await?;
             reload_page();
         }
     }
     Ok(())
+}
+
+/// Whether a folder holds the library root (linked, or waiting for permission): the bundled
+/// sample is then never merged into it (`web.rs` seed refresh).
+pub(crate) fn folder_holds_library() -> bool {
+    policy::browser_copy_shadowed(state(|s| s.folder.mode()))
 }
 
 #[cfg(test)]

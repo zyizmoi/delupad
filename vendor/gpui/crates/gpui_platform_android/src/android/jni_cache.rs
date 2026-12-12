@@ -30,17 +30,25 @@ pub(crate) struct FrameJni {
     activity_get_window: JMethodID,
     window_get_decor_view: JMethodID,
     view_get_root_window_insets: JMethodID,
+    /// The typed IME inset handles: API 30 and up only. Kept apart so a pre-30 device still
+    /// gets the refresh-rate calls (repo review V02-02).
+    ime: Option<ImeInsetJni>,
+    activity_set_preferred_refresh: JMethodID,
+    activity_panel_refresh_rate: JMethodID,
+}
+
+/// `WindowInsets$Type.ime()`, `WindowInsets.getInsets(int)` and `Insets.bottom` (API 30).
+struct ImeInsetJni {
     /// `WindowInsets$Type`, held so its static method id stays valid.
     insets_type: Global<JClass<'static>>,
     insets_type_ime: JStaticMethodID,
     window_insets_get_insets: JMethodID,
     insets_bottom: JFieldID,
-    activity_set_preferred_refresh: JMethodID,
-    activity_panel_refresh_rate: JMethodID,
 }
 
 impl FrameJni {
-    /// Resolves every handle from `activity`'s class and the system classes it touches.
+    /// Resolves every handle from `activity`'s class and the system classes it touches. The
+    /// typed inset handles are resolved only from API 30, where those classes exist.
     fn resolve(env: &mut Env<'_>, activity: &JObject<'_>) -> Result<Self> {
         let activity_class = env
             .get_object_class(activity)
@@ -87,6 +95,25 @@ impl FrameJni {
                 jni_sig!(() -> "android.view.WindowInsets"),
             )
             .map_err(|error| anyhow::anyhow!("View.getRootWindowInsets id: {error}"))?;
+        let ime = if super::insets::sdk_int(env)? >= 30 {
+            Some(ImeInsetJni::resolve(env)?)
+        } else {
+            None
+        };
+
+        Ok(Self {
+            activity_get_window,
+            window_get_decor_view,
+            view_get_root_window_insets,
+            ime,
+            activity_set_preferred_refresh,
+            activity_panel_refresh_rate,
+        })
+    }
+}
+
+impl ImeInsetJni {
+    fn resolve(env: &mut Env<'_>) -> Result<Self> {
         let insets_type_class = env
             .find_class(jni_str!("android/view/WindowInsets$Type"))
             .map_err(|error| anyhow::anyhow!("FindClass WindowInsets$Type: {error}"))?;
@@ -115,17 +142,12 @@ impl FrameJni {
             .map_err(|error| anyhow::anyhow!("Insets.bottom id: {error}"))?;
 
         Ok(Self {
-            activity_get_window,
-            window_get_decor_view,
-            view_get_root_window_insets,
             insets_type: env
                 .new_global_ref(insets_type_class)
                 .map_err(|error| anyhow::anyhow!("WindowInsets$Type global ref: {error}"))?,
             insets_type_ime,
             window_insets_get_insets,
             insets_bottom,
-            activity_set_preferred_refresh,
-            activity_panel_refresh_rate,
         })
     }
 }
@@ -144,6 +166,9 @@ pub(crate) fn frame_jni<'local>(
                 Some(cache)
             }
             Err(error) => {
+                // A failed FindClass or GetMethodID leaves a Java exception pending; clear it so
+                // the next JNI call on this thread does not abort.
+                env.exception_clear();
                 // Nothing on the frame path can work without them, so this is worth a warning
                 // once rather than a per-frame log.
                 log::warn!("jni: cannot resolve the frame-path handles: {error:#}");
@@ -209,6 +234,10 @@ pub(crate) fn ime_inset_pixels<'local>(
     jni: &FrameJni,
     insets: &JObject<'local>,
 ) -> Result<Option<i32>> {
+    let Some(ime) = jni.ime.as_ref() else {
+        // Below API 30: no typed IME inset.
+        return Ok(None);
+    };
     if insets.is_null() {
         return Ok(None);
     }
@@ -216,8 +245,8 @@ pub(crate) fn ime_inset_pixels<'local>(
     // `WindowInsets`/`Insets` are system classes.
     let ime_type = unsafe {
         env.call_static_method_unchecked(
-            &jni.insets_type,
-            jni.insets_type_ime,
+            &ime.insets_type,
+            ime.insets_type_ime,
             JavaType::Primitive(jni::signature::Primitive::Int),
             &[],
         )
@@ -228,7 +257,7 @@ pub(crate) fn ime_inset_pixels<'local>(
     let ime_insets = unsafe {
         env.call_method_unchecked(
             insets,
-            jni.window_insets_get_insets,
+            ime.window_insets_get_insets,
             JavaType::Object,
             &[jni::sys::jvalue { i: ime_type }],
         )
@@ -242,7 +271,7 @@ pub(crate) fn ime_inset_pixels<'local>(
     let bottom = unsafe {
         env.get_field_unchecked(
             &ime_insets,
-            jni.insets_bottom,
+            ime.insets_bottom,
             JavaType::Primitive(jni::signature::Primitive::Int),
         )
     }

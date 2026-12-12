@@ -2,10 +2,10 @@ gpui: a debug-selectors feature records selector bounds and hit test names witho
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
-index a5d1177a24c51d95de67fa9ba287b34760f92515..1cc18b9ee0c6fc54173acf368187bb1ebf0b03d4 100644
+index b99b18049a21c596bee32614a2b876db3c9791f2..6fe0ef32f87ef1ebdd70ab1e5685d01965b9c119 100644
 --- a/crates/gpui/Cargo.toml
 +++ b/crates/gpui/Cargo.toml
-@@ -38,6 +38,9 @@ leak-detection = []
+@@ -37,6 +37,9 @@ leak-detection = []
  # delu: per-view render and cache-reuse counters for the perf harness (render_counts.rs). Only the
  # app's `devtools` feature turns it on.
  render-counts = []
@@ -16,7 +16,7 @@ index a5d1177a24c51d95de67fa9ba287b34760f92515..1cc18b9ee0c6fc54173acf368187bb1e
  wayland = []
  x11 = [
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 5fa2ef806f66cf218ecc20059506e17b26eb0664..f01dfa66a9ca911dddcaf326e07ad16443095648 100644
+index b522c39c920e14208d8b3e3345e297e6fc1dd4f1..3db40f513f738924159c2245fd0cd342f3df31a8 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
 @@ -904,7 +904,7 @@ pub trait InteractiveElement: Sized {
@@ -73,7 +73,7 @@ index 5fa2ef806f66cf218ecc20059506e17b26eb0664..f01dfa66a9ca911dddcaf326e07ad164
                      window
                          .next_frame
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index b58818dc7d2598e54892fbc7ee09e3460b7f0360..615818c0ca4f3b483bec94dd5f315256638c6be9 100644
+index 4bea2d7b7c2bd13aa3829cba95f7fec3887e2232..d60ef3bf39423896d0c8b53ddb74cd3d9be5bdbf 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -857,6 +857,10 @@ pub struct Hitbox {
@@ -138,7 +138,7 @@ index b58818dc7d2598e54892fbc7ee09e3460b7f0360..615818c0ca4f3b483bec94dd5f315256
          {
              self.debug_bounds.clear();
              self.debug_bounds_records.clear();
-@@ -3541,6 +3545,31 @@ impl Window {
+@@ -3609,6 +3613,31 @@ impl Window {
          self.rendered_frame.scene.quads.clone()
      }
  
@@ -170,7 +170,7 @@ index b58818dc7d2598e54892fbc7ee09e3460b7f0360..615818c0ca4f3b483bec94dd5f315256
      /// Returns the underlines in the most recently rendered frame's scene.
      #[cfg(any(test, feature = "test-support"))]
      pub fn painted_underlines(&self) -> Vec<Underline> {
-@@ -4849,7 +4878,7 @@ impl Window {
+@@ -4921,7 +4950,7 @@ impl Window {
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
@@ -179,7 +179,7 @@ index b58818dc7d2598e54892fbc7ee09e3460b7f0360..615818c0ca4f3b483bec94dd5f315256
              debug_bounds_index: self.next_frame.debug_bounds_records.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
              input_handlers_index: self.next_frame.input_handlers.len(),
-@@ -4863,7 +4892,7 @@ impl Window {
+@@ -4935,7 +4964,7 @@ impl Window {
  
      pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
          // Cached elements still exist in the frame even when their paint methods don't run.
@@ -188,7 +188,7 @@ index b58818dc7d2598e54892fbc7ee09e3460b7f0360..615818c0ca4f3b483bec94dd5f315256
          for (selector, bounds) in &self.rendered_frame.debug_bounds_records
              [range.start.debug_bounds_index..range.end.debug_bounds_index]
          {
-@@ -6383,11 +6412,27 @@ impl Window {
+@@ -6450,11 +6479,27 @@ impl Window {
              bounds,
              content_mask,
              behavior,

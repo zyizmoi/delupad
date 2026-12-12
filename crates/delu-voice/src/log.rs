@@ -1,4 +1,6 @@
-//! The voice log: append-only events that never hold transcript text (voice-capture §12.2, §13.3).
+//! The voice log: append-only events that never hold the transcript (voice-capture §12.2, §13.3).
+//! The one exception is a filing's `quote`: its first [`crate::QUOTE_CHARS`] characters, kept so
+//! the inserted block can be found again.
 //!
 //! It folds like the annotation and relation logs. It is also what proves that a Delu-suggested
 //! title reached a file name only through the user's tap ([`LogState::allows_title`]).

@@ -26,6 +26,16 @@ fn draw_page(cx: &mut TestAppContext, page: usize, pair: bool) {
         size(px(1360.), px(900.)),
         move |_, _| -> AnyElement { root.into_any_element() },
     );
+    // The page body itself was laid out with real size (A15-12): a page
+    // that regresses to an empty element fails here, not silently.
+    let bounds = cx.update(|window, _| window.debug_bounds("gallery-page"));
+    let bounds =
+        bounds.unwrap_or_else(|| panic!("page {} drew no gallery-page box", PAGES[page].0));
+    assert!(
+        bounds.size.width > px(0.) && bounds.size.height > px(0.),
+        "page {} has an empty body: {bounds:?}",
+        PAGES[page].0
+    );
 }
 
 #[gpui::test]

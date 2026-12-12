@@ -8,6 +8,9 @@
 # library.json says), the preview runs as installed: no DELU_HOME, so it finds the
 # library the same way and renaming it is remembered for the installed app too. Any other
 # library (a temporary or test one, or DELU_HOME given) is pinned with DELU_HOME.
+# An owner's hand-test tool: a library outside target/, the checkout and $TMPDIR (the default
+# ones above are real libraries) needs DELU_OWNER_REAL_LIBRARY=1 (scripts/lib/dev-library.sh;
+# AGENTS.md: agents never run the app against a real library).
 # Only this checkout's own binaries are stopped:
 # pkill matches this checkout's absolute path. Log: /tmp/delu-pad-preview.log
 set -e
@@ -16,6 +19,8 @@ default_library="$HOME/Documents/Delu Notes"; [ -d "$HOME/Documents/Delu Pad" ] 
 preview_library="${DELU_HOME:-$(cat dist-preview/library-path 2>/dev/null || printf '%s' "$default_library")}"
 # An empty path would put the library in the current directory.
 [ -n "$preview_library" ] || { echo "preview.sh: no preview library" >&2; exit 1; }
+source scripts/lib/dev-library.sh
+dev_library_scratch_or_owner "$PWD" "$preview_library" preview.sh
 located=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("path",""))' "$HOME/Library/Application Support/delu-pad/library.json" 2>/dev/null || true)
 installed="${located:-$default_library}"
 as_installed=

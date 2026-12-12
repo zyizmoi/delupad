@@ -98,7 +98,6 @@ pub struct Button {
     has_popup: bool,
     disabled: bool,
     on_wash: bool,
-    still: bool,
     optical: bool,
     autofocus: bool,
     kbd: Option<SharedString>,
@@ -120,7 +119,6 @@ impl Button {
             has_popup: false,
             disabled: false,
             on_wash: false,
-            still: false,
             optical: false,
             autofocus: false,
             kbd: None,
@@ -252,13 +250,7 @@ impl RenderOnce for Button {
             self.editor,
             self.has_popup,
         );
-        let (still, optical, autofocus, kbd, debug) = (
-            self.still,
-            self.optical,
-            self.autofocus,
-            self.kbd,
-            self.debug,
-        );
+        let (optical, autofocus, kbd, debug) = (self.optical, self.autofocus, self.kbd, self.debug);
         // a ghost's fills: `muted` (`muted/50` under the pointer in the dark); on a raised surface in the dark, a step up
         let (ghost_hover, ghost_on) = if self.on_wash {
             (color::background(), color::background())
@@ -317,7 +309,7 @@ impl RenderOnce for Button {
                         color::background()
                     })
                     .shadow(shadow::xs())
-                    .when(!disabled && !still, |d| {
+                    .when(!disabled, |d| {
                         d.hover(|s| {
                             s.bg(if dark {
                                 color::field_hover()

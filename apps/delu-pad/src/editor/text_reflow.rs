@@ -420,7 +420,8 @@ fn nearest_row(base: &[Unit], line_height: Pixels, y: Pixels) -> Option<u16> {
 /// side of it. Painted units can start inside a word at a wrap or a selection
 /// edge, so a unit boundary alone is not enough.
 pub(super) fn is_word_edge(text: &str, offset: usize) -> bool {
-    offset <= text.len()
+    // An offset inside a multi-byte character is no edge (and would panic the slices, A02-04).
+    text.is_char_boundary(offset)
         && (offset == 0
             || offset == text.len()
             || text[..offset]
@@ -467,6 +468,18 @@ pub(super) fn offset_at(base: &[Unit], text_len: usize, at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A02-04: an offset inside a multi-byte character is no edge, not a panic.
+    #[test]
+    fn an_offset_inside_a_character_is_not_a_word_edge() {
+        let t = "café au lait";
+        assert!(!is_word_edge(t, 4), "inside é");
+        assert!(is_word_edge(t, 5), "after café");
+        assert!(is_word_edge(t, 0));
+        assert!(is_word_edge(t, t.len()));
+        assert!(!is_word_edge(t, t.len() + 1));
+        assert!(!is_word_edge("中文", 1));
+    }
 
     #[test]
     fn a_point_on_a_rows_bottom_edge_is_the_next_rows_top() {

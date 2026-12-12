@@ -26,11 +26,16 @@ use style::*;
 /// Is this launch the panel's? (The web build reaches the panel by URL.)
 #[cfg(not(target_family = "wasm"))]
 pub fn wanted() -> bool {
-    std::env::args().any(|a| a == "--components") || std::env::var_os("DELU_COMPONENTS").is_some()
+    // Dev builds only (A15-11): in a release binary the panel cannot open
+    // from argv/env at all. The module stays compiled (the design system
+    // is exercised through it) but unreachable without a dev feature.
+    cfg!(any(feature = "devtools", feature = "dev-seed"))
+        && (std::env::args().any(|a| a == "--components")
+            || std::env::var_os("DELU_COMPONENTS").is_some())
 }
 
-/// The panel's launch: field keys, Chinese labels and the bundled theme (never the library's
-/// preferences), then its window.
+/// The panel's launch: field keys, Chinese labels and the saved theme
+/// (`settings::prefs().theme_id()`), then its window.
 pub fn run() {
     // The web platform must match the app's (`web::run`): the default
     // canvas fallback covers emoji only, so this panel's CJK labels would
@@ -655,39 +660,43 @@ impl Render for Gallery {
         }
         let (name, note, page) = PAGES[self.page];
         let body = if self.pair {
-            let col =
-                |g: &mut Gallery, dark: bool, window: &mut Window, cx: &mut Context<Gallery>| {
-                    MIRROR.with(|m| m.set(dark));
-                    let c = crate::theme::with_dark(dark, || {
-                        div()
-                            .id(if dark { "dark-col" } else { "light-col" })
-                            .flex_1()
-                            .min_w_0()
-                            .p(px(24.))
-                            .bg(color::background())
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(color::muted_foreground())
-                                    .child(if dark { "Dark" } else { "Light" }),
-                            )
-                            .child(page(g, window, cx))
-                            .into_any_element()
-                    });
-                    MIRROR.with(|m| m.set(false));
-                    Scheme { dark, child: c }
-                };
+            let col = |g: &mut Gallery,
+                       dark: bool,
+                       window: &mut Window,
+                       cx: &mut Context<Gallery>| {
+                MIRROR.with(|m| m.set(dark));
+                let c = crate::theme::with_dark(dark, || {
+                    div()
+                        .id(if dark { "dark-col" } else { "light-col" })
+                        .flex_1()
+                        .min_w_0()
+                        .p(px(24.))
+                        .bg(color::background())
+                        .flex()
+                        .flex_col()
+                        .gap(px(16.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(color::muted_foreground())
+                                .child(if dark { "Dark" } else { "Light" }),
+                        )
+                        .child(page(g, window, cx).debug_selector(|| "gallery-page".to_string()))
+                        .into_any_element()
+                });
+                MIRROR.with(|m| m.set(false));
+                Scheme { dark, child: c }
+            };
             let light = col(self, false, window, cx);
             let dark = col(self, true, window, cx);
             div().flex().child(light).child(dark)
         } else {
-            div()
-                .px(px(32.))
-                .flex()
-                .child(page(self, window, cx).flex_1().min_w_0())
+            div().px(px(32.)).flex().child(
+                page(self, window, cx)
+                    .debug_selector(|| "gallery-page".to_string())
+                    .flex_1()
+                    .min_w_0(),
+            )
         };
         let content = div()
             .id("content")

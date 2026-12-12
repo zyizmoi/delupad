@@ -2,7 +2,7 @@ Seed the window's system insets when it opens and re-read them on resume, so a c
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index c36aa9295c6c34dcbce60492a927d90bd3762f58..1476f2d6123536113d419ce75bfc0f4657a09e0b 100644
+index f443e58e7776230c532c3464e4e0b7455563eead..f65cd9f0784932db4e87236866011fbf4ebfa9f8 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
 @@ -133,22 +133,25 @@ impl AndroidPlatform {
@@ -50,7 +50,7 @@ index c36aa9295c6c34dcbce60492a927d90bd3762f58..1476f2d6123536113d419ce75bfc0f46
                  self.lifecycle(if matches!(event, MainEvent::Resume { .. }) {
                      AppLifecyclePhase::Foreground
                  } else {
-@@ -560,6 +567,9 @@ impl Platform for AndroidPlatform {
+@@ -561,6 +568,9 @@ impl Platform for AndroidPlatform {
  
          *self.window.borrow_mut() = Some(window.clone());
          *self.active_window.borrow_mut() = Some(handle);
@@ -61,10 +61,10 @@ index c36aa9295c6c34dcbce60492a927d90bd3762f58..1476f2d6123536113d419ce75bfc0f46
      }
  
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index aad8403d194323b126cc314e5a3c4292422258ed..af74d3d194c4edba2abd4e777635459142cfa7b5 100644
+index c54e64f4af910985e4f3459be5df006a71cadcc2..a0a18548470a384c274ac1c6b0cbf734e778a219 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
-@@ -503,6 +503,11 @@ impl AndroidWindow {
+@@ -507,6 +507,11 @@ impl AndroidWindow {
                  return;
              }
              state.insets = insets.clone();

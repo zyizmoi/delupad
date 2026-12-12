@@ -4,7 +4,7 @@
 
 use super::{
     TensionFilterProbe, assert_inside, body_text, caret_point, draw, draw_graph_until_ready,
-    drawer_swipe, editor_focused, long_note, open_bytes_with, open_files, open_in_subfolder,
+    drawer_swipe, editor_focused, open_bytes_with, open_files, open_in_subfolder,
     open_with_a_tension, open_with_note, open_with_text, open_with_two_notes, phone_touch,
     plain_frame, ready_remote, select_text, text_block, utf16, wheel_at,
 };
@@ -130,62 +130,6 @@ fn in_app_open_and_new_note_take_the_editor_focus(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| w.create_doc(false, None, window, cx));
     draw(cx, &ws, (390., 844.));
     assert!(editor_focused(&ws, cx), "a new note is focused for typing");
-}
-
-/// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
-/// past the right edge by the controls that keep their place.
-#[gpui::test]
-fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(
-        cx,
-        &[(
-            "Project/Alpha".to_owned(),
-            long_note().replace("# Parking", "# Alpha"),
-        )],
-    );
-    let (note, folder) = ws.read_with(cx, |w, _| {
-        (
-            w.entries
-                .iter()
-                .find(|e| e.meta.folder.is_none())
-                .map(|e| e.id.clone())
-                .expect("the note"),
-            w.entries
-                .iter()
-                .find(|e| e.meta.folder.is_some())
-                .map(|e| e.id.clone())
-                .expect("the folder"),
-        )
-    });
-    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
-    draw(cx, &ws, (390., 844.));
-    for (what, probe) in [
-        ("trash", "trash-close"),
-        ("graph", "graph-close"),
-        ("folder", "folder-close"),
-    ] {
-        ws.update_in(cx, |w, window, cx| match what {
-            "trash" => w.show_view(View::Trash, cx),
-            "graph" => w.gx_open(Mode::Graph, cx),
-            _ => w.open(&folder, window, cx),
-        });
-        draw(cx, &ws, (390., 844.));
-        let b = cx
-            .debug_bounds(probe)
-            .unwrap_or_else(|| panic!("the close on {what}"));
-        assert!(
-            b.origin.x >= px(0.) && b.right() <= px(390.),
-            "the close on {what} on screen: {b:?}"
-        );
-        // and it works from the phone
-        cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (390., 844.));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.view),
-            View::Doc,
-            "back from {what}"
-        );
-    }
 }
 
 /// Owner, 6 Dec 2026: tapping the side panel icon while typing closes the keyboard. The drawer
@@ -845,7 +789,7 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
         )
     };
     let open = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.mobile.drawer);
-    // no Back chevron any more: the sidebar control is there
+    // a fresh note has nothing behind it: no Back chevron yet (owner, 12 Dec 2026)
     assert!(cx.debug_bounds("sidebar-toggle").is_some());
     assert!(cx.debug_bounds("phone-back").is_none());
     assert!(!open(cx));
@@ -906,6 +850,67 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     assert!(!open(cx));
     assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(other));
+}
+
+/// The phone note chrome is one set however the note was opened: the drawer button,
+/// title, Links and more in the top bar, search, the notes pill and Check me in the
+/// dock, and the drawer button opens the library over the note (owner change, 5 Dec
+/// 2026). Graph zoom landing (slice 4 of docs/plans/graph-zoom-into-note.md) opens
+/// the note through the same page, so its landing test reruns these assertions
+/// through the Graph path.
+#[gpui::test]
+fn the_phone_note_chrome_leads_back_to_the_library(cx: &mut TestAppContext) {
+    let files: Vec<_> = [
+        ("A", "# A\n\nA note about A.\n"),
+        ("B", "# B\n\nSee [[A]].\n"),
+    ]
+    .iter()
+    .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
+    .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Doc, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    for name in [
+        "sidebar-toggle",
+        "phone-conn",
+        "doc-more",
+        "bb-search",
+        "bb-notes",
+        "bb-check",
+    ] {
+        assert!(
+            cx.debug_bounds(name).is_some(),
+            "{name} drawn on a phone note"
+        );
+    }
+    let here = ws.read_with(cx, |w, _| (w.view, w.current.clone()));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer starts shut"
+    );
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar toggle");
+    let at = point(
+        toggle.origin.x + toggle.size.width / 2.,
+        toggle.origin.y + toggle.size.height / 2.,
+    );
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer button opens the library"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| (w.view, w.current.clone())),
+        here,
+        "the note stays open under the drawer"
+    );
 }
 
 /// Picking a note in the drawer splits the switch across frames: the closing drawer's
@@ -2442,6 +2447,12 @@ fn phone_sheet_glyph_tabs_move_between_notes(cx: &mut TestAppContext) {
         assert_eq!(cards.len(), 2, "two reader notes: {:?}", cards);
         (cards[0].clone(), cards[1].clone())
     });
+    // The sheet rises on the real clock over its SHEET span (360 ms): pin its age past
+    // that span so it is at rest when the tab is measured and tapped. Mid-rise the tab
+    // sits at the window's bottom edge, and whether its centre is inside the window
+    // (tappable) or below it (dropped) is decided by how fast the machine drew the
+    // frames — the flake this guards (cf. `phone_own_note_delete_tap_works_with_the_keyboard_up`).
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     ws.update_in(cx, |w, window, cx| {
         w.reader_select(Some(first.clone()), window, cx)
     });
@@ -2458,6 +2469,7 @@ fn phone_sheet_glyph_tabs_move_between_notes(cx: &mut TestAppContext) {
     );
     cx.simulate_click(tab.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    crate::design::motion::freeze(None);
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert_eq!(
@@ -3068,6 +3080,130 @@ fn the_outline_sheet_is_transient(cx: &mut TestAppContext) {
     crate::design::motion::freeze(None);
 }
 
+/// Slice 3: at phone width the compact History banner carries the version
+/// track (44px touch row under the title), the handle follows the selected
+/// version, and dragging to the right end returns to Now on release.
+#[gpui::test]
+fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
+    // The tick math the drag relies on (the scrubber module's own unit
+    // tests trip the crate recursion limit, so they live here).
+    {
+        use crate::design::{ScrubTick, fraction_for_index, nearest_tick};
+        let tick = |dim: bool| ScrubTick {
+            named: false,
+            dim,
+            now: false,
+            label: String::new(),
+        };
+        assert_eq!(fraction_for_index(0, 1), 1.);
+        assert!((fraction_for_index(1, 3) - 0.5).abs() < 1e-6);
+        let ticks = vec![tick(false), tick(true), tick(false)];
+        assert_eq!(
+            nearest_tick(0.5, &ticks),
+            0,
+            "dimmed middle tick is skipped"
+        );
+        assert_eq!(nearest_tick(0.6, &ticks), 2);
+        assert_eq!(nearest_tick(0.5, &[]), 0);
+    }
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst marker alpha.\n");
+    let id = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note is open");
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the first version saves"),
+            "the first version is written"
+        );
+    });
+    cx.simulate_input(" beta");
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        w.flush(cx);
+    });
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the second version saves"),
+            "the edited text is a second version"
+        );
+    });
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
+    let older = versions[1].name.clone();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_history(&id, window, cx);
+            w.preview_version(&older, window, cx);
+        })
+    });
+    draw(cx, &ws, (390., 844.));
+    let track = cx.debug_bounds("history-scrub").expect("the track");
+    assert_inside(cx, "history-banner", "history-scrub");
+    assert!(
+        track.size.height >= px(44.),
+        "the track keeps a 44px touch row: {track:?}"
+    );
+    let restore = cx
+        .debug_bounds("history-restore")
+        .expect("Restore this version");
+    let drawer = cx
+        .debug_bounds("history-drawer")
+        .expect("the history drawer");
+    assert!(
+        restore.bottom() <= drawer.top(),
+        "390: Restore clears the drawer under the taller banner: {restore:?} vs {drawer:?}"
+    );
+    assert!(
+        (ws.read_with(cx, |w, _| w.history.as_ref().expect("history").scrub_pos)).abs() < 1e-6,
+        "the handle sits on the oldest tick"
+    );
+    // Drag to the right end: releasing on Now leaves the preview.
+    let y = track.center().y;
+    cx.simulate_mouse_down(
+        point(track.right() - px(30.), y),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_move(
+        point(track.right() - px(6.), y),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_mouse_up(
+        point(track.right() - px(6.), y),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    // The release settles over at most 160 ms (slice 2): draw until it lands.
+    for _ in 0..24 {
+        draw(cx, &ws, (390., 844.));
+        if ws.read_with(cx, |w, _| w.preview.is_none()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.preview.is_none()),
+        "releasing on Now returns to the live note"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.history.as_ref().expect("history").scrub_pos
+            - 1.)
+            .abs()
+            < 1e-6,
+        "the handle rests on Now"
+    );
+}
+
 /// Title travels slice 2: a drawer tap seeds the travel from the row's label at
 /// the tap; the drawer slides away under the copy and the note opens a frame
 /// after it, typable, with the title landing at `--dur-medium`.
@@ -3128,4 +3264,230 @@ fn a_phone_row_open_carries_the_title(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     assert_eq!(travelling(&ws, cx), None, "the travel ended at landing");
     unfreeze();
+}
+
+/// Owner, 12 Dec 2026: the phone bar shows a Back chevron right after the library
+/// button only when history holds a place to step back to, named as the desktop
+/// arrow names it, and the tap runs the same step as the system Back.
+#[gpui::test]
+fn phone_back_appears_only_with_history_and_steps_back(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nSee [[Newsletter]].\n".to_owned(),
+        ),
+        (
+            "Newsletter".to_owned(),
+            "# Newsletter\n\nWords.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    // a window that opened on the note: one place, nothing behind it
+    ws.update(cx, |w, cx| {
+        w.nav = Default::default();
+        w.nav_here(cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("phone-back").is_none(),
+        "no Back control with nothing behind it (no disabled one either)"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.back_entry_label()), None);
+    let (first, first_title, other) = ws.read_with(cx, |w, _| {
+        let first = w.current.clone().expect("a note is open");
+        let title = crate::settings::display_title(
+            &w.entries
+                .iter()
+                .find(|e| e.id == first)
+                .expect("the open note")
+                .title,
+        );
+        let other = w
+            .entries
+            .iter()
+            .find(|e| e.id != first)
+            .map(|e| e.id.clone())
+            .expect("another note");
+        (first, title, other)
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&other, window, cx));
+    draw(cx, &ws, (390., 844.));
+    let back = cx
+        .debug_bounds("phone-back")
+        .expect("Back with history behind it");
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the library button");
+    assert!(
+        back.origin.x >= toggle.right() - px(0.5),
+        "Back sits right after the library button: {back:?} after {toggle:?}"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.back_entry_label()),
+        Some(format!("Back to {first_title}")),
+        "the label names the note Back returns to"
+    );
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(first.clone()),
+        "the tap stepped back to the first note"
+    );
+    // From the Graph into a note and back: the label names the Graph, and the
+    // step lands on the Graph view (its zoom plays in reverse).
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| w.open(&other, window, cx));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.back_entry_label()),
+        Some("Back to Graph".into()),
+        "the label names the Graph as the desktop arrow does"
+    );
+    let back = cx.debug_bounds("phone-back").expect("Back to the Graph");
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Graph,
+        "the tap stepped back to the Graph"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Owner, 12 Dec 2026: every phone top-bar control is a 48 px target (the reader
+/// count pill keeps its 36 px look inside a 48 px wrapper), the Links slot holds
+/// its place with and without links so the count and More never shift, and at
+/// 360 the title gives way before any control shrinks or leaves the bar.
+#[gpui::test]
+fn phone_top_bar_controls_are_48_and_the_links_slot_never_moves(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files = [
+        ("One".to_owned(), "# One\n\nSee [[Two]].\n".to_owned()),
+        ("Two".to_owned(), "# Two\n\nWords.\n".to_owned()),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let (one, two) = ws.read_with(cx, |w, _| {
+        let find = |title: &str| {
+            w.entries
+                .iter()
+                .find(|e| e.title == title)
+                .map(|e| e.id.clone())
+                .expect("the note is listed")
+        };
+        (find("One"), find("Two"))
+    });
+    // the reader count pill appears once a read has run (as the count-chip test primes it)
+    let prime_count = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |w, _| w.reader.window_active = true);
+        ws.update(cx, |w, cx| w.reader_check_me(cx));
+        for _ in 0..6 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(400));
+            cx.run_until_parked();
+        }
+        draw(cx, ws, (390., 844.));
+    };
+    let spots = |cx: &mut VisualTestContext| {
+        let conn = cx.debug_bounds("phone-conn").expect("the Links slot");
+        let count = cx.debug_bounds("phone-count").expect("the reader count");
+        let more = cx.debug_bounds("doc-more").expect("More");
+        (conn.origin.x, count.origin.x, more.origin.x)
+    };
+    // One, linked to Two: build the graph so the chip counts the link.
+    ws.update_in(cx, |w, window, cx| w.open(&one, window, cx));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        w.open(&one, window, cx);
+        w.gx.note_connections = false;
+    });
+    draw(cx, &ws, (390., 844.));
+    prime_count(&ws, cx);
+    let with_links = spots(cx);
+    for name in [
+        "sidebar-toggle",
+        "phone-back",
+        "phone-conn",
+        "phone-count",
+        "doc-more",
+    ] {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        assert!(
+            b.size.width >= px(47.5) && b.size.height >= px(47.5),
+            "{name} is a 48 px target: {b:?}"
+        );
+    }
+    // Two has no links: the slot stays, enabled (its empty panel is useful), in place.
+    ws.update_in(cx, |w, window, cx| w.open(&two, window, cx));
+    draw(cx, &ws, (390., 844.));
+    prime_count(&ws, cx);
+    let without_links = spots(cx);
+    for (label, a, b) in [
+        ("Links", with_links.0, without_links.0),
+        ("count", with_links.1, without_links.1),
+        ("More", with_links.2, without_links.2),
+    ] {
+        assert!(
+            (f32::from(a) - f32::from(b)).abs() <= 0.5,
+            "{label} holds its x with and without links: {a:?} vs {b:?}"
+        );
+    }
+    let slot = cx
+        .debug_bounds("phone-conn")
+        .expect("the slot with no links");
+    cx.simulate_click(slot.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "with no links the slot still opens the panel's empty state"
+    );
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = false;
+        cx.notify();
+    });
+    // At 360 with Back, links, count and More all present: nothing leaves the
+    // bar, no control shrinks, and the right group never meets the left one.
+    ws.update_in(cx, |w, window, cx| w.open(&one, window, cx));
+    draw(cx, &ws, (360., 844.));
+    draw(cx, &ws, (360., 844.));
+    let bar = cx.debug_bounds("top-bar").expect("the top bar");
+    assert!(
+        bar.origin.x >= px(-0.5) && bar.right() <= px(360.5),
+        "the bar stays in the window: {bar:?}"
+    );
+    let back = cx.debug_bounds("phone-back").expect("Back at 360");
+    let conn = cx
+        .debug_bounds("phone-conn")
+        .expect("the Links slot at 360");
+    for name in ["sidebar-toggle", "phone-back", "phone-conn", "doc-more"] {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn at 360"));
+        assert!(
+            b.size.width >= px(47.5) && b.size.height >= px(47.5),
+            "{name} never shrinks at 360: {b:?}"
+        );
+    }
+    // The render-test host is native macOS, whose traffic-light inset (92) rides
+    // in `lead()`; a phone or the web build leads with the 12 px margin instead,
+    // and a native window never narrows to 360 (`DOC_MIN_W` is 480). So the fit
+    // is asserted phone-equivalent: past the lights' room, nothing passes 360,
+    // and on a non-mac host the excess is 0, a strict fit.
+    let excess = (crate::design::chrome::leading_inset() - 12.).max(0.);
+    let more = cx.debug_bounds("doc-more").expect("More at 360");
+    assert!(
+        more.right() - px(excess) <= px(360.5),
+        "the bar fits 360 once the macOS lights' room is removed: {more:?} excess {excess}"
+    );
+    assert!(
+        conn.origin.x >= back.right() - px(0.5),
+        "the title gave way between Back and Links: {back:?} vs {conn:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

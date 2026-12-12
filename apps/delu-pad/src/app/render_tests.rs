@@ -24,6 +24,8 @@ mod formatting;
 
 mod graph;
 
+mod history_scrub;
+
 mod joyride;
 
 mod navigation;
@@ -48,8 +50,6 @@ mod region_counts;
 
 mod settings;
 
-mod settings_close;
-
 mod sidebar;
 
 mod surfaces;
@@ -64,6 +64,29 @@ use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 
 /// A phone, a tablet and a desktop window.
 const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
+
+thread_local! {
+    /// Recent fixture libraries this thread made (A16-04): test threads are reused, so
+    /// older ones are removed here instead of accumulating one per test. A test may
+    /// hold several libraries at once (two top-level folders), so only dirs beyond
+    /// the most recent few go — deleting the previous dir broke those tests.
+    static PREVIOUS_TEST_DIRS: std::cell::RefCell<Vec<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Remember a just-created fixture library on this thread, removing only the
+/// oldest retained ones (A16-04). Only this thread's earlier dirs go: other
+/// threads and other test processes keep theirs.
+fn track_test_dir(dir: &std::path::Path) {
+    PREVIOUS_TEST_DIRS.with(|p| {
+        let mut p = p.borrow_mut();
+        p.push(dir.to_path_buf());
+        while p.len() > 8 {
+            let old = p.remove(0);
+            let _ = std::fs::remove_dir_all(old);
+        }
+    });
+}
 
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     crate::test_state::fresh(cx);
@@ -315,6 +338,7 @@ fn open_files_with<'a>(
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
+    track_test_dir(&dir);
     for (name, text) in files {
         // a name that starts with a dot is a library file as it is (`.delu/folder-order`)
         let path = if name.starts_with('.') || name.ends_with(".xml") {
@@ -384,6 +408,7 @@ fn open_in_subfolder_titled<'a>(
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(dir.join("Essays")).expect("temp library");
+    track_test_dir(&dir);
     // the title is the file's name in this library (a note's Markdown keeps no title in front
     // matter), so a long title means a long file name, as the demo library's fixture has
     std::fs::write(
@@ -931,6 +956,7 @@ fn open_bytes_with<'a>(
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
+    track_test_dir(&dir);
     for (name, bytes) in files {
         let path = dir.join(name);
         if let Some(parent) = path.parent() {
@@ -2189,13 +2215,6 @@ fn v4_carried_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<
     })
 }
 
-#[allow(dead_code, reason = "retained drag test helper")]
-fn window_bounds(cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
-    let mut b = gpui::Bounds::default();
-    cx.update(|window, _| b = window.bounds());
-    b
-}
-
 fn glyph_rects(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -2232,18 +2251,6 @@ fn assert_disjoint(rects: &[gpui::Bounds<gpui::Pixels>], what: &str) {
             assert!(!overlap(a, b), "{what}: {a:?} overlaps {b:?}");
         }
     }
-}
-
-#[allow(dead_code, reason = "retained drag test helper")]
-fn block_bounds(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-    block: delu_doc::model::BlockId,
-) -> gpui::Bounds<gpui::Pixels> {
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        e.cache.borrow().get(&block).expect("laid out").bounds
-    })
 }
 
 fn painted_glyphs_at(
@@ -2300,47 +2307,6 @@ fn painted_rows(
             })
             .unwrap_or_default()
     })
-}
-
-macro_rules! carry_word_selectors {
-    ($($n:expr),* $(,)?) => {
-        const CARRY_WORD_SELECTORS: &[&str] = &[
-            $(concat!("text-drag-carry-word-", stringify!($n))),*
-        ];
-    };
-}
-carry_word_selectors!(
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
-    26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
-    50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
-);
-
-/// The painted word divs of the carried run, in window coordinates.
-#[allow(dead_code, reason = "retained drag test helper")]
-fn carried_word_rects(cx: &mut VisualTestContext) -> Vec<gpui::Bounds<gpui::Pixels>> {
-    let mut out = Vec::new();
-    for selector in CARRY_WORD_SELECTORS {
-        match cx.debug_bounds(selector) {
-            Some(b) => out.push(b),
-            None => break,
-        }
-    }
-    out
-}
-
-#[allow(dead_code, reason = "retained drag test helper")]
-fn word_starts(text: &str) -> Vec<usize> {
-    let mut out = Vec::new();
-    let mut in_word = false;
-    for (i, c) in text.char_indices() {
-        if c.is_whitespace() {
-            in_word = false;
-        } else if !in_word {
-            out.push(i);
-            in_word = true;
-        }
-    }
-    out
 }
 
 fn text_drag_deadline_snaps(
@@ -2502,27 +2468,6 @@ fn text_blocks(
             })
             .map(|u| (u.id, e.core.text_of(u.id).map_or(0, |t| t.len())))
             .collect()
-    })
-}
-
-#[allow(dead_code, reason = "retained drag test helper")]
-fn heading_block(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<delu_doc::model::BlockId> {
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note is open").read(cx);
-        e.core
-            .units()
-            .into_iter()
-            .find(|u| {
-                u.text
-                    && matches!(
-                        e.core.kind_of(u.id),
-                        Some(crate::model::BlockKind::Heading { .. })
-                    )
-            })
-            .map(|u| u.id)
     })
 }
 
@@ -2913,7 +2858,6 @@ type PaintedGlyphs = Vec<(u64, usize, gpui::Bounds<gpui::Pixels>)>;
 /// What the paints this call presents recorded as backgrounds, marks and strikes, and the last
 /// place each glyph was painted: per fill and per glyph the last paint wins, so the capture
 /// reads one settled tree even though test-mode flushes may present it more than once.
-#[allow(dead_code, reason = "retained drag test helper")]
 fn painted_frame(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -3021,118 +2965,6 @@ where
         .map(|(_, item)| item)
         .collect()
 }
-
-/// A fill, mark or strike sits on a glyph: the glyph's origin (its ink's left, top) lies within
-/// the rect horizontally, and its row is the rect's row (a fill left a line behind is 31 px off,
-/// the glyph's own box is about 18 px below it).
-#[allow(dead_code, reason = "retained drag test helper")]
-fn glyph_sits_in(at: &gpui::Bounds<gpui::Pixels>, g: &gpui::Bounds<gpui::Pixels>) -> bool {
-    let x = f32::from(g.left());
-    let y = f32::from(g.top()) + 10.;
-    let mid = f32::from(at.top()) + f32::from(at.size.height) / 2.;
-    f32::from(at.left()) - 0.51 <= x && x <= f32::from(at.right()) + 0.51 && (y - mid).abs() <= 24.
-}
-
-/// Every painted background, mark and strike sits on the glyphs of its own byte range: it covers
-/// at least one of them, every glyph centre lies inside it, and its middle is on their row (a
-/// fill left behind by a moving row is a whole line away, ~31 px). Returns how many were checked.
-#[allow(dead_code, reason = "retained drag test helper")]
-fn assert_backgrounds_on_glyphs(
-    painted: &[(
-        u64,
-        &'static str,
-        std::ops::Range<usize>,
-        gpui::Bounds<gpui::Pixels>,
-        f32,
-    )],
-    glyphs: &[(u64, usize, gpui::Bounds<gpui::Pixels>)],
-    what: &str,
-) -> usize {
-    let mut checked = 0;
-    for (block, kind, range, at, ink) in painted {
-        if *ink <= 0.02 {
-            continue;
-        }
-        let here: Vec<(usize, &gpui::Bounds<gpui::Pixels>)> = glyphs
-            .iter()
-            .filter(|(b, i, _)| b == block && *i >= range.start && *i < range.end)
-            .map(|(_, i, g)| (*i, g))
-            .collect();
-        assert!(
-            !here.is_empty(),
-            "{what}: a {kind} fill at {at:?} covers no glyph of {block:?} {range:?}"
-        );
-        for (i, g) in &here {
-            assert!(
-                glyph_sits_in(at, g),
-                "{what}: {kind} {range:?} at {at:?} does not sit behind its glyph {i} at {:?}",
-                g.origin
-            );
-        }
-        checked += 1;
-    }
-    checked
-}
-
-/// Every glyph a wiki link carries has one of the block's wiki fills behind it: a chip that is
-/// missing (the old `reflow.is_none()` gate) leaves its words bare.
-#[allow(dead_code, reason = "retained drag test helper")]
-fn assert_chips_cover_their_glyphs(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-    painted: &[(
-        u64,
-        &'static str,
-        std::ops::Range<usize>,
-        gpui::Bounds<gpui::Pixels>,
-        f32,
-    )],
-    glyphs: &[(u64, usize, gpui::Bounds<gpui::Pixels>)],
-    what: &str,
-) {
-    let spans: Vec<(u64, std::ops::Range<usize>)> = ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note is open").read(cx);
-        e.core
-            .units()
-            .into_iter()
-            .filter_map(|u| e.core.text_of(u.id).map(|t| (u.id, t)))
-            .flat_map(|(id, t)| {
-                t.spans()
-                    .filter(|(_, m)| {
-                        m.link
-                            .as_deref()
-                            .is_some_and(|l| l.starts_with("delu-wiki:"))
-                    })
-                    .map(|(r, _)| (id.0, r))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    });
-    assert!(!spans.is_empty(), "{what}: the note has wiki links");
-    for (block, span) in spans {
-        for (b, i, g) in glyphs {
-            if *b != block || *i < span.start || *i >= span.end {
-                continue;
-            }
-            assert!(
-                painted.iter().any(|(pb, kind, range, at, _)| {
-                    *kind == "wiki"
-                        && *pb == block
-                        && *i >= range.start
-                        && *i < range.end
-                        && glyph_sits_in(at, g)
-                }),
-                "{what}: the wiki glyph at {i} of {block:?} has no chip behind it at {:?}",
-                g.center()
-            );
-        }
-    }
-}
-
-/// A note with a paragraph above the gap, the gap's paragraph, one below it, and the run's source,
-/// each carrying a note-link chip where asked.
-#[allow(dead_code, reason = "retained drag test helper")]
-const BACKGROUND_NOTE: &str = "# N\n\nAbove paragraph with [[An above chip]] and enough words to fill the line out fully.\n\nNobody is born seeing better than anybody else. See [[Learning to draw at thirty-four]] and then some more words here to fill the line.\n\nMiddle paragraph carrying [[A middle chip]] and enough words to wrap the line twice.\n\nI could not draw a bicycle at all this year, not once.\n";
 
 // ===== Whole words with a line-change fade (glyph cascade v2, candidate B) =====
 //
@@ -3402,9 +3234,7 @@ fn clear_selection(
     block: delu_doc::model::BlockId,
 ) {
     ws.update(cx, |w, cx| {
-        let Some(ed) = w.editor.clone() else {
-            return;
-        };
+        let ed = w.editor.clone().expect("the note is open");
         ed.update(cx, |e, cx| {
             e.core.sel =
                 crate::editor::core::Selection::caret(crate::editor::core::Pos::new(block, 0));

@@ -3,6 +3,7 @@
 use std::io::Read;
 use std::net::TcpStream;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use delu_ports::SecretValue;
@@ -188,6 +189,11 @@ pub struct Proxy {
     /// (the bound address's /24, where the VM lives). `None` accepts any
     /// peer, as on loopback.
     peer_prefix: Option<[u8; 3]>,
+    /// The most requests forwarded upstream for this proxy's lifetime (a live run's spend cap,
+    /// enforced on the host that holds the key). `None` forwards without a limit.
+    call_cap: Option<usize>,
+    /// Requests forwarded upstream so far (counted only under a cap).
+    calls: AtomicUsize,
 }
 
 /// Host-mode peer rule: with a prefix, only an IPv4 peer in that /24 may
@@ -224,7 +230,30 @@ impl Proxy {
             agent: ureq::Agent::new_with_config(config),
             log: Box::new(log),
             peer_prefix: None,
+            call_cap: None,
+            calls: AtomicUsize::new(0),
         }
+    }
+
+    /// Forwards at most `max` requests upstream; every later one is refused with 429 before
+    /// the key is read. A live test run passes its spend cap here, so a guest that misbehaves
+    /// or under-reports its own usage cannot overspend on the host's key.
+    #[must_use]
+    pub fn with_call_cap(mut self, max: usize) -> Self {
+        self.call_cap = Some(max);
+        self
+    }
+
+    /// Takes one call from the cap; false once it is spent.
+    fn take_call(&self) -> bool {
+        let Some(cap) = self.call_cap else {
+            return true;
+        };
+        self.calls
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < cap).then_some(n + 1)
+            })
+            .is_ok()
     }
 
     /// Host mode: accept connections only from peers in `prefix` (the
@@ -378,7 +407,18 @@ impl Proxy {
         rest: &str,
         origin: Option<&str>,
     ) -> u16 {
-        let route = &self.routes[route];
+        let Some(route) = self.routes.get(route) else {
+            let _ = reply(stream, 404, "no such provider", origin);
+            return 404;
+        };
+        if !self.take_call() {
+            let msg = format!(
+                "the dev proxy's call cap ({}) is spent; restart it for another run",
+                self.call_cap.unwrap_or(0)
+            );
+            let _ = reply(stream, 429, &msg, origin);
+            return 429;
+        }
         let Some(key) = self.keys.key(route.name) else {
             let msg = format!(
                 "no dev key for '{0}'. Add one with: scripts/keys.sh set {0}",
@@ -639,6 +679,24 @@ mod tests {
         ] {
             assert!(!endpoint_allowed(method, path), "{method} {path}");
         }
+    }
+
+    #[test]
+    fn the_call_cap_refuses_past_its_limit() {
+        struct NoKeys;
+        impl KeySource for NoKeys {
+            fn key(&self, _: &str) -> Option<SecretValue> {
+                None
+            }
+        }
+        let proxy = Proxy::new(Vec::new(), Arc::new(NoKeys), Guard::new(8830, None), |_| {})
+            .with_call_cap(2);
+        assert!(proxy.take_call());
+        assert!(proxy.take_call());
+        assert!(!proxy.take_call());
+        assert!(!proxy.take_call());
+        let open = Proxy::new(Vec::new(), Arc::new(NoKeys), Guard::new(8830, None), |_| {});
+        assert!((0..100).all(|_| open.take_call()));
     }
 
     #[test]

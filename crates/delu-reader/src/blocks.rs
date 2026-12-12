@@ -12,6 +12,12 @@ use delu_md::{Block, BlockKind};
 
 /// Minimum normalised Levenshtein similarity for a rewritten block to keep its id.
 const MIN_SIMILARITY: f64 = 0.6;
+/// Unmatched (new, old) pairs compared by similarity in full. Past this (a replace-all, an
+/// external rewrite) a new block is compared only with old blocks within [`SIMILAR_WINDOW`]
+/// positions, so one sync stays linear in the note instead of quadratic (C09-04).
+const MAX_SIMILAR_PAIRS: usize = 1_024;
+/// How far, in positions, a rewritten block is looked for once the pairs are past the cap.
+const SIMILAR_WINDOW: usize = 4;
 
 /// Names a block of an open note.
 ///
@@ -88,6 +94,7 @@ fn pick(
     old: &[(usize, Tracked)],
     claimed: &[bool],
     i: usize,
+    window: Option<usize>,
     score: impl Fn(&Tracked) -> Option<f64>,
 ) -> Option<usize> {
     let mut best: Option<(usize, f64, usize)> = None;
@@ -95,8 +102,11 @@ fn pick(
         if claimed.get(j).copied().unwrap_or(true) {
             continue;
         }
-        let Some(s) = score(t) else { continue };
         let d = distance(*pos, i);
+        if window.is_some_and(|w| d > w) {
+            continue;
+        }
+        let Some(s) = score(t) else { continue };
         let better =
             best.is_none_or(|(_, bs, bd)| s > bs || (s - bs).abs() < f64::EPSILON && d < bd);
         if better {
@@ -210,11 +220,22 @@ impl BlockTracker {
         }
         // C: identical text, then D: similar text.
         for exact in [true, false] {
+            // D is quadratic in the unmatched blocks: past the cap it looks only nearby.
+            let capped = !exact && {
+                let new = blocks
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, b)| trackable(b) && assign.get(*i).is_some_and(Option::is_none))
+                    .count();
+                let old_left = claimed.iter().filter(|c| !**c).count();
+                new.saturating_mul(old_left) > MAX_SIMILAR_PAIRS
+            };
+            let window = capped.then_some(SIMILAR_WINDOW);
             for (i, b) in blocks.iter().enumerate() {
                 if !trackable(b) || assign.get(i).is_some_and(Option::is_some) {
                     continue;
                 }
-                let j = pick(&old, &claimed, i, |t| {
+                let j = pick(&old, &claimed, i, window, |t| {
                     if exact {
                         (t.text == b.text).then_some(1.0)
                     } else {
@@ -341,6 +362,23 @@ mod tests {
         let r = t2.sync(&blocks(&format!("{rewritten}\n\n{B}\n")), None);
         assert_eq!(r.removed.len(), 1);
         assert_ne!(ids(&t2, 2).first(), before.first());
+    }
+
+    /// C09-04: a rewrite of every paragraph of a long note stays cheap and still keeps the ids
+    /// of blocks edited in place.
+    #[test]
+    fn a_large_rewrite_matches_nearby_blocks_only() {
+        let paras: Vec<String> = (0..300)
+            .map(|i| format!("Paragraph {i} says that {A} and also {B}"))
+            .collect();
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(&paras.join("\n\n")), None);
+        let before = ids(&t, 300);
+        let edited: Vec<String> = paras.iter().map(|p| format!("{p} Edited.")).collect();
+        let r = t.sync(&blocks(&edited.join("\n\n")), None);
+        assert_eq!(ids(&t, 300), before, "each block kept its id");
+        assert_eq!(r.changed.len(), 300);
+        assert!(r.removed.is_empty());
     }
 
     #[test]

@@ -2,10 +2,10 @@ The frame clock posts one callback per frame without the app thread waking it pe
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index 095f13ec6c73b44d9ff6b6061db72b2ff0f58f14..f63152b236f24581238fa76c9722a682fac85aee 100644
+index 5fa335c071d2f21350aa63ba06429d14c642435c..6071d0d28af6be83e29e6f3dd72548357d3c9236 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
-@@ -348,18 +348,17 @@ impl Platform for AndroidPlatform {
+@@ -351,18 +351,17 @@ impl Platform for AndroidPlatform {
                  launched = true;
              }
  

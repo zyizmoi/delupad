@@ -1,0 +1,112 @@
+The first CJK line reads the regular sans CJK collections only; the serif ones (26-33 MB of heap each) are read only on a system with no sans CJK face. The fallback stack is sans (repo review V02-05).
+
+diff --git a/crates/gpui_platform_android/src/android/fonts.rs b/crates/gpui_platform_android/src/android/fonts.rs
+index b64f1ea6304882623424111eddc9f303eeb78f47..c7d1dfb085efd58034be53208a57e99c75c0c1d2 100644
+--- a/crates/gpui_platform_android/src/android/fonts.rs
++++ b/crates/gpui_platform_android/src/android/fonts.rs
+@@ -33,20 +33,25 @@ const SYSTEM_FONT_ALLOWLIST: &[&str] = &[
+ const EMOJI_FONT: &str = "NotoColorEmoji.ttf";
+ 
+ /// Family file stems whose regular faces cover Chinese, Japanese and Korean. Android ships the
+-/// collections as `.ttc` (`NotoSansCJK-Regular.ttc`, `NotoSerifCJK-Regular.ttc`); phones with a
+-/// per-locale build ship `NotoSansSC`, `NotoSansTC`, `NotoSansJP` or `NotoSansKR`.
++/// collections as `.ttc` (`NotoSansCJK-Regular.ttc`); phones with a per-locale build ship
++/// `NotoSansSC`, `NotoSansTC`, `NotoSansJP` or `NotoSansKR`.
+ const CJK_FONT_STEMS: &[&str] = &[
+     "NotoSansCJK",
+     "NotoSansSC",
+     "NotoSansTC",
+     "NotoSansJP",
+     "NotoSansKR",
++    "DroidSansFallback",
++];
++
++/// The serif CJK families, read only on a system with no sans CJK face: the app's fallback
++/// stack is sans, and each collection is 26 to 33 MB of resident heap (repo review V02-05).
++const CJK_SERIF_FONT_STEMS: &[&str] = &[
+     "NotoSerifCJK",
+     "NotoSerifSC",
+     "NotoSerifTC",
+     "NotoSerifJP",
+     "NotoSerifKR",
+-    "DroidSansFallback",
+ ];
+ 
+ /// Weights and styles besides regular: loading them all would multiply the collections' bytes for
+@@ -64,11 +69,19 @@ const NON_REGULAR: &[&str] = &[
+     "Italic",
+ ];
+ 
+-/// Whether a system font file is a CJK face worth loading as a fallback: a known family stem and
+-/// a regular weight. Unit-tested; the emulator's `NotoSansCJK-Regular.ttc` and
+-/// `NotoSerifCJK-Regular.ttc` both pass.
++/// Whether a system font file is a CJK face worth loading as a fallback: a known sans family
++/// stem and a regular weight. Unit-tested; the emulator's `NotoSansCJK-Regular.ttc` passes.
+ pub(super) fn is_cjk_system_font(name: &str) -> bool {
+-    CJK_FONT_STEMS.iter().any(|stem| name.starts_with(stem))
++    is_regular_of(CJK_FONT_STEMS, name)
++}
++
++/// Whether a system font file is a regular serif CJK face, the fallback's fallback.
++pub(super) fn is_cjk_serif_font(name: &str) -> bool {
++    is_regular_of(CJK_SERIF_FONT_STEMS, name)
++}
++
++fn is_regular_of(stems: &[&str], name: &str) -> bool {
++    stems.iter().any(|stem| name.starts_with(stem))
+         && !NON_REGULAR.iter().any(|weight| name.contains(weight))
+ }
+ 
+@@ -108,7 +121,10 @@ pub(super) fn load_system_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSyst
+ /// were read (0 when the system has no CJK face, in which case the app's bundled Latin faces show
+ /// tofu as before; nothing is shipped for it).
+ pub(super) fn load_cjk_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) -> usize {
+-    let (bytes, count) = read_font_files(|name| is_cjk_system_font(&name));
++    let (mut bytes, mut count) = read_font_files(|name| is_cjk_system_font(&name));
++    if bytes.is_empty() {
++        (bytes, count) = read_font_files(|name| is_cjk_serif_font(&name));
++    }
+     if bytes.is_empty() {
+         log::info!("No Android CJK system font found; CJK text has no fallback face");
+         return 0;
+@@ -198,13 +214,15 @@ fn register(
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{is_cjk_char, is_cjk_system_font, is_cjk_text, is_emoji_char, is_emoji_text};
++    use super::{
++        is_cjk_char, is_cjk_serif_font, is_cjk_system_font, is_cjk_text, is_emoji_char,
++        is_emoji_text,
++    };
+ 
+     #[test]
+     fn the_cjk_allowlist_takes_the_regular_collections_and_not_the_weights() {
+         for name in [
+             "NotoSansCJK-Regular.ttc",
+-            "NotoSerifCJK-Regular.ttc",
+             "NotoSansSC-Regular.otf",
+             "NotoSansJP-Regular.otf",
+             "NotoSansKR-Regular.otf",
+@@ -221,11 +239,22 @@ mod tests {
+             "NotoSansCJK-Medium.ttc",
+             "NotoSerifCJK-Light.ttc",
+             "NotoSansCJK-Italic.ttc",
++            // Serif is read only when no sans CJK face exists (repo review V02-05).
++            "NotoSerifCJK-Regular.ttc",
++            "NotoSerifSC-Regular.otf",
+         ] {
+             assert!(!is_cjk_system_font(name), "{name} should not be loaded");
+         }
+     }
+ 
++    #[test]
++    fn serif_cjk_is_the_fallback_only_for_regular_serif_faces() {
++        assert!(is_cjk_serif_font("NotoSerifCJK-Regular.ttc"));
++        assert!(is_cjk_serif_font("NotoSerifJP-Regular.otf"));
++        assert!(!is_cjk_serif_font("NotoSerifCJK-Bold.ttc"));
++        assert!(!is_cjk_serif_font("NotoSansCJK-Regular.ttc"));
++    }
++
+     #[test]
+     fn cjk_text_covers_han_kana_hangul_and_full_width_punctuation() {
+         assert!(!is_cjk_text("A plain English line, avec des accents: naïve."));

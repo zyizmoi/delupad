@@ -16,6 +16,26 @@ use std::path::Path;
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
 const DEMO: &[u8] = include_bytes!("../demo/demo.qmdb");
 
+/// How many notes the bundled demo seeds (its `.md` files): the self-test
+/// derives its expectation from the bundle instead of hard-coding it (A05-07).
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+pub(crate) fn demo_note_count() -> usize {
+    let mut n = 0;
+    let _ = crate::bundle::unpack(DEMO, |rel, _| {
+        if rel.ends_with(".md") {
+            n += 1;
+        }
+    });
+    n
+}
+
+/// Android seeds from its Java-side bundle, not `DEMO`; the self-test never
+/// runs there, but the module is compiled (A05-07 wiring).
+#[cfg(target_os = "android")]
+pub(crate) fn demo_note_count() -> usize {
+    0
+}
+
 /// Any entry but the lock file means an existing library, even if all
 /// documents were deleted (`.delu/library/` keeps its index); a pending directory is
 /// a first launch to finish. Other hidden files (`.DS_Store`) are not a library.

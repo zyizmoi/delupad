@@ -705,6 +705,55 @@ pub fn delu_filter(query: &str, available: &[usize]) -> Vec<usize> {
 mod tests {
     use super::*;
 
+    /// A04-07: the shipped matcher, `delu_filter`: empty query, label, keyword prefix, the
+    /// Markdown itself, and only the rows offered.
+    #[test]
+    fn delu_filter_matches_label_keyword_and_markdown() {
+        let all: Vec<usize> = (0..SLASH_ITEMS.len()).collect();
+        let kinds = |q: &str, avail: &[usize]| {
+            delu_filter(q, avail)
+                .into_iter()
+                .map(|i| SLASH_ITEMS[i].kind)
+                .collect::<Vec<_>>()
+        };
+        let every = kinds("", &all);
+        assert_eq!(
+            every.len(),
+            DELU_SLASH.len(),
+            "an empty query lists every row"
+        );
+        assert_eq!(every, DELU_SLASH.iter().map(|r| r.kind).collect::<Vec<_>>());
+        assert_eq!(
+            kinds("  QUOTE ", &all),
+            vec![SlashKind::Quote],
+            "label, trimmed, any case"
+        );
+        assert_eq!(
+            kinds("check", &all),
+            vec![SlashKind::Todo],
+            "keyword prefix"
+        );
+        assert_eq!(
+            kinds("##", &all),
+            vec![SlashKind::Heading(2)],
+            "the Markdown itself"
+        );
+        assert!(
+            kinds("ecklist", &all).is_empty(),
+            "a keyword matches by prefix only"
+        );
+        assert!(kinds("zzz", &all).is_empty());
+        let todo = all
+            .iter()
+            .copied()
+            .filter(|&i| SLASH_ITEMS[i].kind != SlashKind::Todo)
+            .collect::<Vec<_>>();
+        assert!(
+            kinds("todo", &todo).is_empty(),
+            "a row not offered is not listed"
+        );
+    }
+
     /// A prefix of a label or keyword finds the item: `tab` → Table, `col` → Columns, `count` → Countdown.
     #[test]
     fn slash_prefix() {

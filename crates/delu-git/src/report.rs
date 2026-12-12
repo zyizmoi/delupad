@@ -12,6 +12,9 @@ pub enum ConflictKind {
     FileEditedOnBoth,
     /// One device deleted the file while the other edited it. The edit was kept.
     EditedAndDeleted,
+    /// The other device changed a file whose name is not valid UTF-8 (made on another system).
+    /// Such files are not merged: this device's version stays. `path` shows the name lossily.
+    NameNotUtf8,
 }
 
 /// A file the person may want to look at after a sync (the banner in the UI).

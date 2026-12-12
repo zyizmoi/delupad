@@ -23,13 +23,23 @@ cp "$here/vm/linux-touch-probe.sh" "$here/vm/uinput_touch.py" "$here/vm/uinput_p
 python3 "$root/platforms/web/demo_library.py" "$rundir/demo" --native >/dev/null \
   || { echo "vm-test-touch: demo staging failed" >&2; exit 1; }
 
-[ -d "$root/target/dist/linux" ] || { echo "vm-test-touch: no target/dist/linux (run scripts/linux-build.sh --arch aarch64 --profile test)" >&2; exit 1; }
+# Only the newest non-personal arm64 tarball enters the guest, from a per-run folder: target/dist/linux
+# can hold personal artefacts with a baked key.
+tarball=
+for f in "$root"/target/dist/linux/*aarch64*.tar.gz; do
+  [ -f "$f" ] || continue
+  case $f in *-personal-*) continue ;; esac
+  if [ -z "$tarball" ] || [ "$f" -nt "$tarball" ]; then tarball=$f; fi
+done
+[ -n "$tarball" ] || { echo "vm-test-touch: no arm64 tarball in target/dist/linux (run scripts/linux-build.sh --arch aarch64 --profile test)" >&2; exit 1; }
+mkdir -p "$rundir/dist"
+cp "$tarball" "$rundir/dist/"
 
 vm="delu-touch-$ts"
 echo "vm-test-touch: clone delu-linux-base -> $vm (run dir $rundir)"
 tart clone delu-linux-base "$vm" || exit 1
 tart run --no-graphics \
-  "--dir=dist:$root/target/dist/linux:ro" \
+  "--dir=dist:$rundir/dist:ro" \
   "--dir=demo:$rundir/demo:ro" \
   "--dir=out:$rundir/out" \
   "$vm" > "$rundir/tart-run.log" 2>&1 &

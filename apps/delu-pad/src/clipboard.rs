@@ -23,7 +23,10 @@ pub fn clipboard_html(_item: Option<&gpui::ClipboardItem>) -> Option<String> {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
     const TYPE: &str = "public.html";
-    unsafe {
+    // SAFETY: Foundation messages to objects made here, inside `pooled`'s autorelease pool;
+    // every pointer is checked for null before use, and the text is copied out before the
+    // pool drains (A07-09).
+    crate::macos_access::pooled(|| unsafe {
         let pb: *mut Object = msg_send![class!(NSPasteboard), generalPasteboard];
         let ty: *mut Object = msg_send![class!(NSString), alloc];
         let ty: *mut Object = msg_send![ty,
@@ -37,7 +40,7 @@ pub fn clipboard_html(_item: Option<&gpui::ClipboardItem>) -> Option<String> {
         }
         let p: *const std::os::raw::c_char = msg_send![s, UTF8String];
         (!p.is_null()).then(|| std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned())
-    }
+    })
 }
 
 /// Windows: `HTML Format` (CF_HTML), the page after its header; Linux: the `text/html`

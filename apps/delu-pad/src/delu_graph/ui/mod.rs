@@ -5,6 +5,7 @@
 
 pub(crate) mod atoms;
 pub(crate) mod canvas;
+pub(crate) mod card;
 #[cfg(any(test, feature = "dev-seed"))]
 pub(crate) mod card_spike;
 pub(crate) mod compare;
@@ -236,8 +237,9 @@ pub(crate) struct Memo {
     neighbours: Option<(String, Rc<Vec<delu_graph::Hop>>)>,
     /// A note's proposals.
     proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
-    /// The panel's Linked here for one note at one entries generation: @mentions plus
-    /// [[wiki]] lines, the linking notes parsed once (panel.rs `gx_linked_lines`).
+    /// The panel's Linked here for one note, keyed by its linkers' modified stamps:
+    /// @mentions plus [[wiki]] lines, the linking notes parsed once
+    /// (panel.rs `gx_linked_lines`).
     linked: Option<(String, u64, Rc<Vec<crate::editor::links::Backlink>>)>,
     /// The loose notes, newest first, for the scene (by address) and the library listing (by length).
     pub(crate) loose: Option<((u64, usize, u64), Rc<Vec<loose::LooseRow>>)>,
@@ -245,6 +247,14 @@ pub(crate) struct Memo {
     why: HashMap<delu_graph::EdgeId, Rc<Vec<delu_graph::QuoteView>>>,
     /// The sorted Table rows, keyed by scene, chip mask and sort.
     table: Option<(u64, u16, (usize, bool), Rc<Vec<lists::TableRow>>)>,
+    /// The resolved path mark, keyed by scene, endpoints, route and avoid list:
+    /// `gx_input` runs on every canvas render (every pan step), and resolving the
+    /// path is a graph search. The reveal truncation is applied per call on a
+    /// clone, so the cached mark stays whole. Reset with the model (`gx_changed`).
+    path_mark: Option<((u64, String, String, usize, Vec<String>), Option<PathMark>)>,
+    /// The resolved Show-in-graph edge mark, keyed by scene and edge id (the
+    /// resolution is a linear scan of the scene's lines).
+    edge_mark: Option<((u64, delu_graph::EdgeId), Option<PathMark>)>,
 }
 
 /// One armed live-similarity query (connections slice D): the caret paragraph it is
@@ -277,8 +287,21 @@ pub(crate) struct LiveHit {
     pub(crate) score: f32,
     pub(crate) quote: String,
     pub(crate) hit_text: String,
+    /// The note and paragraph hash that produced this hit, captured when the hits
+    /// were built. "Not related" must log against these, not against whatever text
+    /// is armed now (the caret may have moved to another paragraph since).
+    pub(crate) query_note: delu_graph::NoteKey,
+    pub(crate) query_hash: u64,
     /// True when `quote` is the capped start of `hit_text` (an excerpt).
     pub(crate) cut: bool,
+}
+
+/// A note entered by zooming in the Graph (graph-zoom slice 4): the note's
+/// path and the camera from before the card zoom began.
+#[derive(Debug, Clone)]
+pub(crate) struct ZoomLanded {
+    pub(crate) key: String,
+    pub(crate) pre_cam: Option<Camera>,
 }
 
 /// The Graph's view state, one per window.
@@ -335,6 +358,9 @@ pub(crate) struct GraphUi {
     /// A path is being drawn: the canvas asks for frames until it is whole.
     pub(crate) revealing: std::cell::Cell<bool>,
     pub(crate) toast: Option<UndoToast>,
+    /// The pending clear of the current toast. Stored (and replaced by each new
+    /// toast) so an earlier toast's timer cannot clear a newer toast early.
+    pub(crate) toast_task: Option<gpui::Task<()>>,
     /// The relation just confirmed and when: its line is drawn in over `--dur-medium`.
     pub(crate) drawn: Option<(delu_graph::EdgeId, web_time::Instant)>,
     /// The "Find a note" field in the top bar, made on first draw, and its subscription and focus marks.
@@ -365,6 +391,12 @@ pub(crate) struct GraphUi {
     pub(crate) shown: Rc<Cell<Option<[f32; 3]>>>,
     /// A note was picked on the canvas: a phone shows its sheet only then.
     pub(crate) picked: bool,
+    /// A note landed from the Graph by zooming in (graph-zoom slice 4):
+    /// leaving it (Back, Esc, the Back swipe) plays the growth in reverse.
+    pub(crate) zoom_landed: Option<ZoomLanded>,
+    /// A landing the canvas reported, consumed at the next Workspace render
+    /// (which has the window `open` needs).
+    pub(crate) pending_land: Option<(u32, Option<Camera>)>,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
     pub(crate) filters: bool,
     /// The sheet's Scope section: None (the lists folded in), Some(false) folders, Some(true) tags.
@@ -420,6 +452,7 @@ impl Default for GraphUi {
             peek_close: None,
             revealing: std::cell::Cell::new(false),
             toast: None,
+            toast_task: None,
             drawn: None,
             find_field: None,
             find_subs: Vec::new(),
@@ -438,6 +471,8 @@ impl Default for GraphUi {
             touched: Rc::default(),
             shown: Rc::default(),
             picked: false,
+            zoom_landed: None,
+            pending_land: None,
             filters: false,
             sheet_scope: None,
             page: page::PageViews::default(),
@@ -724,6 +759,11 @@ impl Workspace {
     pub(crate) fn gx_changed(&mut self, cx: &mut Context<Self>) {
         self.gx.dirty = true;
         *self.gx.memo.borrow_mut() = Memo::default();
+        // The peek card indexes the scene by position; a rebuilt scene may have
+        // reordered or shrunk since the click that set it, so it does not survive
+        // a model change (the bounds checks in `gx_peek`/`gx_click` are the second line).
+        self.gx.peek = None;
+        self.gx.peek_close = None;
         if !self.gx.touched.get() {
             self.gx.cam.set(None);
         }
@@ -767,27 +807,28 @@ impl Workspace {
     pub(crate) fn gx_path_mark(&self, scene: &Scene, cx: &gpui::App) -> Option<PathMark> {
         let ps = self.gx.path.as_ref()?;
         let (from, to) = (ps.from.as_deref()?, ps.to.as_deref()?);
-        let p = self.graph.read(cx).path_avoiding(from, to, &ps.avoid)?;
-        let mut m = PathMark::default();
-        let push = |n: &delu_graph::Endpoint, m: &mut PathMark| {
-            if let Some(ix) = n.note().and_then(|k| scene.by_path.get(k.as_str())) {
-                m.nodes.push(*ix);
+        let key = (
+            scene.id,
+            from.to_owned(),
+            to.to_owned(),
+            ps.route,
+            ps.avoid.clone(),
+        );
+        let full: Option<Option<PathMark>> = {
+            let memo = self.gx.memo.borrow();
+            match &memo.path_mark {
+                Some((k, m)) if *k == key => Some(m.clone()),
+                _ => None,
             }
         };
-        if let Some(s) = p.steps.first() {
-            push(&s.from, &mut m);
-        }
-        for s in &p.steps {
-            push(&s.to, &mut m);
-        }
-        for w in m.nodes.windows(2) {
-            if let Some(e) = scene.adj[w[0] as usize].iter().find(|e| {
-                let e = &scene.edges[**e as usize];
-                (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0])
-            }) {
-                m.edges.push(*e);
+        let mut m = match full {
+            Some(m) => m?,
+            None => {
+                let resolved = self.resolve_path_mark(scene, cx, from, to);
+                self.gx.memo.borrow_mut().path_mark = Some((key, resolved.clone()));
+                resolved?
             }
-        }
+        };
         // drawn from the start note to the end note, one line after another, 600 ms at most
         // (design/motion.md, "Graph": path reveal); every line at once at the Reduced level
         if crate::design::motion::playful() && !m.edges.is_empty() {
@@ -814,26 +855,76 @@ impl Workspace {
         Some(m)
     }
 
+    /// The whole path mark before the reveal truncation (memoised by the caller).
+    fn resolve_path_mark(
+        &self,
+        scene: &Scene,
+        cx: &gpui::App,
+        from: &str,
+        to: &str,
+    ) -> Option<PathMark> {
+        let ps = self.gx.path.as_ref()?;
+        let p = self.graph.read(cx).path_avoiding(from, to, &ps.avoid)?;
+        let mut m = PathMark::default();
+        let push = |n: &delu_graph::Endpoint, m: &mut PathMark| {
+            if let Some(ix) = n.note().and_then(|k| scene.by_path.get(k.as_str())) {
+                m.nodes.push(*ix);
+            }
+        };
+        if let Some(s) = p.steps.first() {
+            push(&s.from, &mut m);
+        }
+        for s in &p.steps {
+            push(&s.to, &mut m);
+        }
+        for w in m.nodes.windows(2) {
+            if let Some(e) = scene.adj[w[0] as usize].iter().find(|e| {
+                let e = &scene.edges[**e as usize];
+                (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0])
+            }) {
+                m.edges.push(*e);
+            }
+        }
+        Some(m)
+    }
+
     /// The mark of one edge on the canvas: its two notes and the scene line between
     /// them, resolved through the scene's merged lines (the relations each line
     /// carries) the way `gx_path_mark` resolves a path's endpoints and lines.
+    /// Memoised by scene and edge id (see `Memo::edge_mark`).
     pub(crate) fn gx_edge_mark(
         &self,
         scene: &Scene,
         edge: &delu_graph::EdgeId,
     ) -> Option<PathMark> {
-        let ix = scene
-            .edges
-            .iter()
-            .position(|e| e.rels.iter().any(|(_, id, _)| id == edge))? as u32;
-        let line = &scene.edges[ix as usize];
-        if !scene.adj[line.a as usize].contains(&ix) || !scene.adj[line.b as usize].contains(&ix) {
-            return None;
+        let key = (scene.id, edge.clone());
+        {
+            let memo = self.gx.memo.borrow();
+            if let Some((k, m)) = &memo.edge_mark
+                && *k == key
+            {
+                return m.clone();
+            }
         }
-        Some(PathMark {
-            nodes: vec![line.a, line.b],
-            edges: vec![ix],
-        })
+        let resolved = (|| {
+            let ix = scene
+                .edges
+                .iter()
+                .position(|e| e.rels.iter().any(|(_, id, _)| id == edge))?
+                as u32;
+            let line = scene.edges.get(ix as usize)?;
+            if !scene.adj[line.a as usize].contains(&ix)
+                || !scene.adj[line.b as usize].contains(&ix)
+            {
+                return None;
+            }
+            Some(PathMark {
+                nodes: vec![line.a, line.b],
+                edges: vec![ix],
+            })
+        })();
+        self.gx.memo.borrow_mut().edge_mark = Some((key, resolved.clone()));
+        resolved
     }
 
     /// Proposals and tensions in the library (top bar counts), asked once per model change.

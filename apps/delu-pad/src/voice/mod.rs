@@ -23,6 +23,8 @@ use web_time::Instant;
 mod assist;
 mod fixture;
 mod flow;
+#[cfg(test)]
+mod flow_tests;
 mod maker;
 mod page;
 pub(crate) mod prefs;
@@ -115,6 +117,8 @@ pub(crate) struct Card {
 pub(crate) struct Undo {
     /// The note's entry id.
     pub(crate) id: String,
+    /// The voice note that was filed, so its log says Undone and not the one on screen now.
+    pub(crate) voice: Option<VoiceNoteId>,
     /// What was inserted, kept here so a new capture starting inside the toast's window (which
     /// resets the session) cannot lose it.
     pub(crate) filed: delu_voice::Filed,
@@ -177,6 +181,11 @@ pub(crate) struct Voice {
     pub(crate) last_heard: Option<Instant>,
     /// The live words' scroll: kept at the bottom, so the controls under them never move.
     pub(crate) live_scroll: gpui::ScrollHandle,
+    /// The routing now wanted: a ranking that comes back with another number is stale.
+    pub(crate) route_gen: u64,
+    /// Tests rank on the spot instead of off the UI thread.
+    #[cfg(test)]
+    pub(crate) route_inline: bool,
 }
 
 impl Default for Voice {
@@ -215,6 +224,9 @@ impl Default for Voice {
             words_seen: 0,
             last_heard: None,
             live_scroll: gpui::ScrollHandle::new(),
+            route_gen: 0,
+            #[cfg(test)]
+            route_inline: false,
         }
     }
 }

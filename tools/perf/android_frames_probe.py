@@ -8,6 +8,14 @@ drawer build in its first frames; a note switch paid a full editor rebuild on
 every caret blink. Budgets (cicd/budgets.json): worst navigation frame
 <= 33.3 ms; no blink frame over 10 ms while idle after a switch.
 
+The `scrub` case (history-scrub slice 3, run via scripts/pixel-scrub-check.sh,
+not part of `all`): editor -> more menu -> note sheet History tab -> a
+version row, then a long swipe along the compact banner's version track
+under perfetto; the worst frame of the swipe must stay within the same
+33.3 ms budget. Stage screencaps land beside each trace for calibration.
+Coordinates are DELU_PROBE_SCRUB_* (defaults estimated from the layout;
+calibrate from the stage shots on the first run).
+
 Method, per case and run: install -r the personal build once, force-stop,
 launch the demo library, settle, start a Perfetto light-mode capture
 (`-a app.delu.pad`, so the app's gpui.* ATrace slices record), tap, pull the
@@ -37,19 +45,19 @@ import csv
 import io
 import json
 import os
-import platform
-import shutil
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import perfetto_tp  # noqa: E402  (same-directory helper)
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 PACKAGE = "app.delu.pad"
 ACTIVITY = "app.delu.pad/.MainActivity"
-TRACE_PROCESSOR_VERSION = "v59.1"
 BUDGET_MS = 33.3
 BLINK_BUDGET_MS = 10.0
 CATEGORIES = "gfx view input sched freq idle am wm"
@@ -70,6 +78,21 @@ TEXT_TAP = env_xy("DELU_PROBE_TEXT_X", "DELU_PROBE_TEXT_Y", 540, 900)
 ROW_A = env_xy("DELU_PROBE_ROW_A_X", "DELU_PROBE_ROW_A_Y", 300, 1159)
 ROW_B = env_xy("DELU_PROBE_ROW_B_X", "DELU_PROBE_ROW_B_Y", 300, 837)
 SCRIM = env_xy("DELU_PROBE_SCRIM_X", "DELU_PROBE_SCRIM_Y", 950, 1200)
+
+# Slice 3 (history scrub): type one character (the first autosave with no
+# versions yet snapshots the text before it), then editor -> more menu ->
+# "Note…" row -> note sheet History tab -> a version row (opens the preview
+# + compact banner track), then a swipe along the track. Defaults are
+# layout estimates in device px (1080 wide, ~2.625x), calibrated from the
+# stage screencaps this case saves (menu/sheet/history/banner per run);
+# DELU_PROBE_SCRUB_* overrides win.
+SCRUB_MORE = env_xy("DELU_PROBE_SCRUB_MORE_X", "DELU_PROBE_SCRUB_MORE_Y", 1025, 137)
+SCRUB_NOTE = env_xy("DELU_PROBE_SCRUB_NOTE_X", "DELU_PROBE_SCRUB_NOTE_Y", 486, 643)
+SCRUB_TAB = env_xy("DELU_PROBE_SCRUB_TAB_X", "DELU_PROBE_SCRUB_TAB_Y", 854, 591)
+SCRUB_ROW = env_xy("DELU_PROBE_SCRUB_ROW_X", "DELU_PROBE_SCRUB_ROW_Y", 540, 772)
+SCRUB_TRACK_Y = int(os.environ.get("DELU_PROBE_SCRUB_TRACK_Y", 440))
+SCRUB_TRACK_X0 = int(os.environ.get("DELU_PROBE_SCRUB_TRACK_X0", 60))
+SCRUB_TRACK_X1 = int(os.environ.get("DELU_PROBE_SCRUB_TRACK_X1", 963))
 
 
 class Phone:
@@ -111,6 +134,21 @@ class Phone:
     def tap(self, xy):
         self.pixel_input("tap", str(xy[0]), str(xy[1]))
 
+    def swipe(self, x0, y, x1, ms=1800):
+        self.pixel_input("swipe", str(x0), str(y), str(x1), str(y), str(ms))
+
+    def screencap(self, path):
+        # Observe-only (the app's own surface while it is foreground):
+        # stage shots so tap coordinates can be calibrated on a first run.
+        r = subprocess.run(
+            ["adb", "-s", self.serial, "exec-out", "screencap", "-p"],
+            capture_output=True,
+            timeout=60,
+        )
+        if r.returncode != 0:
+            raise RuntimeError(f"screencap failed: {r.stderr[-500:]!r}")
+        Path(path).write_bytes(r.stdout)
+
     def force_stop(self):
         self.shell("am", "force-stop", PACKAGE, check=False)
 
@@ -149,38 +187,30 @@ class Phone:
         self.shell("rm", "-f", remote, check=False)
         return out_path
 
+    def capture_swipe(self, out_path, seconds, tap_at, x0, y, x1, ms=1800):
+        """Perfetto capture while one long swipe runs across the track."""
+        remote = "/data/misc/perfetto-traces/delu-frames.pftrace"
+        self.shell("rm", "-f", remote, check=False)
+        proc = subprocess.Popen(
+            ["adb", "-s", self.serial, "shell",
+             f"perfetto -a {PACKAGE} -t {int(seconds * 1000)}ms -b 64mb "
+             f"-o {remote} {CATEGORIES}"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        time.sleep(tap_at)
+        self.swipe(x0, y, x1, ms)
+        out, _ = proc.communicate(timeout=seconds + 60)
+        if proc.returncode != 0:
+            raise RuntimeError(f"perfetto failed: {out[-2000:]}")
+        self.adb("pull", remote, str(out_path), timeout=120)
+        self.shell("rm", "-f", remote, check=False)
+        return out_path
+
 
 
 def find_trace_processor():
-    # Pinned v59.1, repo-local under target/tools (slice 1a; the energy probe shares the
-    # location). Order: $TRACE_PROCESSOR, PATH, target/tools, the old ~/.cache copy if one
-    # is already there, else download the pinned build into target/tools.
-    for cand in (os.environ.get("TRACE_PROCESSOR"), shutil.which("trace_processor_shell")):
-        if cand and Path(cand).exists():
-            return cand
-    local = REPO / "target" / "tools" / "trace_processor_shell"
-    if local.exists():
-        return str(local)
-    cache = Path.home() / ".cache" / "delu-pad" / "perfetto" / f"trace_processor_shell-{TRACE_PROCESSOR_VERSION}"
-    if cache.exists():
-        return str(cache)
-    machine = platform.machine().lower()
-    osname = {"darwin": "mac", "linux": "linux"}.get(platform.system().lower(), "mac")
-    arch = "arm64" if machine in ("arm64", "aarch64") else "amd64"
-    url = (
-        "https://commondatastorage.googleapis.com/perfetto-luci-artifacts/"
-        f"{TRACE_PROCESSOR_VERSION}/{osname}-{arch}/trace_processor_shell"
-    )
-    local.parent.mkdir(parents=True, exist_ok=True)
-    print(f"trace_processor_shell: downloading pinned {TRACE_PROCESSOR_VERSION} to {local}", file=sys.stderr)
-    try:
-        urllib.request.urlretrieve(url, local)
-    except Exception:
-        # Framework pythons without a CA bundle fail verify here; curl
-        # (the same pinned URL, still a dev-only download) is the fallback.
-        subprocess.run(["curl", "-fsSL", "-o", str(local), url], check=True)
-    local.chmod(0o755)
-    return str(local)
+    """Pinned trace_processor_shell, checked against its SHA-256 before it runs (perfetto_tp.py)."""
+    return perfetto_tp.find(REPO)
 
 
 def tp_query(tp, trace, sql):
@@ -261,8 +291,11 @@ def analyse(tp, trace, kind):
     # t0+1.5 s +/- 0.3 s (measured). The window opens at t0+1.0 s: at most a
     # blink frame or two precede the tap, each cheaper than the budget, so
     # they cannot false-fail the navigation assertion.
-    worst = worst_in(fs, t0 + 1_000_000_000, t0 + 3_000_000_000)
-    p95 = p95_in(fs, t0 + 1_000_000_000, t0 + 3_000_000_000)
+    # Scrub: the swipe starts with the tap slot (t0+~1.5 s) and runs ~1.8 s,
+    # so its frames need the wider window to t0+4.5 s.
+    hi_ns = t0 + (4_500_000_000 if kind == "scrub" else 3_000_000_000)
+    worst = worst_in(fs, t0 + 1_000_000_000, hi_ns)
+    p95 = p95_in(fs, t0 + 1_000_000_000, hi_ns)
     result = {"worst_ms": worst, "p95_ms": p95, "frames": len(fs)}
     if kind == "switch":
         # Idle tail (capture is 8 s, tap at t0+~1.5 s): frames after t0+5 s
@@ -297,6 +330,34 @@ def run_case(phone, tp, case, run_ix, out_dir):
         time.sleep(1.5)
         row = ROW_A if run_ix % 2 == 0 else ROW_B
         phone.capture(trace, seconds=8, tap_at=2.0, tap_xy=row)
+    elif case == "scrub":
+        # Type one character first: with no versions yet, the autosave
+        # snapshots the text before the edit, so the demo note gains its
+        # first version (the bare bundle carries none). Then editor ->
+        # more menu -> "Note…" -> sheet History tab -> a version row
+        # (opens the preview + compact banner track), then a long swipe
+        # along the track under perfetto. Stage screencaps land beside the
+        # trace so tap coordinates can be calibrated on the first run.
+        phone.tap(TEXT_TAP)
+        time.sleep(1.5)
+        phone.pixel_input("text", "x")
+        time.sleep(3.0)  # autosave debounce + snapshot of the pre-edit text
+        phone.tap(SCRUB_MORE)
+        time.sleep(1.2)
+        phone.screencap(out_dir / f"scrub{run_ix + 1}-menu.png")
+        phone.tap(SCRUB_NOTE)
+        time.sleep(1.5)
+        phone.screencap(out_dir / f"scrub{run_ix + 1}-sheet.png")
+        phone.tap(SCRUB_TAB)
+        time.sleep(1.2)
+        phone.screencap(out_dir / f"scrub{run_ix + 1}-history.png")
+        phone.tap(SCRUB_ROW)
+        time.sleep(1.5)
+        phone.screencap(out_dir / f"scrub{run_ix + 1}-banner.png")
+        phone.capture_swipe(
+            trace, seconds=8, tap_at=2.0,
+            x0=SCRUB_TRACK_X0, y=SCRUB_TRACK_Y, x1=SCRUB_TRACK_X1, ms=1800,
+        )
     else:
         raise ValueError(case)
     time.sleep(1.0)
@@ -308,7 +369,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apk", type=Path, help="personal APK to install -r (skipped if omitted)")
     ap.add_argument("--serial", default=os.environ.get("ADB_SERIAL", "YOUR_PIXEL_SERIAL"))
-    ap.add_argument("--case", choices=["cold", "warm", "switch", "all"], default="all")
+    ap.add_argument("--case", choices=["cold", "warm", "switch", "scrub", "all"], default="all")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--out", type=Path, default=REPO / "internal-notes/frames-fix/probe")
     ap.add_argument("--skip-install", action="store_true")

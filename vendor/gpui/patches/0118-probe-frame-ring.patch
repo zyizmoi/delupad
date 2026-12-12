@@ -2,7 +2,7 @@ The frame ring records each presented scene's primitive counts (quads, shadows, 
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/render_counts.rs b/crates/gpui/src/render_counts.rs
-index 7b7152da7441d93fcf4916ebee15952630681994..f80bc81ef011998f3470f5fbfba947c751a1455f 100644
+index 1c9be0c9bf81565ee071e4602a6d1a4a628f5f87..49d77a61a06a93191602eabe4124460e0d2d6718 100644
 --- a/crates/gpui/src/render_counts.rs
 +++ b/crates/gpui/src/render_counts.rs
 @@ -115,6 +115,34 @@ pub struct FrameSample {
@@ -74,10 +74,10 @@ index 7b7152da7441d93fcf4916ebee15952630681994..f80bc81ef011998f3470f5fbfba947c7
  }
  
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index f37b16ce476905b5e242cfc0cc93a31738b393e6..05c1f331389bc4088717d3b516f0ab48b6fb3b54 100644
+index 153d826c0ecb5ee9b2ea14290d2c42b85cc68c0b..f07cfb6319c1e143b77f536fd96458355166da20 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -3548,6 +3548,19 @@ impl Window {
+@@ -3616,6 +3616,19 @@ impl Window {
          self.rendered_frame.scene.quads.clone()
      }
  
@@ -97,7 +97,7 @@ index f37b16ce476905b5e242cfc0cc93a31738b393e6..05c1f331389bc4088717d3b516f0ab48
      /// delu: the bounds an element with this debug selector had in the last rendered frame.
      /// The browser's `__delu.bounds` probe reads it to compare the frame the hit test came from
      /// with the pixels on the canvas (`debug-selectors` builds only).
-@@ -4405,6 +4418,22 @@ impl Window {
+@@ -4477,6 +4490,22 @@ impl Window {
          // the profiler's clock also covers the bookkeeping after it.
          #[cfg(feature = "render-counts")]
          let draw_started = Instant::now();
@@ -120,7 +120,7 @@ index f37b16ce476905b5e242cfc0cc93a31738b393e6..05c1f331389bc4088717d3b516f0ab48
          #[cfg(feature = "profiler")]
          let present_start = Instant::now();
          if self.present_in_transaction.take() {
-@@ -4413,7 +4442,7 @@ impl Window {
+@@ -4485,7 +4514,7 @@ impl Window {
              self.platform_window.draw(&self.rendered_frame.scene);
          }
          #[cfg(feature = "render-counts")]
@@ -129,7 +129,7 @@ index f37b16ce476905b5e242cfc0cc93a31738b393e6..05c1f331389bc4088717d3b516f0ab48
          #[cfg(feature = "profiler")]
          self.window_profiler.record_present(
              present_start,
-@@ -4427,8 +4456,10 @@ impl Window {
+@@ -4499,8 +4528,10 @@ impl Window {
          profiling::finish_frame!();
      }
  

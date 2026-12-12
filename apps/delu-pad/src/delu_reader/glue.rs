@@ -227,15 +227,20 @@ const DECISION_LIMIT: Duration = Duration::from_millis(4_000);
 /// A source the mirror knows by title but without a date (an editor save can drop the front matter)
 /// still shows the date the library's own file has (QA 45 item 4). The library is a fallback, never
 /// a replacement for a date the mirror already read.
+///
+/// `library` is asked only when the mirror lacks the title or the date: the first ask reads every
+/// note of the library folder (X04-01), which an open must not pay for a source the mirror knows.
 fn source_title(
     mirror: Option<(String, Option<String>)>,
-    library: Option<(String, Option<String>)>,
+    library: impl FnOnce() -> Option<(String, Option<String>)>,
 ) -> Option<(String, Option<String>)> {
-    match (mirror, library) {
-        (Some((title, Some(date))), _) => Some((title, Some(date))),
-        (Some((title, None)), Some((_, Some(date)))) => Some((title, Some(date))),
-        (Some(known), _) => Some(known),
-        (None, library) => library,
+    match mirror {
+        Some((title, Some(date))) => Some((title, Some(date))),
+        Some((title, None)) => match library() {
+            Some((_, Some(date))) => Some((title, Some(date))),
+            _ => Some((title, None)),
+        },
+        None => library(),
     }
 }
 
@@ -726,7 +731,6 @@ impl Workspace {
     /// and start the margin and the timer.
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reader.sync_due = None;
-        *self.reader.lib_ids.borrow_mut() = None;
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
             self.reader.doc = None;
@@ -740,6 +744,9 @@ impl Workspace {
             .and_then(|id| self.entries.iter().find(|e| &e.id == id))
             .map(|e| e.top.clone());
         if self.reader.bridge.is_none() || self.reader.top != top {
+            // The library's titles by id are read once per library folder, not on every open: the
+            // read covers every note of the folder (X04-01).
+            *self.reader.lib_ids.borrow_mut() = None;
             // A step to another library folder: keep the old bridge while a check it started is
             // out, and take back a bridge parked for this folder earlier.
             self.reader.park_active();
@@ -921,6 +928,7 @@ impl Workspace {
         let now = super::clock::now_ms();
         let sensed = self.reader_sense();
         let prefs = crate::settings::prefs().reader;
+        // Cheap: Secrets caches every keychain read (delu_settings::Cached).
         self.reader_sync_client(cx);
         let held = if !sensed.focused {
             "window not focused"
@@ -978,19 +986,10 @@ impl Workspace {
             .bridge
             .as_ref()
             .and_then(|b| b.next_wake(super::clock::now_ms()));
-        let delay = match (held, next) {
-            (_, None) | ("window not focused", _) => return,
-            ("", Some(t)) => Duration::from_millis(t.saturating_sub(now)).max(if ticked {
-                Duration::from_secs(1)
-            } else {
-                Duration::ZERO
-            }),
-            // The sheet is the first send: wake when that read falls due, so it opens then, not
-            // on the slow re-check.
-            ("held until you choose", Some(t)) => {
-                Duration::from_millis(t.saturating_sub(now)).max(Duration::from_secs(1))
-            }
-            _ => HELD_RECHECK,
+        let sheet_may_open = !crate::delu_consent::is_open(cx, cx.entity_id())
+            && crate::delu_consent::auto_allowed(cx, cx.entity_id());
+        let Some(delay) = wake_delay(held, next, now, ticked, sheet_may_open) else {
+            return;
         };
         self.reader.wake = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
@@ -1180,14 +1179,10 @@ impl Workspace {
                 if updates.iter().any(|(seen, _, _, _)| *seen == id) {
                     continue;
                 }
-                if let Some(at) = md.find(&a.anchor.exact) {
-                    let end = at + a.anchor.exact.len();
-                    updates.push((
-                        id,
-                        a.anchor.exact.clone(),
-                        md[..at].to_owned(),
-                        md[end..].to_owned(),
-                    ));
+                if let Some((before, after)) =
+                    moved_context(&md, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
+                {
+                    updates.push((id, a.anchor.exact.clone(), before, after));
                 }
             }
         }
@@ -1427,10 +1422,11 @@ impl Workspace {
             note,
         };
         let now = super::clock::now_ms();
-        let Some(path) = take_resume(&key, now) else {
+        if take_resume(&key, now).is_none() {
             return;
-        };
-        log::info!("reader: resumed the check the last app left for {path:?}");
+        }
+        // No path in the log line (X05-04): a folder or note name can say what the note is about.
+        log::info!("reader: resumed the check the last app left");
         self.reader_check_me_from(Interrupted::MAX_RESUMES, cx);
     }
 
@@ -1756,6 +1752,21 @@ impl Workspace {
         if let Some(reserved) = run_ui.as_ref().map(|r| r.reserved) {
             self.reader.spend.borrow_mut().release_auto(reserved);
         }
+        // What the provider generated before the stop is billed, but the stream never said how
+        // much: the cap is charged an estimate (A09-08).
+        if !self.reader.mock {
+            let now = super::clock::now_ms();
+            self.reader.spend.borrow_mut().record_stopped(now);
+            let (day, micro, runs) = self.reader.spend.borrow().snapshot(now);
+            self.set_pref(
+                |p| {
+                    p.reader.spent_day = day;
+                    p.reader.spent_micro = micro;
+                    p.reader.spent_runs = runs;
+                },
+                cx,
+            );
+        }
         let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
         forget_interrupted(&CheckKey {
             top: run_top.clone(),
@@ -2004,8 +2015,24 @@ impl Workspace {
 
     /// "Fewer like this?": yes turns the kind off in the reader's settings.
     pub(crate) fn reader_fewer(&mut self, yes: bool, cx: &mut Context<Self>) {
-        if let (true, Some(k), Some(b)) = (yes, self.reader.fewer, self.reader.bridge.as_mut()) {
-            b.disable_kind(k);
+        if let (true, Some(k)) = (yes, self.reader.fewer) {
+            // The answer is a setting, not a session state (A09-14): the Delu page shows the kind
+            // off, every window's bridge follows (set_pref -> reader_apply_prefs), and a later
+            // settings change or a relaunch keeps it off.
+            if crate::delu_settings::KINDS
+                .iter()
+                .any(|(kind, _)| *kind == k)
+            {
+                self.set_pref(
+                    |p| {
+                        p.reader.turn_off(k);
+                    },
+                    cx,
+                );
+            } else if let Some(b) = self.reader.bridge.as_mut() {
+                // a kind the Delu page does not list has no setting to keep
+                b.disable_kind(k);
+            }
         }
         self.reader.fewer = None;
         cx.notify();
@@ -2488,7 +2515,7 @@ impl Workspace {
             .filter(|a| shown(a) && !self.reader.detached.iter().any(|d| d.id == a.id.as_str()))
             .map(|a| {
                 Card::from_annotation(a, &|id| {
-                    source_title(b.note_title(id), self.library_title_of(id.as_str()))
+                    source_title(b.note_title(id), || self.library_title_of(id.as_str()))
                 })
             })
             .collect();
@@ -3153,6 +3180,54 @@ impl Workspace {
     }
 }
 
+/// When the reader looks at the engine again, given why automatic runs are held (`held`), the
+/// engine's next due time and whether the consent sheet could still open by itself. `None`: no
+/// timer at all, because only an event (an edit, focus, a key save, the sheet's answer) can change
+/// the outcome.
+fn wake_delay(
+    held: &str,
+    next: Option<u64>,
+    now: u64,
+    ticked: bool,
+    sheet_may_open: bool,
+) -> Option<Duration> {
+    Some(match (held, next) {
+        // A key save or a provider pick evaluates again (reader_apply_prefs): no recheck needed.
+        (_, None) | ("window not focused" | "no provider ready", _) => return None,
+        ("", Some(t)) => Duration::from_millis(t.saturating_sub(now)).max(if ticked {
+            Duration::from_secs(1)
+        } else {
+            Duration::ZERO
+        }),
+        // Nothing ticks under the hold, so a due read stays due: waking for it again would poll.
+        // The sheet is the first send, so wake once when a read falls due in the future (the
+        // sheet opens then); a read due now has already asked for the sheet, and an open or
+        // dismissed sheet waits for the person's answer, which evaluates again.
+        ("held until you choose", Some(t)) => {
+            if !sheet_may_open || t <= now {
+                return None;
+            }
+            Duration::from_millis(t - now)
+        }
+        _ => HELD_RECHECK,
+    })
+}
+
+/// The text around the occurrence of `exact` in `md` that the annotation's stored `prefix` and
+/// `suffix` point at, at most 32 characters each side (as an author's highlight stores it), for
+/// re-anchoring an annotation after a paragraph move. The first occurrence put a quote that sat on
+/// a later repeat onto the first one (A09-04).
+fn moved_context(md: &str, exact: &str, prefix: &str, suffix: &str) -> Option<(String, String)> {
+    let (_, at) = anchor::locate(&[md], exact, prefix, suffix)?;
+    let before = md.get(..at.start)?;
+    let after = md.get(at.end..)?;
+    let skip = before.chars().count().saturating_sub(32);
+    Some((
+        before.chars().skip(skip).collect(),
+        after.chars().take(32).collect(),
+    ))
+}
+
 /// Whether an edit may refresh the remembered text of the caret's block: not when the caret has
 /// moved to another block (Enter), whose text the caret observer still needs from the old one.
 fn keeps_caret_text(remembered: Option<u64>, now: Option<u64>) -> bool {
@@ -3300,20 +3375,109 @@ mod source_tests {
     fn a_source_the_mirror_knows_still_gets_the_library_date() {
         let name = "Why I quit tracking habits".to_owned();
         assert_eq!(
-            source_title(
-                Some((name.clone(), None)),
-                Some((name.clone(), Some("19 Sep".into())))
-            ),
+            source_title(Some((name.clone(), None)), || Some((
+                name.clone(),
+                Some("19 Sep".into())
+            ))),
             Some((name, Some("19 Sep".into())))
         );
         // a date from the mirror is already short and correct: the library does not replace it
         assert_eq!(
-            source_title(
-                Some(("In defence".into(), Some("4 Dec".into()))),
-                Some(("In defence".into(), Some("19 Sep".into())))
-            ),
+            source_title(Some(("In defence".into(), Some("4 Dec".into()))), || Some(
+                ("In defence".into(), Some("19 Sep".into()))
+            )),
             Some(("In defence".into(), Some("4 Dec".into())))
         );
-        assert_eq!(source_title(None, None), None);
+        assert_eq!(source_title(None, || None), None);
+    }
+
+    /// X04-01: the library fallback reads every note of the folder on its first ask, so a source
+    /// the mirror already knows with its date must not ask it at all.
+    #[test]
+    fn a_source_the_mirror_dates_never_reads_the_library() {
+        let asked = std::cell::Cell::new(0);
+        let library = || {
+            asked.set(asked.get() + 1);
+            Some(("Other".to_owned(), Some("1 Jan".to_owned())))
+        };
+        let known = source_title(Some(("Known".into(), Some("4 Dec".into()))), library);
+        assert_eq!(known, Some(("Known".into(), Some("4 Dec".into()))));
+        assert_eq!(asked.get(), 0, "the library was not read");
+        let _ = source_title(None, library);
+        assert_eq!(asked.get(), 1, "a source the mirror lacks still asks it");
+    }
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::moved_context;
+
+    /// A09-04: a quote on the second "the price" stays on the second after a move elsewhere.
+    #[test]
+    fn a_moved_note_keeps_the_occurrence_its_context_names() {
+        let md = "# N\n\nRaise the price now.\n\nOther words.\n\nLater we cut the price again.\n";
+        let (before, after) = moved_context(md, "the price", "Later we cut ", " again.").unwrap();
+        assert!(before.ends_with("Later we cut "), "{before:?}");
+        assert!(after.starts_with(" again."), "{after:?}");
+        assert!(before.chars().count() <= 32 && after.chars().count() <= 32);
+        assert_eq!(moved_context(md, "absent", "", ""), None);
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+
+    const HOLD: &str = "held until you choose";
+
+    /// A09-01: under the consent hold a paragraph that is already due stays due (nothing ticks),
+    /// so a floored timer re-armed every second for as long as the window was focused. Once the
+    /// sheet is open or was dismissed, or the read is already due, nothing is scheduled.
+    #[test]
+    fn the_consent_hold_never_polls() {
+        let now = 1_000_000;
+        // due now, sheet already open or Not now pressed: no timer
+        assert_eq!(wake_delay(HOLD, Some(now), now, false, false), None);
+        // due now and the sheet may open: the evaluate that found it due asked for the sheet
+        assert_eq!(wake_delay(HOLD, Some(now - 5), now, false, true), None);
+        // due later: one wake when it falls due, so the sheet opens then
+        assert_eq!(
+            wake_delay(HOLD, Some(now + 7_000), now, false, true),
+            Some(Duration::from_millis(7_000))
+        );
+        // due later but the sheet may not open by itself: nothing to wake for
+        assert_eq!(wake_delay(HOLD, Some(now + 7_000), now, false, false), None);
+    }
+
+    /// No provider ready waits for a key save or a provider pick, which evaluate again.
+    #[test]
+    fn no_provider_ready_sets_no_recheck() {
+        assert_eq!(
+            wake_delay("no provider ready", Some(5), 10, false, true),
+            None
+        );
+    }
+
+    /// The power and spending gates keep their slow re-check (Article 2 names them).
+    #[test]
+    fn power_and_spend_gates_keep_the_slow_recheck() {
+        for held in ["on battery", "low-power mode", "daily limit reached"] {
+            assert_eq!(
+                wake_delay(held, Some(5), 10, false, true),
+                Some(HELD_RECHECK)
+            );
+        }
+        assert_eq!(
+            wake_delay("window not focused", Some(5), 10, false, true),
+            None
+        );
+        assert_eq!(
+            wake_delay("", Some(15), 10, true, true),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            wake_delay("", Some(15), 10, false, true),
+            Some(Duration::from_millis(5))
+        );
     }
 }

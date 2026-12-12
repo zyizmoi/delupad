@@ -40,6 +40,28 @@ impl VfsVault {
             None => Ok(()),
         }
     }
+    /// Where a write to `disk` lands: through a symlink to its target (chains
+    /// resolved by `canonicalize`; a dangling link resolves its raw target
+    /// relative to the link), or `disk` itself when it is not a link.
+    #[cfg(not(target_family = "wasm"))]
+    fn link_target(disk: &Path) -> PathBuf {
+        let linked = std::fs::symlink_metadata(disk).is_ok_and(|m| m.file_type().is_symlink());
+        if !linked {
+            return disk.to_path_buf();
+        }
+        if let Ok(target) = disk.canonicalize() {
+            return target;
+        }
+        if let Ok(raw) = std::fs::read_link(disk) {
+            if raw.is_absolute() {
+                return raw;
+            }
+            if let Some(parent) = disk.parent() {
+                return parent.join(raw);
+            }
+        }
+        disk.to_path_buf()
+    }
 
     fn list_now(&self, prefix: &str) -> Vec<VaultPath> {
         let prefix = prefix.trim_matches('/');
@@ -97,19 +119,45 @@ impl Vault for VfsVault {
         Box::pin(async move {
             let disk = self.disk(path);
             Self::ensure_parent(&disk)?;
-            // Atomic on disk: write beside it, then rename. The in-memory web library is atomic already.
+            // Atomic and durable on disk: write beside the target, sync the file,
+            // rename, then sync the folder. A symlinked note is written through to
+            // its target (the link itself is never replaced by a regular file).
+            // The in-memory web library is atomic already.
             #[cfg(not(target_family = "wasm"))]
             {
-                let tmp = disk.with_file_name(format!(
+                let target = Self::link_target(&disk);
+                Self::ensure_parent(&target)?;
+                let tmp = target.with_file_name(format!(
                     ".delu-tmp-{}-{}",
                     delu_doc::vfs::process_id(),
-                    path.file_name()
+                    target
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
                 ));
-                delu_doc::vfs::write(&tmp, bytes).map_err(|e| io(&e, path.as_str()))?;
-                delu_doc::vfs::rename(&tmp, &disk).map_err(|e| {
+                let synced = (|tmp: &Path| -> std::io::Result<()> {
+                    let mut f = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(true)
+                        .open(tmp)?;
+                    f.write_all(bytes)?;
+                    f.sync_all()?;
+                    Ok(())
+                })(&tmp);
+                if let Err(e) = synced {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(io(&e, path.as_str()));
+                }
+                delu_doc::vfs::rename(&tmp, &target).map_err(|e| {
                     let _ = delu_doc::vfs::remove_file(&tmp);
                     io(&e, path.as_str())
-                })
+                })?;
+                if let Some(parent) = target.parent()
+                    && let Ok(dir) = std::fs::File::open(parent)
+                {
+                    let _ = dir.sync_all();
+                }
+                Ok(())
             }
             #[cfg(target_family = "wasm")]
             {
@@ -131,7 +179,10 @@ impl Vault for VfsVault {
                 .append(true)
                 .open(&disk)
                 .map_err(|e| io(&e, path.as_str()))?;
-            f.write_all(bytes).map_err(|e| io(&e, path.as_str()))
+            f.write_all(bytes).map_err(|e| io(&e, path.as_str()))?;
+            // A decision append should survive the crash that follows it.
+            let _ = f.sync_all();
+            Ok(())
         })
     }
 
@@ -223,6 +274,28 @@ mod tests {
             Err(PortError::AlreadyExists(_))
         ));
         drive(v.remove(&to)).unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_a_symlinked_note_goes_through_to_its_target() {
+        let dir = temp("vault-link");
+        let real = dir.join("real.md");
+        std::fs::write(&real, "# real").unwrap();
+        let link = dir.join("linked.md");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let v = VfsVault::new(&dir);
+        let p = VaultPath::new("linked.md").unwrap();
+        drive(v.write(&p, b"# updated")).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "# updated");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link itself is still a link"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

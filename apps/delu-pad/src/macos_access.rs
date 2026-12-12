@@ -42,8 +42,9 @@ unsafe fn ns_string(s: &str) -> *mut Object {
 }
 
 /// Runs `f` inside its own autorelease pool: these calls come from the worker thread that
-/// opens the folders, which has none.
-fn pooled<T>(f: impl FnOnce() -> T) -> T {
+/// opens the folders, which has none. Shared by the other Foundation callers
+/// (`import_sources`, `clipboard`) so none sends messages pool-less (A07-09).
+pub(crate) fn pooled<T>(f: impl FnOnce() -> T) -> T {
     // SAFETY: a pool is made and drained on this thread around `f`, which holds no object past it.
     unsafe {
         let pool: *mut Object = msg_send![class!(NSAutoreleasePool), new];

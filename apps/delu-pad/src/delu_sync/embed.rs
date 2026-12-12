@@ -8,8 +8,6 @@
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 /// One file of the model.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelFile {
@@ -210,24 +208,19 @@ fn check_response(status: u16, len: u64, max_bytes: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Lower-case hex SHA-256.
+/// Lower-case hex SHA-256 (delu-crypt's, the one helper every crate shares).
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
+    delu_crypt::sha256_hex(bytes)
 }
 
 pub(crate) fn verified(f: &ModelFile, bytes: &[u8]) -> bool {
     bytes.len() as u64 == f.bytes && sha256_hex(bytes) == f.sha256
 }
 
-/// Where model files are kept, by name: a folder on disk natively, the browser's
-/// private storage (OPFS) on the web. One loop serves both: a file that checks out
-/// stays, the others are fetched, checked and stored — a bad download is never kept.
+/// Where model files are kept, by name: a folder on disk (native). A file that checks
+/// out stays, the others are fetched, checked and stored — a bad download is never kept.
+/// The web build keeps the same pins and checks in its own asynchronous loop
+/// (`stub.rs` `load_web_model`), because the browser's storage answers asynchronously.
 pub(crate) trait ModelStore {
     /// The bytes kept under `name`, if any.
     fn read(&self, name: &str) -> Option<Vec<u8>>;
@@ -301,10 +294,19 @@ impl ModelStore for FolderStore<'_> {
         std::fs::read(self.0.join(name)).ok()
     }
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        use std::io::Write as _;
         let part = self
             .0
             .join(format!("{name}.{}.part", delu_doc::vfs::process_id()));
-        std::fs::write(&part, bytes).map_err(|e| e.to_string())?;
+        // On disk before the rename, so a power cut never leaves a short file under the name.
+        let written = std::fs::File::create(&part).and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        });
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&part);
+            return Err(e.to_string());
+        }
         std::fs::rename(&part, self.0.join(name)).map_err(|e| {
             let _ = std::fs::remove_file(&part);
             e.to_string()

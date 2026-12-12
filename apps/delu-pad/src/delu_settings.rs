@@ -2,8 +2,11 @@
 //! model, when it reads, caps and what it looks for. Also the settings window's own chrome: the
 //! 216 px section list and the 44 px bar with the "Settings > page" crumb.
 //!
-//! Nothing here touches the network or a real secret store. Keys live in a [`MemorySecretStore`]
-//! for the session; "Test key" calls a mock and says so. The choices that are
+//! Keys are kept in the OS keychain (`Secrets::Native`, service `pad.delu.reader`), or for the
+//! session only in a [`MemorySecretStore`] where no keychain opens (the web build). A debug build
+//! with `dev-keys`, or a personal build, can also supply a key of its own (`builtin`); Settings
+//! never shows, edits or removes that one. Choices other than keys (provider, model, caps, kinds)
+//! are saved in the preferences (`settings::Preferences::reader`), never a key.
 
 use delu_annot::Kind;
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
@@ -364,13 +367,33 @@ impl Provider {
         }
     }
 
-    /// The key's name in the secret store. The mock keeps its old key: the display
-    /// name changed, the stored name did not.
-    fn secret_key(self) -> String {
-        if self == Provider::Mock {
-            return "reader.mock".to_owned();
+    /// The key's name in the secret store. Written out, never derived from the display name, so
+    /// renaming a provider in the UI cannot orphan a saved key (A06-12). These are the names
+    /// earlier builds derived, frozen as they were.
+    fn secret_key(self) -> &'static str {
+        match self {
+            Provider::Mock => "reader.mock",
+            Provider::Anthropic => "reader.anthropic",
+            Provider::OpenAi => "reader.openai",
+            Provider::ChatGpt => "reader.chatgpt-subscription",
+            Provider::Google => "reader.google",
+            Provider::OpenRouter => "reader.openrouter",
+            Provider::OpenCodeGo => "reader.opencode-go",
+            Provider::VercelGateway => "reader.vercel-ai-gateway",
+            Provider::Ollama => "reader.ollama",
+            Provider::LmStudio => "reader.lm-studio",
+            Provider::LocalFake => "reader.local-fake-server-(dev)",
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyAnthropic => "reader.anthropic-via-dev-proxy",
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenAi => "reader.openai-via-dev-proxy",
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenRouter => "reader.openrouter-via-dev-proxy",
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyVercelGateway => "reader.vercel-ai-gateway-via-dev-proxy",
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenCodeGo => "reader.opencode-go-via-dev-proxy",
         }
-        format!("reader.{}", self.name().to_lowercase().replace(' ', "-"))
     }
 
     /// A provider whose text leaves this device: it takes a key or a sign-in. The mock, local
@@ -599,11 +622,22 @@ pub const KINDS: [(Kind, &str); 5] = [
 /// Most notes one read may leave.
 pub const MAX_NOTES: u8 = 6;
 
+/// A saved provider, or the default for a name this build does not know.
+fn provider_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Provider, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(Provider::deserialize(&v).unwrap_or_else(|e| {
+        log::warn!("settings: unknown reader provider {v} ({e}); using the default");
+        Provider::default()
+    }))
+}
+
 /// Delu's settings that are not secret. Saved with the other preferences.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReaderPrefs {
-    /// Who reads.
+    /// Who reads. A provider this build does not know (written by a newer build) reads as the
+    /// default rather than failing the whole preferences file (A06-02).
+    #[serde(deserialize_with = "provider_or_default")]
     pub provider: Provider,
     /// The model; empty is the provider's first.
     pub model: String,
@@ -661,6 +695,22 @@ impl Default for ReaderPrefs {
 }
 
 impl ReaderPrefs {
+    /// Turns `kind` off for good (the Fewer like this answer, A09-14): saved with the
+    /// preferences, so the Delu page, every bridge and the next launch agree. Returns whether it
+    /// was on.
+    pub fn turn_off(&mut self, kind: Kind) -> bool {
+        let Some(i) = KINDS.iter().position(|(k, _)| *k == kind) else {
+            return false;
+        };
+        match self.kinds.get_mut(i) {
+            Some(on) if *on => {
+                *on = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The model in use: the saved one when this provider lists it, else the provider's first.
     #[must_use]
     pub fn model(&self) -> &str {
@@ -751,7 +801,8 @@ pub(crate) fn consent_held(
     prefs: &ReaderPrefs,
     choice: Option<&crate::delu_reader::provider::Choice>,
 ) -> bool {
-    let p = prefs.provider;
+    // the provider the reader really runs on: a dev-only pick without the dev options is the mock
+    let p = effective_provider(prefs);
     p.is_remote()
         && !prefs.is_confirmed()
         && choice.is_some_and(|c| c.key.is_some() || c.chatgpt || p.is_dev_proxy())
@@ -849,7 +900,7 @@ pub(crate) fn use_test_secrets(cx: &mut App) {
 #[cfg(test)]
 pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
     let store = secrets(cx);
-    put_key(&store, p, key);
+    put_key(&store, p, key).expect("the test store takes the key");
 }
 
 /// The service name tests use: never the app's real keychain entry.
@@ -866,9 +917,113 @@ pub(crate) fn test_secret_service() -> &'static str {
 pub(crate) enum Secrets {
     /// Session only.
     Memory(MemorySecretStore),
-    /// The OS keychain.
+    /// The OS keychain, read once per name and then from memory (`Cached`).
     #[cfg(not(target_family = "wasm"))]
-    Native(std::sync::Arc<delu_native::NativeSecretStore>),
+    Native(Cached<delu_native::NativeSecretStore>),
+}
+
+/// Remembered answers of a secret store, by name.
+type Seen = std::collections::HashMap<String, Option<SecretValue>>;
+
+/// A secret store whose answers are remembered. Reading the OS keychain can block or prompt, and
+/// the reader asks for its key on every wake and Settings on every draw (A09-01, X04-08): each
+/// name is read from the store once, then from memory. A write or delete through this store
+/// updates what is remembered; the app is the only writer of its own keychain entries.
+#[cfg_attr(
+    target_family = "wasm",
+    allow(
+        dead_code,
+        reason = "the web build keeps keys in memory and has no keychain to cache"
+    )
+)]
+pub(crate) struct Cached<S> {
+    inner: std::sync::Arc<S>,
+    seen: std::sync::Arc<std::sync::Mutex<Seen>>,
+}
+
+#[cfg_attr(
+    target_family = "wasm",
+    allow(
+        dead_code,
+        reason = "the web build keeps keys in memory and has no keychain to cache"
+    )
+)]
+impl<S> Clone for Cached<S> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            seen: self.seen.clone(),
+        }
+    }
+}
+
+#[cfg_attr(
+    target_family = "wasm",
+    allow(
+        dead_code,
+        reason = "the web build keeps keys in memory and has no keychain to cache"
+    )
+)]
+impl<S> Cached<S> {
+    pub(crate) fn new(inner: S) -> Self {
+        Self {
+            inner: std::sync::Arc::new(inner),
+            seen: std::sync::Arc::default(),
+        }
+    }
+
+    fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl<S: SecretStore + Send + Sync> SecretStore for Cached<S> {
+    fn get<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
+        let known = self.seen().get(key).cloned();
+        Box::pin(async move {
+            if let Some(v) = known {
+                return Ok(v);
+            }
+            let got = self.inner.get(key).await;
+            if let Ok(v) = &got {
+                self.seen().insert(key.to_owned(), v.clone());
+            }
+            got
+        })
+    }
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: SecretValue,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        Box::pin(async move {
+            let done = self.inner.set(key, value.clone()).await;
+            match &done {
+                Ok(()) => self.seen().insert(key.to_owned(), Some(value)),
+                // Unknown now: the next read asks the store again.
+                Err(_) => self.seen().remove(key),
+            };
+            done
+        })
+    }
+    fn delete<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        Box::pin(async move {
+            let done = self.inner.delete(key).await;
+            match &done {
+                Ok(()) => self.seen().insert(key.to_owned(), None),
+                Err(_) => self.seen().remove(key),
+            };
+            done
+        })
+    }
 }
 
 impl Secrets {
@@ -881,7 +1036,7 @@ impl Secrets {
             #[cfg(not(test))]
             let service = "pad.delu.reader";
             if let Ok(s) = delu_native::NativeSecretStore::open(service, None) {
-                return Secrets::Native(std::sync::Arc::new(s));
+                return Secrets::Native(Cached::new(s));
             }
         }
         Secrets::Memory(MemorySecretStore::new())
@@ -1099,11 +1254,25 @@ fn proxy_note() -> String {
     String::new()
 }
 
+/// The provider the reader may run on: the saved one when this build lists it, else the mock. A
+/// dev-only choice (the local fake server, a dev proxy) saved by a dev build and read by a
+/// release build must not send note text anywhere (X05-03).
+pub(crate) fn effective_provider(prefs: &ReaderPrefs) -> Provider {
+    let p = prefs.provider;
+    let dev_only = p == Provider::LocalFake || p.is_dev_proxy();
+    if dev_only && !Provider::listed(dev_options(prefs)).any(|q| q == p) {
+        Provider::Mock
+    } else {
+        p
+    }
+}
+
 /// What the reader should run on now: the saved provider and model, and its key from the store.
 /// The store is not touched for providers that need no key (the mock, local servers).
 pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
-    let prefs = crate::settings::prefs().reader;
-    let p = prefs.provider;
+    let mut prefs = crate::settings::prefs().reader;
+    let p = effective_provider(&prefs);
+    prefs.pick_provider(p);
     let key = (p.caps().auth == Auth::ApiKey)
         .then(|| resolve_key(&secrets(cx), p))
         .flatten();
@@ -1139,6 +1308,8 @@ enum Test {
     Found,
     /// The mock found no local server.
     Down,
+    /// Saving or removing the key failed: the secret store refused it.
+    StoreFailed,
 }
 
 /// The window changed size: an open model menu closes (it hangs from the field, which has moved).
@@ -1241,7 +1412,7 @@ fn ink(t: Token) -> Hsla {
 }
 
 fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
-    crate::delu_reader::bridge::drive(secrets.get(&p.secret_key()))
+    crate::delu_reader::bridge::drive(secrets.get(p.secret_key()))
         .and_then(Result::ok)
         .flatten()
         .is_some()
@@ -1249,7 +1420,7 @@ fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
 
 /// The saved key, still wrapped: it is unwrapped only where a header is built.
 fn secret_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
-    crate::delu_reader::bridge::drive(secrets.get(&p.secret_key()))
+    crate::delu_reader::bridge::drive(secrets.get(p.secret_key()))
         .and_then(Result::ok)
         .flatten()
 }
@@ -1259,13 +1430,21 @@ fn key_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<String> {
     secret_of(secrets, p).map(|v| v.expose().to_owned())
 }
 
-/// Stores or clears the key for `p`.
-fn put_key<S: SecretStore>(secrets: &S, p: Provider, key: &str) {
-    if key.is_empty() {
-        let _ = crate::delu_reader::bridge::drive(secrets.delete(&p.secret_key()));
+/// Stores or clears the key for `p`. An error (the keychain refused, or did not answer) is
+/// returned, never swallowed: the caller keeps the field open and says so (A06-05).
+fn put_key<S: SecretStore>(secrets: &S, p: Provider, key: &str) -> Result<(), String> {
+    let done = if key.is_empty() {
+        crate::delu_reader::bridge::drive(secrets.delete(p.secret_key()))
     } else {
-        let _ =
-            crate::delu_reader::bridge::drive(secrets.set(&p.secret_key(), SecretValue::new(key)));
+        crate::delu_reader::bridge::drive(secrets.set(p.secret_key(), SecretValue::new(key)))
+    };
+    match done {
+        Some(Ok(())) => Ok(()),
+        Some(Err(e)) => {
+            log::warn!("reader key for {p:?}: {e}");
+            Err(e.to_string())
+        }
+        None => Err("the secret store did not answer".to_owned()),
     }
 }
 
@@ -1303,8 +1482,13 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
             let text = f.read(cx).text.trim().to_owned();
             let p = crate::settings::prefs().reader.provider;
             let secrets = cx.global::<ReaderUi>().secrets.clone();
+            if !text.is_empty() && put_key(&secrets, p, &text).is_err() {
+                // Keep the field open with the text in it, and say the save failed.
+                cx.global_mut::<ReaderUi>().test = Some(Test::StoreFailed);
+                cx.notify();
+                return;
+            }
             if !text.is_empty() {
-                put_key(&secrets, p, &text);
                 crate::delu_consent::key_saved(w, cx);
                 w.reader_apply_prefs(cx);
             }
@@ -2557,6 +2741,10 @@ impl Workspace {
                 Some("Not running (sample check: no network call was made)."),
                 false,
             ),
+            Some(Test::StoreFailed) => (
+                Some("The keychain did not take the change. Nothing was saved; try again."),
+                false,
+            ),
             None if p.is_local() => (Some("Not running. Start it, then test again."), false),
             None if builtin::present(p) && !has_key(secrets, p) => {
                 (Some("Built in \u{b7} not tested."), false)
@@ -2711,7 +2899,13 @@ impl Workspace {
                             button("reader-remove-yes", "Remove", 34.).on_click(cx.listener(
                                 move |w, _, _, cx| {
                                     let secrets = cx.global::<ReaderUi>().secrets.clone();
-                                    put_key(&secrets, p, "");
+                                    if put_key(&secrets, p, "").is_err() {
+                                        let ui = cx.global_mut::<ReaderUi>();
+                                        ui.removing = false;
+                                        ui.test = Some(Test::StoreFailed);
+                                        cx.notify();
+                                        return;
+                                    }
                                     w.set_pref(|prefs| prefs.reader.forget(), cx);
                                     let ui = cx.global_mut::<ReaderUi>();
                                     ui.removing = false;
@@ -2779,7 +2973,11 @@ impl Workspace {
                         let t = t.trim().to_owned();
                         if !t.is_empty() {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
-                            put_key(&secrets, p, &t);
+                            if put_key(&secrets, p, &t).is_err() {
+                                cx.global_mut::<ReaderUi>().test = Some(Test::StoreFailed);
+                                cx.notify();
+                                return;
+                            }
                             crate::delu_consent::key_saved(w, cx);
                             w.reader_apply_prefs(cx);
                             let ui = cx.global_mut::<ReaderUi>();
@@ -3768,18 +3966,100 @@ mod tests {
         assert_eq!(mask(""), "");
     }
 
+    /// A store that counts reads and can be made to refuse writes.
+    #[derive(Default)]
+    struct Counting {
+        inner: MemorySecretStore,
+        reads: std::sync::atomic::AtomicUsize,
+        refuse: std::sync::atomic::AtomicBool,
+    }
+
+    impl SecretStore for Counting {
+        fn get<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>>
+        {
+            self.reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.inner.get(key)
+        }
+        fn set<'a>(
+            &'a self,
+            key: &'a str,
+            value: SecretValue,
+        ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+            if self.refuse.load(std::sync::atomic::Ordering::Relaxed) {
+                return Box::pin(async { Err(delu_ports::PortError::Io("denied".into())) });
+            }
+            self.inner.set(key, value)
+        }
+        fn delete<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+            if self.refuse.load(std::sync::atomic::Ordering::Relaxed) {
+                return Box::pin(async { Err(delu_ports::PortError::Io("denied".into())) });
+            }
+            self.inner.delete(key)
+        }
+    }
+
+    /// A09-01, X04-08: a key is read from the store once, then from memory; a write through the
+    /// cache is seen at once.
+    #[test]
+    fn the_keychain_is_read_once_per_name() {
+        let s = Cached::new(Counting::default());
+        let reads = || s.inner.reads.load(std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..5 {
+            assert!(!has_key(&s, Provider::OpenAi));
+        }
+        assert_eq!(reads(), 1);
+        put_key(&s, Provider::OpenAi, "sk-a").unwrap();
+        assert_eq!(key_of(&s, Provider::OpenAi).as_deref(), Some("sk-a"));
+        put_key(&s, Provider::OpenAi, "").unwrap();
+        assert!(!has_key(&s, Provider::OpenAi));
+        assert_eq!(reads(), 1, "writes and deletes update the cache");
+    }
+
+    /// A06-05: a key the store refuses is reported, not taken as saved.
+    #[test]
+    fn a_refused_key_is_an_error() {
+        let s = Cached::new(Counting::default());
+        s.inner
+            .refuse
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(put_key(&s, Provider::OpenAi, "sk-a").is_err());
+        assert!(put_key(&s, Provider::OpenAi, "").is_err());
+        assert!(!has_key(&s, Provider::OpenAi));
+    }
+
     #[test]
     fn keys_live_only_in_the_store() {
         let s = MemorySecretStore::new();
         assert!(!has_key(&s, Provider::OpenAi));
-        put_key(&s, Provider::OpenAi, "sk-test");
+        put_key(&s, Provider::OpenAi, "sk-test").unwrap();
         assert_eq!(key_of(&s, Provider::OpenAi).as_deref(), Some("sk-test"));
         assert!(!has_key(&s, Provider::Anthropic));
-        put_key(&s, Provider::OpenAi, "");
+        put_key(&s, Provider::OpenAi, "").unwrap();
         assert!(!has_key(&s, Provider::OpenAi));
         // The saved preferences never carry a key.
         let json = serde_json::to_string(&ReaderPrefs::default()).unwrap();
         assert!(!json.contains("sk-"));
+    }
+
+    /// X05-03: a dev-only provider saved by a dev build runs as the mock where it is not listed.
+    #[test]
+    fn an_unlisted_dev_provider_runs_as_the_mock() {
+        let mut p = ReaderPrefs {
+            provider: Provider::LocalFake,
+            ..ReaderPrefs::default()
+        };
+        if !dev_options(&p) {
+            assert_eq!(effective_provider(&p), Provider::Mock);
+        }
+        p.provider = Provider::Anthropic;
+        assert_eq!(effective_provider(&p), Provider::Anthropic);
     }
 
     /// A test never opens the app's real keychain entry, not even when Settings renders.
@@ -3835,7 +4115,7 @@ mod tests {
                         .map(SecretValue::expose),
                     Some("sk-fake-dev-0000")
                 );
-                put_key(&s, Provider::Anthropic, "sk-own");
+                put_key(&s, Provider::Anthropic, "sk-own").unwrap();
                 assert_eq!(
                     resolve_key(&s, Provider::Anthropic)
                         .as_ref()
@@ -3965,6 +4245,34 @@ mod tests {
         assert_eq!(back.model(), "hy4-flash");
         r.model = "gone".into();
         assert_eq!(r.model(), "deepseek-v4.1-flash");
+    }
+
+    /// A09-14: Fewer like this turns the kind off in the saved preferences.
+    #[test]
+    fn turning_a_kind_off_is_saved_in_the_prefs() {
+        let mut p = ReaderPrefs::default();
+        let i = KINDS
+            .iter()
+            .position(|(k, _)| *k == Kind::Counterpoint)
+            .unwrap();
+        p.kinds[i] = true;
+        assert!(p.turn_off(Kind::Counterpoint));
+        assert!(!p.kinds[i]);
+        assert!(!p.turn_off(Kind::Counterpoint), "already off");
+    }
+
+    /// A06-12: the stored names are the ones earlier builds derived from the display names, and
+    /// no two providers share one, so existing keys still read after any later label change.
+    #[test]
+    fn keychain_names_are_frozen_and_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for p in Provider::ALL {
+            if p != Provider::Mock {
+                let derived = format!("reader.{}", p.name().to_lowercase().replace(' ', "-"));
+                assert_eq!(p.secret_key(), derived, "{p:?}");
+            }
+            assert!(seen.insert(p.secret_key()), "{p:?}");
+        }
     }
 
     #[test]

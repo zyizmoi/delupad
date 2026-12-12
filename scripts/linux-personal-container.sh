@@ -57,5 +57,6 @@ tarball=$(scripts/version.sh artifact linux --format tar "${personal[@]+"${perso
 appimage=$(scripts/version.sh artifact linux --format appimage "${personal[@]+"${personal[@]}"}")
 [ -f "$out/$tarball" ] || { echo "missing $out/$tarball" >&2; exit 1; }
 [ -f "$out/$appimage" ] || { echo "missing $out/$appimage" >&2; exit 1; }
-(cd "$out" && sha256sum "$tarball" "$appimage" > SHA256SUMS)
-printf 'linux-personal: %s\n' "$out/$tarball" "$out/$appimage" "$out/SHA256SUMS"
+# Its own list: the release build's SHA256SUMS in the same folder stays untouched.
+(cd "$out" && sha256sum "$tarball" "$appimage" > SHA256SUMS-personal)
+printf 'linux-personal: %s\n' "$out/$tarball" "$out/$appimage" "$out/SHA256SUMS-personal"

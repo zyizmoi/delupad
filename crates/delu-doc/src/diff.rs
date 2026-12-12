@@ -33,9 +33,7 @@ fn split(text: &str, markdown: bool) -> Vec<String> {
     let mut lines: Vec<String> = body.lines().map(str::to_string).collect();
     if lines.len() > MAX_LINES {
         lines.truncate(MAX_LINES);
-        lines.push(format!(
-            "… 仅显示前 {MAX_LINES} 行 / only the first {MAX_LINES} lines"
-        ));
+        lines.push(format!("… only the first {MAX_LINES} lines"));
     }
     lines
 }

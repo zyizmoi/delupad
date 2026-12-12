@@ -27,15 +27,61 @@ pub(crate) fn find_ci(hay: &str, needle_lower: &str) -> Option<Range<usize>> {
     find_folded(hay, &hay.to_lowercase(), needle_lower)
 }
 
+/// Every case-insensitive match of `needle_lower` in `hay`, in `hay`'s byte
+/// offsets: the one folding helper (A13-03/A13-12), so list hits, snippets
+/// and palette highlights agree even when lowercasing changes byte lengths.
+pub(crate) fn find_all_ci(hay: &str, needle_lower: &str) -> Vec<Range<usize>> {
+    if needle_lower.is_empty() {
+        return vec![];
+    }
+    let lower = hay.to_lowercase();
+    if lower.len() == hay.len() {
+        return lower
+            .match_indices(needle_lower)
+            .map(|(i, m)| i..i + m.len())
+            .filter(|r| hay.is_char_boundary(r.start) && hay.is_char_boundary(r.end))
+            .collect();
+    }
+    let (starts, ends) = offset_map(hay, &lower);
+    lower
+        .match_indices(needle_lower)
+        .map(|(i, m)| starts[i]..ends[i + m.len() - 1])
+        .collect()
+}
+
+/// For each byte of `lower` (= `hay.to_lowercase()`), the byte range of the
+/// `hay` char it came from: starts at the char's start, ends at its end. A
+/// match that begins or ends inside one char's expansion (İ → i̇) maps to
+/// that whole char, which keeps every mapped offset on a char boundary.
+fn offset_map(hay: &str, lower: &str) -> (Vec<usize>, Vec<usize>) {
+    let (mut starts, mut ends) = (vec![0usize; lower.len() + 1], vec![0usize; lower.len() + 1]);
+    let mut lp = 0usize;
+    for (hp, ch) in hay.char_indices() {
+        let le: usize = ch.to_lowercase().map(|c| c.len_utf8()).sum();
+        for k in lp..(lp + le).min(lower.len()) {
+            starts[k] = hp;
+            ends[k] = hp + ch.len_utf8();
+        }
+        lp += le;
+    }
+    starts[lower.len()] = hay.len();
+    ends[lower.len()] = hay.len();
+    (starts, ends)
+}
+
 /// [`find_ci`] with `hay.to_lowercase()` already at hand.
 fn find_folded(hay: &str, lower: &str, needle_lower: &str) -> Option<Range<usize>> {
+    if needle_lower.is_empty() {
+        return None;
+    }
     if lower.len() == hay.len() {
         let i = lower.find(needle_lower)?;
         (hay.is_char_boundary(i) && hay.is_char_boundary(i + needle_lower.len()))
             .then(|| i..i + needle_lower.len())
     } else {
-        let i = hay.find(needle_lower)?;
-        Some(i..i + needle_lower.len())
+        let i = lower.find(needle_lower)?;
+        let (starts, ends) = offset_map(hay, lower);
+        Some(starts[i]..ends[i + needle_lower.len() - 1])
     }
 }
 
@@ -194,16 +240,20 @@ struct Folded {
     body_l: Option<Box<str>>,
 }
 
+/// Whether lowercasing `s` would change it (per char, no allocation): the
+/// already-lowercase majority of bodies needs no second copy in the cache.
+fn folding_changes(s: &str) -> bool {
+    s.chars().any(|c| !c.to_lowercase().eq(std::iter::once(c)))
+}
+
 impl Folded {
     fn new(e: &Entry) -> Self {
-        let title_l = e.title.to_lowercase();
-        let body_l = e.body.to_lowercase();
         Folded {
             id: e.id.clone(),
             title: e.title.clone(),
             body: e.body.clone(),
-            title_l: (title_l != e.title).then_some(title_l),
-            body_l: (*body_l != *e.body).then(|| body_l.into()),
+            title_l: folding_changes(&e.title).then(|| e.title.to_lowercase()),
+            body_l: folding_changes(&e.body).then(|| e.body.to_lowercase().into()),
         }
     }
     fn title_l(&self) -> &str {
@@ -270,6 +320,15 @@ impl SearchCache {
                 _ => Folded::new(e),
             })
             .collect();
+        self.generation += 1;
+    }
+
+    /// Drops the folded copies: the index is rebuilt lazily on the next
+    /// search, so an idle session holds no second copy of every body (A13-02).
+    pub(crate) fn clear(&mut self) {
+        self.docs.clear();
+        self.docs.shrink_to_fit();
+        self.hits = None;
         self.generation += 1;
     }
 
@@ -406,6 +465,7 @@ impl Workspace {
         }
         self.search_open = false;
         self.search_focus_pending.set(false);
+        self.search_cache.borrow_mut().clear();
         // Focus goes back to the note's editor only while the note is the page. Elsewhere (Trash, Graph,
         // Settings, a folder) the editor is hidden and a key or action dispatched from it would reach no
         // handler, so the workspace root takes the focus.
@@ -540,6 +600,22 @@ impl Workspace {
 mod tests {
     use super::{SearchCache, SearchOptions, body_hit, find_all, snippet};
     use crate::store::Entry;
+
+    /// A13-03: U+0130 lowercases to two chars (byte length grows), so offsets in
+    /// the lowercased text are not offsets in the original; the match must map back.
+    #[test]
+    fn folding_maps_offsets_when_lowercase_changes_length() {
+        let hay = "\u{130}stanbul Hello World";
+        let m = super::find_ci(hay, "hello").expect("hello matches Hello");
+        assert_eq!(&hay[m.clone()], "Hello");
+        // Whole-word search agrees (it reads the mapped range in `hay`).
+        let all = super::find_all_ci(hay, "hello");
+        assert_eq!(all, vec![m]);
+        // body_hit: the title (length-changing İ) does not match, the body does.
+        let e = entry("a", "\u{130}stanbul", "Hello World");
+        assert!(super::body_hit(&e, "hello", SearchOptions::default()));
+        assert!(super::snippet("Hello World", "hello", SearchOptions::default()).is_some());
+    }
 
     fn entry(id: &str, title: &str, body: &str) -> Entry {
         Entry {

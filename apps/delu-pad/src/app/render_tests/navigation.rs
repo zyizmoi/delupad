@@ -1159,6 +1159,119 @@ fn restore_this_version_is_reachable_at_phone_width(cx: &mut TestAppContext) {
     );
 }
 
+/// Restore after a failed flush keeps the unsaved tail in 版本历史 (A07-02): the
+/// flush at open fails (here the library folder is read-only, so the save's
+/// write cannot land), the failure clears, and restoring the older version
+/// must not drop what was typed since the last good save.
+#[cfg(unix)]
+#[gpui::test]
+fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst marker alpha.\n");
+    let id = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note is open");
+    let path = ws.read_with(cx, |w, _| w.store.file_path(&id).expect("the note's file"));
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the first version saves"),
+            "the first version is written"
+        );
+    });
+    // Land a first tail by an explicit flush (left to itself the autosave timer
+    // would race the steps below), and keep the saved bytes as the baseline.
+    cx.simulate_input(" firsttail");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |w, cx| w.flush(cx)), "the first tail saves");
+    let baseline = std::fs::read(&path).expect("the saved note");
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the saved version saves"),
+            "the first-tail text is a version"
+        );
+    });
+    // Type the real tail; no parked run, so no autosave can land it.
+    cx.simulate_input(" unsavedtail");
+    ws.read_with(cx, |w, _| assert!(w.unsaved, "the tail is unsaved"));
+    // A read-only library folder makes the flush at open_history fail: its
+    // write cannot land, transiently (a full disk fails the same way).
+    use std::os::unix::fs::PermissionsExt;
+    let dir = path.parent().expect("the note's folder").to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+        .expect("the folder goes read-only");
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.open_history(&id, window, cx));
+    });
+    ws.read_with(cx, |w, _| {
+        assert!(w.unsaved, "the failed flush left the tail unsaved");
+        assert!(w.history.is_some(), "the drawer still opened");
+    });
+    // The failure clears (the folder is writable again, with the saved
+    // baseline bytes in place); restoring succeeds, and the tail must
+    // survive as a kept version.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
+        .expect("the folder is writable again");
+    std::fs::write(&path, &baseline).expect("baseline restored");
+    ws.update_in(cx, |w, window, cx| w.restore_selected(window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, cx| {
+        let shown =
+            crate::docinfo::doc_text(&w.editor.as_ref().expect("the note").read(cx).core.doc);
+        assert!(
+            shown.contains("firsttail") && !shown.contains("unsavedtail"),
+            "the restored version is live: {shown:?}"
+        );
+        let kept = w.store.versions(&id).iter().any(|v| {
+            w.store
+                .version_document(&id, &v.name)
+                .is_ok_and(|d| d.plain_text().contains("unsavedtail"))
+        });
+        assert!(kept, "the unsaved tail is in version history");
+    });
+}
+
+/// Removing the top-level folder from the sidebar (A16-09): the folder leaves
+/// the store and the rows, its files stay on disk untouched, and the window
+/// that asked is left on the library list, not on a note from the folder.
+#[gpui::test]
+fn removing_a_folder_from_the_sidebar_keeps_its_files(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let (key, file) = ws.read_with(cx, |w, _| {
+        let key = w
+            .store
+            .top_folders()
+            .into_iter()
+            .next()
+            .map(|(k, _, _, _)| k)
+            .expect("one top-level folder");
+        let id = w.current.clone().expect("a note is open");
+        let file = w.store.file_path(&id).expect("the open note's file");
+        (key, file)
+    });
+    let before = std::fs::read(&file).expect("the note on disk");
+    ws.update_in(cx, |w, window, cx| w.remove_folder(&key, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.store.top_folders().is_empty(),
+            "the folder left the shared store"
+        );
+        assert!(
+            w.entries.iter().all(|e| e.top != key),
+            "no row is from the removed folder"
+        );
+        assert!(w.current.is_none(), "its open note closed with it");
+    });
+    assert_eq!(
+        std::fs::read(&file).expect("still on disk"),
+        before,
+        "its files stay as they are"
+    );
+}
+
 /// "#" in the palette lists the library's tags with counts, not one note (QA 29).
 #[gpui::test]
 fn a_hash_in_the_palette_lists_the_tags(cx: &mut TestAppContext) {
@@ -1496,10 +1609,11 @@ fn a_drawer_row_has_an_always_drawn_more_button(cx: &mut TestAppContext) {
     let b = cx
         .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
-    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    // the drawer's 160 ms presence, frozen past its end instead of slept (A16-05)
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
     let slot = format!("touch-more-{id}");
@@ -1582,10 +1696,11 @@ fn a_drawer_rows_menu_opens_by_long_press_and_right_click(cx: &mut TestAppContex
     let b = cx
         .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
-    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    // the drawer's 160 ms presence, frozen past its end instead of slept (A16-05)
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
     let slot = format!("touch-more-{id}");
@@ -1640,10 +1755,11 @@ fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppC
     let b = cx
         .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
-    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    // the drawer's 160 ms presence, frozen past its end instead of slept (A16-05)
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
     let slot = format!("touch-more-{id}");
@@ -1841,8 +1957,9 @@ fn escape_shuts_the_library_menu_before_the_drawer(cx: &mut TestAppContext) {
     let b = cx
         .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, cx| {
         w.shell.lib_open = true;
@@ -1874,8 +1991,9 @@ fn a_press_outside_a_menu_in_the_drawer_does_not_reach_the_row_under_it(cx: &mut
     let b = cx
         .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, cx| {
         w.shell.lib_open = true;

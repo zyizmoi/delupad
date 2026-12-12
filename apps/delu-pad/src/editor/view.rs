@@ -97,6 +97,47 @@ pub enum EditorEvent {
     HistoryEscape,
     /// Esc in 专注模式 with nothing else to cancel: leave it.
     FocusEscape,
+    /// A History scrub settle landed: `Some(name)` is the version to show,
+    /// `None` is back to the live note.
+    ScrubSettled(Option<String>),
+}
+
+/// 版本历史 scrub state (docs/plans/history-scrub.md slice 2): the pair of
+/// versions the track blends between and how each union block blends.
+pub struct ScrubMorph {
+    /// The blend: 0 is the older version, 1 the newer.
+    pub t: f32,
+    /// Per union block: its morph side and word-blend eligibility.
+    pub entries: std::collections::HashMap<BlockId, (super::text::MorphSide, bool)>,
+    /// Whole-block crossfades (spec section 1.2): blocks that do not blend
+    /// through the text element (tables, images, math, inline objects)
+    /// paint the older block over the newer at complementary alpha.
+    pub whole: std::collections::HashMap<BlockId, WholeScrub>,
+    /// The page item at the top when the blend began: the anchor block that
+    /// stays where it is while blocks above it open and close.
+    pub anchor_ix: usize,
+    /// The summed lerped heights above the anchor last frame; each render
+    /// scrolls by the change so the anchor does not move.
+    pub above_px: Pixels,
+    /// Whether every morph block above the anchor has been measured once.
+    pub measured: bool,
+    /// The settle after the handle released: (from `t`, to `t`, start, the
+    /// version it lands on — `None` is Now). Advanced by the editor's render
+    /// (at most 160 ms); landing emits `EditorEvent::ScrubSettled`.
+    pub settle: Option<(f32, f32, web_time::Instant, Option<String>)>,
+}
+
+/// How a whole block blends during a History scrub (spec section 1.2):
+/// the older block painted over the newer, or a one-sided fade. Carries
+/// the older block itself, built by the normal block dispatch.
+#[derive(Clone, Debug)]
+pub enum WholeScrub {
+    /// In both versions: the older block over the newer at `1 - t`.
+    Crossfade(Block),
+    /// Only in the newer version: fades in at `t`.
+    FadeIn,
+    /// Only in the older version: fades out at `1 - t`.
+    FadeOut,
 }
 
 /// A child page shown by 子页面列表 blocks.
@@ -405,8 +446,6 @@ pub struct Editor {
     pub(super) below_h: f32,
     /// 放大 / 缩小's percentage and when it was shown (`zoom_badge_el`).
     pub(super) zoom_badge: Option<(u32, web_time::Instant)>,
-    /// ⌘-wheel and pinch towards the next 放大 / 缩小 step (`zoom_gesture`): a part of one step.
-    pub(super) zoom_acc: f32,
     /// 段落聚焦: the rows kept clear this frame, and the ones before with when
     /// that changed while the fade runs (`sync_lit`).
     pub(super) lit: Option<(usize, usize)>,
@@ -498,8 +537,6 @@ pub struct Editor {
     pub(super) file: super::file::FileUi,
     /// Numbers of auto-numbered headings, refreshed each frame.
     pub(super) heading_orders: rustc_hash::FxHashMap<BlockId, String>,
-    /// (rows, cols) under the pointer in the "+" panel's table / column size picker.
-    pub(super) size_pick: (usize, usize),
     pub modified: u64,
     pub created: u64,
     /// 阅读模式 (`reading.rs`), and the document as it was when it began.
@@ -511,6 +548,8 @@ pub struct Editor {
     /// alignment, callouts, columns, add-on blocks, or icon).
     pub markdown: bool,
     pub(super) ro_doc: Option<crate::model::Document>,
+    /// `core.generation` when `ro_doc` last matched the document.
+    pub(super) ro_gen: u64,
     /// 版本历史 preview: this snapshot is not the live document. Only the
     /// hint text differs from 阅读模式.
     pub preview: bool,
@@ -519,6 +558,9 @@ pub struct Editor {
     pub history_drawer: bool,
     /// Blocks this snapshot added or rewrote, tinted while 显示改动 is on.
     pub diff_marks: Option<std::collections::HashMap<BlockId, delu_doc::changes::Change>>,
+    /// 版本历史 scrub (slice 2): the version pair the track blends between,
+    /// with each union block's side. `None` at rest and with Motion Off.
+    pub scrub_morph: Option<ScrubMorph>,
     /// The 文档信息 row under the title.
     pub info: crate::store::InfoRow,
     /// Chips and edit time under the title (`delu_shell`).
@@ -790,7 +832,6 @@ impl Editor {
             reveal_clock: crate::design::motion::now(),
             below_h: 200.,
             zoom_badge: None,
-            zoom_acc: 0.,
             lit: None,
             lit_fade: None,
             tw_centred: false,
@@ -847,16 +888,17 @@ impl Editor {
             img: super::image::ImageUi::new(window.window_handle(), cx),
             file: super::file::FileUi::new(),
             heading_orders: Default::default(),
-            size_pick: (0, 0),
             modified,
             created: modified,
             read_only: false,
             locked: false,
             markdown: false,
             ro_doc: None,
+            ro_gen: 0,
             preview: false,
             history_drawer: false,
             diff_marks: None,
+            scrub_morph: None,
             info: Default::default(),
             delu_props: Default::default(),
             restore_top: None,
@@ -951,7 +993,10 @@ impl Editor {
         self.blink_gen += 1;
         // Screenshot comparisons need a steady caret; Paper mode's still caret too: shown,
         // no blink task, so no frame is asked for after the key's own.
-        if std::env::var_os("FDL_NOBLINK").is_some() || crate::design::paper::still() {
+        // The harness's switch is read once, not on every key (A01-16).
+        static NO_BLINK: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| std::env::var_os("FDL_NOBLINK").is_some());
+        if *NO_BLINK || crate::design::paper::still() {
             self.blink = None;
             self.blink_running = false;
             if !was_visible {
@@ -1107,6 +1152,7 @@ impl Editor {
         self.struct_key = None;
         self.cat_width.0 = None;
         self.ro_doc = self.read_only.then(|| self.core.doc.clone());
+        self.ro_gen = self.core.generation;
         self.vim.reset_for_document();
         (self.which_key.0, self.which_key.1) = (false, None);
         self.refresh_find(false, cx);
@@ -1555,18 +1601,7 @@ impl Editor {
 
     /// Run a slash / "+" item at the caret.
     pub fn run_slash(&mut self, kind: SlashKind, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_slash_sized(kind, None, window, cx)
-    }
-
-    /// `size` is the (rows, cols) picked in the "+" panel's size picker.
-    pub fn run_slash_sized(
-        &mut self,
-        kind: SlashKind,
-        size: Option<(usize, usize)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_slash_with(kind, size, crate::model::ButtonAction::OpenLink, window, cx)
+        self.run_slash_with(kind, None, crate::model::ButtonAction::OpenLink, window, cx)
     }
 
     fn run_slash_with(
@@ -1739,29 +1774,26 @@ impl Editor {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(p) = paths.into_iter().next()
             {
-                let _ = this.update_in(cx, |e, window, cx| {
-                    let ext = p
-                        .extension()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("png")
-                        .to_string();
-                    if let Ok(bytes) = delu_doc::vfs::read(&p) {
-                        e.insert_image_bytes(&bytes, &ext, window, cx);
-                    }
-                });
+                // Checked (format, size) and copied off the UI thread: a
+                // picked 6 GB video is refused by its size, never read (A01-01).
+                let assets = crate::store::Store::assets_dir();
+                let b = cx
+                    .background_executor()
+                    .spawn(async move { super::image::image_block_from_file_in(&assets, &p) })
+                    .await;
+                let _ = this.update_in(cx, |e, window, cx| e.insert_image_block(b, window, cx));
             }
         })
         .detach();
     }
 
-    fn insert_image_bytes(
+    fn insert_image_block(
         &mut self,
-        bytes: &[u8],
-        ext: &str,
+        b: Result<Block, &'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let b = match super::image::image_block_from(bytes, ext) {
+        let b = match b {
             Ok(b) => b,
             Err(msg) => return self.toast(msg, cx),
         };
@@ -2807,6 +2839,10 @@ impl Editor {
     }
 
     fn on_escape(&mut self, _: &k::Escape, window: &mut Window, cx: &mut Context<Self>) {
+        // Esc puts a dragged block back (A02-09).
+        if self.cancel_block_drag(cx) {
+            return;
+        }
         if self.menu_holds_keys() && self.focus.is_focused(window) {
             // the handle's block menu selected the block: Esc closes the menu and deselects it
             // (QA 54 G; the tan selection stayed behind)
@@ -4524,7 +4560,6 @@ impl Editor {
                 block,
                 selected: usize::MAX,
             });
-            self.size_pick = (0, 0);
             self.slash_scroll.set_offset(Point::default());
         } else {
             self.core.select_block(block);
@@ -4798,7 +4833,7 @@ impl Editor {
         } else if let Some(c) = s.chars().last().filter(|c| matches!(c, '@' | '＠')) {
             self.maybe_open_mention(super::links::MentionKind::At, c.len_utf8());
         } else if s.ends_with('[')
-            && self.head_text().is_some_and(|t| {
+            && self.head_str().is_some_and(|t| {
                 t.get(..self.core.sel.head.offset)
                     .is_some_and(|t| t.ends_with("[["))
             })
@@ -4810,6 +4845,17 @@ impl Editor {
         self.toolbar_hidden = true;
         self.goal_x = None;
         self.changed(window, cx);
+    }
+
+    /// The focused block's text, borrowed: the IME queries call this on every
+    /// key, so it is not cloned (A01-07).
+    fn head_str(&self) -> Option<&str> {
+        if self.core.in_block_mode() {
+            return None;
+        }
+        self.core
+            .text_of(self.core.sel.head.block)
+            .map(|t| t.text.as_str())
     }
 
     fn head_text(&self) -> Option<String> {
@@ -4900,16 +4946,16 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let t = self.head_text()?;
-        let r = clamp_range(&t, from16(&t, range.start)..from16(&t, range.end));
-        actual.replace(to16(&t, r.start)..to16(&t, r.end));
+        let t = self.head_str()?;
+        let r = clamp_range(t, from16(t, range.start)..from16(t, range.end));
+        actual.replace(to16(t, r.start)..to16(t, r.end));
         Some(t[r].to_string())
     }
 
     /// The caret block's length: iOS (gpui_ios) brings up the keyboard only
     /// for a handler that reports one.
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.head_text()?.encode_utf16().count())
+        Some(self.head_str()?.encode_utf16().count())
     }
 
     /// Prose: autocorrect, suggestions and sentence capitals on (design-notes 11.8).
@@ -4932,10 +4978,10 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let t = self.head_text()?;
-        let (r, reversed) = self.reported_range(&t);
+        let t = self.head_str()?;
+        let (r, reversed) = self.reported_range(t);
         Some(UTF16Selection {
-            range: to16(&t, r.start)..to16(&t, r.end),
+            range: to16(t, r.start)..to16(t, r.end),
             reversed,
         })
     }
@@ -5015,8 +5061,8 @@ impl EntityInputHandler for Editor {
         // A connection reset with the keyboard up can send the whole note's range at a caret
         // in one block. Refuse it before it becomes a selection and a delete.
         if text.is_empty()
-            && let Some(t) = self.head_text()
-            && self.stale_empty_ime_range(&t, range.as_ref())
+            && let Some(t) = self.head_str()
+            && self.stale_empty_ime_range(t, range.as_ref())
         {
             return;
         }

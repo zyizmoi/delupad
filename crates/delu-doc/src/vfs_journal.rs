@@ -7,6 +7,9 @@
 //! rather than operations makes a burst of edits to one note a single write, and
 //! a rename a pair of paths. This type has no platform code, so it is tested natively.
 
+// Library code never panics on bad input (AGENTS.md); tests may.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

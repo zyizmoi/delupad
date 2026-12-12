@@ -102,20 +102,57 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
     /// Reads a note's annotation log. A missing log is an empty one; unreadable lines are
     /// skipped (the file is never rewritten, so nothing is lost).
     pub(crate) async fn load_events(&self, id: &NoteId) -> Result<Vec<Event>, Error> {
+        Ok(self.load_log(id).await?.events)
+    }
+
+    /// Reads and parses a note's annotation log, keeping the lines that could not be read.
+    async fn load_log(&self, id: &NoteId) -> Result<delu_annot::ParseResult, Error> {
         match self.vault.read(&log_path(id)?).await {
-            Ok(bytes) => Ok(delu_annot::parse_jsonl(&String::from_utf8_lossy(&bytes)).events),
-            Err(PortError::NotFound(_)) => Ok(Vec::new()),
+            Ok(bytes) => Ok(delu_annot::parse_jsonl(&String::from_utf8_lossy(&bytes))),
+            Err(PortError::NotFound(_)) => Ok(delu_annot::ParseResult::default()),
             Err(e) => Err(e.into()),
         }
     }
 
+    /// The lines of a note's annotation log that could not be read (a torn write, a hand edit).
+    /// They are skipped when the log is folded, so the caller can tell the user or log them
+    /// instead of cards vanishing without a trace. A note without an ID has none.
+    ///
+    /// # Errors
+    /// [`Error::NoSuchNote`] or a port failure.
+    pub async fn annotation_log_errors(
+        &self,
+        path: &VaultPath,
+    ) -> Result<Vec<delu_annot::ParseError>, Error> {
+        let note = self
+            .note(path)
+            .ok_or_else(|| Error::NoSuchNote(path.to_string()))?;
+        match &note.id {
+            Some(id) => Ok(self.load_log(id).await?.errors),
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// Appends events to a note's log (one JSON line each).
+    ///
+    /// When the log does not end in a newline (a write torn by a crash, or a newline trimmed by
+    /// an editor), a newline goes first, so the new events never glue onto the broken line and
+    /// get skipped with it.
     pub(crate) async fn append_events(&self, id: &NoteId, events: &[Event]) -> Result<(), Error> {
         if events.is_empty() {
             return Ok(());
         }
-        let jsonl = delu_annot::to_jsonl(events)?;
-        self.vault.append(&log_path(id)?, jsonl.as_bytes()).await?;
+        let path = log_path(id)?;
+        let mut jsonl = delu_annot::to_jsonl(events)?;
+        let torn = match self.vault.read(&path).await {
+            Ok(bytes) => bytes.last().is_some_and(|b| *b != b'\n'),
+            Err(PortError::NotFound(_)) => false,
+            Err(e) => return Err(e.into()),
+        };
+        if torn {
+            jsonl.insert(0, '\n');
+        }
+        self.vault.append(&path, jsonl.as_bytes()).await?;
         Ok(())
     }
 

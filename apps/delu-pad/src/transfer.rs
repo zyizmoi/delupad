@@ -357,7 +357,11 @@ unsafe extern "C" {
 impl NoCloudDownloads {
     #[cfg(target_os = "macos")]
     fn new() -> Self {
+        // SAFETY: DATALESS/THREAD/OFF are the documented IOPOL constants above;
+        // thread scope changes only this thread's dataless-materialization policy,
+        // and the previous value (or a negative error) is kept for `Drop`.
         let was = unsafe { getiopolicy_np(DATALESS, THREAD) };
+        // SAFETY: as above; the OFF value is the documented "do not materialize" policy.
         unsafe { setiopolicy_np(DATALESS, THREAD, OFF) };
         Self { was }
     }
@@ -371,6 +375,8 @@ impl NoCloudDownloads {
 impl Drop for NoCloudDownloads {
     fn drop(&mut self) {
         if self.was >= 0 {
+            // SAFETY: `was` came from `getiopolicy_np` in `new` on this thread and
+            // is a valid policy value to restore at thread scope.
             unsafe { setiopolicy_np(DATALESS, THREAD, self.was) };
         }
     }
@@ -846,16 +852,18 @@ impl Workspace {
             return;
         };
         let subs = self.sub_page_titles(&id);
+        // Pictures resolve against the exported note's own top-level folder, not
+        // whichever folder is active: a sidebar export of a folder-2 note while a
+        // folder-1 note is open copies its pictures from folder 2 (A07-04).
+        let root = self
+            .store
+            .top_of(&id)
+            .and_then(|k| self.store.top_path(&k))
+            .unwrap_or_else(crate::store::Store::active_dir);
         let path = save_path(&format!("{}.md", file_name(&doc)), cx);
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = path.await else { return };
-            let written = crate::markdown::export_to(
-                &doc,
-                &path,
-                &subs,
-                all,
-                &crate::store::Store::active_dir(),
-            );
+            let written = crate::markdown::export_to(&doc, &path, &subs, all, &root);
             let missing = *written.as_ref().unwrap_or(&0);
             if written.is_err() {
                 let _ = this.update(cx, |w, cx| {
@@ -929,7 +937,14 @@ impl Workspace {
             let _ = this.update(cx, |w, cx| {
                 w.show_toast_kind(ToastKind::Info, crate::settings::text("正在导出文档"), cx)
             });
-            let html = crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs });
+            // The HTML reads and encodes every picture: built off the window
+            // thread (A14-01; the total-size budget is html.rs's side).
+            let html = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs })
+                })
+                .await;
             let _ = delu_doc::vfs::remove_file(&path);
             let res = printing::run(html, name, Job::Pdf(path.clone()), view, cx).await;
             let ok = matches!(res, Ok(true)) && path.fs_is_file();
@@ -967,10 +982,14 @@ impl Workspace {
         };
         let subs = self.sub_page_titles(id);
         let name = file_name(&doc);
-        let html = crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs });
+        // Built off the window thread, as PDF export (A14-01).
+        let html_task = cx.background_executor().spawn(async move {
+            crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs })
+        });
         let view = printing::parent_of(window);
         self.show_toast_kind(ToastKind::Info, crate::settings::text("文档打印中"), cx);
         cx.spawn_in(window, async move |this, cx| {
+            let html = html_task.await;
             let res = printing::run(html, name, Job::Print, view, cx).await;
             let _ = this.update(cx, |w, cx| match res {
                 Ok(_) => w.dismiss_progress(crate::settings::text("文档打印中"), cx),

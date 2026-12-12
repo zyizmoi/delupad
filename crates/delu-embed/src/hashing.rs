@@ -72,3 +72,14 @@ impl Embedder for HashingEmbedder {
         normalise(out);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fnv1a_is_fnv1a_64() {
+        // The published FNV-1a 64 vectors: bucket assignment depends on the exact algorithm.
+        assert_eq!(super::fnv1a(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(super::fnv1a("a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(super::fnv1a("foobar"), 0x8594_4171_f739_67e8);
+    }
+}

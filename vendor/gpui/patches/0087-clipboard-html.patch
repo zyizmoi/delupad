@@ -2,10 +2,10 @@ ClipboardString gains an html field (with_html): the HTML flavor beside the text
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index d71562fd0fda53ca2b58044a3a380dec6d8f553c..3c71b855c882f8495b52a25333b6384ac8d98185 100644
+index 163abba227b00b7b84284173e98c1d8e56e4be3c..f1051a2cb3c3de55e60f5c31ddbdfd69ddd0248c 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
-@@ -3330,6 +3330,7 @@ impl ClipboardItem {
+@@ -3409,6 +3409,7 @@ impl ClipboardItem {
              entries: vec![ClipboardEntry::String(ClipboardString {
                  text,
                  metadata: Some(metadata),
@@ -13,7 +13,7 @@ index d71562fd0fda53ca2b58044a3a380dec6d8f553c..3c71b855c882f8495b52a25333b6384a
              })],
          }
      }
-@@ -3356,7 +3357,7 @@ impl ClipboardItem {
+@@ -3435,7 +3436,7 @@ impl ClipboardItem {
          let mut answer = String::new();
  
          for entry in self.entries.iter() {
@@ -22,7 +22,7 @@ index d71562fd0fda53ca2b58044a3a380dec6d8f553c..3c71b855c882f8495b52a25333b6384a
                  answer.push_str(text);
              }
          }
-@@ -3724,6 +3725,11 @@ pub struct ClipboardString {
+@@ -3803,6 +3804,11 @@ pub struct ClipboardString {
      pub text: String,
      /// Optional metadata associated with this clipboard string.
      pub metadata: Option<String>,
@@ -34,7 +34,7 @@ index d71562fd0fda53ca2b58044a3a380dec6d8f553c..3c71b855c882f8495b52a25333b6384a
  }
  
  impl ClipboardString {
-@@ -3732,9 +3738,16 @@ impl ClipboardString {
+@@ -3811,9 +3817,16 @@ impl ClipboardString {
          Self {
              text,
              metadata: None,
@@ -51,7 +51,7 @@ index d71562fd0fda53ca2b58044a3a380dec6d8f553c..3c71b855c882f8495b52a25333b6384a
      /// Return a new clipboard item with the metadata replaced by the given metadata,
      /// after serializing it as JSON.
      pub fn with_json_metadata<T: Serialize>(mut self, metadata: T) -> Self {
-@@ -3776,6 +3789,7 @@ impl From<String> for ClipboardString {
+@@ -3855,6 +3868,7 @@ impl From<String> for ClipboardString {
          Self {
              text: value,
              metadata: None,
@@ -60,10 +60,10 @@ index d71562fd0fda53ca2b58044a3a380dec6d8f553c..3c71b855c882f8495b52a25333b6384a
      }
  }
 diff --git a/crates/gpui_platform_linux/src/linux/platform.rs b/crates/gpui_platform_linux/src/linux/platform.rs
-index b2bd31bc59bb7322203d73a39f15656e291a9770..8e2a61dae06e4e0e284c3b981329ecb3150845b4 100644
+index 46137d83a2c7fd6d65880016048996efc182b93e..ae0ecd33d205b0c8722c7447fccd5d9281c590e2 100644
 --- a/crates/gpui_platform_linux/src/linux/platform.rs
 +++ b/crates/gpui_platform_linux/src/linux/platform.rs
-@@ -1765,6 +1765,23 @@ async fn await_idle_sleep_prevention(
+@@ -1763,6 +1763,23 @@ async fn await_idle_sleep_prevention(
      }
  }
  
@@ -88,10 +88,10 @@ index b2bd31bc59bb7322203d73a39f15656e291a9770..8e2a61dae06e4e0e284c3b981329ecb3
  mod tests {
      use super::*;
 diff --git a/crates/gpui_platform_linux/src/linux/wayland/client.rs b/crates/gpui_platform_linux/src/linux/wayland/client.rs
-index 37a23cea6e266e78d646d105c708da5de06df891..d9f9e3069e120bfb3f0db8f96899d2a56433781f 100644
+index 4093acba545db92cd24df4a8fadd3ae9c5581b6f..9c4eec6c9351b9aa846f47cc30510234c5b797a6 100644
 --- a/crates/gpui_platform_linux/src/linux/wayland/client.rs
 +++ b/crates/gpui_platform_linux/src/linux/wayland/client.rs
-@@ -92,7 +92,7 @@ use crate::linux::{
+@@ -93,7 +93,7 @@ use crate::linux::{
      keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
      open_uri_internal, read_fd_with_timeout, reveal_path_internal,
      wayland::{
@@ -100,7 +100,7 @@ index 37a23cea6e266e78d646d105c708da5de06df891..d9f9e3069e120bfb3f0db8f96899d2a5
          cursor::Cursor,
          serial::{ActivationContext, Serial, SerialKind, SerialTracker},
          to_shape,
-@@ -1502,6 +1502,9 @@ impl WaylandConnection {
+@@ -1505,6 +1505,9 @@ impl WaylandConnection {
              for mime_type in TEXT_MIME_TYPES {
                  data_source.offer(mime_type.to_string());
              }
@@ -170,7 +170,7 @@ index 86dc7da97b97834acc32206b4b31b143b77b4967..9dc6ca1f2f9b63bf3f09b834dd722f50
              self.send_bytes(fd, text.as_bytes().to_owned());
          }
 diff --git a/crates/gpui_platform_linux/src/linux/x11/client.rs b/crates/gpui_platform_linux/src/linux/x11/client.rs
-index c9f8f891c0d550337bc2f921d1c619b913c62173..032669cddf7093c38776c052cc3c4cabd108280d 100644
+index b83664d97e104f8226dd4fe7b3220449ca6a4eca..592de2c1fe7ac79bdc7ab024fdbf6676fd2a6949 100644
 --- a/crates/gpui_platform_linux/src/linux/x11/client.rs
 +++ b/crates/gpui_platform_linux/src/linux/x11/client.rs
 @@ -1850,11 +1850,19 @@ impl X11Client {

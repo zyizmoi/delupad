@@ -1,6 +1,6 @@
 //! The in-memory graph data: a node table, an edge list and the indexes to find them.
 
-use crate::{Edge, EdgeId, EdgeType, Node, NodeData, NodeId, NoteKey, NoteNode, SourceRef, Status};
+use crate::{Edge, EdgeId, Node, NodeData, NodeId, NoteKey, NoteNode, SourceRef};
 use std::collections::HashMap;
 
 /// Nodes and edges of the idea graph, before an engine indexes them.
@@ -221,34 +221,5 @@ impl GraphData {
         self.nodes
             .iter()
             .filter_map(|n| n.note().map(|note| (n.id, note)))
-    }
-
-    /// The number of edges of `ty` that are visible.
-    #[must_use]
-    pub fn count_of(&self, ty: EdgeType) -> usize {
-        self.edges
-            .iter()
-            .filter(|e| e.ty == ty && e.status.is_visible())
-            .count()
-    }
-
-    /// Marks edges whose basis no longer matches as stale. `current` gives the basis an edge
-    /// has now, or `None` to leave it alone. Returns how many changed.
-    pub fn mark_stale(&mut self, current: impl Fn(&Edge) -> Option<String>) -> usize {
-        let mut n = 0;
-        for e in &mut self.edges {
-            if e.status == Status::Dismissed {
-                continue;
-            }
-            if let Some(b) = current(e)
-                && !e.basis.is_empty()
-                && e.basis != b
-                && e.status != Status::Stale
-            {
-                e.status = Status::Stale;
-                n += 1;
-            }
-        }
-        n
     }
 }

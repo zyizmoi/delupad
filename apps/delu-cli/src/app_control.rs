@@ -141,7 +141,12 @@ pub fn folders(a: &Args, out: &mut String) -> R<()> {
                 return Ok(());
             }
             let key = tops.add(&dir).map_err(|e| fail("io", e.to_string()))?;
-            let r = tops.folder(&key).unwrap();
+            let r = tops.folder(&key).ok_or_else(|| {
+                fail(
+                    "io",
+                    format!("{} was added and is not listed", dir.display()),
+                )
+            })?;
             let first = tops.first().is_some_and(|f| f.key == key);
             *out += &if json_out {
                 format!("{}\n", json!({ "added": folder_json(r, first) }))
@@ -468,7 +473,9 @@ fn folder_target(s: &Session, spec: &str) -> R<(Target, String)> {
 
 /// Hand `url` to the system, which passes it to Delu Pad (launching it when it isn't running).
 fn launch(url: &str) -> R<()> {
-    // Tests: the link is written down in that file instead of handed over.
+    // Tests: the link is written down in that file instead of handed over. Debug builds only,
+    // so a variable in a user's environment never stops a release from opening the app (C13-10).
+    #[cfg(debug_assertions)]
     if let Some(p) = std::env::var_os("DELU_OPEN_LOG") {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new()

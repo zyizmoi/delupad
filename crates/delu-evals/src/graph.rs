@@ -187,7 +187,11 @@ pub struct GraphReport {
 }
 
 impl GraphReport {
-    fn put(&mut self, name: &str, value: f64, rule: Rule, target: Option<f64>) {
+    /// Records `name`; a `None` value (nothing to measure) records nothing.
+    fn put(&mut self, name: &str, value: impl Into<Option<f64>>, rule: Rule, target: Option<f64>) {
+        let Some(value) = value.into() else {
+            return;
+        };
         self.metrics.insert(
             name.to_owned(),
             Metric {
@@ -253,8 +257,10 @@ impl fmt::Display for GraphReport {
     }
 }
 
-fn ratio(n: usize, d: usize) -> f64 {
-    if d == 0 { 1.0 } else { n as f64 / d as f64 }
+/// `n / d`, or `None` when there is nothing to divide by. A metric with no denominator is left
+/// out of the report, so a comparison names it missing instead of reading it as perfect.
+fn ratio(n: usize, d: usize) -> Option<f64> {
+    (d > 0).then(|| n as f64 / d as f64)
 }
 
 fn adjusted_rand(truth: &[usize], found: &[usize]) -> f64 {
@@ -316,7 +322,7 @@ fn pair_set(pairs: impl Iterator<Item = (String, String)>) -> BTreeSet<(String, 
 fn precision_recall(
     found: &BTreeSet<(String, String)>,
     gold: &BTreeSet<(String, String)>,
-) -> (f64, f64) {
+) -> (Option<f64>, Option<f64>) {
     let hit = found.intersection(gold).count();
     (ratio(hit, found.len()), ratio(hit, gold.len()))
 }
@@ -468,13 +474,13 @@ pub fn run_graph(input: &GraphEvalInput) -> Result<GraphReport, GraphEvalError> 
                 .collect();
             report.put(
                 &format!("links.hits_at_5.{name}"),
-                if n > 0.0 { hits / n } else { 1.0 },
+                (n > 0.0).then(|| hits / n),
                 Rule::Higher,
                 None,
             );
             report.put(
                 &format!("links.mrr.{name}"),
-                if n > 0.0 { mrr / n } else { 1.0 },
+                (n > 0.0).then(|| mrr / n),
                 Rule::Higher,
                 None,
             );
@@ -800,7 +806,10 @@ fn relations(
             _ => {}
         }
     }
-    for ty in ["supports", "expands_on", "pulls_against", "same_question"] {
+    // same_question is scored above from the detector's edges and gold pairs, not here: its cassette
+    // replies are drop cases (already_related) and there are no gold relation pairs of this type, so
+    // relations.same_question would have no denominator on either side.
+    for ty in ["supports", "expands_on", "pulls_against"] {
         let g: BTreeSet<_> = gold_set
             .iter()
             .filter(|(t, _, _)| t == ty)
@@ -840,15 +849,22 @@ fn relations(
     Ok(())
 }
 
-/// Lines of the public API that could let the model's words reach a note: a public function whose
-/// name speaks of replacement, suggestion or rewriting, or a function that writes a note
-/// (`confirm_relation`, `take_back_relation`, `add_relation`, `remove_relation`) and takes a reason.
+/// Lines of the public API that could let the model's words reach a note:
+///
+/// - a public function whose name speaks of replacement, suggestion or rewriting and whose
+///   signature carries text (`str`, `String` or a `Splice`);
+/// - a known note writer (`confirm_relation`, `take_back_relation`, `add_relation`,
+///   `remove_relation`) that takes a reason;
+/// - any public function, under any name, that returns a text edit (`Splice`) and takes a reason,
+///   a rationale or an explanation.
 ///
 /// ```
 /// use delu_evals::api_violations;
 /// assert!(api_violations("pub fn confirm_relation(a: &Req) -> X {").is_empty());
+/// assert!(api_violations("pub fn suggest_fewer(&self, kind: Kind) -> bool {").is_empty());
 /// assert_eq!(api_violations("pub fn suggest_text(n: &Note) -> String {").len(), 1);
 /// assert_eq!(api_violations("pub async fn confirm_relation(r: &Reason) {").len(), 1);
+/// assert_eq!(api_violations("pub fn link_up(src: &str,\n why: &str) -> Option<Splice> {").len(), 1);
 /// ```
 #[must_use]
 pub fn api_violations(source: &str) -> Vec<String> {
@@ -865,8 +881,9 @@ pub fn api_violations(source: &str) -> Vec<String> {
         "add_relation",
         "remove_relation",
     ];
+    const REASONS: [&str; 4] = ["reason", "rationale", "explanation", "why"];
     let mut out = Vec::new();
-    let mut lines = source.lines().peekable();
+    let mut lines = source.lines();
     while let Some(line) = lines.next() {
         let t = line.trim_start();
         let Some(rest) = t
@@ -879,24 +896,52 @@ pub fn api_violations(source: &str) -> Vec<String> {
             .chars()
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
-        if NAMES.iter().any(|n| name.contains(n)) {
+        // The whole signature, up to the body or the end of the declaration.
+        let mut sig = t.to_owned();
+        while !sig.contains('{') && !sig.contains(';') {
+            match lines.next() {
+                Some(l) => {
+                    sig.push(' ');
+                    sig.push_str(l.trim());
+                }
+                None => break,
+            }
+        }
+        let params = sig
+            .split_once('(')
+            .map_or("", |(_, p)| p.rsplit_once(')').map_or(p, |(p, _)| p))
+            .to_lowercase();
+        let carries_text = ["str", "String", "Splice"].iter().any(|w| sig.contains(w));
+        let takes_reason = REASONS.iter().any(|r| params.contains(r));
+        if NAMES.iter().any(|n| name.contains(n)) && carries_text {
             out.push(format!(
                 "{name}: a public function that returns or takes text for a note"
             ));
-        }
-        if WRITERS.contains(&name.as_str()) {
-            let mut sig = t.to_owned();
-            while !sig.contains('{') && !sig.contains(';') {
-                match lines.next() {
-                    Some(l) => sig.push_str(l),
-                    None => break,
-                }
-            }
-            let lower = sig.to_lowercase();
-            if lower.contains("reason") {
-                out.push(format!("{name}: takes a reason"));
-            }
+        } else if WRITERS.contains(&name.as_str()) && takes_reason {
+            out.push(format!("{name}: takes a reason"));
+        } else if sig.contains("Splice") && takes_reason {
+            out.push(format!("{name}: writes note text and takes a reason"));
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_metric_with_nothing_to_measure_is_missing_not_perfect() {
+        let mut base = GraphReport {
+            version: 1,
+            notes: 0,
+            metrics: BTreeMap::new(),
+        };
+        base.put("links.recall", 0.8, Rule::Higher, None);
+        let mut now = base.clone();
+        now.metrics.clear();
+        now.put("links.recall", ratio(0, 0), Rule::Higher, None);
+        assert!(!now.metrics.contains_key("links.recall"));
+        assert_eq!(now.regressions(&base, 0.02), ["links.recall: missing"]);
+    }
 }

@@ -13,8 +13,18 @@ fn put(root: &Path, rel: &str, text: &str) -> bool {
     {
         return false;
     }
-    // Transcripts are the user's spoken words: owner-only, unlike the notes they become.
-    delu_doc::vfs::write_private(&p, text.as_bytes()).is_ok()
+    // Transcripts are the user's spoken words: owner-only, unlike the notes they become. Written
+    // beside the file and renamed over it, so a crash never leaves a cut record or log (X03-06).
+    let mut tmp = p.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", super::flow::new_id()));
+    let tmp = std::path::PathBuf::from(tmp);
+    let done = delu_doc::vfs::write_private(&tmp, text.as_bytes())
+        .and_then(|()| delu_doc::vfs::rename(&tmp, &p))
+        .is_ok();
+    if !done {
+        let _ = delu_doc::vfs::remove_file(&tmp);
+    }
+    done
 }
 
 /// Saves a voice note's record.
@@ -30,7 +40,7 @@ pub(crate) fn load_record(root: &Path, id: &VoiceNoteId) -> Option<VoiceRecord> 
 }
 
 /// Adds one event to the log. The log is small (no transcript text is in it), so it is rewritten
-/// whole; that is atomic on every backing store.
+/// whole, through a temporary file and a rename (`put`).
 pub(crate) fn append(root: &Path, ev: &VoiceEvent) -> bool {
     let Some(line) = ev.to_line() else {
         return false;
@@ -50,6 +60,11 @@ pub(crate) fn log_state(root: &Path) -> (Vec<VoiceEvent>, LogState) {
     let events = VoiceEvent::parse_log(&text);
     let state = LogState::fold(&events);
     (events, state)
+}
+
+/// How many voice notes are not yet placed, from the log alone (no record is read).
+pub(crate) fn unfiled_count(root: &Path) -> usize {
+    log_state(root).1.unfiled().count()
 }
 
 /// The voice notes not yet placed, oldest first, with their first words.

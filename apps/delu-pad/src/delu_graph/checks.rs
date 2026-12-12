@@ -15,8 +15,8 @@ use delu_ai::{
 #[cfg(test)]
 use delu_graph::Reason;
 use delu_graph::{
-    CheckOutcome, Denied, Dropped, EdgeId, EdgeType, GraphEngine, MAX_QUOTE_CHARS, NoteKey,
-    NoteTexts, RawRelation, RelationEvent, Status, check_relation,
+    CheckOutcome, Denied, Dropped, EdgeId, EdgeType, MAX_QUOTE_CHARS, NoteKey, NoteTexts,
+    RawRelation, RelationEvent, Status, check_relation,
 };
 
 use super::build::basis;
@@ -87,6 +87,11 @@ pub(crate) struct Pair {
     pub(crate) b: NoteKey,
     pub(crate) passage_a: String,
     pub(crate) passage_b: String,
+    /// The notes' content hashes when this pair was planned. A result is keyed by
+    /// these (and only marked checked while they still match): hashes read after
+    /// the call would credit the answer to text the model never saw.
+    pub(crate) hash_a: u64,
+    pub(crate) hash_b: u64,
 }
 
 fn cut(s: &str) -> String {
@@ -228,21 +233,13 @@ impl Checked {
 }
 
 fn hash_of(core: &GraphCore, k: &NoteKey) -> u64 {
-    core.petgraph()
-        .and_then(|e| {
-            e.data()
-                .note_id(k)
-                .and_then(|n| e.data().note(n))
-                .map(|n| n.content_hash)
-        })
-        .unwrap_or(0)
+    core.hash(k).unwrap_or(0)
 }
 
-fn already_related(engine: &dyn GraphEngine, core: &GraphCore, a: &NoteKey, b: &NoteKey) -> bool {
+fn already_related(core: &GraphCore, a: &NoteKey, b: &NoteKey) -> bool {
     let Some(pg) = core.petgraph() else {
         return false;
     };
-    let _ = engine;
     [
         EdgeType::Supports,
         EdgeType::ExpandsOn,
@@ -269,7 +266,7 @@ pub(crate) fn candidates(
     model: &str,
     limit: usize,
 ) -> Vec<(NoteKey, NoteKey)> {
-    let (Some(pg), Some(engine)) = (core.petgraph(), core.engine()) else {
+    let Some(pg) = core.petgraph() else {
         return Vec::new();
     };
     let mut found: Vec<(f32, NoteKey, NoteKey)> = Vec::new();
@@ -291,7 +288,7 @@ pub(crate) fn candidates(
             continue;
         }
         if checked.has(&Checked::key(hash_of(core, &a), hash_of(core, &b), model))
-            || already_related(engine, core, &a, &b)
+            || already_related(core, &a, &b)
         {
             continue;
         }
@@ -339,6 +336,8 @@ pub(crate) fn pair_of(core: &GraphCore, a: &NoteKey, b: &NoteKey) -> Option<Pair
         b: b.clone(),
         passage_a: cut(&pa),
         passage_b: cut(&pb),
+        hash_a: hash_of(core, a),
+        hash_b: hash_of(core, b),
     })
 }
 
@@ -346,6 +345,10 @@ pub(crate) fn pair_of(core: &GraphCore, a: &NoteKey, b: &NoteKey) -> Option<Pair
 pub(crate) struct Plan {
     pub(crate) pairs: Vec<Pair>,
     pub(crate) request: CompletionRequest,
+    /// The model name the checked keys are minted under: the one `candidates`
+    /// asked with at plan time, so a result is found again as checked. (The
+    /// tier-substituted name the call ran under is for the proposal record.)
+    pub(crate) model: String,
 }
 
 /// Picks the next batch and builds its request; `None` when there is nothing worth a call.
@@ -365,6 +368,7 @@ pub(crate) fn plan(
     (!pairs.is_empty()).then(|| Plan {
         request: build_request(model.clone(), session, &pairs),
         pairs,
+        model: model.to_string(),
     })
 }
 
@@ -375,7 +379,9 @@ pub(crate) struct Outcome {
     pub(crate) proposed: usize,
     /// Why the others were dropped.
     pub(crate) dropped: Vec<Dropped>,
-    /// The cache keys of every pair that was answered.
+    /// The cache keys of every pair in the plan whose notes are unchanged since
+    /// planning (answered or omitted alike: a reply that skips a pair must not
+    /// re-send the same batch until the hourly cap).
     pub(crate) checked: Vec<String>,
 }
 
@@ -396,16 +402,21 @@ pub(crate) fn apply_reply(
         let Some(pair) = n.checked_sub(1).and_then(|i| plan.pairs.get(i)) else {
             continue;
         };
-        out.checked.push(Checked::key(
-            hash_of(core, &pair.a),
-            hash_of(core, &pair.b),
-            model,
-        ));
         let Some(engine) = core.engine() else { break };
         let eid = core.new_id();
         match check_relation(engine, &texts, &pair.a, &pair.b, &raw, model, &eid, now) {
             CheckOutcome::Proposed(ev) => events.push(*ev),
             CheckOutcome::Dropped(why) => out.dropped.push(why),
+        }
+    }
+    // The whole planned batch is now asked-and-answered (or deliberately
+    // omitted): mark every pair whose notes still hash as they did at plan
+    // time. A pair edited in flight keeps its new hashes uncredited, so it is
+    // planned again against the new text instead of vanishing until the next edit.
+    for pair in &plan.pairs {
+        if hash_of(core, &pair.a) == pair.hash_a && hash_of(core, &pair.b) == pair.hash_b {
+            out.checked
+                .push(Checked::key(pair.hash_a, pair.hash_b, &plan.model));
         }
     }
     for ev in events {
@@ -588,6 +599,8 @@ mod tests {
             b: NoteKey::new("b.md").unwrap(),
             passage_a: a.into(),
             passage_b: b.into(),
+            hash_a: 0,
+            hash_b: 0,
         }
     }
 
@@ -785,10 +798,13 @@ mod tests {
             b: b.clone(),
             passage_a: "x".into(),
             passage_b: "y".into(),
+            hash_a: 0,
+            hash_b: 0,
         };
         let plan = Plan {
             request: build_request(model(), None, std::slice::from_ref(&pair)),
             pairs: vec![pair],
+            model: "m".into(),
         };
         let reply = |q: &str, reason: &str| {
             serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":q,"quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string()
@@ -829,6 +845,57 @@ mod tests {
         assert_eq!(o.proposed, 0);
         assert!(core.proposals(None).is_empty());
         assert!(apply_reply(&mut core, &plan, "not json", "m", 1).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A reply that omits the pair (`none` skipped by the model, or no entry at
+    /// all) still answers the batch: the pair is marked checked at its planned
+    /// hashes under the plan's model, so it is not re-sent in a burst.
+    #[test]
+    fn an_omitting_reply_still_marks_the_pair_checked() {
+        // The e2e setup: principal components are removed, so a handful of
+        // unrelated notes are needed for the similar pair to stand out.
+        let dir = crate::delu_graph::build::tests::temp("omit");
+        std::fs::write(dir.join("Essay.md"), "# Essay\n\nParking mandates are a hidden tax on every renter in the city and they raise rents for housing.\n").unwrap();
+        std::fs::write(dir.join("Lots.md"), "# Lots\n\nParking mandates are a hidden tax on every renter in the city and they raise housing rents too.\n").unwrap();
+        for (i, t) in [
+            "Tomato plants need sun and water in July.",
+            "The orchestra tuned before the violin solo began.",
+            "Glaciers carve valleys over many thousands of years.",
+            "Sourdough bread rises slowly in a cold kitchen.",
+            "The ferry crosses the harbour every half hour.",
+            "Chess openings reward patience and careful study.",
+            "Rain gardens soak up water from a roof gutter.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            std::fs::write(
+                dir.join(format!("Other{i}.md")),
+                format!("# Other {i}\n\n{t}\n"),
+            )
+            .unwrap();
+        }
+        let mut core = crate::delu_graph::core::GraphCore::new(
+            dir.clone(),
+            dir.join(".cache"),
+            "lib",
+            crate::delu_graph::core::tests::Seq::boxed(),
+        );
+        let emb: Arc<dyn delu_embed::Embedder> = Arc::new(delu_embed::HashingEmbedder::new(256));
+        build(&mut core, Some(emb));
+        let prefs = GraphPrefs::default();
+        let checked = Checked::default();
+        let plan = plan(&core, &prefs, None, &checked, &model(), None)
+            .expect("the two notes are similar candidates");
+        let out = apply_reply(&mut core, &plan, "{\"pairs\":[]}", "mock", 99).unwrap();
+        assert_eq!(out.proposed, 0);
+        assert_eq!(out.checked.len(), 1, "the omitted pair is still checked");
+        let mut checked = Checked::default();
+        for k in out.checked {
+            checked.add(k);
+        }
+        assert!(candidates(&core, &prefs, None, &checked, &model().to_string(), 5).is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

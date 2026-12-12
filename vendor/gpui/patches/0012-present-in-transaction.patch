@@ -9,7 +9,7 @@ picture instead of a refresh ahead of it.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index 6a761fce46c9cc605948b4c50d4d24f3874399b8..65ff8b0cf233986a4159c794dd98a4316cb63a27 100644
+index fdb5d7f2ef38edda8fea6b11dccf1e4ce052bfa6..f8ea7b2178f523f9cc81105731bd24a96b084127 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
 @@ -1416,6 +1416,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
@@ -26,10 +26,10 @@ index 6a761fce46c9cc605948b4c50d4d24f3874399b8..65ff8b0cf233986a4159c794dd98a431
      fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
      fn is_subpixel_rendering_supported(&self) -> bool;
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 318dd5c11571b9322b68c7a364e3b26d96bd70eb..476efca6d928a8c7e782d345b5ecf2127ca9b5b1 100644
+index dc6e504f6df15a591cc27046e78e9e007e84fd6b..0804ebbcbef98ea5e4af2b561c2723e5d694bfd0 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -1509,6 +1509,8 @@ pub struct Window {
+@@ -1576,6 +1576,8 @@ pub struct Window {
          SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
      hovered: Rc<Cell<bool>>,
      pub(crate) needs_present: Rc<Cell<bool>>,
@@ -38,7 +38,7 @@ index 318dd5c11571b9322b68c7a364e3b26d96bd70eb..476efca6d928a8c7e782d345b5ecf212
      /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
      /// `Some`, the scene must keep being presented even when nothing is redrawn.
      scene_animation_interval: Rc<Cell<Option<Duration>>>,
-@@ -2711,6 +2713,7 @@ impl Window {
+@@ -2779,6 +2781,7 @@ impl Window {
              visibility_observers: SingleSubscriberSet::new(),
              hovered,
              needs_present,
@@ -46,7 +46,7 @@ index 318dd5c11571b9322b68c7a364e3b26d96bd70eb..476efca6d928a8c7e782d345b5ecf212
              scene_animation_interval,
              input_rate_tracker,
              #[cfg(feature = "profiler")]
-@@ -3684,6 +3687,13 @@ impl Window {
+@@ -3752,6 +3755,13 @@ impl Window {
          self.platform_window.window_controls()
      }
  
@@ -60,7 +60,7 @@ index 318dd5c11571b9322b68c7a364e3b26d96bd70eb..476efca6d928a8c7e782d345b5ecf212
      /// delu: change the smallest content size the user can resize the
      /// window to (macOS and Windows; elsewhere the size given at creation stays).
      pub fn set_window_min_size(&self, size: Size<Pixels>) {
-@@ -4343,7 +4353,11 @@ impl Window {
+@@ -4415,7 +4425,11 @@ impl Window {
          let _foreground_turn = profiler::journal::foreground_turn();
          #[cfg(feature = "profiler")]
          let present_start = Instant::now();
@@ -74,7 +74,7 @@ index 318dd5c11571b9322b68c7a364e3b26d96bd70eb..476efca6d928a8c7e782d345b5ecf212
          self.window_profiler.record_present(
              present_start,
 diff --git a/crates/gpui_platform_macos/src/window.rs b/crates/gpui_platform_macos/src/window.rs
-index 9480c4ccda5c8182c1f8cd63b0389a3e1a3aab9a..2d72093fe6c373d8ec74dd8fbd06c58803f7dcb0 100644
+index 032c58f8b5f2162728bc778749c87c82bbdb8656..5eada10018ab07bd4e8e75c8fe6515955d4ac3e7 100644
 --- a/crates/gpui_platform_macos/src/window.rs
 +++ b/crates/gpui_platform_macos/src/window.rs
 @@ -2271,6 +2271,24 @@ impl PlatformWindow for MacWindow {

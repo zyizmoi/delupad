@@ -817,6 +817,19 @@ fn undo_restores_the_connections_pill(cx: &mut TestAppContext) {
     .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
     .collect();
     let (ws, cx) = open_files(cx, &files);
+    // Open C deterministically: `open_files` opens the first listed entry, and the listing
+    // sorts by modified second, then id — C is first only while all four writes share a
+    // second. A write descheduled across the boundary (parallel load) puts D first, and
+    // the test then reads the wrong note for its "See " block: the parallel-only flake.
+    let c = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "C")
+            .map(|e| e.id.clone())
+            .expect("note C")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&c, window, cx));
+    draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| {
         w.gx_open(Mode::Graph, cx);
     });
@@ -825,7 +838,7 @@ fn undo_restores_the_connections_pill(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     let before = ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0);
 
-    // Type a new link into A, let the save and the debounce land, and see one more connection.
+    // Type a new link into C, let the save and the debounce land, and see one more connection.
     let (block, len) = ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
         let mut found = None;
@@ -1240,18 +1253,20 @@ fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppCo
     let toggle = cx
         .debug_bounds("sidebar-toggle")
         .expect("the phone's sidebar control");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_click(toggle.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     assert!(
         ws.read_with(cx, |w, _| w.mobile.drawer),
         "the drawer is open"
     );
     let pencil = cx.debug_bounds("lib-new").expect("the drawer's New note");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     phone_touch(cx, 81, gpui::TouchPhase::Started, pencil.center());
     phone_touch(cx, 81, gpui::TouchPhase::Ended, pencil.center());
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(300)));
     draw(cx, &ws, (390., 844.));
     let (after, opened, drawer) = ws.update(cx, |w, _| {
         (w.store.list().len(), w.current.clone(), w.mobile.drawer)
@@ -1280,15 +1295,26 @@ fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppCo
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// The Connections chip is the sheet's entry: with nothing to show, the phone bar has no chip.
+/// The Connections slot is stable (owner, 12 Dec 2026): with nothing to show, the phone bar
+/// still draws it, and tapping it opens the panel's empty state.
 #[gpui::test]
-fn the_connections_chip_is_absent_with_no_connections(cx: &mut TestAppContext) {
+fn the_connections_slot_stays_with_no_connections(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
+    let slot = cx
+        .debug_bounds("phone-conn")
+        .expect("the Links slot stays with no connections");
     assert!(
-        cx.debug_bounds("phone-conn").is_none(),
-        "an unconnected note has no Connections chip"
+        (f32::from(slot.size.width) - 48.).abs() <= 1.
+            && (f32::from(slot.size.height) - 48.).abs() <= 1.,
+        "a 48 px slot: {slot:?}"
+    );
+    cx.simulate_click(slot.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the tap opened the empty Connections panel"
     );
 }
 

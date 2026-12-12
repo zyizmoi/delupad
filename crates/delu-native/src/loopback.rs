@@ -14,7 +14,9 @@ use futures::channel::oneshot;
 
 use crate::chatgpt_auth::REDIRECT_PATH;
 
-const POLL: Duration = Duration::from_millis(25);
+/// How often the listener looks for a connection while it waits. Sign-in takes seconds at
+/// best, so a slow tick costs nothing the person notices and wakes the CPU four times less.
+const POLL: Duration = Duration::from_millis(100);
 const MAX_REQUEST: usize = 16 * 1024;
 
 const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Delu Pad</title><body style=\"font-family:system-ui;margin:3rem\"><h2>Signed in</h2><p>You can close this tab and return to Delu Pad.</p></body>";
@@ -33,6 +35,9 @@ const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Delu Pad</tit
 pub struct LoopbackRedirect {
     listener: TcpListener,
     uri: String,
+    /// The OAuth `state` this sign-in sent. A callback carrying another one (a web page poking
+    /// the port) is answered with an error and the listener keeps waiting.
+    expected_state: Option<String>,
 }
 
 impl LoopbackRedirect {
@@ -47,7 +52,17 @@ impl LoopbackRedirect {
         Ok(Self {
             listener,
             uri: format!("http://127.0.0.1:{port}{REDIRECT_PATH}"),
+            expected_state: None,
         })
+    }
+
+    /// Accepts only a callback whose `state` is `state` (the one this sign-in sent); any other
+    /// request to the redirect path is refused and the listener keeps waiting, so a stray
+    /// request cannot end the sign-in.
+    #[must_use]
+    pub fn expecting_state(mut self, state: impl Into<String>) -> Self {
+        self.expected_state = Some(state.into());
+        self
     }
 }
 
@@ -130,14 +145,24 @@ fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     let _ = stream.flush();
 }
 
-fn serve(listener: &TcpListener, timeout_ms: u64) -> Result<CallbackParams, PortError> {
-    let ticks = timeout_ms / 25 + 1;
+fn serve(
+    listener: &TcpListener,
+    timeout_ms: u64,
+    expected_state: Option<&str>,
+) -> Result<CallbackParams, PortError> {
+    let tick = u64::try_from(POLL.as_millis()).unwrap_or(100).max(1);
+    let ticks = timeout_ms / tick + 1;
     for _ in 0..ticks {
         match listener.accept() {
             Ok((mut stream, _)) => {
                 let _ = stream.set_nonblocking(false);
                 let req = read_request(&mut stream);
                 match parse_redirect_request(&req) {
+                    Some(params)
+                        if expected_state.is_some_and(|s| params.get("state") != Some(s)) =>
+                    {
+                        respond(&mut stream, "400 Bad Request", "not this sign-in");
+                    }
                     Some(params) => {
                         respond(&mut stream, "200 OK", DONE_PAGE);
                         return Ok(params);
@@ -168,10 +193,11 @@ impl OAuthRedirect for LoopbackRedirect {
             Err(e) => return Box::pin(std::future::ready(Err(PortError::Io(e.to_string())))),
         };
         let (tx, rx) = oneshot::channel();
+        let expected = self.expected_state.clone();
         let spawned = thread::Builder::new()
             .name("delu-oauth-loopback".into())
             .spawn(move || {
-                let _ = tx.send(serve(&listener, timeout_ms));
+                let _ = tx.send(serve(&listener, timeout_ms, expected.as_deref()));
             });
         Box::pin(async move {
             spawned.map_err(|e| PortError::Io(format!("cannot start the listener thread: {e}")))?;
@@ -210,6 +236,23 @@ mod tests {
         let mut out = String::new();
         let _ = s.read_to_string(&mut out);
         out
+    }
+
+    #[test]
+    fn a_callback_with_another_state_is_refused_and_the_wait_goes_on() {
+        let l = LoopbackRedirect::bind(0).unwrap().expecting_state("mine");
+        let uri = l.redirect_uri().to_owned();
+        let wait = l.wait_for_callback(5_000);
+        let client = spawn_client(move || {
+            let stray = get(&uri, "/auth/callback?state=x");
+            let real = get(&uri, "/auth/callback?code=c&state=mine");
+            (stray, real)
+        });
+        let params = block_on(wait).unwrap();
+        assert_eq!(params.get("code"), Some("c"));
+        let (stray, real) = client.join().unwrap();
+        assert!(stray.starts_with("HTTP/1.1 400"), "{stray}");
+        assert!(real.starts_with("HTTP/1.1 200 OK"));
     }
 
     #[test]

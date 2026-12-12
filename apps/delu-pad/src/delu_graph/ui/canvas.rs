@@ -19,18 +19,19 @@ use gpui::*;
 
 use super::HoverFade;
 use super::atoms::{c, mono};
+use super::card::{CardText, CardTexts};
 use super::excerpts::{self, Entry, Excerpts};
 use super::paint::{self, Detail, PaintStats, PathCache, View};
 use super::scene::{
-    Camera, Depth, ExcerptParams, ExcerptReady, Frame, Params, PathMark, Scene, hit_area, hit_edge,
-    hit_excerpt, hit_node,
+    Camera, CardParams, Depth, ExcerptParams, ExcerptReady, Frame, PAGE_ZOOM, Params, PathMark,
+    Scene, hit_area, hit_edge, hit_excerpt, hit_node,
 };
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::motion;
 
 /// What the canvas tells the Workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Out {
     /// The pointer is on a line (or left it): the peek card.
     Peek(Option<u32>),
@@ -42,6 +43,13 @@ pub(crate) enum Out {
     },
     /// The hairball guard changed with the last frame: the status strip says "Showing area links only".
     Guard,
+    /// Slice 4: the zoom reached the landing trigger on `node` (zoom at
+    /// [`super::scene::LAND_ZOOM`] or the card covering 85% of the canvas);
+    /// open it, remembering the camera from before the card zoom.
+    LandCard {
+        node: u32,
+        pre_cam: Option<[f32; 3]>,
+    },
 }
 
 pub(crate) type Sink = Rc<dyn Fn(Out, &mut App)>;
@@ -117,6 +125,10 @@ pub(crate) struct Input {
     pub(crate) root: Option<PathBuf>,
     /// Note paths whose cached excerpt went stale since the last draw.
     pub(crate) excerpt_drops: Vec<String>,
+    /// Canvas-local y of the editor pane's top (slice 4 landing geometry):
+    /// below the Graph's chips row the canvas starts lower than the note page
+    /// will, so the page rect starts up by the chips row's height.
+    pub(crate) page_dy: f32,
 }
 
 /// Everything a frame depends on. Equal keys draw the same frame.
@@ -142,6 +154,8 @@ struct Key {
     card: bool,
     /// Excerpts (slice 1): the cache version and the late-fade bucket.
     excerpts: (u64, u32),
+    /// The zoom card's sticky target path (slice 3), when the stage is on.
+    zoom_card: Option<String>,
 }
 
 impl Key {
@@ -219,6 +233,21 @@ pub(crate) struct GraphCanvas {
     excerpts: Excerpts,
     excerpt_tasks: Vec<(u64, Task<()>)>,
     excerpt_seq: u64,
+    /// Zoom card (slice 3): note texts, in-flight reads, the sticky target path,
+    /// its shaped text, and the last zoom focus.
+    card_texts: CardTexts,
+    card_tasks: Vec<(u64, Task<()>)>,
+    card_seq: u64,
+    card_key: Option<String>,
+    card_shaped: Option<(String, Rc<CardText>)>,
+    zoom_focus: Option<[f32; 2]>,
+    #[cfg(test)]
+    card_painted: bool,
+    /// The camera from just before the zoom crossed [`PAGE_ZOOM`] (slice 4):
+    /// where landing's history entry and the reverse leaving return to.
+    pre_card_cam: Option<Camera>,
+    /// A landing was already told for this zoom-in (cleared under PAGE_ZOOM).
+    land_told: bool,
     /// THROWAWAY spike (slice 2 gate): shaped card text + sweep start. Dev-seed/test only.
     #[cfg(any(test, feature = "dev-seed"))]
     spike_cache: Option<(
@@ -262,6 +291,16 @@ impl GraphCanvas {
             excerpts: Excerpts::default(),
             excerpt_tasks: Vec::new(),
             excerpt_seq: 0,
+            card_texts: CardTexts::default(),
+            card_tasks: Vec::new(),
+            card_seq: 0,
+            card_key: None,
+            card_shaped: None,
+            zoom_focus: None,
+            #[cfg(test)]
+            card_painted: false,
+            pre_card_cam: None,
+            land_told: false,
             #[cfg(any(test, feature = "dev-seed"))]
             spike_cache: None,
             #[cfg(any(test, feature = "dev-seed"))]
@@ -331,8 +370,11 @@ impl GraphCanvas {
         false
     }
 
-    /// THROWAWAY: the spike's scale this frame, if it is showing. Static (tests),
-    /// sweep (web/Android measurement), else the zoom mapping past zoom 4.
+    /// THROWAWAY: the spike's scale this frame, if it is showing. Only when a test
+    /// pins it, the web `?cardspike` query asks, or an Android dev-seed build runs:
+    /// zoom alone never shows it (a canvas test or dev-seed run at close zoom used
+    /// to paint the spike unasked). `None` in release builds, which do not compile
+    /// this at all.
     #[cfg(any(test, feature = "dev-seed"))]
     fn spike_scale(&mut self, _zoom: f32) -> Option<f32> {
         #[cfg(test)]
@@ -349,9 +391,6 @@ impl GraphCanvas {
                 .get_or_insert_with(web_time::Instant::now);
             let t = (crate::design::motion::since(start).as_secs_f32() % 12.) / 12.;
             return Some(0.35 + 0.65 * t);
-        }
-        if _zoom >= 4. {
-            return Some(super::card_spike::scale_from_zoom(_zoom));
         }
         None
     }
@@ -403,6 +442,66 @@ impl GraphCanvas {
         super::card_spike::paint_card(shown, origin, scale, b, window, cx);
     }
 
+    /// Slice 3: shapes the card target's text once it arrives and paints it over
+    /// the card surface the frame drew. Dropped when the target changes or the
+    /// zoom falls under `PAGE_ZOOM` (the caller clears both there).
+    fn paint_zoom_card(
+        &mut self,
+        frame: &Frame,
+        scene: &Scene,
+        b: Bounds<Pixels>,
+        size: [f32; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dc) = &frame.card else { return };
+        // The text paints at full alpha from the first card frame; the mockup's
+        // fade-in is the veil quad below, not a pop and not reshaped alpha.
+        let Some(n) = scene.nodes.get(dc.node as usize) else {
+            return;
+        };
+        let rel = n.key.as_str().to_owned();
+        if self.card_shaped.as_ref().is_none_or(|(k, _)| *k != rel) {
+            let Some(super::card::Entry::Ready(md)) = self.card_texts.get(&rel) else {
+                return;
+            };
+            let (col_w, _, _) = super::scene::card_metrics(size[0]);
+            let (body, title_px, h2_px) = if size[0] < 600. {
+                (17.5, 29., 21.)
+            } else {
+                (20., 38., 24.)
+            };
+            let shaped =
+                super::card::CardText::shape(window, md, &n.title, col_w, body, title_px, h2_px);
+            self.card_shaped = Some((rel.clone(), Rc::new(shaped)));
+        }
+        let Some((_, text)) = self.card_shaped.clone() else {
+            return;
+        };
+        let origin = point(
+            b.origin.x + px(dc.text_origin[0]),
+            b.origin.y + px(dc.text_origin[1]),
+        );
+        let bounds = Bounds::new(
+            point(b.origin.x + px(dc.rect[0]), b.origin.y + px(dc.rect[1])),
+            gpui::size(px(dc.rect[2] - dc.rect[0]), px(dc.rect[3] - dc.rect[1])),
+        )
+        .intersect(&b);
+        super::card::paint_card_text(&text, origin, dc.text_scale, bounds, window, cx);
+        if dc.text_fade > 0. {
+            // One quad over the card in the card's fill, at the veil's opacity:
+            // the text fades in under it exactly as the mockup draws, with no
+            // reshaping and no new glyphs.
+            let veil = super::paint::lerp_hsla(c(Token::Ink3), c(Token::Raised), dc.fill_mix)
+                .opacity(dc.text_fade);
+            window.paint_quad(fill(bounds, veil).corner_radii(px(dc.radius)));
+        }
+        #[cfg(test)]
+        {
+            self.card_painted = true;
+        }
+    }
+
     /// THROWAWAY: frames are requested only while the spike sweeps (measurement mode).
     fn spike_sweeping(&self) -> bool {
         #[cfg(any(test, feature = "dev-seed"))]
@@ -427,6 +526,18 @@ impl GraphCanvas {
         if let Some(Entry::Ready { lines: slot, .. }) = self.excerpts.get_mut_entry(key) {
             *slot = Some(lines);
         }
+    }
+
+    /// Tests: seed a card text directly (the read is skipped).
+    #[cfg(test)]
+    pub(crate) fn put_card_for_test(&mut self, key: &str, md: &str) {
+        self.card_texts.insert_read(key, Some(md.to_owned()));
+    }
+
+    /// Tests: whether the last paint drew the zoom card's text.
+    #[cfg(test)]
+    pub(crate) fn painted_card(&self) -> bool {
+        self.card_painted
     }
 
     /// Asks once for each wanted note not yet held: live text first when the note is
@@ -486,6 +597,54 @@ impl GraphCanvas {
         }
         let (_, md) = w.reader_note(cx)?;
         Some(head_text(&md, 4096))
+    }
+
+    /// Asks once for the card target's text (slice 3): live text first when the
+    /// note is open in the editor, else the head of its file, read off the UI
+    /// thread like an excerpt. Only the target is ever asked.
+    fn ask_card(&mut self, rel: &str, root: Option<PathBuf>, cx: &mut Context<Self>) {
+        if !self.card_texts.ask(rel) {
+            return;
+        }
+        let live = self.live_card_text(rel, cx);
+        let seq = self.card_seq;
+        self.card_seq = self.card_seq.wrapping_add(1);
+        let rel_read = rel.to_owned();
+        let task = cx.spawn(async move |this, cx| {
+            let rel_bg = rel_read.clone();
+            let text = cx
+                .background_executor()
+                .spawn(async move {
+                    match live {
+                        Some(md) => Some(md),
+                        None => root.and_then(|r| {
+                            super::super::library::read_note_head(
+                                &r,
+                                &rel_bg,
+                                super::card::CARD_HEAD_BYTES,
+                            )
+                        }),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                t.card_tasks.retain(|(id, _)| *id != seq);
+                t.card_texts.insert_read(&rel_read, text);
+                cx.notify();
+            });
+        });
+        self.card_tasks.push((seq, task));
+    }
+
+    /// The open note's live Markdown head, when `rel` is the note in the editor.
+    fn live_card_text(&self, rel: &str, cx: &mut Context<Self>) -> Option<String> {
+        let ws = self.ws.as_ref().and_then(WeakEntity::upgrade)?;
+        let w = ws.read(cx);
+        if w.reader.path.as_deref() != Some(rel) {
+            return None;
+        }
+        let (_, md) = w.reader_note(cx)?;
+        Some(head_text(&md, super::card::CARD_HEAD_BYTES))
     }
 
     /// The web QA probe: the node indexes the last painted frame drew (folded areas are
@@ -649,16 +808,43 @@ impl GraphCanvas {
         cx.notify();
     }
 
+    /// Slice 4: plays the leaving growth in reverse after a zoom-landed note:
+    /// the camera flies from `from` (the landing zoom centred on the note)
+    /// back to the pre-zoom camera `to`, the sticky card shrinking into its
+    /// dot as it goes. Motion Off cuts (ease_to lands on `to` at once).
+    pub(crate) fn begin_reverse(
+        &mut self,
+        key: &str,
+        from: Camera,
+        to: Camera,
+        cx: &mut Context<Self>,
+    ) {
+        self.card_key = Some(key.to_owned());
+        self.land_told = true;
+        self.pre_card_cam = None;
+        self.fitted = None;
+        self.cells.touched.set(true);
+        self.cells.cam.set(Some(from));
+        self.ease_to(to, cx);
+    }
+
     /// Zooms by `f` about the canvas point `at` (the centre when None).
     pub(crate) fn zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
+        if !f.is_finite() || f <= 0. {
+            return;
+        }
         let Some(cam) = self.cells.cam.get() else {
             return;
         };
         let size = self.cells.size.get();
         let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
+        self.zoom_focus = Some(at);
         self.cam_move = None;
         self.cells.touched.set(true);
         let next = cam.zoom_at(f, at, size);
+        if cam.zoom < PAGE_ZOOM && next.zoom >= PAGE_ZOOM {
+            self.pre_card_cam = Some(cam);
+        }
         self.cells.cam.set(Some(next));
         // G5: a wheel or pinch carries the depth planes; the user takes the camera back from any move in flight
         self.depth = self.depth_step(Depth {
@@ -675,6 +861,9 @@ impl GraphCanvas {
     /// `ScrollSource::Touch` steps, and the platform's fling after the finger lifts:
     /// vendor/zed/crates/gpui/src/gestures.rs). Idea-visualisation §7.2: one-finger drag pans the canvas.
     pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
         if dx == 0. && dy == 0. {
             // the stream's own bookkeeping steps (a fling caught, a pinch taking over) move nothing
             return;
@@ -866,6 +1055,12 @@ impl GraphCanvas {
             self.fitted = Some((cam, size));
             cam
         });
+        if cam.zoom < PAGE_ZOOM {
+            self.card_key = None;
+            self.card_shaped = None;
+            self.land_told = false;
+            self.pre_card_cam = None;
+        }
         self.cells.shown.set(Some(cam.to_rel(scene.bounds)));
         let sid = scene.id;
         let level = self.hover.level();
@@ -888,6 +1083,9 @@ impl GraphCanvas {
             planes,
             card: inp.onboarding,
             excerpts: (self.excerpts.version(), self.excerpts.fade_bucket()),
+            zoom_card: (inp.excerpts && cam.zoom >= PAGE_ZOOM)
+                .then(|| self.card_key.clone())
+                .flatten(),
         };
         let frame = match &self.last {
             Some((k, f)) if *k == key => f.clone(),
@@ -967,6 +1165,14 @@ impl GraphCanvas {
                     // the card: left 20 + 320 wide, top 16 (52 under the notice), ~170 tall
                     card: inp.onboarding.then_some([0., 0., 352., 232.]),
                     excerpts: ex_params,
+                    zoom_card: inp.excerpts.then(|| CardParams {
+                        target: self
+                            .card_key
+                            .as_ref()
+                            .and_then(|k| scene.by_path.get(k.as_str()).copied()),
+                        focus: self.zoom_focus.unwrap_or([size[0] / 2., size[1] / 2.]),
+                        page_dy: inp.page_dy,
+                    }),
                 };
                 let f = Rc::new(scene.frame(&p));
                 self.last = Some((key.clone(), f.clone()));
@@ -988,6 +1194,38 @@ impl GraphCanvas {
                 .collect();
             let root = inp.root.clone();
             self.ask_excerpts(&wants, root, cx);
+        }
+        // The card's note (slice 3): the frame's target becomes the sticky pick,
+        // and its text is asked for once.
+        if inp.excerpts
+            && let Some(dc) = &frame.card
+            && let Some(n) = scene.nodes.get(dc.node as usize)
+        {
+            let rel = n.key.as_str().to_owned();
+            if self.card_key.as_deref() != Some(rel.as_str()) {
+                self.card_key = Some(rel.clone());
+            }
+            let root = inp.root.clone();
+            self.ask_card(&rel, root, cx);
+        }
+        // Landing (slice 4): at the landing zoom, or when the card covers
+        // 85% of the canvas, the note opens (Workspace answers through the
+        // sink). Told once per zoom-in; cleared under PAGE_ZOOM above.
+        if inp.excerpts
+            && !self.land_told
+            && let Some(dc) = &frame.card
+        {
+            let area = (dc.rect[2] - dc.rect[0]).max(0.) * (dc.rect[3] - dc.rect[1]).max(0.);
+            if cam.zoom >= super::scene::LAND_ZOOM || area >= 0.85 * size[0] * size[1] {
+                self.land_told = true;
+                self.tell(
+                    Out::LandCard {
+                        node: dc.node,
+                        pre_cam: self.pre_card_cam.map(|c| [c.x, c.y, c.zoom]),
+                    },
+                    cx,
+                );
+            }
         }
         // the lines are stroked again when their geometry (not their place) changed
         let epoch = key.epoch();
@@ -1023,6 +1261,13 @@ impl GraphCanvas {
             paint::paint_frame_cached(&frame, b.origin, view, &mut self.paths, detail, window, cx);
         #[cfg(any(test, feature = "dev-seed"))]
         self.paint_spike(b, cam.zoom, window, cx);
+        #[cfg(test)]
+        {
+            self.card_painted = false;
+        }
+        if inp.excerpts {
+            self.paint_zoom_card(&frame, &scene, b, size, window, cx);
+        }
         *self.cells.frame.borrow_mut() = Some(frame);
         #[cfg(test)]
         COUNTS.with(|k| k.set((k.get().0, k.get().1 + 1, k.get().2)));

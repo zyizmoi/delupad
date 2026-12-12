@@ -402,18 +402,42 @@ pub(super) fn refresh(
         .and_then(|was| changed_shards(root, was, &now))
     {
         Some(shards) => {
-            merged.items.retain(|id, _| !shards.contains(&shard_of(id)));
+            // Shards whose re-read failed (a transient error, a placeholder): their
+            // items stay as they were. Dropping them first would lose their fields
+            // for good — the stamps below then say the files were read.
+            let mut dropped: Vec<(String, BTreeMap<String, Won>)> = Vec::new();
+            merged.items.retain(|id, f| {
+                if shards.contains(&shard_of(id)) {
+                    dropped.push((id.clone(), f.clone()));
+                    false
+                } else {
+                    true
+                }
+            });
             merged
                 .held
                 .retain(|(id, _)| !shards.contains(&shard_of(id)));
             merged.last.retain(
                 |rel, _| !matches!(kind_of(rel), Kind::Shard(Some(n)) if shards.contains(&n)),
             );
+            let mut failed: BTreeSet<u8> = BTreeSet::new();
             for (rel, ..) in &now {
                 if let Kind::Shard(Some(n)) = kind_of(rel)
                     && shards.contains(&n)
                 {
+                    let warned = warnings.len();
                     read_shard(root, me, rel, merged, warnings);
+                    if warnings.len() > warned {
+                        failed.insert(n);
+                    }
+                }
+            }
+            for (id, fields) in dropped {
+                if failed.contains(&shard_of(&id)) {
+                    merged.max = merged
+                        .max
+                        .max(fields.values().map(|w| w.ts).max().unwrap_or(0));
+                    merged.items.insert(id, fields);
                 }
             }
         }
@@ -492,8 +516,14 @@ impl Merged {
     /// One file's items as device `dev`'s, its latest stamp noted under `rel`.
     fn take(&mut self, rel: &str, dev: &str, items: BTreeMap<String, Fields>) {
         let mut last = 0;
+        // A stamp far past this computer's clock is a damaged or hostile file's:
+        // it would win every field for good, so it is not taken.
+        let latest = now_ms().saturating_add(FUTURE_STAMPS);
         for (item, fields) in items {
             for (k, (v, ts)) in fields {
+                if ts > latest {
+                    continue;
+                }
                 last = last.max(ts);
                 self.put(
                     &item,
@@ -909,7 +939,7 @@ pub(super) fn load(root: &Path, me: &str, warnings: &mut Vec<String>) -> Merged 
                 let f: DeviceFile = if stem == me {
                     // Recovered from its backup: put back, or the next read finds nothing.
                     let n = warnings.len();
-                    let f = load_json(&p, "文档索引", warnings);
+                    let f = load_json(&p, "Note index", warnings);
                     if warnings.len() > n && !p.fs_exists() {
                         let _ = save_json(&p, &f);
                     }
@@ -950,7 +980,7 @@ fn read_shard(root: &Path, me: &str, rel: &str, merged: &mut Merged, warnings: &
     let f: ShardFile = if dev == me {
         // Recovered from its backup: put back, as a whole file is.
         let n = warnings.len();
-        let f = load_json(&p, "文档索引", warnings);
+        let f = load_json(&p, "Note index", warnings);
         if warnings.len() > n
             && !p.fs_exists()
             && let Ok(b) = serde_json::to_vec_pretty(&f)
@@ -973,11 +1003,15 @@ fn read_shard(root: &Path, me: &str, rel: &str, merged: &mut Merged, warnings: &
     merged.take(rel, dev, f.items);
 }
 
+/// How far past this computer's clock a stamp read from a device's file may be
+/// (another computer's clock ahead): a year, in milliseconds.
+const FUTURE_STAMPS: u64 = 365 * 24 * 3600 * 1000;
+
 /// A stamp later than every one seen (a hybrid logical clock): this
 /// computer's time in milliseconds, or one past the latest seen when the
 /// clock is behind.
 pub(super) fn stamp(clock: &std::cell::Cell<u64>, seen: u64) -> u64 {
-    let t = now_ms().max(clock.get().max(seen) + 1);
+    let t = now_ms().max(clock.get().max(seen).saturating_add(1));
     clock.set(t);
     t
 }
@@ -1346,7 +1380,7 @@ pub(super) fn to_shards(root: &Path, me: &Device, warnings: &mut Vec<String>) ->
     if crate::vfs::read(&keep).ok().as_deref() != Some(&bytes[..]) {
         write_atomic(&keep, &bytes)?;
     }
-    let f: DeviceFile = load_json(&whole, "文档索引", warnings);
+    let f: DeviceFile = load_json(&whole, "Note index", warnings);
     let mut shards: BTreeMap<u8, BTreeMap<String, Fields>> = BTreeMap::new();
     for (item, fields) in f.items {
         shards
@@ -1647,7 +1681,9 @@ pub(super) fn retire(
             let slot = rest.items.entry(item.clone()).or_default();
             // `gone` beat everyone, so only a tie at its stamp can come out differently.
             let ts = match slot.get(k) {
-                Some(o) if o.dev != me.id && (o.ts, &o.dev) >= (w.ts, &me.id) => o.ts + 1,
+                Some(o) if o.dev != me.id && (o.ts, &o.dev) >= (w.ts, &me.id) => {
+                    o.ts.saturating_add(1)
+                }
                 _ => w.ts,
             };
             rest.max = rest.max.max(ts);
@@ -1688,7 +1724,7 @@ fn own_items(root: &Path, me: &str, warnings: &mut Vec<String>) -> BTreeMap<Stri
     if !own.fs_is_dir() {
         return load_json::<DeviceFile>(
             &dir(root).join(format!("{me}.json")),
-            "文档索引",
+            "Note index",
             warnings,
         )
         .items;
@@ -1697,7 +1733,7 @@ fn own_items(root: &Path, me: &str, warnings: &mut Vec<String>) -> BTreeMap<Stri
     for n in 0..SHARDS {
         let p = own.join(shard_name(n));
         if p.fs_exists() {
-            items.extend(load_json::<ShardFile>(&p, "文档索引", warnings).items);
+            items.extend(load_json::<ShardFile>(&p, "Note index", warnings).items);
         }
     }
     items
@@ -1720,7 +1756,7 @@ pub(super) fn path_id(key: &str) -> String {
 /// The marker is written last, so a crash midway redoes it.
 pub(super) fn upgrade(root: &Path, me: &Device, warnings: &mut Vec<String>) -> Result<()> {
     let internal = root.join(INTERNAL);
-    let disk: DiskIndex = load_json(&internal.join("index.json"), "文档索引", warnings);
+    let disk: DiskIndex = load_json(&internal.join("index.json"), "Note index", warnings);
     let mut changes = vec![];
     let mut ids = HashSet::new();
     for (key, a) in &disk {
@@ -1861,7 +1897,7 @@ pub(super) fn upgrade6(root: &Path, me: &Device, warnings: &mut Vec<String>) -> 
         }
     }
     let index = internal.join("trash").join("index.json");
-    let trash: HashMap<String, Trashed> = load_json(&index, "回收站索引", warnings);
+    let trash: HashMap<String, Trashed> = load_json(&index, "Trash index", warnings);
     for (id, t) in &trash {
         let v = trashed_value(t);
         if raw.get(id).and_then(|r| r.get("trashed")) != Some(&v) {
@@ -1889,4 +1925,33 @@ pub(super) fn upgrade6(root: &Path, me: &Device, warnings: &mut Vec<String>) -> 
         crate::vfs::rename(&index, internal.join("trash").join("index.json.v5"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn a_stamp_at_the_end_of_time_does_not_overflow() {
+        let clock = std::cell::Cell::new(0);
+        assert_eq!(stamp(&clock, u64::MAX), u64::MAX);
+        assert_eq!(stamp(&clock, 0), u64::MAX);
+    }
+
+    #[test]
+    fn a_far_future_stamp_from_another_device_is_not_taken() {
+        let field = |v: &str, ts: u64| -> BTreeMap<String, Fields> {
+            BTreeMap::from([(
+                "a".to_string(),
+                Fields::from([("title".to_string(), (Value::from(v), ts))]),
+            )])
+        };
+        let mut m = Merged::default();
+        m.take("x.json", "other", field("hostile", u64::MAX));
+        assert_eq!(m.get("a", "title"), None);
+        assert!(m.max < u64::MAX);
+        let soon = now_ms() + 60_000;
+        m.take("y.json", "other", field("ahead", soon));
+        assert_eq!(m.get("a", "title"), Some(&Value::from("ahead")));
+    }
 }

@@ -67,19 +67,45 @@ pub(crate) fn power() -> (Option<bool>, Option<bool>) {
         return v;
     }
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
     static CACHE: Mutex<Option<(Instant, (Option<bool>, Option<bool>))>> = Mutex::new(None);
-    let Ok(mut c) = CACHE.lock() else {
-        return (None, None);
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
+    let cached = match CACHE.lock() {
+        Ok(c) => *c,
+        Err(_) => return (None, None),
     };
-    if let Some((at, v)) = *c
-        && at.elapsed() < Duration::from_secs(20)
-    {
-        return v;
+    match cached {
+        Some((at, v)) if at.elapsed() < Duration::from_secs(20) => v,
+        // Stale: the gates take the last reading now and a background thread reads again (A09-07).
+        // Reading means forking `pmset` or `powerprofilesctl` and an IOKit query, which must not
+        // hold a frame; the next evaluate sees the fresh value.
+        Some((_, v)) if cfg!(not(target_os = "android")) => {
+            if !REFRESHING.swap(true, Ordering::AcqRel) {
+                let spawned = std::thread::Builder::new()
+                    .name("delu-power".into())
+                    .spawn(|| {
+                        let fresh = (native_on_battery(), native_low_power());
+                        if let Ok(mut c) = CACHE.lock() {
+                            *c = Some((Instant::now(), fresh));
+                        }
+                        REFRESHING.store(false, Ordering::Release);
+                    });
+                if spawned.is_err() {
+                    REFRESHING.store(false, Ordering::Release);
+                }
+            }
+            v
+        }
+        // The first reading (and every reading on Android, a JNI call with no fork) is taken here.
+        _ => {
+            let v = (native_on_battery(), native_low_power());
+            if let Ok(mut c) = CACHE.lock() {
+                *c = Some((Instant::now(), v));
+            }
+            v
+        }
     }
-    let v = (native_on_battery(), native_low_power());
-    *c = Some((Instant::now(), v));
-    v
 }
 
 /// On battery: a battery exists and is discharging. No battery at all (a desktop) is "not on battery".
@@ -154,10 +180,27 @@ pub(crate) fn battery_known() -> bool {
     }
 }
 
+/// Web, once per page: the window's focus, blur, visibility and charging events feed the reader's
+/// gates. Every web build has them, not only the one with the debug API (A09-15): without them the
+/// release build never learned it was on battery, and read and spent without asking.
+#[cfg(target_family = "wasm")]
+pub(crate) fn install_web_for(ws: gpui::WeakEntity<crate::app::Workspace>, cx: gpui::AsyncApp) {
+    thread_local! {
+        static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    }
+    if INSTALLED.with(|i| i.replace(true)) {
+        return;
+    }
+    install_web(move || {
+        let mut cx = cx.clone();
+        let _ = ws.update(&mut cx, |w, cx| w.reader_env_changed(cx));
+    });
+}
+
 /// Web: listens for focus, blur, visibility and charging changes and reads the Battery API once.
 /// `on_event` runs after each; the page's state is read again then.
-#[cfg(all(target_family = "wasm", feature = "debug-api"))]
-pub(crate) fn install_web(on_event: impl Fn() + Clone + 'static) {
+#[cfg(target_family = "wasm")]
+fn install_web(on_event: impl Fn() + Clone + 'static) {
     use wasm_bindgen::prelude::Closure;
     let Some(win) = web_sys::window() else { return };
     let listen = |target: &web_sys::EventTarget, name: &str, f: Closure<dyn FnMut()>| {

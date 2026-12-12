@@ -6,7 +6,7 @@ The platform now registers the regular CJK faces the first time a line contains 
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
-index 250f10524d2d286b1f646a92bb93937e18417e3c..fc3089b083934882fa5ca3805b75cd0ddba49f13 100644
+index 4531da7d6004baad918d305f2d6c39301c774227..9d07654bbb50c9bc8e56c3321a9904384b40e0da 100644
 --- a/crates/gpui_platform_android/src/android.rs
 +++ b/crates/gpui_platform_android/src/android.rs
 @@ -7,6 +7,7 @@ mod bell;
@@ -35,7 +35,7 @@ index 250f10524d2d286b1f646a92bb93937e18417e3c..fc3089b083934882fa5ca3805b75cd0d
  pub use jni_glue::{java_string_to_rust, with_activity};
 diff --git a/crates/gpui_platform_android/src/android/fonts.rs b/crates/gpui_platform_android/src/android/fonts.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a09682532dba9883fa84f0385a73b5d1968c5b85
+index 0000000000000000000000000000000000000000..9ba6b036fdac35b836e91ceb4bf834f9f63dc0d8
 --- /dev/null
 +++ b/crates/gpui_platform_android/src/android/fonts.rs
 @@ -0,0 +1,203 @@
@@ -243,7 +243,7 @@ index 0000000000000000000000000000000000000000..a09682532dba9883fa84f0385a73b5d1
 +    }
 +}
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index 3964255cff431bb1567202c8d3944f2895721e60..5ca86997ec3ea683aba2e9b742b3b55d02f9a8b5 100644
+index cb35fe986b8eacf5f4e03564378da58d93d1d562..98c74a3ba5af203831c5d03f65ac851631fd12b0 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
 @@ -105,15 +105,10 @@ impl AndroidPlatform {
@@ -339,7 +339,7 @@ index 3964255cff431bb1567202c8d3944f2895721e60..5ca86997ec3ea683aba2e9b742b3b55d
  fn native_library_dir(app: &AndroidApp) -> Result<String> {
 diff --git a/crates/gpui_platform_android/src/android/text_system.rs b/crates/gpui_platform_android/src/android/text_system.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..caf7b39eba55e50e30f54e9562f98a8d0bc1bb2e
+index 0000000000000000000000000000000000000000..5564e13f9aad0e88fbd74afc61019ebba85fb249
 --- /dev/null
 +++ b/crates/gpui_platform_android/src/android/text_system.rs
 @@ -0,0 +1,122 @@
@@ -466,7 +466,7 @@ index 0000000000000000000000000000000000000000..caf7b39eba55e50e30f54e9562f98a8d
 +    }
 +}
 diff --git a/crates/gpui_platform_android/src/gpui_platform_android.rs b/crates/gpui_platform_android/src/gpui_platform_android.rs
-index c8c3a3206a6abc6864b80c13e80fe05c548165da..c65efb46ca074cab61f2db77fe61ff2fbabfc69f 100644
+index 414fda31900706c5a975d2e4f97c2ea982170fcb..1f9a8b1e9653722c239d83f6ebb9c9d346ff5991 100644
 --- a/crates/gpui_platform_android/src/gpui_platform_android.rs
 +++ b/crates/gpui_platform_android/src/gpui_platform_android.rs
 @@ -29,9 +29,10 @@

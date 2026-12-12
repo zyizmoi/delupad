@@ -984,8 +984,10 @@ impl Store {
             match self.begin_write() {
                 Ok(lock) => Some(lock),
                 Err(e) => {
-                    self.warnings
-                        .push(format!("未能更新文档中的链接（{}）：{e}", c.was));
+                    self.warnings.push(format!(
+                        "Could not update the links in a note ({}): {e}",
+                        c.was
+                    ));
                     return;
                 }
             }
@@ -1035,9 +1037,10 @@ impl Store {
                 // Its links as read are stale now; `list` reads it again.
                 self.parsed.remove(k);
             }
-            Err(e) => self
-                .warnings
-                .push(format!("未能更新文档中的链接（{}）：{e}", c.was)),
+            Err(e) => self.warnings.push(format!(
+                "Could not update the links in a note ({}): {e}",
+                c.was
+            )),
         }
     }
 }

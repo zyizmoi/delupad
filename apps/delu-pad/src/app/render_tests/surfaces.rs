@@ -951,8 +951,9 @@ fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestApp
     let b = cx
         .debug_bounds("sidebar-toggle")
         .expect("the phone's sidebar control");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     assert!(
         ws.read_with(cx, |w, _| w.mobile.drawer),
@@ -1267,6 +1268,11 @@ fn d2_the_pad_leans_at_the_sidebar_pointer_then_returns_to_the_logo(cx: &mut Tes
 #[gpui::test]
 fn d3_a_new_note_drifts_from_its_sentence_into_the_margin(cx: &mut TestAppContext) {
     use std::time::Duration;
+    // The margin's freshness window (`FRESH_MS`) reads the reader's wall clock: pin it to
+    // the instant the run starts, so a slow draw under load cannot expire the note between
+    // the run and the last frame. Cards are stamped from the same clock.
+    let run_at = crate::delu_reader::clock::now_ms();
+    crate::delu_reader::clock::hold_now_ms(run_at);
     let text = "# Parking\n\n\
 Cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n\
 The flat has a view of the river, and the rent is honest. It is ten minutes to the station.\n\n\
@@ -1318,6 +1324,7 @@ No off-street parking, though: the permit lottery again, every spring, without f
         .debug_bounds("margin-drift-note")
         .expect("the note is still drawn");
     assert_eq!(again.origin, end.origin, "it rests in its slot");
+    crate::delu_reader::clock::release_now_ms();
     crate::design::motion::freeze(None);
 }
 

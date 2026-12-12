@@ -125,16 +125,25 @@ pub(crate) fn shown_text(text: &str, size: Pixels, width: Pixels, window: &Windo
         return text.to_string();
     }
     let ell = width_of("…", window);
-    let mut best = 0;
+    // Longest fitting grapheme prefix, binary-searched (A15-10): shaped
+    // width grows with prefix length, so this is log n shapings, not n.
+    let mut ends = vec![0];
     let mut at = 0;
     while at < text.len() {
-        let next = delu_doc::editor::core::next_grapheme(text, at);
-        if width_of(&text[..next], window) + ell <= width {
-            best = next;
-        }
-        at = next;
+        at = delu_doc::editor::core::next_grapheme(text, at);
+        ends.push(at);
     }
-    format!("{}…", &text[..best])
+    ends.sort_unstable();
+    let (mut lo, mut hi) = (0usize, ends.len());
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        if width_of(&text[..ends[mid]], window) + ell <= width {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    format!("{}…", &text[..ends[lo]])
 }
 
 /// The late fade for what did not travel (the rest of line 1, wrapped lines 2+):
