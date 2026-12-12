@@ -390,7 +390,26 @@ fn clash_fixture(
     String,
     String,
 ) {
-    let (ws, cx, id, v1, _v2) = two_versions(cx, CLASH_LOCAL, CLASH_LIVE);
+    clash_fixture_with(cx, CLASH_LOCAL, CLASH_LIVE, CLASH_OTHER, "phone", "laptop")
+}
+
+/// The clash fixture with chosen texts and sidecar device names: `local` is
+/// this device's pre-merge text (its snapshot `v1`), `live` the merged note
+/// with the pair, `other` the other snapshot's text.
+fn clash_fixture_with<'a>(
+    cx: &'a mut TestAppContext,
+    local: &str,
+    live: &str,
+    other: &str,
+    local_device: &str,
+    other_device: &str,
+) -> (
+    gpui::Entity<crate::app::Workspace>,
+    &'a mut gpui::VisualTestContext,
+    String,
+    String,
+) {
+    let (ws, cx, id, v1, _v2) = two_versions(cx, local, live);
     let internal = ws
         .read_with(cx, |w, _| {
             w.store
@@ -406,7 +425,7 @@ fn clash_fixture(
         &internal,
         &id,
         "md",
-        CLASH_OTHER.as_bytes(),
+        other.as_bytes(),
         1_800_000_002_000,
         20,
         true,
@@ -422,9 +441,9 @@ fn clash_fixture(
         &sidecar,
         serde_json::json!({
             "ts": 1_800_000_002_000u64,
-            "local_device": "phone",
+            "local_device": local_device,
             "local": v1,
-            "other_device": "laptop",
+            "other_device": other_device,
             "other": other_name,
         })
         .to_string()
@@ -613,6 +632,423 @@ fn clash_sentence_steps_out_with_its_label(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
         "# Title\n\nOne stays. Mine sentence. Three stays.\n",
         "the other sentence and the tokens are gone"
+    );
+    set_test_level(None);
+}
+
+/// Round-1 review B1: on the device whose name sorts second ("zeta"), the
+/// canonical pair holds the other device's words first. Keep mine must keep
+/// this device's own (second) version.
+#[gpui::test]
+fn clash_keep_mine_on_the_second_sorted_device_keeps_its_own_words(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let zeta = "# Title\n\nZeta words for the middle paragraph.\n\nTail paragraph stays.\n";
+    let alpha = "# Title\n\nAlpha words for the middle paragraph.\n\nTail paragraph stays.\n";
+    // Canonical order: alpha (first-named) between open and divider.
+    let live = "# Title\n\n<!-- delu-clash -->\nAlpha words for the middle paragraph.\n<!-- delu-clash-also -->\nZeta words for the middle paragraph.\n<!-- /delu-clash -->\n\nTail paragraph stays.\n";
+    let (ws, cx, id, _v1) = clash_fixture_with(cx, zeta, live, alpha, "zeta", "alpha");
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    open_clash_menu(&ws, cx);
+    click_selector(cx, "clash-keep-mine");
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        zeta,
+        "Keep mine keeps this device's (second) version"
+    );
+    set_test_level(None);
+}
+
+/// Round-1 review H1: a pair whose divider was deleted is malformed; it
+/// draws no label and offers no destructive action.
+#[gpui::test]
+fn clash_malformed_pair_draws_no_label(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let live = "# Title\n\n<!-- delu-clash -->\nMine words.\n\nOther words.\n<!-- /delu-clash -->\n\nTail paragraph stays.\n";
+    let (ws, cx, _id, _v1, _v2) = two_versions(
+        cx,
+        "# Title\n\nMine words.\n\nTail paragraph stays.\n",
+        live,
+    );
+    leave_fixture_preview(&ws, cx);
+    draw(cx, &ws, (1280., 800.));
+    assert!(
+        cx.debug_bounds("clash-label-0").is_none(),
+        "a malformed pair offers no label menu"
+    );
+    set_test_level(None);
+}
+
+/// Round-1 review H2: nested pairs label outer, inner and third in
+/// `find_clashes` order, and the third pair's action hits the third pair.
+#[gpui::test]
+fn clash_nested_pairs_label_in_order_and_act_on_the_right_pair(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let live = "<!-- delu-clash -->\nOuter mine.\n<!-- delu-clash -->\nInner mine.\n<!-- delu-clash-also -->\nInner other.\n<!-- /delu-clash -->\n<!-- delu-clash-also -->\nOuter other.\n<!-- /delu-clash -->\n\n<!-- delu-clash -->\nThird mine.\n<!-- delu-clash-also -->\nThird other.\n<!-- /delu-clash -->\n";
+    let (ws, cx, id, _v1, _v2) = two_versions(cx, "Outer mine.\n", live);
+    leave_fixture_preview(&ws, cx);
+    draw(cx, &ws, (1280., 800.));
+    for (ordinal, name) in ["clash-label-0", "clash-label-1", "clash-label-2"]
+        .iter()
+        .enumerate()
+    {
+        assert!(cx.debug_bounds(name).is_some(), "label {ordinal} is drawn");
+    }
+    let live_before = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let label2 = cx.debug_bounds("clash-label-2").expect("third label");
+    cx.simulate_mouse_down(
+        label2.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    click_selector(cx, "clash-keep-mine");
+    draw(cx, &ws, (1280., 800.));
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let expected = live_before.replace(
+        "<!-- delu-clash -->\n\nThird mine.\n\n<!-- delu-clash-also -->\n\nThird other.\n\n<!-- /delu-clash -->",
+        "Third mine.",
+    );
+    assert_eq!(
+        text, expected,
+        "only the third pair resolved, to its first version"
+    );
+    set_test_level(None);
+}
+
+/// Round-1 review H5: after a pair is resolved, its old label rect must not
+/// stay behind as a dead click zone.
+#[gpui::test]
+fn clash_label_bounds_do_not_survive_their_pair(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    open_clash_menu(&ws, cx);
+    click_selector(cx, "clash-keep-mine");
+    draw(cx, &ws, (1280., 800.));
+    let bounds_left = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).clash_bounds.borrow().len())
+            .unwrap_or(0)
+    });
+    assert_eq!(bounds_left, 0, "resolved label bounds are gone");
+    set_test_level(None);
+}
+
+/// Round-1 review M1: the pair sits in the paragraph flow with no extra
+/// space above it; gaps above and below the pair match the paragraph rhythm.
+#[gpui::test]
+fn clash_pair_spacing_matches_the_paragraph_rhythm(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id, _v1) = clash_fixture(cx);
+    draw(cx, &ws, (1280., 800.));
+    let (above, below) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        let bb = ed.block_bounds.borrow();
+        let by_text = |needle: &str| {
+            ed.core
+                .doc
+                .blocks
+                .iter()
+                .find(|b| b.text.plain_text().starts_with(needle))
+                .and_then(|b| bb.get(&b.id).copied())
+                .unwrap_or_else(|| panic!("{needle} laid out"))
+        };
+        let mine = by_text("Local version");
+        let other = by_text("Other version");
+        let tail = by_text("Tail paragraph");
+        let intro = by_text("Title");
+        (
+            f32::from(mine.top() - intro.bottom()),
+            f32::from(tail.top() - other.bottom()),
+        )
+    });
+    assert!(
+        (above - below).abs() <= 3.,
+        "even rhythm around the pair (above {above}, below {below})"
+    );
+    set_test_level(None);
+}
+
+/// Round-1 review M4: a property pair's other value draws in the header
+/// (properties area), not as a body block.
+#[gpui::test]
+fn clash_property_other_value_is_not_a_body_block(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let live = "---\nmood: calm\n---\n<!-- delu-clash -->\nmood: bright\n<!-- /delu-clash -->\n\nBody text.\n";
+    let (ws, cx, _id, _v1, _v2) = two_versions(cx, "---\nmood: calm\n---\n\nBody text.\n", live);
+    leave_fixture_preview(&ws, cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    let entry_h = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        let id = ed
+            .core
+            .doc
+            .blocks
+            .iter()
+            .find(|b| b.text.plain_text().starts_with("mood: bright"))
+            .map(|b| b.id)
+            .expect("the other entry block");
+        ed.block_bounds
+            .borrow()
+            .get(&id)
+            .map(|b| f32::from(b.size.height))
+            .unwrap_or(-1.)
+    });
+    assert!(entry_h <= 0., "the other entry draws nothing in the body");
+    assert!(
+        cx.debug_bounds("clash-label-0").is_some(),
+        "its label draws in the properties area"
+    );
+    set_test_level(None);
+}
+
+/// Round-1 review M6: each pair's label carries its own device (and time)
+/// from the sidecar entry whose local snapshot holds that pair's version.
+#[gpui::test]
+fn clash_labels_carry_their_own_device_per_pair(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let live = "# T\n\n<!-- delu-clash -->\nP1 mine.\n<!-- delu-clash-also -->\nP1 other.\n<!-- /delu-clash -->\n\nMid.\n\n<!-- delu-clash -->\nP2 mine.\n<!-- delu-clash-also -->\nP2 other.\n<!-- /delu-clash -->\n";
+    let round1_local = "# T\n\nP1 mine.\n\nMid.\n\nP2 base.\n";
+    let round2_local = "# T\n\n<!-- delu-clash -->\nP1 mine.\n<!-- delu-clash-also -->\nP1 other.\n<!-- /delu-clash -->\n\nMid.\n\nP2 mine.\n";
+    let (ws, cx, id, v1, _v2) = two_versions(cx, round1_local, live);
+    leave_fixture_preview(&ws, cx);
+    let internal = ws
+        .read_with(cx, |w, _| {
+            w.store
+                .file_path(&id)
+                .and_then(|p| p.parent().map(|r| r.join(delu_doc::store::INTERNAL)))
+        })
+        .expect("note file path");
+    let snap = |text: &str, ts: u64| -> String {
+        let before: std::collections::HashSet<String> =
+            delu_doc::versions::list(&internal, &id, false)
+                .iter()
+                .map(|v| v.name.clone())
+                .collect();
+        delu_doc::versions::snapshot_bytes(&internal, &id, "md", text.as_bytes(), ts, 20, true)
+            .expect("snapshot written");
+        delu_doc::versions::list(&internal, &id, false)
+            .into_iter()
+            .find(|v| !before.contains(&v.name))
+            .expect("the new snapshot")
+            .name
+    };
+    let other1 = snap("# T\n\nP1 other.\n\nMid.\n\nP2 base.\n", 1_700_000_000_000);
+    let round2_name = snap(round2_local, 1_800_000_001_000);
+    let other2 = snap(
+        "# T\n\n<!-- delu-clash -->\nP1 mine.\n<!-- delu-clash-also -->\nP1 other.\n<!-- /delu-clash -->\n\nMid.\n\nP2 other.\n",
+        1_800_000_002_000,
+    );
+    let sidecar = internal.join("history").join(&id).join("clash-pairs.jsonl");
+    let line = |ts: u64, local: &str, other: &str, other_device: &str| {
+        serde_json::json!({
+            "ts": ts,
+            "local_device": "phone",
+            "local": local,
+            "other_device": other_device,
+            "other": other,
+        })
+        .to_string()
+    };
+    std::fs::write(
+        &sidecar,
+        format!(
+            "{}\n{}\n",
+            line(1_700_000_000_000, &v1, &other1, "laptop"),
+            line(1_800_000_002_000, &round2_name, &other2, "pixel"),
+        ),
+    )
+    .unwrap();
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    let devices = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .clash_info
+            .devices
+            .clone()
+    });
+    assert_eq!(
+        devices,
+        ["laptop".to_string(), "pixel".to_string()],
+        "each label names its own other device"
+    );
+    set_test_level(None);
+}
+
+/// Round-1 review H3: a Review save that takes only a hunk outside the
+/// clash must not duplicate text into the clash span.
+#[gpui::test]
+fn clash_review_save_ignores_hunks_outside_the_clash(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let local = "# T\n\nP1 base.\n\nMid.\n\nP3 mine.\n";
+    let other = "# T\n\nP1 other edit.\n\nMid.\n\nP3 other.\n";
+    let live = "# T\n\nP1 other edit.\n\nMid.\n\n<!-- delu-clash -->\nP3 mine.\n<!-- delu-clash-also -->\nP3 other.\n<!-- /delu-clash -->\n";
+    let (ws, cx, id, _v1) = clash_fixture_with(cx, local, live, other, "phone", "laptop");
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let live = w.store.current_text(&id).unwrap();
+            let pair = delu_sync::find_clashes(&live)
+                .into_iter()
+                .next()
+                .expect("the pair");
+            w.open_clash_pick(pair, window, cx);
+        });
+    });
+    draw(cx, &ws, (1280., 800.));
+    // Take only the clean P1 hunk (outside the clash span).
+    let p1_hunks: Vec<delu_sync::HunkId> = ws.read_with(cx, |w, _cx| {
+        let pick = w
+            .history
+            .as_ref()
+            .and_then(|h| h.pick.as_ref())
+            .expect("the pick");
+        pick.hunks
+            .as_slice()
+            .iter()
+            .filter(|h| {
+                pick.b_text
+                    .get(h.b.clone())
+                    .is_some_and(|s| s.contains("base"))
+            })
+            .map(|h| h.id)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect()
+    });
+    assert!(!p1_hunks.is_empty(), "the outside hunk exists");
+    cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            for h in &p1_hunks {
+                w.toggle_pick_hunk(*h, cx);
+            }
+        });
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.save_pick(window, cx));
+    });
+    draw(cx, &ws, (1280., 800.));
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    assert_eq!(
+        text.matches("P1 other edit.").count(),
+        1,
+        "the clean edit is not duplicated: {text:?}"
+    );
+    assert!(text.contains("P3 mine."), "mine kept: {text:?}");
+    assert!(
+        !text.contains("P3 other."),
+        "other not spliced in: {text:?}"
+    );
+    assert!(!text.contains("delu-clash"), "tokens resolved: {text:?}");
+    set_test_level(None);
+}
+
+/// Round-1 review M8: Undo after typing must snapshot the typing first.
+#[gpui::test]
+fn clash_undo_snapshots_typing_done_after_the_action(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    let live_before = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    draw(cx, &ws, (1280., 800.));
+    open_clash_menu(&ws, cx);
+    click_selector(cx, "clash-keep-mine");
+    draw(cx, &ws, (1280., 800.));
+    // Type after the action (not yet flushed to disk).
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = &w.editor {
+                ed.update(cx, |e, cx| {
+                    let last = e.core.doc.blocks.last().expect("a block").id;
+                    let n = e.core.len_of(last);
+                    e.core.sel = delu_doc::editor::core::Selection::caret(
+                        delu_doc::editor::core::Pos::new(last, n),
+                    );
+                    e.core.insert_text("ZZZ");
+                    e.changed(window, cx);
+                });
+            }
+        });
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.undo_clash_text(&id, &live_before, window, cx));
+    });
+    let internal = ws
+        .read_with(cx, |w, _| {
+            w.store
+                .file_path(&id)
+                .and_then(|p| p.parent().map(|r| r.join(delu_doc::store::INTERNAL)))
+        })
+        .expect("note file path");
+    let typed_kept = delu_doc::versions::list(&internal, &id, false)
+        .iter()
+        .any(|v| {
+            delu_doc::versions::read_bytes(&internal, &id, &v.name, false)
+                .map(|b| String::from_utf8_lossy(&b).contains("ZZZ"))
+                .unwrap_or(false)
+        });
+    assert!(
+        typed_kept,
+        "the typing after the action is in the History snapshot undo writes"
+    );
+    set_test_level(None);
+}
+
+/// Round-1 review M2: the label menu drives from the keyboard — Tab into
+/// the pair focuses its label, Enter opens, arrows move, Enter chooses.
+#[gpui::test]
+fn clash_label_menu_drives_from_the_keyboard(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    // Caret in this device's paragraph.
+    cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = &w.editor {
+                ed.update(cx, |e, _cx| {
+                    let id = e
+                        .core
+                        .doc
+                        .blocks
+                        .iter()
+                        .find(|b| b.text.plain_text().starts_with("Local version"))
+                        .expect("mine block")
+                        .id;
+                    e.core.sel = delu_doc::editor::core::Selection::caret(
+                        delu_doc::editor::core::Pos::new(id, 0),
+                    );
+                });
+            }
+        });
+    });
+    draw(cx, &ws, (1280., 800.));
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    assert!(
+        cx.debug_bounds("clash-keep-mine").is_some(),
+        "Enter on the label opened the menu"
+    );
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        CLASH_OTHER,
+        "Down + Enter chose Use this one"
     );
     set_test_level(None);
 }

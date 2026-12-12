@@ -53,11 +53,14 @@ fn blocks(f: impl FnOnce()) -> u64 {
 
 #[test]
 fn hot_path_allocations_stay_exact() {
-    // Pinned from the measured run (ALLOC line below): parse 30, units 2, char 10, word 11.
+    // Pinned from the measured run (ALLOC line below): parse 30, units 2, char 13, word 14.
+    // Typing +3 vs the pre-clash pin: the clash-token clamp on the keystroke
+    // path (round-1 review H4) looks the caret block up by path twice (head
+    // and anchor) plus once in the deletion guard.
     const PARSE_BLOCKS: u64 = 30;
     const UNITS_BLOCKS: u64 = 2;
-    const TYPE_CHAR_BLOCKS: u64 = 10;
-    const TYPE_WORD_BLOCKS: u64 = 11;
+    const TYPE_CHAR_BLOCKS: u64 = 13;
+    const TYPE_WORD_BLOCKS: u64 = 14;
 
     let doc = parse_file(TEXT, "Notes", None);
     assert!(!doc.blocks.is_empty(), "fixture parses to blocks");

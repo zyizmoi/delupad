@@ -1017,36 +1017,40 @@ impl Editor {
         let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
         let rule = crate::delu_theme::color(crate::delu_theme::Token::Rule);
         let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
-        let rows: [(ClashChoice, &str, &str, &str); 4] = [
+        let rows: [(ClashChoice, &str, &str, &str, &str); 4] = [
             (
                 ClashChoice::KeepMine,
                 "Keep mine",
                 "your words stay",
+                "Your words stay; the other goes to History",
                 "clash-keep-mine",
             ),
             (
                 ClashChoice::UseThisOne,
                 "Use this one",
                 "version below stays",
+                "The version below stays; yours goes to History",
                 "clash-use-this-one",
             ),
             (
                 ClashChoice::KeepBoth,
                 "Keep both",
                 "both stay",
+                "Both versions stay, one after the other",
                 "clash-keep-both",
             ),
             (
                 ClashChoice::Review,
                 "Review…",
                 "pick words and sentences",
+                "Pick words and sentences from both",
                 "clash-review",
             ),
         ];
         let act = |choice: ClashChoice| {
-            cx.listener(move |e: &mut Editor, _: &MouseDownEvent, _, cx| {
+            cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                e.clash_menu_choose(ordinal, choice, cx);
+                e.clash_menu_choose(ordinal, choice, window, cx);
             })
         };
         let make_close = || {
@@ -1059,10 +1063,10 @@ impl Editor {
         if self.phone {
             let info = &self.clash_info;
             let quote = info.other_texts.get(ordinal).cloned().unwrap_or_default();
-            let sub_line = if info.rel.is_empty() {
+            let sub_line = if info.rel_at(ordinal).is_empty() {
                 "from another device".to_string()
             } else {
-                format!("{} · from another device", info.rel)
+                format!("{} · from another device", info.rel_at(ordinal))
             };
             let mut sheet = div()
                 .flex()
@@ -1093,7 +1097,7 @@ impl Editor {
                         .text_size(px(17.))
                         .font_weight(gpui::FontWeight(700.))
                         .text_color(ink)
-                        .child(format!("Also from {}", info.device)),
+                        .child(format!("Also from {}", info.device_at(ordinal))),
                 )
                 .child(
                     div()
@@ -1117,11 +1121,12 @@ impl Editor {
                 );
             }
             let mut rows_el = div().flex().flex_col().mt(px(8.)).w_full();
-            for (idx, (choice, title, sub, dbg)) in rows.iter().enumerate() {
+            for (idx, (choice, title, _sub, phone_sub, dbg)) in rows.iter().enumerate() {
                 let dbg = *dbg;
                 rows_el = rows_el.child(
                     div()
                         .id(("clash-sheet-row", idx))
+                        .role(Role::Button)
                         .debug_selector(move || dbg.to_string())
                         .flex()
                         .items_center()
@@ -1149,7 +1154,7 @@ impl Editor {
                                         .mt(px(1.))
                                         .text_size(px(12.5))
                                         .text_color(ink3)
-                                        .child(sub.to_string()),
+                                        .child(phone_sub.to_string()),
                                 ),
                         )
                         .child(
@@ -1164,6 +1169,7 @@ impl Editor {
             sheet = sheet.child(rows_el).child(
                 div()
                     .id("clash-sheet-cancel")
+                    .role(Role::Button)
                     .debug_selector(|| "clash-cancel".to_string())
                     .flex()
                     .items_center()
@@ -1212,8 +1218,11 @@ impl Editor {
                 }
             })
         };
-        let mut m = Popover::new("clash-menu").menu().w(px(252.));
-        for (idx, (choice, title, sub, dbg)) in rows.iter().enumerate() {
+        let mut m = Popover::new("clash-menu")
+            .menu()
+            .w(px(252.))
+            .role(Role::Menu);
+        for (idx, (choice, title, sub, _phone_sub, dbg)) in rows.iter().enumerate() {
             if idx == 3 {
                 m = m.child(div().h(px(1.)).bg(rule).mx(px(10.)).my(px(5.)));
             }
@@ -1222,6 +1231,7 @@ impl Editor {
                 div()
                     .id(("clash-menu-row", idx))
                     .debug_selector(move || dbg.to_string())
+                    .role(Role::MenuItem)
                     .flex()
                     .items_center()
                     .gap(px(10.))
