@@ -48,6 +48,7 @@ fn a_server_that_is_not_ssh_never_syncs() {
     let ctx = SyncContext {
         now_secs: 1_796_000_000,
         date: "2026-12-04",
+        on_clash: None,
     };
     let res = vault.sync(&Credentials::agent(), &ctx);
     server.join().unwrap();

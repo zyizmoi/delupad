@@ -107,7 +107,7 @@ pub(crate) enum ItemKind {
     Kept,
 }
 
-/// A note (or file) that needs a look, for the banner and the merge view.
+/// A note (or file) that needs a look, for the status line and the Review entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Item {
     /// The file, relative to the library.
@@ -131,13 +131,37 @@ pub(crate) fn notices_from(report: &delu_git::SyncReport) -> Vec<Item> {
         .collect()
 }
 
-/// The banner's sentence for `n` things.
-pub(crate) fn banner_text(n: usize) -> String {
-    match n {
-        0 => String::new(),
-        1 => "1 note was changed on two devices. Both versions are kept.".to_owned(),
-        n => format!("{n} notes were changed on two devices. Both versions are kept."),
+/// The status line's sentence for one sync round's outcomes, as facts (§7):
+/// clash merges, binary files kept both ways, and edits that beat deletes.
+/// Empty when the round has nothing to tell.
+pub(crate) fn outcome_sentence(
+    clashes: usize,
+    binary_copies: usize,
+    kept_after_delete: usize,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if clashes == 1 {
+        parts.push("Merged a note changed on two devices. Both versions kept.".to_owned());
+    } else if clashes > 1 {
+        parts.push(format!(
+            "Merged {clashes} notes changed on two devices. Both versions kept."
+        ));
     }
+    if binary_copies == 1 {
+        parts.push("Kept both versions of a file; the other copy is beside it.".to_owned());
+    } else if binary_copies > 1 {
+        parts.push(format!(
+            "Kept both versions of {binary_copies} files; the other copies are beside them."
+        ));
+    }
+    if kept_after_delete == 1 {
+        parts.push("Kept a note edited on the other device and deleted here.".to_owned());
+    } else if kept_after_delete > 1 {
+        parts.push(format!(
+            "Kept {kept_after_delete} notes edited on the other device and deleted here."
+        ));
+    }
+    parts.join(" ")
 }
 
 #[cfg(test)]
@@ -199,10 +223,25 @@ mod tests {
     }
 
     #[test]
-    fn the_banner_counts() {
-        assert_eq!(banner_text(0), "");
-        assert!(banner_text(1).starts_with("1 note was"));
-        assert!(banner_text(3).starts_with("3 notes were"));
+    fn the_outcome_sentence_tells_each_fact_once() {
+        assert_eq!(outcome_sentence(0, 0, 0), "");
+        assert_eq!(
+            outcome_sentence(1, 0, 0),
+            "Merged a note changed on two devices. Both versions kept."
+        );
+        assert_eq!(
+            outcome_sentence(0, 1, 0),
+            "Kept both versions of a file; the other copy is beside it."
+        );
+        assert_eq!(
+            outcome_sentence(0, 0, 1),
+            "Kept a note edited on the other device and deleted here."
+        );
+        assert_eq!(
+            outcome_sentence(2, 0, 1),
+            "Merged 2 notes changed on two devices. Both versions kept. \
+             Kept a note edited on the other device and deleted here."
+        );
     }
 
     #[cfg(not(target_family = "wasm"))]

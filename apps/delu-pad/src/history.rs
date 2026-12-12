@@ -58,6 +58,8 @@ pub struct HistoryView {
     /// The drawer face is up (it hides while the pick view replaces the
     /// page, so the pick toolbar is not under it).
     pub drawer_open: bool,
+    /// The live note holds a clash pair or a legacy callout (set when the drawer opens).
+    pub clash_here: bool,
     /// Snapshots that failed to parse: dimmed ticks, never chosen.
     pub unreadable: HashSet<String>,
 }
@@ -493,6 +495,13 @@ impl Workspace {
             .map(|v| v.name.clone())
             .collect();
         let first = versions.first().map(|v| v.name.clone());
+        let clash_here = self
+            .store
+            .file_path(id)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .is_some_and(|t| {
+                !delu_sync::find_clashes(&t).is_empty() || !delu_sync::find_conflicts(&t).is_empty()
+            });
         self.history = Some(HistoryView {
             id: id.to_string(),
             versions,
@@ -507,6 +516,7 @@ impl Workspace {
             scrub_pair: None,
             pick: None,
             drawer_open: true,
+            clash_here,
             scrub_dragging: false,
             unreadable,
         });
@@ -1682,6 +1692,13 @@ impl Workspace {
             .on_click(cx.listener(|w, _, window, cx| w.restore_selected(window, cx)))
             .debug_name("history-restore")
             .into_any_element();
+        let make_review = || {
+            Button::outline("history-review-clash")
+                .sized(ButtonSize::Tool)
+                .label(crate::settings::tr("复查此次合并", "Review this merge"))
+                .on_click(cx.listener(|w, _, window, cx| w.sync_review_merge(window, cx)))
+                .into_any_element()
+        };
         let title_el = div()
             .flex_none()
             .text_size(px(12.))
@@ -1761,6 +1778,7 @@ impl Workspace {
                         pick_btn,
                         restore,
                     ]))
+                    .when(h.clash_here, |d| d.child(make_review()))
                     .into_any_element(),
             );
         }
@@ -1782,6 +1800,7 @@ impl Workspace {
                 .child(delta_el)
                 .child(div().flex_1())
                 .children([show_changes, back_now, pick_btn, restore])
+                .when(h.clash_here, |d| d.child(make_review()))
                 .into_any_element(),
         )
     }

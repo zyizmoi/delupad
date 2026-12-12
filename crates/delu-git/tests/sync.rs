@@ -17,6 +17,7 @@ fn ctx(now: i64) -> SyncContext<'static> {
     SyncContext {
         now_secs: 1_796_000_000 + now,
         date: DATE,
+        on_clash: None,
     }
 }
 

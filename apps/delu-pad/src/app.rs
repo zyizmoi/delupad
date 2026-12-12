@@ -5099,7 +5099,6 @@ impl Workspace {
                         .children(ghost)
                 })
                 .children(self.render_history_banner(window, cx))
-                .children(self.sync_banner(cx))
                 .children(self.consent_banner(cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
@@ -5225,7 +5224,6 @@ impl Workspace {
             View::Pinned => self.render_pinned_page(cx),
         };
         let move_dlg = self.render_move_dialog(cx);
-        let sync_dlg = self.sync_merge_dialog(cx);
         let refused_dlg = self.render_refused_dialog(cx);
         let export_md = self.render_export_md(cx);
         let import_apps = self.render_import_apps(cx);
@@ -5990,7 +5988,6 @@ impl Workspace {
             .children(font_menu)
             .children(confirm)
             .children(move_dlg)
-            .children(sync_dlg)
             .children(refused_dlg)
             .children(export_md)
             .children(import_apps)

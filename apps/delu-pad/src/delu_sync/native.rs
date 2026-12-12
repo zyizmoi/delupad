@@ -12,13 +12,13 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::Context;
 
+use super::EmbedPhase;
 use super::embed::{self, HttpFetch, MODEL_FILES};
 use super::engine::{self, Target};
 use super::focus::{CatchUp, FocusStamps, Stamps};
 use super::model::{Item, ItemKind, Status, notices_from};
 use super::prefs;
 use super::watch::LibraryWatch;
-use super::{Choice, EmbedPhase, MergeView};
 use crate::app::Workspace;
 use crate::delu_reader::bridge::drive;
 
@@ -27,8 +27,6 @@ use crate::delu_reader::bridge::drive;
 const RETRY: Duration = Duration::from_secs(1);
 /// After a sync, our own checkout shows up as edits for a moment; they are not edits.
 const SETTLE_MS: u64 = 3_000;
-/// Longest text shown in a pane of the merge view.
-const SHOWN_CHARS: usize = 3_000;
 
 /// Where the access token lives: the system keychain, or (with no keychain) this session only.
 pub(crate) struct Secrets {
@@ -277,7 +275,6 @@ impl Workspace {
             .items
             .iter()
             .chain(&self.sync.notices)
-            .filter(|i| !self.sync.ignored.contains(i))
             .cloned()
             .collect()
     }
@@ -505,10 +502,6 @@ impl Workspace {
                 w.sync.items.sort_by(|a, b| a.path.cmp(&b.path));
                 w.sync.items.dedup();
                 if w.sync.items != before {
-                    w.sync.banner_hidden = false;
-                    if let Some(m) = w.sync.merge.take() {
-                        w.sync.merge = w.sync_open_at(m.pos.saturating_sub(1));
-                    }
                     cx.notify();
                 }
             });
@@ -545,10 +538,6 @@ impl Workspace {
                 w.sync.native.focus.scanned(crate::time::now_ms(), stamps);
                 if w.sync.items != found {
                     w.sync.items = found;
-                    w.sync.banner_hidden = false;
-                }
-                if let Some(m) = w.sync.merge.take() {
-                    w.sync.merge = w.sync_open_at(m.pos.saturating_sub(1));
                 }
                 cx.notify();
             });
@@ -598,6 +587,7 @@ impl Workspace {
         n.running = true;
         n.debounce.committed();
         self.sync.status = Status::Syncing;
+        self.sync.outcome = None;
         let at = now_secs();
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -626,7 +616,24 @@ impl Workspace {
                 let _ = prefs::update(|p| p.last_sync_secs = at);
                 self.sync.status = Status::Synced(at);
                 self.sync.notices = notices_from(&report);
-                self.sync.banner_hidden = false;
+                let outcome = super::model::outcome_sentence(
+                    report.clashes.len(),
+                    report
+                        .conflicts
+                        .iter()
+                        .filter(|c| c.kind == delu_git::ConflictKind::FileEditedOnBoth)
+                        .count(),
+                    report
+                        .conflicts
+                        .iter()
+                        .filter(|c| c.kind == delu_git::ConflictKind::EditedAndDeleted)
+                        .count(),
+                );
+                self.sync.outcome = if outcome.is_empty() {
+                    None
+                } else {
+                    Some(outcome)
+                };
                 self.sync.native.debounce = CommitDebounce::default();
                 // A fast-forward's files are listed before the count, the rows and the
                 // Settings line read them (§5), including one the library cannot read.
@@ -877,84 +884,60 @@ impl Workspace {
         .detach();
     }
 
-    // ---- the merge view
+    // ---- review entry
 
-    /// Opens the merge view on the first thing that needs a look.
-    pub(crate) fn sync_open_merge(&mut self, cx: &mut Context<Self>) {
-        self.sync.merge = self.sync_open_at(0);
-        cx.notify();
-    }
-
-    pub(crate) fn sync_close_merge(&mut self, cx: &mut Context<Self>) {
-        self.sync.merge = None;
-        cx.notify();
-    }
-
-    /// Loads item `i` (or the last one) for display; `None` when nothing is left.
-    pub(crate) fn sync_open_at(&self, i: usize) -> Option<MergeView> {
-        let items = self.sync_items();
-        let total = items.len();
-        let item = items.get(i.min(total.saturating_sub(1)))?.clone();
-        let root = self.sync_library_root()?;
-        Some(load_view(
-            &root,
-            item,
-            i.min(total.saturating_sub(1)) + 1,
-            total,
-        ))
-    }
-
-    pub(crate) fn sync_skip(&mut self, cx: &mut Context<Self>) {
-        if let Some(m) = &self.sync.merge {
-            let next = if m.pos >= m.total { 0 } else { m.pos };
-            self.sync.merge = self.sync_open_at(next);
-        }
-        cx.notify();
-    }
-
-    /// Applies the person's choice to the item on screen.
-    pub(crate) fn sync_choose(&mut self, choice: Choice, cx: &mut Context<Self>) {
-        let Some(view) = self.sync.merge.clone() else {
-            return;
+    /// Whether the open note currently holds a clash pair or a legacy callout.
+    fn current_has_clash(&self) -> bool {
+        let Some(id) = self.current.as_ref() else {
+            return false;
         };
-        let Some(root) = self.sync_library_root() else {
+        self.store
+            .file_path(id)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .is_some_and(|t| {
+                !delu_sync::find_clashes(&t).is_empty() || !delu_sync::find_conflicts(&t).is_empty()
+            })
+    }
+
+    /// The newest device-labelled snapshot of `id`, if the clash snapshots are there.
+    fn newest_clash_snapshot(&self, id: &str) -> Option<String> {
+        self.store
+            .versions(id)
+            .into_iter()
+            .find(|v| v.label.is_some())
+            .map(|v| v.name)
+    }
+
+    /// Review entry (§7): open History on the open note's clash, previewing the
+    /// newest labelled snapshot (the other device's version snapped at apply).
+    pub(crate) fn sync_review_merge(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else {
             return;
         };
         if !self.flush(cx) {
             return;
         }
-        match apply_choice(&root, &view.item, choice) {
-            Ok(Applied::Changed) => {
-                self.sync.items.retain(|i| i != &view.item);
-                // A callout note may hold another; the scan finds out.
-                self.sync_rescan_soon(cx);
-                self.refresh_external(None, cx);
-            }
-            Ok(Applied::Ignored) => {
-                self.sync.notices.retain(|i| i != &view.item);
-                self.sync.ignored.push(view.item.clone());
-            }
-            Err(e) => {
-                if let Some(m) = self.sync.merge.as_mut() {
-                    m.error = Some(e);
-                }
-                cx.notify();
-                return;
-            }
+        if !self.current_has_clash() {
+            self.show_toast("No clash to review in this note.", cx);
+            return;
         }
-        self.sync.merge = self.sync_open_at(view.pos.saturating_sub(1));
-        cx.notify();
+        self.open_history(&id, window, cx);
+        if let Some(name) = self.newest_clash_snapshot(&id) {
+            self.preview_version(&name, window, cx);
+        }
     }
 
-    fn sync_rescan_soon(&mut self, cx: &mut Context<Self>) {
-        self.sync.native.scanning = false;
-        self.sync.native.scanned_for = None;
-        let _ = cx;
-    }
-
-    pub(crate) fn sync_dismiss_banner(&mut self, cx: &mut Context<Self>) {
-        self.sync.banner_hidden = true;
-        cx.notify();
+    /// Top-bar / Settings entry: review when the open note has a clash, else sync now.
+    pub(crate) fn sync_review_first_item(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_has_clash() {
+            self.sync_review_merge(window, cx);
+        } else {
+            self.sync_run(cx);
+        }
     }
 
     /// Settings: turns sync on for the library the person is in, or off.
@@ -990,121 +973,9 @@ impl Workspace {
     }
 }
 
-enum Applied {
-    Changed,
-    Ignored,
-}
-
-fn clip(s: &str) -> String {
-    if s.chars().count() <= SHOWN_CHARS {
-        return s.to_owned();
-    }
-    let mut out: String = s.chars().take(SHOWN_CHARS).collect();
-    out.push('\u{2026}');
-    out
-}
-
-/// Reads what the merge view shows for `item`.
-pub(crate) fn load_view(root: &std::path::Path, item: Item, pos: usize, total: usize) -> MergeView {
-    let read = |rel: &str| {
-        std::fs::read_to_string(root.join(rel)).map_err(|e| format!("Could not read {rel}: {e}"))
-    };
-    let (left, right, error) = match &item.kind {
-        ItemKind::Callouts => match read(&item.path) {
-            Ok(t) => match delu_sync::find_conflicts(&t).into_iter().next() {
-                Some(c) => (
-                    ("This device", clip(&c.ours)),
-                    ("Other device", clip(&c.theirs)),
-                    None,
-                ),
-                None => (
-                    ("This device", String::new()),
-                    ("Other device", String::new()),
-                    Some("No conflict is left in this note.".to_owned()),
-                ),
-            },
-            Err(e) => (
-                ("This device", String::new()),
-                ("Other device", String::new()),
-                Some(e),
-            ),
-        },
-        ItemKind::Copy { copy } => match (read(&item.path), read(copy)) {
-            (Ok(a), Ok(b)) => (
-                ("This note", clip(&a)),
-                ("The other version", clip(&b)),
-                None,
-            ),
-            (Err(e), _) | (_, Err(e)) => (
-                ("This note", String::new()),
-                ("The other version", String::new()),
-                Some(e),
-            ),
-        },
-        // The file is not text: there is nothing to show side by side, the card explains.
-        ItemKind::NotUtf8 { .. } => (("", String::new()), ("", String::new()), None),
-        ItemKind::Kept => (("Kept", String::new()), ("", String::new()), None),
-    };
-    MergeView {
-        item,
-        left,
-        right,
-        pos,
-        total,
-        error,
-    }
-}
-
-/// Carries out a choice on disk. Callout: the first callout in the note is replaced. Copy: "this"
-/// keeps the note and removes the copy, "other" puts the copy's text in the note and removes it,
-/// "both" leaves them and stops asking.
-fn apply_choice(root: &std::path::Path, item: &Item, choice: Choice) -> Result<Applied, String> {
-    let path = root.join(&item.path);
-    match &item.kind {
-        ItemKind::Callouts => {
-            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-            let found = delu_sync::find_conflicts(&text);
-            let c = found.first().ok_or("No conflict is left in this note.")?;
-            let keep = match choice {
-                Choice::This => delu_sync::Keep::ThisDevice,
-                Choice::Other => delu_sync::Keep::OtherDevice,
-                Choice::Both => delu_sync::Keep::Both,
-            };
-            delu_doc::vfs::write_atomic(&path, delu_sync::resolve_conflict(&text, c, keep))
-                .map_err(|e| e.to_string())?;
-            Ok(Applied::Changed)
-        }
-        ItemKind::Copy { copy } => {
-            let copy_path = root.join(copy);
-            match choice {
-                Choice::Both => Ok(Applied::Ignored),
-                Choice::This => {
-                    std::fs::remove_file(&copy_path).map_err(|e| e.to_string())?;
-                    Ok(Applied::Changed)
-                }
-                Choice::Other => {
-                    let theirs = std::fs::read(&copy_path).map_err(|e| e.to_string())?;
-                    delu_doc::vfs::write_atomic(&path, theirs).map_err(|e| e.to_string())?;
-                    std::fs::remove_file(&copy_path).map_err(|e| e.to_string())?;
-                    Ok(Applied::Changed)
-                }
-            }
-        }
-        // Every choice only dismisses: the original is not text, and the copy stays on disk.
-        ItemKind::NotUtf8 { .. } => Ok(Applied::Ignored),
-        ItemKind::Kept => Ok(Applied::Ignored),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("delu-merge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
 
     #[test]
     fn an_idle_app_has_no_timer() {
@@ -1136,89 +1007,6 @@ mod tests {
         assert_eq!(next_wait(&long, 20_000, 0, false, false), None);
         // Due but not run (a failed flush): retry on a slow cadence, never a spin.
         assert_eq!(next_wait(&long, 500_000, 0, false, true), Some(RETRY));
-    }
-
-    #[test]
-    fn choices_on_a_callout_note_rewrite_it_as_a_plain_note() {
-        let d = temp();
-        // A legacy callout note (new merges write clash pairs; the merge view
-        // still resolves these, sync-no-conflicts §6).
-        let merged = "# T\n\n> [!conflict] Edited on two devices\n> Keep the version you want, then delete the other one and this callout.\n>\n> **This device**\n>\n> Ours.\n>\n> **Other device**\n>\n> Theirs.\n";
-        std::fs::write(d.join("T.md"), merged).unwrap();
-        let item = Item {
-            path: "T.md".into(),
-            kind: ItemKind::Callouts,
-        };
-        let v = load_view(&d, item.clone(), 1, 1);
-        assert_eq!(
-            (v.left.1.as_str(), v.right.1.as_str()),
-            ("Ours.", "Theirs.")
-        );
-        assert!(matches!(
-            apply_choice(&d, &item, Choice::Both),
-            Ok(Applied::Changed)
-        ));
-        assert_eq!(
-            std::fs::read_to_string(d.join("T.md")).unwrap(),
-            "# T\n\nOurs.\n\nTheirs.\n"
-        );
-        assert!(
-            apply_choice(&d, &item, Choice::This).is_err(),
-            "nothing is left to choose"
-        );
-        let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn choices_on_a_conflict_copy() {
-        let d = temp();
-        std::fs::write(d.join("N.md"), "mine").unwrap();
-        std::fs::write(d.join("N (conflict 2026-12-04 laptop).md"), "theirs").unwrap();
-        let item = Item {
-            path: "N.md".into(),
-            kind: ItemKind::Copy {
-                copy: "N (conflict 2026-12-04 laptop).md".into(),
-            },
-        };
-        assert!(matches!(
-            apply_choice(&d, &item, Choice::Both),
-            Ok(Applied::Ignored)
-        ));
-        assert!(d.join("N (conflict 2026-12-04 laptop).md").exists());
-        assert!(matches!(
-            apply_choice(&d, &item, Choice::Other),
-            Ok(Applied::Changed)
-        ));
-        assert_eq!(std::fs::read_to_string(d.join("N.md")).unwrap(), "theirs");
-        assert!(!d.join("N (conflict 2026-12-04 laptop).md").exists());
-        let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn choices_on_a_copy_beside_a_non_utf8_original_write_nothing() {
-        let d = temp();
-        let bytes = [0xff, 0xfe, b'O', 0, b'u', 0, b'r', 0, b's', 0];
-        std::fs::create_dir_all(d.join("Essays")).unwrap();
-        std::fs::write(d.join("Essays/N.md"), bytes).unwrap();
-        std::fs::write(d.join("Essays/N (conflict 2026-12-04 laptop).md"), "theirs").unwrap();
-        let item = Item {
-            path: "Essays/N.md".into(),
-            kind: ItemKind::NotUtf8 {
-                copy: "Essays/N (conflict 2026-12-04 laptop).md".into(),
-            },
-        };
-        let v = load_view(&d, item.clone(), 1, 1);
-        assert_eq!((v.left.1.as_str(), v.right.1.as_str()), ("", ""));
-        assert_eq!(v.error, None);
-        for choice in [Choice::This, Choice::Other, Choice::Both] {
-            assert!(
-                matches!(apply_choice(&d, &item, choice), Ok(Applied::Ignored)),
-                "{choice:?}"
-            );
-            assert_eq!(std::fs::read(d.join("Essays/N.md")).unwrap(), bytes);
-            assert!(d.join("Essays/N (conflict 2026-12-04 laptop).md").exists());
-        }
-        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
