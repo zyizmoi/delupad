@@ -27,6 +27,7 @@ use ed25519_dalek::SigningKey;
 
 use crate::error::Error;
 use crate::hash::to_hex;
+use crate::hash::{b64_decode, b64_encode, sha256};
 use crate::keys::{sign_bytes, verify_bytes};
 
 /// The nonce header value for 16 random bytes: base64url without padding.

@@ -266,6 +266,9 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
     } else {
         head_eol(po.layout)
     }
+    .as_str()
+    .to_string();
+    let mut conflicts = property_callouts(&mut text, &mut head_open, key_conflicts, po.layout);
     let body_eol = po.layout.neighbour_eol(po.layout.body_start.0);
     let chunks = merge3(&pb.segments, &po.segments, &pt.segments);
     for (n, chunk) in chunks.iter().enumerate() {

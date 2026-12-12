@@ -166,7 +166,12 @@ pub(crate) fn tokens(s: &str) -> Vec<&str> {
 /// [`crate::MAX_TOKENS`] tokens, where the quadratic word diff would run over a whole
 /// note — the caller then falls back to a block-level conflict (B10 C03-06).
 pub(crate) fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
-    let chunks = merge3(&tokens(base), &tokens(ours), &tokens(theirs));
+    let (bt, ot, tt) = (tokens(base), tokens(ours), tokens(theirs));
+    if bt.len() > crate::MAX_TOKENS || ot.len() > crate::MAX_TOKENS || tt.len() > crate::MAX_TOKENS
+    {
+        return None;
+    }
+    let chunks = merge3(&bt, &ot, &tt);
     let mut out = String::new();
     for c in chunks {
         match c {
