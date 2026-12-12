@@ -1453,6 +1453,7 @@ impl Workspace {
         let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
             return;
         };
+        crate::logging::write("Delu Sync add-device tapped");
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc();
         let config = self.dsync_config(None);
