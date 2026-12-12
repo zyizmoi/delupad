@@ -210,7 +210,7 @@ impl HttpClient for FakeHttp {
                 handle(
                     store,
                     config,
-                    &delu_sync_server::Request {
+                    delu_sync_server::Request {
                         method,
                         path: path.clone(),
                         headers: request.headers,

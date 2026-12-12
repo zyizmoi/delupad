@@ -216,6 +216,16 @@ steps:
     depends: clippy
     run: 'scripts/xtask.sh core-wasm clippy'
 
+  # Both sync-server adapters compile and test here: the axum feature
+  # gates four adapter tests + the binary, the worker feature is the
+  # wasm32 Worker build. Default features alone would compile neither
+  # (slice-5 review M2). The local-workerd conformance run is manual
+  # (needs worker-build + wrangler): 'just sync-worker'.
+  - name: sync-server-adapters
+    description: delu-sync-server axum tests plus clippy (default, axum, worker/wasm32) with -D warnings
+    depends: clippy
+    run: 'cargo test -p delu-sync-server --features axum && cargo clippy -p delu-sync-server --all-targets -- -D warnings && cargo clippy -p delu-sync-server --features axum --all-targets -- -D warnings && cargo clippy -p delu-sync-server --features worker --target wasm32-unknown-unknown --all-targets -- -D warnings'
+
   - name: evals
     description: delu-evals mock run against the committed baseline
     depends: clippy

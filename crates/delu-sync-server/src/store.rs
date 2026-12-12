@@ -132,14 +132,18 @@ pub struct PairingRecord {
     pub state: PairingState,
 }
 
-/// Outcome of a create-only blob put (§7.5).
+/// Outcome of a create-only blob put (§7.5). Blob bytes are **staged**
+/// first (`CreatedPending`/`ExistsPending`) and become visible only at
+/// [`Store::commit_blob`], which assigns the sequence number — so a
+/// row never exists without its bytes for good, and a sequence number
+/// is handed out exactly once (slice-5 review C2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PutOutcome {
-    /// Stored now; sequenced at `seq`.
-    Created {
-        /// The new sequence number.
-        seq: u64,
-    },
+    /// Staged as pending; the adapter must place the bytes, then commit.
+    CreatedPending,
+    /// The same id and bytes were already staged and are still pending;
+    /// staging them again (a retry) must flush and commit.
+    ExistsPending,
     /// The same id and same bytes were already stored; no new sequence row.
     ExistsSame {
         /// The sequence number from the first store.
@@ -151,6 +155,41 @@ pub enum PutOutcome {
     VaultNotFound,
 }
 
+/// What the store holds for one blob id: staged-but-invisible, or
+/// stored and sequenced. Pending rows answer nothing to readers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlobState {
+    /// Bytes are not (yet) placed; feed and GET ignore this blob.
+    Pending {
+        /// SHA-256 of the staged envelope bytes.
+        sha256: [u8; 32],
+        /// Envelope size in bytes.
+        size: u64,
+        /// Envelope kind byte (`header[1]`).
+        kind: u8,
+    },
+    /// Bytes placed and sequenced in the change feed.
+    Stored {
+        /// The sequence number assigned at commit.
+        seq: u64,
+        /// SHA-256 of the envelope bytes.
+        sha256: [u8; 32],
+        /// Envelope size in bytes.
+        size: u64,
+        /// Envelope kind byte (`header[1]`).
+        kind: u8,
+    },
+}
+
+impl BlobState {
+    /// The content hash either way.
+    #[must_use]
+    pub const fn sha256(self) -> [u8; 32] {
+        match self {
+            BlobState::Pending { sha256, .. } | BlobState::Stored { sha256, .. } => sha256,
+        }
+    }
+}
 /// Rate-limit classes with per-vault fixed windows (§7.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RateClass {
@@ -218,6 +257,31 @@ pub trait Store {
     fn get_blob(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>>;
     /// One page of the change feed after `since`, plus whether more follow.
     fn changes(&self, vault_id: &VaultId, since: u64, limit: usize) -> (Vec<ChangeEntry>, bool);
+    /// The state of one blob (pending invisible to readers, or stored).
+    fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState>;
+    /// Marks a pending blob stored: assigns the next sequence number
+    /// (exactly once) and appends its change row. Returns the sequence
+    /// number; re-committing a stored blob returns its existing number.
+    fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64>;
+    /// Whether the adapter must place staged bytes outside the handler
+    /// (Worker: R2) and call [`Store::commit_blob`] afterwards, instead
+    /// of the handler committing immediately (in-memory store).
+    fn needs_external_flush(&self) -> bool {
+        false
+    }
+    /// Whether any store operation recorded a storage failure during
+    /// this request. Adapters roll the whole request back and answer
+    /// 500 when true — a storage fault must never read as a protocol
+    /// answer (slice-5 review M1).
+    fn has_error(&self) -> bool {
+        false
+    }
+    /// Whether the handler asked to purge this vault during this
+    /// request (lazy purge on access). The Worker defers the row
+    /// deletion until its R2 objects are gone (I1).
+    fn purge_requested(&self) -> bool {
+        false
+    }
 
     /// A pairing session, if present.
     fn pairing(&self, vault_id: &VaultId, pairing_id: &PairingId) -> Option<PairingRecord>;
@@ -285,9 +349,11 @@ pub trait Store {
 struct BlobRecord {
     bytes: Vec<u8>,
     sha256: [u8; 32],
+    /// Assigned at commit; 0 while pending.
     seq: u64,
+    stored: bool,
+    kind: u8,
 }
-
 type ReplayLog = HashMap<(VaultId, [u8; 16]), Vec<(String, i64)>>;
 
 /// [`Store`] over plain maps. This is the conformance-suite store and the
@@ -319,7 +385,10 @@ impl MemoryStore {
     /// a refused request wrote nothing.
     #[must_use]
     pub fn blob_count(&self, vault_id: &VaultId) -> usize {
-        self.blobs.keys().filter(|(v, _)| v == vault_id).count()
+        self.blobs
+            .iter()
+            .filter(|((v, _), record)| v == vault_id && record.stored)
+            .count()
     }
 
     /// Rows in a vault's change log.
@@ -427,37 +496,74 @@ impl Store for MemoryStore {
         let hash = content_hash(&bytes).as_bytes();
         let key = (*vault_id, blob_id);
         if let Some(existing) = self.blobs.get(&key) {
-            return if existing.sha256 == hash {
+            if existing.sha256 != hash {
+                return PutOutcome::Conflict;
+            }
+            return if existing.stored {
                 PutOutcome::ExistsSame { seq: existing.seq }
             } else {
-                PutOutcome::Conflict
+                PutOutcome::ExistsPending
             };
         }
-        let seq = self.last_seq.get(vault_id).copied().unwrap_or(0) + 1;
-        self.last_seq.insert(*vault_id, seq);
-        self.changes
-            .entry(*vault_id)
-            .or_default()
-            .push(ChangeEntry {
-                seq,
-                blob_id,
-                size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-                kind: kind_byte,
-            });
         self.blobs.insert(
             key,
             BlobRecord {
                 bytes,
                 sha256: hash,
-                seq,
+                seq: 0,
+                stored: false,
+                kind: kind_byte,
             },
         );
-        PutOutcome::Created { seq }
+        PutOutcome::CreatedPending
+    }
+
+    fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState> {
+        let record = self.blobs.get(&(*vault_id, *blob_id))?;
+        let size = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
+        if record.stored {
+            Some(BlobState::Stored {
+                seq: record.seq,
+                sha256: record.sha256,
+                size,
+                kind: record.kind,
+            })
+        } else {
+            Some(BlobState::Pending {
+                sha256: record.sha256,
+                size,
+                kind: record.kind,
+            })
+        }
+    }
+
+    fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64> {
+        let key = (*vault_id, *blob_id);
+        let record = self.blobs.get_mut(&key)?;
+        if record.stored {
+            return Some(record.seq);
+        }
+        let seq = self.last_seq.get(vault_id).copied().unwrap_or(0) + 1;
+        self.last_seq.insert(*vault_id, seq);
+        record.seq = seq;
+        record.stored = true;
+        let size = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
+        self.changes
+            .entry(*vault_id)
+            .or_default()
+            .push(ChangeEntry {
+                seq,
+                blob_id: *blob_id,
+                size,
+                kind: record.kind,
+            });
+        Some(seq)
     }
 
     fn get_blob(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>> {
         self.blobs
             .get(&(*vault_id, *blob_id))
+            .filter(|record| record.stored)
             .map(|record| record.bytes.clone())
     }
 
@@ -465,16 +571,17 @@ impl Store for MemoryStore {
         let Some(rows) = self.changes.get(vault_id) else {
             return (Vec::new(), false);
         };
-        let page: Vec<ChangeEntry> = rows
+        // Ask for limit+1 rows: has_more without counting the feed (I7).
+        let mut page: Vec<ChangeEntry> = rows
             .iter()
             .filter(|row| row.seq > since)
-            .take(limit)
+            .take(limit + 1)
             .copied()
             .collect();
-        let has_more = rows.iter().filter(|row| row.seq > since).count() > page.len();
+        let has_more = page.len() > limit;
+        page.truncate(limit);
         (page, has_more)
     }
-
     fn pairing(&self, vault_id: &VaultId, pairing_id: &PairingId) -> Option<PairingRecord> {
         self.pairings.get(&(*vault_id, *pairing_id)).cloned()
     }
@@ -613,8 +720,28 @@ mod tests {
         let blob = BlobId::from_bytes([3; 16]);
         assert_eq!(
             store.put_blob(&vid, blob, b"one".to_vec(), 1),
-            PutOutcome::Created { seq: 1 }
+            PutOutcome::CreatedPending
         );
+        // Pending is invisible: no bytes, no feed row, one pending state.
+        assert_eq!(store.get_blob(&vid, &blob), None);
+        assert_eq!(store.change_count(&vid), 0);
+        assert_eq!(store.blob_count(&vid), 0);
+        assert!(matches!(
+            store.blob_state(&vid, &blob),
+            Some(BlobState::Pending { kind: 1, .. })
+        ));
+        assert_eq!(
+            store.put_blob(&vid, blob, b"one".to_vec(), 1),
+            PutOutcome::ExistsPending
+        );
+        assert_eq!(
+            store.put_blob(&vid, blob, b"two".to_vec(), 1),
+            PutOutcome::Conflict
+        );
+        // Commit assigns the sequence number exactly once.
+        assert_eq!(store.commit_blob(&vid, &blob), Some(1));
+        assert_eq!(store.commit_blob(&vid, &blob), Some(1));
+        assert_eq!(store.change_count(&vid), 1);
         assert_eq!(
             store.put_blob(&vid, blob, b"one".to_vec(), 1),
             PutOutcome::ExistsSame { seq: 1 }
@@ -627,12 +754,19 @@ mod tests {
             store.get_blob(&vid, &blob).as_deref(),
             Some(b"one".as_slice())
         );
-        assert_eq!(store.change_count(&vid), 1);
         let blob2 = BlobId::from_bytes([4; 16]);
         assert_eq!(
             store.put_blob(&vid, blob2, b"x".to_vec(), 2),
-            PutOutcome::Created { seq: 2 }
+            PutOutcome::CreatedPending
         );
+        assert_eq!(store.commit_blob(&vid, &blob2), Some(2));
+        // Feed paging via limit+1: has_more without counting.
+        let (page, more) = store.changes(&vid, 0, 1);
+        assert_eq!(page.len(), 1);
+        assert!(more);
+        let (page, more) = store.changes(&vid, 1, 1);
+        assert_eq!(page.len(), 1);
+        assert!(!more);
     }
 
     #[test]
@@ -642,14 +776,17 @@ mod tests {
         let (aid, bid) = (a.vault_id, b.vault_id);
         store.create_vault(a).expect("a");
         store.create_vault(b).expect("b");
-        store.put_blob(&aid, BlobId::from_bytes([1; 16]), b"x".to_vec(), 1);
-        store.put_blob(&bid, BlobId::from_bytes([1; 16]), b"y".to_vec(), 1);
+        let blob_a = BlobId::from_bytes([1; 16]);
+        let blob_b = BlobId::from_bytes([1; 16]);
+        store.put_blob(&aid, blob_a, b"x".to_vec(), 1);
+        store.commit_blob(&aid, &blob_a);
+        store.put_blob(&bid, blob_b, b"y".to_vec(), 1);
+        store.commit_blob(&bid, &blob_b);
         store.purge_vault(&aid);
         assert!(store.vault(&aid).is_none());
         assert!(store.vault(&bid).is_some());
         assert_eq!(store.change_count(&bid), 1);
     }
-
     #[test]
     fn rate_windows_roll() {
         let mut store = MemoryStore::new();

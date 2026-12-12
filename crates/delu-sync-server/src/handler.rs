@@ -220,8 +220,11 @@ pub struct ServerConfig {
     /// Rate and size limits.
     pub limits: Limits,
     /// Operator secret keying stateless recovery challenges (verification
-    /// N2): adapters generate it from their RNG at boot and never store it
-    /// with vault data. An all-zero secret refuses challenge issuance.
+    /// N2): one stable value supplied by the operator to every adapter
+    /// instance (secret binding / environment) — never generated at boot
+    /// (a per-instance secret would break stateless challenges across
+    /// instances) and never stored with vault data or logged. An all-zero
+    /// secret refuses challenge issuance.
     pub challenge_secret: [u8; 32],
 }
 
@@ -538,6 +541,11 @@ fn create_vault_inner<S: Store>(
 ) -> ApiResult<Response> {
     let parsed: CreateVaultBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
     let vault_id: VaultId = parsed.vault_id.parse().map_err(|_| bad_request())?;
+    // Canonical text form only (slice-5 review I5): a differently-cased
+    // spelling parses to the same id but must never name a second store.
+    if parsed.vault_id != vault_id.to_string() {
+        return Err(bad_request());
+    }
     let ed_pub = decode32(&parsed.ed_pub)?;
     let x25519_pub = decode32(&parsed.x25519_pub)?;
     let enrol_pub = decode32(&parsed.enrol_pub)?;
@@ -641,14 +649,16 @@ struct ChangeJson {
 /// Handles one request end to end. `now_ms` is the server clock (injected so
 /// the core reads no clock itself) and `rng` supplies challenge and pairing
 /// randomness; time and entropy are inputs, per the workspace rule.
+/// The request is taken by value so a blob PUT body moves into the store
+/// instead of being cloned (slice-5 review I4).
 pub fn handle<S: Store, R: RandomSource>(
     store: &mut S,
     cfg: &ServerConfig,
-    req: &Request,
+    mut req: Request,
     now_ms: i64,
     rng: &mut R,
 ) -> Response {
-    match handle_inner(store, cfg, req, now_ms, rng) {
+    match handle_inner(store, cfg, &mut req, now_ms, rng) {
         Ok(response) => response,
         Err(error) => error.into_response(),
     }
@@ -660,7 +670,7 @@ pub fn handle<S: Store, R: RandomSource>(
 fn handle_inner<S: Store, R: RandomSource>(
     store: &mut S,
     cfg: &ServerConfig,
-    req: &Request,
+    req: &mut Request,
     now_ms: i64,
     rng: &mut R,
 ) -> ApiResult<Response> {
@@ -677,6 +687,9 @@ fn handle_inner<S: Store, R: RandomSource>(
         return Err(not_found());
     }
     let vault_id: VaultId = segments[3].parse().map_err(|_| bad_request())?;
+    if segments[3] != vault_id.to_string() {
+        return Err(bad_request());
+    }
     let rest = &segments[4..];
 
     // The one signed call allowed while deleting (§7.5): cancel within grace.
@@ -858,19 +871,36 @@ fn handle_inner<S: Store, R: RandomSource>(
             if req.body.len() > limit {
                 return Err(ApiError::new(413, "too_large", "That object is too large."));
             }
-            let (status, seq) =
-                match store.put_blob(&vault_id, blob_id, req.body.clone(), kind_byte) {
-                    PutOutcome::Created { seq } => (201, seq),
-                    PutOutcome::ExistsSame { seq } => (200, seq),
-                    PutOutcome::Conflict => {
-                        return Err(ApiError::new(
-                            409,
-                            "blob_conflict",
-                            "That blob id already holds different bytes.",
-                        ));
+            let (status, seq) = match store.put_blob(
+                &vault_id,
+                blob_id,
+                std::mem::take(&mut req.body),
+                kind_byte,
+            ) {
+                // Staged pending. Stores without an external byte sink
+                // commit here and now; external-flush adapters (Worker
+                // R2) place the bytes after this call and commit then,
+                // rewriting the placeholder seq (0) in this response.
+                PutOutcome::CreatedPending | PutOutcome::ExistsPending => {
+                    if store.needs_external_flush() {
+                        (201, 0)
+                    } else {
+                        match store.commit_blob(&vault_id, &blob_id) {
+                            Some(seq) => (201, seq),
+                            None => return Err(internal()),
+                        }
                     }
-                    PutOutcome::VaultNotFound => return Err(vault_not_found()),
-                };
+                }
+                PutOutcome::ExistsSame { seq } => (200, seq),
+                PutOutcome::Conflict => {
+                    return Err(ApiError::new(
+                        409,
+                        "blob_conflict",
+                        "That blob id already holds different bytes.",
+                    ));
+                }
+                PutOutcome::VaultNotFound => return Err(vault_not_found()),
+            };
             Ok(Response::json(
                 status,
                 serde_json::json!({ "blob_id": blob_id.to_string(), "seq": seq }),
