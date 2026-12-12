@@ -63,9 +63,18 @@ fn render<'a>(
     out
 }
 
-/// Three-way merge. Changes that touch or overlap are a conflict unless both sides made the
-/// same change.
-pub(crate) fn merge3<'a>(base: &[&'a str], ours: &[&'a str], theirs: &[&'a str]) -> Vec<Chunk<'a>> {
+/// Three-way merge of piece sequences. Changes that touch or overlap are a conflict
+/// unless both sides made the same change — with one exception (sync-no-conflicts
+/// §3.3): a group where both sides only inserted at the same base anchor never
+/// conflicts. When one inserted sequence is a prefix of the other the longer wins;
+/// otherwise both are kept, the side first in device-name order first (`ours_first`
+/// is worked out from the names by [`merge_words`]).
+pub(crate) fn merge3<'a>(
+    base: &[&'a str],
+    ours: &[&'a str],
+    theirs: &[&'a str],
+    ours_first: bool,
+) -> Vec<Chunk<'a>> {
     if ours == theirs || theirs == base {
         return vec![Chunk::Clean(ours.to_vec())];
     }
@@ -110,9 +119,24 @@ pub(crate) fn merge3<'a>(base: &[&'a str], ours: &[&'a str], theirs: &[&'a str])
         let o = render(base, ours, ca, start, end);
         let t = render(base, theirs, cb, start, end);
         if cb.is_empty() || o == t {
-            clean.extend(o);
+            clean.extend_from_slice(&o);
         } else if ca.is_empty() {
-            clean.extend(t);
+            clean.extend_from_slice(&t);
+        } else if start == end {
+            // Both sides only inserted at this anchor (empty base range): never a
+            // conflict (§3.3). A prefix loses to the longer sequence; otherwise both
+            // are kept in device-name order.
+            if o.starts_with(t.as_slice()) {
+                clean.extend_from_slice(&o);
+            } else if t.starts_with(o.as_slice()) {
+                clean.extend_from_slice(&t);
+            } else if ours_first {
+                clean.extend_from_slice(&o);
+                clean.extend_from_slice(&t);
+            } else {
+                clean.extend_from_slice(&t);
+                clean.extend_from_slice(&o);
+            }
         } else {
             chunks.push(Chunk::Clean(std::mem::take(&mut clean)));
             chunks.push(Chunk::Conflict {
@@ -162,16 +186,46 @@ pub(crate) fn tokens(s: &str) -> Vec<&str> {
     out
 }
 
-/// Merges three texts word by word; `None` if any change overlaps or any side is past
+/// Merges three texts word by word. `names` are the two device names travelling with
+/// `ours` and `theirs`: insertions both sides made at the same anchor are kept in
+/// device-name order (see [`merge3`]), so swapping the sides and their names together
+/// gives the same bytes (sync-no-conflicts §3.1, word level).
+///
+/// Returns `None` if a replacing change overlaps, or if any side is past
 /// [`crate::MAX_TOKENS`] tokens, where the quadratic word diff would run over a whole
 /// note — the caller then falls back to a block-level conflict (B10 C03-06).
-pub(crate) fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
+///
+/// ```
+/// use delu_sync::merge_words;
+///
+/// assert_eq!(
+///     merge_words(
+///         "One two. Three four.\n",
+///         "One 2. Three four.\n",
+///         "One two. Three 4.\n",
+///         ("laptop", "phone"),
+///     ),
+///     Some("One 2. Three 4.\n".to_string())
+/// );
+/// // Same-anchor inserts: a prefix loses to the longer sequence...
+/// assert_eq!(
+///     merge_words("One.\n", "One ours.\n", "One ours more.\n", ("laptop", "phone")),
+///     Some("One ours more.\n".to_string())
+/// );
+/// // ...and unrelated inserts are both kept, in device-name order either way round.
+/// let a = merge_words("One.\n", "One ours.\n", "One theirs.\n", ("laptop", "phone"));
+/// let b = merge_words("One.\n", "One theirs.\n", "One ours.\n", ("phone", "laptop"));
+/// assert_eq!(a, b);
+/// assert_eq!(a, Some("One ours theirs.\n".to_string()));
+/// ```
+#[must_use]
+pub fn merge_words(base: &str, ours: &str, theirs: &str, names: (&str, &str)) -> Option<String> {
     let (bt, ot, tt) = (tokens(base), tokens(ours), tokens(theirs));
     if bt.len() > crate::MAX_TOKENS || ot.len() > crate::MAX_TOKENS || tt.len() > crate::MAX_TOKENS
     {
         return None;
     }
-    let chunks = merge3(&bt, &ot, &tt);
+    let chunks = merge3(&bt, &ot, &tt, names.0 <= names.1);
     let mut out = String::new();
     for c in chunks {
         match c {
@@ -213,23 +267,29 @@ mod tests {
             &["a", "b", "c", "d"],
             &["A", "b", "c", "d"],
             &["a", "b", "c", "D"],
+            true,
         );
         assert_eq!(clean(&c), Some(vec!["A", "b", "c", "D"]));
     }
 
     #[test]
     fn same_edit_is_not_a_conflict() {
-        let c = merge3(&["a", "b"], &["a", "X"], &["a", "X"]);
+        let c = merge3(&["a", "b"], &["a", "X"], &["a", "X"], true);
         assert_eq!(clean(&c), Some(vec!["a", "X"]));
-        let c = merge3(&["a", "b", "c"], &["a", "X", "c"], &["a", "X", "c", "d"]);
+        let c = merge3(
+            &["a", "b", "c"],
+            &["a", "X", "c"],
+            &["a", "X", "c", "d"],
+            true,
+        );
         assert_eq!(clean(&c), Some(vec!["a", "X", "c", "d"]));
-        let c = merge3(&["a", "b"], &["a", "X"], &["a", "X", "d"]);
+        let c = merge3(&["a", "b"], &["a", "X"], &["a", "X", "d"], true);
         assert!(clean(&c).is_none());
     }
 
     #[test]
     fn overlapping_edits_conflict() {
-        let c = merge3(&["a", "b", "c"], &["a", "X", "c"], &["a", "Y", "c"]);
+        let c = merge3(&["a", "b", "c"], &["a", "X", "c"], &["a", "Y", "c"], true);
         assert_eq!(
             c,
             vec![
@@ -245,16 +305,25 @@ mod tests {
     }
 
     #[test]
-    fn insertions_at_same_spot_conflict_unless_equal() {
-        let c = merge3(&["a", "b"], &["a", "X", "b"], &["a", "Y", "b"]);
-        assert_eq!(c.len(), 3);
-        let c = merge3(&["a", "b"], &["a", "X", "b"], &["a", "X", "b"]);
+    fn insertions_at_same_spot_never_conflict() {
+        // §3.3: unrelated inserts at one anchor are both kept, in the order given.
+        let c = merge3(&["a", "b"], &["a", "X", "b"], &["a", "Y", "b"], true);
+        assert_eq!(clean(&c), Some(vec!["a", "X", "Y", "b"]));
+        let c = merge3(&["a", "b"], &["a", "X", "b"], &["a", "Y", "b"], false);
+        assert_eq!(clean(&c), Some(vec!["a", "Y", "X", "b"]));
+        // A prefix loses to the longer sequence, either way round.
+        let c = merge3(&["a", "b"], &["a", "X", "b"], &["a", "X", "Z", "b"], true);
+        assert_eq!(clean(&c), Some(vec!["a", "X", "Z", "b"]));
+        let c = merge3(&["a", "b"], &["a", "X", "Z", "b"], &["a", "X", "b"], false);
+        assert_eq!(clean(&c), Some(vec!["a", "X", "Z", "b"]));
+        // Equal inserts stay single.
+        let c = merge3(&["a", "b"], &["a", "X", "b"], &["a", "X", "b"], true);
         assert_eq!(clean(&c), Some(vec!["a", "X", "b"]));
     }
 
     #[test]
     fn delete_versus_edit_conflicts() {
-        let c = merge3(&["a", "b", "c"], &["a", "c"], &["a", "B", "c"]);
+        let c = merge3(&["a", "b", "c"], &["a", "c"], &["a", "B", "c"], true);
         assert!(clean(&c).is_none());
     }
 
@@ -264,7 +333,10 @@ mod tests {
         let base = "a ".repeat(crate::MAX_TOKENS / 2 + 1);
         let ours = format!("b {base}");
         let theirs = format!("c {base}");
-        assert_eq!(merge_words(&base, &ours, &theirs), None);
+        assert_eq!(
+            merge_words(&base, &ours, &theirs, ("laptop", "phone")),
+            None
+        );
     }
 
     #[test]
@@ -273,10 +345,38 @@ mod tests {
             merge_words(
                 "One two. Three four.",
                 "One 2. Three four.",
-                "One two. Three 4."
+                "One two. Three 4.",
+                ("laptop", "phone"),
             ),
             Some("One 2. Three 4.".to_string())
         );
-        assert_eq!(merge_words("a b", "a x", "a y"), None);
+        assert_eq!(merge_words("a b", "a x", "a y", ("laptop", "phone")), None);
+        assert_eq!(
+            merge_words(
+                "One.\n",
+                "One ours.\n",
+                "One theirs.\n",
+                ("laptop", "phone")
+            ),
+            Some("One ours theirs.\n".to_string())
+        );
+        assert_eq!(
+            merge_words(
+                "One.\n",
+                "One theirs.\n",
+                "One ours.\n",
+                ("phone", "laptop")
+            ),
+            Some("One ours theirs.\n".to_string())
+        );
+        assert_eq!(
+            merge_words(
+                "One.\n",
+                "One ours.\n",
+                "One ours more.\n",
+                ("phone", "laptop"),
+            ),
+            Some("One ours more.\n".to_string())
+        );
     }
 }
