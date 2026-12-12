@@ -31,7 +31,7 @@ command -v worker-build >/dev/null 2>&1 || {
 # npx-fetched one. The cf CLI stays for everything else.
 WRANGLER="$crate/node_modules/.bin/wrangler"
 [ -x "$WRANGLER" ] || {
-  echo "local wrangler missing: cd crates/delu-sync-server && npm install" >&2
+  echo "local wrangler missing: cd crates/delu-sync-server && npm ci" >&2
   exit 2
 }
 # The [build] command in wrangler.toml runs worker-build; run it here
