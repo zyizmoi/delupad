@@ -48,7 +48,53 @@ fn trimmed_ends(base: &[&str], side: &[&str]) -> (usize, usize) {
     (prefix, suffix)
 }
 
-fn hunks(base: &[&str], new: &[&str]) -> Vec<Hunk> {
+/// How one side's units align to the base units, from their pairwise diff
+/// (fallback spec §4 step 5): never by counting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Alignment {
+    /// Per base unit index: the side unit indices aligned to it (empty = deleted).
+    pub map: Vec<Vec<usize>>,
+    /// Per base position (`0..=base.len()`): side unit indices inserted there.
+    pub inserts: Vec<Vec<usize>>,
+}
+
+/// Aligns `side` units to `base` units by diff: equal stretches pair 1:1,
+/// equal-length replaces zip, deletes map empty, inserts collect at their
+/// base position, and an unequal replace assigns its whole new range to the
+/// first base unit of the range.
+pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
+    let hs = hunks(base, side);
+    let mut map = vec![Vec::new(); base.len()];
+    let mut inserts = vec![Vec::new(); base.len() + 1];
+    let (mut bpos, mut spos) = (0, 0);
+    for h in &hs {
+        for k in 0..(h.base.start - bpos) {
+            map[bpos + k] = vec![spos + k];
+        }
+        spos += h.base.start - bpos;
+        let blen = h.base.end - h.base.start;
+        let nlen = h.new.end - h.new.start;
+        if blen == nlen {
+            for k in 0..blen {
+                map[h.base.start + k] = vec![h.new.start + k];
+            }
+        } else if blen == 0 {
+            if let Some(slot) = inserts.get_mut(h.base.start) {
+                *slot = (h.new.start..h.new.end).collect();
+            }
+        } else if nlen > 0 {
+            map[h.base.start] = (h.new.start..h.new.end).collect();
+        }
+        bpos = h.base.end;
+        spos = h.new.end;
+    }
+    for k in 0..(base.len() - bpos) {
+        map[bpos + k] = vec![spos + k];
+    }
+    Alignment { map, inserts }
+}
+
+pub(crate) fn hunks(base: &[&str], new: &[&str]) -> Vec<Hunk> {
     let (prefix, suffix) = trimmed_ends(base, new);
     let (bend, nend) = (base.len() - suffix, new.len() - suffix);
     let (mid_b, mid_n) = (
