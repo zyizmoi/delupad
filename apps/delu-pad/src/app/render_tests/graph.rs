@@ -3231,6 +3231,132 @@ fn a_note_landed_from_the_graph_on_the_phone_keeps_the_library_chrome(cx: &mut T
     );
 }
 
+/// Slice 5: on the phone the touch pinch itself carries the zoom into the
+/// card and landing (two fingers spreading,GPUI's Android route to the same
+/// PinchEvent the trackpad uses). Repeated pinch cycles compound until the
+/// landing zoom.
+#[gpui::test]
+fn a_touch_pinch_on_the_phone_lands_on_a_note(cx: &mut TestAppContext) {
+    use gpui::{TouchEvent, TouchId, TouchPhase};
+    let (ws, cx) = open_files(cx, &excerpt_files("Pinch harbour lights"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    let touch = |id: u64, phase: TouchPhase, x: f32| TouchEvent {
+        id: TouchId(id),
+        phase,
+        position: point(px(x), px(420.)),
+        predicted_position: None,
+        force: None,
+    };
+    let mut landed = false;
+    for _ in 0..4 {
+        cx.simulate_event(touch(1, TouchPhase::Started, 175.));
+        cx.simulate_event(touch(2, TouchPhase::Started, 215.));
+        cx.simulate_event(touch(1, TouchPhase::Moved, 95.));
+        cx.simulate_event(touch(2, TouchPhase::Moved, 295.));
+        cx.simulate_event(touch(1, TouchPhase::Moved, 35.));
+        cx.simulate_event(touch(2, TouchPhase::Moved, 355.));
+        cx.simulate_event(touch(1, TouchPhase::Ended, 35.));
+        cx.simulate_event(touch(2, TouchPhase::Ended, 355.));
+        cx.run_until_parked();
+        for _ in 0..10 {
+            draw(cx, &ws, (390., 844.));
+            if ws.read_with(cx, |w, _| w.view) == View::Doc {
+                landed = true;
+                break;
+            }
+        }
+        if landed {
+            break;
+        }
+    }
+    assert!(landed, "the touch pinch landed on a note");
+    assert!(
+        ws.read_with(cx, |w, _| w.current.is_some()),
+        "a note is open after the pinch landing"
+    );
+}
+
+/// Slice 5: the phone Back chevron (merged main's phone-topbar work) leaves
+/// a landed note the same way Back does: the growth reverses to the
+/// pre-zoom camera with the landed note selected.
+#[gpui::test]
+fn the_phone_back_chevron_reverses_a_landed_note(cx: &mut TestAppContext) {
+    let files: Vec<_> = [
+        ("A", "# A\n\nA note about A.\n"),
+        ("B", "# B\n\nSee [[A]].\n"),
+    ]
+    .iter()
+    .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
+    .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    zoom_graph_on(&ws, cx, "A.md", 12.);
+    for _ in 0..50 {
+        draw(cx, &ws, (390., 844.));
+        cx.run_until_parked();
+        if ws.read_with(cx, |w, _| w.view) == View::Doc {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc, "landed");
+    let back = cx
+        .debug_bounds("phone-back")
+        .expect("the phone Back chevron on the landed note");
+    let at = point(
+        back.origin.x + back.size.width / 2.,
+        back.origin.y + back.size.height / 2.,
+    );
+    cx.simulate_click(at, gpui::Modifiers::none());
+    let mut reversed = false;
+    for _ in 0..200 {
+        draw(cx, &ws, (390., 844.));
+        cx.run_until_parked();
+        if matches!(ws.read_with(cx, |w, _| w.gx.cam.get()), Some(c) if c.zoom < 4.) {
+            reversed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(reversed, "the chevron reversed the growth under PAGE_ZOOM");
+    let (view, sel) = ws.read_with(cx, |w, _| (w.view, w.gx.selected.clone()));
+    assert_eq!(view, View::Graph);
+    assert_eq!(sel.as_deref(), Some("A.md"), "the landed note is selected");
+}
+
+/// Slice 5 acceptance, Motion Off: leaving a landed note cuts at once to
+/// the pre-zoom camera instead of playing the reverse.
+#[gpui::test]
+fn motion_off_cuts_back_from_a_landed_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Still harbour lights"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    crate::design::motion::set_level(crate::design::motion::Level::Off);
+    zoom_graph_on(&ws, cx, "Note 0.md", 12.);
+    for _ in 0..50 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+        if ws.read_with(cx, |w, _| w.view) == View::Doc {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc, "landed");
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let (view, zoom) = ws.read_with(cx, |w, _| (w.view, w.gx.cam.get().map(|c| c.zoom)));
+    assert_eq!(view, View::Graph);
+    assert!(
+        matches!(zoom, Some(z) if z < 4.),
+        "Motion Off cut straight to the pre-zoom camera: {zoom:?}"
+    );
+}
+
 #[gpui::test]
 fn zooming_in_shows_two_lines_under_a_label(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
