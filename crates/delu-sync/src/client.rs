@@ -953,15 +953,20 @@ impl<'a, R: RandomSource> Client<'a, R> {
         })
     }
 
-    /// Best-effort acknowledgement that the collected wrap is consumed:
-    /// failures are ignored because the wrap already opened successfully
-    /// and expires on the server within its approved lifetime regardless.
-    async fn ack_wrap(&mut self, ctx: PairContext) {
+    /// Best-effort acknowledgement that the collected wrap is consumed,
+    /// signed by this (now enrolled) joining device: the server refuses
+    /// an ack from anyone else, so a pairing-id holder cannot delete the
+    /// wrap before collection (C02-04 review). Failures are ignored
+    /// because the wrap already opened successfully and expires on the
+    /// server within its approved lifetime regardless.
+    async fn ack_wrap(&mut self, ctx: PairContext, identity: &DeviceIdentity) {
         let path = format!(
             "/v1/vaults/{}/pairings/{}/join-status/ack",
             ctx.vault_id, ctx.pairing_id
         );
-        let _ = self.call(HttpMethod::Post, &path, b"", None, false).await;
+        let _ = self
+            .call(HttpMethod::Post, &path, b"", Some(identity), false)
+            .await;
     }
 
     /// Collects the wrap once and unwraps it, verifying the joiner keys in
@@ -1011,7 +1016,7 @@ impl<'a, R: RandomSource> Client<'a, R> {
             Some(opened.payload.head_manifest_id),
         )
         .await?;
-        self.ack_wrap(progress.ctx).await;
+        self.ack_wrap(progress.ctx, identity).await;
         Ok(VaultSession {
             vault_id: progress.ctx.vault_id,
             epoch: opened.payload.epoch,
@@ -1356,7 +1361,7 @@ impl<'a, R: RandomSource> Client<'a, R> {
             Some(opened.payload.head_manifest_id),
         )
         .await?;
-        self.ack_wrap(progress.ctx).await;
+        self.ack_wrap(progress.ctx, identity).await;
         Ok(VaultSession {
             vault_id: progress.ctx.vault_id,
             epoch: opened.payload.epoch,
