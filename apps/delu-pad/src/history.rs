@@ -58,6 +58,8 @@ pub struct HistoryView {
     /// The drawer face is up (it hides while the pick view replaces the
     /// page, so the pick toolbar is not under it).
     pub drawer_open: bool,
+    /// The live note holds a clash pair or a legacy callout (set when the drawer opens).
+    pub clash_here: bool,
     /// Snapshots that failed to parse: dimmed ticks, never chosen.
     pub unreadable: HashSet<String>,
 }
@@ -481,6 +483,22 @@ fn scrub_union(
     ))
 }
 
+/// Whether `text` holds a clash pair or a legacy conflict callout.
+pub(crate) fn note_has_clash(text: &str) -> bool {
+    !delu_sync::find_clashes(text).is_empty() || !delu_sync::find_conflicts(text).is_empty()
+}
+
+/// The other side's snapshot name from the newest clash-pair sidecar entry
+/// for `id` under `internal` (the versions root), if one was recorded.
+#[cfg(any(not(target_family = "wasm"), test))]
+pub(crate) fn clash_other_snapshot(internal: &std::path::Path, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
+        .ok()?;
+    let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    let v: serde_json::Value = serde_json::from_str(last).ok()?;
+    v.get("other")?.as_str().map(str::to_string)
+}
+
 impl Workspace {
     pub fn open_history(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.flush(cx);
@@ -493,6 +511,11 @@ impl Workspace {
             .map(|v| v.name.clone())
             .collect();
         let first = versions.first().map(|v| v.name.clone());
+        let clash_here = self
+            .store
+            .file_path(id)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .is_some_and(|t| note_has_clash(&t));
         self.history = Some(HistoryView {
             id: id.to_string(),
             versions,
@@ -507,6 +530,7 @@ impl Workspace {
             scrub_pair: None,
             pick: None,
             drawer_open: true,
+            clash_here,
             scrub_dragging: false,
             unreadable,
         });
@@ -1682,6 +1706,13 @@ impl Workspace {
             .on_click(cx.listener(|w, _, window, cx| w.restore_selected(window, cx)))
             .debug_name("history-restore")
             .into_any_element();
+        let make_review = || {
+            Button::outline("history-review-clash")
+                .sized(ButtonSize::Tool)
+                .label(crate::settings::tr("复查此次合并", "Review this merge"))
+                .on_click(cx.listener(|w, _, window, cx| w.sync_review_merge(window, cx)))
+                .into_any_element()
+        };
         let title_el = div()
             .flex_none()
             .text_size(px(12.))
@@ -1761,6 +1792,7 @@ impl Workspace {
                         pick_btn,
                         restore,
                     ]))
+                    .when(h.clash_here, |d| d.child(make_review()))
                     .into_any_element(),
             );
         }
@@ -1782,6 +1814,7 @@ impl Workspace {
                 .child(delta_el)
                 .child(div().flex_1())
                 .children([show_changes, back_now, pick_btn, restore])
+                .when(h.clash_here, |d| d.child(make_review()))
                 .into_any_element(),
         )
     }
@@ -2152,5 +2185,32 @@ impl Workspace {
                 .child(footer)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod clash_sidecar_tests {
+    use super::clash_other_snapshot;
+
+    #[test]
+    fn clash_other_snapshot_reads_newest_sidecar_entry() {
+        // Review H3: the lookup must find the sidecar under history/<id>/,
+        // where the snapshot writer puts it, and return the newest pair's
+        // other-side snapshot name.
+        let internal =
+            std::env::temp_dir().join(format!("delu-clash-sidecar-{}", uuid::Uuid::new_v4()));
+        let dir = internal.join("history").join("note1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("clash-pairs.jsonl"),
+            "{\"ts\":1,\"local_device\":\"phone\",\"local\":\"a.md\",\"other_device\":\"laptop\",\"other\":\"b.md\"}\n{\"ts\":2,\"local_device\":\"phone\",\"local\":\"c.md\",\"other_device\":\"laptop\",\"other\":\"d.md\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            clash_other_snapshot(&internal, "note1").as_deref(),
+            Some("d.md")
+        );
+        assert_eq!(clash_other_snapshot(&internal, "missing"), None);
+        let _ = std::fs::remove_dir_all(&internal);
     }
 }
