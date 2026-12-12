@@ -685,7 +685,7 @@ fn group_rows(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Vec<AnyE
         }
         rows.push(row(
             "Add a device",
-            "Pair another device with a QR code or an 8-digit code.".into(),
+            "Pair another device with an 8-digit code.".into(),
             close_btn(cx, "qa-add-row", "Add a device"),
         ));
         rows.push(row(

@@ -1777,4 +1777,155 @@ mod flow_tests {
         let _ = std::fs::remove_dir_all(a.vault.root());
         eprintln!("pixel-live: PASS");
     }
+
+    /// Mac rejoin for the Pixel clash step (owner approved, ignored): joins
+    /// the phone's vault by typed code (details via `DELU_REJOIN_VAULT_ID`,
+    /// `DELU_REJOIN_PAIRING_ID`, `DELU_REJOIN_CODE` in the environment, read
+    /// off the phone's Add-a-device sheet — short-lived pairing credential,
+    /// test log/screen only), edits the shared paragraph, pushes, then polls
+    /// until the phone's merge lands with clash tokens. Deletes the vault.
+    #[test]
+    #[ignore = "live: rejoins the Pixel vault from the Mac; needs DELU_REJOIN_* env"]
+    fn live_mac_rejoin_pairing() {
+        use delu_native::OsRandomSource;
+        use std::time::Duration;
+        let vault_id: VaultId = std::env::var("DELU_REJOIN_VAULT_ID")
+            .expect("rejoin vault id env")
+            .parse()
+            .expect("vault id parses");
+        let pairing_id: delu_crypt::PairingId = std::env::var("DELU_REJOIN_PAIRING_ID")
+            .expect("rejoin pairing id env")
+            .parse()
+            .expect("pairing id parses");
+        let code = std::env::var("DELU_REJOIN_CODE").expect("rejoin code env");
+        let origin = std::env::var("DELU_SYNC_LIVE_ORIGIN")
+            .unwrap_or_else(|_| super::super::prefs::SyncPrefs::delu_hosted_origin().to_owned());
+        let ports = super::Ports::default();
+        let a = Device::new();
+        let mut rng_a = OsRandomSource;
+        let cfg_a = ClientConfig {
+            server_origin: origin.clone(),
+            device_name: "Studio Mac".into(),
+            creation_secret: None,
+        };
+        fn live_load(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            vault: VaultId,
+        ) -> VaultSession {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &ports.clock,
+                cfg.clone(),
+                rng,
+            )
+            .expect("client");
+            futures::executor::block_on(client.load_session(vault))
+                .expect("load")
+                .expect("session")
+        }
+        fn live_round(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            session: VaultSession,
+        ) -> delu_sync::engine::RoundReport {
+            let mut engine = SyncEngine::new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &dev.vault,
+                &dev.state,
+                &ports.clock,
+                rng,
+                NoopHistory,
+                cfg.clone(),
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round()).expect("round")
+        }
+        let identity = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &a.secrets, &mut rng_a, vault_id,
+        ))
+        .expect("identity");
+        let progress = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                pairing_id,
+                &code,
+                &identity,
+                "Studio Mac",
+            ))
+            .expect("join manual")
+        };
+        eprintln!("rejoin: joined by typed code; waiting for phone approval");
+        let mut session = None;
+        for _ in 0..150 {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            match futures::executor::block_on(client.collect_manual(&progress, &identity)) {
+                Ok(s) => {
+                    session = Some(s);
+                    break;
+                }
+                Err(delu_sync::client::ClientError::Pending) => {}
+                Err(e) => panic!("collect failed: {e}"),
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        assert!(session.is_some(), "phone never approved within 5 minutes");
+        eprintln!("rejoin: approved and collected");
+        let session = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        live_round(&a, &ports, &mut rng_a, &cfg_a, session);
+        let pulled = a.read("Plan.md").expect("pulled plan");
+        assert!(
+            pulled.contains("First version from the Mac."),
+            "unexpected pulled content: {pulled}"
+        );
+        a.write("Plan.md", "# Plan\n\nMac clash wording.\n");
+        let session = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        live_round(&a, &ports, &mut rng_a, &cfg_a, session);
+        eprintln!("rejoin: Mac clash edit pushed; waiting for phone merge");
+        let mut saw_clash = false;
+        for _ in 0..150 {
+            let session = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+            live_round(&a, &ports, &mut rng_a, &cfg_a, session);
+            if a.read("Plan.md").is_some_and(|t| t.contains("delu-clash")) {
+                saw_clash = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(4));
+        }
+        assert!(saw_clash, "clash tokens never arrived on the Mac side");
+        eprintln!("rejoin: clash kept both versions");
+        let session = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        futures::executor::block_on(super::delete_vault(
+            &ports,
+            &session.identity,
+            &cfg_a,
+            vault_id,
+        ))
+        .expect("delete vault");
+        eprintln!("rejoin: vault deleted on server");
+        let _ = std::fs::remove_dir_all(a.vault.root());
+        eprintln!("rejoin: PASS");
+    }
 }
