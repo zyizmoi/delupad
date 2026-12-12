@@ -3,10 +3,10 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    TensionFilterProbe, assert_inside, body_text, caret_point, draw, draw_graph_until_ready,
-    drawer_swipe, editor_focused, open_bytes_with, open_files, open_in_subfolder,
-    open_with_a_tension, open_with_note, open_with_text, open_with_two_notes, phone_touch,
-    plain_frame, ready_remote, select_text, text_block, utf16, wheel_at,
+    TensionFilterProbe, assert_inside, block_with_text, body_text, caret_point, draw,
+    draw_graph_until_ready, drawer_swipe, editor_focused, open_bytes_with, open_files,
+    open_in_subfolder, open_with_a_tension, open_with_note, open_with_text, open_with_two_notes,
+    phone_touch, plain_frame, ready_remote, select_text, text_block, utf16, wheel_at,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -3355,6 +3355,107 @@ fn phone_back_appears_only_with_history_and_steps_back(cx: &mut TestAppContext) 
         View::Graph,
         "the tap stepped back to the Graph"
     );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Sanity P5: a real touch tap on a wikilink chip opens the linked note on the
+/// phone, the Back chevron appears in the top bar naming the note the chip was
+/// in, and tapping it returns there. System Back repeated past the first note
+/// never goes forward to the linked note again.
+#[gpui::test]
+fn phone_chevron_shows_after_a_chip_tap_and_returns(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nSee [[Newsletter]].\n".to_owned(),
+        ),
+        (
+            "Newsletter".to_owned(),
+            "# Newsletter\n\nWords.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let (parking, newsletter) = ws.read_with(cx, |w, _| {
+        let find = |title: &str| {
+            w.entries
+                .iter()
+                .find(|e| e.title == title)
+                .map(|e| e.id.clone())
+                .expect("the note is listed")
+        };
+        (find("Parking"), find("Newsletter"))
+    });
+    // a window that opened on Parking: one place, nothing behind it
+    ws.update_in(cx, |w, window, cx| {
+        w.open(&parking, window, cx);
+        w.nav = Default::default();
+        w.nav_here(cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("phone-back").is_none(),
+        "no chevron with nothing behind it"
+    );
+    // a real touch tap on the chip: started and ended on it
+    let block = block_with_text(&ws, cx, "Newsletter");
+    let at = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .text_of(block)
+            .and_then(|t| t.text.find("Newsletter"))
+            .expect("the chip's words")
+    });
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+    phone_touch(cx, 700, gpui::TouchPhase::Started, press);
+    phone_touch(cx, 700, gpui::TouchPhase::Ended, press);
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(newsletter.clone()),
+        "the chip tap opened the linked note"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.back_entry_label()),
+        Some("Back to Parking".into()),
+        "history names the note the chip was in"
+    );
+    let back = cx
+        .debug_bounds("phone-back")
+        .expect("the chevron after the chip tap");
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(parking.clone()),
+        "the chevron returned to the note the chip was in"
+    );
+    // system Back past the first note: the library, then unhandled — never
+    // forward to the linked note again.
+    ws.update_in(cx, |w, window, cx| {
+        w.android_back(window, cx);
+        assert_eq!(
+            w.view,
+            View::Default,
+            "the first system Back past Parking: the library"
+        );
+        w.android_back(window, cx);
+        assert_eq!(
+            w.view,
+            View::Default,
+            "the next system Back leaves the app in place"
+        );
+        assert_ne!(
+            w.current.as_deref(),
+            Some(newsletter.as_str()),
+            "a repeated system Back went forward to the linked note"
+        );
+    });
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
