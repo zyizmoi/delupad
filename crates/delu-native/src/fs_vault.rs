@@ -323,3 +323,47 @@ impl Vault for FsVault {
         Box::pin(ready(self.remove_guarded_now(path, expected_hash)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vault() -> (std::path::PathBuf, FsVault) {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("delu-fsvault-test-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let vault = FsVault::open(&dir).expect("vault");
+        (dir, vault)
+    }
+
+    #[test]
+    fn guarded_writes_refuse_changed_files() {
+        use futures::executor::block_on;
+        let (_dir, vault) = vault();
+        let path = VaultPath::new("Plan.md").expect("path");
+        block_on(vault.write(&path, b"one")).expect("write");
+        let hash_one = sha256_hex(b"one");
+        // Matching hash writes; stale hash refuses and leaves the file alone.
+        block_on(vault.write_if_unchanged(&path, &hash_one, b"two")).expect("guarded write");
+        assert_eq!(block_on(vault.read(&path)).expect("read"), b"two");
+        let refused = block_on(vault.write_if_unchanged(&path, &hash_one, b"three"));
+        assert!(
+            matches!(refused, Err(PortError::Changed(_))),
+            "stale write refused: {refused:?}"
+        );
+        assert_eq!(block_on(vault.read(&path)).expect("read"), b"two");
+        // Guarded remove follows the same hash.
+        let hash_two = sha256_hex(b"two");
+        assert!(block_on(vault.remove_if_unchanged(&path, &hash_one)).is_err());
+        block_on(vault.remove_if_unchanged(&path, &hash_two)).expect("guarded remove");
+        assert!(matches!(
+            block_on(vault.read(&path)),
+            Err(PortError::NotFound(_))
+        ));
+        // Empty expected hash means the file must not exist.
+        block_on(vault.write_if_unchanged(&path, "", b"new")).expect("create guarded");
+        assert!(block_on(vault.write_if_unchanged(&path, "", b"again")).is_err());
+    }
+}
