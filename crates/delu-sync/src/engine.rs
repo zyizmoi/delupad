@@ -515,12 +515,12 @@ enum RefetchOutcome {
 }
 
 /// The sync engine: one device's round trips against one vault.
-pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> {
-    http: &'a dyn HttpClient,
-    secrets: &'a dyn SecretStore,
+pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> {
+    http: &'a (dyn HttpClient + Send + Sync),
+    secrets: &'a (dyn SecretStore + Send + Sync),
     vault: &'a V,
-    state_store: &'a dyn SyncStateStore,
-    clock: &'a dyn Clock,
+    state_store: &'a (dyn SyncStateStore + Send + Sync),
+    clock: &'a (dyn Clock + Send + Sync),
     rng: &'a mut R,
     history: H,
     config: ClientConfig,
@@ -533,17 +533,17 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> {
     scan_rehashed: bool,
 }
 
-impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, H> {
+impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a, V, R, H> {
     /// Builds an engine for an enrolled session. `read_only` is the §2
     /// data-epoch input: pull and apply still run, nothing is pushed.
     // Reason: every port and the session are required inputs; a builder would only hide them.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        http: &'a dyn HttpClient,
-        secrets: &'a dyn SecretStore,
+        http: &'a (dyn HttpClient + Send + Sync),
+        secrets: &'a (dyn SecretStore + Send + Sync),
         vault: &'a V,
-        state_store: &'a dyn SyncStateStore,
-        clock: &'a dyn Clock,
+        state_store: &'a (dyn SyncStateStore + Send + Sync),
+        clock: &'a (dyn Clock + Send + Sync),
         rng: &'a mut R,
         history: H,
         config: ClientConfig,
@@ -1043,7 +1043,7 @@ fn today_from_ms(ms: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
     fn today(&self) -> String {
         today_from_ms(self.clock.now_ms())
     }
@@ -1195,7 +1195,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
     }
 }
 
-impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
     /// Loads known manifests from the sealed store, refetching any whose
     /// sealed bytes went missing by id. Returns false when a gap cannot be
     /// refilled (caller resets the cursor and refolds from the feed).
@@ -1684,7 +1684,7 @@ struct ResolvedRemote {
     clashes: Vec<ClashRecord>,
 }
 
-impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
     /// One conditional local write (§7.6 order, FI1). For an existing
     /// file the current on-disk bytes are read at apply time and
     /// hash-checked — never taken from the stat-skip/scan cache. The
@@ -2025,7 +2025,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
     }
 }
 
-impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
     /// One sync round: resend pending, pull, merge, apply, pull commit,
     /// push, push commit (§7.4 round transaction revision).
     ///
@@ -3209,7 +3209,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
     }
 }
 
-impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, R, H> {
     /// Publishes the round's manifest (delta against every folded head, or
     /// a snapshot past the §7.4 triggers). Sealed bytes are stored and
     /// journaled before the PUT, so a crash resumes by resend (round start).

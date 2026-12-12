@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window,
-    div, prelude::FluentBuilder, px,
+    AnyElement, App, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
 
 use super::{EmbedPhase, embed};
@@ -127,6 +127,48 @@ impl Workspace {
     pub(crate) fn sync_on_quit(&mut self) {}
     pub(crate) fn sync_top_bar(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
         None
+    }
+    /// Delu Sync dialogs are native-only for now (the web slice is later);
+    /// the debug-api QA preview below draws its own instead.
+    pub(crate) fn dsync_overlay(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.dsync_qa_overlay(window, cx)
+    }
+    pub(crate) fn dsync_sheet_is_open(&self, _cx: &App) -> bool {
+        #[cfg(feature = "debug-api")]
+        {
+            super::qa_preview::is_open()
+        }
+        #[cfg(not(feature = "debug-api"))]
+        {
+            false
+        }
+    }
+    /// The QA preview overlay (debug-api builds only; see `QA_PREVIEW`).
+    #[cfg(feature = "debug-api")]
+    pub(crate) fn dsync_qa_overlay(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        super::qa_preview::overlay(self, window, cx)
+    }
+    #[cfg(not(feature = "debug-api"))]
+    pub(crate) fn dsync_qa_overlay(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        None
+    }
+    /// `__delu.dsyncOpen(name)`: shows one native Delu Sync screen in the web
+    /// build for pixel checks (quick builds only, never release).
+    #[cfg(feature = "debug-api")]
+    pub(crate) fn dsync_qa_open(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        super::qa_preview::open(self, name, cx)
     }
     pub(crate) fn sync_review_merge(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.show_toast("Review is not available in the web build yet.", cx);
@@ -281,6 +323,26 @@ impl Workspace {
                 "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab. A library in the browser is synced by the folder you opened it from.",
             )
             .into_any_element()])
+            .into_any_element(),
+            // Delu Sync in the browser is spec slice 6 (later): the same group desktop
+            // shows, in its coming-soon state. Nothing is uploaded from this tab.
+            crate::settings::group(
+                "group-delu-sync",
+                Some("Delu Sync"),
+                vec![crate::settings::row_named(
+                    "Delu Sync",
+                    Some(
+                        "Coming to the browser soon. On the desktop app and the phone, notes are encrypted on this device first and the encrypted copy is kept on our hosted server (or one of your own). Nothing is uploaded from this tab."
+                            .into(),
+                    ),
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(color(Token::Ink3))
+                        .child("Coming soon"),
+                    "sync-row-title",
+                )
+                .into_any_element()],
+            )
             .into_any_element(),
         ]
     }

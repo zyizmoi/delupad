@@ -20,6 +20,10 @@ pub(crate) mod capability;
 pub(crate) mod model;
 pub(crate) mod prefs;
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod dsync;
+#[cfg(not(target_family = "wasm"))]
+mod dsync_ui;
 pub(crate) mod embed;
 #[cfg(not(target_family = "wasm"))]
 mod engine;
@@ -27,6 +31,8 @@ mod engine;
 mod focus;
 #[cfg(not(target_family = "wasm"))]
 mod native;
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
+mod qa_preview;
 #[cfg(not(target_family = "wasm"))]
 mod scan;
 #[cfg(target_family = "wasm")]

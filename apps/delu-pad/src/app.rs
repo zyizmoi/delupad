@@ -1254,6 +1254,8 @@ impl Workspace {
                     if !this.tree_writes_pending() {
                         this.flush(cx);
                     }
+                    #[cfg(not(target_family = "wasm"))]
+                    this.dsync_background_flush(cx);
                 }
             }),
             cx.subscribe_in(
@@ -4907,13 +4909,15 @@ impl Workspace {
         let nav_menu = self.render_nav_menu(window, cx);
         let doc_sheet = self.render_note_sheet(window, cx);
         let history = self.render_history(window, cx);
+        let dsync_dialog = self.dsync_overlay(window, cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
         self.dialog_focus.sync(
             self.export_md.is_some()
                 || self.doc_sheet.is_some()
                 || self.import_apps.is_some()
                 || self.refused_dialog.is_some()
-                || self.guide.is_some(),
+                || self.guide.is_some()
+                || self.dsync_sheet_is_open(cx),
             window,
             cx,
         );
@@ -5986,6 +5990,7 @@ impl Workspace {
             .children(doc_menu)
             .children(nav_menu)
             .children(doc_sheet)
+            .children(dsync_dialog)
             .children(trash_menu)
             .children(page_menus)
             .children(theme_menu)

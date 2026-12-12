@@ -1,0 +1,2895 @@
+//! Delu Sync in the app (sync-protocol sections 7.2, 7.6): the `delu-sync`
+//! client engine and ceremonies wired over the app's ports, beside git sync.
+//!
+//! One code path for desktop and Android: the vault is the library folder
+//! (`FsVault`, whose guarded writes are hash-then-rename), HTTP is the shared
+//! `FetchHttp`, secrets are the keychain store git sync already uses, time is
+//! `SystemClock`, entropy is `OsRandomSource`, and engine state (cursor,
+//! base texts, journal, sealed manifests) lives in app data under
+//! `delu-sync-state/`, never in the notes folder (section 7.4).
+//!
+//! The web build does not compile this module: its stub shows the same
+//! Settings group in a "coming to the browser soon" state (slice 6 later).
+//!
+//! Background flush: rounds run on start, focus return, edit settling and
+//! window deactivation (the phone going to the background flushes pending
+//! changes at once). A process-dead background job (WorkManager on Android)
+//! is deferred by owner decision — pending work survives in the journal and
+//! runs on the next start instead.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use delu_crypt::{
+    BlobId, RecoveryKey, VaultId, b64_encode, canonical_request, device_fingerprint_text,
+    nonce_text, sign_request,
+};
+use delu_native::{FsVault, OsRandomSource, SystemClock};
+use delu_ports::{
+    Clock, HttpClient, HttpMethod, HttpRequest, Meta, PortError, PortFuture, RandomSource,
+    SecretStore, SyncStateStore, Vault, VaultPath,
+};
+use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
+use delu_sync::engine::{HistoryHook, RoundReport, SyncEngine};
+
+use super::prefs;
+
+// ---------------------------------------------------------------------------
+// File-backed SyncStateStore (app data, outside the library)
+// ---------------------------------------------------------------------------
+
+/// Engine state as files under `delu-sync-state/` in the settings folder.
+/// Keys are the engine's (`state/<vault>`, `journal-log/<vault>/<seq>`,
+/// `base/<vault>/<hash>`, `sealed/<vault>/<blob>`, ...); each `/` segment
+/// becomes a folder level after sanitising, so a key can never escape.
+pub(crate) struct FileSyncStateStore {
+    root: PathBuf,
+}
+
+impl FileSyncStateStore {
+    pub(crate) fn new() -> Self {
+        Self {
+            root: crate::store::Store::settings_dir().join("delu-sync-state"),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_dir(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// Every stored key under `prefix` (a file prefix like `state/<vault>`
+    /// or a folder prefix like `sealed/<vault>/`), sorted. Used to clear one
+    /// dead vault's state without touching other vaults' (H5).
+    pub(crate) fn keys_with_prefix(&self, prefix: &str) -> Vec<String> {
+        let trimmed = prefix.trim_end_matches('/');
+        let Ok(base) = self.path_for(trimmed) else {
+            return Vec::new();
+        };
+        if base.is_file() {
+            return vec![trimmed.to_owned()];
+        }
+        let mut out = Vec::new();
+        let mut stack = vec![(base, trimmed.to_owned())];
+        while let Some((dir, key_prefix)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let key = format!("{key_prefix}/{name}");
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push((path, key));
+                } else {
+                    out.push(key);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn path_for(&self, key: &str) -> Result<PathBuf, PortError> {
+        let mut path = self.root.clone();
+        for segment in key.split('/') {
+            if segment.is_empty() || segment == "." || segment == ".." {
+                return Err(PortError::Unsupported("sync state key".into()));
+            }
+            let clean: String = segment
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            if clean.is_empty() {
+                return Err(PortError::Unsupported("sync state key".into()));
+            }
+            path.push(clean);
+        }
+        Ok(path)
+    }
+}
+
+impl SyncStateStore for FileSyncStateStore {
+    fn get<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
+        let result = self
+            .path_for(key)
+            .and_then(|path| match std::fs::read(&path) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(PortError::Io(e.to_string())),
+            });
+        Box::pin(std::future::ready(result))
+    }
+
+    fn put<'a>(&'a self, key: &'a str, bytes: &'a [u8]) -> PortFuture<'a, Result<(), PortError>> {
+        let result = (|| {
+            let path = self.path_for(key)?;
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| PortError::Io(e.to_string()))?;
+            }
+            // Temp sibling + rename: a reader never sees a half-written blob.
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, bytes).map_err(|e| PortError::Io(e.to_string()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
+            std::fs::rename(&tmp, &path).map_err(|e| PortError::Io(e.to_string()))
+        })();
+        Box::pin(std::future::ready(result))
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<(), PortError>> {
+        let result = self
+            .path_for(key)
+            .and_then(|path| match std::fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(PortError::Io(e.to_string())),
+            });
+        Box::pin(std::future::ready(result))
+    }
+}
+
+/// The library folders as a [`Vault`] whose guarded writes hold the editor's
+/// write lock (sync-protocol section 7.4 RC4): the hash check and the rename
+/// happen inside `delu_doc::store::library_write_lock`, the same lock files
+/// an editor save takes in `begin_write`, so a sync apply can never overwrite
+/// a buffer the editor is saving at the same moment. The plain append/write
+/// paths are the engine's own (sealed once, then applied guarded); only the
+/// guarded pair overrides.
+pub(crate) struct EditorLockedVault {
+    inner: FsVault,
+    root: PathBuf,
+}
+
+impl EditorLockedVault {
+    pub(crate) fn new(inner: FsVault, root: PathBuf) -> Self {
+        Self { inner, root }
+    }
+
+    fn editor_guard(&self) -> Result<delu_doc::store::LibraryWriteGuard, PortError> {
+        delu_doc::store::library_write_lock(&self.root).map_err(|e| PortError::Io(e.to_string()))
+    }
+}
+
+impl Vault for EditorLockedVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        self.inner.list(prefix)
+    }
+
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        self.inner.read(path)
+    }
+
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write(path, bytes)
+    }
+
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.append(path, bytes)
+    }
+
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove(path)
+    }
+
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.rename(from, to)
+    }
+
+    fn stat<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Meta, PortError>> {
+        self.inner.stat(path)
+    }
+
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>>
+    where
+        Self: Sync,
+    {
+        Box::pin(async move {
+            let _guard = self.editor_guard()?;
+            self.inner
+                .write_if_unchanged(path, expected_hash, bytes)
+                .await
+        })
+    }
+
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>>
+    where
+        Self: Sync,
+    {
+        Box::pin(async move {
+            let _guard = self.editor_guard()?;
+            self.inner.remove_if_unchanged(path, expected_hash).await
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// History hook: a replaced or removed note becomes a local version first
+// ---------------------------------------------------------------------------
+
+/// Snapshots the outgoing bytes into the note's version history before the
+/// engine overwrites or deletes them, at the library's own history limit
+/// (the same store git sync's clash snapshots use). A `.md` path with no
+/// snapshot refuses the write (the path stays dirty); other files have no
+/// version history to keep.
+pub(crate) struct AppHistory {
+    store: Option<std::sync::Arc<std::sync::Mutex<delu_doc::store::Store>>>,
+    internal: PathBuf,
+}
+
+impl AppHistory {
+    pub(crate) fn open(root: &Path) -> Self {
+        let internal = root.join(delu_doc::store::INTERNAL);
+        let has_store = internal.is_dir() || root.join("index.json").is_file();
+        let store = has_store
+            .then(|| delu_doc::store::Store::open_library(root.to_path_buf()))
+            .transpose()
+            .ok()
+            .flatten()
+            .map(|s| std::sync::Arc::new(std::sync::Mutex::new(s)));
+        Self { store, internal }
+    }
+
+    fn snapshot(&self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
+        if !path.ends_with(".md") {
+            return Ok(());
+        }
+        let Some(store) = &self.store else {
+            return Err(format!("no library store for {path}"));
+        };
+        let store = store
+            .lock()
+            .map_err(|_| format!("library store locked for {path}"))?;
+        let Some(id) = store.ids_at(path).into_iter().next() else {
+            return Ok(());
+        };
+        let limit = store.settings().history_limit();
+        let now = delu_doc::time::now_ms();
+        delu_doc::versions::snapshot_bytes(&self.internal, &id, "md", old_bytes, now, limit, true)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl HistoryHook for AppHistory {
+    fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
+        self.snapshot(path, old_bytes)
+    }
+
+    fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
+        self.snapshot(path, old_bytes)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ports bundle and configuration
+// ---------------------------------------------------------------------------
+
+/// The ports one Delu Sync operation needs, built from the app's adapters.
+#[derive(Clone)]
+pub(crate) struct Ports {
+    pub(crate) http: Arc<dyn HttpClient + Send + Sync>,
+    pub(crate) clock: SystemClock,
+}
+
+impl Default for Ports {
+    fn default() -> Self {
+        Self {
+            http: crate::delu_egress::sync_http(),
+            clock: SystemClock,
+        }
+    }
+}
+
+fn client_config(prefs: &prefs::SyncPrefs, creation_secret: Option<String>) -> ClientConfig {
+    ClientConfig {
+        server_origin: prefs.delu_server_origin(),
+        device_name: prefs.device_name(),
+        creation_secret,
+    }
+}
+
+/// The stored creation secret for `origin`'s host, when one was entered under
+/// Advanced. Read through the caller's secret store; never logged.
+pub(crate) async fn creation_secret_for(
+    secrets: &(dyn SecretStore + Send + Sync),
+    origin: &str,
+) -> Option<String> {
+    let host = host_of(origin)?;
+    let key = format!("delu-creation-secret:{host}");
+    secrets
+        .get(&key)
+        .await
+        .ok()?
+        .map(|v| v.expose().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// A URL's host, without user info or port.
+pub(crate) fn host_of(url: &str) -> Option<String> {
+    let url = url.trim();
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
+// ---------------------------------------------------------------------------
+// Failures, in the mockup's plain sentences
+// ---------------------------------------------------------------------------
+
+/// Why a Delu Sync step failed, as the screens need it. Copy follows
+/// `sync-protocol.md` section 7.7 and mockup sections 7-9.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DeluFailure {
+    /// Our server, without a saved creation secret: "Sync isn't open yet".
+    Gated,
+    /// The recovery key did not unwrap the slot (wrong key or damaged slot).
+    WrongRecoveryKey,
+    /// A typed pairing code did not work (wrong, or the session ended).
+    WrongCode,
+    /// The pairing session expired (410 gone).
+    Expired,
+    /// This device was removed from the vault.
+    Revoked,
+    /// This device's clock is more than five minutes out.
+    ClockSkew,
+    /// The server could not be reached.
+    Unreachable,
+    /// The vault does not exist on the server (404 `vault_not_found`, e.g.
+    /// the 7-day purge after a delete has run). Distinct from `Expired`
+    /// (410 `gone`, a pairing session or deleting vault past its grace).
+    VaultGone,
+    /// The vault is not in the state this call needs (409 `invalid_state`,
+    /// e.g. cancelling a deletion that another device already cancelled).
+    AlreadyActive,
+    /// The server asked the client to slow down (429, with `Retry-After`
+    /// seconds when sent). Rounds that hit this made progress first.
+    RateLimited {
+        /// Server-provided wait in seconds, when sent.
+        retry_after_secs: Option<u64>,
+    },
+    /// Anything else, with a sentence safe to show.
+    Other(String),
+}
+
+impl DeluFailure {
+    /// The sentence for a failure panel (mockup sections 7-9).
+    pub(crate) fn sentence(&self, host: &str) -> String {
+        match self {
+            Self::Gated => "Sync isn't open yet".to_owned(),
+            Self::WrongRecoveryKey => {
+                "That recovery key doesn't open this copy. Check the key belongs to this vault, then try again. Nothing was changed.".to_owned()
+            }
+            Self::WrongCode => {
+                "That code doesn't work. Check it, or make a new one on the other device."
+                    .to_owned()
+            }
+            Self::Expired => {
+                "That code has expired. Make a new one on the other device, then try again."
+                    .to_owned()
+            }
+            Self::Revoked => format!(
+                "This device was removed from Delu Sync on {host}. It can no longer sync. Files already on this device are unchanged."
+            ),
+            Self::ClockSkew => {
+                "This device's clock looks wrong. Check the date and time, then sync again."
+                    .to_owned()
+            }
+            Self::Unreachable => {
+                format!("Can't reach {host}. Check your connection, then try again. Your files on this device are not affected.")
+            }
+            Self::VaultGone => {
+                "That vault is gone from the server. Your files on this device are unchanged. Turn Delu Sync on again to start a new one."
+                    .to_owned()
+            }
+            Self::AlreadyActive => {
+                "That vault is already active on the server.".to_owned()
+            }
+            Self::RateLimited { .. } => {
+                "The server is busy. Wait a moment, then try again.".to_owned()
+            }
+            Self::Other(why) => why.clone(),
+        }
+    }
+}
+
+impl From<&delu_sync::client::ClientError> for DeluFailure {
+    fn from(error: &delu_sync::client::ClientError) -> Self {
+        failure_of_client(error, false)
+    }
+}
+
+impl From<delu_sync::client::ClientError> for DeluFailure {
+    fn from(error: delu_sync::client::ClientError) -> Self {
+        failure_of_client(&error, false)
+    }
+}
+
+/// Maps a client-ceremony failure. `recovering` selects the wrong-recovery-key
+/// sentence for an authentication failure (a damaged slot reads the same).
+pub(crate) fn failure_of_client(
+    error: &delu_sync::client::ClientError,
+    recovering: bool,
+) -> DeluFailure {
+    use delu_sync::client::ClientError;
+    match error {
+        ClientError::Rejected {
+            code,
+            retry_after_secs,
+            ..
+        } => match code.as_str() {
+            "creation_closed" => DeluFailure::Gated,
+            "revoked" => DeluFailure::Revoked,
+            "gone" => DeluFailure::Expired,
+            "vault_not_found" => DeluFailure::VaultGone,
+            "invalid_state" => DeluFailure::AlreadyActive,
+            "clock_skew" => DeluFailure::ClockSkew,
+            "rate_limited" => DeluFailure::RateLimited {
+                retry_after_secs: *retry_after_secs,
+            },
+            _ => DeluFailure::Other(format!("The server refused ({code}).")),
+        },
+        ClientError::Pending => DeluFailure::Expired,
+        ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
+            DeluFailure::WrongRecoveryKey
+        }
+        ClientError::Transport(_) => DeluFailure::Unreachable,
+        ClientError::Crypto(_) if recovering => DeluFailure::WrongRecoveryKey,
+        other => DeluFailure::Other(other.to_string()),
+    }
+}
+
+pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluFailure {
+    use delu_sync::engine::EngineError;
+    match error {
+        EngineError::Client(e) => failure_of_client(e, false),
+        EngineError::Port(_) => DeluFailure::Unreachable,
+        EngineError::BadState => {
+            DeluFailure::Other("Sync state on this device is damaged. Turn Delu Sync off and on again.".into())
+        }
+        EngineError::Rollback => DeluFailure::Other(
+            "The server history no longer contains what this device last synced, so nothing was applied. Check the server, then sync again.".into(),
+        ),
+        other => DeluFailure::Other(other.to_string()),
+    }
+}
+
+/// When the next round may run after `failure`, as a debounce edit
+/// timestamp (the debounce fires 120 s after it) plus the new consecutive
+/// failure count. Terminal kinds (`Revoked`, `VaultGone`, `AlreadyActive`)
+/// never re-arm. A 429 holds the count (the round made journal progress
+/// before the server said slow down) and retries at `Retry-After`, capped
+/// at 60 s (default 60 s when the server sent none). Everything else backs
+/// off exponentially from 120 s, capped at 30 minutes.
+pub(crate) fn retry_edit_at(
+    failure: &DeluFailure,
+    failures_before: u32,
+    now_ms: u64,
+) -> (Option<u64>, u32) {
+    const IDLE_MS: u64 = 120_000;
+    match failure {
+        DeluFailure::Revoked | DeluFailure::VaultGone | DeluFailure::AlreadyActive => {
+            (None, failures_before)
+        }
+        DeluFailure::RateLimited { retry_after_secs } => {
+            let wait_ms = retry_after_secs
+                .map(|s| (s * 1000).min(60_000))
+                .unwrap_or(60_000);
+            (
+                Some((now_ms + wait_ms).saturating_sub(IDLE_MS)),
+                failures_before,
+            )
+        }
+        _ => {
+            let failures = failures_before.saturating_add(1);
+            let shift = (failures - 1).min(4);
+            let delay_ms = (IDLE_MS << shift).min(1_800_000);
+            (Some((now_ms + delay_ms).saturating_sub(IDLE_MS)), failures)
+        }
+    }
+}
+
+/// Clears a dead vault's binding from prefs (H5): the next Turn on reaches
+/// fresh consent instead of resuming the corpse. Library files, keychain
+/// device keys, and other vaults' state are untouched.
+pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
+    p.delu_enabled = false;
+    p.delu_deleting = false;
+    p.delu_vault_id = String::new();
+    p.delu_root = String::new();
+    p.delu_vault_origin = String::new();
+}
+
+/// Deletes every sync-state key belonging to `vault_id` (cursor, scan,
+/// journal, sealed manifests, base texts). Returns how many were removed.
+/// Never touches library files.
+pub(crate) async fn clear_vault_state(store: &FileSyncStateStore, vault_id: VaultId) -> usize {
+    let mut removed = 0;
+    for prefix in [
+        format!("state/{vault_id}"),
+        format!("scan/{vault_id}"),
+        format!("journal/{vault_id}/"),
+        format!("sealed/{vault_id}/"),
+        format!("base/{vault_id}/"),
+    ] {
+        for key in store.keys_with_prefix(&prefix) {
+            if store.delete(&key).await.is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+// ---------------------------------------------------------------------------
+// One sync round
+// ---------------------------------------------------------------------------
+
+/// One sync round over the library at `root`: pull and merge under the
+/// section 4 rules, then push what changed. Blocking IO stays on the
+/// caller's background executor; the history hook snapshots first.
+pub(crate) async fn run_round(
+    ports: &Ports,
+    secrets: &(dyn SecretStore + Send + Sync),
+    prefs: &prefs::SyncPrefs,
+    root: &Path,
+    vault_id: VaultId,
+) -> Result<RoundReport, delu_sync::engine::EngineError> {
+    let mut rng = OsRandomSource;
+    let config = client_config(prefs, None);
+    let mut client = Client::try_new(
+        ports.http.as_ref(),
+        secrets,
+        &ports.clock,
+        config.clone(),
+        &mut rng,
+    )?;
+    let session = client
+        .load_session(vault_id)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(delu_sync::engine::EngineError::BadState)?;
+    let vault = EditorLockedVault::new(
+        FsVault::open(root)
+            .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?,
+        root.to_path_buf(),
+    );
+    let state = FileSyncStateStore::new();
+    let history = AppHistory::open(root);
+    let mut engine = SyncEngine::new(
+        ports.http.as_ref(),
+        secrets,
+        &vault,
+        &state,
+        &ports.clock,
+        &mut rng,
+        history,
+        config,
+        session,
+        false,
+    );
+    engine.sync_round().await
+}
+
+// ---------------------------------------------------------------------------
+// Signed vault calls the client ceremonies do not expose (devices, delete)
+// ---------------------------------------------------------------------------
+
+async fn signed_call(
+    ports: &Ports,
+    config: &ClientConfig,
+    identity: &DeviceIdentity,
+    method: HttpMethod,
+    path: &str,
+    body: &[u8],
+) -> Result<(u16, Vec<u8>), DeluFailure> {
+    let origin = config.server_origin.trim_end_matches('/');
+    let mut rng = OsRandomSource;
+    let mut nonce = [0u8; 16];
+    rng.fill(&mut nonce).map_err(|_| DeluFailure::Unreachable)?;
+    let now_ms = ports.clock.now_ms();
+    let fingerprint = device_fingerprint_text(&identity.ed_pub());
+    let method_name = match method {
+        HttpMethod::Get => "GET",
+        HttpMethod::Post => "POST",
+        HttpMethod::Delete => "DELETE",
+        _ => "PUT",
+    };
+    let canonical = canonical_request(
+        method_name,
+        origin,
+        path,
+        body,
+        now_ms,
+        &nonce,
+        &fingerprint,
+    )
+    .map_err(|_| DeluFailure::Other("that request could not be signed".into()))?;
+    let signature = sign_request(&identity.signing, &canonical);
+    let request = HttpRequest::new(method, format!("{origin}{path}"))
+        .body(body.to_vec())
+        .header("X-Delu-Device", fingerprint)
+        .header("X-Delu-Timestamp", now_ms.to_string())
+        .header("X-Delu-Nonce", nonce_text(&nonce))
+        .header("X-Delu-Signature", b64_encode(&signature));
+    let response = ports
+        .http
+        .send(request)
+        .await
+        .map_err(|_| DeluFailure::Unreachable)?;
+    Ok((response.status, response.body))
+}
+
+fn server_code(body: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    value["error"]["code"].as_str().map(ToOwned::to_owned)
+}
+
+/// One enrolled device as the server lists it (mockup section 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ServerDevice {
+    /// Fingerprint text, as the roster carries it.
+    pub fingerprint: String,
+    /// Display name when the server knows one.
+    pub name: String,
+    /// Whether this row is this device (no Remove offered, mockup section 4).
+    pub(crate) is_own: bool,
+}
+
+/// Lists the vault's enrolled devices from the server (signed).
+pub(crate) async fn list_devices(
+    ports: &Ports,
+    identity: &DeviceIdentity,
+    config: &ClientConfig,
+    vault_id: VaultId,
+) -> Result<Vec<ServerDevice>, DeluFailure> {
+    let path = format!("/v1/vaults/{vault_id}/devices");
+    let (status, body) = signed_call(ports, config, identity, HttpMethod::Get, &path, b"").await?;
+    if !(200..300).contains(&status) {
+        return Err(failure_for_status(status, &body));
+    }
+    let value: serde_json::Value = serde_json::from_slice(&body)
+        .map_err(|_| DeluFailure::Other("unexpected server response".into()))?;
+    let mut devices = Vec::new();
+    if let Some(rows) = value["devices"].as_array() {
+        for row in rows {
+            let fingerprint = row["fingerprint"].as_str().unwrap_or_default().to_owned();
+            let name = row["name"].as_str().unwrap_or_default().to_owned();
+            if !fingerprint.is_empty() {
+                devices.push(ServerDevice {
+                    fingerprint,
+                    name,
+                    is_own: false,
+                });
+            }
+        }
+    }
+    Ok(devices)
+}
+
+fn failure_for_status(status: u16, body: &[u8]) -> DeluFailure {
+    match server_code(body).as_deref() {
+        Some("revoked") => DeluFailure::Revoked,
+        Some("gone") => DeluFailure::Expired,
+        Some("vault_not_found") => DeluFailure::VaultGone,
+        Some("invalid_state") => DeluFailure::AlreadyActive,
+        Some("clock_skew") => DeluFailure::ClockSkew,
+        Some("creation_closed") => DeluFailure::Gated,
+        Some("rate_limited") => DeluFailure::RateLimited {
+            retry_after_secs: None,
+        },
+        _ if status == 401 || status == 403 => DeluFailure::Revoked,
+        _ => DeluFailure::Other(format!("The server refused ({status}).")),
+    }
+}
+
+/// Revokes one device (mockup section 4b). Effective at once server-side.
+pub(crate) async fn remove_device(
+    ports: &Ports,
+    identity: &DeviceIdentity,
+    config: &ClientConfig,
+    vault_id: VaultId,
+    fingerprint: &str,
+) -> Result<(), DeluFailure> {
+    let path = format!("/v1/vaults/{vault_id}/devices/{fingerprint}");
+    let (status, body) =
+        signed_call(ports, config, identity, HttpMethod::Delete, &path, b"").await?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(failure_for_status(status, &body))
+    }
+}
+
+/// Soft-deletes the vault on the server (7-day purge grace, section 7.5).
+pub(crate) async fn delete_vault(
+    ports: &Ports,
+    identity: &DeviceIdentity,
+    config: &ClientConfig,
+    vault_id: VaultId,
+) -> Result<(), DeluFailure> {
+    let path = format!("/v1/vaults/{vault_id}");
+    let (status, body) =
+        signed_call(ports, config, identity, HttpMethod::Delete, &path, b"").await?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(failure_for_status(status, &body))
+    }
+}
+
+/// Cancels a soft-delete within its grace.
+pub(crate) async fn cancel_delete(
+    ports: &Ports,
+    identity: &DeviceIdentity,
+    config: &ClientConfig,
+    vault_id: VaultId,
+) -> Result<(), DeluFailure> {
+    let path = format!("/v1/vaults/{vault_id}/cancel-delete");
+    let (status, body) =
+        signed_call(ports, config, identity, HttpMethod::Post, &path, b"{}").await?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(failure_for_status(status, &body))
+    }
+}
+
+/// The head manifest id an approver signs into a pairing wrap: the session's
+/// pinned head, or the creation snapshot when nothing has synced yet.
+pub(crate) fn approver_head(session: &VaultSession) -> Option<BlobId> {
+    session.head_manifest_id
+}
+
+/// Parses a typed vault id (Crockford text, dashes and case tolerated by the
+/// id parser).
+pub(crate) fn parse_vault_id(text: &str) -> Result<VaultId, DeluFailure> {
+    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    cleaned
+        .parse::<VaultId>()
+        .map_err(|_| DeluFailure::Other("That vault id doesn't look right. Copy it again.".into()))
+}
+
+/// Parses a pairing id the same way.
+pub(crate) fn parse_pairing_id(text: &str) -> Result<delu_crypt::PairingId, DeluFailure> {
+    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    cleaned.parse::<delu_crypt::PairingId>().map_err(|_| {
+        DeluFailure::Other("That pairing id doesn't look right. Copy it again.".into())
+    })
+}
+
+/// Parses a typed recovery key.
+pub(crate) fn parse_recovery_key(text: &str) -> Result<RecoveryKey, DeluFailure> {
+    RecoveryKey::parse(text).map_err(|_| {
+        DeluFailure::Other(
+            "That recovery key doesn't look complete. Paste the whole key, then try again.".into(),
+        )
+    })
+}
+
+/// A device fingerprint for display: six groups of four Crockford characters
+/// (mockup sections 4-6), from the fingerprint's base64url text via its bytes
+/// when they can be recovered, else the text itself grouped.
+pub(crate) fn fingerprint_display(fingerprint_text: &str) -> String {
+    if let Ok(bytes) = delu_crypt::b64_decode(fingerprint_text)
+        && let Ok(array) = <[u8; 16]>::try_from(bytes.as_slice())
+    {
+        return format_fingerprint(&array);
+    }
+    fingerprint_text.to_owned()
+}
+
+/// Six groups of four, from 16 fingerprint bytes (mockup display form).
+pub(crate) fn format_fingerprint(bytes: &[u8; 16]) -> String {
+    // Crockford-encode the 16 bytes (26 chars) and group by four.
+    let text = VaultId::from_bytes(*bytes).to_string();
+    let mut out = String::new();
+    for (i, c) in text.chars().enumerate() {
+        if i > 0 && i % 4 == 0 {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_keys_cannot_escape() {
+        let dir = std::env::temp_dir().join(format!("delu-dsync-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("tempdir");
+        let store = FileSyncStateStore::in_dir(dir.clone());
+        let runtime = futures::executor::block_on(async {
+            store.put("state/V1", b"one").await?;
+            store.put("base/V1/abc", b"two").await?;
+            assert!(store.put("../escape", b"x").await.is_err());
+            assert_eq!(store.get("state/V1").await?, Some(b"one".to_vec()));
+            assert_eq!(store.get("missing/key").await?, None);
+            store.delete("state/V1").await?;
+            assert_eq!(store.get("state/V1").await?, None);
+            Ok::<(), PortError>(())
+        });
+        runtime.expect("state store round trip");
+    }
+
+    #[test]
+    fn failure_sentences_are_plain() {
+        assert_eq!(DeluFailure::Gated.sentence("h"), "Sync isn't open yet");
+        assert!(
+            DeluFailure::Unreachable
+                .sentence("delu-sync.example")
+                .contains("Can't reach")
+        );
+        assert!(
+            DeluFailure::WrongCode
+                .sentence("h")
+                .contains("doesn't work")
+        );
+    }
+
+    #[test]
+    fn vault_id_parse_tolerates_spacing() {
+        let id = VaultId::from_bytes([7u8; 16]);
+        let text = id.to_string();
+        let spaced = format!("{} {}", &text[..8], &text[8..]);
+        assert_eq!(parse_vault_id(&spaced).expect("parse"), id);
+    }
+
+    /// RC4 (H2): a guarded apply waits for the editor's write lock, then
+    /// refuses as Changed because the editor saved newer bytes meanwhile —
+    /// it can never overwrite an open buffer mid-save.
+    #[test]
+    fn guarded_write_waits_for_editor_lock_then_refuses_stale() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use delu_ports::{Vault as _, VaultPath};
+
+        use super::EditorLockedVault;
+
+        let dir = std::env::temp_dir().join(format!("delu-editor-lock-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let vault = FsVault::open(&dir).expect("vault");
+        let path = VaultPath::new("Plan.md").expect("path");
+        futures::executor::block_on(vault.write(&path, b"v1")).expect("write v1");
+        let hash_of = |bytes: &[u8]| -> String {
+            use sha2::{Digest, Sha256};
+            use std::fmt::Write as _;
+            let digest = Sha256::digest(bytes);
+            let mut out = String::with_capacity(64);
+            for b in digest {
+                let _ = write!(out, "{b:02x}");
+            }
+            out
+        };
+        let hash_v1 = hash_of(b"v1");
+        // The editor holds the library write lock (as in begin_write).
+        let editor_guard = delu_doc::store::library_write_lock(&dir).expect("editor lock");
+
+        let (tx, rx) = mpsc::channel();
+        let dir_in_thread = dir.clone();
+        let path_in_thread = path.clone();
+        let handle = std::thread::spawn(move || {
+            let locked = EditorLockedVault::new(
+                FsVault::open(&dir_in_thread).expect("vault in thread"),
+                dir_in_thread,
+            );
+            let result = futures::executor::block_on(locked.write_if_unchanged(
+                &path_in_thread,
+                &hash_v1,
+                b"merged",
+            ));
+            let _ = tx.send(result.is_ok());
+        });
+
+        // Blocked on the editor lock: no completion while it is held.
+        assert!(
+            rx.recv_timeout(Duration::from_millis(400)).is_err(),
+            "guarded write must wait for the editor lock"
+        );
+
+        // The editor saves newer bytes under the lock.
+        std::fs::write(dir.join("Plan.md"), b"editor v2").expect("editor save");
+        drop(editor_guard);
+
+        let applied = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("guarded write finishes after release");
+        handle.join().expect("thread");
+        assert!(
+            !applied,
+            "stale guarded write must refuse after the editor save"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("Plan.md")).expect("read back"),
+            b"editor v2",
+            "editor bytes survive"
+        );
+
+        // A guarded write carrying the current hash still applies cleanly.
+        let locked = EditorLockedVault::new(FsVault::open(&dir).expect("vault"), dir.clone());
+        let hash_v2 = hash_of(&futures::executor::block_on(locked.read(&path)).expect("read v2"));
+        futures::executor::block_on(locked.write_if_unchanged(&path, &hash_v2, b"merged"))
+            .expect("fresh guarded write applies");
+        assert_eq!(
+            futures::executor::block_on(locked.read(&path)).expect("read merged"),
+            b"merged"
+        );
+    }
+
+    /// H1: a purged vault's `vault_not_found` is a typed outcome, never the
+    /// generic refusal (the substring check it replaces never matched).
+    #[test]
+    fn vault_not_found_and_invalid_state_are_typed() {
+        use super::failure_for_status;
+        let body = |code: &str| format!("{{\"error\":{{\"code\":\"{code}\",\"message\":\"x\"}}}}");
+        assert_eq!(
+            failure_for_status(404, body("vault_not_found").as_bytes()),
+            super::DeluFailure::VaultGone
+        );
+        assert_eq!(
+            failure_for_status(409, body("invalid_state").as_bytes()),
+            super::DeluFailure::AlreadyActive
+        );
+        assert_eq!(
+            failure_for_status(429, body("rate_limited").as_bytes()),
+            super::DeluFailure::RateLimited {
+                retry_after_secs: None
+            }
+        );
+        let rejected = delu_sync::client::ClientError::Rejected {
+            status: 429,
+            code: "rate_limited".into(),
+            retry_after_secs: Some(7),
+        };
+        assert_eq!(
+            super::failure_of_client(&rejected, false),
+            super::DeluFailure::RateLimited {
+                retry_after_secs: Some(7)
+            }
+        );
+        let gone = delu_sync::client::ClientError::Rejected {
+            status: 404,
+            code: "vault_not_found".into(),
+            retry_after_secs: None,
+        };
+        assert_eq!(
+            super::failure_of_client(&gone, false),
+            super::DeluFailure::VaultGone
+        );
+    }
+
+    /// Rate-limit advice: 429 holds the backoff counter and retries at
+    /// Retry-After (capped 60 s); terminal kinds never re-arm; transient
+    /// kinds back off exponentially from 120 s.
+    #[test]
+    fn retry_plan_holds_on_rate_limit_and_backs_off_otherwise() {
+        use super::{DeluFailure, retry_edit_at};
+        let now = 10_000_000u64;
+        let (at, n) = retry_edit_at(
+            &DeluFailure::RateLimited {
+                retry_after_secs: Some(30),
+            },
+            3,
+            now,
+        );
+        assert_eq!(n, 3, "429 holds the failure count");
+        // The edit timestamp must make the debounce (last + 120 s) fire at
+        // now + Retry-After.
+        assert_eq!(at.unwrap() + 120_000, now + 30_000);
+        let (at, n) = retry_edit_at(
+            &DeluFailure::RateLimited {
+                retry_after_secs: Some(600),
+            },
+            0,
+            now,
+        );
+        assert_eq!(n, 0);
+        assert_eq!(at.unwrap() + 120_000, now + 60_000, "capped at 60 s");
+        for terminal in [
+            DeluFailure::Revoked,
+            DeluFailure::VaultGone,
+            DeluFailure::AlreadyActive,
+        ] {
+            let (at, _) = retry_edit_at(&terminal, 2, now);
+            assert_eq!(at, None, "{terminal:?} must not re-arm");
+        }
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 0, now);
+        assert_eq!((at.unwrap() + 120_000, n), (now + 120_000, 1));
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 1, now);
+        assert_eq!((at.unwrap() + 120_000, n), (now + 240_000, 2));
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 9, now);
+        assert_eq!((at.unwrap() + 120_000, n), (now + 1_800_000, 10));
+    }
+
+    /// H4: the Advanced own-server row is always editable while unbound; the
+    /// top row and forms show read-only text for hosted/bound, field only
+    /// when Advanced is open or an own server is saved.
+    #[test]
+    fn server_control_modes_match_the_rows() {
+        use super::super::dsync_ui::{ServerControlMode, server_control_mode};
+        // (bound, own_empty, advanced_open, advanced_row) -> mode
+        assert_eq!(
+            server_control_mode(true, true, true, true),
+            ServerControlMode::Text,
+            "bound vault is never repointed, even in Advanced"
+        );
+        assert_eq!(
+            server_control_mode(false, true, true, true),
+            ServerControlMode::Field,
+            "Advanced always offers the field while unbound"
+        );
+        assert_eq!(
+            server_control_mode(false, true, false, true),
+            ServerControlMode::Field
+        );
+        assert_eq!(
+            server_control_mode(false, true, false, false),
+            ServerControlMode::Text,
+            "top row shows hosted read-only when nothing saved"
+        );
+        assert_eq!(
+            server_control_mode(false, true, true, false),
+            ServerControlMode::Field,
+            "forms show the field when Advanced is open"
+        );
+        assert_eq!(
+            server_control_mode(false, false, false, false),
+            ServerControlMode::Field,
+            "forms/top show the field once an own server is saved"
+        );
+    }
+}
+
+/// App-level flow tests: the real client ceremonies and engine rounds over
+/// the app's own adapters (FsVault on temp folders, the file state store)
+/// against the slice-2 in-memory server behind a fake HTTP port. No sockets,
+/// no real network (spec slices 3-4 acceptance, app side).
+#[cfg(test)]
+mod flow_tests {
+    use std::sync::{Arc, Mutex};
+
+    use delu_crypt::{
+        PairContext, VaultId, b64_encode, canonical_request, device_fingerprint_text, nonce_text,
+        sign_request,
+    };
+    use delu_native::FsVault;
+    use delu_ports::{
+        Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, MemorySecretStore, PortFuture,
+        RandomSource, SequenceRandomSource, SyncStateStore, Vault, VaultPath,
+    };
+    use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
+    use delu_sync::engine::{NoopHistory, SyncEngine};
+    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
+
+    use super::{DeluFailure, FileSyncStateStore, failure_of_client, failure_of_engine};
+
+    const ORIGIN: &str = "https://sync.example";
+    const NOW: i64 = 1_700_000_000_000;
+
+    #[derive(Clone)]
+    struct FakeClock(Arc<Mutex<i64>>);
+
+    impl Clock for FakeClock {
+        fn now_ms(&self) -> i64 {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    struct XorShift(u64);
+
+    impl RandomSource for XorShift {
+        fn fill(&mut self, dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
+            for slot in dest.iter_mut() {
+                let mut x = self.0;
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                self.0 = x;
+                *slot = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 56) as u8;
+            }
+            Ok(())
+        }
+    }
+
+    struct FakeServer {
+        store: MemoryStore,
+        config: ServerConfig,
+        now: Arc<Mutex<i64>>,
+        rng: SequenceRandomSource,
+    }
+
+    #[derive(Clone)]
+    struct FakeHttp {
+        server: Arc<Mutex<FakeServer>>,
+    }
+
+    impl HttpClient for FakeHttp {
+        fn send(
+            &self,
+            request: HttpRequest,
+        ) -> PortFuture<'_, Result<HttpResponse, delu_ports::PortError>> {
+            let server = self.server.clone();
+            Box::pin(async move {
+                let path = request
+                    .url
+                    .strip_prefix(ORIGIN)
+                    .unwrap_or(&request.url)
+                    .to_string();
+                let method = match request.method {
+                    HttpMethod::Get => "GET",
+                    HttpMethod::Post => "POST",
+                    HttpMethod::Put => "PUT",
+                    HttpMethod::Delete => "DELETE",
+                    _ => "PATCH",
+                }
+                .to_string();
+                let mut guard = server.lock().unwrap();
+                let FakeServer {
+                    store,
+                    config,
+                    now,
+                    rng,
+                } = &mut *guard;
+                let now_ms = *now.lock().unwrap();
+                let response = handle(
+                    store,
+                    config,
+                    delu_sync_server::Request {
+                        method,
+                        path,
+                        headers: request.headers,
+                        body: request.body,
+                    },
+                    now_ms,
+                    rng,
+                );
+                Ok(HttpResponse {
+                    status: response.status,
+                    headers: response.headers,
+                    body: response.body,
+                })
+            })
+        }
+    }
+
+    struct Harness {
+        http: FakeHttp,
+        clock: FakeClock,
+        now: Arc<Mutex<i64>>,
+    }
+
+    impl Harness {
+        fn new(gate: CreationGate) -> Self {
+            let now = Arc::new(Mutex::new(NOW));
+            let server = Arc::new(Mutex::new(FakeServer {
+                store: MemoryStore::new(),
+                config: ServerConfig {
+                    origin: ORIGIN.into(),
+                    creation_gate: gate,
+                    limits: Limits::default(),
+                    challenge_secret: [7u8; 32],
+                },
+                now: now.clone(),
+                rng: SequenceRandomSource::new((0u8..=255).cycle().take(16384).collect()),
+            }));
+            Self {
+                http: FakeHttp { server },
+                clock: FakeClock(now.clone()),
+                now,
+            }
+        }
+
+        fn advance_ms(&self, ms: i64) {
+            *self.now.lock().unwrap() += ms;
+        }
+    }
+
+    struct Device {
+        vault: FsVault,
+        state: FileSyncStateStore,
+        secrets: MemorySecretStore,
+    }
+
+    impl Device {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("delu-app-flow-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("device dir");
+            Self {
+                vault: FsVault::open(&dir).expect("vault"),
+                state: FileSyncStateStore::in_dir(
+                    std::env::temp_dir().join(format!("delu-app-state-{}", uuid::Uuid::new_v4())),
+                ),
+                secrets: MemorySecretStore::new(),
+            }
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let p = VaultPath::new(path).expect("path");
+            futures::executor::block_on(self.vault.write(&p, text.as_bytes())).expect("write");
+        }
+
+        fn read(&self, path: &str) -> Option<String> {
+            let p = VaultPath::new(path).ok()?;
+            let bytes = futures::executor::block_on(self.vault.read(&p)).ok()?;
+            String::from_utf8(bytes).ok()
+        }
+
+        fn client<'a>(
+            &'a self,
+            h: &'a Harness,
+            rng: &'a mut XorShift,
+            secret: Option<String>,
+            name: &str,
+        ) -> Client<'a, XorShift> {
+            Client::try_new(
+                &h.http,
+                &self.secrets,
+                &h.clock,
+                ClientConfig {
+                    server_origin: ORIGIN.into(),
+                    device_name: name.into(),
+                    creation_secret: secret,
+                },
+                rng,
+            )
+            .expect("client")
+        }
+
+        fn round(
+            &self,
+            h: &Harness,
+            rng: &mut XorShift,
+            session: VaultSession,
+        ) -> Result<delu_sync::engine::RoundReport, delu_sync::engine::EngineError> {
+            let mut engine = SyncEngine::new(
+                &h.http,
+                &self.secrets,
+                &self.vault,
+                &self.state,
+                &h.clock,
+                rng,
+                NoopHistory,
+                ClientConfig {
+                    server_origin: ORIGIN.into(),
+                    device_name: "test".into(),
+                    creation_secret: None,
+                },
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round())
+        }
+
+        fn client_via<'a>(
+            &'a self,
+            http: &'a (dyn HttpClient + Send + Sync),
+            clock: &'a FakeClock,
+            rng: &'a mut XorShift,
+            secret: Option<String>,
+            name: &str,
+        ) -> Client<'a, XorShift> {
+            Client::try_new(
+                http,
+                &self.secrets,
+                clock,
+                ClientConfig {
+                    server_origin: ORIGIN.into(),
+                    device_name: name.into(),
+                    creation_secret: secret,
+                },
+                rng,
+            )
+            .expect("client")
+        }
+
+        fn round_via(
+            &self,
+            http: &(dyn HttpClient + Send + Sync),
+            clock: &FakeClock,
+            rng: &mut XorShift,
+            session: VaultSession,
+        ) -> Result<delu_sync::engine::RoundReport, delu_sync::engine::EngineError> {
+            let mut engine = SyncEngine::new(
+                http,
+                &self.secrets,
+                &self.vault,
+                &self.state,
+                clock,
+                rng,
+                NoopHistory,
+                ClientConfig {
+                    server_origin: ORIGIN.into(),
+                    device_name: "test".into(),
+                    creation_secret: None,
+                },
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round())
+        }
+    }
+
+    /// One signed DELETE through the fake (device removal / vault deletion).
+    fn signed_delete(
+        h: &Harness,
+        identity: &DeviceIdentity,
+        rng: &mut XorShift,
+        path: &str,
+    ) -> u16 {
+        let mut nonce = [0u8; 16];
+        rng.fill(&mut nonce).expect("rng");
+        let now_ms = h.clock.now_ms();
+        let fingerprint = device_fingerprint_text(&identity.ed_pub());
+        let canonical =
+            canonical_request("DELETE", ORIGIN, path, b"", now_ms, &nonce, &fingerprint)
+                .expect("canon");
+        let signature = sign_request(&identity.signing, &canonical);
+        let request = HttpRequest::new(HttpMethod::Delete, format!("{ORIGIN}{path}"))
+            .header("X-Delu-Device", fingerprint)
+            .header("X-Delu-Timestamp", now_ms.to_string())
+            .header("X-Delu-Nonce", nonce_text(&nonce))
+            .header("X-Delu-Signature", b64_encode(&signature));
+        futures::executor::block_on(h.http.send(request))
+            .expect("send")
+            .status
+    }
+
+    /// One signed call through the fake, returning (status, body).
+    fn signed_call(
+        h: &Harness,
+        identity: &DeviceIdentity,
+        rng: &mut XorShift,
+        method: HttpMethod,
+        path: &str,
+        body: &[u8],
+    ) -> (u16, Vec<u8>) {
+        let mut nonce = [0u8; 16];
+        rng.fill(&mut nonce).expect("rng");
+        let now_ms = h.clock.now_ms();
+        let fingerprint = device_fingerprint_text(&identity.ed_pub());
+        let method_name = match method {
+            HttpMethod::Post => "POST",
+            HttpMethod::Delete => "DELETE",
+            _ => "GET",
+        };
+        let canonical = canonical_request(
+            method_name,
+            ORIGIN,
+            path,
+            body,
+            now_ms,
+            &nonce,
+            &fingerprint,
+        )
+        .expect("canon");
+        let signature = sign_request(&identity.signing, &canonical);
+        let request = HttpRequest::new(method, format!("{ORIGIN}{path}"))
+            .body(body.to_vec())
+            .header("X-Delu-Device", fingerprint)
+            .header("X-Delu-Timestamp", now_ms.to_string())
+            .header("X-Delu-Nonce", nonce_text(&nonce))
+            .header("X-Delu-Signature", b64_encode(&signature));
+        let response = futures::executor::block_on(h.http.send(request)).expect("send");
+        (response.status, response.body)
+    }
+
+    #[test]
+    fn create_pair_sync_clash_remove_recover_delete() {
+        let h = Harness::new(CreationGate::Open);
+        let a = Device::new();
+        let b = Device::new();
+        let c = Device::new();
+        let mut rng_a = XorShift(11);
+        let mut rng_b = XorShift(22);
+        let mut rng_c = XorShift(33);
+
+        a.write("Plan.md", "# Plan\n\nFirst version.\n");
+        // Create (prepare shows the key once; commit after keeping it).
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let recovery_text = prepared.recovery_key.to_string();
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        let session_a = prepared.session;
+        let head_a = session_a.head_manifest_id.expect("creator head");
+        a.round(&h, &mut rng_a, session_a).expect("a first round");
+
+        // Manual pairing: A opens + hello, B joins by typed code, A approves.
+        let session_a = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.load_session(vault_id))
+                .expect("load")
+                .expect("session")
+        };
+        let invite = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open pairing")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let approver = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head_a,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &b.secrets, &mut rng_b, vault_id,
+        ))
+        .expect("identity b");
+        let progress_b = {
+            let mut client = b.client(&h, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                invite.pairing_id,
+                &code,
+                &identity_b,
+                "bravo",
+            ))
+            .expect("join manual")
+        };
+        let pake_key = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let msg_a = futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx))
+                .expect("msg a");
+            approver.finish(&msg_a).expect("finish pake")
+        };
+        let payload = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &pake_key))
+                .expect("poll join")
+        };
+        {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let mut session_a = session_a;
+            futures::executor::block_on(client.approve_manual(
+                &mut session_a,
+                ctx,
+                &pake_key,
+                &payload,
+                head_a,
+            ))
+            .expect("approve");
+        }
+        let session_b = {
+            let mut client = b.client(&h, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.collect_manual(&progress_b, &identity_b))
+                .expect("collect")
+        };
+        // B pulls A's note; edits it; A pulls B's edit.
+        b.round(&h, &mut rng_b, session_b).expect("b first round");
+        assert_eq!(
+            b.read("Plan.md").as_deref(),
+            Some("# Plan\n\nFirst version.\n")
+        );
+        b.write("Plan.md", "# Plan\n\nSecond version from B.\n");
+        let session_b = futures::executor::block_on(
+            b.client(&h, &mut rng_b, None, "bravo")
+                .load_session(vault_id),
+        )
+        .expect("load b")
+        .expect("b session");
+        b.round(&h, &mut rng_b, session_b).expect("b push round");
+        let session_a2 = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load a2")
+        .expect("a session");
+        a.round(&h, &mut rng_a, session_a2).expect("a pull round");
+        assert_eq!(
+            a.read("Plan.md").as_deref(),
+            Some("# Plan\n\nSecond version from B.\n")
+        );
+
+        // Clash: both edit the same words offline; both versions survive on A.
+        a.write("Plan.md", "# Plan\n\nAlpha wording here.\n");
+        b.write("Plan.md", "# Plan\n\nBravo wording here.\n");
+        let session_b = futures::executor::block_on(
+            b.client(&h, &mut rng_b, None, "bravo")
+                .load_session(vault_id),
+        )
+        .expect("load b")
+        .expect("b session");
+        b.round(&h, &mut rng_b, session_b).expect("b clash round");
+        let session_a3 = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load a3")
+        .expect("a session");
+        let report = a.round(&h, &mut rng_a, session_a3).expect("a clash round");
+        assert!(
+            !report.clashes.is_empty() || !report.conflicts.is_empty(),
+            "clash reported: {report:?}"
+        );
+        let merged = a.read("Plan.md").expect("merged note");
+        assert!(
+            merged.contains("delu-clash"),
+            "clash tokens in merged note: {merged}"
+        );
+        // A markdown clash keeps both versions inline between clash tokens (section 3);
+        // the copy form is covered by the engine harness for unmergeable files.
+
+        // Remove B: its next round fails revoked.
+        let session_a4 = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load a4")
+        .expect("a session");
+        let fp_b = device_fingerprint_text(&identity_b.ed_pub());
+        let status = signed_delete(
+            &h,
+            &session_a4.identity,
+            &mut rng_a,
+            &format!("/v1/vaults/{vault_id}/devices/{fp_b}"),
+        );
+        assert_eq!(status, 200);
+        let session_b2 = futures::executor::block_on(
+            b.client(&h, &mut rng_b, None, "bravo")
+                .load_session(vault_id),
+        )
+        .expect("load b2")
+        .expect("b session");
+        match b.round(&h, &mut rng_b, session_b2) {
+            Ok(_) => panic!("a removed device must not sync"),
+            Err(e) => assert_eq!(
+                failure_of_engine(&e),
+                DeluFailure::Revoked,
+                "removed device maps revoked: {e}"
+            ),
+        }
+
+        // Recover from empty with the recovery key; wrong key fails closed.
+        let wrong = delu_crypt::RecoveryKey::generate(&mut rng_c).expect("wrong key");
+        {
+            let mut client = c.client(&h, &mut rng_c, None, "charlie");
+            let err = futures::executor::block_on(client.recover(vault_id, &wrong))
+                .expect_err("wrong key must fail");
+            assert_eq!(failure_of_client(&err, true), DeluFailure::WrongRecoveryKey);
+        }
+        let key = delu_crypt::RecoveryKey::parse(&recovery_text).expect("parse key");
+        let session_c = {
+            let mut client = c.client(&h, &mut rng_c, None, "charlie");
+            futures::executor::block_on(client.recover(vault_id, &key)).expect("recover")
+        };
+        c.round(&h, &mut rng_c, session_c).expect("c first round");
+        assert!(
+            c.read("Plan.md").is_some(),
+            "recovered device pulled the note"
+        );
+
+        // Delete the vault on the server: later rounds fail, local files stay.
+        let session_a5 = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load a5")
+        .expect("a session");
+        assert_eq!(
+            signed_delete(
+                &h,
+                &session_a5.identity,
+                &mut rng_a,
+                &format!("/v1/vaults/{vault_id}")
+            ),
+            200
+        );
+        if a.round(&h, &mut rng_a, session_a5).is_ok() {
+            panic!("a deleted vault must not sync");
+        }
+        assert!(a.read("Plan.md").is_some());
+    }
+
+    #[test]
+    fn gated_creation_without_secret_fails_closed() {
+        let h = Harness::new(CreationGate::Secret("test-secret".into()));
+        let a = Device::new();
+        let mut rng = XorShift(7);
+        a.write("N.md", "# N\n");
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let err = {
+            let mut client = a.client(&h, &mut rng, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared))
+                .expect_err("gated create must fail")
+        };
+        assert_eq!(failure_of_client(&err, false), DeluFailure::Gated);
+        // With the secret (Advanced) creation succeeds.
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng, Some("test-secret".into()), "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared))
+                .expect("commit with secret");
+        }
+        assert!(vault_id.to_string().len() == 26);
+    }
+
+    #[test]
+    fn wrong_pairing_code_and_expiry_fail_closed() {
+        let h = Harness::new(CreationGate::Open);
+        let a = Device::new();
+        let b = Device::new();
+        let mut rng_a = XorShift(41);
+        let mut rng_b = XorShift(42);
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        let session_a = prepared.session;
+        let head = session_a.head_manifest_id.expect("head");
+        let invite = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let approver = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &b.secrets, &mut rng_b, vault_id,
+        ))
+        .expect("id b");
+        // Wrong code: the joiner's sealed message still posts (the server cannot
+        // read it), but the approver cannot open it — PAKE keys differ. That is
+        // the fail-closed point, and no device is enrolled.
+        let wrong_code = if code.contains('0') {
+            "1111 1111".to_owned()
+        } else {
+            "0000 0000".to_owned()
+        };
+        {
+            let mut client = b.client(&h, &mut rng_b, None, "bravo");
+            let _progress = futures::executor::block_on(client.join_manual(
+                vault_id,
+                invite.pairing_id,
+                &wrong_code,
+                &identity_b,
+                "bravo",
+            ))
+            .expect("sealed join posts");
+        }
+        let err = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let msg_a = futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx))
+                .expect("msg a");
+            let key = approver.finish(&msg_a).expect("responder derives its key");
+            futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &key))
+                .map(|_| ())
+                .expect_err("wrong-code join must not open")
+        };
+        assert!(
+            matches!(err, delu_sync::client::ClientError::Crypto(_)),
+            "wrong code is a crypto failure: {err:?}"
+        );
+        // Expired session (past 10 minutes): the hello fetch is gone.
+        h.advance_ms(11 * 60 * 1000);
+        let err = {
+            let mut client = b.client(&h, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                invite.pairing_id,
+                &code,
+                &identity_b,
+                "bravo",
+            ))
+            .map(|_| ())
+            .expect_err("expired must fail")
+        };
+        assert_eq!(
+            failure_of_client(&err, false),
+            DeluFailure::Expired,
+            "expired maps Expired: {err:?}"
+        );
+    }
+
+    /// Live check against the deployed server (owner approved, ignored by
+    /// default): two harness devices over real HTTPS with throwaway notes,
+    /// a deliberate clash, then Delete vault on server.
+    ///
+    /// Secret confinement: the creation secret is read from
+    /// `DELU_SYNC_CREATION_SECRET` by this ignored test process only. The
+    /// caller puts it there from the keychain (service
+    /// `delu-sync-creation-secret`) without echoing it, e.g.
+    /// `DELU_SYNC_CREATION_SECRET=$(security find-generic-password -s delu-sync-creation-secret -w) cargo test ...`.
+    /// It is never printed, logged, or included in any output of this test
+    /// (test output shows only step markers), and it must never be committed,
+    /// written to a file by the test, or passed anywhere else.
+    /// Run with:
+    /// `cargo test -p delu-pad --bin delu-pad live_deployed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "live: needs the creation secret in DELU_SYNC_CREATION_SECRET"]
+    fn live_deployed_server_two_devices() {
+        use delu_native::OsRandomSource;
+        let secret = std::env::var("DELU_SYNC_CREATION_SECRET").expect("creation secret env");
+        assert!(!secret.is_empty());
+        let origin = std::env::var("DELU_SYNC_LIVE_ORIGIN")
+            .unwrap_or_else(|_| super::super::prefs::SyncPrefs::delu_hosted_origin().to_owned());
+        let ports = super::Ports::default();
+        let a = Device::new();
+        let b = Device::new();
+        let mut rng_a = OsRandomSource;
+        let mut rng_b = OsRandomSource;
+        let cfg_a = ClientConfig {
+            server_origin: origin.clone(),
+            device_name: "live-a".into(),
+            creation_secret: None,
+        };
+        let cfg_b = ClientConfig {
+            server_origin: origin.clone(),
+            device_name: "live-b".into(),
+            creation_secret: None,
+        };
+        fn live_load(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            vault: VaultId,
+        ) -> VaultSession {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &ports.clock,
+                cfg.clone(),
+                rng,
+            )
+            .expect("client");
+            futures::executor::block_on(client.load_session(vault))
+                .expect("load")
+                .expect("session")
+        }
+        fn live_round(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            session: VaultSession,
+        ) -> delu_sync::engine::RoundReport {
+            let mut engine = SyncEngine::new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &dev.vault,
+                &dev.state,
+                &ports.clock,
+                rng,
+                NoopHistory,
+                cfg.clone(),
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round()).expect("round")
+        }
+        a.write("Plan.md", "# Plan\n\nFirst version.\n");
+        let mut prepared = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let cfg = ClientConfig {
+                creation_secret: Some(secret),
+                ..cfg_a.clone()
+            };
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg,
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.commit_create(&mut prepared))
+                .expect("commit create");
+        }
+        let report = live_round(&a, &ports, &mut rng_a, &cfg_a, prepared.session);
+        assert!(report.published.is_some());
+        eprintln!("live: A created vault and published first round");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        let head = session_a.head_manifest_id.expect("head");
+        let invite = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open pairing")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let approver = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &b.secrets, &mut rng_b, vault_id,
+        ))
+        .expect("identity b");
+        let progress_b = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &b.secrets,
+                &ports.clock,
+                cfg_b.clone(),
+                &mut rng_b,
+            )
+            .expect("client");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                invite.pairing_id,
+                &code,
+                &identity_b,
+                "live-b",
+            ))
+            .expect("join")
+        };
+        let pake_key = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            let msg_a = futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx))
+                .expect("msg a");
+            approver.finish(&msg_a).expect("finish pake")
+        };
+        let payload = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &pake_key))
+                .expect("poll join")
+        };
+        {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            let mut session_a = session_a;
+            futures::executor::block_on(client.approve_manual(
+                &mut session_a,
+                ctx,
+                &pake_key,
+                &payload,
+                head,
+            ))
+            .expect("approve");
+        }
+        {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &b.secrets,
+                &ports.clock,
+                cfg_b.clone(),
+                &mut rng_b,
+            )
+            .expect("client");
+            let _session_b =
+                futures::executor::block_on(client.collect_manual(&progress_b, &identity_b))
+                    .expect("collect");
+        }
+        let session_b = live_load(&b, &ports, &mut rng_b, &cfg_b, vault_id);
+        let report_b = live_round(&b, &ports, &mut rng_b, &cfg_b, session_b);
+        eprintln!(
+            "live: B first round pulled={} conflicts={}",
+            report_b.pulled,
+            report_b.conflicts.len()
+        );
+        assert_eq!(
+            b.read("Plan.md").as_deref(),
+            Some("# Plan\n\nFirst version.\n")
+        );
+        eprintln!("live: B paired and pulled A's note");
+        b.write("Plan.md", "# Plan\n\nEdited on B.\n");
+        let session_b = live_load(&b, &ports, &mut rng_b, &cfg_b, vault_id);
+        live_round(&b, &ports, &mut rng_b, &cfg_b, session_b);
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+        assert_eq!(
+            a.read("Plan.md").as_deref(),
+            Some("# Plan\n\nEdited on B.\n")
+        );
+        eprintln!("live: A pulled B's edit");
+        a.write("Plan.md", "# Plan\n\nAlpha live wording.\n");
+        b.write("Plan.md", "# Plan\n\nBravo live wording.\n");
+        let session_b = live_load(&b, &ports, &mut rng_b, &cfg_b, vault_id);
+        live_round(&b, &ports, &mut rng_b, &cfg_b, session_b);
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        let report = live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+        let merged = a.read("Plan.md").expect("merged");
+        assert!(
+            merged.contains("delu-clash"),
+            "live clash keeps both versions"
+        );
+        assert!(!report.clashes.is_empty() || !report.conflicts.is_empty());
+        eprintln!("live: clash kept both versions");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        futures::executor::block_on(super::delete_vault(
+            &ports,
+            &session_a.identity,
+            &cfg_a,
+            vault_id,
+        ))
+        .expect("delete vault");
+        eprintln!("live: vault deleted on server");
+        let after = {
+            let mut engine = SyncEngine::new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &a.vault,
+                &a.state,
+                &ports.clock,
+                &mut rng_a,
+                NoopHistory,
+                cfg_a.clone(),
+                session_a,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round())
+        };
+        assert!(after.is_err(), "rounds fail after vault deletion");
+        assert!(
+            a.read("Plan.md").is_some(),
+            "local files untouched by server deletion"
+        );
+        let _ = std::fs::remove_dir_all(a.vault.root());
+        let _ = std::fs::remove_dir_all(b.vault.root());
+        eprintln!("live: PASS");
+    }
+
+    /// Live pairing with the owner's Pixel (owner approved, ignored by
+    /// default): this harness is the Mac-side approver over real HTTPS; the
+    /// phone joins by typed code in the app. The pairing code and ids are
+    /// printed (eprintln, test log only) for the operator typing them —
+    /// they are the short-lived (10-minute) pairing credential, shown on the
+    /// Mac screen exactly as the app's Add-a-device sheet shows them. The
+    /// creation secret follows the confinement rules of
+    /// `live_deployed_server_two_devices` and is never printed.
+    #[test]
+    #[ignore = "live: pairs the owner's Pixel; needs DELU_SYNC_CREATION_SECRET"]
+    fn live_pixel_pairing() {
+        use delu_native::OsRandomSource;
+        use std::time::Duration;
+        let secret = std::env::var("DELU_SYNC_CREATION_SECRET").expect("creation secret env");
+        assert!(!secret.is_empty());
+        let origin = std::env::var("DELU_SYNC_LIVE_ORIGIN")
+            .unwrap_or_else(|_| super::super::prefs::SyncPrefs::delu_hosted_origin().to_owned());
+        let ports = super::Ports::default();
+        let a = Device::new();
+        let mut rng_a = OsRandomSource;
+        let cfg_a = ClientConfig {
+            server_origin: origin.clone(),
+            device_name: "Studio Mac".into(),
+            creation_secret: None,
+        };
+        fn live_load(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            vault: VaultId,
+        ) -> VaultSession {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &ports.clock,
+                cfg.clone(),
+                rng,
+            )
+            .expect("client");
+            futures::executor::block_on(client.load_session(vault))
+                .expect("load")
+                .expect("session")
+        }
+        fn live_round(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            session: VaultSession,
+        ) -> delu_sync::engine::RoundReport {
+            let mut engine = SyncEngine::new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &dev.vault,
+                &dev.state,
+                &ports.clock,
+                rng,
+                NoopHistory,
+                cfg.clone(),
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round()).expect("round")
+        }
+        a.write("Plan.md", "# Plan\n\nFirst version from the Mac.\n");
+        let mut prepared = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let cfg = ClientConfig {
+                creation_secret: Some(secret),
+                ..cfg_a.clone()
+            };
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg,
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.commit_create(&mut prepared))
+                .expect("commit create");
+        }
+        live_round(&a, &ports, &mut rng_a, &cfg_a, prepared.session);
+        eprintln!("pixel-live: Mac vault created and first round published");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        let head = session_a.head_manifest_id.expect("head");
+        let invite = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open pairing")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let approver = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        eprintln!(
+            "PIXEL JOIN vault_id={vault_id} pairing_id={} code={code}",
+            invite.pairing_id
+        );
+        eprintln!(
+            "pixel-live: type the code on the Pixel (Settings > Sync > Delu Sync > Add this device), server prefilled"
+        );
+        // Poll for the phone's join, then approve.
+        let mut approver = Some(approver);
+        let mut pake_key: Option<Vec<u8>> = None;
+        let mut approved = false;
+        for _ in 0..270 {
+            let mut session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            if pake_key.is_none()
+                && let Some(app) = approver.take()
+            {
+                match futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx)) {
+                    Ok(msg_a) => {
+                        let key = app.finish(&msg_a).expect("finish pake");
+                        pake_key = Some(key.to_vec());
+                    }
+                    Err(_) => {
+                        approver = Some(app);
+                    }
+                }
+            }
+            if let Some(key) = &pake_key {
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(key);
+                if let Ok(payload) =
+                    futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &arr))
+                {
+                    let head_now = session_a.head_manifest_id.expect("head");
+                    futures::executor::block_on(client.approve_manual(
+                        &mut session_a,
+                        ctx,
+                        &arr,
+                        &payload,
+                        head_now,
+                    ))
+                    .expect("approve");
+                    approved = true;
+                    eprintln!("pixel-live: approved {} joining", payload.device_name);
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        assert!(approved, "the Pixel did not join within the pairing window");
+        // Wait for the phone's first edit to arrive (it syncs on Sync now or
+        // after its edit debounce), polling rounds on the Mac side.
+        let mut saw_pixel_edit = false;
+        for _ in 0..150 {
+            let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+            live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+            if a.read("Plan.md").is_some_and(|t| t.contains("Pixel edit")) {
+                saw_pixel_edit = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        assert!(saw_pixel_edit, "the Pixel edit never arrived");
+        eprintln!("pixel-live: Mac pulled the Pixel edit");
+        // Mac edits, then both edit the same words for the clash.
+        a.write("Plan.md", "# Plan\n\nMac wording for the clash.\n");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+        eprintln!(
+            "pixel-live: now edit the same paragraph on the Pixel to BRAVO wording and sync there"
+        );
+        let mut saw_clash = false;
+        for _ in 0..150 {
+            let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+            let report = live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
+            let _ = report;
+            if a.read("Plan.md").is_some_and(|t| t.contains("delu-clash")) {
+                saw_clash = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        assert!(saw_clash, "clash tokens never arrived on the Mac side");
+        eprintln!("pixel-live: clash kept both versions");
+        let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        futures::executor::block_on(super::delete_vault(
+            &ports,
+            &session_a.identity,
+            &cfg_a,
+            vault_id,
+        ))
+        .expect("delete vault");
+        eprintln!("pixel-live: vault deleted on server");
+        let _ = std::fs::remove_dir_all(a.vault.root());
+        eprintln!("pixel-live: PASS");
+    }
+
+    /// Mac rejoin for the Pixel clash step (owner approved, ignored): joins
+    /// the phone's vault by typed code (details via `DELU_REJOIN_VAULT_ID`,
+    /// `DELU_REJOIN_PAIRING_ID`, `DELU_REJOIN_CODE` in the environment, read
+    /// off the phone's Add-a-device sheet — short-lived pairing credential,
+    /// test log/screen only), edits the shared paragraph, pushes, then polls
+    /// until the phone's merge lands with clash tokens. Deletes the vault.
+    #[test]
+    #[ignore = "live: rejoins the Pixel vault from the Mac; needs DELU_REJOIN_* env"]
+    fn live_mac_rejoin_pairing() {
+        use delu_native::OsRandomSource;
+        use std::time::Duration;
+        let vault_id: VaultId = std::env::var("DELU_REJOIN_VAULT_ID")
+            .expect("rejoin vault id env")
+            .parse()
+            .expect("vault id parses");
+        let pairing_id: delu_crypt::PairingId = std::env::var("DELU_REJOIN_PAIRING_ID")
+            .expect("rejoin pairing id env")
+            .parse()
+            .expect("pairing id parses");
+        let code = std::env::var("DELU_REJOIN_CODE").expect("rejoin code env");
+        let origin = std::env::var("DELU_SYNC_LIVE_ORIGIN")
+            .unwrap_or_else(|_| super::super::prefs::SyncPrefs::delu_hosted_origin().to_owned());
+        let ports = super::Ports::default();
+        let a = Device::new();
+        let mut rng_a = OsRandomSource;
+        let cfg_a = ClientConfig {
+            server_origin: origin.clone(),
+            device_name: "Studio Mac".into(),
+            creation_secret: None,
+        };
+        fn live_load(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            vault: VaultId,
+        ) -> VaultSession {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &ports.clock,
+                cfg.clone(),
+                rng,
+            )
+            .expect("client");
+            futures::executor::block_on(client.load_session(vault))
+                .expect("load")
+                .expect("session")
+        }
+        fn live_round(
+            dev: &Device,
+            ports: &super::Ports,
+            rng: &mut OsRandomSource,
+            cfg: &ClientConfig,
+            session: VaultSession,
+        ) -> delu_sync::engine::RoundReport {
+            let mut engine = SyncEngine::new(
+                ports.http.as_ref(),
+                &dev.secrets,
+                &dev.vault,
+                &dev.state,
+                &ports.clock,
+                rng,
+                NoopHistory,
+                cfg.clone(),
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round()).expect("round")
+        }
+        let identity = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &a.secrets, &mut rng_a, vault_id,
+        ))
+        .expect("identity");
+        let progress = {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                pairing_id,
+                &code,
+                &identity,
+                "Studio Mac",
+            ))
+            .expect("join manual")
+        };
+        eprintln!("rejoin: joined by typed code; waiting for phone approval");
+        let mut session = None;
+        for _ in 0..150 {
+            let mut client = Client::try_new(
+                ports.http.as_ref(),
+                &a.secrets,
+                &ports.clock,
+                cfg_a.clone(),
+                &mut rng_a,
+            )
+            .expect("client");
+            match futures::executor::block_on(client.collect_manual(&progress, &identity)) {
+                Ok(s) => {
+                    session = Some(s);
+                    break;
+                }
+                Err(delu_sync::client::ClientError::Pending) => {}
+                Err(e) => panic!("collect failed: {e}"),
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        assert!(session.is_some(), "phone never approved within 5 minutes");
+        eprintln!("rejoin: approved and collected");
+        let session = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        live_round(&a, &ports, &mut rng_a, &cfg_a, session);
+        let pulled = a.read("Plan.md").expect("pulled plan");
+        assert!(
+            pulled.contains("First version from the Mac."),
+            "unexpected pulled content: {pulled}"
+        );
+        a.write("Plan.md", "# Plan\n\nMac clash wording.\n");
+        let session = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        live_round(&a, &ports, &mut rng_a, &cfg_a, session);
+        eprintln!("rejoin: Mac clash edit pushed; waiting for phone merge");
+        let mut saw_clash = false;
+        for _ in 0..150 {
+            let session = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+            live_round(&a, &ports, &mut rng_a, &cfg_a, session);
+            if a.read("Plan.md").is_some_and(|t| t.contains("delu-clash")) {
+                saw_clash = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(4));
+        }
+        assert!(saw_clash, "clash tokens never arrived on the Mac side");
+        eprintln!("rejoin: clash kept both versions");
+        let session = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
+        futures::executor::block_on(super::delete_vault(
+            &ports,
+            &session.identity,
+            &cfg_a,
+            vault_id,
+        ))
+        .expect("delete vault");
+        eprintln!("rejoin: vault deleted on server");
+        let _ = std::fs::remove_dir_all(a.vault.root());
+        eprintln!("rejoin: PASS");
+    }
+    /// H1 flow: delete, purge past grace, then a signed cancel-delete answers
+    /// 404 vault_not_found, mapped typed (never the generic refusal); a
+    /// cancel on a live vault answers 409 invalid_state, typed as
+    /// AlreadyActive (resume, not error).
+    #[test]
+    fn cancel_after_purge_maps_vault_gone() {
+        let h = Harness::new(CreationGate::Open);
+        let a = Device::new();
+        let mut rng_a = XorShift(77);
+        a.write("Plan.md", "# Plan\n\nBody.\n");
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        a.round(&h, &mut rng_a, prepared.session).expect("round");
+        let session_a = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load")
+        .expect("session");
+        // Cancel on a live vault: invalid_state, typed.
+        let (status, body) = signed_call(
+            &h,
+            &session_a.identity,
+            &mut rng_a,
+            HttpMethod::Post,
+            &format!("/v1/vaults/{vault_id}/cancel-delete"),
+            b"{}",
+        );
+        assert_eq!(status, 409);
+        assert_eq!(
+            super::failure_for_status(status, &body),
+            super::DeluFailure::AlreadyActive
+        );
+        // Delete, purge past the grace, then cancel: vault_not_found, typed.
+        assert_eq!(
+            signed_delete(
+                &h,
+                &session_a.identity,
+                &mut rng_a,
+                &format!("/v1/vaults/{vault_id}")
+            ),
+            200
+        );
+        {
+            let mut guard = h.http.server.lock().unwrap();
+            guard.store.purge_vault(&vault_id);
+        }
+        let (status, body) = signed_call(
+            &h,
+            &session_a.identity,
+            &mut rng_a,
+            HttpMethod::Post,
+            &format!("/v1/vaults/{vault_id}/cancel-delete"),
+            b"{}",
+        );
+        assert_eq!(status, 404);
+        assert_eq!(
+            super::failure_for_status(status, &body),
+            super::DeluFailure::VaultGone
+        );
+    }
+
+    /// Rate-limit advice: a 300-note first sync converges under a synthetic
+    /// 110-PUTs-per-minute throttle (429 + Retry-After, clock advanced a
+    /// minute per window) without starving — journal progress is kept, so
+    /// delegated PUTs stay near one per note instead of re-uploading.
+    #[test]
+    fn first_sync_converges_under_put_limit() {
+        use delu_ports::HttpResponse;
+
+        struct ThrottleHttp {
+            inner: FakeHttp,
+            now: Arc<Mutex<i64>>,
+            window_puts: Arc<Mutex<u32>>,
+            delegated_puts: Arc<Mutex<u32>>,
+        }
+
+        impl HttpClient for ThrottleHttp {
+            fn send(
+                &self,
+                request: HttpRequest,
+            ) -> PortFuture<'_, Result<HttpResponse, delu_ports::PortError>> {
+                if request.method == HttpMethod::Put {
+                    let mut n = self.window_puts.lock().unwrap();
+                    *n += 1;
+                    if *n > 110 {
+                        *n = 0;
+                        *self.now.lock().unwrap() += 61_000;
+                        return Box::pin(std::future::ready(Ok(HttpResponse {
+                            status: 429,
+                            headers: vec![("Retry-After".into(), "5".into())],
+                            body: br#"{"error":{"code":"rate_limited","message":"Too many requests. Try again later."}}"#
+                                .to_vec(),
+                        })));
+                    }
+                    *self.delegated_puts.lock().unwrap() += 1;
+                }
+                self.inner.send(request)
+            }
+        }
+
+        let h = Harness::new(CreationGate::Open);
+        let throttle = ThrottleHttp {
+            inner: h.http.clone(),
+            now: h.now.clone(),
+            window_puts: Arc::new(Mutex::new(0)),
+            delegated_puts: Arc::new(Mutex::new(0)),
+        };
+        let a = Device::new();
+        let b = Device::new();
+        let mut rng_a = XorShift(101);
+        let mut rng_b = XorShift(202);
+        const NOTES: u32 = 300;
+        let mut prepared = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        for i in 0..NOTES {
+            a.write(
+                &format!("Notes/Note{i:03}.md"),
+                &format!("# Note {i}\n\nBody {i}.\n"),
+            );
+        }
+        let load_a = |rng: &mut XorShift| {
+            futures::executor::block_on(
+                a.client_via(&throttle, &h.clock, rng, None, "alpha")
+                    .load_session(vault_id),
+            )
+            .expect("load a")
+            .expect("session a")
+        };
+        let mut a_rounds = 0;
+        let mut published = false;
+        for _ in 0..12 {
+            a_rounds += 1;
+            let session = load_a(&mut rng_a);
+            match a.round_via(&throttle, &h.clock, &mut rng_a, session) {
+                Ok(report) => {
+                    if report.published.is_some() {
+                        published = true;
+                        break;
+                    }
+                }
+                Err(e) => {
+                    assert!(
+                        matches!(
+                            super::failure_of_engine(&e),
+                            super::DeluFailure::RateLimited { .. }
+                        ),
+                        "only rate limiting may interrupt the push: {e}"
+                    );
+                }
+            }
+        }
+        assert!(published, "300-note push converged in {a_rounds} rounds");
+        assert!(a_rounds <= 6, "push took {a_rounds} rounds (want <= 6)");
+        let delegated = *throttle.delegated_puts.lock().unwrap();
+        assert!(
+            delegated <= NOTES + 60,
+            "journal progress kept: {delegated} delegated PUTs for {NOTES} notes"
+        );
+
+        // B joins by typed code and pulls everything.
+        let session_a = load_a(&mut rng_a);
+        let head = session_a.head_manifest_id.expect("head");
+        let invite = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open pairing")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let approver = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &b.secrets, &mut rng_b, vault_id,
+        ))
+        .expect("identity b");
+        let progress_b = {
+            let mut client = b.client_via(&throttle, &h.clock, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                invite.pairing_id,
+                &code,
+                &identity_b,
+                "bravo",
+            ))
+            .expect("join manual")
+        };
+        let pake_key = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            let msg_a = futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx))
+                .expect("msg a");
+            approver.finish(&msg_a).expect("finish pake")
+        };
+        let payload = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &pake_key))
+                .expect("poll join")
+        };
+        {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            let mut session_a = session_a;
+            futures::executor::block_on(client.approve_manual(
+                &mut session_a,
+                ctx,
+                &pake_key,
+                &payload,
+                head,
+            ))
+            .expect("approve");
+        }
+        {
+            let mut client = b.client_via(&throttle, &h.clock, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.collect_manual(&progress_b, &identity_b))
+                .expect("collect");
+        }
+        let mut b_rounds = 0;
+        for _ in 0..12 {
+            b_rounds += 1;
+            let session = futures::executor::block_on(
+                b.client_via(&throttle, &h.clock, &mut rng_b, None, "bravo")
+                    .load_session(vault_id),
+            )
+            .expect("load b")
+            .expect("session b");
+            match b.round_via(&throttle, &h.clock, &mut rng_b, session) {
+                Ok(_) => {}
+                Err(e) => {
+                    assert!(
+                        matches!(
+                            super::failure_of_engine(&e),
+                            super::DeluFailure::RateLimited { .. }
+                        ),
+                        "only rate limiting may interrupt the pull: {e}"
+                    );
+                }
+            }
+            let have = futures::executor::block_on(b.vault.list(""))
+                .expect("list b")
+                .iter()
+                .filter(|p| p.as_str().ends_with(".md"))
+                .count();
+            if have as u32 >= NOTES {
+                break;
+            }
+        }
+        assert_eq!(
+            b.read("Notes/Note299.md").as_deref(),
+            Some("# Note 299\n\nBody 299.\n")
+        );
+        assert_eq!(
+            b.read("Notes/Note000.md").as_deref(),
+            Some("# Note 0\n\nBody 0.\n")
+        );
+        assert!(b_rounds <= 6, "pull took {b_rounds} rounds");
+    }
+    /// H5: the second device of a purged vault gets VaultGone from its round,
+    /// then clearing the dead binding (prefs + that vault's sync state) makes
+    /// the next Turn on reach fresh consent instead of resuming the corpse.
+    #[test]
+    fn second_device_of_purged_vault_clears_binding() {
+        let h = Harness::new(CreationGate::Open);
+        let a = Device::new();
+        let b = Device::new();
+        let mut rng_a = XorShift(55);
+        let mut rng_b = XorShift(66);
+        a.write("Plan.md", "# Plan\n\nFirst version.\n");
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        let session_a = prepared.session;
+        let head = session_a.head_manifest_id.expect("head");
+        let session_a_for_round = delu_sync::client::VaultSession {
+            vault_id: session_a.vault_id,
+            epoch: session_a.epoch,
+            head_manifest_id: session_a.head_manifest_id,
+            roster: session_a.roster.clone(),
+            identity: session_a.identity.cloned(),
+            vault_key: session_a.vault_key.clone(),
+        };
+        a.round(&h, &mut rng_a, session_a_for_round)
+            .expect("a round");
+        // B joins by typed code (manual PAKE, as in the main flow test).
+        let invite = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open pairing")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let approver = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &b.secrets, &mut rng_b, vault_id,
+        ))
+        .expect("identity b");
+        let progress_b = {
+            let mut client = b.client(&h, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                invite.pairing_id,
+                &code,
+                &identity_b,
+                "bravo",
+            ))
+            .expect("join manual")
+        };
+        let pake_key = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let msg_a = futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx))
+                .expect("msg a");
+            approver.finish(&msg_a).expect("finish pake")
+        };
+        let payload = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &pake_key))
+                .expect("poll join")
+        };
+        {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let mut session_a = session_a;
+            futures::executor::block_on(client.approve_manual(
+                &mut session_a,
+                ctx,
+                &pake_key,
+                &payload,
+                head,
+            ))
+            .expect("approve");
+        }
+        let session_b = {
+            let mut client = b.client(&h, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.collect_manual(&progress_b, &identity_b))
+                .expect("collect")
+        };
+        b.round(&h, &mut rng_b, session_b).expect("b first round");
+        assert_eq!(
+            b.read("Plan.md").as_deref(),
+            Some("# Plan\n\nFirst version.\n")
+        );
+        // A deletes the vault and the server purges it past grace.
+        let session_a = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load a")
+        .expect("session a");
+        assert_eq!(
+            signed_delete(
+                &h,
+                &session_a.identity,
+                &mut rng_a,
+                &format!("/v1/vaults/{vault_id}")
+            ),
+            200
+        );
+        h.http.server.lock().unwrap().store.purge_vault(&vault_id);
+        // B's next round learns the vault is gone, typed.
+        let session_b = futures::executor::block_on(
+            b.client(&h, &mut rng_b, None, "bravo")
+                .load_session(vault_id),
+        )
+        .expect("load b")
+        .expect("session b");
+        let err = b
+            .round(&h, &mut rng_b, session_b)
+            .expect_err("round on purged vault");
+        assert_eq!(
+            super::failure_of_engine(&err),
+            super::DeluFailure::VaultGone
+        );
+        // The UI clear (H5): binding fields empty, this vault's sync state
+        // gone, library files untouched.
+        let mut prefs = super::super::prefs::SyncPrefs::default();
+        prefs.delu_enabled = true;
+        prefs.delu_root = b.vault.root().to_string_lossy().into_owned();
+        prefs.delu_vault_id = vault_id.to_string();
+        prefs.delu_vault_origin = ORIGIN.into();
+        prefs.delu_deleting = true;
+        super::clear_dead_vault_binding(&mut prefs);
+        assert!(prefs.delu_vault_id.is_empty() && prefs.delu_root.is_empty());
+        assert!(prefs.delu_vault_origin.is_empty() && !prefs.delu_enabled && !prefs.delu_deleting);
+        let cleared = futures::executor::block_on(super::clear_vault_state(&b.state, vault_id));
+        assert!(cleared > 0, "B had sync state for the vault to clear");
+        assert_eq!(
+            futures::executor::block_on(b.state.get(&format!("state/{vault_id}")))
+                .expect("get state"),
+            None
+        );
+        assert!(
+            b.state
+                .keys_with_prefix(&format!("sealed/{vault_id}/"))
+                .is_empty()
+        );
+        assert_eq!(
+            b.read("Plan.md").as_deref(),
+            Some("# Plan\n\nFirst version.\n"),
+            "library files are never touched by the clear"
+        );
+    }
+}

@@ -132,8 +132,10 @@ impl DeviceIdentity {
             x_secret: generate_wrap_secret(&mut Fwd(rng))?,
         })
     }
-    /// A copy of this identity from its seed bytes (same-crate use).
-    pub(crate) fn cloned(&self) -> Self {
+    /// A copy of this identity from its seed bytes, for callers that must move
+    /// it into a background ceremony while keeping their own handle.
+    #[must_use]
+    pub fn cloned(&self) -> Self {
         Self {
             signing: ed25519_dalek::SigningKey::from_bytes(&self.signing.to_bytes()),
             x_secret: StaticSecret::from(self.x_secret.to_bytes()),
@@ -147,8 +149,8 @@ impl DeviceIdentity {
     /// [`ClientError::Transport`] or [`ClientError::BadResponse`] on a
     /// partial or malformed stored record.
     pub async fn load_or_create(
-        secrets: &dyn SecretStore,
-        rng: &mut dyn RandomSource,
+        secrets: &(dyn SecretStore + Send + Sync),
+        rng: &mut (dyn RandomSource + Send),
         vault_id: VaultId,
     ) -> Result<Self, ClientError> {
         if let Some(stored) = secrets.get(&secret_key(vault_id, "identity")).await? {
@@ -173,7 +175,7 @@ impl DeviceIdentity {
 
     async fn save_seeds(
         &self,
-        secrets: &dyn SecretStore,
+        secrets: &(dyn SecretStore + Send + Sync),
         vault_id: VaultId,
     ) -> Result<(), ClientError> {
         let joined = format!(
@@ -368,15 +370,15 @@ fn decode32_zeroizing(text: &str) -> Result<Zeroizing<[u8; 32]>, ClientError> {
 /// The ceremony client: one device's view of one server, over ports. The
 /// RNG is generic (not a trait object) because `delu-crypt`'s generators
 /// are generic over `R: RandomSource`; concrete adapters pass directly.
-pub struct Client<'a, R: RandomSource> {
-    http: &'a dyn HttpClient,
-    secrets: &'a dyn SecretStore,
-    clock: &'a dyn Clock,
+pub struct Client<'a, R: RandomSource + Send> {
+    http: &'a (dyn HttpClient + Send + Sync),
+    secrets: &'a (dyn SecretStore + Send + Sync),
+    clock: &'a (dyn Clock + Send + Sync),
     config: ClientConfig,
     rng: &'a mut R,
 }
 
-impl<'a, R: RandomSource> Client<'a, R> {
+impl<'a, R: RandomSource + Send> Client<'a, R> {
     /// Builds a client over the given ports and configuration, validating
     /// the server origin (`https`, or loopback `http` for local dev).
     ///
@@ -384,9 +386,9 @@ impl<'a, R: RandomSource> Client<'a, R> {
     /// [`ClientError::Qr`] when the origin is not https/loopback or carries
     /// a path/query/userinfo.
     pub fn try_new(
-        http: &'a dyn HttpClient,
-        secrets: &'a dyn SecretStore,
-        clock: &'a dyn Clock,
+        http: &'a (dyn HttpClient + Send + Sync),
+        secrets: &'a (dyn SecretStore + Send + Sync),
+        clock: &'a (dyn Clock + Send + Sync),
         config: ClientConfig,
         rng: &'a mut R,
     ) -> Result<Self, ClientError> {
@@ -541,6 +543,20 @@ impl<'a, R: RandomSource> Client<'a, R> {
             .set(&secret_key(vault_id, "roster"), SecretValue::new(text))
             .await?;
         Ok(())
+    }
+    /// Drops one fingerprint from the session's roster and persists it, so the
+    /// next published manifest no longer wraps to a removed device. The caller
+    /// revokes the device on the server first (signed `DELETE`).
+    ///
+    /// # Errors
+    /// [`ClientError::Transport`] on storage failure.
+    pub async fn remove_from_roster(
+        &mut self,
+        session: &mut VaultSession,
+        fingerprint: &str,
+    ) -> Result<(), ClientError> {
+        session.roster.retain(|r| r.fingerprint != fingerprint);
+        self.save_roster(session.vault_id, &session.roster).await
     }
 
     /// Loads a stored session for `vault_id`, if this device has one.
