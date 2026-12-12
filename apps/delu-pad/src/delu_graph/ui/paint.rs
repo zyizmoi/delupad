@@ -572,6 +572,42 @@ pub(crate) fn paint_frame_cached(
         );
         stats.quads += 1;
     }
+    // The zoom card's surface (slice 3): the target note's dot, opened. Its text
+    // is painted by the canvas, which owns the shaped lines; the surface itself
+    // needs no shaping. Lines to the target ran behind it above.
+    if let Some(c) = &f.card {
+        let b = Bounds::new(
+            pt([c.rect[0], c.rect[1]], o),
+            size(px(c.rect[2] - c.rect[0]), px(c.rect[3] - c.rect[1])),
+        );
+        if c.morph >= 1. {
+            // The whisper shadow, from the card stage on (the mockup's values).
+            let sb = Bounds::new(
+                pt([c.rect[0] - 1., c.rect[1] - 1.], o),
+                size(
+                    px(c.rect[2] - c.rect[0] + 2.),
+                    px(c.rect[3] - c.rect[1] + 2.),
+                ),
+            );
+            window.paint_quad(
+                fill(
+                    sb,
+                    tok(Token::Ink).opacity(if theme::dark() { 0.4 } else { 0.07 }),
+                )
+                .corner_radii(px(c.radius + 1.)),
+            );
+            stats.quads += 1;
+        }
+        window.paint_quad(quad(
+            b,
+            px(c.radius),
+            lerp_hsla(tok(Token::Ink3), tok(Token::Raised), c.fill_mix),
+            px(1.),
+            tok(Token::Rule2).opacity(c.fill_mix),
+            BorderStyle::Solid,
+        ));
+        stats.quads += 1;
+    }
     // glyph tiles and count pills — decluttered in edge order (F03 at 800: midpoints of a
     // dense cluster converge on the hub, and every tile drew over its neighbours)
     let mut placed: Vec<[f32; 4]> = Vec::new();
