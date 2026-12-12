@@ -1738,6 +1738,26 @@ impl Workspace {
                 if matches!(f, DeluFailure::Revoked | DeluFailure::VaultGone) {
                     n.delu_stopped = true;
                 }
+                if matches!(f, DeluFailure::VaultGone) {
+                    // H5: clear the dead binding and this vault's sync state
+                    // (never library files) so the next Turn on reaches fresh
+                    // consent instead of resuming the corpse.
+                    let gone_id = prefs::get().delu_vault_id.parse::<VaultId>().ok();
+                    let _ = prefs::update(super::dsync::clear_dead_vault_binding);
+                    if let Some(vault_id) = gone_id {
+                        cx.spawn(async move |this, cx| {
+                            let store = super::dsync::FileSyncStateStore::new();
+                            let _ = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    super::dsync::clear_vault_state(&store, vault_id).await
+                                })
+                                .await;
+                            let _ = this.update(cx, |_w, cx| cx.notify());
+                        })
+                        .detach();
+                    }
+                }
                 match &e {
                     delu_sync::engine::EngineError::BadState => {
                         n.delu_debounce = delu_git::CommitDebounce::default();

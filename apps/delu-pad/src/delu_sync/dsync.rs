@@ -58,6 +58,38 @@ impl FileSyncStateStore {
         Self { root }
     }
 
+    /// Every stored key under `prefix` (a file prefix like `state/<vault>`
+    /// or a folder prefix like `sealed/<vault>/`), sorted. Used to clear one
+    /// dead vault's state without touching other vaults' (H5).
+    pub(crate) fn keys_with_prefix(&self, prefix: &str) -> Vec<String> {
+        let trimmed = prefix.trim_end_matches('/');
+        let Ok(base) = self.path_for(trimmed) else {
+            return Vec::new();
+        };
+        if base.is_file() {
+            return vec![trimmed.to_owned()];
+        }
+        let mut out = Vec::new();
+        let mut stack = vec![(base, trimmed.to_owned())];
+        while let Some((dir, key_prefix)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let key = format!("{key_prefix}/{name}");
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push((path, key));
+                } else {
+                    out.push(key);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
     fn path_for(&self, key: &str) -> Result<PathBuf, PortError> {
         let mut path = self.root.clone();
         for segment in key.split('/') {
@@ -398,7 +430,7 @@ impl DeluFailure {
                 format!("Can't reach {host}. Check your connection, then try again. Your files on this device are not affected.")
             }
             Self::VaultGone => {
-                "That vault is gone from the server. Turn Delu Sync off and on again to start a new one."
+                "That vault is gone from the server. Your files on this device are unchanged. Turn Delu Sync on again to start a new one."
                     .to_owned()
             }
             Self::AlreadyActive => {
@@ -506,6 +538,38 @@ pub(crate) fn retry_edit_at(
             (Some((now_ms + delay_ms).saturating_sub(IDLE_MS)), failures)
         }
     }
+}
+
+/// Clears a dead vault's binding from prefs (H5): the next Turn on reaches
+/// fresh consent instead of resuming the corpse. Library files, keychain
+/// device keys, and other vaults' state are untouched.
+pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
+    p.delu_enabled = false;
+    p.delu_deleting = false;
+    p.delu_vault_id = String::new();
+    p.delu_root = String::new();
+    p.delu_vault_origin = String::new();
+}
+
+/// Deletes every sync-state key belonging to `vault_id` (cursor, scan,
+/// journal, sealed manifests, base texts). Returns how many were removed.
+/// Never touches library files.
+pub(crate) async fn clear_vault_state(store: &FileSyncStateStore, vault_id: VaultId) -> usize {
+    let mut removed = 0;
+    for prefix in [
+        format!("state/{vault_id}"),
+        format!("scan/{vault_id}"),
+        format!("journal/{vault_id}/"),
+        format!("sealed/{vault_id}/"),
+        format!("base/{vault_id}/"),
+    ] {
+        for key in store.keys_with_prefix(&prefix) {
+            if store.delete(&key).await.is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
 }
 
 // ---------------------------------------------------------------------------
@@ -1047,7 +1111,7 @@ mod flow_tests {
     use delu_native::FsVault;
     use delu_ports::{
         Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, MemorySecretStore, PortFuture,
-        RandomSource, SequenceRandomSource, Vault, VaultPath,
+        RandomSource, SequenceRandomSource, SyncStateStore, Vault, VaultPath,
     };
     use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
     use delu_sync::engine::{NoopHistory, SyncEngine};
@@ -2666,5 +2730,166 @@ mod flow_tests {
             Some("# Note 0\n\nBody 0.\n")
         );
         assert!(b_rounds <= 6, "pull took {b_rounds} rounds");
+    }
+    /// H5: the second device of a purged vault gets VaultGone from its round,
+    /// then clearing the dead binding (prefs + that vault's sync state) makes
+    /// the next Turn on reach fresh consent instead of resuming the corpse.
+    #[test]
+    fn second_device_of_purged_vault_clears_binding() {
+        let h = Harness::new(CreationGate::Open);
+        let a = Device::new();
+        let b = Device::new();
+        let mut rng_a = XorShift(55);
+        let mut rng_b = XorShift(66);
+        a.write("Plan.md", "# Plan\n\nFirst version.\n");
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        let session_a = prepared.session;
+        let head = session_a.head_manifest_id.expect("head");
+        let session_a_for_round = delu_sync::client::VaultSession {
+            vault_id: session_a.vault_id,
+            epoch: session_a.epoch,
+            head_manifest_id: session_a.head_manifest_id,
+            roster: session_a.roster.clone(),
+            identity: session_a.identity.cloned(),
+            vault_key: session_a.vault_key.clone(),
+        };
+        a.round(&h, &mut rng_a, session_a_for_round)
+            .expect("a round");
+        // B joins by typed code (manual PAKE, as in the main flow test).
+        let invite = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open pairing")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let approver = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &b.secrets, &mut rng_b, vault_id,
+        ))
+        .expect("identity b");
+        let progress_b = {
+            let mut client = b.client(&h, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                invite.pairing_id,
+                &code,
+                &identity_b,
+                "bravo",
+            ))
+            .expect("join manual")
+        };
+        let pake_key = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let msg_a = futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx))
+                .expect("msg a");
+            approver.finish(&msg_a).expect("finish pake")
+        };
+        let payload = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &pake_key))
+                .expect("poll join")
+        };
+        {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            let mut session_a = session_a;
+            futures::executor::block_on(client.approve_manual(
+                &mut session_a,
+                ctx,
+                &pake_key,
+                &payload,
+                head,
+            ))
+            .expect("approve");
+        }
+        let session_b = {
+            let mut client = b.client(&h, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.collect_manual(&progress_b, &identity_b))
+                .expect("collect")
+        };
+        b.round(&h, &mut rng_b, session_b).expect("b first round");
+        assert_eq!(
+            b.read("Plan.md").as_deref(),
+            Some("# Plan\n\nFirst version.\n")
+        );
+        // A deletes the vault and the server purges it past grace.
+        let session_a = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load a")
+        .expect("session a");
+        assert_eq!(
+            signed_delete(
+                &h,
+                &session_a.identity,
+                &mut rng_a,
+                &format!("/v1/vaults/{vault_id}")
+            ),
+            200
+        );
+        h.http.server.lock().unwrap().store.purge_vault(&vault_id);
+        // B's next round learns the vault is gone, typed.
+        let session_b = futures::executor::block_on(
+            b.client(&h, &mut rng_b, None, "bravo")
+                .load_session(vault_id),
+        )
+        .expect("load b")
+        .expect("session b");
+        let err = b
+            .round(&h, &mut rng_b, session_b)
+            .expect_err("round on purged vault");
+        assert_eq!(
+            super::failure_of_engine(&err),
+            super::DeluFailure::VaultGone
+        );
+        // The UI clear (H5): binding fields empty, this vault's sync state
+        // gone, library files untouched.
+        let mut prefs = super::super::prefs::SyncPrefs::default();
+        prefs.delu_enabled = true;
+        prefs.delu_root = b.vault.root().to_string_lossy().into_owned();
+        prefs.delu_vault_id = vault_id.to_string();
+        prefs.delu_vault_origin = ORIGIN.into();
+        prefs.delu_deleting = true;
+        super::clear_dead_vault_binding(&mut prefs);
+        assert!(prefs.delu_vault_id.is_empty() && prefs.delu_root.is_empty());
+        assert!(prefs.delu_vault_origin.is_empty() && !prefs.delu_enabled && !prefs.delu_deleting);
+        let cleared = futures::executor::block_on(super::clear_vault_state(&b.state, vault_id));
+        assert!(cleared > 0, "B had sync state for the vault to clear");
+        assert_eq!(
+            futures::executor::block_on(b.state.get(&format!("state/{vault_id}")))
+                .expect("get state"),
+            None
+        );
+        assert!(
+            b.state
+                .keys_with_prefix(&format!("sealed/{vault_id}/"))
+                .is_empty()
+        );
+        assert_eq!(
+            b.read("Plan.md").as_deref(),
+            Some("# Plan\n\nFirst version.\n"),
+            "library files are never touched by the clear"
+        );
     }
 }
