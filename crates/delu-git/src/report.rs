@@ -52,6 +52,8 @@ pub struct SyncReport {
     pub pushed: bool,
     /// Notes that both devices changed and that were merged (cleanly or not), by path.
     pub merged: Vec<String>,
+    /// Paths whose merged note keeps both versions in a clash pair.
+    pub clashes: Vec<String>,
     /// Files that need a look: the banner lists these.
     pub conflicts: Vec<ConflictNotice>,
 }

@@ -3,10 +3,7 @@
 //! byte ranges copied whole from one of the two texts, nothing taken renders
 //! B byte for byte, everything taken renders A, and the bytes outside taken
 //! hunks are B's.
-
-use delu_sync::{
-    Grain, HunkId, Keep, compose, find_conflicts, hunks, merge_markdown, render, resolve_conflict,
-};
+use delu_sync::{Grain, HunkId, compose, find_clashes, hunks, merge_markdown, render};
 use std::collections::BTreeSet;
 
 /// Deterministic generator (core tests take no randomness source; the seed
@@ -246,24 +243,25 @@ fn seeded_random_picks_hold_the_invariants() {
 }
 
 #[test]
-fn callout_all_or_none_equals_resolve_conflict() {
+fn clash_pick_splice_takes_either_version_wholesale() {
     let merged = merge_markdown(
         "# T\n\nBase words here.\n",
         "# T\n\nOurs changed the words.\n",
         "# T\n\nTheirs other words entirely.\n",
+        ("laptop", "phone"),
     );
     assert_eq!(
         merged.conflicts.len(),
         1,
-        "same paragraph edited both ways conflicts"
+        "same paragraph edited both ways clashes"
     );
-    let found = find_conflicts(&merged.text);
+    let found = find_clashes(&merged.text);
     assert_eq!(found.len(), 1);
     let c = &found[0];
-    // A is the other device, B (the base) is this device.
-    let h = hunks(&c.theirs, &c.ours);
+    // A is the second version, B (the base for hunks) is the first version.
+    let h = hunks(&c.second, &c.first);
     let splice = |take: &BTreeSet<HunkId>| {
-        let picked = render(h.a_text(), &c.ours, &compose(&h, take)).unwrap();
+        let picked = render(h.a_text(), &c.first, &compose(&h, take)).unwrap();
         format!(
             "{}{}{}",
             &merged.text[..c.range.start],
@@ -271,14 +269,16 @@ fn callout_all_or_none_equals_resolve_conflict() {
             &merged.text[c.range.end..]
         )
     };
-    assert_eq!(
-        splice(&BTreeSet::new()),
-        resolve_conflict(&merged.text, c, Keep::ThisDevice)
-    );
-    assert_eq!(
-        splice(&all_ids(&h)),
-        resolve_conflict(&merged.text, c, Keep::OtherDevice)
-    );
+    let wholesale = |version: &str| {
+        format!(
+            "{}{}{}",
+            &merged.text[..c.range.start],
+            version,
+            &merged.text[c.range.end..]
+        )
+    };
+    assert_eq!(splice(&BTreeSet::new()), wholesale(&c.first));
+    assert_eq!(splice(&all_ids(&h)), wholesale(&c.second));
 }
 
 #[test]
