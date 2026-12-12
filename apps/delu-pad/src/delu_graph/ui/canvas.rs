@@ -19,11 +19,12 @@ use gpui::*;
 
 use super::HoverFade;
 use super::atoms::{c, mono};
+use super::card::{CardText, CardTexts};
 use super::excerpts::{self, Entry, Excerpts};
 use super::paint::{self, Detail, PaintStats, PathCache, View};
 use super::scene::{
-    Camera, Depth, ExcerptParams, ExcerptReady, Frame, Params, PathMark, Scene, hit_area, hit_edge,
-    hit_excerpt, hit_node,
+    Camera, CardParams, Depth, ExcerptParams, ExcerptReady, Frame, PAGE_ZOOM, Params, PathMark,
+    Scene, hit_area, hit_edge, hit_excerpt, hit_node,
 };
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -142,6 +143,8 @@ struct Key {
     card: bool,
     /// Excerpts (slice 1): the cache version and the late-fade bucket.
     excerpts: (u64, u32),
+    /// The zoom card's sticky target path (slice 3), when the stage is on.
+    zoom_card: Option<String>,
 }
 
 impl Key {
@@ -219,6 +222,16 @@ pub(crate) struct GraphCanvas {
     excerpts: Excerpts,
     excerpt_tasks: Vec<(u64, Task<()>)>,
     excerpt_seq: u64,
+    /// Zoom card (slice 3): note texts, in-flight reads, the sticky target path,
+    /// its shaped text, and the last zoom focus.
+    card_texts: CardTexts,
+    card_tasks: Vec<(u64, Task<()>)>,
+    card_seq: u64,
+    card_key: Option<String>,
+    card_shaped: Option<(String, Rc<CardText>)>,
+    zoom_focus: Option<[f32; 2]>,
+    #[cfg(test)]
+    card_painted: bool,
     /// THROWAWAY spike (slice 2 gate): shaped card text + sweep start. Dev-seed/test only.
     #[cfg(any(test, feature = "dev-seed"))]
     spike_cache: Option<(
@@ -262,6 +275,14 @@ impl GraphCanvas {
             excerpts: Excerpts::default(),
             excerpt_tasks: Vec::new(),
             excerpt_seq: 0,
+            card_texts: CardTexts::default(),
+            card_tasks: Vec::new(),
+            card_seq: 0,
+            card_key: None,
+            card_shaped: None,
+            zoom_focus: None,
+            #[cfg(test)]
+            card_painted: false,
             #[cfg(any(test, feature = "dev-seed"))]
             spike_cache: None,
             #[cfg(any(test, feature = "dev-seed"))]
@@ -429,6 +450,18 @@ impl GraphCanvas {
         }
     }
 
+    /// Tests: seed a card text directly (the read is skipped).
+    #[cfg(test)]
+    pub(crate) fn put_card_for_test(&mut self, key: &str, md: &str) {
+        self.card_texts.insert_read(key, Some(md.to_owned()));
+    }
+
+    /// Tests: whether the last paint drew the zoom card's text.
+    #[cfg(test)]
+    pub(crate) fn painted_card(&self) -> bool {
+        self.card_painted
+    }
+
     /// Asks once for each wanted note not yet held: live text first when the note is
     /// open in the editor (its unsaved text, as `Workspace::reader_note` reads it),
     /// else the head of its file. The read and the excerpt run off the UI thread; the
@@ -486,6 +519,54 @@ impl GraphCanvas {
         }
         let (_, md) = w.reader_note(cx)?;
         Some(head_text(&md, 4096))
+    }
+
+    /// Asks once for the card target's text (slice 3): live text first when the
+    /// note is open in the editor, else the head of its file, read off the UI
+    /// thread like an excerpt. Only the target is ever asked.
+    fn ask_card(&mut self, rel: &str, root: Option<PathBuf>, cx: &mut Context<Self>) {
+        if !self.card_texts.ask(rel) {
+            return;
+        }
+        let live = self.live_card_text(rel, cx);
+        let seq = self.card_seq;
+        self.card_seq = self.card_seq.wrapping_add(1);
+        let rel_read = rel.to_owned();
+        let task = cx.spawn(async move |this, cx| {
+            let rel_bg = rel_read.clone();
+            let text = cx
+                .background_executor()
+                .spawn(async move {
+                    match live {
+                        Some(md) => Some(md),
+                        None => root.and_then(|r| {
+                            super::super::library::read_note_head(
+                                &r,
+                                &rel_bg,
+                                super::card::CARD_HEAD_BYTES,
+                            )
+                        }),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                t.card_tasks.retain(|(id, _)| *id != seq);
+                t.card_texts.insert_read(&rel_read, text);
+                cx.notify();
+            });
+        });
+        self.card_tasks.push((seq, task));
+    }
+
+    /// The open note's live Markdown head, when `rel` is the note in the editor.
+    fn live_card_text(&self, rel: &str, cx: &mut Context<Self>) -> Option<String> {
+        let ws = self.ws.as_ref().and_then(WeakEntity::upgrade)?;
+        let w = ws.read(cx);
+        if w.reader.path.as_deref() != Some(rel) {
+            return None;
+        }
+        let (_, md) = w.reader_note(cx)?;
+        Some(head_text(&md, super::card::CARD_HEAD_BYTES))
     }
 
     /// The web QA probe: the node indexes the last painted frame drew (folded areas are
@@ -659,6 +740,7 @@ impl GraphCanvas {
         };
         let size = self.cells.size.get();
         let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
+        self.zoom_focus = Some(at);
         self.cam_move = None;
         self.cells.touched.set(true);
         let next = cam.zoom_at(f, at, size);
@@ -872,6 +954,10 @@ impl GraphCanvas {
             self.fitted = Some((cam, size));
             cam
         });
+        if cam.zoom < PAGE_ZOOM {
+            self.card_key = None;
+            self.card_shaped = None;
+        }
         self.cells.shown.set(Some(cam.to_rel(scene.bounds)));
         let sid = scene.id;
         let level = self.hover.level();
@@ -894,6 +980,9 @@ impl GraphCanvas {
             planes,
             card: inp.onboarding,
             excerpts: (self.excerpts.version(), self.excerpts.fade_bucket()),
+            zoom_card: (inp.excerpts && cam.zoom >= PAGE_ZOOM)
+                .then(|| self.card_key.clone())
+                .flatten(),
         };
         let frame = match &self.last {
             Some((k, f)) if *k == key => f.clone(),
@@ -973,6 +1062,13 @@ impl GraphCanvas {
                     // the card: left 20 + 320 wide, top 16 (52 under the notice), ~170 tall
                     card: inp.onboarding.then_some([0., 0., 352., 232.]),
                     excerpts: ex_params,
+                    zoom_card: inp.excerpts.then(|| CardParams {
+                        target: self
+                            .card_key
+                            .as_ref()
+                            .and_then(|k| scene.by_path.get(k.as_str()).copied()),
+                        focus: self.zoom_focus.unwrap_or([size[0] / 2., size[1] / 2.]),
+                    }),
                 };
                 let f = Rc::new(scene.frame(&p));
                 self.last = Some((key.clone(), f.clone()));
@@ -994,6 +1090,19 @@ impl GraphCanvas {
                 .collect();
             let root = inp.root.clone();
             self.ask_excerpts(&wants, root, cx);
+        }
+        // The card's note (slice 3): the frame's target becomes the sticky pick,
+        // and its text is asked for once.
+        if inp.excerpts
+            && let Some(dc) = &frame.card
+            && let Some(n) = scene.nodes.get(dc.node as usize)
+        {
+            let rel = n.key.as_str().to_owned();
+            if self.card_key.as_deref() != Some(rel.as_str()) {
+                self.card_key = Some(rel.clone());
+            }
+            let root = inp.root.clone();
+            self.ask_card(&rel, root, cx);
         }
         // the lines are stroked again when their geometry (not their place) changed
         let epoch = key.epoch();
@@ -1029,6 +1138,13 @@ impl GraphCanvas {
             paint::paint_frame_cached(&frame, b.origin, view, &mut self.paths, detail, window, cx);
         #[cfg(any(test, feature = "dev-seed"))]
         self.paint_spike(b, cam.zoom, window, cx);
+        #[cfg(test)]
+        {
+            self.card_painted = false;
+        }
+        if inp.excerpts {
+            self.paint_zoom_card(&frame, &scene, b, size, window, cx);
+        }
         *self.cells.frame.borrow_mut() = Some(frame);
         #[cfg(test)]
         COUNTS.with(|k| k.set((k.get().0, k.get().1 + 1, k.get().2)));
