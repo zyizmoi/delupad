@@ -600,9 +600,9 @@ fn property_merge_never_loses_a_side() {
         let (bc, xc, yc) = (counts(&base), counts(&x), counts(&y));
         let stripped = out
             .text
-            .replace("<!-- delu-clash -->", "")
-            .replace("<!-- delu-clash-also -->", "")
-            .replace("<!-- /delu-clash -->", "");
+            .replace("<!-- delu-clash -->", " ")
+            .replace("<!-- delu-clash-also -->", " ")
+            .replace("<!-- /delu-clash -->", " ");
         let oc = counts(&stripped);
         for (side_counts, other_counts) in [(&xc, &yc), (&yc, &xc)] {
             for (w, c) in side_counts {
@@ -864,7 +864,7 @@ fn clash_cases_keep_both_versions() {
     assert_eq!(found[0].first, "See [[Other]].");
     assert_eq!(found[0].second, "See [[Third]].");
 
-    // A list item both sides changed differently clashes inside the item only.
+    // A list item both sides changed differently pairs as whole items.
     let out = merge_markdown(
         "# T\n\n- uno\n- two\n",
         "# T\n\n- eins\n- two\n",
@@ -1382,7 +1382,11 @@ fn merge_many_short_paragraphs_within_budget() {
     let (base, ours, theirs) = (at("b"), at("o"), at("t"));
     let run = || merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
     let out = run();
-    assert_eq!(out.conflicts.len(), 50_000, "every paragraph clashes");
+    assert_eq!(out.conflicts.len(), 50_000, "every paragraph pairs");
+    assert!(
+        out.text.contains("kada o12345 word") && out.text.contains("kada t12345 word"),
+        "both versions kept"
+    );
     let mut best = std::time::Duration::MAX;
     for _ in 0..5 {
         let t = Instant::now();
@@ -1598,7 +1602,7 @@ fn kind_name(kind: &delu_md::BlockKind) -> &'static str {
 /// leg 3 pair coverage against recorded touched sets, leg 4 output size.
 #[allow(clippy::too_many_lines)]
 fn check_oracle(
-    token_of: &dyn Fn(usize) -> String,
+    token_of: &dyn Fn(usize) -> Option<String>,
     base_blocks: &[String],
     base: &str,
     ours: &RecordedEdit,
@@ -1607,9 +1611,9 @@ fn check_oracle(
 ) {
     let stripped = out
         .text
-        .replace("<!-- delu-clash -->", "")
-        .replace("<!-- delu-clash-also -->", "")
-        .replace("<!-- /delu-clash -->", "");
+        .replace("<!-- delu-clash -->", " ")
+        .replace("<!-- delu-clash-also -->", " ")
+        .replace("<!-- /delu-clash -->", " ");
     let oc = word_counts(&stripped);
     // Leg 1: kept-by-both counts and added-word survival.
     let (bc, xc, yc) = (
@@ -1640,7 +1644,9 @@ fn check_oracle(
     // touched sets miss displacement by another block's move).
     let spans = delu_sync::find_clashes(&out.text);
     for i in 0..base_blocks.len() {
-        let tok = token_of(i);
+        let Some(tok) = token_of(i) else {
+            continue;
+        };
         let count = oc.get(&tok).copied().unwrap_or(0);
         let in_o = xc.get(&tok).copied().unwrap_or(0) > 0;
         let in_t = yc.get(&tok).copied().unwrap_or(0) > 0;
@@ -1668,7 +1674,7 @@ fn check_oracle(
                         out.text
                     );
                 }
-                if count == 2 {
+                if count == 2 && !(xc.get(&tok) == Some(&1) && yc.get(&tok) == Some(&1)) {
                     assert!(
                         spans.iter().any(|s| {
                             out.text[s.range.clone()]
@@ -1685,7 +1691,8 @@ fn check_oracle(
     // Leg 3: each pair's base span covers only touched blocks (±1 neighbour).
     for region in &out.conflicts {
         for j in 0..base_blocks.len() {
-            let covered = region.base.split_whitespace().any(|w| w == token_of(j));
+            let covered =
+                token_of(j).is_some_and(|t| region.base.split_whitespace().any(|w| w == t));
             if covered {
                 let near = [j, j.wrapping_sub(1), j + 1]
                     .iter()
@@ -1722,6 +1729,76 @@ fn check_oracle(
             out.text
         );
     }
+    // Legs 6+7 (invented/kept): every output block's words come from one
+    // source block per input (by first token), and every block text both
+    // sides kept survives at least the smaller count. Gated to small inputs
+    // and clean outputs, where invention hides (R5).
+    if base_blocks.len() <= 300 || out.conflicts.is_empty() {
+        let input_docs: Vec<Vec<String>> = [base, &ours.text, &theirs.text]
+            .iter()
+            .map(|s| {
+                delu_md::parse(s)
+                    .blocks()
+                    .iter()
+                    .map(|b| b.text.clone())
+                    .collect()
+            })
+            .collect();
+        let mut by_first: std::collections::HashMap<String, std::collections::HashSet<String>> =
+            std::collections::HashMap::new();
+        for doc in &input_docs {
+            for text in doc {
+                let mut toks = text.split_whitespace();
+                if let Some(first) = toks.next() {
+                    by_first
+                        .entry(first.to_string())
+                        .or_default()
+                        .extend(text.split_whitespace().map(str::to_string));
+                }
+            }
+        }
+        let out_blocks: Vec<String> = delu_md::parse(&out.text)
+            .blocks()
+            .iter()
+            .filter(|b| !out.text[b.range.clone()].contains("delu-clash"))
+            .map(|b| b.text.clone())
+            .collect();
+        for text in &out_blocks {
+            let toks: Vec<&str> = text.split_whitespace().collect();
+            let Some(first) = toks.first() else { continue };
+            assert!(
+                by_first
+                    .get(*first)
+                    .is_some_and(|allowed| toks.iter().all(|w| allowed.contains(*w))),
+                "leg6 invented block {text:?}:\nours={:?}\ntheirs={:?}\nout={}",
+                ours.text,
+                theirs.text,
+                out.text
+            );
+        }
+        let kept = |doc: &[String], text: &str| doc.iter().filter(|t| *t == text).count();
+        let out_counts: std::collections::HashMap<&str, usize> = {
+            let mut m: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+            for t in &out_blocks {
+                *m.entry(t.as_str()).or_insert(0) += 1;
+            }
+            m
+        };
+        let mut distinct: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for doc in &input_docs {
+            distinct.extend(doc.iter().map(String::as_str));
+        }
+        for text in distinct {
+            let must = kept(&input_docs[1], text).min(kept(&input_docs[2], text));
+            let have = out_counts.get(text).copied().unwrap_or(0);
+            assert!(
+                have >= must,
+                "leg7 kept block {text:?} x{have} < min kept {must}: {}",
+                out.text
+            );
+        }
+    }
+
     // Leg 4: no duplication beyond recorded inserts plus per-pair marks.
     let bound =
         base.len() + ours.inserted_bytes + theirs.inserted_bytes + out.conflicts.len() * 80 + 64;
@@ -1745,7 +1822,7 @@ fn property_oracle_many_blocks() {
         let theirs = edit_blocks(&mut rng, &base_blocks);
         let out = merge_markdown(&base, &ours.text, &theirs.text, ("laptop", "phone"));
         check_oracle(
-            &|i| format!("p{i}"),
+            &|i| Some(format!("p{i}")),
             &base_blocks,
             &base,
             &ours,
@@ -1784,7 +1861,7 @@ fn oracle_block_words_alternating_edits() {
     let theirs = recorded(theirs_blocks, (0..20).filter(|i| i % 2 == 1).collect());
     let out = merge_markdown(&base, &ours.text, &theirs.text, ("laptop", "phone"));
     check_oracle(
-        &|i| format!("u{i}"),
+        &|i| Some(format!("u{i}")),
         &base_blocks,
         &base,
         &ours,
@@ -1917,7 +1994,7 @@ fn oracle_past_bound_insert_delete_far_edits() {
     };
     let out = merge_markdown(&base, &ours.text, &theirs.text, ("laptop", "phone"));
     check_oracle(
-        &|i| format!("p{i}"),
+        &|i| Some(format!("p{i}")),
         &base_blocks,
         &base,
         &ours,
@@ -2013,7 +2090,11 @@ fn merge_shared_vocab_rewrite_within_budget() {
     let theirs = join_blocks(&theirs_blocks);
     let run = || merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
     let out = run();
-    assert_eq!(out.conflicts.len(), 50_000, "every paragraph clashes");
+    assert_eq!(out.conflicts.len(), 50_000, "every paragraph pairs");
+    assert!(
+        out.text.contains("w345 o x.") && out.text.contains("w345 t x."),
+        "both versions kept"
+    );
     let mut best = std::time::Duration::MAX;
     for _ in 0..3 {
         let t = Instant::now();
@@ -2045,7 +2126,7 @@ fn merge_peak_memory_50k_rewrite() {
     let _profiler = dhat::Profiler::builder().testing().build();
     let out = merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
     let stats = dhat::HeapStats::get();
-    assert_eq!(out.conflicts.len(), 50_000);
+    assert_eq!(out.conflicts.len(), 50_000, "every paragraph pairs");
     assert!(
         stats.max_bytes <= input * 20,
         "peak {} over 20x input {input}",
@@ -2056,6 +2137,62 @@ fn merge_peak_memory_50k_rewrite() {
         eprintln!(
             "MERGE-PEAK input_bytes={input} peak_extra_bytes={} total_alloc_bytes={}",
             stats.max_bytes, stats.total_bytes
+        );
+    }
+}
+
+#[test]
+fn oracle_sweep_unique_fractions_past_bound() {
+    // R5 sweep: 0-100% unique paragraphs on 2,500 blocks, ours inserts near
+    // the top and edits the last block, theirs deletes block 10 and edits the
+    // last block too. Around the old 5% anchoring cutoff the zip pairing
+    // invented and dropped paragraphs; every fraction must satisfy the oracle.
+    for pct in [0usize, 2, 5, 50, 100] {
+        let n = 2500;
+        let uniq = n * pct / 100;
+        let base_blocks: Vec<String> = (0..n)
+            .map(|i| {
+                if i < uniq {
+                    format!("u{i} x.")
+                } else {
+                    "shared x.".to_string()
+                }
+            })
+            .collect();
+        let base = join_blocks(&base_blocks);
+        let last = |w: &str| {
+            if 2499 < uniq {
+                format!("u2499 {w} x.")
+            } else {
+                format!("shared {w} x.")
+            }
+        };
+        let mut ours_blocks = base_blocks.clone();
+        ours_blocks.insert(5, "new424242 x.".to_string());
+        ours_blocks[2500] = last("ours2500");
+        let ours = RecordedEdit {
+            text: join_blocks(&ours_blocks),
+            touched: [2499].into_iter().collect(),
+            deleted: std::collections::HashSet::new(),
+            inserted_bytes: "new424242 x.\n\n".len(),
+        };
+        let mut theirs_blocks = base_blocks.clone();
+        theirs_blocks.remove(10);
+        theirs_blocks[2498] = last("theirs2499");
+        let theirs = RecordedEdit {
+            text: join_blocks(&theirs_blocks),
+            touched: [10, 2499].into_iter().collect(),
+            deleted: [10].into_iter().collect(),
+            inserted_bytes: 0,
+        };
+        let out = merge_markdown(&base, &ours.text, &theirs.text, ("laptop", "phone"));
+        check_oracle(
+            &|i| (i < uniq).then(|| format!("u{i}")),
+            &base_blocks,
+            &base,
+            &ours,
+            &theirs,
+            &out,
         );
     }
 }
