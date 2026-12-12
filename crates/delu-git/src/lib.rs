@@ -85,6 +85,16 @@ pub struct SyncContext<'a> {
     pub on_clash: Option<ClashHook<'a>>,
 }
 
+impl std::fmt::Debug for SyncContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncContext")
+            .field("now_secs", &self.now_secs)
+            .field("date", &self.date)
+            .field("on_clash", &self.on_clash.is_some())
+            .finish()
+    }
+}
+
 /// What the app needs from sync, so it can be replaced by a double in the app's tests.
 pub trait SyncBackend {
     /// Commits every change in the folder (new, edited, deleted files) as one commit. Returns

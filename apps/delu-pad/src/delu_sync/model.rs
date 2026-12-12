@@ -131,6 +131,20 @@ pub(crate) fn notices_from(report: &delu_git::SyncReport) -> Vec<Item> {
         .collect()
 }
 
+/// Scan hits plus report notices, minus dismissed paths.
+pub(crate) fn visible_items(
+    items: &[Item],
+    notices: &[Item],
+    ignored: &std::collections::HashSet<String>,
+) -> Vec<Item> {
+    items
+        .iter()
+        .chain(notices)
+        .filter(|i| !ignored.contains(&i.path))
+        .cloned()
+        .collect()
+}
+
 /// The status line's sentence for one sync round's outcomes, as facts (§7):
 /// clash merges, binary files kept both ways, and edits that beat deletes.
 /// Empty when the round has nothing to tell.

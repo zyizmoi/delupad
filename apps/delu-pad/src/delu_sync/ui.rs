@@ -374,15 +374,29 @@ impl Workspace {
             ));
             let n = self.sync_items().len();
             if n > 0 {
+                // Review only names an action that reviews; anything else the
+                // row can do is set the item aside (files stay on disk).
+                let reviewable = self.current_has_clash()
+                    || !self.sync.last_clash_paths.is_empty()
+                    || self
+                        .sync_items()
+                        .first()
+                        .is_some_and(|i| matches!(i.kind, super::model::ItemKind::Callouts));
+                let action = if reviewable {
+                    crate::settings::button("sync-review-settings", "Review").on_click(
+                        cx.listener(|w, _, window, cx| w.sync_review_first_item(window, cx)),
+                    )
+                } else {
+                    crate::settings::button("sync-dismiss-settings", "Dismiss")
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_dismiss_first_item(cx)))
+                };
                 rows.push(row(
                     "Notes to look at",
                     self.sync
                         .outcome
                         .clone()
                         .unwrap_or_else(|| format!("{n} need a look.")),
-                    crate::settings::button("sync-review-settings", "Review").on_click(
-                        cx.listener(|w, _, window, cx| w.sync_review_first_item(window, cx)),
-                    ),
+                    action,
                 ));
             }
         }

@@ -483,6 +483,20 @@ fn scrub_union(
     ))
 }
 
+/// Whether `text` holds a clash pair or a legacy conflict callout.
+pub(crate) fn note_has_clash(text: &str) -> bool {
+    !delu_sync::find_clashes(text).is_empty() || !delu_sync::find_conflicts(text).is_empty()
+}
+
+/// The other side's snapshot name from the newest clash-pair sidecar entry
+/// for `id` under `internal` (the versions root), if one was recorded.
+pub(crate) fn clash_other_snapshot(internal: &std::path::Path, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(internal.join(id).join("clash-pairs.jsonl")).ok()?;
+    let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    let v: serde_json::Value = serde_json::from_str(last).ok()?;
+    v.get("other")?.as_str().map(str::to_string)
+}
+
 impl Workspace {
     pub fn open_history(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.flush(cx);
@@ -499,9 +513,7 @@ impl Workspace {
             .store
             .file_path(id)
             .and_then(|p| std::fs::read_to_string(p).ok())
-            .is_some_and(|t| {
-                !delu_sync::find_clashes(&t).is_empty() || !delu_sync::find_conflicts(&t).is_empty()
-            });
+            .is_some_and(|t| note_has_clash(&t));
         self.history = Some(HistoryView {
             id: id.to_string(),
             versions,
