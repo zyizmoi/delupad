@@ -318,6 +318,60 @@ impl crate::RandomSource for SequenceRandomSource {
     }
 }
 
+/// An in-memory [`SyncStateStore`](crate::SyncStateStore) for tests.
+#[derive(Debug, Default)]
+pub struct MemorySyncStateStore {
+    blobs: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+}
+
+impl MemorySyncStateStore {
+    /// An empty store.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl crate::SyncStateStore for MemorySyncStateStore {
+    fn get<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> crate::PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
+        let value = self
+            .blobs
+            .lock()
+            .map(|blobs| blobs.get(key).cloned())
+            .map_err(|_| PortError::Io("memory sync state lock poisoned".into()));
+        Box::pin(async move { value })
+    }
+
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: &'a [u8],
+    ) -> crate::PortFuture<'a, Result<(), PortError>> {
+        let result = self
+            .blobs
+            .lock()
+            .map(|mut blobs| {
+                blobs.insert(key.to_string(), bytes.to_vec());
+            })
+            .map_err(|_| PortError::Io("memory sync state lock poisoned".into()));
+        Box::pin(async move { result })
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> crate::PortFuture<'a, Result<(), PortError>> {
+        let result = self
+            .blobs
+            .lock()
+            .map(|mut blobs| {
+                blobs.remove(key);
+            })
+            .map_err(|_| PortError::Io("memory sync state lock poisoned".into()));
+        Box::pin(async move { result })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

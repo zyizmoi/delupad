@@ -1761,6 +1761,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "zeroize",
 ]
@@ -1792,6 +1793,7 @@ dependencies = [
  "delu-md",
  "delu-ports",
  "delu-sync-server",
+ "dhat",
  "ed25519-dalek",
  "futures",
  "hkdf 0.12.4",
