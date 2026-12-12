@@ -1418,3 +1418,39 @@ fn shifted_blocks_are_not_mispaired_by_index() {
         out.text
     );
 }
+
+#[test]
+fn past_the_cell_bound_one_insert_and_one_edit_merge_clean() {
+    // R2-H1 (fallback spec step 1): 2,100 short paragraphs (past the 4M-cell
+    // bound on untrimmed sequences), ours inserts one near the top, theirs
+    // edits paragraph 2,000. Trimming first makes both middles tiny.
+    let para = |i: usize, mark: &str| format!("p{i} {mark} x.");
+    let base = (0..2100)
+        .map(|i| para(i, "b"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+        + "\n";
+    let mut ours_blocks: Vec<String> = (0..2100).map(|i| para(i, "b")).collect();
+    ours_blocks.insert(3, "inserted para.".to_string());
+    let ours = ours_blocks.join("\n\n") + "\n";
+    let mut theirs_blocks: Vec<String> = (0..2100).map(|i| para(i, "b")).collect();
+    theirs_blocks[2000] = para(2000, "edited");
+    let theirs = theirs_blocks.join("\n\n") + "\n";
+    let out = merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    assert!(
+        out.is_clean(),
+        "conflicts: {} len={}",
+        out.conflicts.len(),
+        out.text.len()
+    );
+    assert!(out.text.contains("inserted para."), "insert kept");
+    assert!(out.text.contains("p2000 edited x."), "distant edit kept");
+    // Inserted block plus the edit's own growth ("edited" for "b"); a duplicated
+    // note would be ~2x the base.
+    assert!(
+        out.text.len() <= base.len() + "inserted para.\n\n".len() + "edited".len(),
+        "no duplication: {} vs base {}",
+        out.text.len(),
+        base.len()
+    );
+}

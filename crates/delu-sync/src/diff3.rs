@@ -22,26 +22,57 @@ struct Hunk {
     new: Range<usize>,
 }
 
-/// The most slice-diff cells `hunks` will walk. Past this the whole sequence is
-/// one replace hunk: the merge then falls back to per-block re-merging or a
-/// whole-span clash instead of a quadratic Myers run (review H4, §9 budgets).
-/// 4M cells keeps the token diff (capped at 2,000 a side) on the real diff and
-/// bounds a 50k-block rewrite to the fallback path.
+/// The most slice-diff cells `hunks` will walk on a trimmed middle. Past this
+/// the middle is one replace hunk: the merge then falls back to anchoring or
+/// per-unit pairs instead of a quadratic Myers run (review H4, §9 budgets).
+/// The bound is checked after trimming the common prefix/suffix, so a huge
+/// sequence with one small edit diffs only its tiny middle (fallback spec §4).
 const MAX_DIFF_CELLS: usize = 4_000_000;
 
+/// The trimmed ends of `side` against `base`: `(common prefix, common suffix)`
+/// lengths both sides share with the base.
+fn trimmed_ends(base: &[&str], side: &[&str]) -> (usize, usize) {
+    let prefix = base
+        .iter()
+        .zip(side.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let suffix = base
+        .iter()
+        .rev()
+        .zip(side.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(base.len() - prefix)
+        .min(side.len() - prefix);
+    (prefix, suffix)
+}
+
 fn hunks(base: &[&str], new: &[&str]) -> Vec<Hunk> {
-    if base != new && base.len().saturating_mul(new.len()) > MAX_DIFF_CELLS {
+    let (prefix, suffix) = trimmed_ends(base, new);
+    let (bend, nend) = (base.len() - suffix, new.len() - suffix);
+    let (mid_b, mid_n) = (
+        base.get(prefix..bend).unwrap_or_default(),
+        new.get(prefix..nend).unwrap_or_default(),
+    );
+    if mid_b.is_empty() && mid_n.is_empty() {
+        return Vec::new();
+    }
+    if mid_b.len().saturating_mul(mid_n.len()) > MAX_DIFF_CELLS {
         return vec![Hunk {
-            base: 0..base.len(),
-            new: 0..new.len(),
+            base: prefix..bend,
+            new: prefix..nend,
         }];
     }
     let mut out: Vec<Hunk> = Vec::new();
-    for op in capture_diff_slices(Algorithm::Myers, base, new) {
+    for op in capture_diff_slices(Algorithm::Myers, mid_b, mid_n) {
         if op.tag() == DiffTag::Equal {
             continue;
         }
-        let (b, n) = (op.old_range(), op.new_range());
+        let (b, n) = (
+            op.old_range().start + prefix..op.old_range().end + prefix,
+            op.new_range().start + prefix..op.new_range().end + prefix,
+        );
         match out.last_mut() {
             Some(last) if last.base.end == b.start => {
                 last.base.end = b.end;
@@ -204,9 +235,10 @@ pub(crate) fn tokens(s: &str) -> Vec<&str> {
 /// device-name order (see [`merge3`]), so swapping the sides and their names together
 /// gives the same bytes (sync-no-conflicts §3.1, word level).
 ///
-/// Returns `None` if a replacing change overlaps, or if any side is past
-/// [`crate::MAX_TOKENS`] tokens, where the quadratic word diff would run over a whole
-/// note — the caller then falls back to a block-level conflict (B10 C03-06).
+/// Returns `None` if a replacing change overlaps, or if any side's trimmed
+/// middle (against the base) is past [`crate::MAX_TOKENS`] tokens, where the
+/// quadratic word diff would run over the middle — the caller then falls back
+/// to a finer narrowing (B10 C03-06, fallback spec §4).
 ///
 /// ```
 /// use delu_sync::merge_words;
@@ -234,8 +266,11 @@ pub(crate) fn tokens(s: &str) -> Vec<&str> {
 #[must_use]
 pub fn merge_words(base: &str, ours: &str, theirs: &str, names: (&str, &str)) -> Option<String> {
     let (bt, ot, tt) = (tokens(base), tokens(ours), tokens(theirs));
-    if bt.len() > crate::MAX_TOKENS || ot.len() > crate::MAX_TOKENS || tt.len() > crate::MAX_TOKENS
-    {
+    let middle_len = |side: &[&str]| {
+        let (prefix, suffix) = trimmed_ends(&bt, side);
+        side.len() - prefix - suffix
+    };
+    if middle_len(&ot) > crate::MAX_TOKENS || middle_len(&tt) > crate::MAX_TOKENS {
         return None;
     }
     let chunks = merge3(&bt, &ot, &tt, names.0 <= names.1);
@@ -341,15 +376,21 @@ mod tests {
     }
 
     #[test]
-    fn word_merge_past_the_token_cap_falls_back() {
-        // B10 C03-06: past MAX_TOKENS a side the quadratic word diff must not run.
-        let base = "a ".repeat(crate::MAX_TOKENS / 2 + 1);
-        let ours = format!("b {base}");
-        let theirs = format!("c {base}");
-        assert_eq!(
-            merge_words(&base, &ours, &theirs, ("laptop", "phone")),
-            None
+    fn word_merge_past_the_token_cap_on_middles_falls_back() {
+        // Fallback spec §4 step 1: the cap counts trimmed middles, so a huge
+        // unchanged text with tiny edits merges, while genuinely huge middles
+        // still refuse the quadratic diff.
+        let big = "a ".repeat(crate::MAX_TOKENS);
+        let ours = big.replacen("a", "b", 1);
+        let theirs = format!("{}c ", "a ".repeat(crate::MAX_TOKENS - 1));
+        assert!(
+            merge_words(&big, &ours, &theirs, ("laptop", "phone")).is_some(),
+            "tiny middles past the whole-text cap merge"
         );
+        let base = "a b\n";
+        let ours = format!("{}a b\n", "x ".repeat(crate::MAX_TOKENS / 2 + 1));
+        let theirs = format!("{}a b\n", "y ".repeat(crate::MAX_TOKENS / 2 + 1));
+        assert_eq!(merge_words(base, &ours, &theirs, ("laptop", "phone")), None);
     }
 
     #[test]
