@@ -3080,6 +3080,122 @@ fn the_outline_sheet_is_transient(cx: &mut TestAppContext) {
     crate::design::motion::freeze(None);
 }
 
+/// Slice 3: at phone width the compact History banner carries the version
+/// track (44px touch row under the title), the handle follows the selected
+/// version, and dragging to the right end returns to Now on release.
+#[gpui::test]
+fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
+    // The tick math the drag relies on (the scrubber module's own unit
+    // tests trip the crate recursion limit, so they live here).
+    {
+        use crate::design::{ScrubTick, fraction_for_index, nearest_tick};
+        let tick = |dim: bool| ScrubTick {
+            named: false,
+            dim,
+            now: false,
+            label: String::new(),
+        };
+        assert_eq!(fraction_for_index(0, 1), 1.);
+        assert!((fraction_for_index(1, 3) - 0.5).abs() < 1e-6);
+        let ticks = vec![tick(false), tick(true), tick(false)];
+        assert_eq!(
+            nearest_tick(0.5, &ticks),
+            0,
+            "dimmed middle tick is skipped"
+        );
+        assert_eq!(nearest_tick(0.6, &ticks), 2);
+        assert_eq!(nearest_tick(0.5, &[]), 0);
+    }
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst marker alpha.\n");
+    let id = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note is open");
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the first version saves"),
+            "the first version is written"
+        );
+    });
+    cx.simulate_input(" beta");
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        w.flush(cx);
+    });
+    ws.update(cx, |w, _| {
+        assert!(
+            w.store
+                .save_version_now(&id)
+                .expect("the second version saves"),
+            "the edited text is a second version"
+        );
+    });
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
+    let older = versions[1].name.clone();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_history(&id, window, cx);
+            w.preview_version(&older, window, cx);
+        })
+    });
+    draw(cx, &ws, (390., 844.));
+    let track = cx.debug_bounds("history-scrub").expect("the track");
+    assert_inside(cx, "history-banner", "history-scrub");
+    assert!(
+        track.size.height >= px(44.),
+        "the track keeps a 44px touch row: {track:?}"
+    );
+    let restore = cx
+        .debug_bounds("history-restore")
+        .expect("Restore this version");
+    let drawer = cx
+        .debug_bounds("history-drawer")
+        .expect("the history drawer");
+    assert!(
+        restore.bottom() <= drawer.top(),
+        "390: Restore clears the drawer under the taller banner: {restore:?} vs {drawer:?}"
+    );
+    assert!(
+        (ws.read_with(cx, |w, _| w.history.as_ref().expect("history").scrub_pos)).abs() < 1e-6,
+        "the handle sits on the oldest tick"
+    );
+    // Drag to the right end: releasing on Now leaves the preview.
+    let y = track.center().y;
+    cx.simulate_mouse_down(
+        point(track.right() - px(30.), y),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_move(
+        point(track.right() - px(6.), y),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_mouse_up(
+        point(track.right() - px(6.), y),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.preview.is_none()),
+        "releasing on Now returns to the live note"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.history.as_ref().expect("history").scrub_pos
+            - 1.)
+            .abs()
+            < 1e-6,
+        "the handle rests on Now"
+    );
+}
+
 /// Title travels slice 2: a drawer tap seeds the travel from the row's label at
 /// the tap; the drawer slides away under the copy and the note opens a frame
 /// after it, typable, with the title landing at `--dur-medium`.
