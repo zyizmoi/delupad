@@ -3231,6 +3231,10 @@ fn a_note_landed_from_the_graph_on_the_phone_keeps_the_library_chrome(cx: &mut T
     );
 }
 
+/// Slice 5: on the phone the touch pinch itself carries the zoom into the
+/// card and landing (two fingers spreading,GPUI's Android route to the same
+/// PinchEvent the trackpad uses). Repeated pinch cycles compound until the
+/// landing zoom.
 #[gpui::test]
 fn zooming_in_shows_two_lines_under_a_label(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
