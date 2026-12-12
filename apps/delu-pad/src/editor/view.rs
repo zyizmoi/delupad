@@ -97,6 +97,47 @@ pub enum EditorEvent {
     HistoryEscape,
     /// Esc in 专注模式 with nothing else to cancel: leave it.
     FocusEscape,
+    /// A History scrub settle landed: `Some(name)` is the version to show,
+    /// `None` is back to the live note.
+    ScrubSettled(Option<String>),
+}
+
+/// 版本历史 scrub state (docs/plans/history-scrub.md slice 2): the pair of
+/// versions the track blends between and how each union block blends.
+pub struct ScrubMorph {
+    /// The blend: 0 is the older version, 1 the newer.
+    pub t: f32,
+    /// Per union block: its morph side and word-blend eligibility.
+    pub entries: std::collections::HashMap<BlockId, (super::text::MorphSide, bool)>,
+    /// Whole-block crossfades (spec section 1.2): blocks that do not blend
+    /// through the text element (tables, images, math, inline objects)
+    /// paint the older block over the newer at complementary alpha.
+    pub whole: std::collections::HashMap<BlockId, WholeScrub>,
+    /// The page item at the top when the blend began: the anchor block that
+    /// stays where it is while blocks above it open and close.
+    pub anchor_ix: usize,
+    /// The summed lerped heights above the anchor last frame; each render
+    /// scrolls by the change so the anchor does not move.
+    pub above_px: Pixels,
+    /// Whether every morph block above the anchor has been measured once.
+    pub measured: bool,
+    /// The settle after the handle released: (from `t`, to `t`, start, the
+    /// version it lands on — `None` is Now). Advanced by the editor's render
+    /// (at most 160 ms); landing emits `EditorEvent::ScrubSettled`.
+    pub settle: Option<(f32, f32, web_time::Instant, Option<String>)>,
+}
+
+/// How a whole block blends during a History scrub (spec section 1.2):
+/// the older block painted over the newer, or a one-sided fade. Carries
+/// the older block itself, built by the normal block dispatch.
+#[derive(Clone, Debug)]
+pub enum WholeScrub {
+    /// In both versions: the older block over the newer at `1 - t`.
+    Crossfade(Block),
+    /// Only in the newer version: fades in at `t`.
+    FadeIn,
+    /// Only in the older version: fades out at `1 - t`.
+    FadeOut,
 }
 
 /// A child page shown by 子页面列表 blocks.
@@ -517,6 +558,9 @@ pub struct Editor {
     pub history_drawer: bool,
     /// Blocks this snapshot added or rewrote, tinted while 显示改动 is on.
     pub diff_marks: Option<std::collections::HashMap<BlockId, delu_doc::changes::Change>>,
+    /// 版本历史 scrub (slice 2): the version pair the track blends between,
+    /// with each union block's side. `None` at rest and with Motion Off.
+    pub scrub_morph: Option<ScrubMorph>,
     /// The 文档信息 row under the title.
     pub info: crate::store::InfoRow,
     /// Chips and edit time under the title (`delu_shell`).
@@ -854,6 +898,7 @@ impl Editor {
             preview: false,
             history_drawer: false,
             diff_marks: None,
+            scrub_morph: None,
             info: Default::default(),
             delu_props: Default::default(),
             restore_top: None,

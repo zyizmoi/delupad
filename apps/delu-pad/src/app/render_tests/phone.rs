@@ -3182,6 +3182,14 @@ fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
         gpui::Modifiers::none(),
     );
     cx.run_until_parked();
+    // The release settles over at most 160 ms (slice 2): draw until it lands.
+    for _ in 0..24 {
+        draw(cx, &ws, (390., 844.));
+        if ws.read_with(cx, |w, _| w.preview.is_none()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
     draw(cx, &ws, (390., 844.));
     assert!(
         ws.read_with(cx, |w, _| w.preview.is_none()),

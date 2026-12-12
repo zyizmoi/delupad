@@ -24,6 +24,8 @@ mod formatting;
 
 mod graph;
 
+mod history_scrub;
+
 mod joyride;
 
 mod navigation;
