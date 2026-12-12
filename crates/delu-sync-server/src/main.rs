@@ -19,7 +19,7 @@
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-use delu_sync_server::adapter_support::parse_challenge_secret;
+use delu_sync_server::adapter_support::{parse_challenge_secret, parse_cors_origins};
 use delu_sync_server::http_axum::{AxumState, router};
 use delu_sync_server::{CreationGate, Limits, ServerConfig};
 
@@ -135,7 +135,12 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     runtime.block_on(async move {
-        let state = AxumState::with_trusted_proxy(config, trusted_proxy);
+        let cors_extra = std::env::var("DELU_SYNC_CORS_ORIGINS").map_or_else(
+            |_| Vec::new(),
+            |value| parse_cors_origins(&value),
+        );
+        let state =
+            AxumState::with_trusted_proxy(config, trusted_proxy).with_cors_origins(cors_extra);
         let Ok(listener) = tokio::net::TcpListener::bind(args.addr).await else {
             eprintln!("delu-sync-server: could not bind {}", args.addr);
             return ExitCode::FAILURE;

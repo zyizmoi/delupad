@@ -32,8 +32,9 @@ use delu_ports::RandomSource;
 use futures::StreamExt as _;
 
 use crate::adapter_support::{
-    BAD_SIG_PER_SOURCE_PER_MIN, SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for,
-    canonical_vault_id, is_creation, signature_shape_ok, signed_route, source_key, unauth_class,
+    BAD_SIG_PER_SOURCE_PER_MIN, CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CORS_EXPOSE_HEADERS,
+    SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for, canonical_vault_id, cors_allowed_origin,
+    default_cors_origins, is_creation, signature_shape_ok, signed_route, source_key, unauth_class,
     vault_segment,
 };
 use crate::{MemoryStore, Request, Response, ServerConfig, handle};
@@ -74,6 +75,9 @@ pub struct AxumState {
     rng: Arc<std::sync::Mutex<OsRandomSource>>,
     throttle: Arc<std::sync::Mutex<Throttle>>,
     trusted_proxy: Option<IpAddr>,
+    /// CORS allowlist (slice 6): the dev-range defaults plus operator
+    /// additions (`DELU_SYNC_CORS_ORIGINS`, main.rs), echoed exactly.
+    cors_origins: Arc<Vec<String>>,
 }
 impl AxumState {
     /// Builds state from a server config (the store starts empty, no
@@ -98,7 +102,20 @@ impl AxumState {
                 IpAddr::V6(v6) => v6.to_canonical(),
                 v4 @ IpAddr::V4(_) => v4,
             }),
+            cors_origins: Arc::new(default_cors_origins()),
         }
+    }
+
+    /// Adds operator CORS origins to the defaults (the binary's
+    /// `DELU_SYNC_CORS_ORIGINS`).
+    #[must_use]
+    pub fn with_cors_origins(mut self, extra: Vec<String>) -> Self {
+        if !extra.is_empty() {
+            let mut origins = (*self.cors_origins).clone();
+            origins.extend(extra);
+            self.cors_origins = Arc::new(origins);
+        }
+        self
     }
 }
 
@@ -149,9 +166,68 @@ fn fill_from_urandom(dest: &mut [u8]) -> Result<(), delu_ports::PortError> {
 }
 
 /// Builds the router: one fallback handler for the whole route table (the
-/// core owns routing).
+/// core owns routing), behind the CORS middleware (slice 6).
 pub fn router(state: AxumState) -> Router {
-    Router::new().fallback(dispatch).with_state(state)
+    Router::new()
+        .fallback(dispatch)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            cors_middleware,
+        ))
+        .with_state(state)
+}
+
+/// CORS for the web client (slice 6): a preflight from an allowlisted
+/// origin answers here, before throttling or the store; every other
+/// answer carries the same headers. No origin, no headers — native
+/// clients are unaffected. No credentials, ever.
+async fn cors_middleware(
+    State(state): State<AxumState>,
+    req: HttpRequest<Body>,
+    next: axum::middleware::Next,
+) -> HttpResponse {
+    let origin = req
+        .headers()
+        .get(axum::http::header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned);
+    let allowed = origin
+        .as_deref()
+        .and_then(|value| cors_allowed_origin(Some(value), &state.cors_origins))
+        .map(ToOwned::to_owned);
+    if req.method() == axum::http::Method::OPTIONS
+        && allowed.is_some()
+        && req.headers().contains_key("access-control-request-method")
+    {
+        let mut response = HttpResponse::new(Body::empty());
+        *response.status_mut() = StatusCode::NO_CONTENT;
+        if let Some(origin) = &allowed {
+            apply_cors(response.headers_mut(), origin);
+        }
+        return response;
+    }
+    let mut response = next.run(req).await;
+    if let Some(origin) = &allowed {
+        apply_cors(response.headers_mut(), origin);
+    }
+    response
+}
+
+fn apply_cors(headers: &mut axum::http::HeaderMap, origin: &str) {
+    let mut set = |name: &'static str, value: &str| {
+        if let Ok(value) = axum::http::HeaderValue::from_str(value) {
+            headers.insert(axum::http::header::HeaderName::from_static(name), value);
+        }
+    };
+    set("access-control-allow-origin", origin);
+    set("access-control-allow-methods", CORS_ALLOW_METHODS);
+    set("access-control-allow-headers", CORS_ALLOW_HEADERS);
+    set("access-control-expose-headers", CORS_EXPOSE_HEADERS);
+    set("access-control-max-age", "600");
+    headers.append(
+        axum::http::header::VARY,
+        axum::http::HeaderValue::from_static("Origin"),
+    );
 }
 
 #[allow(
@@ -649,6 +725,76 @@ mod tests {
             let mut source = OsRandomSource::new();
             let mut buf = [0u8; 16];
             source.fill(&mut buf).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn cors_preflight_and_actual_answers_carry_only_allowlisted_origins() {
+        use tower::ServiceExt as _;
+        {
+            let app = router(test_state());
+            // Preflight from a dev-range origin: answered by the middleware,
+            // before dispatch (no ConnectInfo needed), 204 + allow headers.
+            let preflight = axum::http::Request::builder()
+                .method("OPTIONS")
+                .uri("/v1/vaults")
+                .header("origin", "http://localhost:8840")
+                .header("access-control-request-method", "POST")
+                .header("access-control-request-headers", "x-delu-device")
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(preflight).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            assert_eq!(
+                response.headers()["access-control-allow-origin"],
+                "http://localhost:8840"
+            );
+            assert!(
+                response.headers()["access-control-allow-methods"]
+                    .to_str()
+                    .unwrap()
+                    .contains("POST")
+            );
+            assert!(
+                !response
+                    .headers()
+                    .contains_key("access-control-allow-credentials")
+            );
+            // Preflight from an unlisted origin falls through to dispatch
+            // (503 without ConnectInfo here) and carries no CORS headers.
+            let stranger = axum::http::Request::builder()
+                .method("OPTIONS")
+                .uri("/v1/vaults")
+                .header("origin", "https://evil.example")
+                .header("access-control-request-method", "POST")
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(stranger).await.unwrap();
+            assert_ne!(response.status(), StatusCode::NO_CONTENT);
+            assert!(
+                !response
+                    .headers()
+                    .contains_key("access-control-allow-origin")
+            );
+            // An actual answer (404 unknown route) carries the headers too.
+            let mut actual = axum::http::Request::builder()
+                .method("GET")
+                .uri("/nope")
+                .header("origin", "http://127.0.0.1:8844")
+                .body(Body::empty())
+                .unwrap();
+            actual
+                .extensions_mut()
+                .insert(ConnectInfo("127.0.0.1:9000".parse::<SocketAddr>().unwrap()));
+            let response = app.oneshot(actual).await.unwrap();
+            assert_eq!(
+                response.headers()["access-control-allow-origin"],
+                "http://127.0.0.1:8844"
+            );
+            assert_eq!(
+                response.headers()["access-control-expose-headers"],
+                "Retry-After"
+            );
         }
     }
 }
