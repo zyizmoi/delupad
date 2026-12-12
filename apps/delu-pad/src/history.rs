@@ -490,6 +490,7 @@ pub(crate) fn note_has_clash(text: &str) -> bool {
 
 /// The other side's snapshot name from the newest clash-pair sidecar entry
 /// for `id` under `internal` (the versions root), if one was recorded.
+#[cfg(any(not(target_family = "wasm"), test))]
 pub(crate) fn clash_other_snapshot(internal: &std::path::Path, id: &str) -> Option<String> {
     let text = std::fs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
         .ok()?;
