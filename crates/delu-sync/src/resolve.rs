@@ -257,18 +257,15 @@ pub fn find_clashes(text: &str) -> Vec<ClashConflict> {
     let mut found: Vec<ClashConflict> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
     let mut from = 0;
-    while from < text.len() {
-        let mut best: Option<(usize, &str)> = None;
-        for tok in [CLASH_OPEN, CLASH_ALSO, CLASH_CLOSE] {
-            if let Some(i) = text.get(from..).and_then(|r| r.find(tok)) {
-                let at = from + i;
-                if best.is_none_or(|(b, _)| at < b) {
-                    best = Some((at, tok));
-                }
-            }
-        }
-        let Some((at, token)) = best else {
-            break;
+    while let Some(rel) = text.get(from..).and_then(|r| r.find("<!--")) {
+        let at = from + rel;
+        let Some(token) = [CLASH_OPEN, CLASH_ALSO, CLASH_CLOSE]
+            .iter()
+            .find(|tok| text.get(at..).is_some_and(|r| r.starts_with(**tok)))
+            .copied()
+        else {
+            from = at + 4;
+            continue;
         };
         if token == CLASH_OPEN {
             stack.push(Frame {

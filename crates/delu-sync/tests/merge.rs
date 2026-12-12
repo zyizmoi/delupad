@@ -946,6 +946,18 @@ fn mark_round_trips_and_orphans_are_content() {
         0
     );
     assert_eq!(find_clashes("Text <!-- /delu-clash --> more.\n").len(), 0);
+    // Many orphan opens do not stall the scan or hide a later pair (R2-L1):
+    // the scan advances one comment start at a time.
+    let mut orphans = "<!-- delu-clash -->\n".repeat(10_000);
+    orphans.push_str(
+        "<!-- delu-clash -->\nfirst\n<!-- delu-clash-also -->\nsecond\n<!-- /delu-clash -->\n",
+    );
+    let found = find_clashes(&orphans);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].first.as_str(), found[0].second.as_str()),
+        ("first", "second")
+    );
 
     // A second divider inside a pair is content of the second version.
     let text = "<!-- delu-clash -->\nfirst\n<!-- delu-clash-also -->\nsecond\n<!-- delu-clash-also -->\nstill second\n<!-- /delu-clash -->\n";
@@ -1380,5 +1392,29 @@ fn merge_many_short_paragraphs_within_budget() {
     assert!(
         best <= std::time::Duration::from_millis(500),
         "50k-paragraph merge: {best:?} over 500 ms"
+    );
+}
+
+#[test]
+fn shifted_blocks_are_not_mispaired_by_index() {
+    // R2-L2: ours deletes the first paragraph and inserts one at the end;
+    // theirs edits paragraphs in place. Index alignment would pair unrelated
+    // blocks (B with A!, C with B!); the merge must clash the run whole instead.
+    use delu_sync::find_clashes;
+    let base = "A one.\n\nB two.\n\nC three.\n\nD four.\n\nE five.\n";
+    let ours = "B two.\n\nC three!\n\nD four.\n\nE five.\n\nF six.\n";
+    let theirs = "A one!\n\nB two!\n\nC three.\n\nD four!\n\nE five!\n";
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert!(
+        found[0].first.contains("B two.") && found[0].first.contains("F six."),
+        "{}",
+        out.text
+    );
+    assert!(
+        found[0].second.contains("A one!") && found[0].second.contains("E five!"),
+        "{}",
+        out.text
     );
 }
