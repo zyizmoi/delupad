@@ -295,6 +295,51 @@ fn an_old_clash_is_not_reported_again_on_a_clean_merge() {
 }
 
 #[test]
+fn clash_hook_runs_before_the_note_write() {
+    // Review H2: the snapshot hook fires before checkout overwrites the note:
+    // inside the hook, the on-disk text is still this device's pre-sync text.
+    let (_remote, a, b) = pair(&[("Plan.md", PLAN)]);
+    a.write(
+        "Plan.md",
+        "# Plan\n\nLaptop wording.\n\nSecond paragraph.\n",
+    );
+    b.write("Plan.md", "# Plan\n\nPhone wording.\n\nSecond paragraph.\n");
+    a.sync(10);
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen2 = seen.clone();
+    let bpath = b.path("Plan.md");
+    let hook = move |path: &str, _our: &str, local: &[u8], _their: &str, _remote: &[u8]| {
+        let on_disk = std::fs::read_to_string(&bpath).unwrap_or_default();
+        seen2.borrow_mut().push((
+            path.to_string(),
+            String::from_utf8_lossy(local).into_owned(),
+            on_disk,
+        ));
+    };
+    let report = b
+        .vault
+        .sync(
+            &Credentials::none(),
+            &SyncContext {
+                now_secs: 11,
+                date: "2026-12-04",
+                on_clash: Some(&hook),
+            },
+        )
+        .unwrap();
+    assert_eq!(report.clashes, ["Plan.md".to_string()], "{report:?}");
+    let seen = seen.borrow();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        seen[0].1, seen[0].2,
+        "hook saw pre-write text: {:?}",
+        seen[0]
+    );
+    assert_eq!(seen[0].2, "# Plan\n\nPhone wording.\n\nSecond paragraph.\n");
+    assert!(b.read("Plan.md").contains("<!-- delu-clash -->"));
+}
+
+#[test]
 fn annotation_logs_from_both_devices_are_unioned() {
     let base = event_line("a0", 1);
     let (_remote, a, b) = pair(&[("Plan.md", PLAN), (LOG, &base)]);
