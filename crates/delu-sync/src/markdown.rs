@@ -183,7 +183,7 @@ fn callout(title: &str, ours: &str, theirs: &str, eol: &str) -> String {
         ("Other device", theirs, "_Deleted on the other device._"),
     ] {
         let _ = write!(out, "> **{label}**{eol}>{eol}");
-        let text = text.trim();
+        let text = text.trim_matches(['\r', '\n']);
         quoted(if text.is_empty() { deleted } else { text }, &mut out, eol);
         if label == "This device" {
             let _ = write!(out, ">{eol}");
@@ -193,6 +193,58 @@ fn callout(title: &str, ours: &str, theirs: &str, eol: &str) -> String {
     out
 }
 
+/// Pushes the head's line ending before `piece` when a merged frontmatter head is still
+/// open (its closing fence has no break yet) and `piece` does not start with one.
+fn ensure_head_eol(text: &mut String, open: &mut bool, eol: &str, piece: &str) {
+    if *open && !piece.is_empty() {
+        if !piece.starts_with(['\n', '\r']) {
+            text.push_str(eol);
+        }
+        *open = false;
+    }
+}
+
+/// Writes one property-conflict callout per entry in `key_conflicts` after the head,
+/// separated by blank lines, and returns their regions. Clears `head_open`: the
+/// callouts sit on their own lines after the fence.
+fn property_callouts(
+    text: &mut String,
+    head_open: &mut bool,
+    key_conflicts: Vec<KeyConflict>,
+    layout: &NoteLayout<'_>,
+) -> Vec<ConflictRegion> {
+    let mut conflicts = Vec::new();
+    if key_conflicts.is_empty() {
+        return conflicts;
+    }
+    let eol = head_eol(layout);
+    text.push_str(eol.as_str());
+    *head_open = false;
+    for KeyConflict {
+        key,
+        base,
+        ours,
+        theirs,
+    } in key_conflicts
+    {
+        let title = format!("Property `{key}` changed on two devices");
+        let start = text.len();
+        text.push_str(&callout(&title, &ours, &theirs, eol.as_str()));
+        conflicts.push(ConflictRegion {
+            location: ConflictLocation::Property(key),
+            base,
+            ours,
+            theirs,
+            range: start..text.len(),
+        });
+        text.push_str(eol.as_str());
+        // A blank line separates property callouts from each other and from the
+        // body, or they render as one blockquote (B10 C03-07).
+        text.push_str(eol.as_str());
+    }
+    conflicts
+}
+
 fn merge_same_eol(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
     let (lb, lo, lt) = (locate(base), locate(ours), locate(theirs));
     let (pb, po, pt) = (split(&lb), split(&lo), split(&lt));
@@ -200,45 +252,51 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
         frontmatter::merge(pb.fm, pb.layout, po.fm, po.layout, pt.fm, pt.layout);
     // The BOM is not part of the frontmatter range or the rebuilt head; follow ours.
     let mut text = po.bom.to_string();
-    if let Some(head) = head {
-        text.push_str(&head);
+    // The merged head ends at its closing fence with no line break. A side without
+    // frontmatter carries no break at the start of its body, so the first body piece
+    // would glue onto the fence (`---# Title`); `head_open` inserts the head's own
+    // line ending before that piece instead (B10 C03-01).
+    let mut head_open = false;
+    if let Some(head) = &head {
+        text.push_str(head);
+        head_open = true;
     }
-    let mut conflicts = Vec::new();
-    if !key_conflicts.is_empty() {
-        let eol = head_eol(po.layout);
-        text.push_str(eol.as_str());
-        for KeyConflict {
-            key,
-            base,
-            ours,
-            theirs,
-        } in key_conflicts
-        {
-            let title = format!("Property `{key}` changed on two devices");
-            let start = text.len();
-            text.push_str(&callout(&title, &ours, &theirs, eol.as_str()));
-            conflicts.push(ConflictRegion {
-                location: ConflictLocation::Property(key),
-                base,
-                ours,
-                theirs,
-                range: start..text.len(),
-            });
-            text.push_str(eol.as_str());
-        }
+    let after_head_eol = if pt.fm.is_some_and(|f| Some(f.head) == head.as_deref()) {
+        head_eol(pt.layout)
+    } else {
+        head_eol(po.layout)
     }
     let body_eol = po.layout.neighbour_eol(po.layout.body_start.0);
     let chunks = merge3(&pb.segments, &po.segments, &pt.segments);
     for (n, chunk) in chunks.iter().enumerate() {
         match chunk {
-            Chunk::Clean(v) => v.iter().for_each(|s| text.push_str(s)),
+            Chunk::Clean(v) => {
+                for s in v {
+                    ensure_head_eol(&mut text, &mut head_open, &after_head_eol, s);
+                    text.push_str(s);
+                }
+            }
             Chunk::Conflict { base, ours, theirs } => {
                 let (b, o, t) = (base.concat(), ours.concat(), theirs.concat());
                 if let Some(merged) = merge_words(&b, &o, &t) {
+                    ensure_head_eol(&mut text, &mut head_open, &after_head_eol, &merged);
                     text.push_str(&merged);
                     continue;
                 }
-                text.push_str(leading_ws(&b));
+                // Only the line breaks of the block's leading whitespace stay before
+                // the callout: its indentation would put the header off column 0,
+                // where find_conflicts cannot see it (B10 C03-03).
+                let breaks: String = leading_ws(&b)
+                    .chars()
+                    .filter(|c| matches!(c, '\n' | '\r'))
+                    .collect();
+                if head_open {
+                    if breaks.is_empty() {
+                        text.push_str(&after_head_eol);
+                    }
+                    head_open = false;
+                }
+                text.push_str(&breaks);
                 let eol = Eol::before(&text, text.len())
                     .or_else(|| first_eol(&b).or_else(|| first_eol(&t)))
                     .unwrap_or(body_eol);
@@ -261,9 +319,9 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
                 }
                 conflicts.push(ConflictRegion {
                     location: ConflictLocation::Body,
-                    base: b.trim().to_string(),
-                    ours: o.trim().to_string(),
-                    theirs: t.trim().to_string(),
+                    base: b.trim_matches(['\r', '\n']).to_string(),
+                    ours: o.trim_matches(['\r', '\n']).to_string(),
+                    theirs: t.trim_matches(['\r', '\n']).to_string(),
                     range,
                 });
             }
