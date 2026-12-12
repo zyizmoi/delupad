@@ -2230,6 +2230,34 @@ fn cjk_revisions_merge_clean() {
         assert!(out.text.contains(want_o), "ours edit kept: {}", out.text);
         assert!(out.text.contains(want_t), "theirs edit kept: {}", out.text);
     }
+    // Token-only case: one sentence of CJK runs separated by 、. Whitespace
+    // overlap sees one giant word and finds nothing shared; token overlap
+    // (60%+ runs preserved on both sides) lets the word merge compose.
+    let runs: Vec<String> = (0..10).map(|i| format!("文{i}です")).collect();
+    let cj = |edits: &[(usize, &str)]| {
+        let mut r = runs.clone();
+        for (i, w) in edits {
+            r[*i] = w.to_string();
+        }
+        r.join("、") + "。\n"
+    };
+    let out = merge_markdown(
+        &cj(&[]),
+        &cj(&[(0, "文0曇りです")]),
+        &cj(&[(9, "文9雨です")]),
+        ("laptop", "phone"),
+    );
+    assert!(out.is_clean(), "conflicts in: {}", out.text);
+    assert!(
+        out.text.contains("文0曇りです"),
+        "ours run kept: {}",
+        out.text
+    );
+    assert!(
+        out.text.contains("文9雨です"),
+        "theirs run kept: {}",
+        out.text
+    );
 }
 
 /// §9 budget, R6 shape: one paragraph of 10,000 words edited at both ends
