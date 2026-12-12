@@ -95,11 +95,21 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
         }
         let (blen, nlen) = (mb1 - mb0, ms1 - ms0);
         if blen.saturating_mul(nlen) <= MAX_DIFF_CELLS {
-            let hs = hunks(
+            let (base_part, side_part) = (
                 base.get(mb0..mb1).unwrap_or_default(),
                 side.get(ms0..ms1).unwrap_or_default(),
             );
-            apply_hunks(&hs, mb0, ms0, blen, &mut map, &mut inserts);
+            let hs = hunks(base_part, side_part);
+            apply_hunks(
+                &hs,
+                mb0,
+                ms0,
+                blen,
+                base_part,
+                side_part,
+                &mut map,
+                &mut inserts,
+            );
             continue;
         }
         let anchors = anchor_pairs(
@@ -107,19 +117,11 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
             side.get(ms0..ms1).unwrap_or_default(),
         );
         if anchors.is_empty() || anchors.len() * 20 < blen {
-            // Per-unit pairs over the overlap (spec §4.2): zip the ranges by
-            // index; extra side units insert after the span, extra base units
-            // stay deleted. Never one whole-middle insert block.
-            let zip = blen.min(nlen);
-            for k in 0..zip {
-                if let Some(m) = map.get_mut(mb0 + k) {
-                    *m = ms0 + k..ms0 + k + 1;
-                }
-            }
-            if nlen > blen
-                && let Some(slot) = inserts.get_mut(mb1)
-            {
-                *slot = ms0 + zip..ms1;
+            // No usable anchors (R5-H1): emit the span as delete-plus-insert.
+            // Unanchored units are never treated as edits of each other, so
+            // nothing is invented or dropped; both sides' texts are kept.
+            if let Some(slot) = inserts.get_mut(mb0) {
+                *slot = ms0..ms1;
             }
             continue;
         }
@@ -138,6 +140,37 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
     Alignment { map, inserts }
 }
 
+/// Whitespace-separated words containing at least one alphanumeric character.
+fn alnum_words(s: &str) -> Vec<&str> {
+    s.split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .collect()
+}
+
+/// Whether `side` reads as a revision of `base`: at least 60% of the smaller
+/// alphanumeric word set is shared, or the first words match (case-insensitively)
+/// with at least one shared word. Units failing this are replacements, not edits.
+pub(crate) fn word_overlap(base: &str, side: &str) -> bool {
+    let (bw, sw) = (alnum_words(base), alnum_words(side));
+    if bw.is_empty() || sw.is_empty() {
+        return false;
+    }
+    let shared = bw.iter().filter(|w| sw.contains(w)).count();
+    let first_match = bw
+        .first()
+        .zip(sw.first())
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    if shared * 5 >= bw.len().min(sw.len()) * 3 || (first_match && shared >= 1) {
+        return true;
+    }
+    // A whole shared line (e.g. an unchanged list item inside a changed list
+    // block) also evidences correspondence. Bounded work for huge blocks.
+    let (bl, sl): (Vec<&str>, Vec<&str>) = (base.lines().collect(), side.lines().collect());
+    bl.len() <= 64 && sl.len() <= 64 && bl.iter().any(|l| !l.trim().is_empty() && sl.contains(l))
+}
+
+// Reason: hunk application needs the diff, both offsets, the tally and both output maps; bundling them would obscure the call.
+#[allow(clippy::too_many_arguments)]
 /// Applies diff hunks of trimmed middles (at `b_off`/`s_off` in the full
 /// sequences) to `map`/`inserts`.
 fn apply_hunks(
@@ -145,6 +178,8 @@ fn apply_hunks(
     b_off: usize,
     s_off: usize,
     base_mid_len: usize,
+    base_mid: &[&str],
+    side_mid: &[&str],
     map: &mut [Range<usize>],
     inserts: &mut [Range<usize>],
 ) {
@@ -157,21 +192,29 @@ fn apply_hunks(
         }
         let blen = h.base.end - h.base.start;
         let nlen = h.new.end - h.new.start;
-        if blen == nlen {
+        let moved = blen > 1
+            && (0..blen).any(|k| {
+                let st = side_mid.get(h.new.start + k).copied().unwrap_or_default();
+                !st.is_empty()
+                    && (0..blen)
+                        .any(|j| j != k && base_mid.get(h.base.start + j).copied() == Some(st))
+            });
+        if blen == nlen && blen > 0 && !moved {
+            // Equal-length replace with no unit moved inside it: units pair by
+            // position as counterparts (submerge decides compose vs pair by
+            // content overlap). Moved units fall to delete-plus-insert below.
             for k in 0..blen {
                 if let Some(m) = map.get_mut(b_off + h.base.start + k) {
                     let at = s_off + h.new.start + k;
                     *m = at..at + 1;
                 }
             }
-        } else if blen == 0 {
+        } else if nlen > 0 {
+            // Any other replace: never pair its units as edits of each other
+            // — base units stay deleted, side units insert at the range start.
             if let Some(slot) = inserts.get_mut(b_off + h.base.start) {
                 *slot = s_off + h.new.start..s_off + h.new.end;
             }
-        } else if nlen > 0
-            && let Some(m) = map.get_mut(b_off + h.base.start)
-        {
-            *m = s_off + h.new.start..s_off + h.new.end;
         }
         bpos = h.base.end;
         spos = h.new.end;
@@ -183,40 +226,24 @@ fn apply_hunks(
     }
 }
 
-/// `(unit, index)` pairs sorted by unit text, for the anchor join.
-fn sorted_units<'x>(v: &[&'x str]) -> Vec<(&'x str, usize)> {
-    let mut p: Vec<(&str, usize)> = v.iter().enumerate().map(|(i, &x)| (x, i)).collect();
-    p.sort_unstable();
-    p
-}
-
-/// Anchor pairs for patience-style narrowing: units occurring exactly once in
-/// both middles, joined by a longest increasing run over side positions.
+/// Anchor pairs for patience-style narrowing: occurrence-rank matches (the
+/// k-th occurrence of a unit in the base with the k-th in the side — unique
+/// units are rank 0), joined by a longest increasing run over side positions.
 fn anchor_pairs(base: &[&str], side: &[&str]) -> Vec<(usize, usize)> {
-    use std::cmp::Ordering;
-    let (bs, ss) = (sorted_units(base), sorted_units(side));
-    let mut cand: Vec<(usize, usize)> = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    while i < bs.len() && j < ss.len() {
-        let (bx, bi) = bs[i];
-        let (sx, sj) = ss[j];
-        match bx.cmp(sx) {
-            Ordering::Less => i += 1,
-            Ordering::Greater => j += 1,
-            Ordering::Equal => {
-                let buniq = (i + 1 >= bs.len() || bs.get(i + 1).is_none_or(|n| n.0 != bx))
-                    && (i == 0 || bs.get(i - 1).is_none_or(|p| p.0 != bx));
-                let suniq = (j + 1 >= ss.len() || ss.get(j + 1).is_none_or(|n| n.0 != sx))
-                    && (j == 0 || ss.get(j - 1).is_none_or(|p| p.0 != sx));
-                if buniq && suniq {
-                    cand.push((bi, sj));
-                }
-                i += 1;
-                j += 1;
-            }
-        }
+    use std::collections::HashMap;
+    let mut side_pos: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (j, x) in side.iter().enumerate() {
+        side_pos.entry(*x).or_default().push(j);
     }
-    cand.sort_unstable();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut cand: Vec<(usize, usize)> = Vec::new();
+    for (i, &x) in base.iter().enumerate() {
+        let rank = seen.entry(x).or_insert(0);
+        if let Some(&sj) = side_pos.get(x).and_then(|v| v.get(*rank)) {
+            cand.push((i, sj));
+        }
+        *rank += 1;
+    }
     let mut piles: Vec<usize> = Vec::new();
     let mut prev: Vec<Option<usize>> = vec![None; cand.len()];
     for (idx, &(_, sj)) in cand.iter().enumerate() {
