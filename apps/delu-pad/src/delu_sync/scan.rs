@@ -117,8 +117,10 @@ mod tests {
         d
     }
 
+    /// A legacy callout note as older builds left it (new merges write clash
+    /// pairs; the scan still finds these, sync-no-conflicts §6).
     fn merged() -> String {
-        delu_sync::merge_markdown("One.\n", "Ours.\n", "Theirs.\n").text
+        "> [!conflict] Edited on two devices\n> Keep the version you want, then delete the other one and this callout.\n>\n> **This device**\n>\n> Ours.\n>\n> **Other device**\n>\n> Theirs.\n".to_string()
     }
 
     #[test]

@@ -219,7 +219,7 @@ fn format_epochs_merge_to_the_larger_one_without_a_conflict_copy() {
 }
 
 #[test]
-fn the_same_text_edited_twice_keeps_both_in_a_callout_and_a_copy_named_for_the_other_device() {
+fn the_same_text_edited_twice_keeps_both_in_a_clash_at_the_path() {
     let (_remote, a, b) = pair(&[("Essays/Plan.md", PLAN)]);
     a.write(
         "Essays/Plan.md",
@@ -232,35 +232,29 @@ fn the_same_text_edited_twice_keeps_both_in_a_callout_and_a_copy_named_for_the_o
     a.sync(10);
     let report = b.sync(11);
     assert_eq!(report.pulled, Pulled::Merged);
-    assert!(report.needs_attention());
-    let notice = &report.conflicts[0];
-    assert_eq!(notice.kind, ConflictKind::SameTextEdited);
-    assert_eq!(notice.path, "Essays/Plan.md");
-    // Named for the device that made the other version.
-    assert_eq!(
-        notice.copy.as_deref(),
-        Some("Essays/Plan (conflict 2026-12-04 laptop).md")
-    );
+    assert!(report.conflicts.is_empty(), "{report:?}");
+    assert!(!report.needs_attention(), "{report:?}");
 
     let note = b.read("Essays/Plan.md");
-    assert!(note.contains("> [!conflict]"), "{note}");
+    assert!(note.contains("<!-- delu-clash -->"), "{note}");
     assert!(
         note.contains("Laptop wording.") && note.contains("Phone wording."),
         "{note}"
     );
+    let found = delu_sync::find_clashes(&note);
+    assert_eq!(found.len(), 1, "{note}");
+    assert_eq!(found[0].first, "Laptop wording.");
+    assert_eq!(found[0].second, "Phone wording.");
     assert!(
         !note.contains("<<<<<<<") && !note.contains(">>>>>>>"),
         "no git markers: {note}"
     );
-    assert_eq!(
-        b.read("Essays/Plan (conflict 2026-12-04 laptop).md"),
-        "# Plan\n\nLaptop wording.\n\nSecond paragraph.\n"
-    );
+    assert!(!b.exists("Essays/Plan (conflict 2026-12-04 laptop).md"));
 
-    // The laptop receives the merged note and the copy, and nothing is lost on either side.
+    // The laptop receives the same merged note byte for byte, and no copy exists.
     a.sync(12);
     assert_eq!(a.read("Essays/Plan.md"), note);
-    assert!(a.exists("Essays/Plan (conflict 2026-12-04 laptop).md"));
+    assert!(!a.exists("Essays/Plan (conflict 2026-12-04 laptop).md"));
 }
 
 #[test]
@@ -282,19 +276,19 @@ fn annotation_logs_from_both_devices_are_unioned() {
 }
 
 #[test]
-fn other_files_keep_both_versions() {
+fn other_text_files_merge_by_words() {
+    // §4 (review M4): UTF-8 text that is not Markdown merges by words; rows
+    // both sides appended are both kept, in device-name order, with no copy.
     let (_remote, a, b) = pair(&[("img/data.csv", "x,y\n1,2\n")]);
     a.write("img/data.csv", "x,y\n1,2\n3,4\n");
     b.write("img/data.csv", "x,y\n1,2\n5,6\n");
     a.sync(10);
     let report = b.sync(11);
-    assert_eq!(report.conflicts.len(), 1);
-    assert_eq!(report.conflicts[0].kind, ConflictKind::FileEditedOnBoth);
-    assert_eq!(b.read("img/data.csv"), "x,y\n1,2\n5,6\n");
-    assert_eq!(
-        b.read("img/data (conflict 2026-12-04 laptop).csv"),
-        "x,y\n1,2\n3,4\n"
-    );
+    assert!(report.conflicts.is_empty(), "{report:?}");
+    assert_eq!(b.read("img/data.csv"), "x,y\n1,2\n3,4\n5,6\n");
+    assert!(!b.exists("img/data (conflict 2026-12-04 laptop).csv"));
+    a.sync(12);
+    assert_eq!(a.read("img/data.csv"), "x,y\n1,2\n3,4\n5,6\n");
 }
 
 #[test]
@@ -356,21 +350,26 @@ fn two_vaults_that_started_apart_merge_as_if_both_added_everything() {
 }
 
 #[test]
-fn a_second_conflict_the_same_day_does_not_overwrite_the_first_copy() {
+fn a_second_clash_the_same_day_replaces_the_first_at_the_path() {
     let (_remote, a, b) = pair(&[("Plan.md", PLAN)]);
     a.write("Plan.md", "# Plan\n\nLaptop one.\n\nSecond paragraph.\n");
     b.write("Plan.md", "# Plan\n\nPhone one.\n\nSecond paragraph.\n");
     a.sync(10);
     b.sync(11);
     a.sync(12);
-    // Round two, on top of the callout.
+    // Round two, on top of the clash note: both sides rewrite it differently.
     a.write("Plan.md", "# Plan\n\nLaptop two.\n");
     b.write("Plan.md", "# Plan\n\nPhone two.\n");
     a.sync(20);
     let report = b.sync(21);
-    let copy = report.conflicts[0].copy.clone().unwrap();
-    assert_ne!(copy, "Plan (conflict 2026-12-04 laptop).md", "{report:?}");
-    assert!(b.exists("Plan (conflict 2026-12-04 laptop).md") && b.exists(&copy));
+    assert!(report.conflicts.is_empty(), "{report:?}");
+    let note = b.read("Plan.md");
+    assert!(note.contains("<!-- delu-clash -->"), "{note}");
+    assert!(
+        note.contains("Laptop two.") && note.contains("Phone two."),
+        "{note}"
+    );
+    assert!(!b.exists("Plan (conflict 2026-12-04 laptop).md"));
 }
 
 #[test]

@@ -1141,8 +1141,9 @@ mod tests {
     #[test]
     fn choices_on_a_callout_note_rewrite_it_as_a_plain_note() {
         let d = temp();
-        let merged =
-            delu_sync::merge_markdown("# T\n\nOne.\n", "# T\n\nOurs.\n", "# T\n\nTheirs.\n").text;
+        // A legacy callout note (new merges write clash pairs; the merge view
+        // still resolves these, sync-no-conflicts §6).
+        let merged = "# T\n\n> [!conflict] Edited on two devices\n> Keep the version you want, then delete the other one and this callout.\n>\n> **This device**\n>\n> Ours.\n>\n> **Other device**\n>\n> Theirs.\n";
         std::fs::write(d.join("T.md"), merged).unwrap();
         let item = Item {
             path: "T.md".into(),

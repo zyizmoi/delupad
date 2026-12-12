@@ -4267,7 +4267,7 @@ fn ordinary_fork_merge_publishes_delta_not_snapshot() {
 /// and the late delete standing — model-exact, on both devices.
 #[test]
 #[allow(clippy::too_many_lines)]
-fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
+fn x14_late_delta_same_anchor_edit_clash_exact() {
     let _g = serial();
     two_devices!(
         h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
@@ -4354,23 +4354,21 @@ fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
     let report = round(&mut ea);
     assert!(
         report
-            .conflicts
+            .clashes
             .iter()
-            .any(|c| c.path == "keep.md" && c.copy_path.is_some()),
-        "same-anchor conflict recorded with its copy: {report:?}"
+            .any(|c| c.path == "keep.md" && c.first == "main edit" && c.second == "late edit"),
+        "same-anchor clash recorded with both versions: {report:?}"
     );
-    let copies = copy_paths(&vault_a);
-    assert_eq!(copies.len(), 1, "exactly one conflict copy: {copies:?}");
-    assert_eq!(
-        read_text(&vault_a, &copies[0]),
-        "late edit\n",
-        "copy holds the other head's exact text"
-    );
+    assert_eq!(copy_paths(&vault_a).len(), 0, "no copies for text");
     let note = read_text(&vault_a, "keep.md");
-    assert_eq!(callout_count(&note), 1, "one callout: {note:?}");
+    assert_eq!(
+        delu_sync::find_clashes(&note).len(),
+        1,
+        "one clash: {note:?}"
+    );
     assert!(
         note.contains("main edit") && note.contains("late edit"),
-        "both versions in the callout: {note:?}"
+        "both versions in the clash: {note:?}"
     );
     assert!(
         read(&vault_a, "del.md").is_none(),
@@ -4380,12 +4378,7 @@ fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
     round(&mut eb);
     tick(&h, 5_000);
     round(&mut eb);
-    assert_eq!(
-        copy_paths(&vault_b).len(),
-        1,
-        "B converged with the one copy"
-    );
-    assert_eq!(read_text(&vault_b, &copy_paths(&vault_b)[0]), "late edit\n");
+    assert_eq!(copy_paths(&vault_b).len(), 0, "B converged with no copies");
     assert!(
         read(&vault_b, "del.md").is_none(),
         "late delete stands on B"
@@ -4930,4 +4923,266 @@ fn frontier_walk_cap_falls_back_to_refold_and_converges() {
     tick(&h, 5_000);
     round(&mut ea);
     assert_converged(&[&vault_a, &vault_b]);
+}
+
+/// H1 (review): two observer devices with different names fold the same two
+/// heads and must land on identical bytes. The fold names `acc` by the device
+/// of the head it came from, never by the folder's own device name.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn h1_observers_fold_same_heads_to_same_bytes() {
+    let _g = serial();
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let _ = &session_b;
+    let _ = &state_b;
+    let (secrets_c, secrets_0) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_c, state_0) = (ProbeStore::default(), ProbeStore::default());
+    let mut rng_c = LcgRandom::new(33);
+    let mut rng_0 = LcgRandom::new(44);
+    let session_c = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_c,
+        &mut rng_a,
+        &mut rng_c,
+        &mut created.session,
+        "C-device",
+    );
+    let session_0 = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_0,
+        &mut rng_a,
+        &mut rng_0,
+        &mut created.session,
+        "0-device",
+    );
+    let vault_a = MemoryVault::new();
+    seed(&vault_a, "keep.md", b"keep\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let main_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [221; 16],
+        b"main edit\n",
+        7,
+    );
+    let late_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [222; 16],
+        b"late edit\n",
+        8,
+    );
+    let main_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"A-device","upserts":{{"keep.md":{main_entry}}},"deletes":[]}}"#,
+        NOW + 1
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [231; 16],
+        &main_body,
+        9,
+    );
+    let late_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"B-device","upserts":{{"keep.md":{late_entry}}},"deletes":[]}}"#,
+        NOW + 2
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [232; 16],
+        &late_body,
+        10,
+    );
+    tick(&h, 5_000);
+    let vault_c = MemoryVault::new();
+    let vault_0 = MemoryVault::new();
+    let mut ec = eng(
+        &h,
+        &secrets_c,
+        &vault_c,
+        &state_c,
+        &mut rng_c,
+        RecordingHistory::default(),
+        "C-device",
+        session_c,
+    );
+    let mut e0 = eng(
+        &h,
+        &secrets_0,
+        &vault_0,
+        &state_0,
+        &mut rng_0,
+        RecordingHistory::default(),
+        "0-device",
+        session_0,
+    );
+    round(&mut ec);
+    round(&mut e0);
+    let text_c = read_text(&vault_c, "keep.md");
+    assert_eq!(read_text(&vault_0, "keep.md"), text_c, "observers converge");
+    let found = delu_sync::find_clashes(&text_c);
+    assert_eq!(found.len(), 1, "{text_c}");
+    assert_eq!(found[0].first, "main edit");
+    assert_eq!(found[0].second, "late edit");
+}
+
+/// Step 7 fold form: one head carries no device name (legacy manifest). Both
+/// observers must still fold to identical bytes (head-id fallback naming).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn h1_unknown_head_name_observers_converge() {
+    let _g = serial();
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let _ = &session_b;
+    let _ = &state_b;
+    let (secrets_c, secrets_0) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_c, state_0) = (ProbeStore::default(), ProbeStore::default());
+    let mut rng_c = LcgRandom::new(55);
+    let mut rng_0 = LcgRandom::new(66);
+    let session_c = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_c,
+        &mut rng_a,
+        &mut rng_c,
+        &mut created.session,
+        "C-device",
+    );
+    let session_0 = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_0,
+        &mut rng_a,
+        &mut rng_0,
+        &mut created.session,
+        "0-device",
+    );
+    let vault_a = MemoryVault::new();
+    seed(&vault_a, "keep.md", b"keep\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let main_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [221; 16],
+        b"main edit\n",
+        7,
+    );
+    let late_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [222; 16],
+        b"late edit\n",
+        8,
+    );
+    let main_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"","upserts":{{"keep.md":{main_entry}}},"deletes":[]}}"#,
+        NOW + 1
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [231; 16],
+        &main_body,
+        9,
+    );
+    let late_body = format!(
+        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"B-device","upserts":{{"keep.md":{late_entry}}},"deletes":[]}}"#,
+        NOW + 2
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        [232; 16],
+        &late_body,
+        10,
+    );
+    tick(&h, 5_000);
+    let vault_c = MemoryVault::new();
+    let vault_0 = MemoryVault::new();
+    let mut ec = eng(
+        &h,
+        &secrets_c,
+        &vault_c,
+        &state_c,
+        &mut rng_c,
+        RecordingHistory::default(),
+        "C-device",
+        session_c,
+    );
+    let mut e0 = eng(
+        &h,
+        &secrets_0,
+        &vault_0,
+        &state_0,
+        &mut rng_0,
+        RecordingHistory::default(),
+        "0-device",
+        session_0,
+    );
+    round(&mut ec);
+    round(&mut e0);
+    let text_c = read_text(&vault_c, "keep.md");
+    assert_eq!(read_text(&vault_0, "keep.md"), text_c, "observers converge");
+    assert_eq!(delu_sync::find_clashes(&text_c).len(), 1, "{text_c}");
 }
