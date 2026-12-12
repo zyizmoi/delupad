@@ -1,0 +1,400 @@
+//! Shared adapter rules (slice-5 requirements, deploy doc §10): the
+//! request-body cap, the per-source throttle classes for unauthenticated
+//! routes, and the `challenge_secret` parsing both adapters share. The core
+//! counts only authenticated buckets and per-pairing polls; everything a
+//! caller reaches without a valid device signature is throttled here,
+//! before any per-vault object or store is touched.
+
+/// Adapter body cap in bytes: a 16 MiB sealed manifest envelope plus slack
+/// for the JSON control bodies. The core enforces the tighter per-route
+/// caps (2 MiB data blobs, 16 MiB manifests) inside [`crate::handle`]; this
+/// cap exists so an adapter never buffers an unbounded body first.
+pub const ADAPTER_BODY_CAP: usize = 17 * 1024 * 1024;
+
+/// Body cap for every route except blob PUT: control bodies (creation,
+/// enrol, pairing, recovery) are a few hundred bytes to a few KiB of
+/// JSON, so 64 KiB is generous headroom that still stops an adapter
+/// buffering a manifest-sized body on a route that never carries one.
+pub const SMALL_BODY_CAP: usize = 64 * 1024;
+
+/// Per-vault budget (requests per minute, all sources combined) for
+/// traffic that never passes a signature check: the unauthenticated
+/// route classes and vault creation attempts. Bounds what one
+/// vault's store/object sees from many sources at once — a per-source
+/// limit alone cannot.
+pub const VAULT_BUDGET_PER_MIN: u32 = 120;
+
+/// Bad signatures tolerated per source per minute before that
+/// source's signed calls are refused at the adapter/object, before
+/// the handler verifies anything (slice-5 verify V1). Counted per
+/// source, never per vault: one holder of a vault id cannot lock the
+/// vault out for its owner.
+pub const BAD_SIG_PER_SOURCE_PER_MIN: u32 = 60;
+/// The body cap for one route: only `PUT …/blobs/{id}` may carry an
+/// envelope (up to [`ADAPTER_BODY_CAP`]); everything else is small.
+#[must_use]
+pub fn body_cap_for(method: &str, path: &str) -> usize {
+    let segments: Vec<&str> = segments_of(path);
+    if method == "PUT" && segments.len() == 6 && segments[4] == "blobs" {
+        return ADAPTER_BODY_CAP;
+    }
+    SMALL_BODY_CAP
+}
+
+/// Path segments without the query string (`["", "v1", ...]`).
+#[must_use]
+pub fn segments_of(path: &str) -> Vec<&str> {
+    path.split('?').next().unwrap_or(path).split('/').collect()
+}
+
+/// The vault id segment of an in-vault path, if the path has one.
+#[must_use]
+pub fn vault_segment(path: &str) -> Option<&str> {
+    let segments = segments_of(path);
+    if segments.len() >= 4 && segments[1] == "v1" && segments[2] == "vaults" {
+        Some(segments[3])
+    } else {
+        None
+    }
+}
+
+/// Parses a vault id segment and requires the canonical text form:
+/// differently-cased spellings parse to the same id but must never name
+/// a second store/object (slice-5 review I5).
+#[must_use]
+pub fn canonical_vault_id(text: &str) -> Option<delu_crypt::VaultId> {
+    let parsed: delu_crypt::VaultId = text.parse().ok()?;
+    if text == parsed.to_string() {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+/// Whether this (method, path) is the vault-creation route.
+#[must_use]
+pub fn is_creation(method: &str, path: &str) -> bool {
+    method == "POST" && segments_of(path).as_slice() == ["", "v1", "vaults"]
+}
+
+/// Whether this route requires a device (or creator) signature in the
+/// core — the mirror of the handler's signed route table. Adapters
+/// shape-check these before any store/object is touched.
+#[must_use]
+pub fn signed_route(method: &str, path: &str) -> bool {
+    if is_creation(method, path) {
+        return true;
+    }
+    let segments = segments_of(path);
+    if segments.len() < 4 || segments[1] != "v1" || segments[2] != "vaults" {
+        return false;
+    }
+    let rest = &segments[4..];
+    match rest {
+        ["devices"] => method == "GET" || method == "POST",
+        ["cancel-delete" | "pairings"] | ["pairings", _, "approve"] => method == "POST",
+        ["pairings", _] | ["changes"] => method == "GET",
+        ["devices", _] | [] => method == "DELETE",
+        ["blobs", _] => method == "PUT" || method == "GET",
+        _ => false,
+    }
+}
+/// Whether this route exists in the v1 table at all (signed or
+/// unauthenticated). The Worker entry answers unroutable paths itself.
+#[must_use]
+pub fn known_route(method: &str, path: &str) -> bool {
+    signed_route(method, path) || unauth_class(method, path).is_some()
+}
+
+/// First value of a header, case-insensitively (adapter header lists).
+#[must_use]
+pub fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// Shape check (not verification) for the four signature headers a
+/// signed route carries: fingerprint, timestamp, nonce and signature
+/// must all be present and well-formed. Anything else is refused at
+/// the adapter with `401` before a store/object is touched; a
+/// well-formed but invalid signature is the core's (and the per-vault
+/// auth-failure budget's) business.
+#[must_use]
+pub fn signature_shape_ok(headers: &[(String, String)]) -> bool {
+    use base64::Engine as _;
+    let Some(fingerprint) = header_value(headers, "X-Delu-Device") else {
+        return false;
+    };
+    if delu_crypt::parse_fingerprint_text(fingerprint).is_err() {
+        return false;
+    }
+    let Some(timestamp) = header_value(headers, "X-Delu-Timestamp") else {
+        return false;
+    };
+    if timestamp.trim().parse::<i64>().is_err() {
+        return false;
+    }
+    let Some(nonce) = header_value(headers, "X-Delu-Nonce") else {
+        return false;
+    };
+    if delu_crypt::parse_nonce_text(nonce).is_err() {
+        return false;
+    }
+    let Some(signature) = header_value(headers, "X-Delu-Signature") else {
+        return false;
+    };
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(signature)
+        .is_ok_and(|bytes| bytes.len() == 64)
+}
+
+/// Throttle key for a source address: IPv6 sources aggregate by /64
+/// (one home connection normally holds a whole /64), IPv4 key by
+/// address, anything unparseable keys by its raw text.
+#[must_use]
+pub fn source_key(source: &str) -> String {
+    match source.trim().parse::<std::net::IpAddr>() {
+        // to_canonical folds IPv4-mapped IPv6 (::ffff:a.b.c.d, as seen
+        // on dual-stack sockets) back to IPv4, so mapped clients get
+        // their own buckets instead of the shared "::" /64 (m1).
+        Ok(ip) => match ip.to_canonical() {
+            std::net::IpAddr::V6(addr) => {
+                let masked = u128::from(addr) & (u128::MAX << 64);
+                std::net::Ipv6Addr::from(masked).to_string()
+            }
+            std::net::IpAddr::V4(addr) => addr.to_string(),
+        },
+        Err(_) => source.trim().to_owned(),
+    }
+}
+
+/// Per-source throttle classes for routes reachable without a valid device
+/// signature. Limits are fixed windows per minute, keyed by source IP at
+/// the adapter (axum: in-memory windows; Worker: the Rate Limiting binding,
+/// per-location approximate by design — see the worker adapter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SourceClass {
+    /// Slot fetch, recovery challenge issue/verify: 60/min/source.
+    SlotChallenge,
+    /// Pairing join/hello/join-status/ack: 120/min/source.
+    Pairing,
+    /// Shape-failing calls on signed routes and creation attempts:
+    /// 120/min/source. (Well-formed signed traffic is bounded by the
+    /// core's authenticated buckets and the per-vault auth-failure
+    /// budget, not here — legitimate first syncs burst well past this.)
+    Signed,
+}
+
+impl SourceClass {
+    /// Requests allowed per 60-second window.
+    #[must_use]
+    pub const fn limit(self) -> u32 {
+        match self {
+            SourceClass::SlotChallenge => 60,
+            SourceClass::Pairing | SourceClass::Signed => 120,
+        }
+    }
+
+    /// Stable namespace tag for the window key.
+    #[must_use]
+    pub const fn tag(self) -> &'static str {
+        match self {
+            SourceClass::SlotChallenge => "slot-challenge",
+            SourceClass::Pairing => "pairing",
+            SourceClass::Signed => "signed",
+        }
+    }
+}
+/// Classifies a request for the per-source throttle, or `None` when the
+/// route requires a device signature (the core's own buckets apply there).
+/// `path` may carry a query string; it is ignored.
+#[must_use]
+pub fn unauth_class(method: &str, path: &str) -> Option<SourceClass> {
+    let path = path.split('?').next().unwrap_or(path);
+    let segments: Vec<&str> = path.split('/').collect();
+    // ["", "v1", "vaults", "{id}", ...rest]
+    if segments.len() < 5 || segments[1] != "v1" || segments[2] != "vaults" {
+        return None;
+    }
+    let rest = &segments[4..];
+    match rest {
+        ["slot" | "recovery-challenge"] if method == "GET" => Some(SourceClass::SlotChallenge),
+        ["devices", "recovery"] if method == "POST" => Some(SourceClass::SlotChallenge),
+        ["pairings", _, "join"] | ["pairings", _, "join-status", "ack"] if method == "POST" => {
+            Some(SourceClass::Pairing)
+        }
+        ["pairings", _, "join-status"] if method == "GET" => Some(SourceClass::Pairing),
+        ["pairings", _, "hello"] if method == "POST" || method == "GET" => {
+            Some(SourceClass::Pairing)
+        }
+        _ => None,
+    }
+}
+
+/// Parses the operator-supplied challenge secret: exactly 64 lowercase-or-
+/// uppercase hex characters decoding to 32 non-zero bytes. Missing, short,
+/// malformed or all-zero values are refused — adapters never generate one
+/// at boot (a per-instance secret would break stateless recovery
+/// challenges across instances) and never log the value.
+///
+/// # Errors
+/// Returns `Err` with a static reason (never echoing the value) when the
+/// input is not exactly 64 hex characters or decodes to all zero bytes.
+pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
+    let trimmed = hex_value.trim();
+    if trimmed.len() != 64 {
+        return Err("challenge secret must be 64 hex characters".into());
+    }
+    let mut out = [0u8; 32];
+    for (i, pair) in trimmed.as_bytes().chunks(2).enumerate() {
+        let hi = char::from(pair[0])
+            .to_digit(16)
+            .ok_or("non-hex character")?;
+        let lo = char::from(pair[1])
+            .to_digit(16)
+            .ok_or("non-hex character")?;
+        out[i] = u8::try_from((hi << 4) | lo).unwrap_or_default();
+    }
+    if out == [0u8; 32] {
+        return Err("challenge secret must not be all zero".into());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unauth_routes_classify_and_signed_routes_do_not() {
+        let v = "11111111-1111-4111-8111-111111111111";
+        assert_eq!(
+            unauth_class("GET", &format!("/v1/vaults/{v}/slot")),
+            Some(SourceClass::SlotChallenge)
+        );
+        assert_eq!(
+            unauth_class("GET", &format!("/v1/vaults/{v}/recovery-challenge?x=1")),
+            Some(SourceClass::SlotChallenge)
+        );
+        assert_eq!(
+            unauth_class("POST", &format!("/v1/vaults/{v}/devices/recovery")),
+            Some(SourceClass::SlotChallenge)
+        );
+        assert_eq!(
+            unauth_class("POST", &format!("/v1/vaults/{v}/pairings/p1/join")),
+            Some(SourceClass::Pairing)
+        );
+        assert_eq!(
+            unauth_class("GET", &format!("/v1/vaults/{v}/pairings/p1/hello")),
+            Some(SourceClass::Pairing)
+        );
+        assert_eq!(
+            unauth_class(
+                "POST",
+                &format!("/v1/vaults/{v}/pairings/p1/join-status/ack")
+            ),
+            Some(SourceClass::Pairing)
+        );
+        // Signed routes stay with the core buckets.
+        assert_eq!(
+            unauth_class("GET", &format!("/v1/vaults/{v}/changes")),
+            None
+        );
+        assert_eq!(
+            unauth_class("POST", &format!("/v1/vaults/{v}/pairings")),
+            None
+        );
+        assert_eq!(unauth_class("POST", "/v1/vaults"), None);
+        assert_eq!(unauth_class("GET", "/nope"), None);
+    }
+
+    #[test]
+    fn challenge_secret_parsing_refuses_bad_values() {
+        let ok = "11".repeat(32);
+        assert_eq!(parse_challenge_secret(&ok).unwrap(), [0x11u8; 32]);
+        assert!(parse_challenge_secret(&"00".repeat(32)).is_err());
+        assert!(parse_challenge_secret("abcd").is_err());
+        assert!(parse_challenge_secret(&"zz".repeat(32)).is_err());
+        assert!(parse_challenge_secret(&"11".repeat(33)).is_err());
+        assert!(parse_challenge_secret("").is_err());
+    }
+
+    #[test]
+    fn route_caps_shape_and_segment_helpers() {
+        use base64::Engine as _;
+        let v = "11111111-1111-4111-8111-111111111111";
+        let blob_put = format!("/v1/vaults/{v}/blobs/AAAAAAAAAAAAAAAAAAAAAAAAAA");
+        assert_eq!(body_cap_for("PUT", &blob_put), ADAPTER_BODY_CAP);
+        assert_eq!(
+            body_cap_for("GET", &format!("/v1/vaults/{v}/changes?since=0")),
+            SMALL_BODY_CAP
+        );
+        assert_eq!(body_cap_for("POST", "/v1/vaults"), SMALL_BODY_CAP);
+        for (method, suffix) in [
+            ("GET", "changes"),
+            ("PUT", "blobs/x"),
+            ("GET", "blobs/x"),
+            ("POST", "cancel-delete"),
+            ("GET", "devices"),
+            ("POST", "devices"),
+            ("DELETE", "devices/fp"),
+            ("POST", "pairings"),
+            ("GET", "pairings/p"),
+            ("POST", "pairings/p/approve"),
+        ] {
+            assert!(
+                signed_route(method, &format!("/v1/vaults/{v}/{suffix}")),
+                "{method} {suffix} must be signed"
+            );
+            assert!(known_route(method, &format!("/v1/vaults/{v}/{suffix}")));
+        }
+        assert!(signed_route("DELETE", &format!("/v1/vaults/{v}")));
+        assert!(signed_route("POST", "/v1/vaults"));
+        assert!(!signed_route("GET", &format!("/v1/vaults/{v}/slot")));
+        assert!(known_route("GET", &format!("/v1/vaults/{v}/slot")));
+        assert!(!known_route("GET", &format!("/v1/vaults/{v}/nope")));
+        assert!(!known_route("PATCH", &format!("/v1/vaults/{v}/changes")));
+        let canonical = delu_crypt::VaultId::from_bytes([1; 16]).to_string();
+        assert_eq!(
+            canonical_vault_id(&canonical),
+            Some(delu_crypt::VaultId::from_bytes([1; 16]))
+        );
+        assert_eq!(canonical_vault_id(&canonical.to_lowercase()), None);
+        assert_eq!(canonical_vault_id("nope"), None);
+        assert_eq!(vault_segment(&format!("/v1/vaults/{v}/slot")), Some(v));
+        assert_eq!(vault_segment("/v1/vaults"), None);
+        let headers: Vec<(String, String)> = vec![
+            (
+                "X-Delu-Device".into(),
+                delu_crypt::device_fingerprint_text(&[3u8; 32]),
+            ),
+            ("X-Delu-Timestamp".into(), "1700000000000".into()),
+            ("X-Delu-Nonce".into(), delu_crypt::nonce_text(&[4u8; 16])),
+            (
+                "X-Delu-Signature".into(),
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([0u8; 64]),
+            ),
+        ];
+        assert!(signature_shape_ok(&headers));
+        assert!(!signature_shape_ok(&headers[..3]));
+        let mut bad = headers.clone();
+        bad[3].1 = "short".into();
+        assert!(!signature_shape_ok(&bad));
+        let mut bad = headers;
+        bad[1].1 = "soon".into();
+        assert!(!signature_shape_ok(&bad));
+    }
+
+    #[test]
+    fn ipv6_sources_aggregate_by_slash64() {
+        assert_eq!(source_key("2001:db8:1:2::1"), "2001:db8:1:2::");
+        assert_eq!(source_key("2001:db8:1:2:dead:0:0:1"), "2001:db8:1:2::");
+        assert_eq!(source_key("2001:db8:1:3::1"), "2001:db8:1:3::");
+        assert_eq!(source_key("192.0.2.7"), "192.0.2.7");
+        assert_eq!(source_key("::ffff:192.0.2.7"), "192.0.2.7");
+        assert_eq!(source_key("::ffff:198.51.100.9"), "198.51.100.9");
+        assert_eq!(source_key("unknown"), "unknown");
+    }
+}

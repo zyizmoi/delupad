@@ -1,0 +1,576 @@
+// Workerd conformance client for the Delu Sync Worker adapter
+// (slice-5 review C1: the slice 2 conformance scenarios, over HTTP,
+// against the real Rust Worker in local workerd — no account, no
+// deploy). Run via scripts/workerd-conformance.sh.
+//
+// Requests are signed exactly as a client would (canonical request per
+// delu-crypt signing); blob bodies are opaque envelopes (kind byte at
+// index 1) because the server never inspects beyond size/kind.
+
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import http from "node:http";
+
+const PORT = Number(process.env.SYNC_PORT || 8841);
+const BASE = `http://127.0.0.1:${PORT}`;
+const ORIGIN = process.env.SYNC_ORIGIN || BASE;
+const CREATION_SECRET = "slice5-test-secret";
+const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+function encode128(bytes) {
+  let value = BigInt("0x" + Buffer.from(bytes).toString("hex"));
+  let out = "";
+  for (let i = 0; i < 26; i++) {
+    out = ALPHABET[Number(value & 31n)] + out;
+    value >>= 5n;
+  }
+  return out;
+}
+
+function b64url(buf) {
+  return Buffer.from(buf).toString("base64url");
+}
+
+function sha256hex(buf) {
+  return createHash("sha256").update(buf).digest("hex");
+}
+
+let nonceCounter = 0;
+function freshNonce() {
+  nonceCounter += 1;
+  const bytes = Buffer.alloc(16);
+  bytes.writeBigUInt64BE(BigInt(nonceCounter), 8);
+  return bytes;
+}
+
+class Client {
+  constructor() {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    this.privateKey = privateKey;
+    const der = publicKey.export({ type: "spki", format: "der" });
+    this.edPub = der.subarray(der.length - 32);
+    this.xPub = randomBytes(32);
+    this.fingerprint = b64url(createHash("sha256").update(this.edPub).digest().subarray(0, 16));
+  }
+
+  signed(method, path, body, extraHeaders = {}) {
+    const nonce = freshNonce();
+    const timestamp = String(Date.now());
+    const bodyHash = sha256hex(body);
+    const canonical = [
+      "delu-sync-v1",
+      method,
+      ORIGIN,
+      path,
+      bodyHash,
+      timestamp,
+      b64url(nonce),
+      this.fingerprint,
+    ].join("\n");
+    const signature = sign(null, Buffer.from(canonical), this.privateKey);
+    return {
+      "X-Delu-Device": this.fingerprint,
+      "X-Delu-Timestamp": timestamp,
+      "X-Delu-Nonce": b64url(nonce),
+      "X-Delu-Signature": b64url(signature),
+      ...extraHeaders,
+    };
+  }
+}
+
+let passed = 0;
+let failed = 0;
+function check(name, condition, detail = "") {
+  if (condition) {
+    passed += 1;
+    console.log(`ok - ${name}`);
+  } else {
+    failed += 1;
+    console.log(`FAIL - ${name} ${detail}`);
+  }
+}
+
+async function call(method, path, { headers = {}, body = null } = {}) {
+  const response = await fetch(BASE + path, { method, headers, body });
+  const text = await response.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  return {
+    status: response.status,
+    json,
+    text,
+    bytes: Buffer.from(text),
+    headers: response.headers,
+  };
+}
+
+function code(resp) {
+  return resp.json?.error?.code ?? "";
+}
+
+const vaultIdBytes = randomBytes(16);
+const vaultId = encode128(vaultIdBytes);
+const blobId = encode128(randomBytes(16));
+const otherBlobId = encode128(randomBytes(16));
+const creator = new Client();
+const device = new Client();
+
+function envelope(payload) {
+  return Buffer.concat([Buffer.from([0, 1]), Buffer.from(payload)]);
+}
+
+const createBody = Buffer.from(
+  JSON.stringify({
+    vault_id: vaultId,
+    ed_pub: b64url(creator.edPub),
+    x25519_pub: b64url(creator.xPub),
+    slot: b64url(randomBytes(104)),
+    enrol_pub: b64url(randomBytes(32)),
+  }),
+);
+const vpath = (suffix) => `/v1/vaults/${vaultId}${suffix}`;
+
+// Unknown route is answered by the entry, no object involved.
+{
+  const resp = await call("GET", "/nope");
+  check("unknown route 404 not_found", resp.status === 404 && code(resp) === "not_found", JSON.stringify(resp));
+}
+
+// Lower-case vault id is refused by the entry (no second object).
+{
+  const resp = await call("GET", `/v1/vaults/${vaultId.toLowerCase()}/slot`);
+  check("lowercase vault id refused", resp.status === 404 && code(resp) === "not_found", JSON.stringify(resp));
+}
+
+// Unknown vault slot: object answers vault_not_found (and writes nothing).
+{
+  const resp = await call("GET", vpath("/slot"));
+  check("unknown vault slot 404", resp.status === 404 && code(resp) === "vault_not_found", JSON.stringify(resp));
+}
+
+// Creation gate: wrong secret refused.
+{
+  const headers = creator.signed("POST", "/v1/vaults", createBody, {
+    "X-Delu-Creation-Secret": b64url(Buffer.from("wrong-secret")),
+  });
+  const resp = await call("POST", "/v1/vaults", { headers, body: createBody });
+  check("create wrong gate secret 403", resp.status === 403 && code(resp) === "creation_closed", JSON.stringify(resp));
+}
+
+// Creation: right secret creates (the creator becomes the admin device).
+{
+  const headers = creator.signed("POST", "/v1/vaults", createBody, {
+    "X-Delu-Creation-Secret": b64url(Buffer.from(CREATION_SECRET)),
+  });
+  const resp = await call("POST", "/v1/vaults", { headers, body: createBody });
+  check("create vault 201", resp.status === 201, JSON.stringify(resp));
+}
+
+// Duplicate creation conflicts.
+{
+  const headers = creator.signed("POST", "/v1/vaults", createBody, {
+    "X-Delu-Creation-Secret": b64url(Buffer.from(CREATION_SECRET)),
+  });
+  const resp = await call("POST", "/v1/vaults", { headers, body: createBody });
+  check("create duplicate 409", resp.status === 409 && code(resp) === "vault_exists", JSON.stringify(resp));
+}
+
+// Slot is public to a vault-id holder.
+{
+  const resp = await call("GET", vpath("/slot"));
+  check("slot fetch 200", resp.status === 200 && typeof resp.json?.slot === "string", JSON.stringify(resp));
+}
+
+// Unsigned call on a signed route: refused at the entry (401), no object.
+{
+  const resp = await call("GET", vpath("/changes?since=0"));
+  check("unsigned changes 401", resp.status === 401 && code(resp) === "bad_signature", JSON.stringify(resp));
+}
+
+// Well-formed but invalid signature on blob PUT: core refuses, no bytes.
+const sealed = envelope("note text");
+{
+  const headers = device.signed("PUT", vpath(`/blobs/${blobId}`), sealed);
+  headers["X-Delu-Signature"] = b64url(Buffer.alloc(64, 9));
+  const resp = await call("PUT", vpath(`/blobs/${blobId}`), { headers, body: sealed });
+  check("bad-signature PUT 401", resp.status === 401, JSON.stringify(resp));
+  const got = await call("GET", vpath(`/blobs/${blobId}`), {
+    headers: creator.signed("GET", vpath(`/blobs/${blobId}`), Buffer.alloc(0)),
+  });
+  check("bad-signature PUT stored nothing", got.status === 404, JSON.stringify(got));
+}
+
+// Signed PUT round-trips through R2: 201 seq 1, re-PUT 200, conflict 409.
+{
+  const headers = creator.signed("PUT", vpath(`/blobs/${blobId}`), sealed);
+  const resp = await call("PUT", vpath(`/blobs/${blobId}`), { headers, body: sealed });
+  check("blob PUT 201 seq 1", resp.status === 201 && resp.json?.seq === 1, JSON.stringify(resp));
+}
+{
+  const headers = creator.signed("PUT", vpath(`/blobs/${blobId}`), sealed);
+  const resp = await call("PUT", vpath(`/blobs/${blobId}`), { headers, body: sealed });
+  check("blob re-PUT 200 seq 1", resp.status === 200 && resp.json?.seq === 1, JSON.stringify(resp));
+}
+{
+  const other = envelope("different");
+  const headers = creator.signed("PUT", vpath(`/blobs/${blobId}`), other);
+  const resp = await call("PUT", vpath(`/blobs/${blobId}`), { headers, body: other });
+  check("blob conflict 409", resp.status === 409 && code(resp) === "blob_conflict", JSON.stringify(resp));
+}
+
+// Authorised GET streams the exact bytes back.
+{
+  const headers = creator.signed("GET", vpath(`/blobs/${blobId}`), Buffer.alloc(0));
+  const resp = await call("GET", vpath(`/blobs/${blobId}`), { headers });
+  check("blob GET round-trip", resp.status === 200 && resp.bytes.equals(sealed), JSON.stringify(resp.status));
+}
+
+// Unknown blob (authorised) answers not_found.
+{
+  const headers = creator.signed("GET", vpath(`/blobs/${otherBlobId}`), Buffer.alloc(0));
+  const resp = await call("GET", vpath(`/blobs/${otherBlobId}`), { headers });
+  check("unknown blob 404", resp.status === 404 && code(resp) === "not_found", JSON.stringify(resp));
+}
+
+// Change feed: one entry, cursor 1, no more.
+{
+  const path = vpath("/changes?since=0&limit=500");
+  const headers = creator.signed("GET", path, Buffer.alloc(0));
+  const resp = await call("GET", path, { headers });
+  const changes = resp.json?.changes ?? [];
+  check(
+    "changes feed",
+    resp.status === 200 &&
+      changes.length === 1 &&
+      changes[0].blob_id === blobId &&
+      resp.json?.next_cursor === "1" &&
+      resp.json?.has_more === false,
+    JSON.stringify(resp.json),
+  );
+}
+
+// Oversized body on the blob route is refused at the cap. (A real
+// body: workerd dispatches fetch only for complete requests, so the
+// counted-stream stop is what fires here.)
+{
+  const big = Buffer.alloc(17 * 1024 * 1024 + 1, 0x61);
+  big[1] = 1;
+  const headers = creator.signed("PUT", vpath(`/blobs/${otherBlobId}`), big);
+  const resp = await call("PUT", vpath(`/blobs/${otherBlobId}`), { headers, body: big });
+  check("oversized blob body 413", resp.status === 413 && code(resp) === "body_too_large", JSON.stringify(resp.status));
+}
+
+// Oversized control body (creation route, 64 KiB cap).
+{
+  const resp = await call("POST", "/v1/vaults", { body: Buffer.alloc(70 * 1024, 0x78) });
+  check("oversized creation body 413", resp.status === 413 && code(resp) === "body_too_large", JSON.stringify(resp.status));
+}
+
+// Auxiliary vaults are created up front: creation attempts share the
+// per-source limiter with the flood cases below, so creating them
+// later would starve on the local single-source buckets.
+const recoveryCtx = {};
+{
+  const recoveryKey = new Client();
+  const recoveryDevice = new Client();
+  const vault3Bytes = randomBytes(16);
+  const vault3 = encode128(vault3Bytes);
+  const creator3 = new Client();
+  const body3 = Buffer.from(
+    JSON.stringify({
+      vault_id: vault3,
+      ed_pub: b64url(creator3.edPub),
+      x25519_pub: b64url(creator3.xPub),
+      slot: b64url(randomBytes(104)),
+      enrol_pub: b64url(recoveryKey.edPub),
+    }),
+  );
+  const h3 = creator3.signed("POST", "/v1/vaults", body3, {
+    "X-Delu-Creation-Secret": b64url(Buffer.from(CREATION_SECRET)),
+  });
+  const created = await call("POST", "/v1/vaults", { headers: h3, body: body3 });
+  check("recovery vault create 201", created.status === 201, JSON.stringify(created.json));
+  Object.assign(recoveryCtx, { recoveryKey, recoveryDevice, vault3Bytes, vault3 });
+}
+const rateCtx = {};
+{
+  const vault2Bytes = randomBytes(16);
+  const vault2 = encode128(vault2Bytes);
+  const creator2 = new Client();
+  const body2 = Buffer.from(
+    JSON.stringify({
+      vault_id: vault2,
+      ed_pub: b64url(creator2.edPub),
+      x25519_pub: b64url(creator2.xPub),
+      slot: b64url(randomBytes(104)),
+      enrol_pub: b64url(randomBytes(32)),
+    }),
+  );
+  const hc = creator2.signed("POST", "/v1/vaults", body2, {
+    "X-Delu-Creation-Secret": b64url(Buffer.from(CREATION_SECRET)),
+  });
+  const created = await call("POST", "/v1/vaults", { headers: hc, body: body2 });
+  check("rate-limit vault create 201", created.status === 201, JSON.stringify(created.json));
+  Object.assign(rateCtx, { vault2, creator2 });
+}
+
+// N2b: unsigned calls on a signed route are refused at the entry and
+// charged to their source only — the vault's unauthenticated budget
+// (slot/recovery/pairing) stays available from the same source.
+{
+  let refused = 0;
+  for (let i = 0; i < 118; i++) {
+    const resp = await call("GET", vpath("/changes?since=0"));
+    if (resp.status === 401 || resp.status === 429) refused += 1;
+  }
+  // The tail may answer 429 once this source's own limiter fills;
+  // what matters is slot below is not refused (vault budget intact).
+  check("118 unsigned changes refused", refused === 118, `refused=${refused}`);
+  const slot = await call("GET", vpath("/slot"));
+  check("slot not vault-throttled after unsigned flood", slot.status === 200, JSON.stringify(slot.status));
+}
+
+// Devices: enrol a second device, replay its enrolment request, list,
+// revoke, and confirm the revoked device stops working.
+const device2 = new Client();
+{
+  const body = Buffer.from(
+    JSON.stringify({
+      ed_pub: b64url(device2.edPub),
+      x25519_pub: b64url(device2.xPub),
+      scope: "admin",
+    }),
+  );
+  const headers = creator.signed("POST", vpath("/devices"), body);
+  const resp = await call("POST", vpath("/devices"), { headers, body });
+  check("enrol second device 201", resp.status === 201 && resp.json?.fingerprint === device2.fingerprint, JSON.stringify(resp.json));
+  const replay = await call("POST", vpath("/devices"), { headers, body });
+  check("replayed enrolment 401 replay", replay.status === 401 && code(replay) === "replay", JSON.stringify(replay.json));
+}
+{
+  const headers = creator.signed("GET", vpath("/devices"), Buffer.alloc(0));
+  const resp = await call("GET", vpath("/devices"), { headers });
+  const fingerprints = (resp.json?.devices ?? []).map((d) => d.fingerprint);
+  check(
+    "device list has both",
+    resp.status === 200 && fingerprints.includes(creator.fingerprint) && fingerprints.includes(device2.fingerprint),
+    JSON.stringify(resp.json),
+  );
+}
+{
+  const headers = creator.signed("DELETE", vpath(`/devices/${device2.fingerprint}`), Buffer.alloc(0));
+  const resp = await call("DELETE", vpath(`/devices/${device2.fingerprint}`), { headers });
+  check("revoke device 200", resp.status === 200, JSON.stringify(resp.json));
+  const headers2 = device2.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
+  const after = await call("GET", vpath("/changes?since=0"), { headers: headers2 });
+  check("revoked device 403 revoked", after.status === 403 && code(after) === "revoked", JSON.stringify(after.json));
+}
+
+// Pairing: create (signed), join (unsigned, opaque sealed bytes),
+// join-status poll budget (61st poll in the minute answers 429).
+{
+  const headers = creator.signed("POST", vpath("/pairings"), Buffer.from("{}"));
+  const created = await call("POST", vpath("/pairings"), { headers, body: Buffer.from("{}") });
+  const pairingId = created.json?.pairing_id;
+  check("pairing create 201", created.status === 201 && typeof pairingId === "string", JSON.stringify(created.json));
+  const joinBody = Buffer.from(JSON.stringify({ sealed: b64url(randomBytes(32)) }));
+  const joined = await call("POST", vpath(`/pairings/${pairingId}/join`), { body: joinBody });
+  check("pairing join 200 joined", joined.status === 200 && joined.json?.status === "joined", JSON.stringify(joined.json));
+  let pollsOk = true;
+  let last = null;
+  for (let i = 0; i < 61; i++) {
+    last = await call("GET", vpath(`/pairings/${pairingId}/join-status`));
+    if (i < 60 && last.status !== 200) pollsOk = false;
+  }
+  check("61st pairing poll 429", pollsOk && last.status === 429, `pollsOk=${pollsOk} last=${last.status}`);
+}
+
+// Recovery: a dedicated vault whose enrolment public key is a test
+// key we hold (the server only verifies the enrolment signature), so
+// the full challenge -> enrol -> replay-refused flow runs over HTTP.
+{
+  const { recoveryKey, recoveryDevice, vault3Bytes, vault3 } = recoveryCtx;
+  const challengeResp = await call("GET", `/v1/vaults/${vault3}/recovery-challenge`);
+  const challenge = Buffer.from(challengeResp.json?.challenge ?? "", "base64url");
+  const expires = challengeResp.json?.expires_at_ms;
+  check("recovery challenge issued", challengeResp.status === 200 && challenge.length === 32, JSON.stringify(challengeResp.json));
+  const message = Buffer.concat([
+    Buffer.from("delu-enrol-v1"),
+    vault3Bytes,
+    challenge,
+    recoveryDevice.edPub,
+    recoveryDevice.xPub,
+  ]);
+  const signature = sign(null, message, recoveryKey.privateKey);
+  const recoveryBody = Buffer.from(
+    JSON.stringify({
+      ed_pub: b64url(recoveryDevice.edPub),
+      x25519_pub: b64url(recoveryDevice.xPub),
+      signature: b64url(signature),
+      expires_at_ms: expires,
+    }),
+  );
+  const enrolled = await call("POST", `/v1/vaults/${vault3}/devices/recovery`, { body: recoveryBody });
+  check("recovery enrol 201", enrolled.status === 201, JSON.stringify(enrolled.json));
+  const replayed = await call("POST", `/v1/vaults/${vault3}/devices/recovery`, { body: recoveryBody });
+  check("recovery replay refused", replayed.status === 401 && code(replayed) === "challenge_expired", JSON.stringify(replayed.json));
+  const headers = recoveryDevice.signed("GET", `/v1/vaults/${vault3}/changes?since=0`, Buffer.alloc(0));
+  const polled = await call("GET", `/v1/vaults/${vault3}/changes?since=0`, { headers });
+  check("recovered device syncs 200", polled.status === 200, JSON.stringify(polled.status));
+}
+
+// N1: per-vault rate limits are enforced by the object across
+// requests (counters live in the object instance, not per-request):
+// the 61st change poll and the 121st PUT in a minute answer 429.
+{
+  const { vault2, creator2 } = rateCtx;
+  const v2 = (suffix) => `/v1/vaults/${vault2}${suffix}`;
+  // Run until the first 429 (a loop straddling a minute boundary gets
+  // a fresh window, so the count is "at least the limit", not exact).
+  let pollCount = 0;
+  let limited = null;
+  // Align to a fresh minute so the pause below stays in-window.
+  {
+    const sec = new Date().getSeconds();
+    if (sec > 35) await new Promise((r) => setTimeout(r, (61 - sec) * 1000));
+  }
+  for (let i = 0; i < 130 && !limited; i++) {
+    const headers = creator2.signed("GET", v2("/changes?since=0"), Buffer.alloc(0));
+    const resp = await call("GET", v2("/changes?since=0"), { headers });
+    if (resp.status === 429) limited = resp;
+    else if (resp.status === 200) pollCount += 1;
+  }
+  check(
+    "change polls limited at 60/min",
+    pollCount >= 60 && limited !== null && limited.headers.get("retry-after") !== null,
+    `accepted=${pollCount} status=${limited?.status}`,
+  );
+  // V2: pause past hibernation (~11s) inside the same minute; the
+  // persisted window reloads (last write at 57/60), so at most the
+  // step deficit (3 polls) more are accepted before refusal resumes.
+  await new Promise((r) => setTimeout(r, 12000));
+  {
+    let extra = 0;
+    let refused = false;
+    for (let i = 0; i < 4 && !refused; i++) {
+      const headers = creator2.signed("GET", v2("/changes?since=0"), Buffer.alloc(0));
+      const resp = await call("GET", v2("/changes?since=0"), { headers });
+      if (resp.status === 429) refused = true;
+      else if (resp.status === 200) extra += 1;
+    }
+    check("poll refusal resumes within step deficit after pause", refused && extra <= 3, `extra=${extra} refused=${refused}`);
+  }
+  {
+    const sec = new Date().getSeconds();
+    if (sec > 20) await new Promise((r) => setTimeout(r, (61 - sec) * 1000));
+  }
+  let putCount = 0;
+  let putLimited = null;
+  for (let i = 0; i < 260 && !putLimited; i++) {
+    const blobBody = envelope(`rate-${i}`);
+    const path = v2(`/blobs/${encode128(randomBytes(16))}`);
+    const headers = creator2.signed("PUT", path, blobBody);
+    const resp = await call("PUT", path, { headers, body: blobBody });
+    if (resp.status === 429) putLimited = resp;
+    else if (resp.status === 201) putCount += 1;
+  }
+  check("PUTs limited at 120/min", putCount >= 120 && putLimited !== null, `accepted=${putCount} status=${putLimited?.status}`);
+  await new Promise((r) => setTimeout(r, 12000));
+  {
+    let extra = 0;
+    let refused = false;
+    for (let i = 0; i < 7 && !refused; i++) {
+      const body = envelope(`after-pause-${i}`);
+      const path = v2(`/blobs/${encode128(randomBytes(16))}`);
+      const headers = creator2.signed("PUT", path, body);
+      const resp = await call("PUT", path, { headers, body });
+      if (resp.status === 429) refused = true;
+      else if (resp.status === 201) extra += 1;
+    }
+    check("PUT refusal resumes within step deficit after pause", refused && extra <= 6, `extra=${extra} refused=${refused}`);
+  }
+}
+
+// Vault delete grace: DELETE -> slot 410 -> cancel -> slot 200.
+{
+  const headers = creator.signed("DELETE", vpath(""), Buffer.alloc(0));
+  const resp = await call("DELETE", vpath(""), { headers });
+  check("vault delete 200 deleting", resp.status === 200 && resp.json?.status === "deleting", JSON.stringify(resp));
+}
+{
+  const resp = await call("GET", vpath("/slot"));
+  check("slot while deleting 410", resp.status === 410 && code(resp) === "vault_deleting", JSON.stringify(resp));
+}
+{
+  const headers = creator.signed("POST", vpath("/cancel-delete"), Buffer.alloc(0));
+  const resp = await call("POST", vpath("/cancel-delete"), { headers });
+  check("cancel delete 200 active", resp.status === 200 && resp.json?.status === "active", JSON.stringify(resp));
+}
+{
+  const resp = await call("GET", vpath("/slot"));
+  check("slot after cancel 200", resp.status === 200, JSON.stringify(resp.status));
+}
+
+const rawGet = (path, headers) =>
+  new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: "127.0.0.1", port: PORT, path, method: "GET", headers },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+
+// N2a: well-formed bad signatures charge their source; once that
+// source passes 60 in a minute it is refused 429 before the handler,
+// and the owner's valid poll from another source still passes.
+{
+  let unauthorized = 0;
+  let throttled = 0;
+  for (let i = 0; i < 65; i++) {
+    const headers = device.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
+    headers["X-Delu-Signature"] = b64url(Buffer.alloc(64, 9));
+    const resp = await call("GET", vpath("/changes?since=0"), { headers });
+    if (resp.status === 401) unauthorized += 1;
+    else if (resp.status === 429) throttled += 1;
+  }
+  check(
+    "bad signatures refused per source after ~60",
+    unauthorized >= 58 && unauthorized + throttled === 65,
+    `401=${unauthorized} 429=${throttled}`,
+  );
+  const headers = creator.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
+  headers["CF-Connecting-IP"] = "198.51.100.99";
+  const ownerStatus = await rawGet(vpath("/changes?since=0"), headers);
+  check("owner poll passes after bad signatures", ownerStatus === 200, `status=${ownerStatus}`);
+}
+
+// V1: 600 well-formed bad signatures from ONE source (spoofed
+// CF-Connecting-IP, which local workerd accepts) refuse only that
+// source; the owner's poll from another source still passes. The
+// loop is aligned to a fresh minute so the bucket cannot roll over
+// mid-run (which would legitimately allow another 60).
+{
+  const sec0 = new Date().getSeconds();
+  if (sec0 > 40) await new Promise((r) => setTimeout(r, (61 - sec0) * 1000));
+  let unauthorized = 0;
+  let throttled = 0;
+  for (let i = 0; i < 600; i++) {
+    const headers = device.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
+    headers["X-Delu-Signature"] = b64url(Buffer.alloc(64, 9));
+    headers["CF-Connecting-IP"] = "198.51.100.50";
+    const status = await rawGet(vpath("/changes?since=0"), headers);
+    if (status === 401) unauthorized += 1;
+    else if (status === 429) throttled += 1;
+  }
+  check("600 bad sigs: source refused after 60", unauthorized === 60 && throttled === 540, `401=${unauthorized} 429=${throttled}`);
+  const headers = creator.signed("GET", vpath("/changes?since=0"), Buffer.alloc(0));
+  headers["CF-Connecting-IP"] = "198.51.100.99";
+  const ownerStatus = await rawGet(vpath("/changes?since=0"), headers);
+  check("owner passes after 600 bad sigs from one source", ownerStatus === 200, `status=${ownerStatus}`);
+}
+console.log(`\nworkerd conformance: ${passed} passed, ${failed} failed`);
+process.exit(failed === 0 ? 0 : 1);

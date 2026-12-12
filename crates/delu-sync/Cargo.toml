@@ -22,7 +22,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 delu-ports = { path = "../delu-ports", features = ["testing"] }
-delu-sync-server = { path = "../delu-sync-server" }
+delu-sync-server.workspace = true
 futures = { workspace = true, features = ["executor"] }
 dhat = { version = "0.3", default-features = false }
 

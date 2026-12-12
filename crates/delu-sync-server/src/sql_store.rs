@@ -1,0 +1,1000 @@
+//! [`Store`] over a SQL database: one database per vault (Durable Object
+//! SQLite on the Worker, an in-memory SQLite in native tests), tables
+//! mirroring the trait one-to-one. The SQL calls sit behind the small
+//! [`SqlExec`] trait so the same store runs the protocol natively over
+//! SQLite and in workerd over the Durable Object storage API.
+//!
+//! Blob *bytes* never enter SQL on the Worker: `put_blob` stages them
+//! (pending row, no sequence number, no change row — slice-5 review C2)
+//! and the object flushes the staged bytes to R2 before
+//! [`Store::commit_blob`] marks the blob stored and sequences it. The
+//! staged bytes are also kept in a per-instance map so a native store
+//! (no object store behind it) can serve `get_blob` itself; the Worker
+//! never reads that map (it streams from R2 after authorisation).
+//!
+//! Schema is created lazily by `create_vault` only — after the handler
+//! has verified the creator signature and the creation gate — so an
+//! unauthenticated request to a fresh object writes nothing and creates
+//! no database (C3). Rate counters live in memory (I7): the object is
+//! single-instance per vault, and a fixed window that resets on
+//! eviction is fine. SQL failures record [`Store::has_error`] instead of
+//! masquerading as protocol answers (M1).
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use delu_crypt::{BlobId, PairingId, VaultId, content_hash};
+
+use crate::{
+    BlobState, ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass,
+    Store, StoreError, VaultRecord, VaultState,
+};
+
+/// One SQL value (the subset these tables use).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SqlValue {
+    /// SQL NULL.
+    Null,
+    /// A 64-bit integer.
+    Integer(i64),
+    /// A text value.
+    Text(String),
+    /// A blob value.
+    Blob(Vec<u8>),
+}
+
+/// A SQL execution failure. The store only records that it happened
+/// (see [`Store::has_error`]); adapters do not inspect it further.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("sql execution failed")]
+pub struct SqlExecError;
+
+/// The SQL seam: one statement at a time, parameters bound (never
+/// interpolated). Implementations are the Durable Object SQLite API
+/// (Worker) and rusqlite (native tests).
+pub trait SqlExec {
+    /// Executes `query` with bound `params`. `Ok(rows)` for reads,
+    /// `Ok(vec![])` for writes.
+    ///
+    /// # Errors
+    /// [`SqlExecError`] on any SQL failure.
+    fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError>;
+}
+
+type Row = Vec<SqlValue>;
+
+fn text(value: &str) -> SqlValue {
+    SqlValue::Text(value.to_owned())
+}
+fn blob(value: &[u8]) -> SqlValue {
+    SqlValue::Blob(value.to_vec())
+}
+fn int(value: i64) -> SqlValue {
+    SqlValue::Integer(value)
+}
+fn null() -> SqlValue {
+    SqlValue::Null
+}
+
+fn as_text(value: &SqlValue) -> Option<String> {
+    match value {
+        SqlValue::Text(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+fn as_bytes(value: &SqlValue) -> Option<Vec<u8>> {
+    match value {
+        SqlValue::Blob(b) => Some(b.clone()),
+        _ => None,
+    }
+}
+fn as_int(value: &SqlValue) -> Option<i64> {
+    match value {
+        SqlValue::Integer(i) => Some(*i),
+        _ => None,
+    }
+}
+fn as_opt_bytes(value: &SqlValue) -> Option<Vec<u8>> {
+    match value {
+        SqlValue::Blob(b) => Some(b.clone()),
+        _ => None,
+    }
+}
+fn col(row: &Row, index: usize) -> Option<&SqlValue> {
+    row.get(index)
+}
+
+/// DDL for the per-vault database, `WITHOUT ROWID` throughout (the
+/// tables are keyed by their primary keys; a rowid index per table is
+/// pure write overhead — slice-5 review I7). Run lazily, once per
+/// database, from `create_vault` (see module docs).
+const SCHEMA: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS vaults (vault_id TEXT PRIMARY KEY, slot BLOB NOT NULL, enrol_pub BLOB NOT NULL, state_kind TEXT NOT NULL, since_ms INTEGER) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS devices (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, ed_pub BLOB NOT NULL, x_pub BLOB NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS revoked (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS seq_counter (vault_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS pairings (vault_id TEXT NOT NULL, pairing_id TEXT NOT NULL, expires_ms INTEGER NOT NULL, join_sealed BLOB, wrap_sealed BLOB, hello BLOB, pake_msg_a BLOB, state TEXT NOT NULL, PRIMARY KEY (vault_id, pairing_id)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS used_challenges (vault_id TEXT NOT NULL, challenge BLOB NOT NULL, expires_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, challenge)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS replay (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, nonce TEXT NOT NULL, seen_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, fingerprint, nonce)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS rate_persist (counter_key TEXT PRIMARY KEY, bucket INTEGER NOT NULL, count INTEGER NOT NULL) WITHOUT ROWID",
+];
+
+const MINUTE_MS: i64 = 60_000;
+
+/// Bytes staged by `put_blob` in this request, awaiting the adapter's
+/// external flush + [`Store::commit_blob`] (Worker: one blob per PUT).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedBlob {
+    /// The blob being stored.
+    pub blob_id: BlobId,
+    /// Envelope bytes (the hash below is over exactly these).
+    pub bytes: Vec<u8>,
+    /// Raw SHA-256 of `bytes` — the hash the object places in R2's
+    /// `sha256` put option (it guards the object→R2 hop; the client's
+    /// bytes are covered by the request signature, M3).
+    pub sha256: [u8; 32],
+    /// Envelope kind byte.
+    pub kind: u8,
+}
+/// Shared per-vault counters, owned by the Durable Object (one
+/// instance per vault) and lent to each request's store, so windows
+/// survive across requests (N1). Past a quarter of a limit the count
+/// is also persisted lazily to SQL (at most every ~10% of the limit
+/// after that) and reloaded on wake, so hibernation cannot reset an
+/// abusive window to zero (V2); below a quarter a reset loses at
+/// most that much, which the protocol records honestly (§7.5).
+#[derive(Clone, Default)]
+pub struct SharedCounters {
+    /// `(class, minute bucket) -> count`.
+    pub rate: Rc<RefCell<HashMap<(RateClass, i64), u32>>>,
+    /// `(pairing id, minute bucket) -> count`.
+    pub pairing_polls: Rc<RefCell<HashMap<(PairingId, i64), u32>>>,
+    loaded: Rc<RefCell<std::collections::HashSet<String>>>,
+}
+
+impl SharedCounters {
+    /// Empty counters (a fresh window for every key).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// [`Store`] over any [`SqlExec`], plus the per-request staging maps.
+pub struct SqlStore<E: SqlExec> {
+    exec: E,
+    schema_ready: Cell<bool>,
+    error: Cell<bool>,
+    staged: Vec<StagedBlob>,
+    local_bytes: HashMap<BlobId, Vec<u8>>,
+    purge_requested: Cell<bool>,
+    defer_purge: bool,
+    counters: SharedCounters,
+}
+
+impl<E: SqlExec> SqlStore<E> {
+    /// Opens the store. Probes (read-only) whether the schema exists;
+    /// writes nothing — schema creation waits for `create_vault`.
+    #[must_use]
+    pub fn new(exec: E) -> Self {
+        let ready = exec
+            .exec(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'vaults'",
+                &[],
+            )
+            .is_ok_and(|rows| !rows.is_empty());
+        let error = !ready
+            && exec
+                .exec("SELECT name FROM sqlite_master LIMIT 0", &[])
+                .is_err();
+        Self {
+            exec,
+            schema_ready: Cell::new(ready),
+            error: Cell::new(error),
+            staged: Vec::new(),
+            local_bytes: HashMap::new(),
+            purge_requested: Cell::new(false),
+            defer_purge: false,
+            counters: SharedCounters::new(),
+        }
+    }
+
+    /// Opens the store over shared counters owned by the caller (the
+    /// Durable Object), so per-vault windows persist across requests
+    /// (N1) and are reloaded from SQL after hibernation (V2).
+    #[must_use]
+    pub fn with_shared_counters(exec: E, counters: SharedCounters) -> Self {
+        let mut store = Self::new(exec);
+        store.counters = counters;
+        store
+    }
+    /// Stored count for one counter in `bucket`, loaded once per
+    /// instance (V2 wake-up): 0 when already loaded or nothing stored.
+    fn stored_count(&self, key: &str, bucket: i64) -> u32 {
+        if !self.schema_ready.get() {
+            return 0;
+        }
+        self.ensure_persist_table();
+        // Prune wake-up bookkeeping from older windows (R4).
+        self.counters
+            .loaded
+            .borrow_mut()
+            .retain(|loaded| match loaded.rsplit_once('@') {
+                Some((_, b)) => b.parse::<i64>().map_or(true, |b| b + 1 >= bucket),
+                None => true,
+            });
+        let loaded_key = format!("{key}@{bucket}");
+        if !self.counters.loaded.borrow_mut().insert(loaded_key) {
+            return 0;
+        }
+        match self.one(
+            "SELECT bucket, count FROM rate_persist WHERE counter_key = ?",
+            vec![text(key)],
+        ) {
+            Some(row) if row.first().and_then(as_int) == Some(bucket) => {
+                u32::try_from(row.get(1).and_then(as_int).unwrap_or(0)).unwrap_or(u32::MAX)
+            }
+            _ => 0,
+        }
+    }
+
+    /// Lazily persists a counter from a quarter of its limit on,
+    /// then at most every 10% of the limit (V2/R2): a handful of
+    /// rows per abusive window, zero for normal use.
+    fn persist_count(&self, key: &str, bucket: i64, count: u32, limit: u32) {
+        if !self.schema_ready.get() || limit == 0 {
+            return;
+        }
+        let threshold = (limit / 4).max(1);
+        if count < threshold {
+            return;
+        }
+        let step = (limit / 10).max(1);
+        if !(count - threshold).is_multiple_of(step) {
+            return;
+        }
+        let _ = self.run(
+            "INSERT INTO rate_persist (counter_key, bucket, count) VALUES (?, ?, ?) \
+             ON CONFLICT(counter_key) DO UPDATE SET bucket = excluded.bucket, count = excluded.count",
+            vec![text(key), int(bucket), int(i64::from(count))],
+        );
+    }
+    /// Creates the persistence table on pre-existing databases that
+    /// predate it (R4 upgrade path), once per instance lifetime.
+    fn ensure_persist_table(&self) {
+        if !self.schema_ready.get() {
+            return;
+        }
+        if self
+            .counters
+            .loaded
+            .borrow_mut()
+            .insert("schema:rate_persist".to_owned())
+        {
+            let _ = self.run(
+                "CREATE TABLE IF NOT EXISTS rate_persist (counter_key TEXT PRIMARY KEY, bucket INTEGER NOT NULL, count INTEGER NOT NULL) WITHOUT ROWID",
+                Vec::new(),
+            );
+        }
+    }
+
+    /// Persisted bad-signature count for one source in `bucket`
+    /// (V1 across hibernation, R4): 0 when never persisted.
+    #[must_use]
+    pub fn bad_sig_count(&self, source: &str, bucket: i64) -> u32 {
+        self.stored_count(&format!("bad:{source}"), bucket)
+    }
+
+    /// Records a bad-signature count under the same lazy policy as
+    /// the rate windows (V2/R2): nothing written below a quarter of
+    /// the per-source limit, then every ~10%.
+    pub fn record_bad_sig(&self, source: &str, bucket: i64, count: u32) {
+        self.ensure_persist_table();
+        self.persist_count(
+            &format!("bad:{source}"),
+            bucket,
+            count,
+            crate::adapter_support::BAD_SIG_PER_SOURCE_PER_MIN,
+        );
+    }
+    /// Defers `purge_vault` row deletions (records the request instead)
+    /// until the adapter has removed the vault's external bytes (I1).
+    pub fn set_defer_purge(&mut self, defer: bool) {
+        self.defer_purge = defer;
+    }
+
+    /// Performs a deferred purge now (adapter: after R2 cleanup).
+    pub fn purge_now(&mut self, vault_id: &VaultId) {
+        self.defer_purge = false;
+        self.purge_vault(vault_id);
+    }
+
+    /// Bytes staged by this request's `put_blob`, awaiting flush.
+    #[must_use]
+    pub fn staged(&self) -> &[StagedBlob] {
+        &self.staged
+    }
+
+    /// Drains the staged bytes (the Worker flushes them to R2, then
+    /// commits; a failed flush leaves the pending row for a retry).
+    pub fn take_staged(&mut self) -> Vec<StagedBlob> {
+        std::mem::take(&mut self.staged)
+    }
+
+    // Reason: call sites build a fresh param vec per statement; taking
+    // it by value keeps them one-liners.
+    #[allow(clippy::needless_pass_by_value)]
+    fn run(&self, query: &str, params: Vec<SqlValue>) -> Result<Vec<Row>, StoreError> {
+        if let Ok(rows) = self.exec.exec(query, &params) {
+            Ok(rows)
+        } else {
+            self.error.set(true);
+            Err(StoreError::VaultNotFound)
+        }
+    }
+
+    fn one(&self, query: &str, params: Vec<SqlValue>) -> Option<Row> {
+        self.run(query, params).ok().and_then(|mut rows| {
+            if rows.is_empty() {
+                None
+            } else {
+                Some(rows.remove(0))
+            }
+        })
+    }
+
+    fn ensure_schema(&self) -> Result<(), StoreError> {
+        if self.schema_ready.get() {
+            return Ok(());
+        }
+        for statement in SCHEMA {
+            self.run(statement, Vec::new())?;
+        }
+        self.schema_ready.set(true);
+        Ok(())
+    }
+
+    fn vault_exists(&self, vault_id: &VaultId) -> bool {
+        if !self.schema_ready.get() {
+            return false;
+        }
+        self.one(
+            "SELECT vault_id FROM vaults WHERE vault_id = ?",
+            vec![text(&vault_id.to_string())],
+        )
+        .is_some()
+    }
+
+    fn stage(&mut self, blob_id: BlobId, bytes: Vec<u8>, sha256: [u8; 32], kind: u8) {
+        self.staged.retain(|s| s.blob_id != blob_id);
+        self.staged.push(StagedBlob {
+            blob_id,
+            bytes,
+            sha256,
+            kind,
+        });
+    }
+}
+
+fn vault_from_row(row: &Row) -> Option<VaultRecord> {
+    let vault_id: VaultId = as_text(col(row, 0)?)?.parse().ok()?;
+    let slot = as_bytes(col(row, 1)?)?;
+    let enrol_raw = as_bytes(col(row, 2)?)?;
+    let mut enrol_pub = [0u8; 32];
+    enrol_pub.copy_from_slice(enrol_raw.get(..32)?);
+    let state = match as_text(col(row, 3)?)?.as_str() {
+        "deleting" => VaultState::Deleting {
+            since_ms: as_int(col(row, 4)?)?,
+        },
+        _ => VaultState::Active,
+    };
+    Some(VaultRecord {
+        vault_id,
+        slot,
+        enrol_pub,
+        state,
+    })
+}
+
+fn device_from_row(row: &Row) -> Option<DeviceRecord> {
+    let fp_raw = as_bytes(col(row, 0)?)?;
+    let ed_raw = as_bytes(col(row, 1)?)?;
+    let x_raw = as_bytes(col(row, 2)?)?;
+    let mut fingerprint = [0u8; 16];
+    let mut ed_pub = [0u8; 32];
+    let mut x25519_pub = [0u8; 32];
+    fingerprint.copy_from_slice(fp_raw.get(..16)?);
+    ed_pub.copy_from_slice(ed_raw.get(..32)?);
+    x25519_pub.copy_from_slice(x_raw.get(..32)?);
+    Some(DeviceRecord {
+        fingerprint,
+        ed_pub,
+        x25519_pub,
+        scope: as_text(col(row, 3)?)?,
+    })
+}
+
+impl<E: SqlExec> Store for SqlStore<E> {
+    fn vault(&self, vault_id: &VaultId) -> Option<VaultRecord> {
+        if !self.schema_ready.get() {
+            return None;
+        }
+        self.one(
+            "SELECT vault_id, slot, enrol_pub, state_kind, since_ms FROM vaults WHERE vault_id = ?",
+            vec![text(&vault_id.to_string())],
+        )
+        .and_then(|row| vault_from_row(&row))
+    }
+
+    fn create_vault(&mut self, record: VaultRecord) -> Result<(), StoreError> {
+        self.ensure_schema()?;
+        if self.vault_exists(&record.vault_id) {
+            return Err(StoreError::VaultExists);
+        }
+        let (kind, since) = match record.state {
+            VaultState::Active => ("active", null()),
+            VaultState::Deleting { since_ms } => ("deleting", int(since_ms)),
+        };
+        self.run(
+            "INSERT INTO vaults (vault_id, slot, enrol_pub, state_kind, since_ms) VALUES (?, ?, ?, ?, ?)",
+            vec![
+                text(&record.vault_id.to_string()),
+                blob(&record.slot),
+                blob(&record.enrol_pub),
+                text(kind),
+                since,
+            ],
+        )?;
+        self.run(
+            "INSERT OR IGNORE INTO seq_counter (vault_id, last_seq) VALUES (?, 0)",
+            vec![text(&record.vault_id.to_string())],
+        )?;
+        Ok(())
+    }
+
+    fn set_vault_state(&mut self, vault_id: &VaultId, state: VaultState) -> Result<(), StoreError> {
+        if !self.vault_exists(vault_id) {
+            return Err(StoreError::VaultNotFound);
+        }
+        let (kind, since) = match state {
+            VaultState::Active => ("active", null()),
+            VaultState::Deleting { since_ms } => ("deleting", int(since_ms)),
+        };
+        self.run(
+            "UPDATE vaults SET state_kind = ?, since_ms = ? WHERE vault_id = ?",
+            vec![text(kind), since, text(&vault_id.to_string())],
+        )?;
+        Ok(())
+    }
+
+    fn purge_vault(&mut self, vault_id: &VaultId) {
+        if self.defer_purge {
+            self.purge_requested.set(true);
+            return;
+        }
+        if !self.schema_ready.get() {
+            return;
+        }
+        let vault = vault_id.to_string();
+        for table in [
+            "vaults",
+            "devices",
+            "revoked",
+            "blobs",
+            "changes",
+            "seq_counter",
+            "pairings",
+            "used_challenges",
+            "replay",
+        ] {
+            let query = format!("DELETE FROM {table} WHERE vault_id = ?");
+            let _ = self.run(&query, vec![text(&vault)]);
+        }
+        self.staged.clear();
+        self.local_bytes.clear();
+        let _ = self.run("DELETE FROM rate_persist", Vec::new());
+        self.counters.rate.borrow_mut().clear();
+        self.counters.pairing_polls.borrow_mut().clear();
+        self.counters.loaded.borrow_mut().clear();
+    }
+
+    fn device(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<DeviceRecord> {
+        if !self.schema_ready.get() {
+            return None;
+        }
+        self.one(
+            "SELECT fingerprint, ed_pub, x_pub, scope FROM devices WHERE vault_id = ? AND fingerprint = ?",
+            vec![text(&vault_id.to_string()), blob(fingerprint)],
+        )
+        .and_then(|row| device_from_row(&row))
+    }
+
+    fn devices(&self, vault_id: &VaultId) -> Vec<DeviceRecord> {
+        if !self.schema_ready.get() {
+            return Vec::new();
+        }
+        self.run(
+            "SELECT fingerprint, ed_pub, x_pub, scope FROM devices WHERE vault_id = ? ORDER BY fingerprint",
+            vec![text(&vault_id.to_string())],
+        )
+        .unwrap_or_default()
+        .iter()
+        .filter_map(device_from_row)
+        .collect()
+    }
+
+    fn add_device(&mut self, vault_id: &VaultId, record: DeviceRecord) -> Result<(), StoreError> {
+        if !self.vault_exists(vault_id) {
+            return Err(StoreError::VaultNotFound);
+        }
+        if self.device(vault_id, &record.fingerprint).is_some() {
+            return Err(StoreError::DeviceExists);
+        }
+        let vault = vault_id.to_string();
+        self.run(
+            "DELETE FROM revoked WHERE vault_id = ? AND fingerprint = ?",
+            vec![text(&vault), blob(&record.fingerprint)],
+        )?;
+        self.run(
+            "INSERT INTO devices (vault_id, fingerprint, ed_pub, x_pub, scope) VALUES (?, ?, ?, ?, ?)",
+            vec![
+                text(&vault),
+                blob(&record.fingerprint),
+                blob(&record.ed_pub),
+                blob(&record.x25519_pub),
+                text(&record.scope),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn remove_device(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+    ) -> Result<(), StoreError> {
+        if self.device(vault_id, fingerprint).is_none() {
+            return Err(StoreError::DeviceNotFound);
+        }
+        let vault = vault_id.to_string();
+        self.run(
+            "DELETE FROM devices WHERE vault_id = ? AND fingerprint = ?",
+            vec![text(&vault), blob(fingerprint)],
+        )?;
+        self.run(
+            "INSERT OR IGNORE INTO revoked (vault_id, fingerprint) VALUES (?, ?)",
+            vec![text(&vault), blob(fingerprint)],
+        )?;
+        Ok(())
+    }
+
+    fn is_revoked(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> bool {
+        if !self.schema_ready.get() {
+            return false;
+        }
+        self.one(
+            "SELECT fingerprint FROM revoked WHERE vault_id = ? AND fingerprint = ?",
+            vec![text(&vault_id.to_string()), blob(fingerprint)],
+        )
+        .is_some()
+    }
+
+    fn put_blob(
+        &mut self,
+        vault_id: &VaultId,
+        blob_id: BlobId,
+        bytes: Vec<u8>,
+        kind_byte: u8,
+    ) -> PutOutcome {
+        if !self.vault_exists(vault_id) {
+            return PutOutcome::VaultNotFound;
+        }
+        let hash = content_hash(&bytes).as_bytes();
+        match self.blob_state(vault_id, &blob_id) {
+            Some(BlobState::Stored { seq, sha256, .. }) => {
+                return if sha256 == hash {
+                    PutOutcome::ExistsSame { seq }
+                } else {
+                    PutOutcome::Conflict
+                };
+            }
+            Some(BlobState::Pending { sha256, .. }) => {
+                if sha256 != hash {
+                    return PutOutcome::Conflict;
+                }
+                self.stage(blob_id, bytes, hash, kind_byte);
+                return PutOutcome::ExistsPending;
+            }
+            None => {}
+        }
+        let vault = vault_id.to_string();
+        let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+        let inserted = self.run(
+            "INSERT INTO blobs (vault_id, blob_id, sha256, size, kind, state, seq) VALUES (?, ?, ?, ?, ?, 'pending', NULL)",
+            vec![
+                text(&vault),
+                text(&blob_id.to_string()),
+                blob(&hash),
+                int(size),
+                int(i64::from(kind_byte)),
+            ],
+        );
+        match inserted {
+            Ok(_) => {
+                self.stage(blob_id, bytes, hash, kind_byte);
+                PutOutcome::CreatedPending
+            }
+            // Error recorded in has_error(); the adapter rolls back and
+            // answers 500 — never a 409 for a storage fault (M1).
+            Err(_) => PutOutcome::Conflict,
+        }
+    }
+
+    fn blob_state(&self, vault_id: &VaultId, blob_id: &BlobId) -> Option<BlobState> {
+        if !self.schema_ready.get() {
+            return None;
+        }
+        let row = self.one(
+            "SELECT sha256, size, kind, state, seq FROM blobs WHERE vault_id = ? AND blob_id = ?",
+            vec![text(&vault_id.to_string()), text(&blob_id.to_string())],
+        )?;
+        let mut sha256 = [0u8; 32];
+        sha256.copy_from_slice(as_bytes(col(&row, 0)?)?.get(..32)?);
+        let size = u64::try_from(as_int(col(&row, 1)?)?).unwrap_or(u64::MAX);
+        let kind = u8::try_from(as_int(col(&row, 2)?)?).unwrap_or(0);
+        match as_text(col(&row, 3)?)?.as_str() {
+            "stored" => Some(BlobState::Stored {
+                seq: u64::try_from(as_int(col(&row, 4)?)?).unwrap_or(0),
+                sha256,
+                size,
+                kind,
+            }),
+            _ => Some(BlobState::Pending { sha256, size, kind }),
+        }
+    }
+
+    fn commit_blob(&mut self, vault_id: &VaultId, blob_id: &BlobId) -> Option<u64> {
+        match self.blob_state(vault_id, blob_id) {
+            None => None,
+            Some(BlobState::Stored { seq, .. }) => Some(seq),
+            Some(BlobState::Pending { size, kind, .. }) => {
+                let vault = vault_id.to_string();
+                let prior = self
+                    .one(
+                        "SELECT last_seq FROM seq_counter WHERE vault_id = ?",
+                        vec![text(&vault)],
+                    )
+                    .and_then(|row| as_int(col(&row, 0)?))
+                    .unwrap_or(0);
+                let seq = prior + 1;
+                self.run(
+                    "UPDATE blobs SET state = 'stored', seq = ? WHERE vault_id = ? AND blob_id = ?",
+                    vec![int(seq), text(&vault), text(&blob_id.to_string())],
+                )
+                .ok()?;
+                self.run(
+                    "INSERT INTO changes (vault_id, seq, blob_id, size, kind) VALUES (?, ?, ?, ?, ?)",
+                    vec![
+                        text(&vault),
+                        int(seq),
+                        text(&blob_id.to_string()),
+                        int(i64::try_from(size).unwrap_or(i64::MAX)),
+                        int(i64::from(kind)),
+                    ],
+                )
+                .ok()?;
+                self.run(
+                    "UPDATE seq_counter SET last_seq = ? WHERE vault_id = ?",
+                    vec![int(seq), text(&vault)],
+                )
+                .ok()?;
+                // Native serving: staged bytes stay with this instance.
+                if let Some(pos) = self.staged.iter().position(|s| s.blob_id == *blob_id) {
+                    let staged = self.staged.remove(pos);
+                    self.local_bytes.insert(*blob_id, staged.bytes);
+                }
+                Some(u64::try_from(seq).unwrap_or(0))
+            }
+        }
+    }
+
+    fn needs_external_flush(&self) -> bool {
+        true
+    }
+
+    fn has_error(&self) -> bool {
+        self.error.get()
+    }
+
+    fn purge_requested(&self) -> bool {
+        self.purge_requested.get()
+    }
+
+    fn get_blob(&self, _vault_id: &VaultId, blob_id: &BlobId) -> Option<Vec<u8>> {
+        self.local_bytes.get(blob_id).cloned()
+    }
+
+    fn changes(&self, vault_id: &VaultId, since: u64, limit: usize) -> (Vec<ChangeEntry>, bool) {
+        if !self.schema_ready.get() {
+            return (Vec::new(), false);
+        }
+        // limit+1 rows: has_more without counting the feed (I7).
+        let ask = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+        let Ok(rows) = self.run(
+            "SELECT seq, blob_id, size, kind FROM changes WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+            vec![
+                text(&vault_id.to_string()),
+                int(i64::try_from(since).unwrap_or(i64::MAX)),
+                int(ask),
+            ],
+        ) else {
+            return (Vec::new(), false);
+        };
+        let mut page: Vec<ChangeEntry> = rows
+            .iter()
+            .filter_map(|row| {
+                Some(ChangeEntry {
+                    seq: u64::try_from(as_int(col(row, 0)?)?).ok()?,
+                    blob_id: as_text(col(row, 1)?)?.parse().ok()?,
+                    size: u64::try_from(as_int(col(row, 2)?)?).ok()?,
+                    kind: u8::try_from(as_int(col(row, 3)?)?).ok()?,
+                })
+            })
+            .collect();
+        let has_more = page.len() > limit;
+        page.truncate(limit);
+        (page, has_more)
+    }
+
+    fn pairing(&self, vault_id: &VaultId, pairing_id: &PairingId) -> Option<PairingRecord> {
+        if !self.schema_ready.get() {
+            return None;
+        }
+        let row = self.one(
+            "SELECT expires_ms, join_sealed, wrap_sealed, hello, pake_msg_a, state FROM pairings WHERE vault_id = ? AND pairing_id = ?",
+            vec![text(&vault_id.to_string()), text(&pairing_id.to_string())],
+        )?;
+        pairing_from_row(*vault_id, *pairing_id, &row)
+    }
+
+    fn put_pairing(&mut self, record: PairingRecord) -> Result<(), StoreError> {
+        if !self.vault_exists(&record.vault_id) {
+            return Err(StoreError::VaultNotFound);
+        }
+        if self.pairing(&record.vault_id, &record.pairing_id).is_some() {
+            return Err(StoreError::PairingNotFound);
+        }
+        self.write_pairing(&record)
+    }
+
+    fn update_pairing(&mut self, record: PairingRecord) -> Result<(), StoreError> {
+        if self.pairing(&record.vault_id, &record.pairing_id).is_none() {
+            return Err(StoreError::PairingNotFound);
+        }
+        self.write_pairing(&record)
+    }
+
+    fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId) {
+        if self.schema_ready.get() {
+            let _ = self.run(
+                "DELETE FROM pairings WHERE vault_id = ? AND pairing_id = ?",
+                vec![text(&vault_id.to_string()), text(&pairing_id.to_string())],
+            );
+            // The poll counter row must not outlive the pairing (R4).
+            let _ = self.run(
+                "DELETE FROM rate_persist WHERE counter_key = ?",
+                vec![text(&format!("pair:{pairing_id}"))],
+            );
+        }
+        self.counters
+            .pairing_polls
+            .borrow_mut()
+            .retain(|(id, _), _| id != pairing_id);
+        let prefix = format!("pair:{pairing_id}@");
+        self.counters
+            .loaded
+            .borrow_mut()
+            .retain(|key| !key.starts_with(&prefix));
+    }
+
+    fn record_used_challenge(
+        &mut self,
+        vault_id: &VaultId,
+        challenge: &[u8; 32],
+        expires_at_ms: i64,
+        now_ms: i64,
+    ) -> bool {
+        if !self.schema_ready.get() {
+            self.error.set(true);
+            return false;
+        }
+        let vault = vault_id.to_string();
+        let _ = self.run(
+            "DELETE FROM used_challenges WHERE expires_ms < ?",
+            vec![int(now_ms)],
+        );
+        if self
+            .one(
+                "SELECT challenge FROM used_challenges WHERE vault_id = ? AND challenge = ?",
+                vec![text(&vault), blob(challenge)],
+            )
+            .is_some()
+        {
+            return false;
+        }
+        self.run(
+            "INSERT INTO used_challenges (vault_id, challenge, expires_ms) VALUES (?, ?, ?)",
+            vec![text(&vault), blob(challenge), int(expires_at_ms)],
+        )
+        .is_ok()
+    }
+
+    fn pairing_poll_allow(
+        &mut self,
+        vault_id: &VaultId,
+        pairing_id: &PairingId,
+        now_ms: i64,
+        limit: u32,
+    ) -> bool {
+        let _ = vault_id;
+        if limit == 0 {
+            return false;
+        }
+        let bucket = now_ms.div_euclid(MINUTE_MS);
+        let key = format!("pair:{pairing_id}");
+        let stored = self.stored_count(&key, bucket);
+        let current = {
+            let mut polls = self.counters.pairing_polls.borrow_mut();
+            polls.retain(|(_, b), _| *b + 1 >= bucket);
+            let count = polls.entry((*pairing_id, bucket)).or_insert(0);
+            *count = (*count).max(stored);
+            if *count >= limit {
+                return false;
+            }
+            *count += 1;
+            *count
+        };
+        self.persist_count(&key, bucket, current, limit);
+        true
+    }
+    fn replay_seen(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        nonce_text: &str,
+        now_ms: i64,
+    ) -> bool {
+        if !self.schema_ready.get() {
+            self.error.set(true);
+            return false;
+        }
+        let vault = vault_id.to_string();
+        let _ = self.run(
+            "DELETE FROM replay WHERE vault_id = ? AND fingerprint = ? AND seen_ms < ?",
+            vec![
+                text(&vault),
+                blob(fingerprint),
+                int(now_ms.saturating_sub(crate::store::REPLAY_RETENTION_MS)),
+            ],
+        );
+        self.one(
+            "SELECT nonce FROM replay WHERE vault_id = ? AND fingerprint = ? AND nonce = ?",
+            vec![text(&vault), blob(fingerprint), text(nonce_text)],
+        )
+        .is_some()
+    }
+
+    fn record_replay(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: &[u8; 16],
+        nonce_text: String,
+        now_ms: i64,
+    ) {
+        if !self.schema_ready.get() {
+            self.error.set(true);
+            return;
+        }
+        let vault = vault_id.to_string();
+        let _ = self.run(
+            "DELETE FROM replay WHERE vault_id = ? AND fingerprint = ? AND seen_ms < ?",
+            vec![
+                text(&vault),
+                blob(fingerprint),
+                int(now_ms.saturating_sub(crate::store::REPLAY_RETENTION_MS)),
+            ],
+        );
+        let _ = self.run(
+            "INSERT OR IGNORE INTO replay (vault_id, fingerprint, nonce, seen_ms) VALUES (?, ?, ?, ?)",
+            vec![text(&vault), blob(fingerprint), text(&nonce_text), int(now_ms)],
+        );
+    }
+
+    fn rate_allow(
+        &mut self,
+        vault_id: &VaultId,
+        class: RateClass,
+        now_ms: i64,
+        limit: u32,
+    ) -> bool {
+        let _ = vault_id;
+        if limit == 0 {
+            return false;
+        }
+        let bucket = now_ms.div_euclid(MINUTE_MS);
+        let key = match class {
+            RateClass::Put => "put",
+            RateClass::GetBlob => "get_blob",
+            RateClass::Changes => "changes",
+        };
+        let stored = self.stored_count(key, bucket);
+        let current = {
+            let mut rate = self.counters.rate.borrow_mut();
+            rate.retain(|(_, b), _| *b + 1 >= bucket);
+            let count = rate.entry((class, bucket)).or_insert(0);
+            *count = (*count).max(stored);
+            if *count >= limit {
+                return false;
+            }
+            *count += 1;
+            *count
+        };
+        self.persist_count(key, bucket, current, limit);
+        true
+    }
+}
+
+fn pairing_from_row(vault_id: VaultId, pairing_id: PairingId, row: &Row) -> Option<PairingRecord> {
+    let state = match as_text(col(row, 5)?)?.as_str() {
+        "pake_started" => PairingState::PakeStarted,
+        "joined" => PairingState::Joined,
+        "approved" => PairingState::Approved,
+        _ => PairingState::Open,
+    };
+    Some(PairingRecord {
+        vault_id,
+        pairing_id,
+        expires_at_ms: as_int(col(row, 0)?)?,
+        join_sealed: as_opt_bytes(col(row, 1)?),
+        wrap_sealed: as_opt_bytes(col(row, 2)?),
+        hello: as_opt_bytes(col(row, 3)?),
+        pake_msg_a: as_opt_bytes(col(row, 4)?),
+        state,
+    })
+}
+
+impl<E: SqlExec> SqlStore<E> {
+    fn write_pairing(&mut self, record: &PairingRecord) -> Result<(), StoreError> {
+        let opt_blob = |value: &Option<Vec<u8>>| match value {
+            Some(bytes) => blob(bytes),
+            None => null(),
+        };
+        let state_text = match record.state {
+            PairingState::Open => "open",
+            PairingState::PakeStarted => "pake_started",
+            PairingState::Joined => "joined",
+            PairingState::Approved => "approved",
+        };
+        self.run(
+            "INSERT INTO pairings (vault_id, pairing_id, expires_ms, join_sealed, wrap_sealed, hello, pake_msg_a, state) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT(vault_id, pairing_id) DO UPDATE SET expires_ms = excluded.expires_ms, \
+             join_sealed = excluded.join_sealed, wrap_sealed = excluded.wrap_sealed, \
+             hello = excluded.hello, pake_msg_a = excluded.pake_msg_a, state = excluded.state",
+            vec![
+                text(&record.vault_id.to_string()),
+                text(&record.pairing_id.to_string()),
+                int(record.expires_at_ms),
+                opt_blob(&record.join_sealed),
+                opt_blob(&record.wrap_sealed),
+                opt_blob(&record.hello),
+                opt_blob(&record.pake_msg_a),
+                text(state_text),
+            ],
+        )?;
+        Ok(())
+    }
+}

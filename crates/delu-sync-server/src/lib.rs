@@ -25,7 +25,7 @@
 //! let response = handle(
 //!     &mut store,
 //!     &config,
-//!     &Request { method: "GET".into(), path: "/nope".into(), headers: vec![], body: vec![] },
+//!     Request { method: "GET".into(), path: "/nope".into(), headers: vec![], body: vec![] },
 //!     1_700_000_000_000,
 //!     &mut rng,
 //! );
@@ -34,11 +34,19 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod adapter_support;
 mod handler;
+pub mod sql_store;
 mod store;
+
+#[cfg(feature = "axum")]
+pub mod http_axum;
+
+#[cfg(feature = "worker")]
+pub mod worker;
 
 pub use handler::{CreationGate, Limits, Request, Response, ServerConfig, handle, purge_if_due};
 pub use store::{
-    ChangeEntry, DeviceRecord, MemoryStore, PairingRecord, PairingState, PutOutcome, RateClass,
-    Store, StoreError, VaultRecord, VaultState,
+    BlobState, ChangeEntry, DeviceRecord, MemoryStore, PairingRecord, PairingState, PutOutcome,
+    RateClass, Store, StoreError, VaultRecord, VaultState,
 };
