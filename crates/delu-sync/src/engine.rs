@@ -22,7 +22,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use delu_crypt::{BlobId, Kind, content_hash, device_fingerprint_text};
 use delu_ports::{
-    Clock, HttpClient, PortError, RandomSource, SecretStore, SyncStateStore, Vault, VaultPath,
+    Clock, HttpClient, HttpMethod, PortError, RandomSource, SecretStore, SyncStateStore, Vault,
+    VaultPath,
 };
 use serde::{Deserialize, Serialize};
 
@@ -766,7 +767,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
         let identity = self.session.identity.cloned();
         let response = self
             .client()?
-            .call_for_engine("GET", path, b"", Some(&identity), false)
+            .call_for_engine(HttpMethod::Get, path, b"", Some(&identity), false)
             .await?;
         Ok(response.body)
     }
@@ -775,7 +776,7 @@ impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, 
     async fn signed_put(&mut self, path: &str, body: &[u8]) -> Result<(), EngineError> {
         let identity = self.session.identity.cloned();
         self.client()?
-            .call_for_engine("PUT", path, body, Some(&identity), false)
+            .call_for_engine(HttpMethod::Put, path, body, Some(&identity), false)
             .await?;
         Ok(())
     }
