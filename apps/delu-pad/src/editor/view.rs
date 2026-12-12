@@ -83,6 +83,9 @@ pub enum ClashChoice {
     KeepBoth,
     /// Open the History pick view for the pair.
     Review,
+    /// Neutral mode only (round-2 review R2-B1): keep the version whose
+    /// label opened the menu; `first` on the event says which.
+    KeepThisOne,
 }
 
 impl ClashChoice {
@@ -93,6 +96,26 @@ impl ClashChoice {
         ClashChoice::KeepBoth,
         ClashChoice::Review,
     ];
+
+    /// The neutral menu rows (orientation unproven): keep the labelled
+    /// version, keep both, or review.
+    pub(crate) const NEUTRAL: [ClashChoice; 3] = [
+        ClashChoice::KeepThisOne,
+        ClashChoice::KeepBoth,
+        ClashChoice::Review,
+    ];
+}
+
+/// Which version's label is being drawn (round-2 review R2-B1): the other
+/// version in proven orientation, or Version A/B when unproven.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LabelWhich {
+    /// Proven orientation: the dimmed other version's label.
+    Other,
+    /// Unproven: the first version's neutral label.
+    VersionA,
+    /// Unproven: the second version's neutral label.
+    VersionB,
 }
 
 pub enum EditorEvent {
@@ -130,6 +153,8 @@ pub enum EditorEvent {
     ClashAction {
         ordinal: usize,
         choice: ClashChoice,
+        /// Which version's label the menu came from (neutral mode).
+        first: bool,
     },
 }
 
@@ -299,10 +324,11 @@ pub enum Menu {
         offset: usize,
     },
     /// A clash pair's label menu (mockup-sync-clash frame 2); `selected` is
-    /// the keyboard-highlighted row.
+    /// the keyboard-highlighted row, `first` the labelled version.
     Clash {
         ordinal: usize,
         selected: usize,
+        first: bool,
     },
 }
 
@@ -327,6 +353,14 @@ pub struct ClashInfo {
     /// open and divider; the head entry for a property pair) is this
     /// device's own words.
     pub mine_first: Vec<bool>,
+    /// Per-pair orientation proof: `true` when a sidecar entry's local
+    /// snapshot proved which side is this device's (round-2 review R2-B1).
+    /// Unproven pairs draw neutral Version A/B labels and offer no
+    /// Keep mine.
+    pub proven: Vec<bool>,
+    /// Per-pair canonical device names (A = first-named, B = second) for
+    /// neutral labels when no entry proves orientation.
+    pub neutral_devices: Vec<(String, String)>,
     /// Each pair's shown (other) version text, in document order.
     pub other_texts: Vec<String>,
     /// The frontmatter property pair, if any: its other value draws in the
@@ -383,6 +417,25 @@ impl ClashInfo {
     /// Whether pair `ordinal`'s first version is this device's own.
     pub fn mine_first_at(&self, ordinal: usize) -> bool {
         self.mine_first.get(ordinal).copied().unwrap_or(true)
+    }
+
+    /// Whether pair `ordinal`'s orientation was proven by a sidecar entry.
+    pub fn is_proven(&self, ordinal: usize) -> bool {
+        self.proven.get(ordinal).copied().unwrap_or(false)
+    }
+
+    /// Neutral-mode device name for one version ("another device" fallback).
+    pub fn neutral_device(&self, ordinal: usize, first: bool) -> &str {
+        self.neutral_devices
+            .get(ordinal)
+            .map_or("another device", |pair| {
+                let d = if first { &pair.0 } else { &pair.1 };
+                if d.is_empty() {
+                    "another device"
+                } else {
+                    d.as_str()
+                }
+            })
     }
 
     /// The drawn label text for one pair ("Also from Pixel · 2 min ago").
@@ -721,7 +774,7 @@ pub struct Editor {
     pub clash_bounds: ClashBoundsMap,
     /// Per-pair label focus handles, created lazily during render so Tab can
     /// reach each label (mockup-sync-clash: keyboard & reader).
-    pub(super) clash_focus: RefCell<HashMap<usize, FocusHandle>>,
+    pub(super) clash_focus: RefCell<HashMap<(usize, bool), FocusHandle>>,
     /// Phone-size window this frame (under `PHONE_MAX`): clash sheets and
     /// 48px targets instead of the desktop popover.
     pub phone: bool,
@@ -847,27 +900,30 @@ impl Editor {
             sentence: &mut HashMap<BlockId, Vec<SentenceSeg>>,
             property: &mut Option<(usize, Vec<BlockId>)>,
         ) {
-            // Open frames: (open index, ordinal, divider index).
-            let mut stack: Vec<(usize, usize, Option<usize>)> = Vec::new();
+            // Open frames: (open index, ordinal, divider index, divider count).
+            let mut stack: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
             for (i, b) in list.iter().enumerate() {
                 if let BlockKind::Raw { xml, .. } = &b.kind
                     && let Some(kind) = super::render::clash_token(xml)
                 {
                     match kind {
                         "clash-token-open" => {
-                            stack.push((i, *ordinal, None));
+                            stack.push((i, *ordinal, None, 0));
                             *ordinal += 1;
                         }
                         "clash-token-also" => {
-                            if let Some(frame) = stack.last_mut().filter(|f| f.2.is_none()) {
-                                frame.2 = Some(i);
+                            if let Some(frame) = stack.last_mut() {
+                                frame.3 += 1;
+                                if frame.2.is_none() {
+                                    frame.2 = Some(i);
+                                }
                             }
                         }
                         _ => {
-                            if let Some((open_ix, ord, also_ix)) = stack.pop() {
+                            if let Some((open_ix, ord, also_ix, also_count)) = stack.pop() {
                                 let is_property =
-                                    also_ix.is_none() && is_root && open_ix == 0 && has_fm;
-                                if also_ix.is_some() || is_property {
+                                    also_count == 0 && is_root && open_ix == 0 && has_fm;
+                                if also_count == 1 || is_property {
                                     for m in &list[open_ix..=i] {
                                         member.insert(m.id, ord);
                                         collect_descendants(m, member, ord);
@@ -934,15 +990,21 @@ impl Editor {
     pub(crate) fn toggle_clash_menu(
         &mut self,
         ordinal: usize,
+        first: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match &self.menu {
-            Some(Menu::Clash { ordinal: o, .. }) if *o == ordinal => self.menu = None,
+            Some(Menu::Clash {
+                ordinal: o,
+                first: f,
+                ..
+            }) if *o == ordinal && *f == first => self.menu = None,
             _ => {
                 self.menu = Some(Menu::Clash {
                     ordinal,
                     selected: 0,
+                    first,
                 });
                 window.focus(&self.focus, cx);
             }
@@ -959,9 +1021,14 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let first = matches!(self.menu, Some(Menu::Clash { first: true, .. }));
         self.menu = None;
         window.focus(&self.focus, cx);
-        cx.emit(EditorEvent::ClashAction { ordinal, choice });
+        cx.emit(EditorEvent::ClashAction {
+            ordinal,
+            choice,
+            first,
+        });
         cx.notify();
     }
 
@@ -974,29 +1041,62 @@ impl Editor {
         &self,
         ordinal: usize,
         pair_ids: &[BlockId],
+        which: LabelWhich,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let phone = self.phone;
         let handle = self
             .clash_focus
             .borrow_mut()
-            .entry(ordinal)
+            .entry((ordinal, matches!(which, LabelWhich::VersionA)))
             .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone();
         let caret_in = pair_ids.contains(&self.core.sel.head.block);
         let hover_in = self.handle_block().is_some_and(|h| pair_ids.contains(&h));
-        let menu_open = matches!(&self.menu, Some(Menu::Clash { ordinal: o, .. }) if *o == ordinal);
+        let menu_open = matches!(&self.menu, Some(Menu::Clash { ordinal: o, first: f, .. }) if *o == ordinal && *f == matches!(which, LabelWhich::VersionA));
         let faded = self.focus_mode && !caret_in && !hover_in && !menu_open;
         let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
         let ink = crate::delu_theme::color(crate::delu_theme::Token::Ink);
         let bounds = self.clash_bounds.clone();
+        let (spoken, text, debug) = match which {
+            LabelWhich::Other => (
+                self.clash_info.spoken_at(ordinal),
+                self.clash_info.label(ordinal),
+                format!("clash-label-{ordinal}"),
+            ),
+            LabelWhich::VersionA => (
+                format!(
+                    "Version A, from {}. Choose what to keep.",
+                    self.clash_info.neutral_device(ordinal, true)
+                ),
+                format!(
+                    "Version A · from {}",
+                    self.clash_info.neutral_device(ordinal, true)
+                ),
+                format!("clash-label-a-{ordinal}"),
+            ),
+            LabelWhich::VersionB => (
+                format!(
+                    "Version B, from {}. Choose what to keep.",
+                    self.clash_info.neutral_device(ordinal, false)
+                ),
+                format!(
+                    "Version B · from {}",
+                    self.clash_info.neutral_device(ordinal, false)
+                ),
+                format!("clash-label-{ordinal}"),
+            ),
+        };
         let mut el = div()
-            .id(("clash-label", ordinal))
+            .id(match which {
+                LabelWhich::VersionA => ("clash-label-a", ordinal),
+                _ => ("clash-label", ordinal),
+            })
             .track_focus(&handle)
             .role(Role::Button)
             .aria_expanded(menu_open)
-            .aria_label(self.clash_info.spoken_at(ordinal))
-            .debug_selector(move || format!("clash-label-{ordinal}"))
+            .aria_label(spoken)
+            .debug_selector(move || debug.clone())
             .relative()
             .flex()
             .items_center()
@@ -1018,16 +1118,16 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |e, _, window, cx| {
                     cx.stop_propagation();
-                    e.toggle_clash_menu(ordinal, window, cx);
+                    e.toggle_clash_menu(ordinal, matches!(which, LabelWhich::VersionA), window, cx);
                 }),
             )
             .on_key_down(cx.listener(move |e, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "enter" || ev.keystroke.key == "space" {
                     cx.stop_propagation();
-                    e.toggle_clash_menu(ordinal, window, cx);
+                    e.toggle_clash_menu(ordinal, matches!(which, LabelWhich::VersionA), window, cx);
                 }
             }))
-            .child(self.clash_info.label(ordinal))
+            .child(text)
             .child(crate::editor_ui::icon("chevron-down", 12., ink3));
         el = el.child(
             canvas(
@@ -1060,7 +1160,12 @@ impl Editor {
         let Some(ordinal) = ordinal else {
             return false;
         };
-        let Some(h) = self.clash_focus.borrow().get(&ordinal).cloned() else {
+        let Some(h) = self
+            .clash_focus
+            .borrow()
+            .get(&(ordinal, !self.clash_info.is_proven(ordinal)))
+            .cloned()
+        else {
             return false;
         };
         h.focus(window, cx);
@@ -1910,12 +2015,20 @@ impl Editor {
 
     /// Keys while the slash menu or the "+" panel is open. Returns true when consumed.
     fn list_menu_key(&mut self, key: ListKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if let Some(Menu::Clash { ordinal, selected }) = self.menu {
+        if let Some(Menu::Clash {
+            ordinal,
+            selected,
+            first,
+        }) = self.menu
+        {
+            let proven = self.clash_info.is_proven(ordinal);
+            let count: usize = if proven { 4 } else { 3 };
             return match key {
                 ListKey::Up => {
                     self.menu = Some(Menu::Clash {
                         ordinal,
-                        selected: (selected + 3) % 4,
+                        selected: (selected + count - 1) % count,
+                        first,
                     });
                     cx.notify();
                     true
@@ -1923,18 +2036,24 @@ impl Editor {
                 ListKey::Down => {
                     self.menu = Some(Menu::Clash {
                         ordinal,
-                        selected: (selected + 1) % 4,
+                        selected: (selected + 1) % count,
+                        first,
                     });
                     cx.notify();
                     true
                 }
                 ListKey::Enter => {
-                    self.clash_menu_choose(ordinal, ClashChoice::ALL[selected % 4], window, cx);
+                    let choice = if proven {
+                        ClashChoice::ALL[selected % 4]
+                    } else {
+                        ClashChoice::NEUTRAL[selected % 3]
+                    };
+                    self.clash_menu_choose(ordinal, choice, window, cx);
                     true
                 }
                 ListKey::Close | ListKey::CloseAndPass => {
                     self.menu = None;
-                    if let Some(h) = self.clash_focus.borrow().get(&ordinal).cloned() {
+                    if let Some(h) = self.clash_focus.borrow().get(&(ordinal, first)).cloned() {
                         h.focus(window, cx);
                     }
                     cx.notify();
@@ -3387,9 +3506,9 @@ impl Editor {
         if self.cancel_block_drag(cx) {
             return;
         }
-        if let Some(Menu::Clash { ordinal, .. }) = self.menu {
+        if let Some(Menu::Clash { ordinal, first, .. }) = self.menu {
             self.menu = None;
-            if let Some(h) = self.clash_focus.borrow().get(&ordinal).cloned() {
+            if let Some(h) = self.clash_focus.borrow().get(&(ordinal, first)).cloned() {
                 h.focus(window, cx);
             }
             return cx.notify();

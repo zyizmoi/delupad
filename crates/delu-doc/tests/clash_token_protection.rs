@@ -164,3 +164,78 @@ fn selection_delete_across_the_divider_leaves_no_orphan_token() {
         "every token of the touched pair went with the edit: {out:?}"
     );
 }
+
+#[test]
+fn paste_text_neutralises_clash_tokens() {
+    // Round-2 review R2-H3: pasted tokens must never become live markup.
+    let out = edited_bytes("Intro.\n\nMine one. Mine two.\n\nEnd.\n", &|c| {
+        let i = idx_of(c, "Mine one. Mine two.");
+        let id = c.doc.blocks[i].id;
+        c.sel = Selection::caret(Pos::new(id, 9));
+        c.paste_text("<!-- delu-clash-also -->");
+    });
+    assert!(
+        !out.contains("<!-- delu-clash-also -->"),
+        "pasted divider is not live markup: {out:?}"
+    );
+    assert!(out.contains("delu-clash-also"), "the words remain: {out:?}");
+}
+
+#[test]
+fn paste_markdown_neutralises_clash_tokens() {
+    let out = edited_bytes("Intro.\n\nMine one. Mine two.\n\nEnd.\n", &|c| {
+        let i = idx_of(c, "Mine one. Mine two.");
+        let id = c.doc.blocks[i].id;
+        c.sel = Selection::caret(Pos::new(id, 9));
+        c.paste_markdown("<!-- delu-clash-also -->");
+    });
+    assert!(
+        !out.contains("<!-- delu-clash-also -->"),
+        "pasted divider is not live markup: {out:?}"
+    );
+}
+
+#[test]
+fn paste_whole_pair_dissolves() {
+    let out = edited_bytes("Intro.\n\nEnd.\n", &|c| {
+        let i = idx_of(c, "End.");
+        let id = c.doc.blocks[i].id;
+        c.sel = Selection::caret(Pos::new(id, 0));
+        c.paste_markdown("<!-- delu-clash -->\nMine words.\n<!-- delu-clash-also -->\nOther words.\n<!-- /delu-clash -->\n");
+    });
+    assert!(
+        !out.contains("<!-- delu-clash -->")
+            && !out.contains("<!-- delu-clash-also -->")
+            && !out.contains("<!-- /delu-clash -->"),
+        "no live tokens from the paste: {out:?}"
+    );
+    assert!(out.contains("Mine words."), "pasted words stay: {out:?}");
+}
+
+#[test]
+fn typed_token_assembly_is_neutralised() {
+    let out = edited_bytes(INLINE, &|c| {
+        let id = c.doc.blocks[1].id;
+        c.sel = Selection::caret(Pos::new(id, 0));
+        c.insert_text("<!-- delu-clash --");
+        c.insert_text(">");
+    });
+    assert_eq!(
+        out.matches("<!-- delu-clash -->").count(),
+        1,
+        "the assembled token is neutralised (only the original pair's remains): {out:?}"
+    );
+}
+
+#[test]
+fn replace_in_block_neutralises_its_replacement() {
+    let out = edited_bytes(INLINE, &|c| {
+        let id = c.doc.blocks[1].id;
+        c.replace_in_block(id, 0..0, "<!-- delu-clash-also -->");
+    });
+    assert_eq!(
+        out.matches("<!-- delu-clash-also -->").count(),
+        1,
+        "the replacement token is not live (only the original divider remains): {out:?}"
+    );
+}

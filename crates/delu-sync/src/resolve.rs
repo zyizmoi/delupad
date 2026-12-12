@@ -222,6 +222,42 @@ fn is_list_marker_prefix(prefix: &str) -> bool {
     !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// How many divider tokens sit at the pair's own nesting level inside its
+/// range text (code excluded, like `find_clashes`): 1 is well-formed, 0 is
+/// a deleted divider and 2+ is a lone divider that joined the pair.
+fn own_level_also_count(range_text: &str) -> usize {
+    let exclusions = code_exclusions(range_text);
+    let mut depth = 0usize;
+    let mut count = 0usize;
+    let mut from = 0;
+    while let Some(rel) = range_text.get(from..).and_then(|r| r.find("<!--")) {
+        let at = from + rel;
+        if let Some(excluded) = exclusions.iter().find(|r| at >= r.start && at < r.end) {
+            from = excluded.end;
+            continue;
+        }
+        let Some(token) = [CLASH_OPEN, CLASH_ALSO, CLASH_CLOSE]
+            .iter()
+            .find(|tok| range_text.get(at..).is_some_and(|r| r.starts_with(**tok)))
+            .copied()
+        else {
+            from = at + 4;
+            continue;
+        };
+        if token == CLASH_OPEN {
+            depth += 1;
+        } else if token == CLASH_ALSO {
+            if depth == 1 {
+                count += 1;
+            }
+        } else {
+            depth = depth.saturating_sub(1);
+        }
+        from = at + token.len();
+    }
+    count
+}
+
 /// Applies one label-menu choice to `pair` in `text`, returning the new note
 /// text byte-exactly (the caller snapshots to History before writing).
 /// `mine_first` says whether `pair.first` is this device's version (the
@@ -258,10 +294,19 @@ pub fn apply_clash_action(
             _ => seam_join(&splice_entry_into_head(pre, &pair.first), post, eol),
         };
     }
-    if !range_text.contains(CLASH_ALSO) {
-        // Malformed (divider deleted): plain-text end state only.
+    // Malformed when the pair has no divider at its own level, or more than
+    // one (a lone divider typed/pasted inside a real pair joins it at its
+    // own level): never rewritten destructively; KeepBoth drops only the
+    // outer tokens, keeping every word (round-1 H1, round-2 R2-H3).
+    let own_also = own_level_also_count(range_text);
+    if own_also != 1 {
         return match action {
-            ClashAction::KeepBoth => seam_join(pre, &format!("{}{post}", pair.first), eol),
+            ClashAction::KeepBoth => {
+                let inner = range_text.strip_prefix(CLASH_OPEN).unwrap_or(range_text);
+                let inner = inner.strip_suffix(CLASH_CLOSE).unwrap_or(inner);
+                let middle = inner.trim_matches(['\r', '\n']);
+                seam_join(pre, &format!("{middle}{post}"), eol)
+            }
             _ => text.to_string(),
         };
     }
@@ -887,5 +932,27 @@ mod tests {
         let found = find_clashes(inline_code);
         assert_eq!(found.len(), 1, "only the real pair counts: {found:?}");
         assert_eq!(found[0].first, "a");
+    }
+    #[test]
+    fn a_pair_with_two_dividers_at_its_level_is_malformed() {
+        // Round-2 review R2-H3 (probe E): a lone divider pasted/typed inside
+        // a real pair must never make Keep mine delete the writer's words.
+        let text = "Intro.\n\n<!-- delu-clash -->\nMine one. <!-- delu-clash-also --> Mine two.\n<!-- delu-clash-also -->\nOther para.\n<!-- /delu-clash -->\n\nEnd.\n";
+        let pair = &find_clashes(text)[0];
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::KeepMine, true),
+            text,
+            "malformed: Keep mine is a no-op"
+        );
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::UseOther, true),
+            text,
+            "malformed: Use this one is a no-op"
+        );
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::KeepBoth, true),
+            "Intro.\n\nMine one. <!-- delu-clash-also --> Mine two.\n<!-- delu-clash-also -->\nOther para.\n\nEnd.\n",
+            "Keep both drops only the outer tokens, keeping every word"
+        );
     }
 }

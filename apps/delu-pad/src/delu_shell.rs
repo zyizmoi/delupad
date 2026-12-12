@@ -2873,7 +2873,16 @@ impl crate::editor::view::Editor {
                     .border_color(c(Token::Rule2))
                     .flex()
                     .flex_col()
-                    .child(self.clash_label_el(prop.ordinal, &prop.pair_ids, cx))
+                    .child(self.clash_label_el(
+                        prop.ordinal,
+                        &prop.pair_ids,
+                        if self.clash_info.is_proven(prop.ordinal) {
+                            crate::editor::view::LabelWhich::Other
+                        } else {
+                            crate::editor::view::LabelWhich::VersionB
+                        },
+                        cx,
+                    ))
                     .child(
                         div()
                             .font_family(crate::editor_theme::body_font())
