@@ -714,6 +714,9 @@ pub(crate) struct CardParams {
     /// The zoom focus in canvas coordinates (the last wheel or pinch point,
     /// the canvas centre until the first zoom).
     pub(crate) focus: [f32; 2],
+    /// Canvas-local y of the editor pane's top (slice 4): the page rect the
+    /// card grows to starts there, under the Graph's chips row on desktop.
+    pub(crate) page_dy: f32,
 }
 
 /// What is drawn this frame.
@@ -1350,11 +1353,12 @@ impl Scene {
                 let m = morph_of(z);
                 let e = 1. - (1. - m) * (1. - m);
                 let d = (2. * r).max(1.);
+                let pg_h = h - cp.page_dy;
                 let cw = d.powf(1. - e) * (w * s).max(1.).powf(e);
-                let ch = d.powf(1. - e) * (h * s).max(1.).powf(e);
+                let ch = d.powf(1. - e) * (pg_h * s).max(1.).powf(e);
                 let c = [
                     dot[0] + (w / 2. - dot[0]) * t,
-                    dot[1] + (h / 2. - dot[1]) * t,
+                    dot[1] + ((cp.page_dy + pg_h / 2.) - dot[1]) * t,
                 ];
                 let rect = [
                     c[0] - cw / 2.,
@@ -3014,6 +3018,7 @@ mod tests {
         p.zoom_card = Some(CardParams {
             target,
             focus: [500., 350.],
+            page_dy: 0.,
         });
         p
     }
@@ -3116,6 +3121,27 @@ mod tests {
         );
         assert_eq!(fade_at(6.), 0., "from morph .65 the veil is gone");
         assert_eq!(fade_at(8.), 0.);
+    }
+
+    #[test]
+    fn the_card_page_rect_sits_under_the_chips_row() {
+        let s = ring(6, 0);
+        let mut p = card_params(LAND_ZOOM, None);
+        p.cam = Camera {
+            x: 400.,
+            y: 0.,
+            zoom: LAND_ZOOM,
+        };
+        p.zoom_card.as_mut().expect("card params").page_dy = -36.;
+        let c = s.frame(&p).card.expect("a card at landing zoom");
+        assert!(
+            (c.rect[0]).abs() < 0.5
+                && (c.rect[1] + 36.).abs() < 0.5
+                && (c.rect[2] - 1000.).abs() < 0.5
+                && (c.rect[3] - 700.).abs() < 0.5,
+            "at scale 1 the card is the editor pane, chips row included: {:?}",
+            c.rect
+        );
     }
     #[test]
 

@@ -31,7 +31,7 @@ use crate::delu_theme::Token;
 use crate::design::motion;
 
 /// What the canvas tells the Workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Out {
     /// The pointer is on a line (or left it): the peek card.
     Peek(Option<u32>),
@@ -43,6 +43,13 @@ pub(crate) enum Out {
     },
     /// The hairball guard changed with the last frame: the status strip says "Showing area links only".
     Guard,
+    /// Slice 4: the zoom reached the landing trigger on `node` (zoom at
+    /// [`super::scene::LAND_ZOOM`] or the card covering 85% of the canvas);
+    /// open it, remembering the camera from before the card zoom.
+    LandCard {
+        node: u32,
+        pre_cam: Option<[f32; 3]>,
+    },
 }
 
 pub(crate) type Sink = Rc<dyn Fn(Out, &mut App)>;
@@ -118,6 +125,10 @@ pub(crate) struct Input {
     pub(crate) root: Option<PathBuf>,
     /// Note paths whose cached excerpt went stale since the last draw.
     pub(crate) excerpt_drops: Vec<String>,
+    /// Canvas-local y of the editor pane's top (slice 4 landing geometry):
+    /// below the Graph's chips row the canvas starts lower than the note page
+    /// will, so the page rect starts up by the chips row's height.
+    pub(crate) page_dy: f32,
 }
 
 /// Everything a frame depends on. Equal keys draw the same frame.
@@ -232,6 +243,11 @@ pub(crate) struct GraphCanvas {
     zoom_focus: Option<[f32; 2]>,
     #[cfg(test)]
     card_painted: bool,
+    /// The camera from just before the zoom crossed [`PAGE_ZOOM`] (slice 4):
+    /// where landing's history entry and the reverse leaving return to.
+    pre_card_cam: Option<Camera>,
+    /// A landing was already told for this zoom-in (cleared under PAGE_ZOOM).
+    land_told: bool,
     /// THROWAWAY spike (slice 2 gate): shaped card text + sweep start. Dev-seed/test only.
     #[cfg(any(test, feature = "dev-seed"))]
     spike_cache: Option<(
@@ -283,6 +299,8 @@ impl GraphCanvas {
             zoom_focus: None,
             #[cfg(test)]
             card_painted: false,
+            pre_card_cam: None,
+            land_told: false,
             #[cfg(any(test, feature = "dev-seed"))]
             spike_cache: None,
             #[cfg(any(test, feature = "dev-seed"))]
@@ -789,6 +807,26 @@ impl GraphCanvas {
         cx.notify();
     }
 
+    /// Slice 4: plays the leaving growth in reverse after a zoom-landed note:
+    /// the camera flies from `from` (the landing zoom centred on the note)
+    /// back to the pre-zoom camera `to`, the sticky card shrinking into its
+    /// dot as it goes. Motion Off cuts (ease_to lands on `to` at once).
+    pub(crate) fn begin_reverse(
+        &mut self,
+        key: &str,
+        from: Camera,
+        to: Camera,
+        cx: &mut Context<Self>,
+    ) {
+        self.card_key = Some(key.to_owned());
+        self.land_told = true;
+        self.pre_card_cam = None;
+        self.fitted = None;
+        self.cells.touched.set(true);
+        self.cells.cam.set(Some(from));
+        self.ease_to(to, cx);
+    }
+
     /// Zooms by `f` about the canvas point `at` (the centre when None).
     pub(crate) fn zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         if !f.is_finite() || f <= 0. {
@@ -803,6 +841,9 @@ impl GraphCanvas {
         self.cam_move = None;
         self.cells.touched.set(true);
         let next = cam.zoom_at(f, at, size);
+        if cam.zoom < PAGE_ZOOM && next.zoom >= PAGE_ZOOM {
+            self.pre_card_cam = Some(cam);
+        }
         self.cells.cam.set(Some(next));
         // G5: a wheel or pinch carries the depth planes; the user takes the camera back from any move in flight
         self.depth = self.depth_step(Depth {
@@ -1016,6 +1057,8 @@ impl GraphCanvas {
         if cam.zoom < PAGE_ZOOM {
             self.card_key = None;
             self.card_shaped = None;
+            self.land_told = false;
+            self.pre_card_cam = None;
         }
         self.cells.shown.set(Some(cam.to_rel(scene.bounds)));
         let sid = scene.id;
@@ -1127,6 +1170,7 @@ impl GraphCanvas {
                             .as_ref()
                             .and_then(|k| scene.by_path.get(k.as_str()).copied()),
                         focus: self.zoom_focus.unwrap_or([size[0] / 2., size[1] / 2.]),
+                        page_dy: inp.page_dy,
                     }),
                 };
                 let f = Rc::new(scene.frame(&p));
@@ -1162,6 +1206,25 @@ impl GraphCanvas {
             }
             let root = inp.root.clone();
             self.ask_card(&rel, root, cx);
+        }
+        // Landing (slice 4): at the landing zoom, or when the card covers
+        // 85% of the canvas, the note opens (Workspace answers through the
+        // sink). Told once per zoom-in; cleared under PAGE_ZOOM above.
+        if inp.excerpts
+            && !self.land_told
+            && let Some(dc) = &frame.card
+        {
+            let area = (dc.rect[2] - dc.rect[0]).max(0.) * (dc.rect[3] - dc.rect[1]).max(0.);
+            if cam.zoom >= super::scene::LAND_ZOOM || area >= 0.85 * size[0] * size[1] {
+                self.land_told = true;
+                self.tell(
+                    Out::LandCard {
+                        node: dc.node,
+                        pre_cam: self.pre_card_cam.map(|c| [c.x, c.y, c.zoom]),
+                    },
+                    cx,
+                );
+            }
         }
         // the lines are stroked again when their geometry (not their place) changed
         let epoch = key.epoch();

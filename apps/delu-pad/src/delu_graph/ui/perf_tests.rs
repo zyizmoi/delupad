@@ -249,6 +249,7 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
             excerpts: false,
             root: None,
             excerpt_drops: Vec::new(),
+            page_dy: 0.,
         });
     });
     let host = canvas.clone();
@@ -488,6 +489,7 @@ fn frame_cost_with_card() {
         zoom_card: Some(CardParams {
             target: None,
             focus: [600., 400.],
+            page_dy: 0.,
         }),
         ..params(cam)
     };
@@ -794,6 +796,7 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             excerpts: false,
             root: None,
             excerpt_drops: Vec::new(),
+            page_dy: 0.,
         });
     });
     let side = cx.new(|_| Side);
