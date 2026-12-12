@@ -1,8 +1,9 @@
 //! `delu_ports::HttpClient` over the same transport the provider calls use (reqwest: rustls on
 //! desktop, the browser's `fetch` on the web). It is what the decision gate (Jev) calls through.
-//! Natively a request's `timeout_ms` bounds the whole exchange (as [`crate::NativeHttp`] does); the
-//! browser has no timer in this layer, so on the web the caller bounds the wait. Errors never carry
-//! the request URL.
+//! Natively the exchange runs on the crate's network runtime, so any executor (the GPUI
+//! foreground included) can poll it: reqwest and the timer need that reactor. A request's
+//! `timeout_ms` bounds the whole exchange, as [`crate::NativeHttp`] does. The browser has no
+//! timer in this layer, so on the web the caller bounds the wait. Errors never carry the URL.
 
 use delu_ports::{HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, PortFuture};
 use rig::http_client::HttpClientExt;
@@ -80,20 +81,44 @@ fn strip_urls(message: &str) -> String {
 
 impl HttpClient for FetchHttp {
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        // Native: run on the shared network runtime (as RigClient does), so any executor can
+        // poll this future. Reqwest and the timer need that reactor; polling them on the GPUI
+        // foreground executor panicked ("there is no reactor running") on a network error.
         #[cfg(not(target_family = "wasm"))]
-        if let Some(ms) = request.timeout_ms {
-            return Box::pin(async move {
-                tokio::time::timeout(std::time::Duration::from_millis(ms), self.exchange(request))
+        {
+            let client = self.inner.clone();
+            let timeout_ms = request.timeout_ms;
+            Box::pin(async move {
+                let fut = async move {
+                    let exchange = Self::exchange(client, request);
+                    match timeout_ms {
+                        Some(ms) => {
+                            tokio::time::timeout(std::time::Duration::from_millis(ms), exchange)
+                                .await
+                                .unwrap_or_else(|_| {
+                                    Err(PortError::Io("the request timed out".into()))
+                                })
+                        }
+                        None => exchange.await,
+                    }
+                };
+                crate::offload(fut)
                     .await
-                    .unwrap_or_else(|_| Err(PortError::Io("the request timed out".into())))
-            });
+                    .map_err(|e| PortError::Io(e.to_string()))?
+            })
         }
-        Box::pin(self.exchange(request))
+        #[cfg(target_family = "wasm")]
+        {
+            Box::pin(Self::exchange(self.inner.clone(), request))
+        }
     }
 }
 
 impl FetchHttp {
-    async fn exchange(&self, request: HttpRequest) -> Result<HttpResponse, PortError> {
+    async fn exchange(
+        client: ReqwestClient,
+        request: HttpRequest,
+    ) -> Result<HttpResponse, PortError> {
         let method = match request.method {
             HttpMethod::Get => http::Method::GET,
             HttpMethod::Post => http::Method::POST,
@@ -109,7 +134,7 @@ impl FetchHttp {
         let req = b
             .body(bytes::Bytes::from(request.body))
             .map_err(io_without_url)?;
-        let res = self.inner.send(req).await.map_err(io_without_url)?;
+        let res = client.send(req).await.map_err(io_without_url)?;
         let (parts, body) = res.into_parts();
         let body = body.await.map_err(io_without_url)?;
         let headers = parts
@@ -169,6 +194,84 @@ mod tests {
             .expect("FetchHttp must apply timeout_ms itself");
         hold.abort();
         let err = outcome.expect_err("a stalled endpoint fails");
+        assert!(!err.to_string().contains("secret"), "{err}");
+    }
+    /// Runs `fut` on a plain executor with no tokio runtime entered, the way the GPUI
+    /// foreground executor polls futures. A panic comes back as the error so the
+    /// failure names it instead of aborting the test binary.
+    #[cfg(not(target_family = "wasm"))]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test-only: a plain thread is the non-tokio executor under test"
+    )]
+    fn run_on_plain_executor<F>(fut: F) -> Result<F::Output, String>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                futures::executor::block_on(fut)
+            }));
+            let msg = out.map_err(|p| {
+                if let Some(s) = p.downcast_ref::<&str>() {
+                    (*s).to_owned()
+                } else if let Some(s) = p.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "panicked".to_owned()
+                }
+            });
+            let _ = tx.send(msg);
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(15))
+            .map_err(|_| "fetch never finished on a plain executor".to_owned())?
+    }
+
+    /// A listening address that never answers: the kernel completes the handshake and
+    /// buffers the request, so the client stalls until its own timeout cuts it off.
+    /// The returned listener must stay alive for the call.
+    #[cfg(not(target_family = "wasm"))]
+    fn stalled_addr() -> (std::net::TcpListener, String) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stalled server");
+        let addr = listener.local_addr().expect("stalled server addr");
+        (listener, format!("http://{addr}/decide?secret=1"))
+    }
+
+    /// An address with nothing listening.
+    #[cfg(not(target_family = "wasm"))]
+    fn refused_addr() -> String {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("bind then drop")
+            .local_addr()
+            .expect("refused addr")
+            .port();
+        format!("http://127.0.0.1:{port}/decide?secret=1")
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_stalled_endpoint_times_out_on_a_non_tokio_executor() {
+        let http = FetchHttp::new();
+        let (_server, url) = stalled_addr();
+        let request = HttpRequest::new(delu_ports::HttpMethod::Get, url).timeout_ms(200);
+        let outcome = run_on_plain_executor(async move { http.send(request).await })
+            .unwrap_or_else(|e| panic!("FetchHttp panicked or hung off-tokio: {e}"));
+        let err = outcome.expect_err("a stalled endpoint fails");
+        assert!(err.to_string().contains("timed out"), "{err}");
+        assert!(!err.to_string().contains("secret"), "{err}");
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_refused_endpoint_errors_on_a_non_tokio_executor() {
+        let http = FetchHttp::new();
+        let request =
+            HttpRequest::new(delu_ports::HttpMethod::Get, refused_addr()).timeout_ms(5_000);
+        let outcome = run_on_plain_executor(async move { http.send(request).await })
+            .unwrap_or_else(|e| panic!("FetchHttp panicked or hung off-tokio: {e}"));
+        let err = outcome.expect_err("a refused endpoint fails");
         assert!(!err.to_string().contains("secret"), "{err}");
     }
 }

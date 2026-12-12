@@ -2014,6 +2014,22 @@ impl Core {
         true
     }
 
+    /// Replaces the whole document as one undo step: the current document
+    /// is checkpointed first, so one undo returns it. Used by History's
+    /// pick save, where the incoming document is the user's own composed
+    /// bytes parsed — the writing already happened in `replace_text`.
+    pub fn replace_document(&mut self, doc: Document) {
+        self.checkpoint(EditKind::Other);
+        self.doc = doc;
+        self.block_sel = None;
+        self.cell_sel = None;
+        self.pending_marks = None;
+        self.last_edit = None;
+        self.dirty = false;
+        self.fix_selection();
+        self.break_coalescing();
+    }
+
     pub fn redo(&mut self) -> bool {
         self.typed_in_equation = None;
         let Some(s) = self.redo.pop() else {

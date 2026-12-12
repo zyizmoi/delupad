@@ -344,7 +344,13 @@ impl GitVault {
         } else {
             their_device
         };
+        let our_device = if self.config.device.trim().is_empty() {
+            "device"
+        } else {
+            self.config.device.trim()
+        };
         let names = Names {
+            our_device,
             their_device: &their_device,
             date: ctx.date,
         };
@@ -368,6 +374,7 @@ impl GitVault {
             .commit(None, &sig, &sig, &message, &tree, &[&ours, &theirs])?;
         self.checkout_and_move(&tree, id, "merge")?;
         report.pulled = Pulled::Merged;
+        report.clashes.clone_from(&merged.clashes);
         absorb(report, merged.paths, merged.conflicts);
         Ok(())
     }

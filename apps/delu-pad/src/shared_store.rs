@@ -986,6 +986,18 @@ impl SharedStore {
     pub fn version_document(&self, id: &str, name: &str) -> Result<Document> {
         self.on_res(id, |s| s.version_document(id, name))
     }
+    pub fn version_text(&self, id: &str, name: &str) -> Result<String> {
+        self.on_res(id, |s| s.version_text(id, name))
+    }
+    /// The note's current on-disk text (History pick's base and check).
+    pub fn current_text(&self, id: &str) -> Result<String> {
+        self.on_res(id, |s| s.current_text(id))
+    }
+    /// Byte-exact replace for History pick: snapshots the current text
+    /// first and refuses when it is not `expect_current`.
+    pub fn replace_text(&self, id: &str, text: &str, expect_current: &str) -> Result<Document> {
+        self.on_res(id, |s| s.replace_text(id, text, expect_current))
+    }
     pub fn set_version_label(&self, id: &str, name: &str, label: Option<&str>) -> Result<()> {
         self.on_res(id, |s| s.set_version_label(id, name, label))
     }

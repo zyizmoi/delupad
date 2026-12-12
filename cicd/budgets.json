@@ -158,6 +158,24 @@
     "source": "CONSTITUTION Article 4: the window's thread time of one autosave (the snapshot when the timer fires plus taking the result in when it lands, apps/delu-pad/src/autosave.rs) on the 1,000,000-character note in readme-performance.txt, release build. 4 Dec 2026: it was about 300 ms (serialising and writing the whole note on the window's thread, every 2 s of typing at most). A guardrail, not a target: the snapshot clones the block tree, 6 ms for 15,000 blocks",
     "measured": null
   },
+  "latency.merge_note_ms": {
+    "max": 100,
+    "status": "proposed",
+    "source": "Sync-without-conflicts spec section 9: three-way merge of a 10,000-word note with 10% of words changed on both sides, end to end on merge_markdown, native release (250 ms web). Proposed with slice 1; measured by the spec section 10 perf tests when they land",
+    "measured": null
+  },
+  "latency.merge_1mb_ms": {
+    "max": 500,
+    "status": "proposed",
+    "source": "Sync-without-conflicts spec section 9: three-way merge of a 1 MB note rewritten on both sides, native (1 s web); pairs past MAX_TOKENS fall back to a block clash so no quadratic term survives. Proposed with slice 1",
+    "measured": null
+  },
+  "memory.merge_50k_rewrite_max_bytes": {
+    "max": 52428800,
+    "status": "proposed",
+    "source": "Sync-without-conflicts fallback spec section 9 (review R4-M3): dhat live-heap peak of one three-way merge of 50,000 short paragraphs rewritten on both sides (2.67 MB of inputs), asserted in merge_peak_memory_50k_rewrite at 20x inputs; measured 35 MB at round 4. The earlier 4x-file-size row was not attainable with token/alignment structures over three whole texts; this row replaces it for the merge",
+    "measured": 35061791
+  },
   "latency.note_scroll_p95_ms": {
     "max": 6,
     "status": "measured",

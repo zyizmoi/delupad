@@ -666,9 +666,17 @@ impl Workspace {
         let hidden = &cache.hidden;
         let q = dlg.search.read(cx).text.trim().to_lowercase();
         let border = crate::design::color::border();
+        // On a phone the dialog is one column (search and source on top, the tree
+        // below) with 48 px targets; the two-column desktop anatomy cannot fit
+        // 360 px (sanity P10). The card itself is clamped by `Dialog` (F16).
+        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        let row_h = if compact { 48. } else { 30. };
+        let (vw, vh) = crate::delu_mobile::env(cx).size;
+        let body_h = (vh - 280.).clamp(260., 512.);
 
         let search = Field::new("move-search")
             .sized(FieldSize::Sm)
+            .when(compact, |d| d.h(px(48.)))
             .mt(px(12.))
             .mx(px(8.))
             .mb(px(10.))
@@ -682,6 +690,7 @@ impl Workspace {
         // a calm pill for the selected location.
         let left = div()
             .w(px(240.))
+            .when(compact, |d| d.w_full())
             .flex_none()
             .flex()
             .flex_col()
@@ -691,7 +700,7 @@ impl Workspace {
             .children(from.clone().map(|name| {
                 div()
                     .mx(px(8.))
-                    .h(px(30.))
+                    .h(px(row_h))
                     .pl(px(10.))
                     .pr(px(10.))
                     .flex()
@@ -710,8 +719,9 @@ impl Workspace {
 
         let row = |key: String, selected: bool| {
             div()
-                .id(SharedString::from(key))
-                .h(px(30.))
+                .id(SharedString::from(key.clone()))
+                .debug_selector(move || key.clone())
+                .h(px(row_h))
                 .mb(px(2.))
                 .pr(px(5.))
                 .flex()
@@ -784,8 +794,9 @@ impl Workspace {
                     .child(
                         div()
                             .id(SharedString::from(format!("move-arrow-{}", e.id)))
-                            .size(px(20.))
-                            .p(px(5.))
+                            .size(px(if compact { 48. } else { 20. }))
+                            .when(compact, |d| d.flex().items_center().justify_center())
+                            .when(!compact, |d| d.p(px(5.)))
                             .mr(px(8.))
                             .flex_none()
                             .rounded(px(5.))
@@ -875,34 +886,53 @@ impl Workspace {
         // 确定 waits for a target.
         let ok = Button::primary("move-ok")
             .label(crate::settings::text("确定"))
+            .when(compact, |d| d.h(px(48.)))
             .disabled(!ready)
+            .debug_name("move-ok")
             .relative()
             .children(crate::devtools::anchor_probe("move-ok"));
+        let body = if compact {
+            div()
+                .h(px(body_h))
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(border)
+                .rounded(px(crate::design::geo().button_r))
+                .overflow_hidden()
+                .child(left)
+                .child(Separator::new())
+                .child(list.child(crate::design::scroll::bar(
+                    "move-tree",
+                    &dlg.scroll,
+                    crate::design::geo().button_r,
+                )))
+        } else {
+            div()
+                .h(px(512.))
+                .flex()
+                .border_1()
+                .border_color(border)
+                .rounded(px(crate::design::geo().button_r))
+                .overflow_hidden()
+                .child(left)
+                .child(Separator::new().vertical())
+                .child(list.child(crate::design::scroll::bar(
+                    "move-tree",
+                    &dlg.scroll,
+                    crate::design::geo().button_r,
+                )))
+        };
         let dialog = Dialog::new("move-dialog")
             .relative()
-            .w(px(828.))
+            .w(px(if compact { (vw - 24.).max(240.) } else { 828. }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .title(match &from {
                 Some(name) => crate::localized_format!("从「{}」移动到", "Move from {} to", name),
                 None => crate::settings::text("移动到…").to_string(),
             })
             .closable(cx.listener(|w, _, window, cx| w.close_move(window, cx)))
-            .child(
-                div()
-                    .h(px(512.))
-                    .flex()
-                    .border_1()
-                    .border_color(border)
-                    .rounded(px(crate::design::geo().button_r))
-                    .overflow_hidden()
-                    .child(left)
-                    .child(Separator::new().vertical())
-                    .child(list.child(crate::design::scroll::bar(
-                        "move-tree",
-                        &dlg.scroll,
-                        crate::design::geo().button_r,
-                    ))),
-            )
+            .child(body)
             .footer(
                 div()
                     .flex()
@@ -911,6 +941,8 @@ impl Workspace {
                     .child(
                         Button::outline("move-cancel")
                             .label(crate::settings::text("取消"))
+                            .when(compact, |d| d.h(px(48.)))
+                            .debug_name("move-cancel")
                             .on_click(cx.listener(|w, _, window, cx| w.close_move(window, cx))),
                     )
                     .child(ok.on_click(cx.listener(|w, _, window, cx| {

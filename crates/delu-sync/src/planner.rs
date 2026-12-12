@@ -56,12 +56,15 @@ impl FileState {
 /// A snapshot: path → state.
 pub type FileStates = BTreeMap<String, FileState>;
 
-/// The names conflict copies are built from.
+/// The device names merges are ordered by, and the date conflict copies are
+/// built from.
 #[derive(Debug, Clone, Copy)]
 pub struct PlannerNames<'a> {
+    /// This device's name ("ours").
+    pub our_device: &'a str,
     /// The device that made the other side's changes.
     pub their_device: &'a str,
-    /// Today, `YYYY-MM-DD`.
+    /// Today, `YYYY-MM-DD` (conflict-copy names for files that do not merge).
     pub date: &'a str,
 }
 
@@ -80,8 +83,6 @@ pub enum PlannerError {
 pub enum PlannedConflict {
     /// One side deleted, the other edited: the edit wins (§4).
     EditedAndDeleted,
-    /// Both sides edited the same text and the three-way merge conflicts.
-    SameTextEdited,
     /// Both sides edited a file that does not merge: ours stays, theirs is copied.
     FileEditedOnBoth,
 }
@@ -118,6 +119,8 @@ pub struct PathPlan {
     pub action: PlannedAction,
     /// The conflict to tell about, when one happened.
     pub conflict: Option<PlannedConflict>,
+    /// Clash pairs the merged text keeps, for the round report (new clashes only).
+    pub clash_spans: Vec<crate::resolve::ClashConflict>,
 }
 
 fn same(a: Option<&FileState>, b: Option<&FileState>) -> bool {
@@ -173,6 +176,7 @@ pub fn plan_paths(
                 path: (*path).to_owned(),
                 action: PlannedAction::TakeTheirs,
                 conflict: None,
+                clash_spans: Vec::new(),
             });
             continue;
         }
@@ -188,6 +192,7 @@ pub fn plan_paths(
                 path: (*path).to_owned(),
                 action,
                 conflict: Some(PlannedConflict::EditedAndDeleted),
+                clash_spans: Vec::new(),
             });
             continue;
         };
@@ -211,31 +216,14 @@ pub fn plan_paths(
                 path: (*path).to_owned(),
                 action: PlannedAction::Merged(epoch),
                 conflict: None,
+                clash_spans: Vec::new(),
             });
             continue;
         }
         match (strategy, texts) {
             (MergeStrategy::Markdown3Way, Some((ours_s, theirs_s))) => {
                 let base_s = loader.text(Side::Base, path).unwrap_or_default();
-                let out = merge_markdown(&base_s, &ours_s, &theirs_s);
-                if out.is_clean() {
-                    plans.push(PathPlan {
-                        path: (*path).to_owned(),
-                        action: PlannedAction::Merged(out.text),
-                        conflict: None,
-                    });
-                } else {
-                    let copy = free_copy_name(path, names, &taken);
-                    new_copies.insert(copy.clone());
-                    plans.push(PathPlan {
-                        path: (*path).to_owned(),
-                        action: PlannedAction::ConflictCopy {
-                            merged_text: Some(out.text),
-                            copy_path: copy.clone(),
-                        },
-                        conflict: Some(PlannedConflict::SameTextEdited),
-                    });
-                }
+                plans.push(markdown_plan(path, &base_s, &ours_s, &theirs_s, names));
             }
             (MergeStrategy::JsonlUnion, Some((ours_s, theirs_s))) => {
                 let union = merge_annotation_logs(&ours_s, &theirs_s)?;
@@ -243,7 +231,12 @@ pub fn plan_paths(
                     path: (*path).to_owned(),
                     action: PlannedAction::Merged(union),
                     conflict: None,
+                    clash_spans: Vec::new(),
                 });
+            }
+            (_, Some((ours_s, theirs_s))) => {
+                let base_s = loader.text(Side::Base, path).unwrap_or_default();
+                plans.push(text_plan(path, &base_s, &ours_s, &theirs_s, names));
             }
             _ => {
                 let copy = free_copy_name(path, names, &taken);
@@ -255,11 +248,68 @@ pub fn plan_paths(
                         copy_path: copy,
                     },
                     conflict: Some(PlannedConflict::FileEditedOnBoth),
+                    clash_spans: Vec::new(),
                 });
             }
         }
     }
     Ok(plans)
+}
+
+/// The plan for one Markdown path both sides changed: clean or clash-marked,
+/// the merged text is the file (§3.4) and the clash spans ride along for the
+/// round report.
+fn markdown_plan(
+    path: &str,
+    base_s: &str,
+    ours_s: &str,
+    theirs_s: &str,
+    names: &PlannerNames<'_>,
+) -> PathPlan {
+    let out = merge_markdown(
+        base_s,
+        ours_s,
+        theirs_s,
+        (names.our_device, names.their_device),
+    );
+    let clash_spans = out
+        .conflicts
+        .iter()
+        .map(|c| crate::resolve::ClashConflict {
+            first: c.ours.clone(),
+            second: c.theirs.clone(),
+            range: c.range.clone(),
+        })
+        .collect();
+    PathPlan {
+        path: path.to_owned(),
+        action: PlannedAction::Merged(out.text),
+        conflict: None,
+        clash_spans,
+    }
+}
+
+/// The plan for one non-Markdown UTF-8 text path both sides changed (§4):
+/// word merge, else a clash pair around both whole texts. No copy either way.
+fn text_plan(
+    path: &str,
+    base_s: &str,
+    ours_s: &str,
+    theirs_s: &str,
+    names: &PlannerNames<'_>,
+) -> PathPlan {
+    let (text, clash_spans) = crate::markdown::narrow_lines(
+        base_s,
+        ours_s,
+        theirs_s,
+        (names.our_device, names.their_device),
+    );
+    PathPlan {
+        path: path.to_owned(),
+        action: PlannedAction::Merged(text),
+        conflict: None,
+        clash_spans,
+    }
 }
 
 #[cfg(test)]
@@ -291,6 +341,7 @@ mod tests {
 
     fn names() -> PlannerNames<'static> {
         PlannerNames {
+            our_device: "Laptop",
             their_device: "Phone",
             date: "2026-12-11",
         }
@@ -331,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn clean_markdown_merge_and_conflict_copy() {
+    fn clean_markdown_merge_and_clash() {
         let base = map(&[("a.md", st("1"))]);
         let ours = map(&[("a.md", st("2"))]);
         let clean = map(&[("a.md", st("3"))]);
@@ -352,16 +403,109 @@ mod tests {
         ]);
         let clash = map(&[("a.md", st("3"))]);
         let plans = plan_paths(&base, &ours, &clash, &names(), &clash_loader).unwrap();
-        assert_eq!(plans[0].conflict, Some(PlannedConflict::SameTextEdited));
+        assert_eq!(plans[0].conflict, None);
         match &plans[0].action {
-            PlannedAction::ConflictCopy {
-                merged_text,
-                copy_path,
-            } => {
-                assert!(merged_text.is_some());
-                assert!(copy_path.contains("Phone"), "{copy_path}");
+            PlannedAction::Merged(text) => {
+                assert!(text.contains("<!-- delu-clash -->"), "{text}");
+                assert!(text.contains("OURS") && text.contains("THEIRS"), "{text}");
             }
-            other => panic!("expected conflict copy, got {other:?}"),
+            other => panic!("expected clash merge, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn text_file_word_merge_and_clash_no_copy() {
+        // §4 (review M4): UTF-8 text that is not Markdown merges by words; a
+        // clash keeps both versions in the file, no copy.
+        let base = map(&[("a.txt", st("1"))]);
+        let ours = map(&[("a.txt", st("2"))]);
+        let theirs = map(&[("a.txt", st("3"))]);
+        let loader = MapLoader::new(&[
+            (Side::Base, "a.txt", "one two three\n"),
+            (Side::Ours, "a.txt", "ONE two three\n"),
+            (Side::Theirs, "a.txt", "one two THREE\n"),
+        ]);
+        let plans = plan_paths(&base, &ours, &theirs, &names(), &loader).unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(
+            plans[0].action,
+            PlannedAction::Merged("ONE two THREE\n".to_string())
+        );
+        assert_eq!(plans[0].conflict, None);
+        assert_eq!(plans[0].clash_spans.len(), 0);
+
+        let clash_loader = MapLoader::new(&[
+            (Side::Base, "a.txt", "one two\n"),
+            (Side::Ours, "a.txt", "one X\n"),
+            (Side::Theirs, "a.txt", "one Y\n"),
+        ]);
+        let plans = plan_paths(&base, &ours, &theirs, &names(), &clash_loader).unwrap();
+        assert_eq!(plans[0].conflict, None);
+        match &plans[0].action {
+            PlannedAction::Merged(text) => {
+                assert!(text.contains("<!-- delu-clash -->"), "{text}");
+                assert!(text.contains("one X") && text.contains("one Y"), "{text}");
+            }
+            other => panic!("expected clash merge, got {other:?}"),
+        }
+        assert_eq!(plans[0].clash_spans.len(), 1);
+    }
+
+    #[test]
+    fn text_file_narrowing_empty_base_and_distant_edits() {
+        // P11: empty base takes the shared prefix rule clean; P12: a large
+        // text file pairs only the overlapping lines.
+        let base = map(&[("a.txt", st("1"))]);
+        let ours = map(&[("a.txt", st("2"))]);
+        let theirs = map(&[("a.txt", st("3"))]);
+        let loader = MapLoader::new(&[
+            (Side::Base, "a.txt", ""),
+            (Side::Ours, "a.txt", "Mine.\n"),
+            (Side::Theirs, "a.txt", "Mine.\nYours.\n"),
+        ]);
+        let plans = plan_paths(&base, &ours, &theirs, &names(), &loader).unwrap();
+        assert_eq!(
+            plans[0].action,
+            PlannedAction::Merged("Mine.\nYours.\n".to_string())
+        );
+        assert!(
+            plans[0].clash_spans.is_empty(),
+            "{:?}",
+            plans[0].clash_spans
+        );
+
+        let line = |i: usize, w: &str| format!("l{i} {w} x\n");
+        let mk = |edits: &[(usize, &str)]| {
+            let mut lines: Vec<String> = (0..40_001).map(|i| line(i, "b")).collect();
+            for (i, w) in edits {
+                lines[*i] = line(*i, w);
+            }
+            lines.concat()
+        };
+        let (b_text, o_text, t_text) = (
+            mk(&[]),
+            mk(&[(0, "o0"), (40_000, "o9")]),
+            mk(&[(0, "t0"), (20_000, "t9")]),
+        );
+        let loader = MapLoader::new(&[
+            (Side::Base, "a.txt", &b_text),
+            (Side::Ours, "a.txt", &o_text),
+            (Side::Theirs, "a.txt", &t_text),
+        ]);
+        let plans = plan_paths(&base, &ours, &theirs, &names(), &loader).unwrap();
+        assert_eq!(plans[0].clash_spans.len(), 1, "{:?}", plans[0].clash_spans);
+        assert_eq!(plans[0].clash_spans[0].first, "l0 o0 x");
+        assert_eq!(plans[0].clash_spans[0].second, "l0 t0 x");
+        match &plans[0].action {
+            PlannedAction::Merged(text) => {
+                assert!(
+                    text.contains("l20000 t9 x"),
+                    "theirs distant edit kept clean"
+                );
+                assert!(text.contains("l40000 o9 x"), "ours distant edit kept clean");
+                assert_eq!(text.matches("l0 o0 x").count(), 1);
+            }
+            other => panic!("expected merged text, got {other:?}"),
         }
     }
 
