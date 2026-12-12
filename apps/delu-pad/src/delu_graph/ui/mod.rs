@@ -5,6 +5,7 @@
 
 pub(crate) mod atoms;
 pub(crate) mod canvas;
+pub(crate) mod card;
 #[cfg(any(test, feature = "dev-seed"))]
 pub(crate) mod card_spike;
 pub(crate) mod compare;

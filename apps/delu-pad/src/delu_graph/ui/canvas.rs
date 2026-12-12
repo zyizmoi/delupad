@@ -424,6 +424,61 @@ impl GraphCanvas {
         super::card_spike::paint_card(shown, origin, scale, b, window, cx);
     }
 
+    /// Slice 3: shapes the card target's text once it arrives and paints it over
+    /// the card surface the frame drew. Dropped when the target changes or the
+    /// zoom falls under `PAGE_ZOOM` (the caller clears both there).
+    fn paint_zoom_card(
+        &mut self,
+        frame: &Frame,
+        scene: &Scene,
+        b: Bounds<Pixels>,
+        size: [f32; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dc) = &frame.card else { return };
+        // The mockup fades the text in over morph .35 to .65; transformed paint
+        // has no per-frame alpha, so the text appears at the fade's start
+        // (fitted into the still-growing card) instead of popping at its end.
+        if dc.morph < 0.35 {
+            return;
+        }
+        let Some(n) = scene.nodes.get(dc.node as usize) else {
+            return;
+        };
+        let rel = n.key.as_str().to_owned();
+        if self.card_shaped.as_ref().is_none_or(|(k, _)| *k != rel) {
+            let Some(super::card::Entry::Ready(md)) = self.card_texts.get(&rel) else {
+                return;
+            };
+            let (col_w, _, _) = super::scene::card_metrics(size[0]);
+            let (body, title_px, h2_px) = if size[0] < 600. {
+                (17.5, 29., 21.)
+            } else {
+                (20., 38., 24.)
+            };
+            let shaped =
+                super::card::CardText::shape(window, md, &n.title, col_w, body, title_px, h2_px);
+            self.card_shaped = Some((rel.clone(), Rc::new(shaped)));
+        }
+        let Some((_, text)) = self.card_shaped.clone() else {
+            return;
+        };
+        let origin = point(
+            b.origin.x + px(dc.text_origin[0]),
+            b.origin.y + px(dc.text_origin[1]),
+        );
+        let bounds = Bounds::new(
+            point(b.origin.x + px(dc.rect[0]), b.origin.y + px(dc.rect[1])),
+            gpui::size(px(dc.rect[2] - dc.rect[0]), px(dc.rect[3] - dc.rect[1])),
+        );
+        super::card::paint_card_text(&text, origin, dc.text_scale, bounds, window, cx);
+        #[cfg(test)]
+        {
+            self.card_painted = true;
+        }
+    }
+
     /// THROWAWAY: frames are requested only while the spike sweeps (measurement mode).
     fn spike_sweeping(&self) -> bool {
         #[cfg(any(test, feature = "dev-seed"))]

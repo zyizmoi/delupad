@@ -1296,6 +1296,84 @@ impl Scene {
             });
         }
         f.lines = f.edges.iter().filter(|e| e.vis).count();
+        // Graph zoom card (slice 3): past PAGE_ZOOM the target note opens from its own dot
+        // into its card, following the zoom (the approved mockup). The dot is not drawn (paint
+        // skips the target), its label and excerpt fade as it opens, and the rect joins the
+        // declutter below, so nothing sits under the card.
+        let zoom_card: Option<DrawCard> = if baseline {
+            None
+        } else {
+            p.zoom_card.as_ref().and_then(|cp| {
+                let z = p.cam.zoom;
+                if z <= PAGE_ZOOM {
+                    return None;
+                }
+                let target = match cp.target {
+                    Some(t)
+                        if self
+                            .nodes
+                            .get(t as usize)
+                            .is_some_and(|n| !n.loose && area_of(n).is_none()) =>
+                    {
+                        Some(t)
+                    }
+                    _ => f
+                        .nodes
+                        .iter()
+                        .filter(|d| !d.style.is_fold())
+                        .min_by(|a, b| {
+                            let da =
+                                (a.p[0] - cp.focus[0]).powi(2) + (a.p[1] - cp.focus[1]).powi(2);
+                            let db =
+                                (b.p[0] - cp.focus[0]).powi(2) + (b.p[1] - cp.focus[1]).powi(2);
+                            da.total_cmp(&db)
+                        })
+                        .map(|d| d.ix),
+                }?;
+                let n = &self.nodes[target as usize];
+                let (dot, r) = f.nodes.iter().find(|d| d.ix == target).map_or_else(
+                    || (sc(self.pos(target as usize)), radius(n.deg)),
+                    |d| (d.p, d.r),
+                );
+                let s = z / LAND_ZOOM;
+                let t = ((z - PAGE_ZOOM) / (LAND_ZOOM - PAGE_ZOOM)).clamp(0., 1.);
+                let m = morph_of(z);
+                let e = 1. - (1. - m) * (1. - m);
+                let d = (2. * r).max(1.);
+                let cw = d.powf(1. - e) * (w * s).max(1.).powf(e);
+                let ch = d.powf(1. - e) * (h * s).max(1.).powf(e);
+                let c = [
+                    dot[0] + (w / 2. - dot[0]) * t,
+                    dot[1] + (h / 2. - dot[1]) * t,
+                ];
+                let rect = [
+                    c[0] - cw / 2.,
+                    c[1] - ch / 2.,
+                    c[0] + cw / 2.,
+                    c[1] + ch / 2.,
+                ];
+                let radius = ((d / 2.) + (10. - d / 2.) * (m / 0.6).clamp(0., 1.))
+                    .min(cw / 2.)
+                    .min(ch / 2.);
+                let (col_w, col_off, top_pad) = card_metrics(w);
+                let lerp = |a: f32, b: f32| a + (b - a) * e;
+                let pl = lerp(9f32.min(cw * 0.2), col_off * s);
+                let cs = s.min((cw - pl - 9.).max(1.) / col_w).max(0.01);
+                Some(DrawCard {
+                    node: target,
+                    rect,
+                    scale: s,
+                    text_origin: [
+                        rect[0] + pl - col_off * cs,
+                        rect[1] + lerp(7f32.min(ch * 0.2), top_pad * s) - top_pad * cs,
+                    ],
+                    text_scale: cs,
+                    morph: m,
+                    radius,
+                    fill_mix: (m / 0.35).clamp(0., 1.),
+                })
+            })
+        };
 
         // Labels, ranked: selected, its neighbours, the path, then by degree. One per 120 x 32 cell, at most 80.
         // G5: their stage sets how far each has arrived — a hub's label at HUB_ZOOM, every note's at NOTE_ZOOM, the

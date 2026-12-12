@@ -7,7 +7,9 @@ use std::time::Instant;
 use delu_graph::{Edge, EdgeId, EdgeType, GraphData, NoteKey, Origin};
 
 use super::paint::{LINE_PATHS, line_path, stroke_of};
-use super::scene::{ALL_ON, Camera, EdgeStyle, Frame, Params, Scene, hit_edge, hit_node};
+use super::scene::{
+    ALL_ON, Camera, CardParams, EdgeStyle, Frame, Params, Scene, hit_edge, hit_node,
+};
 
 /// The grid graph and its places, so a bench can build it twice (at its places, then moved). The strides keep one
 /// in that many down-links or diagonals, so a bench can land either side of the hairball guard.
