@@ -120,6 +120,60 @@ fn the_margin_toggle_takes_a_paragraph(cx: &mut TestAppContext) {
     set_test_level(None);
 }
 
+/// The phone layout's actions are plain div buttons (44px), not the design
+/// Button: saving through the phone bar must land the same composed bytes.
+#[gpui::test]
+fn phone_pick_save_button_writes_the_composed_bytes(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id) = open_pick(cx, OLD, NEW);
+    draw(cx, &ws, (390., 844.));
+    let (a_raw, b_text) = ws.read_with(cx, |w, _| {
+        let p = w
+            .history
+            .as_ref()
+            .and_then(|h| h.pick.as_ref())
+            .expect("pick");
+        (p.a_raw.clone(), p.b_text.clone())
+    });
+    // Take the first change through the state, then save via the phone bar.
+    ws.update(cx, |w, cx| {
+        let id0 = w
+            .history
+            .as_ref()
+            .and_then(|h| h.pick.as_ref())
+            .map(|p| p.hunks.as_slice()[0].id)
+            .expect("a hunk");
+        w.toggle_pick_hunk(id0, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    let take: std::collections::BTreeSet<delu_sync::HunkId> = ws.read_with(cx, |w, _| {
+        w.history
+            .as_ref()
+            .and_then(|h| h.pick.as_ref())
+            .map(|p| p.take_a.clone())
+            .unwrap_or_default()
+    });
+    let hunked = delu_sync::hunks(&a_raw, &b_text);
+    let expected = delu_sync::render(
+        hunked.a_text(),
+        &b_text,
+        &delu_sync::compose(&hunked, &take),
+    )
+    .expect("composes");
+    click_selector(cx, "pick-save");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.history.is_none()),
+        "saving from the phone bar closes History"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.store.current_text(&id))
+            .expect("the file reads"),
+        expected,
+        "the file holds exactly the composed bytes"
+    );
+}
+
 #[gpui::test]
 fn save_writes_exactly_the_composed_bytes(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
