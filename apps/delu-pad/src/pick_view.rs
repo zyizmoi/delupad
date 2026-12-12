@@ -41,10 +41,24 @@ pub(crate) enum PickSpan {
 /// A clash pick in flight: the live note text at open and the byte span of
 /// the clash pair in it, so saving splices the composed span into the live
 /// note instead of replacing the whole note with the snapshot compose.
+/// `segs` carries the two clash versions and the local version's byte range
+/// in the local snapshot (round-1 review H3): saving composes only those
+/// segments, so a taken hunk outside the clash can never duplicate text
+/// into the span.
 #[derive(Clone)]
 pub struct ClashPick {
     pub live_text: String,
     pub span: std::ops::Range<usize>,
+    /// (other version, local version, local version's range in the local
+    /// snapshot text) when both were located at open.
+    pub segs: Option<(String, String, std::ops::Range<usize>)>,
+}
+
+/// Whether two byte ranges overlap (empty ranges count at their point).
+pub(crate) fn ranges_overlap(a: &std::ops::Range<usize>, b: &std::ops::Range<usize>) -> bool {
+    (a.start < b.end && b.start < a.end)
+        || (a.is_empty() && a.start >= b.start && a.start <= b.end)
+        || (b.is_empty() && b.start >= a.start && b.start <= a.end)
 }
 
 /// The History pick state: the two texts lined up (`Hunks`), the set the
@@ -104,7 +118,24 @@ impl PickState {
     }
 
     /// Flip one change.
+    /// Whether a hunk may be taken in a clash pick: only hunks inside the
+    /// clash segment (round-1 review H3).
+    fn clash_allows(&self, h: &delu_sync::Hunk) -> bool {
+        match &self.clash {
+            Some(c) if c.segs.is_some() => {
+                ranges_overlap(&h.b, &c.segs.as_ref().expect("checked").2)
+            }
+            _ => true,
+        }
+    }
+
+    /// Flip one change.
     pub fn toggle_hunk(&mut self, id: HunkId) {
+        if let Some(h) = self.hunks.as_slice().iter().find(|h| h.id == id)
+            && !self.clash_allows(h)
+        {
+            return;
+        }
         if !self.take_a.remove(&id) {
             self.take_a.insert(id);
         }
@@ -116,7 +147,7 @@ impl PickState {
             .hunks
             .as_slice()
             .iter()
-            .filter(|h| h.block == block && h.sentence == sentence)
+            .filter(|h| h.block == block && h.sentence == sentence && self.clash_allows(h))
             .map(|h| h.id)
             .collect();
         if !ids.is_empty() && ids.iter().all(|id| self.take_a.contains(id)) {
@@ -136,7 +167,7 @@ impl PickState {
             .hunks
             .as_slice()
             .iter()
-            .filter(|h| h.block == block)
+            .filter(|h| h.block == block && self.clash_allows(h))
             .map(|h| h.id)
             .collect();
         if !ids.is_empty() && ids.iter().all(|id| self.take_a.contains(id)) {

@@ -2927,7 +2927,17 @@ fn escape_in(line: &str, r: std::ops::Range<usize>) -> String {
             // (right after an equation's, it would keep that one from closing)
             || line[..i].ends_with('$')
         };
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~')
+        // Clash tokens are file format, not prose: export/copy write them
+        // byte for byte so a re-import finds the pair (round-1 review M5).
+        let clash_token = c == '<'
+            && [
+                "<!-- delu-clash -->",
+                "<!-- delu-clash-also -->",
+                "<!-- /delu-clash -->",
+            ]
+            .iter()
+            .any(|t| line[i..].starts_with(t));
+        if (matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') && !clash_token)
             || c == '&' && crate::paste::char_ref(&line[i..]).is_some()
             || c == '$' && math()
         {
