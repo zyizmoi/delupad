@@ -100,6 +100,8 @@ pub enum EditorEvent {
     /// A History scrub settle landed: `Some(name)` is the version to show,
     /// `None` is back to the live note.
     ScrubSettled(Option<String>),
+    /// A clash token line was tapped: open Review for its pair.
+    ClashTap(BlockId),
 }
 
 /// 版本历史 scrub state (docs/plans/history-scrub.md slice 2): the pair of
@@ -4041,6 +4043,15 @@ impl Editor {
         let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
             return;
         };
+        if ev.click_count == 1
+            && !ev.modifiers.shift
+            && self.core.block(pos.block).is_some_and(|b| {
+                matches!(&b.kind, BlockKind::Raw { xml, .. } if super::render::clash_token(xml).is_some())
+            })
+        {
+            cx.emit(EditorEvent::ClashTap(pos.block));
+            return cx.notify();
+        }
         // 代码编辑器快捷键: Alt+click adds a caret at the click, leaving the
         // primary where it was.
         if ev.modifiers.alt

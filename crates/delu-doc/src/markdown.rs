@@ -730,6 +730,14 @@ impl Writer<'_> {
                 .map(|t| format!("- {}", escape(&crate::model::display_title(t))))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            BlockKind::Raw { xml, .. }
+                if matches!(
+                    xml.trim(),
+                    "<!-- delu-clash -->" | "<!-- delu-clash-also -->" | "<!-- /delu-clash -->"
+                ) =>
+            {
+                xml.trim().to_string()
+            }
             BlockKind::Raw { xml, .. } => match crate::docxml::raw_summary(xml) {
                 // written as a link in the text is (a bare address when it is its own words)
                 (text, Some(link)) if crate::paste::link_ok(&link) => {

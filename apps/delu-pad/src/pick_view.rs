@@ -38,6 +38,15 @@ pub(crate) enum PickSpan {
     Hunk(usize),
 }
 
+/// A clash pick in flight: the live note text at open and the byte span of
+/// the clash pair in it, so saving splices the composed span into the live
+/// note instead of replacing the whole note with the snapshot compose.
+#[derive(Clone)]
+pub struct ClashPick {
+    pub live_text: String,
+    pub span: std::ops::Range<usize>,
+}
+
 /// The History pick state: the two texts lined up (`Hunks`), the set the
 /// writer has taken from the version, and the view's transient bits.
 pub struct PickState {
@@ -66,6 +75,10 @@ pub struct PickState {
     /// Last span click (block, sentence, when) for double-click sentences.
     pub last_click: Option<(usize, usize, web_time::Instant)>,
     pub list_scroll: ScrollHandle,
+    /// The pick view's title ("Pick what to keep", or "Review this merge").
+    pub title: String,
+    /// Set when this pick resolves a clash pair in the live note.
+    pub clash: Option<ClashPick>,
 }
 
 impl PickState {
@@ -85,6 +98,8 @@ impl PickState {
             error: None,
             last_click: None,
             list_scroll: ScrollHandle::new(),
+            title: crate::settings::tr("要保留什么", "Pick what to keep").to_string(),
+            clash: None,
         }
     }
 
@@ -155,6 +170,42 @@ impl PickState {
         let pieces = delu_sync::compose(&self.hunks, &self.take_a);
         delu_sync::render(self.hunks.a_text(), &self.b_text, &pieces)
     }
+}
+
+/// The composed region where `result` differs from `base`, expanded to
+/// paragraph boundaries: common char prefix/suffix trimmed from both, then
+/// widened to the surrounding blocks of `result` (a word-level diff inside a
+/// paragraph still splices the whole paragraph, blanks around it excluded).
+pub(crate) fn splice_region<'x>(result: &'x str, base: &str) -> &'x str {
+    let (mut lo_r, mut lo_b) = (0, 0);
+    let mut rit = result.char_indices();
+    let mut bit = base.char_indices();
+    loop {
+        match (rit.next(), bit.next()) {
+            (Some((ri, rc)), Some((bi, bc))) if rc == bc => {
+                lo_r = ri + rc.len_utf8();
+                lo_b = bi + bc.len_utf8();
+            }
+            _ => break,
+        }
+    }
+    let mut hi_r = result.len();
+    let mut rit = result.char_indices().rev();
+    let mut bit = base.char_indices().rev();
+    loop {
+        match (rit.next(), bit.next()) {
+            (Some((ri, rc)), Some((bi, bc))) if rc == bc && ri >= lo_r && bi >= lo_b => {
+                hi_r = ri;
+            }
+            _ => break,
+        }
+    }
+    let start = block_start(result, 0, lo_r);
+    let end = result
+        .get(hi_r..)
+        .and_then(|s| s.find("\n\n"))
+        .map_or(result.len(), |p| hi_r + p);
+    result.get(start..end).unwrap_or_default()
 }
 
 /// Where a shared stretch's block starts: just past the last blank-line
@@ -592,7 +643,7 @@ impl Workspace {
                                 div()
                                     .text_size(px(15.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(crate::settings::tr("要保留什么", "Pick what to keep")),
+                                    .child(p.title.clone()),
                             )
                             .child(
                                 div()

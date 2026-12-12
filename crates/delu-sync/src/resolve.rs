@@ -48,11 +48,11 @@ impl CalloutConflict {
 const HEADER: &str = "> [!conflict]";
 
 /// The open token of a clash pair (sync-no-conflicts §3.4).
-pub(crate) const CLASH_OPEN: &str = "<!-- delu-clash -->";
+pub const CLASH_OPEN: &str = "<!-- delu-clash -->";
 /// The divider token between a clash pair's two versions.
-pub(crate) const CLASH_ALSO: &str = "<!-- delu-clash-also -->";
+pub const CLASH_ALSO: &str = "<!-- delu-clash-also -->";
 /// The close token of a clash pair.
-pub(crate) const CLASH_CLOSE: &str = "<!-- /delu-clash -->";
+pub const CLASH_CLOSE: &str = "<!-- /delu-clash -->";
 
 /// One clash pair in a note (§3.4): both versions of one unmergeable stretch,
 /// kept between the fixed HTML-comment tokens.
