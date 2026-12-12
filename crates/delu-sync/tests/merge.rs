@@ -1490,7 +1490,7 @@ fn sentence_splice_never_creates_structure() {
 struct RecordedEdit {
     text: String,
     touched: std::collections::HashSet<usize>,
-    deleted: Option<usize>,
+    deleted: std::collections::HashSet<usize>,
     inserted_bytes: usize,
 }
 
@@ -1503,36 +1503,63 @@ fn join_blocks(blocks: &[String]) -> String {
 }
 
 fn edit_blocks(rng: &mut Rng, base: &[String]) -> RecordedEdit {
-    let mut blocks = base.to_vec();
+    // 1-3 edits per side over origin-tagged blocks: replace a word, insert,
+    // delete, append a sentence, or move a block (review R3-M2).
+    let mut work: Vec<(Option<usize>, String)> = base
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (Some(i), t.clone()))
+        .collect();
     let mut touched = std::collections::HashSet::new();
+    let mut deleted = std::collections::HashSet::new();
     let mut inserted_bytes = 0;
-    let mut deleted = None;
-    if !blocks.is_empty() {
-        let i = rng.below(blocks.len());
-        match rng.below(4) {
+    for _ in 0..1 + rng.below(3) {
+        if work.is_empty() {
+            break;
+        }
+        let k = rng.below(work.len());
+        match rng.below(5) {
             0 => {
-                blocks[i] = format!("p{i} ours{i} x.");
-                touched.insert(i);
+                if let Some(i) = work[k].0 {
+                    work[k].1 = format!("p{i} ours{i} x.");
+                    touched.insert(i);
+                } else {
+                    work[k].1.push_str(" more.");
+                    inserted_bytes += 6;
+                }
             }
             1 => {
-                let pos = rng.below(blocks.len() + 1);
+                let pos = rng.below(work.len() + 1);
                 let nb = format!("new{} x.", rng.below(100_000));
-                inserted_bytes = nb.len() + 2;
-                blocks.insert(pos, nb);
+                inserted_bytes += nb.len() + 2;
+                work.insert(pos, (None, nb));
             }
             2 => {
-                blocks.remove(i);
-                touched.insert(i);
-                deleted = Some(i);
+                let (origin, _) = work.remove(k);
+                if let Some(i) = origin {
+                    touched.insert(i);
+                    deleted.insert(i);
+                }
+            }
+            3 => {
+                let add = format!(" extra{}.", work[k].0.map_or(0, |i| i));
+                inserted_bytes += add.len();
+                work[k].1.push_str(&add);
+                if let Some(i) = work[k].0 {
+                    touched.insert(i);
+                }
             }
             _ => {
-                let add = format!(" extra{i}.");
-                inserted_bytes = add.len();
-                blocks[i].push_str(&add);
-                touched.insert(i);
+                let j = rng.below(work.len());
+                let item = work.remove(k);
+                work.insert(j, item);
+                if let Some(i) = work[j].0 {
+                    touched.insert(i);
+                }
             }
         }
     }
+    let blocks: Vec<String> = work.into_iter().map(|(_, t)| t).collect();
     RecordedEdit {
         text: join_blocks(&blocks),
         touched,
@@ -1600,9 +1627,9 @@ fn check_oracle(
             (false, false) => assert_eq!(count, 1, "leg2 settled {tok} x{count}: {}", out.text),
             (true, false) | (false, true) => {
                 let deleted = if in_o {
-                    ours.deleted == Some(i)
+                    ours.deleted.contains(&i)
                 } else {
-                    theirs.deleted == Some(i)
+                    theirs.deleted.contains(&i)
                 };
                 if deleted {
                     // A clean delete drops the token; a delete touching the other
@@ -1642,6 +1669,45 @@ fn check_oracle(
                 );
             }
         }
+    }
+    // Leg 5 (kind): output block kinds come from the inputs (clash-token
+    // blocks aside) — no invented structure (R2-M1/R3-M1).
+    fn kind_name(kind: &delu_md::BlockKind) -> &'static str {
+        match kind {
+            delu_md::BlockKind::Heading { .. } => "heading",
+            delu_md::BlockKind::Paragraph => "paragraph",
+            delu_md::BlockKind::List { .. } => "list",
+            delu_md::BlockKind::Quote => "quote",
+            delu_md::BlockKind::Callout { .. } => "callout",
+            delu_md::BlockKind::CodeBlock { .. } => "code",
+            delu_md::BlockKind::Table => "table",
+            delu_md::BlockKind::ThematicBreak => "break",
+            delu_md::BlockKind::Html => "html",
+            delu_md::BlockKind::Math => "math",
+            delu_md::BlockKind::Footnote { .. } => "footnote",
+            _ => "other",
+        }
+    }
+    let input_kinds: std::collections::HashSet<&'static str> = [base, &ours.text, &theirs.text]
+        .iter()
+        .flat_map(|s| {
+            delu_md::parse(s)
+                .blocks()
+                .iter()
+                .map(|b| kind_name(&b.kind))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for block in delu_md::parse(&out.text).blocks() {
+        if block.text.contains("<!-- delu-clash") {
+            continue;
+        }
+        assert!(
+            input_kinds.contains(kind_name(&block.kind)),
+            "leg5 invented {:?} block: {}",
+            block.kind,
+            out.text
+        );
     }
     // Leg 4: no duplication beyond recorded inserts plus per-pair marks.
     let bound =
@@ -1698,7 +1764,7 @@ fn oracle_block_words_alternating_edits() {
     let recorded = |blocks: Vec<String>, touched: std::collections::HashSet<usize>| RecordedEdit {
         text: join_blocks(&blocks),
         touched,
-        deleted: None,
+        deleted: std::collections::HashSet::new(),
         inserted_bytes: 200,
     };
     let ours = recorded(ours_blocks, (0..20).filter(|i| i % 2 == 0).collect());
@@ -1747,4 +1813,64 @@ fn empty_device_name_orders_by_text_bytes() {
     assert_eq!(found.len(), 1, "{}", forward.text);
     assert_eq!(found[0].first, "Alpha.");
     assert_eq!(found[0].second, "Bravo.");
+}
+
+#[test]
+fn past_the_bound_insert_plus_far_edit_stays_narrow() {
+    // R3-H1: 5,000 paragraphs; ours inserts near the top and edits paragraph
+    // 2,500, theirs deletes paragraph 10 and edits paragraph 4,997. Past the
+    // cell bound the middle must still narrow per block, never pair whole.
+    let para = |i: usize, w: &str| format!("p{i} {w} x.");
+    let base_blocks: Vec<String> = (0..5000).map(|i| para(i, "b")).collect();
+    let base = join_blocks(&base_blocks);
+    let mut ours_blocks = base_blocks.clone();
+    ours_blocks.insert(5, "inserted para.".to_string());
+    ours_blocks[2501] = para(2500, "edited");
+    let ours = join_blocks(&ours_blocks);
+    let mut theirs_blocks = base_blocks.clone();
+    theirs_blocks.remove(10);
+    theirs_blocks[4996] = para(4997, "edited");
+    let theirs = join_blocks(&theirs_blocks);
+    let out = merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
+    assert!(
+        out.conflicts.is_empty(),
+        "conflicts: {:?}\nlen={}",
+        out.conflicts.iter().map(|c| &c.base).collect::<Vec<_>>(),
+        out.text.len()
+    );
+    assert!(out.text.contains("inserted para."), "insert kept");
+    assert!(out.text.contains("p2500 edited x."), "ours far edit kept");
+    assert!(out.text.contains("p4997 edited x."), "theirs far edit kept");
+    assert!(!out.text.contains("p10 "), "deleted paragraph gone");
+    for kept in ["p11", "p2501", "p4999"] {
+        assert_eq!(
+            out.text.matches(kept).count(),
+            1,
+            "{kept} once: {}",
+            out.text.len()
+        );
+    }
+    assert!(
+        out.text.len() <= base.len() + "inserted para.\n\n".len() + 16,
+        "no duplication: {} vs base {}",
+        out.text.len(),
+        base.len()
+    );
+}
+
+#[test]
+fn moved_block_at_group_start_does_not_fuse() {
+    // R3-M1: ours moves C to the top; theirs edits B. The moved block keeps
+    // its own paragraph (no fusion with A) and B's edit survives.
+    let base = "A a.\n\nB b.\n\nC c.\n\nD d.\n";
+    let ours = "C c.\n\nA a.\n\nB b.\n\nD d.\n";
+    let theirs = "A a.\n\nB b edited.\n\nC c.\n\nD d.\n";
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+    assert!(out.text.contains("C c.\n\nA a."), "no fusion: {}", out.text);
+    assert!(
+        out.text.contains("B b edited."),
+        "theirs edit kept: {}",
+        out.text
+    );
+    assert!(!out.text.contains("C c.A a."), "not fused: {}", out.text);
 }
