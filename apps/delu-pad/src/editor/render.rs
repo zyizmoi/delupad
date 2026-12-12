@@ -872,6 +872,7 @@ impl R<'_> {
                 .flex()
                 .flex_col()
                 .w_full()
+                .hover(|s| s.bg(Theme::fill_hover()))
                 .child(self.ed.clash_label_el(
                     seg.ordinal,
                     &[b.id],
@@ -1264,6 +1265,7 @@ impl R<'_> {
             .flex()
             .flex_col()
             .w_full()
+            .hover(|s| s.bg(Theme::fill_hover()))
             .child(self.ed.clash_label_el(
                 group.ordinal,
                 &pair_ids,
@@ -3916,6 +3918,9 @@ impl Render for Editor {
         self.phone =
             f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
         self.refresh_clash_pairs();
+        if let Some((ordinal, first)) = self.clash_open_request.take() {
+            self.toggle_clash_menu(ordinal, first, window, cx);
+        }
         let el = self.render_editor(window, cx).into_any_element();
         // Label bounds are rebuilt during this frame's paint (below); clear
         // last frame's after the overlays read them for anchoring, so a

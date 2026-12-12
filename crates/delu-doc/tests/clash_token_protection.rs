@@ -71,23 +71,29 @@ fn export_and_clipboard_keep_inline_tokens_unescaped() {
 }
 
 #[test]
-fn backspace_at_other_start_dissolves_the_pair_keeping_both_versions() {
+fn backspace_at_other_start_deletes_the_whole_pair() {
     let out = edited_bytes(BLOCK, &|c| {
         let i = idx_of(c, "Other para.");
         let id = c.doc.blocks[i].id;
         c.sel = Selection::caret(Pos::new(id, 0));
         c.backspace();
     });
-    assert!(out.contains("Mine para."), "mine survives: {out:?}");
-    assert!(out.contains("Other para."), "other survives: {out:?}");
+    assert!(
+        !out.contains("Mine para.") && !out.contains("Other para."),
+        "the pair is deleted whole, never split: {out:?}"
+    );
     assert!(
         !out.contains("delu-clash"),
         "no orphaned tokens remain: {out:?}"
     );
+    assert!(
+        out.contains("Intro stays.") && out.contains("End."),
+        "neighbours stay: {out:?}"
+    );
 }
 
 #[test]
-fn delete_forward_at_mine_end_dissolves_the_pair_keeping_both_versions() {
+fn delete_forward_at_mine_end_deletes_the_whole_pair() {
     let out = edited_bytes(BLOCK, &|c| {
         let i = idx_of(c, "Mine para.");
         let id = c.doc.blocks[i].id;
@@ -95,8 +101,10 @@ fn delete_forward_at_mine_end_dissolves_the_pair_keeping_both_versions() {
         c.sel = Selection::caret(Pos::new(id, n));
         c.delete_forward();
     });
-    assert!(out.contains("Mine para."), "mine survives: {out:?}");
-    assert!(out.contains("Other para."), "other survives: {out:?}");
+    assert!(
+        !out.contains("Mine para.") && !out.contains("Other para."),
+        "the pair is deleted whole, never split: {out:?}"
+    );
     assert!(
         !out.contains("delu-clash"),
         "no orphaned tokens remain: {out:?}"
@@ -104,16 +112,22 @@ fn delete_forward_at_mine_end_dissolves_the_pair_keeping_both_versions() {
 }
 
 #[test]
-fn backspace_right_after_an_open_token_never_corrupts_it() {
+fn backspace_right_after_an_open_token_deletes_the_whole_pair() {
     let out = edited_bytes(INLINE, &|c| {
         let id = c.doc.blocks[1].id;
         let at = c.doc.blocks[1].text.text.find("Two mine").unwrap();
         c.sel = Selection::caret(Pos::new(id, at));
         c.backspace();
     });
-    assert!(out.contains("Two mine!"), "mine survives: {out:?}");
-    assert!(out.contains("Two theirs?"), "other survives: {out:?}");
+    assert!(
+        !out.contains("Two mine!") && !out.contains("Two theirs?"),
+        "the pair is deleted whole: {out:?}"
+    );
     assert!(!out.contains("<!--"), "no partial token remains: {out:?}");
+    assert!(
+        out.contains("One stays.") && out.contains("Three stays."),
+        "the rest of the sentence stays: {out:?}"
+    );
 }
 
 #[test]
@@ -145,7 +159,10 @@ fn typing_inside_a_version_keeps_the_pair() {
             && out.contains("<!-- /delu-clash -->"),
         "the pair stays intact: {out:?}"
     );
-    assert!(out.contains("Mine para.X"), "the typing landed: {out:?}");
+    assert!(
+        out.contains("XEnd."),
+        "the typing landed after the pair: {out:?}"
+    );
 }
 
 #[test]
@@ -160,8 +177,8 @@ fn selection_delete_across_the_divider_leaves_no_orphan_token() {
         c.delete_selection();
     });
     assert!(
-        !out.contains("delu-clash"),
-        "every token of the touched pair went with the edit: {out:?}"
+        !out.contains("delu-clash") && !out.contains("Mine para.") && !out.contains("Other para."),
+        "the touched pair went whole with the edit: {out:?}"
     );
 }
 
@@ -238,4 +255,112 @@ fn replace_in_block_neutralises_its_replacement() {
         1,
         "the replacement token is not live (only the original divider remains): {out:?}"
     );
+}
+
+#[test]
+fn find_replace_all_skips_pair_contents_and_counts_only_the_rest() {
+    // Round-2 owner decision: matches inside an atomic pair are invisible
+    // to Find and Replace All, and the count says so.
+    let src = "Intro delu stays.\n\nOne stays. <!-- delu-clash -->Two delu mine!<!-- delu-clash-also -->Two delu theirs?<!-- /delu-clash --> Three stays.\n\nEnd delu.\n";
+    let count = std::cell::Cell::new(0usize);
+    let out = edited_bytes(src, &|c| {
+        count.set(delu_doc::find::replace_all(c, "delu", "Delu", false).unwrap());
+    });
+    assert_eq!(
+        count.get(),
+        2,
+        "only the two outside hits replaced: {out:?}"
+    );
+    assert!(
+        out.contains("Intro Delu stays."),
+        "outside hit replaced: {out:?}"
+    );
+    assert!(
+        out.contains("Two delu mine!"),
+        "pair text untouched: {out:?}"
+    );
+    assert!(
+        out.contains("<!-- delu-clash -->"),
+        "tokens intact: {out:?}"
+    );
+}
+
+#[test]
+fn drag_move_refuses_to_split_a_pair() {
+    let refused = std::cell::Cell::new(false);
+    let out = edited_bytes(BLOCK, &|c| {
+        let mine = c.doc.blocks[idx_of(c, "Mine para.")].id;
+        let other = c.doc.blocks[idx_of(c, "Other para.")].id;
+        let end = c.doc.blocks[idx_of(c, "End.")].id;
+        let end_len = c.len_of(end);
+        let moved = c.move_range(
+            (Pos::new(mine, 4), Pos::new(other, 5)),
+            Pos::new(end, end_len),
+        );
+        refused.set(moved.is_none());
+    });
+    assert!(refused.get(), "partial-pair move refused: {out:?}");
+    assert!(
+        out.contains("Mine para.") && out.contains("<!-- delu-clash-also -->"),
+        "document unchanged: {out:?}"
+    );
+}
+
+#[test]
+fn multi_caret_backspace_deletes_the_whole_pair() {
+    let out = edited_bytes(INLINE, &|c| {
+        let id = c.doc.blocks[1].id;
+        let at = c.doc.blocks[1].text.text.find("Two theirs").unwrap();
+        c.sel = Selection::caret(Pos::new(id, at));
+        let end_id = c.doc.blocks[idx_of(c, "End.")].id;
+        c.add_caret(Pos::new(end_id, 1));
+        c.backspace();
+    });
+    assert!(
+        !out.contains("Two mine!") && !out.contains("Two theirs?"),
+        "the pair went whole: {out:?}"
+    );
+    assert!(!out.contains("delu-clash"), "no tokens remain: {out:?}");
+    assert!(
+        out.contains("nd."),
+        "the other caret still deleted: {out:?}"
+    );
+}
+
+#[test]
+fn replace_in_block_over_a_token_expands_to_the_whole_pair() {
+    // Probe F under the atomic decision: a replacement range ending inside
+    // a token expands to the whole pair, so the pair is replaced whole.
+    let out = edited_bytes(INLINE, &|c| {
+        let id = c.doc.blocks[1].id;
+        let text = c.doc.blocks[1].text.text.clone();
+        let cut = text.find("<!-- delu-clash-also").unwrap() + 5;
+        c.replace_in_block(id, 0..cut, "");
+    });
+    assert!(
+        !out.contains("Two mine!") && !out.contains("Two theirs?"),
+        "the pair went whole with the replacement: {out:?}"
+    );
+    assert!(
+        !out.contains("delu-clash"),
+        "no partial token remains: {out:?}"
+    );
+}
+
+#[test]
+fn copy_carries_both_versions_without_tokens() {
+    let copied = std::cell::RefCell::new(String::new());
+    let _ = edited_bytes(BLOCK, &|c| {
+        let open = c.doc.blocks[idx_of(c, "Mine para.") - 1].id;
+        let close = c.doc.blocks[idx_of(c, "Other para.") + 1].id;
+        c.sel = Selection {
+            anchor: Pos::new(open, 0),
+            head: Pos::new(close, 0),
+        };
+        *copied.borrow_mut() = c.copied().map(|(t, _)| t).unwrap_or_default();
+    });
+    let text = copied.into_inner();
+    assert!(text.contains("Mine para."), "mine copied: {text:?}");
+    assert!(text.contains("Other para."), "other copied: {text:?}");
+    assert!(!text.contains("<!--"), "no tokens in the copy: {text:?}");
 }
