@@ -641,6 +641,94 @@ fn clash_without_a_sidecar_entry_the_labels_stay_neutral(cx: &mut TestAppContext
     set_test_level(None);
 }
 
+/// Round-2 owner decision: clicking the pair (or arrowing into it) opens
+/// its label menu instead of placing the caret inside.
+#[gpui::test]
+fn clash_click_on_the_pair_opens_its_menu(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    let (center, mine_id) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        let mine = ed
+            .core
+            .doc
+            .blocks
+            .iter()
+            .find(|b| b.text.plain_text().starts_with("Local version"))
+            .expect("mine block");
+        let bounds = ed
+            .block_bounds
+            .borrow()
+            .get(&mine.id)
+            .copied()
+            .expect("mine laid out");
+        (bounds.center(), mine.id)
+    });
+    cx.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    assert!(
+        cx.debug_bounds("clash-keep-mine").is_some(),
+        "clicking the pair opened its menu"
+    );
+    let head_block = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .sel
+            .head
+            .block
+    });
+    assert_ne!(head_block, mine_id, "the caret did not enter the pair");
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn clash_arrow_into_the_pair_opens_its_menu(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    // Caret at the end of the title, right before the pair.
+    cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = &w.editor {
+                ed.update(cx, |e, _cx| {
+                    let title = e
+                        .core
+                        .doc
+                        .blocks
+                        .iter()
+                        .find(|b| b.text.plain_text() == "Title")
+                        .expect("title block")
+                        .id;
+                    let n = e.core.len_of(title);
+                    e.core.sel = delu_doc::editor::core::Selection::caret(
+                        delu_doc::editor::core::Pos::new(title, n),
+                    );
+                });
+            }
+        });
+    });
+    draw(cx, &ws, (1280., 800.));
+    cx.update(|window, cx| {
+        if let Some(ed) = ws.read_with(cx, |w, _| w.editor.clone()) {
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        }
+    });
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    assert!(
+        cx.debug_bounds("clash-keep-mine").is_some(),
+        "arrowing into the pair opened its menu"
+    );
+    set_test_level(None);
+}
+
 #[gpui::test]
 fn clash_sentence_steps_out_with_its_label(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));

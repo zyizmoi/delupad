@@ -788,6 +788,12 @@ pub struct Editor {
     /// Inline (sentence) clash pairs by the text block holding them, with
     /// their segment ranges cached from the scan (round-1 review M9).
     pub(super) clash_sentence: HashMap<BlockId, Vec<SentenceSeg>>,
+    /// Blocks in the first segment of each pair (for click-to-menu
+    /// orientation, round-2 owner decision).
+    pub(super) clash_first_seg: std::collections::HashSet<BlockId>,
+    /// A caret move into a pair asked for its menu at the next changed()
+    /// (set_caret has no window; changed_with_scroll does).
+    pub(super) clash_open_request: Option<(usize, bool)>,
     /// The frontmatter property pair, if any: (ordinal, its block ids).
     pub(crate) clash_property: Option<(usize, Vec<BlockId>)>,
     /// Document generation `clash_*` was built at (scan memo, M9).
@@ -845,6 +851,7 @@ impl Editor {
         self.clash_open.clear();
         self.clash_member.clear();
         self.clash_sentence.clear();
+        self.clash_first_seg.clear();
         self.clash_property = None;
         fn collect_descendants(b: &Block, member: &mut HashMap<BlockId, usize>, ord: usize) {
             for c in &b.children {
@@ -898,6 +905,7 @@ impl Editor {
             open: &mut HashMap<BlockId, ClashGroup>,
             member: &mut HashMap<BlockId, usize>,
             sentence: &mut HashMap<BlockId, Vec<SentenceSeg>>,
+            first_seg: &mut std::collections::HashSet<BlockId>,
             property: &mut Option<(usize, Vec<BlockId>)>,
         ) {
             // Open frames: (open index, ordinal, divider index, divider count).
@@ -927,6 +935,20 @@ impl Editor {
                                     for m in &list[open_ix..=i] {
                                         member.insert(m.id, ord);
                                         collect_descendants(m, member, ord);
+                                    }
+                                    if let Some(also_ix) = also_ix {
+                                        fn collect_set(
+                                            b: &Block,
+                                            set: &mut std::collections::HashSet<BlockId>,
+                                        ) {
+                                            set.insert(b.id);
+                                            for c in &b.children {
+                                                collect_set(c, set);
+                                            }
+                                        }
+                                        for m in &list[open_ix + 1..also_ix] {
+                                            collect_set(m, first_seg);
+                                        }
                                     }
                                     open.insert(
                                         list[open_ix].id,
@@ -960,6 +982,7 @@ impl Editor {
                     open,
                     member,
                     sentence,
+                    first_seg,
                     property,
                 );
             }
@@ -974,6 +997,7 @@ impl Editor {
             &mut self.clash_open,
             &mut self.clash_member,
             &mut self.clash_sentence,
+            &mut self.clash_first_seg,
             &mut self.clash_property,
         );
     }
@@ -1479,6 +1503,8 @@ impl Editor {
             clash_open: Default::default(),
             clash_member: Default::default(),
             clash_sentence: Default::default(),
+            clash_first_seg: Default::default(),
+            clash_open_request: None,
             clash_property: None,
             clash_gen: u64::MAX,
             restore_top: None,
@@ -1784,6 +1810,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.core.clamp_caret_out_of_tokens();
+        if let Some((ordinal, first)) = self.clash_open_request.take() {
+            self.toggle_clash_menu(ordinal, first, window, cx);
+            return;
+        }
         let reveal = intent == ScrollIntent::RevealCaret;
         // `$x$` typed delimiters first turns into an equation once the caret leaves it.
         // It is a text rewrite at the primary, so it waits until one caret is left.
@@ -1904,6 +1934,17 @@ impl Editor {
         self.core.clear_extras();
         self.core.cell_sel = None;
         self.caret_row_end = None;
+        // Moving into a clash pair opens its label menu instead of placing
+        // the caret inside (atomic pairs, round-2 owner decision).
+        if !extend {
+            let old = self.core.sel.head;
+            if !self.clash_pos_inside(old)
+                && let Some(pair) = self.clash_pair_at(p)
+            {
+                self.clash_open_request = Some(pair);
+                return;
+            }
+        }
         // Caret steps over clash tokens instead of resting inside one
         // (round-1 review H4): clamp in the direction of travel.
         let forward = p.block != self.core.sel.head.block || p.offset >= self.core.sel.head.offset;
@@ -1919,6 +1960,30 @@ impl Editor {
         if extend {
             self.toolbar_hidden = false;
         }
+    }
+
+    /// Whether `p` sits strictly inside a clash pair.
+    fn clash_pos_inside(&self, p: Pos) -> bool {
+        if self.clash_member.contains_key(&p.block) {
+            return true;
+        }
+        self.clash_sentence.get(&p.block).is_some_and(|segs| {
+            segs.iter()
+                .any(|s| s.pair_range.start < p.offset && p.offset < s.pair_range.end)
+        })
+    }
+
+    /// The pair `p` sits inside, with whether it is in the first segment.
+    fn clash_pair_at(&self, p: Pos) -> Option<(usize, bool)> {
+        if let Some(seg) = self.clash_sentence.get(&p.block).and_then(|segs| {
+            segs.iter()
+                .find(|s| s.pair_range.start < p.offset && p.offset < s.pair_range.end)
+        }) {
+            return Some((seg.ordinal, p.offset < seg.second_range.start));
+        }
+        self.clash_member
+            .get(&p.block)
+            .map(|&ord| (ord, self.clash_first_seg.contains(&p.block)))
     }
 
     pub fn close_menu_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {

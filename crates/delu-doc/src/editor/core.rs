@@ -115,6 +115,34 @@ pub(crate) enum TokSpan {
     Inline(BlockId, Range<usize>),
 }
 
+/// One clash pair as a single atomic span (round-2 owner decision): pos
+/// keys are (unit index, offset); a block-form span runs from its open
+/// token unit through its close unit, an inline span is one block's pair
+/// range. `before`/`after` are the caret stops just outside the pair.
+#[derive(Clone)]
+pub(crate) struct PairSpan {
+    pub start: Pos,
+    pub end: Pos,
+    pub start_key: (usize, usize),
+    pub end_key: (usize, usize),
+    pub blocks: Vec<BlockId>,
+    pub inline: Option<(BlockId, Range<usize>)>,
+    pub before: Pos,
+    pub after: Pos,
+}
+
+impl PairSpan {
+    /// Whether `key` lies strictly inside the pair (its edges are valid
+    /// caret stops for inline pairs; every position in a block pair's
+    /// member blocks is interior).
+    pub fn contains(&self, key: (usize, usize)) -> bool {
+        match &self.inline {
+            Some(_) => self.start_key < key && key < self.end_key,
+            None => self.start_key <= key && key < self.end_key,
+        }
+    }
+}
+
 /// Whether `b` is a raw block holding exactly one clash token.
 pub(crate) fn is_clash_token_block(b: &Block) -> bool {
     matches!(&b.kind, BlockKind::Raw { xml, .. } if CLASH_TOKENS.contains(&xml.trim()))
@@ -145,17 +173,34 @@ pub(crate) fn inline_token_spans(text: &str) -> Vec<(Range<usize>, u8)> {
 /// markup again: a zero-width space after the `<` (round-2 review R2-H3).
 /// Pasted, dropped, IME-committed and Vim-replaced text goes through here;
 /// tokens already in the document (from sync) are never touched by this.
-pub(crate) fn neutralise_clash_tokens(text: &str) -> String {
+pub(crate) fn neutralise_clash_tokens(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("<!--") {
+        return std::borrow::Cow::Borrowed(text);
+    }
     let mut out = text.to_string();
     for tok in CLASH_TOKENS {
         let neutral = format!("<\u{200b}{}", &tok[1..]);
         out = out.replace(tok, &neutral);
     }
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 /// Neutralises clash tokens in a block about to be pasted (raw token blocks
 /// become plain text; inline tokens inside text are broken open).
+/// Removes clash token markup from copied text: copy carries the visible
+/// words of both versions, never the tokens (round-2 owner decision).
+/// Export to a file keeps tokens (see `markdown::escape`).
+pub(crate) fn strip_clash_tokens(text: &str) -> String {
+    if !text.contains("<!--") {
+        return text.to_string();
+    }
+    let mut out = text.to_string();
+    for tok in CLASH_TOKENS {
+        out = out.replace(tok, "");
+    }
+    out
+}
+
 fn neutralise_block_tokens(b: &mut Block) {
     let raw_token = match &b.kind {
         BlockKind::Raw { xml, .. } if CLASH_TOKENS.contains(&xml.trim()) => {
@@ -166,16 +211,26 @@ fn neutralise_block_tokens(b: &mut Block) {
     if let Some(xml) = raw_token {
         let neutral = neutralise_clash_tokens(&xml);
         b.kind = BlockKind::Text;
-        b.text = RichText::plain(&neutral);
+        b.text = RichText::plain(&*neutral);
     } else if !matches!(b.kind, BlockKind::Code { .. }) && b.text.text.contains("<!--") {
         let neutral = neutralise_clash_tokens(&b.text.text);
         if neutral != b.text.text {
-            b.text = RichText::plain(&neutral);
+            b.text = RichText::plain(&*neutral);
         }
     }
     for c in &mut b.children {
         neutralise_block_tokens(c);
     }
+}
+
+/// Whether any block in the tree mentions a clash token (text or raw XML):
+/// the [`Core::clash_maybe`] fast-path flag's initial value.
+fn doc_has_clash_tokens(blocks: &[Block]) -> bool {
+    blocks.iter().any(|b| {
+        b.text.text.contains("<!--")
+            || matches!(&b.kind, BlockKind::Raw { xml, .. } if xml.contains("<!--"))
+            || doc_has_clash_tokens(&b.children)
+    })
 }
 
 // ------------------------------------------------------------------ tree access
@@ -678,6 +733,10 @@ pub struct Core {
     /// Clash pair scan memo, keyed by `generation` (round-1 review M9: the
     /// scan is cached per document revision, not rebuilt per keystroke).
     clash_cache: RefCell<(u64, Vec<Vec<TokSpan>>)>,
+    /// Fast-path flag: the document may contain clash tokens at all
+    /// (round-2 review (c): notes without any skip every token scan and
+    /// keep the pre-clash typing allocation counts).
+    clash_maybe: Cell<bool>,
     /// Memo hits since the last rebuild.
     path_hits: Cell<u32>,
     /// Misses since the last rebuild, and how many it takes to rebuild.
@@ -918,6 +977,7 @@ impl Core {
         } else {
             first
         };
+        let clash_maybe = Cell::new(doc_has_clash_tokens(&doc.blocks));
         Core {
             doc,
             sel: Selection::caret(Pos::new(start, 0)),
@@ -934,6 +994,7 @@ impl Core {
             generation: 0,
             paths: Default::default(),
             clash_cache: RefCell::new((u64::MAX, Vec::new())),
+            clash_maybe,
             path_hits: Cell::new(u32::MAX),
             path_misses: Cell::new((0, 1)),
             notice: None,
@@ -1692,7 +1753,11 @@ impl Core {
             // Equations as their LaTeX source (#69): copied text keeps them.
             out.push_str(&t.slice(a.min(b)..b).plain_text());
         }
-        out
+        if self.clash_maybe.get() {
+            strip_clash_tokens(&out)
+        } else {
+            out
+        }
     }
 
     /// What ⌘C copies: the text for the clipboard and the blocks (for the
@@ -1726,7 +1791,7 @@ impl Core {
                 text.push_str(&self.selection_text(sel));
                 blocks.extend(self.selection_blocks(sel));
             }
-            return (!text.is_empty()).then_some((text, blocks));
+            return (!text.is_empty()).then_some((strip_clash_tokens(&text), blocks));
         }
         let cells = self.cell_sel.is_some();
         let blocks = if cells {
@@ -1745,7 +1810,7 @@ impl Core {
         } else {
             self.selected_text()
         };
-        Some((text, blocks))
+        Some((strip_clash_tokens(&text), blocks))
     }
 
     /// The plain text of one selection (blocks joined with `\n`).
@@ -2326,12 +2391,13 @@ impl Core {
                 return cache.1.clone();
             }
         }
-        let pairs = self.scan_clash_pairs();
+        let (pairs, any_token) = self.scan_clash_pairs();
+        self.clash_maybe.set(any_token);
         *self.clash_cache.borrow_mut() = (self.generation, pairs.clone());
         pairs
     }
 
-    fn scan_clash_pairs(&self) -> Vec<Vec<TokSpan>> {
+    fn scan_clash_pairs(&self) -> (Vec<Vec<TokSpan>>, bool) {
         fn walk(list: &[Block], evs: &mut Vec<(u8, TokSpan)>) {
             for b in list {
                 if is_clash_token_block(b) {
@@ -2353,6 +2419,7 @@ impl Core {
         }
         let mut evs: Vec<(u8, TokSpan)> = Vec::new();
         walk(&self.doc.blocks, &mut evs);
+        let any_token = !evs.is_empty();
         let mut pairs: Vec<Vec<TokSpan>> = Vec::new();
         let mut stack: Vec<(Vec<TokSpan>, bool)> = Vec::new();
         for (kind, span) in evs {
@@ -2372,123 +2439,103 @@ impl Core {
                 }
             }
         }
-        pairs
+        (pairs, any_token)
     }
 
-    /// Removes every token of the pairs in `touched`, returning the adjusted
-    /// selection and the block adjacencies the removals created (each removed
-    /// raw token's surviving neighbours). The caller's deletion then runs
-    /// against the adjusted selection, so no edit can leave a partial token
-    /// or an orphaned pair behind.
-    fn clash_dissolve(
-        &mut self,
-        touched: &[Vec<TokSpan>],
-        s: Pos,
-        e: Pos,
-    ) -> (Pos, Pos, Vec<(BlockId, BlockId)>) {
+    /// Every clash pair as one atomic span (round-2 owner decision),
+    /// in document order; empty when the fast-path flag is off.
+    pub(crate) fn pair_spans(&self) -> Vec<PairSpan> {
+        if !self.clash_maybe.get() {
+            return Vec::new();
+        }
         let us = self.units();
-        let mut inline: Vec<(BlockId, Range<usize>)> = Vec::new();
-        let mut raw_blocks: Vec<BlockId> = Vec::new();
-        for pair in touched {
-            for span in pair.iter() {
-                match span {
-                    TokSpan::Inline(id, r) => inline.push((*id, r.clone())),
-                    TokSpan::Block(id) => raw_blocks.push(*id),
-                }
-            }
-        }
-        // Boundaries the raw-token removals will create, from the old order.
-        let removed: std::collections::HashSet<BlockId> = raw_blocks.iter().copied().collect();
-        let mut boundaries: Vec<(BlockId, BlockId)> = Vec::new();
-        for id in &raw_blocks {
-            if let Some(ix) = self.unit_index(&us, *id) {
-                let prev = us[..ix]
-                    .iter()
-                    .rev()
-                    .find(|u| !removed.contains(&u.id))
-                    .map(|u| u.id);
-                let next = us[ix + 1..]
-                    .iter()
-                    .find(|u| !removed.contains(&u.id))
-                    .map(|u| u.id);
-                if let (Some(a), Some(b)) = (prev, next) {
-                    boundaries.push((a, b));
-                }
-            }
-        }
-        // Inline removals, descending per block so spans stay valid; the
-        // selection endpoints are adjusted after each removal.
-        let mut removals: Vec<(BlockId, Range<usize>, usize)> = Vec::new();
-        inline.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.start.cmp(&a.1.start)));
-        let adjust = |p: Pos, removals: &[(BlockId, Range<usize>, usize)]| -> Pos {
-            let mut off = p.offset;
-            for (bid, r, repl) in removals {
-                if *bid == p.block {
-                    if off > r.end {
-                        off -= (r.end - r.start) - repl;
-                    } else if off > r.start {
-                        off = r.start;
-                    }
-                }
-            }
-            Pos::new(p.block, off)
-        };
-        let (mut s2, mut e2) = (s, e);
-        for (bid, r) in &inline {
-            let repl = {
-                let text = self
-                    .text_of(*bid)
-                    .map(|t| t.text.clone())
-                    .unwrap_or_default();
-                let prev = text[..r.start].chars().last();
-                let next = text[r.end..].chars().next();
-                if prev.is_some_and(|c| !c.is_whitespace())
-                    && next.is_some_and(|c| !c.is_whitespace())
-                {
-                    " "
-                } else {
-                    ""
-                }
+        let ix = |id: BlockId| self.unit_index(&us, id);
+        let mut out = Vec::new();
+        for tokens in self.clash_pairs() {
+            let (Some(first), Some(last)) = (tokens.first(), tokens.last()) else {
+                continue;
             };
-            if let Some(t) = self.text_mut(*bid) {
-                t.replace(r.clone(), &RichText::plain(repl));
-            }
-            removals.push((*bid, r.clone(), repl.len()));
-            s2 = adjust(s2, &removals);
-            e2 = adjust(e2, &removals);
-        }
-        for id in &raw_blocks {
-            self.remove_lift(*id);
-        }
-        let remap = |p: Pos| -> Pos {
-            if !removed.contains(&p.block) {
-                return p;
-            }
-            let Some(ix) = us.iter().position(|u| u.id == p.block) else {
-                return p;
+            let (start, _start_key, lo_ix) = match first {
+                TokSpan::Block(id) => (Pos::new(*id, 0), (ix(*id), 0), ix(*id)),
+                TokSpan::Inline(id, r) => (Pos::new(*id, r.start), (ix(*id), r.start), ix(*id)),
             };
-            if let Some(next) = us[ix + 1..].iter().find(|u| !removed.contains(&u.id)) {
-                Pos::new(next.id, 0)
-            } else if let Some(prev) = us[..ix].iter().rev().find(|u| !removed.contains(&u.id)) {
-                Pos::new(prev.id, self.len_of(prev.id))
+            let (end, _end_key, hi_ix) = match last {
+                TokSpan::Block(id) => (Pos::new(*id, 0), (ix(*id).map(|i| i + 1), 0), ix(*id)),
+                TokSpan::Inline(id, r) => (Pos::new(*id, r.end), (ix(*id), r.end), ix(*id)),
+            };
+            let (Some(lo_ix), Some(hi_ix)) = (lo_ix, hi_ix) else {
+                continue;
+            };
+            let start_key = (
+                lo_ix,
+                match first {
+                    TokSpan::Block(_) => 0,
+                    TokSpan::Inline(_, r) => r.start,
+                },
+            );
+            let end_key = match last {
+                TokSpan::Block(_) => (hi_ix + 1, 0),
+                TokSpan::Inline(_, r) => (hi_ix, r.end),
+            };
+            let blocks: Vec<BlockId> = us
+                .get(lo_ix..=hi_ix)
+                .map(|slice| slice.iter().map(|u| u.id).collect())
+                .unwrap_or_default();
+            let inline = match (first, last) {
+                (TokSpan::Inline(id, r1), TokSpan::Inline(id2, r2)) if id == id2 => {
+                    Some((*id, r1.start..r2.end))
+                }
+                _ => None,
+            };
+            let before = if lo_ix > 0 {
+                Pos::new(us[lo_ix - 1].id, self.len_of(us[lo_ix - 1].id))
             } else {
-                p
-            }
-        };
-        (remap(s2), remap(e2), boundaries)
+                start
+            };
+            let after = if hi_ix + 1 < us.len() {
+                Pos::new(us[hi_ix + 1].id, 0)
+            } else {
+                end
+            };
+            out.push(PairSpan {
+                start,
+                end,
+                start_key,
+                end_key,
+                blocks,
+                inline,
+                before,
+                after,
+            });
+        }
+        out
     }
 
-    /// If deleting `s..e` would touch a clash token, dissolve every touched
-    /// pair first (tokens go, versions stay) and delete the adjusted range —
-    /// except a deletion that only crosses the seam between the two versions,
-    /// which dissolves and stops (the versions stay separate paragraphs).
-    /// Returns the caret when handled.
-    fn clash_dissolve_touching(&mut self, s: Pos, e: Pos) -> Option<Pos> {
-        if !self.tokens_touch_range(s, e) {
-            return None;
+    /// Whether `id` is a member block of any clash pair (atomic check for
+    /// move/find/copy guards).
+    pub fn in_clash_pair_block(&self, id: BlockId) -> bool {
+        self.clash_maybe.get() && self.pair_spans().iter().any(|s| s.blocks.contains(&id))
+    }
+
+    /// The inline pair ranges inside block `id` (sentence pairs), if any.
+    pub fn inline_pair_ranges(&self, id: BlockId) -> Vec<Range<usize>> {
+        if !self.clash_maybe.get() {
+            return Vec::new();
         }
-        let pairs = self.clash_pairs();
-        if pairs.is_empty() {
+        self.pair_spans()
+            .iter()
+            .filter_map(|s| match &s.inline {
+                Some((bid, r)) if *bid == id => Some(r.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Expands `s..e` to cover whole every clash pair it partially
+    /// overlaps (atomic pairs: a deletion never splits one). `None` when
+    /// the range touches no pair or already covers every touched pair.
+    fn clash_expand_range(&self, s: Pos, e: Pos) -> Option<(Pos, Pos)> {
+        if !self.clash_maybe.get() {
             return None;
         }
         let us = self.units();
@@ -2499,67 +2546,72 @@ impl Core {
             )
         };
         let (sk, ek) = (key(s), key(e));
-        let touches = |span: &TokSpan| -> bool {
-            match span {
-                TokSpan::Block(id) => {
-                    // A raw token block touches when its unit lies within the
-                    // deletion's unit span, edges included: a backspace or
-                    // Delete crossing the seam lands exactly on those edges.
-                    let Some(ix) = self.unit_index(&us, *id) else {
-                        return false;
-                    };
-                    sk.0 <= ix && ix <= ek.0
+        let (mut ns, mut ne) = (s, e);
+        let mut changed = false;
+        for span in self.pair_spans() {
+            let overlap = span.start_key < ek && sk < span.end_key;
+            // A block pair is covered once the range reaches its close
+            // token's start (the deletion removes that unit too); the
+            // inline pair needs its full range end.
+            let cover_end = match &span.inline {
+                Some(_) => span.end_key,
+                None => (span.end_key.0 - 1, span.end_key.1),
+            };
+            let covered = sk <= span.start_key && cover_end <= ek;
+            if overlap && !covered {
+                if key(ns) > span.start_key {
+                    ns = span.start;
                 }
-                TokSpan::Inline(id, r) => {
-                    let Some(ix) = self.unit_index(&us, *id) else {
-                        return false;
-                    };
-                    (ix, r.start) < ek && sk < (ix, r.end)
+                if key(ne) < span.end_key {
+                    ne = span.end;
                 }
+                changed = true;
             }
-        };
-        let touched: Vec<&Vec<TokSpan>> = pairs
-            .iter()
-            .filter(|pair| pair.iter().any(touches))
-            .collect();
-        if touched.is_empty() {
-            return None;
         }
-        let touched_owned: Vec<Vec<TokSpan>> = touched.into_iter().cloned().collect();
-        let (s2, e2, boundaries) = self.clash_dissolve(&touched_owned, s, e);
-        self.normalize();
-        if s2.block != e2.block
-            && boundaries.contains(&(s2.block, e2.block))
-            && s2.offset >= self.len_of(s2.block)
-            && e2.offset == 0
-        {
-            self.sel = Selection::caret(s2);
-            return Some(s2);
-        }
-        if s2 == e2 {
-            self.sel = Selection::caret(s2);
-            return Some(s2);
-        }
-        self.sel = Selection {
-            anchor: s2,
-            head: e2,
-        };
-        Some(self.delete_selection_inner())
+        changed.then_some((ns, ne))
     }
 
-    /// `p` moved out of any inline clash token it sits strictly inside (to
-    /// the token's far edge in the direction of travel, so arrow keys step
-    /// over tokens both ways), and off a raw token block (to the next text
-    /// block, or the previous one's end when travelling backwards).
+    /// Whether the deletion range `s..e` touches any clash pair at all.
+    fn range_touches_pair(&self, s: Pos, e: Pos) -> bool {
+        if !self.clash_maybe.get() {
+            return false;
+        }
+        let us = self.units();
+        let key = |p: Pos| {
+            (
+                self.unit_index(&us, p.block).unwrap_or(usize::MAX),
+                p.offset,
+            )
+        };
+        let (sk, ek) = (key(s), key(e));
+        self.pair_spans()
+            .iter()
+            .any(|span| span.start_key < ek && sk < span.end_key)
+    }
+
+    /// `p` moved out of any clash pair it sits inside (to the pair's far
+    /// edge in the direction of travel, so arrow keys step over the whole
+    /// atomic pair both ways), and out of any orphan token it sits
+    /// strictly inside. Skipped entirely when the document has no clash
+    /// tokens (the fast-path flag, round-2 review (c)).
     pub fn clash_clamp_pos_dir(&self, p: Pos, forward: bool) -> Pos {
-        if p.block == TITLE {
+        if !self.clash_maybe.get() || p.block == TITLE {
             return p;
+        }
+        let us = self.units();
+        let pkey = (
+            self.unit_index(&us, p.block).unwrap_or(usize::MAX),
+            p.offset,
+        );
+        for span in self.pair_spans() {
+            if span.contains(pkey) {
+                return if forward { span.after } else { span.before };
+            }
         }
         let Some(b) = self.block(p.block) else {
             return p;
         };
         if is_clash_token_block(b) {
-            let us = self.units();
             if let Some(ix) = self.unit_index(&us, p.block) {
                 let next = us[ix + 1..]
                     .iter()
@@ -2595,66 +2647,28 @@ impl Core {
         self.clash_clamp_pos_dir(p, true)
     }
 
-    /// Keeps the caret and selection anchor out of clash tokens (the caret
-    /// can rest on a token's edge, never strictly inside one). Per-block
-    /// only, so the typing path pays no whole-document scan (round-1
-    /// review M9).
+    /// Keeps the caret and selection anchor out of clash pairs and orphan
+    /// tokens (a caret at a pair's edge is fine, strictly inside is not).
+    /// No-op on the typing hot path when the document has no clash tokens.
     pub fn clamp_caret_out_of_tokens(&mut self) {
+        if !self.clash_maybe.get() {
+            return;
+        }
         self.sel.head = self.clash_clamp_pos(self.sel.head);
         self.sel.anchor = self.clash_clamp_pos(self.sel.anchor);
     }
 
-    /// Cheap pre-check for [`Self::clash_dissolve_touching`]: does deleting
-    /// `s..e` touch any clash token at all? Walks only the blocks the range
-    /// spans, so ordinary backspaces never pay the full pair scan (M9).
-    fn tokens_touch_range(&self, s: Pos, e: Pos) -> bool {
-        let us = self.units();
-        let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
-        else {
-            return false;
-        };
-        for u in &us[si..=ei] {
-            let Some(b) = self.block(u.id) else {
-                continue;
-            };
-            if is_clash_token_block(b) {
-                return true;
-            }
-            if matches!(b.kind, BlockKind::Code { .. }) {
-                continue;
-            }
-            for (r, _kind) in inline_token_spans(&b.text.text) {
-                let touches = if u.id == s.block && u.id == e.block {
-                    r.start < e.offset && s.offset < r.end
-                } else if u.id == s.block {
-                    s.offset < r.end
-                } else if u.id == e.block {
-                    r.start < e.offset
-                } else {
-                    true
-                };
-                if touches {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    /// Expands a single-block range so it covers whole inline clash tokens
-    /// it intersects (multi-caret deletions never take a partial token).
+    /// Expands a single-block range so it covers whole inline clash pairs
+    /// it intersects (multi-caret deletions never split a pair).
     fn expand_over_inline_tokens(&self, id: BlockId, range: Range<usize>) -> Range<usize> {
-        let Some(b) = self.block(id) else {
-            return range;
-        };
-        if matches!(b.kind, BlockKind::Code { .. }) {
+        if !self.clash_maybe.get() {
             return range;
         }
         let mut range = range;
-        for (r, _kind) in inline_token_spans(&b.text.text) {
-            if r.start < range.end && range.start < r.end {
-                range.start = range.start.min(r.start);
-                range.end = range.end.max(r.end);
+        for pr in self.inline_pair_ranges(id) {
+            if pr.start < range.end && range.start < pr.end {
+                range.start = range.start.min(pr.start);
+                range.end = range.end.max(pr.end);
             }
         }
         range
@@ -2694,57 +2708,35 @@ impl Core {
                 r.start < inserted.end && inserted.start < r.end && !pre_shifted.contains(r)
             })
             .collect();
-        spans.sort_by(|a, b| b.start.cmp(&a.start));
+        spans.sort_by_key(|r| std::cmp::Reverse(r.start));
         let mut delta = 0isize;
         for r in spans {
             let neutral = neutralise_clash_tokens(text.get(r.clone()).unwrap_or_default());
             delta += neutral.len() as isize - (r.end - r.start) as isize;
             if let Some(t) = self.text_mut(id) {
-                t.replace(r, &RichText::plain(&neutral));
+                t.replace(r, &RichText::plain(&*neutral));
             }
         }
         delta
     }
 
     /// Delete the current selection (if any). Returns the collapsed caret.
+    /// A range that partially overlaps a clash pair expands to cover the
+    /// whole pair first (atomic pairs, round-2 owner decision): the pair
+    /// is deleted whole — snapshotted by the caller's checkpoint and
+    /// undoable — never split. A range already covering a pair whole
+    /// deletes it through the normal path.
     fn delete_selection_inner(&mut self) -> Pos {
         let (s, e) = self.ordered();
         if s == e {
-            // Caret resting on a raw clash token block: dissolve its pair
-            // (atomic tokens, round-1 review H4) and land on the next text.
-            let on_token = self.block(s.block).is_some_and(is_clash_token_block);
-            if on_token
-                && let Some(pair) = self
-                    .clash_pairs()
-                    .iter()
-                    .find(|p| {
-                        p.iter()
-                            .any(|t| matches!(t, TokSpan::Block(id) if *id == s.block))
-                    })
-                    .cloned()
-            {
-                let us = self.units();
-                let ix = self.unit_index(&us, s.block);
-                let next_text = ix.and_then(|i| us[i + 1..].iter().find(|u| u.text).map(|u| u.id));
-                let prev_text =
-                    ix.and_then(|i| us[..i].iter().rev().find(|u| u.text).map(|u| u.id));
-                let _ = self.clash_dissolve(&[pair], s, s);
-                self.normalize();
-                let caret = match next_text {
-                    Some(id) => Pos::new(id, 0),
-                    None => match prev_text {
-                        Some(id) => Pos::new(id, self.len_of(id)),
-                        None => s,
-                    },
-                };
-                let caret = self.clash_clamp_pos(caret);
-                self.sel = Selection::caret(caret);
-                return caret;
-            }
             return s;
         }
-        if let Some(caret) = self.clash_dissolve_touching(s, e) {
-            return caret;
+        if let Some((s2, e2)) = self.clash_expand_range(s, e) {
+            self.sel = Selection {
+                anchor: s2,
+                head: e2,
+            };
+            return self.delete_selection_inner();
         }
         if s.block == e.block {
             if let Some(t) = self.text_mut(s.block) {
@@ -2965,6 +2957,19 @@ impl Core {
         let s = Pos::new(s.block, s.offset.min(self.len_of(s.block)));
         let e = Pos::new(e.block, e.offset.min(self.len_of(e.block)));
         let to = Pos::new(to.block, to.offset.min(self.len_of(to.block)));
+        if self.clash_maybe.get() {
+            let (sk, ek, tk) = ((si, s.offset), (ei, e.offset), (ti, to.offset));
+            for span in self.pair_spans() {
+                let src_overlap = span.start_key < ek && sk < span.end_key;
+                let src_covers = sk <= span.start_key && span.end_key <= ek;
+                if src_overlap && !src_covers {
+                    return None;
+                }
+                if !src_covers && span.start_key < tk && tk < span.end_key {
+                    return None;
+                }
+            }
+        }
         // The destination must lie before the start or after the end. Exactly
         // at an edge is the run's own place, a no-op rather than an edit.
         let before = ti < si || (ti == si && to.offset < s.offset);
@@ -3755,6 +3760,9 @@ impl Core {
         let Some(ei) = self.unit_index(&us, e.block) else {
             return false;
         };
+        if self.clash_maybe.get() && us[si..=ei].iter().any(|u| self.in_clash_pair_block(u.id)) {
+            return false;
+        }
         let target = if down {
             us[ei + 1..]
                 .iter()
@@ -3770,6 +3778,9 @@ impl Core {
         let Some(target) = target else {
             return false;
         };
+        if self.in_clash_pair_block(target.block) {
+            return false;
+        }
         self.move_range((s, e), target).is_some()
     }
 
@@ -3819,6 +3830,9 @@ impl Core {
         };
         if first == 0 && last + 1 == count {
             return self.move_selected_blocks(down);
+        }
+        if self.in_clash_pair_block(id) {
+            return false;
         }
         let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
             return false;
@@ -3900,6 +3914,9 @@ impl Core {
         };
         if first == 0 && last + 1 == count {
             return self.remove_selected_blocks();
+        }
+        if self.in_clash_pair_block(id) {
+            return false;
         }
         let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
             return false;
@@ -4415,6 +4432,19 @@ impl Core {
         if ids.iter().any(|id| *id == TITLE || self.is_in_table(*id)) {
             return false;
         }
+        if self.clash_maybe.get() {
+            let spans = self.pair_spans();
+            let touched: Vec<&PairSpan> = spans
+                .iter()
+                .filter(|sp| sp.blocks.iter().any(|b| ids.contains(b)))
+                .collect();
+            let whole = touched
+                .iter()
+                .all(|sp| sp.blocks.iter().all(|b| ids.contains(b)));
+            if !touched.is_empty() && !whole {
+                return false;
+            }
+        }
         let (Some(fp), Some(lp)) = (self.path(first), self.path(last)) else {
             return false;
         };
@@ -4656,7 +4686,18 @@ impl Core {
     /// Remove the selection's top-most blocks, one undo step; the caret lands
     /// on the first block that followed them.
     fn remove_selected_blocks(&mut self) -> bool {
-        let ids = self.selected_blocks();
+        let mut ids = self.selected_blocks();
+        if self.clash_maybe.get() {
+            for span in self.pair_spans() {
+                if span.blocks.iter().any(|b| ids.contains(b)) {
+                    for b in &span.blocks {
+                        if !ids.contains(b) {
+                            ids.push(*b);
+                        }
+                    }
+                }
+            }
+        }
         if ids.is_empty() {
             return false;
         }
@@ -4704,6 +4745,9 @@ impl Core {
             self.extras.clear();
         }
         self.clamp_caret_out_of_tokens();
+        if s.contains("<!--") {
+            self.clash_maybe.set(true);
+        }
         let neutral = neutralise_clash_tokens(s);
         let s = &neutral;
         // An IME committing the composition the document already holds is not an edit: typing
@@ -4734,7 +4778,7 @@ impl Core {
         } else {
             marks
         };
-        let pre_spans: Vec<Range<usize>> = if self.is_code(p.block) {
+        let pre_spans: Vec<Range<usize>> = if !self.clash_maybe.get() || self.is_code(p.block) {
             Vec::new()
         } else {
             self.text_of(p.block)
@@ -4750,7 +4794,11 @@ impl Core {
             t.insert_plain(p.offset, s, marks);
         }
         self.sel = Selection::caret(Pos::new(p.block, p.offset + s.len()));
-        let delta = self.neutralise_new_tokens(p.block, p.offset..p.offset + s.len(), &pre_spans);
+        let delta = if self.clash_maybe.get() {
+            self.neutralise_new_tokens(p.block, p.offset..p.offset + s.len(), &pre_spans)
+        } else {
+            0
+        };
         if delta != 0 {
             let head = self.sel.head;
             self.sel.head = Pos::new(head.block, (head.offset as isize + delta).max(0) as usize);
@@ -4838,6 +4886,9 @@ impl Core {
     fn insert_text_at_selections(&mut self, s: &str) {
         let primary = self.sel;
         let list = self.selections_in_reverse();
+        if s.contains("<!--") {
+            self.clash_maybe.set(true);
+        }
         let neutral = neutralise_clash_tokens(s);
         let s = &neutral;
         self.checkpoint(EditKind::Typing);
@@ -4884,6 +4935,12 @@ impl Core {
         let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
         for sel in list {
             let (id, lo, hi) = Self::single_block_range(sel);
+            if self.in_clash_pair_block(id) && self.inline_pair_ranges(id).is_empty() {
+                carets.push((sel, Pos::new(id, lo)));
+                continue;
+            }
+            let expanded = self.expand_over_inline_tokens(id, lo..hi);
+            let (lo, hi) = (expanded.start, expanded.end);
             if lo == hi {
                 carets.push((sel, Pos::new(id, lo)));
                 continue;
@@ -4919,6 +4976,10 @@ impl Core {
         let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
         for sel in list {
             let (id, lo, hi) = Self::single_block_range(sel);
+            if self.in_clash_pair_block(id) && self.inline_pair_ranges(id).is_empty() {
+                carets.push((sel, Pos::new(id, lo)));
+                continue;
+            }
             // Borrowed, not cloned: one copy of a long block per caret
             // made many-caret edits slow (C07-07).
             let Some(prev) = self.text_of(id).map(|t| prev_grapheme(&t.text, lo)) else {
@@ -4967,6 +5028,10 @@ impl Core {
         let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
         for sel in list {
             let (id, lo, hi) = Self::single_block_range(sel);
+            if self.in_clash_pair_block(id) && self.inline_pair_ranges(id).is_empty() {
+                carets.push((sel, Pos::new(id, hi)));
+                continue;
+            }
             let Some((len, next)) = self
                 .text_of(id)
                 .map(|t| (t.len(), next_grapheme(&t.text, hi)))
@@ -5013,6 +5078,16 @@ impl Core {
         range: Range<usize>,
         f: impl FnMut(&str, &Marks) -> (String, Marks),
     ) -> usize {
+        if self.clash_maybe.get()
+            && (self.in_clash_pair_block(id)
+                || self
+                    .inline_pair_ranges(id)
+                    .iter()
+                    .any(|pr| pr.start < range.end && range.start < pr.end))
+        {
+            self.notice = Some("Clash pair is locked until it is resolved");
+            return 0;
+        }
         let Some(t) = self.text_mut(id) else {
             return 0;
         };
@@ -5028,8 +5103,20 @@ impl Core {
     /// the step just opened rather than starting one of its own (a link's text
     /// change, A03-15).
     pub fn replace_in_block_now(&mut self, id: BlockId, range: Range<usize>, s: &str) {
+        if s.contains("<!--") {
+            self.clash_maybe.set(true);
+        }
         let neutral = neutralise_clash_tokens(s);
         let s = &neutral;
+        let range = if self.clash_maybe.get() {
+            if self.in_clash_pair_block(id) && self.inline_pair_ranges(id).is_empty() {
+                self.notice = Some("Clash pair is locked until it is resolved");
+                return;
+            }
+            self.expand_over_inline_tokens(id, range)
+        } else {
+            range
+        };
         let marks = self
             .text_of(id)
             .map(|t| t.marks_at(range.start))
@@ -5503,30 +5590,35 @@ impl Core {
             return;
         }
         let p = self.sel.head;
-        // Caret on a raw clash token block: dissolve its pair through the
-        // inner path instead of deleting the token alone (atomic tokens, H4).
-        if self.block(p.block).is_some_and(is_clash_token_block) {
+        // Caret on (or in) a clash pair: Backspace deletes the whole pair
+        // atomically, never a single token or version (round-2 owner decision).
+        if self.clash_maybe.get()
+            && let Some(span) = self
+                .pair_spans()
+                .into_iter()
+                .find(|s| s.blocks.contains(&p.block))
+        {
             self.checkpoint(EditKind::Delete);
+            self.sel = Selection {
+                anchor: span.start,
+                head: span.end,
+            };
             self.delete_selection_inner();
             return;
         }
         if p.offset > 0 {
-            // A grapheme that is (part of) an inline clash token goes through
-            // the pair-dissolving deletion instead (atomic tokens, H4).
-            let expanded = self.text_of(p.block).map(|t| {
-                let start = prev_grapheme(&t.text, p.offset);
-                (
-                    start,
-                    self.expand_over_inline_tokens(p.block, start..p.offset),
-                )
-            });
-            if let Some((start, range)) = expanded
-                && range != (start..p.offset)
+            // A grapheme deletion reaching into a clash pair goes through
+            // the atomic whole-pair deletion instead.
+            let start = self
+                .text_of(p.block)
+                .map(|t| prev_grapheme(&t.text, p.offset));
+            if let Some(start) = start
+                && self.range_touches_pair(Pos::new(p.block, start), p)
             {
                 self.checkpoint(EditKind::Delete);
                 self.sel = Selection {
-                    anchor: Pos::new(p.block, range.start),
-                    head: Pos::new(p.block, range.end),
+                    anchor: Pos::new(p.block, start),
+                    head: p,
                 };
                 self.delete_selection_inner();
                 return;
@@ -5540,20 +5632,23 @@ impl Core {
             self.sel = Selection::caret(Pos::new(p.block, start));
             return;
         }
-        // Backspace at a block start whose previous block is a clash token:
-        // dissolve the pair instead of joining across the token (H4).
-        if p.offset == 0 && p.block != TITLE {
+        // Backspace at a block start whose previous block is in a clash pair:
+        // delete the whole pair instead of joining across it.
+        if self.clash_maybe.get() && p.offset == 0 && p.block != TITLE {
             let us = self.units();
             if let Some(i) = self.unit_index(&us, p.block)
                 && i > 0
-                && self.block(us[i - 1].id).is_some_and(is_clash_token_block)
-                && self.clash_pairs().iter().any(|pair| {
-                    pair.iter()
-                        .any(|t| matches!(t, TokSpan::Block(id) if *id == us[i - 1].id))
-                })
+                && let Some(span) = self
+                    .pair_spans()
+                    .into_iter()
+                    .find(|s| s.blocks.contains(&us[i - 1].id) || s.blocks.contains(&p.block))
             {
                 self.checkpoint(EditKind::Delete);
-                self.clash_dissolve_touching(Pos::new(us[i - 1].id, 0), p);
+                self.sel = Selection {
+                    anchor: span.start,
+                    head: span.end,
+                };
+                self.delete_selection_inner();
                 return;
             }
         }
@@ -5769,8 +5864,17 @@ impl Core {
             return;
         }
         let p = self.sel.head;
-        if self.block(p.block).is_some_and(is_clash_token_block) {
+        if self.clash_maybe.get()
+            && let Some(span) = self
+                .pair_spans()
+                .into_iter()
+                .find(|s| s.blocks.contains(&p.block))
+        {
             self.checkpoint(EditKind::Delete);
+            self.sel = Selection {
+                anchor: span.start,
+                head: span.end,
+            };
             self.delete_selection_inner();
             return;
         }
@@ -5780,17 +5884,16 @@ impl Core {
             return;
         };
         if p.offset < len {
-            let expanded = self.text_of(p.block).map(|t| {
-                let end = next_grapheme(&t.text, p.offset);
-                (end, self.expand_over_inline_tokens(p.block, p.offset..end))
-            });
-            if let Some((end, range)) = expanded
-                && range != (p.offset..end)
+            let end = self
+                .text_of(p.block)
+                .map(|t| next_grapheme(&t.text, p.offset));
+            if let Some(end) = end
+                && self.range_touches_pair(p, Pos::new(p.block, end))
             {
                 self.checkpoint(EditKind::Delete);
                 self.sel = Selection {
-                    anchor: Pos::new(p.block, range.start),
-                    head: Pos::new(p.block, range.end),
+                    anchor: p,
+                    head: Pos::new(p.block, end),
                 };
                 self.delete_selection_inner();
                 return;
@@ -5803,20 +5906,23 @@ impl Core {
             t.replace(p.offset..end, &RichText::default());
             return;
         }
-        // Delete at a block end whose next block is a clash token: dissolve
-        // the pair instead of joining across the token (H4).
-        {
+        // Delete at a block end whose next block is in a clash pair: delete
+        // the whole pair instead of joining across it.
+        if self.clash_maybe.get() {
             let us = self.units();
             if let Some(i) = self.unit_index(&us, p.block)
                 && let Some(next) = us.get(i + 1).copied()
-                && self.block(next.id).is_some_and(is_clash_token_block)
-                && self.clash_pairs().iter().any(|pair| {
-                    pair.iter()
-                        .any(|t| matches!(t, TokSpan::Block(id) if *id == next.id))
-                })
+                && let Some(span) = self
+                    .pair_spans()
+                    .into_iter()
+                    .find(|s| s.blocks.contains(&next.id) || s.blocks.contains(&p.block))
             {
                 self.checkpoint(EditKind::Delete);
-                self.clash_dissolve_touching(p, Pos::new(next.id, 0));
+                self.sel = Selection {
+                    anchor: span.start,
+                    head: span.end,
+                };
+                self.delete_selection_inner();
                 return;
             }
         }
@@ -7379,7 +7485,18 @@ impl Core {
 
     /// Backspace / Delete in block mode.
     pub fn delete_selected_blocks(&mut self) {
-        let ids = self.block_sel_ids();
+        let mut ids = self.block_sel_ids();
+        if self.clash_maybe.get() {
+            for span in self.pair_spans() {
+                if span.blocks.iter().any(|b| ids.contains(b)) {
+                    for b in &span.blocks {
+                        if !ids.contains(b) {
+                            ids.push(*b);
+                        }
+                    }
+                }
+            }
+        }
         if ids.is_empty() {
             return;
         }
@@ -8320,6 +8437,9 @@ impl Core {
     /// Paste plain text: newlines create paragraphs (or stay literal in code).
     pub fn paste_text(&mut self, s: &str) {
         let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        if s.contains("<!--") {
+            self.clash_maybe.set(true);
+        }
         let s = neutralise_clash_tokens(&s);
         if !s.contains('\n') || self.is_code(self.sel.head.block) {
             self.break_coalescing();
@@ -8337,6 +8457,9 @@ impl Core {
     /// own kind.
     pub fn paste_markdown(&mut self, s: &str) {
         let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        if s.contains("<!--") {
+            self.clash_maybe.set(true);
+        }
         let s = neutralise_clash_tokens(&s);
         let id = self.sel.head.block;
         if id == TITLE || self.is_code(id) {
