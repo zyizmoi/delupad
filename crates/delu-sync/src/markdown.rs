@@ -294,8 +294,9 @@ fn sentences(text: &str) -> Vec<Range<usize>> {
     let mut start = 0;
     let mut chars = text.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
-        if matches!(c, '.' | '!' | '?' | '。')
-            && chars.peek().is_none_or(|&(_, n)| n.is_whitespace())
+        if matches!(c, '.' | '!' | '?' | '。' | '！' | '？')
+            && (matches!(c, '。' | '！' | '？')
+                || chars.peek().is_none_or(|&(_, n)| n.is_whitespace()))
         {
             out.push(start..i + c.len_utf8());
             while chars.peek().is_some_and(|&(_, n)| n.is_whitespace()) {
