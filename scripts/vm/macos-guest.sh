@@ -64,6 +64,7 @@ except Exception:
     data = {}
 reader = data.get("reader") or {}
 reader["provider"] = provider
+reader["dev"] = True
 reader["confirmed"] = ["proxy_open_code_go"]
 reader["opencode_terms"] = True
 reader.setdefault("cadence", "paragraph")
@@ -154,6 +155,9 @@ run_all() {
       while (( i < 180 )) && kill -0 $live_pid 2>/dev/null; do
         read -r calls micro <<< "$(/usr/bin/python3 "$LIB/usage-report.py" poll "$OUT/app-live.log" 2>/dev/null || print "0 0_idle")"
         calls=${calls%_idle}; micro=${micro%_idle}
+        local mock=0
+        mock=$(/usr/bin/python3 "$LIB/usage-report.py" mock "$OUT/app-live.log" 2>/dev/null || print 0)
+        if (( mock > 0 && calls == 0 )); then guard=2; break; fi
         if [[ "$calls" != "$last" ]]; then last=$calls; idle_n=0; else (( idle_n++ )); fi
         if (( micro >= 500000 || calls >= 40 )); then guard=1; break; fi
         if (( calls >= 3 && idle_n >= 15 )); then break; fi
@@ -163,6 +167,7 @@ run_all() {
       sleep 1; kill -9 $live_pid 2>/dev/null || true
       wait $live_pid 2>/dev/null || true
       log "live attempt $attempt: calls=$calls cost_micro=$micro guard=$guard"
+      (( guard == 2 )) && break
       (( calls > 0 )) && break
     done
     (( calls > 0 )) || fail=1

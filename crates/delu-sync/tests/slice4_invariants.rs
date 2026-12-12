@@ -41,8 +41,7 @@ fn serial() -> MutexGuard<'static, ()> {
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 fn b64(bytes: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    delu_crypt::b64_encode(bytes)
 }
 
 struct FakeClock {
@@ -5536,7 +5535,9 @@ fn x15_stale_intent_without_copy_does_not_suppress_note_copy() {
         session_b,
     );
     round(&mut eb);
-    seed(&vault_a, "a.md", b"line one\n\nlaptop para\n");
+    // Both sides replace the word outright: insert-shaped edits would now compose
+    // cleanly under §3.3 instead of exercising the keep-both copy path.
+    seed(&vault_a, "a.md", b"line one\n\nlaptop\n");
     tick(&h, 5_000);
     round(&mut ea);
     let v2_blob = state_json(&state_a, &format!("state/{vault_id}"))["snapshot"]["a.md"]["b"][0]
@@ -5549,7 +5550,7 @@ fn x15_stale_intent_without_copy_does_not_suppress_note_copy() {
         try_round(&mut eb).is_err(),
         "fetch kill leaves the intent journaled"
     );
-    seed(&vault_b.inner, "a.md", b"line one\n\nphone para\n");
+    seed(&vault_b.inner, "a.md", b"line one\n\nphone\n");
     tick(&h, 5_000);
     let report = round(&mut eb);
     assert!(
@@ -5568,13 +5569,13 @@ fn x15_stale_intent_without_copy_does_not_suppress_note_copy() {
         assert_eq!(copies.len(), 1, "exactly one conflict copy: {copies:?}");
         assert_eq!(
             read_text(vault, &copies[0]),
-            "line one\n\nlaptop para\n",
+            "line one\n\nlaptop\n",
             "copy holds the other device's version"
         );
         let text = read_text(vault, "a.md");
         assert_eq!(callout_count(&text), 1, "one callout: {text:?}");
         assert!(
-            text.contains("phone para") && text.contains("laptop para"),
+            text.contains("phone") && text.contains("laptop"),
             "both versions in the note: {text:?}"
         );
         assert!(!has_self_conflict(&text), "no self-conflict: {text:?}");

@@ -54,6 +54,45 @@ fn syncthing(dir: &str, name: &str) -> Option<ConflictCopy> {
     })
 }
 
+/// `YYYY-MM-DD` with digits in every other position.
+fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b.get(4) == Some(&b'-')
+        && b.get(7) == Some(&b'-')
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+/// Delu's own copy label, exactly as [`conflict_copy_name`](crate::conflict_copy_name)
+/// writes it: `conflict YYYY-MM-DD <device>`. Anything looser (`conflict resolution`)
+/// is a person's own file name, not a copy Delu made (B10 C03-05).
+fn is_delu_label(lower: &str) -> bool {
+    let Some(rest) = lower.strip_prefix("conflict ") else {
+        return false;
+    };
+    let Some(date) = rest.get(..10) else {
+        return false;
+    };
+    is_date(date)
+        && rest.get(10..11) == Some(" ")
+        && rest
+            .get(11..)
+            .is_some_and(|device| !device.trim().is_empty())
+}
+
+/// Dropbox's label ends in `conflicted copy`, optionally followed by ` YYYY-MM-DD`.
+fn is_dropbox_label(lower: &str) -> bool {
+    let core = match lower.get(lower.len().saturating_sub(11)..) {
+        Some(tail) if tail.starts_with(' ') && is_date(&tail[1..]) => {
+            lower.get(..lower.len() - 11).unwrap_or(lower)
+        }
+        _ => lower,
+    };
+    core == "conflicted copy" || core.ends_with(" conflicted copy")
+}
+
 fn parenthesised(dir: &str, name: &str) -> Option<ConflictCopy> {
     let (stem, ext) = match name.rfind('.') {
         Some(i) if i > 0 => name.split_at(i),
@@ -66,9 +105,9 @@ fn parenthesised(dir: &str, name: &str) -> Option<ConflictCopy> {
         return None;
     }
     let lower = label.to_lowercase();
-    let source = if lower.starts_with("conflict ") || lower == "conflict" {
+    let source = if is_delu_label(&lower) {
         ConflictSource::Delu
-    } else if lower.contains("conflicted copy") {
+    } else if is_dropbox_label(&lower) {
         ConflictSource::Dropbox
     } else {
         return None;
@@ -154,6 +193,22 @@ mod tests {
     #[test]
     fn ordinary_files_are_not_conflicts() {
         for p in ["", "Plan.md", "a/(b).md", "Plan (2).md", "conflict.md"] {
+            assert_eq!(orig(p), None, "{p}");
+        }
+    }
+
+    #[test]
+    fn loose_labels_are_ordinary_files() {
+        // B10 C03-05: only the exact Delu and Dropbox shapes count as copies;
+        // a person's own note that merely mentions a conflict must not match.
+        for p in [
+            "Team (conflict resolution).md",
+            "Plan (conflict 2026-12-04).md",
+            "Plan (conflict laptop).md",
+            "Plan (conflicted copy draft).md",
+            "Plan (conflicted copies).md",
+            "Plan (my conflicted copy notes).md",
+        ] {
             assert_eq!(orig(p), None, "{p}");
         }
     }
