@@ -66,11 +66,13 @@ locked=0
 for _ in {1..10}; do
   window_dump=$(adb -s "$serial" shell dumpsys window 2>/dev/null || true)
   power_dump=$(adb -s "$serial" shell dumpsys power 2>/dev/null || true)
-  if print -r -- "$window_dump" | grep -q 'isKeyguardShowing=true'; then
+  # Pattern matches, not `print | grep -q`: under PIPE_FAIL a grep -q that
+  # exits on its match SIGPIPEs the print side and the pipeline reads as
+  # failed however large the dump is.
+  if [[ $window_dump == *"isKeyguardShowing=true"* ]]; then
     locked=1
   fi
-  if print -r -- "$window_dump" | grep -q 'isKeyguardShowing=false' \
-    && print -r -- "$power_dump" | grep -q 'mWakefulness=Awake'; then
+  if [[ $window_dump == *"isKeyguardShowing=false"* && $power_dump == *"mWakefulness=Awake"* ]]; then
     unlocked=1
     break
   fi

@@ -79,15 +79,18 @@ ROW_A = env_xy("DELU_PROBE_ROW_A_X", "DELU_PROBE_ROW_A_Y", 300, 1159)
 ROW_B = env_xy("DELU_PROBE_ROW_B_X", "DELU_PROBE_ROW_B_Y", 300, 837)
 SCRIM = env_xy("DELU_PROBE_SCRIM_X", "DELU_PROBE_SCRIM_Y", 950, 1200)
 
-# Slice 3 (history scrub): editor -> more menu -> note sheet History tab ->
-# a version row (opens the preview + compact banner track), then a swipe
-# along the track. Defaults are layout estimates in device px (1080 wide,
-# ~2.625x); calibrate from the stage screencaps this case saves, then pass
-# DELU_PROBE_SCRUB_* overrides on the next run.
+# Slice 3 (history scrub): type one character (the first autosave with no
+# versions yet snapshots the text before it), then editor -> more menu ->
+# "Note…" row -> note sheet History tab -> a version row (opens the preview
+# + compact banner track), then a swipe along the track. Defaults are
+# layout estimates in device px (1080 wide, ~2.625x), calibrated from the
+# stage screencaps this case saves (menu/sheet/history/banner per run);
+# DELU_PROBE_SCRUB_* overrides win.
 SCRUB_MORE = env_xy("DELU_PROBE_SCRUB_MORE_X", "DELU_PROBE_SCRUB_MORE_Y", 1025, 137)
-SCRUB_TAB = env_xy("DELU_PROBE_SCRUB_TAB_X", "DELU_PROBE_SCRUB_TAB_Y", 540, 2050)
-SCRUB_ROW = env_xy("DELU_PROBE_SCRUB_ROW_X", "DELU_PROBE_SCRUB_ROW_Y", 540, 2200)
-SCRUB_TRACK_Y = int(os.environ.get("DELU_PROBE_SCRUB_TRACK_Y", 483))
+SCRUB_NOTE = env_xy("DELU_PROBE_SCRUB_NOTE_X", "DELU_PROBE_SCRUB_NOTE_Y", 486, 643)
+SCRUB_TAB = env_xy("DELU_PROBE_SCRUB_TAB_X", "DELU_PROBE_SCRUB_TAB_Y", 854, 591)
+SCRUB_ROW = env_xy("DELU_PROBE_SCRUB_ROW_X", "DELU_PROBE_SCRUB_ROW_Y", 540, 772)
+SCRUB_TRACK_Y = int(os.environ.get("DELU_PROBE_SCRUB_TRACK_Y", 440))
 SCRUB_TRACK_X0 = int(os.environ.get("DELU_PROBE_SCRUB_TRACK_X0", 60))
 SCRUB_TRACK_X1 = int(os.environ.get("DELU_PROBE_SCRUB_TRACK_X1", 963))
 
@@ -328,15 +331,23 @@ def run_case(phone, tp, case, run_ix, out_dir):
         row = ROW_A if run_ix % 2 == 0 else ROW_B
         phone.capture(trace, seconds=8, tap_at=2.0, tap_xy=row)
     elif case == "scrub":
-        # Editor -> more menu -> note sheet History tab -> a version row
+        # Type one character first: with no versions yet, the autosave
+        # snapshots the text before the edit, so the demo note gains its
+        # first version (the bare bundle carries none). Then editor ->
+        # more menu -> "Note…" -> sheet History tab -> a version row
         # (opens the preview + compact banner track), then a long swipe
         # along the track under perfetto. Stage screencaps land beside the
         # trace so tap coordinates can be calibrated on the first run.
         phone.tap(TEXT_TAP)
         time.sleep(1.5)
+        phone.pixel_input("text", "x")
+        time.sleep(3.0)  # autosave debounce + snapshot of the pre-edit text
         phone.tap(SCRUB_MORE)
         time.sleep(1.2)
         phone.screencap(out_dir / f"scrub{run_ix + 1}-menu.png")
+        phone.tap(SCRUB_NOTE)
+        time.sleep(1.5)
+        phone.screencap(out_dir / f"scrub{run_ix + 1}-sheet.png")
         phone.tap(SCRUB_TAB)
         time.sleep(1.2)
         phone.screencap(out_dir / f"scrub{run_ix + 1}-history.png")
