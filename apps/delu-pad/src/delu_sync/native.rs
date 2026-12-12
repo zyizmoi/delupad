@@ -168,6 +168,13 @@ pub(crate) struct Native {
     pub(crate) delu_started_for: Option<PathBuf>,
     /// The server refused this device as removed (mockup section 8 panel).
     pub(crate) delu_removed: bool,
+    /// Terminal stop until the person toggles Delu Sync off and on: set when
+    /// the server reports this device removed, or the vault's version is
+    /// newer than this build understands. No rounds (and no signed requests)
+    /// run while set (M2).
+    pub(crate) delu_stopped: bool,
+    /// Consecutive failed rounds, for the retry backoff (reset on success).
+    pub(crate) delu_failures: u32,
 }
 
 /// How long the timer may sleep: until the next commit is due, or `None` for "until woken".

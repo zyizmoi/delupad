@@ -461,6 +461,18 @@ fn close_btn_icon(
         .into_any_element()
 }
 
+/// Per-row button with a unique id (L4: device rows must not share one).
+fn close_btn_id(cx: &mut Context<Workspace>, id: String, label: &'static str) -> AnyElement {
+    Button::ghost(id)
+        .sized(ButtonSize::Sm)
+        .label(label)
+        .on_click(cx.listener(|_w, _, _, cx| {
+            close();
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
 fn primary_btn(cx: &mut Context<Workspace>, id: &'static str, label: String) -> AnyElement {
     Button::primary(id)
         .sized(ButtonSize::Sm)
@@ -772,7 +784,7 @@ fn group_rows(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Vec<AnyE
                     .child("This device")
                     .into_any_element()
             } else {
-                close_btn(cx, "qa-remove-row", "Remove\u{2026}")
+                close_btn_id(cx, format!("qa-remove-{fp}"), "Remove\u{2026}")
             };
             rows.push(
                 crate::settings::row_named(
@@ -798,7 +810,7 @@ fn group_rows(screen: &str, d: &QaData, cx: &mut Context<Workspace>) -> Vec<AnyE
     } else {
         rows.push(row(
             "Add this device\u{2026}",
-            "Join a library that is already on Delu Sync, by QR or typed code.".into(),
+            "Join a library that is already on Delu Sync, by typed code.".into(),
             close_btn(cx, "qa-join-row", "Add this device\u{2026}"),
         ));
         rows.push(row(

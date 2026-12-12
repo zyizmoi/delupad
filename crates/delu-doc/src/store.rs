@@ -831,6 +831,10 @@ fn lock_file(path: &Path) -> Result<crate::vfs::File> {
 
 /// A held library write lock, from [`library_write_lock`]. Dropped (and the
 /// files unlocked) at scope end, like the lock a store write takes.
+#[allow(
+    dead_code,
+    reason = "RAII guard: the field is the lock itself, held by scope"
+)]
 pub struct LibraryWriteGuard(WriteLock);
 
 /// Takes this computer's write lock on the library at `root`: the same lock
