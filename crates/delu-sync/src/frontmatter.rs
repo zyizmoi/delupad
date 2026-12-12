@@ -186,8 +186,8 @@ pub(crate) fn merge(
         raw_of(ours, ours_layout),
         raw_of(theirs, theirs_layout),
     );
-    let mut keys: Vec<&str> = oe.iter().map(|e| e.key).collect();
-    for e in &te {
+    let mut keys: Vec<&str> = Vec::new();
+    for e in oe.iter().chain(te.iter()) {
         if !keys.contains(&e.key) {
             keys.push(e.key);
         }
@@ -195,6 +195,37 @@ pub(crate) fn merge(
     let (mut body, mut conflicts) = (String::new(), Vec::new());
     for key in keys {
         let (b, o, t) = (find(&be, key), find(&oe, key), find(&te, key));
+        // A duplicated key is one whole unit: merging key by key would write the
+        // first entry twice and drop the second (B10 C03-04). Keep every entry of
+        // ours for the key (theirs when ours deleted it) and report the conflict
+        // with all sides' entries for the key.
+        let dup = [&be, &oe, &te]
+            .iter()
+            .any(|es| es.iter().filter(|e| e.key == key).count() > 1);
+        if dup {
+            let all = |es: &[Entry<'_>]| {
+                es.iter()
+                    .filter(|e| e.key == key)
+                    .map(|e| e.text.trim_end())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            conflicts.push(KeyConflict {
+                key: key.to_string(),
+                base: all(&be),
+                ours: all(&oe),
+                theirs: all(&te),
+            });
+            let keep: &[Entry<'_>] = if oe.iter().any(|e| e.key == key) {
+                &oe
+            } else {
+                &te
+            };
+            for e in keep.iter().filter(|e| e.key == key) {
+                push_entry(&mut body, e);
+            }
+            continue;
+        }
         let (bt, ot, tt) = (b.map(|e| e.text), o.map(|e| e.text), t.map(|e| e.text));
         let chosen = if ot == tt || tt == bt {
             o
