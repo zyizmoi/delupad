@@ -240,17 +240,6 @@ impl Workspace {
         }
     }
 
-    /// The library folder the person is in: the top-level folder of the open note.
-    pub(crate) fn sync_library_root(&self) -> Option<PathBuf> {
-        let top = self
-            .current
-            .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
-            .map(|e| e.top.clone())
-            .or_else(|| self.store.top_folders().into_iter().next().map(|r| r.0))?;
-        self.store.top_path(&top)
-    }
-
     /// The folder that is synced, when sync is on and set up.
     fn sync_root(&self) -> Option<PathBuf> {
         let p = prefs::get();
@@ -622,17 +611,11 @@ impl Workspace {
                     .iter()
                     .filter(|c| c.kind == delu_git::ConflictKind::EditedAndDeleted)
                     .count();
-                let mut outcome = super::model::outcome_sentence(
+                let outcome = super::model::outcome_sentence(
                     report.clashes.len(),
                     binary_copies,
                     kept_after_delete,
                 );
-                if report.clashes.len() == 1 && binary_copies == 0 && kept_after_delete == 0 {
-                    outcome = format!(
-                        "Merged {} changed on two devices. Both versions kept in the note.",
-                        report.clashes[0]
-                    );
-                }
                 self.sync.outcome = if outcome.is_empty() {
                     None
                 } else {
@@ -908,8 +891,9 @@ impl Workspace {
         crate::history::clash_other_snapshot(&root.join(delu_doc::store::INTERNAL), id)
     }
 
-    /// Review entry (§7): open History on the open note's clash, previewing the
-    /// newest labelled snapshot (the other device's version snapped at apply).
+    /// Review entry (§7): open the clash pick view over the two snapshots
+    /// taken at sync time; without snapshots (a clash from another path),
+    /// fall back to History previewing the other side's snapshot.
     pub(crate) fn sync_review_merge(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else {
             return;
@@ -919,6 +903,13 @@ impl Workspace {
         }
         if !self.current_has_clash() {
             self.show_toast("No clash to review in this note.", cx);
+            return;
+        }
+        if self.clash_other_snapshot_for(&id).is_some()
+            && let Ok(live) = self.store.current_text(&id)
+            && let Some(pair) = delu_sync::find_clashes(&live).into_iter().next()
+        {
+            self.open_clash_pick(pair, window, cx);
             return;
         }
         self.open_history(&id, window, cx);

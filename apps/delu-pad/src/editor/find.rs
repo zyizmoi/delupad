@@ -26,6 +26,17 @@ pub struct Find {
     pub current: Option<usize>,
 }
 
+/// Whether a find hit at `r` in block `id` sits inside a clash pair
+/// (atomic pairs are invisible to find/replace, round-2 owner decision).
+fn hit_in_pair(core: &Core, id: BlockId, r: &Range<usize>) -> bool {
+    core.in_clash_pair_block(id)
+        && (core.inline_pair_ranges(id).is_empty()
+            || core
+                .inline_pair_ranges(id)
+                .iter()
+                .any(|pr| pr.start < r.end && r.start < pr.end))
+}
+
 /// The matching and replacing itself: `delu_doc::find`, which `delu replace-text` uses too.
 pub use delu_doc::find::{MAX_HITS, compile, expand_all, find_in, find_re, replace_in};
 
@@ -35,7 +46,12 @@ pub fn first_body_hit(core: &Core, q: &str) -> Option<(BlockId, Range<usize>)> {
     core.units()
         .iter()
         .filter(|u| u.text && u.id != TITLE)
-        .find_map(|u| Some((u.id, find_in(core.text_of(u.id)?, q).into_iter().next()?)))
+        .find_map(|u| {
+            find_in(core.text_of(u.id)?, q)
+                .into_iter()
+                .find(|r| !hit_in_pair(core, u.id, r))
+                .map(|r| (u.id, r))
+        })
 }
 
 /// The panel's width, and its buttons'; both grow with a longer label (#487: French
@@ -186,7 +202,11 @@ impl Editor {
                     None if old.regex => vec![],
                     None => find_in(t, &q),
                 };
-                matches.extend(hits.into_iter().map(|r| (u.id, r)));
+                matches.extend(
+                    hits.into_iter()
+                        .filter(|r| !hit_in_pair(&self.core, u.id, r))
+                        .map(|r| (u.id, r)),
+                );
             }
         }
         let capped = matches.len() > MAX_HITS;
@@ -336,7 +356,11 @@ impl Editor {
                     None if regex => vec![],
                     None => find_in(t, q),
                 };
-                out.extend(hits.into_iter().map(|r| (u.id, r)));
+                out.extend(
+                    hits.into_iter()
+                        .filter(|r| !hit_in_pair(&self.core, u.id, r))
+                        .map(|r| (u.id, r)),
+                );
             }
         }
         out.truncate(limit);
