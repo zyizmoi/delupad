@@ -1254,6 +1254,7 @@ impl Workspace {
             })
             .or_else(|| Some(scene.fit(self.gx.size.get(), 72.)));
         self.gx_open_note(&path, window, cx);
+        self.land_reset_editor(window, cx);
         if let Some(cam) = pre {
             let rel = cam.to_rel(self.gx_bounds());
             self.nav.set_graph_back_pos(rel, &path);
@@ -1264,6 +1265,45 @@ impl Workspace {
         });
     }
 
+    /// Slice 4 hand-off: the landed note shows the first screen the card
+    /// drew (scroll and caret back at the top, not where the note was left),
+    /// and on the phone the editor is not focused: zooming in is a reading
+    /// gesture, so it must not raise the keyboard (a tap in the text asks
+    /// for it). Desktop keeps the normal open focus, caret at the start.
+    /// Note the deviation is deliberate: a plain library open on Android
+    /// does focus the editor (open_focuses_editor), landing does not.
+    fn land_reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ed) = self.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.restore_top = Some((0, 0.));
+                if let Some(first) = e.core.doc.blocks.first() {
+                    let head = delu_doc::editor::core::Pos::new(first.id, 0);
+                    e.core.sel = delu_doc::editor::core::Selection { anchor: head, head };
+                }
+                cx.notify();
+            });
+        }
+        if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
+            self.dismiss_soft_keyboard(window, cx);
+            // The open's focus lands after this frame (it was set during
+            // render), so blur+dismiss again once it has: a synchronous blur
+            // here races the focus it means to drop and the IME still rises.
+            cx.defer_in(window, |w, window, cx| {
+                if window.focused(cx).is_some() {
+                    window.blur(cx);
+                }
+                w.dismiss_soft_keyboard(window, cx);
+            });
+        } else if let Some(ed) = self.editor.clone() {
+            // Desktop/web landing is typable at once (the mockup's landing
+            // frame shows the caret): the already-current open shortcut does
+            // not refocus, so land does it here.
+            let f = ed.read(cx).focus.clone();
+            if !f.is_focused(window) {
+                window.focus(&f, cx);
+            }
+        }
+    }
     fn gx_click(
         &mut self,
         node: Option<u32>,
