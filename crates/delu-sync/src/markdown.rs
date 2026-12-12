@@ -465,7 +465,28 @@ fn inserted_slice<'x>(
         .max()
         .map_or(0, |&x| end_of(x));
     let start = mapped.max(inserted);
-    let end = end_of(side_idx);
+    // Through the next aligned or inserted unit's start (or the text end), so
+    // the gap after this inserted unit travels with it (R3-M1).
+    let next = [
+        al.map
+            .iter()
+            .flatten()
+            .filter(|&&x| x > side_idx)
+            .min()
+            .copied(),
+        al.inserts
+            .iter()
+            .flatten()
+            .filter(|&&x| x > side_idx)
+            .min()
+            .copied(),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    let end = next
+        .and_then(|x| ranges.get(x))
+        .map_or(text.len(), |r| r.start);
     text.get(start..end).unwrap_or_default()
 }
 
@@ -529,27 +550,31 @@ fn align_merge(
             }
         }
         if pos < branges.len() {
-            let gap_start = if pos == 0 {
-                0
-            } else {
-                branges.get(pos - 1).map_or(0, |r| r.end)
-            };
-            out.push_str(
-                b.get(gap_start..branges.get(pos).map_or(b.len(), |r| r.start))
-                    .unwrap_or_default(),
-            );
             let b1 = slice_of(b, &branges[pos]);
             let o1 = aligned_slice(o, orngs, &ao.map[pos]);
             let t1 = aligned_slice(t, trngs, &at.map[pos]);
-            let start = out.len();
-            if o1 == t1 {
-                out.push_str(o1);
+            let (piece, subs): (String, Vec<SentenceClash>) = if o1 == t1 {
+                (o1.to_string(), Vec::new())
             } else if o1 == b1 {
-                out.push_str(t1);
+                (t1.to_string(), Vec::new())
             } else if t1 == b1 {
-                out.push_str(o1);
+                (o1.to_string(), Vec::new())
             } else {
-                let (piece, subs) = sub(b1, o1, t1);
+                sub(b1, o1, t1)
+            };
+            // A deleted block's gap dies with it: emit the base gap only
+            // when a piece actually lands here (R3-M1).
+            if !piece.is_empty() {
+                let gap_start = if pos == 0 {
+                    0
+                } else {
+                    branges.get(pos - 1).map_or(0, |r| r.end)
+                };
+                out.push_str(
+                    b.get(gap_start..branges.get(pos).map_or(b.len(), |r| r.start))
+                        .unwrap_or_default(),
+                );
+                let start = out.len();
                 out.push_str(&piece);
                 for s in subs {
                     spans.push(SentenceClash {
