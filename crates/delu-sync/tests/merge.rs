@@ -1731,3 +1731,20 @@ fn both_created_shared_heading_occurs_once() {
     assert!(found[0].first.contains("Alpha text."), "{}", out.text);
     assert!(found[0].second.contains("Beta text."), "{}", out.text);
 }
+
+#[test]
+fn empty_device_name_orders_by_text_bytes() {
+    // Fallback step 7: when either name is empty, byte order of the texts
+    // decides, so a device that knows the name and one that does not agree.
+    use delu_sync::find_clashes;
+    let base = "Start.\n";
+    let a = "Bravo.\n";
+    let b = "Alpha.\n";
+    let forward = merge_markdown(base, a, b, ("", "dev"));
+    let swapped = merge_markdown(base, b, a, ("dev", ""));
+    assert_eq!(forward, swapped);
+    let found = find_clashes(&forward.text);
+    assert_eq!(found.len(), 1, "{}", forward.text);
+    assert_eq!(found[0].first, "Alpha.");
+    assert_eq!(found[0].second, "Bravo.");
+}

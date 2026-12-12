@@ -17,7 +17,7 @@ pub(crate) enum Chunk<'a> {
 }
 
 /// One side's change: a base range replaced by a range of the new sequence.
-struct Hunk {
+pub(crate) struct Hunk {
     base: Range<usize>,
     new: Range<usize>,
 }
@@ -426,7 +426,7 @@ mod tests {
         // unchanged text with tiny edits merges, while genuinely huge middles
         // still refuse the quadratic diff.
         let big = "a ".repeat(crate::MAX_TOKENS);
-        let ours = big.replacen("a", "b", 1);
+        let ours = big.replacen('a', "b", 1);
         let theirs = format!("{}c ", "a ".repeat(crate::MAX_TOKENS - 1));
         assert!(
             merge_words(&big, &ours, &theirs, ("laptop", "phone")).is_some(),

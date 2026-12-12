@@ -55,6 +55,16 @@ impl MergeOutcome {
         }
     }
 }
+/// Whether `theirs` sorts first: by device name, or by the texts' bytes when
+/// the names are equal or either is empty (fallback step 7 — an unknown name
+/// must not order differently on a device that knows it).
+fn theirs_first(ours: &str, theirs: &str, names: (&str, &str)) -> bool {
+    if names.0.is_empty() || names.1.is_empty() {
+        theirs < ours
+    } else {
+        names.1 < names.0 || (names.0 == names.1 && theirs < ours)
+    }
+}
 
 /// Three-way merges a note: `base` is the last synced version, `ours` and `theirs` the two
 /// diverged edits.
@@ -90,9 +100,9 @@ pub fn merge_markdown(base: &str, ours: &str, theirs: &str, names: (&str, &str))
         return MergeOutcome::clean(theirs);
     }
     // Canonical order (§3.1): device-name order, byte order of the texts when
-    // the names are equal — so both devices compute the same merged file,
-    // clash spans included, whichever side each one passes first.
-    let swap = names.1 < names.0 || (names.0 == names.1 && theirs < ours);
+    // the names are equal or either is empty — so both devices compute the
+    // same merged file, clash spans included, whichever side each passes first.
+    let swap = theirs_first(ours, theirs, names);
     if swap {
         merge_same_eol(base, theirs, ours, (names.1, names.0))
     } else {
@@ -204,7 +214,7 @@ fn clash_property(entry: &str, eol: &str) -> String {
 /// order of the texts when the names are equal): the §4 form for non-Markdown
 /// text files, whose merged word pass found a clash.
 pub(crate) fn clash_pair_text(ours: &str, theirs: &str, names: (&str, &str)) -> String {
-    let (first, second) = if names.1 < names.0 || (names.0 == names.1 && theirs < ours) {
+    let (first, second) = if theirs_first(ours, theirs, names) {
         (theirs, ours)
     } else {
         (ours, theirs)
@@ -459,6 +469,10 @@ fn inserted_slice<'x>(
     text.get(start..end).unwrap_or_default()
 }
 
+/// One aligned triple's merge: merged piece plus its clash spans (ranges
+/// relative to the piece).
+type Submerge<'a> = &'a dyn Fn(&str, &str, &str) -> (String, Vec<SentenceClash>);
+
 /// Aligned merge over unit ranges (fallback spec §4 step 5): units align by
 /// the two pairwise diffs against the base, never by counting. Insertions at
 /// a position pair by index through the word merge (both kept, §3.3); each
@@ -473,7 +487,7 @@ fn align_merge(
     orngs: &[Range<usize>],
     trngs: &[Range<usize>],
     names: (&str, &str),
-    sub: &dyn Fn(&str, &str, &str) -> (String, Vec<SentenceClash>),
+    sub: Submerge<'_>,
 ) -> (String, Vec<SentenceClash>) {
     let bt: Vec<&str> = branges.iter().map(|r| slice_of(b, r)).collect();
     let ot: Vec<&str> = orngs.iter().map(|r| slice_of(o, r)).collect();
