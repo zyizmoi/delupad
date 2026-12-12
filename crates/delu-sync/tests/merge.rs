@@ -345,7 +345,7 @@ fn empty_and_tiny_inputs() {
     assert_eq!(out.conflicts.len(), 1, "{}", out.text);
     assert_eq!(
         out.text,
-        "<!-- delu-clash -->\na\n<!-- delu-clash-also -->\nb\n<!-- /delu-clash -->"
+        "<!-- delu-clash -->\na\n<!-- delu-clash-also -->\nb\n<!-- /delu-clash -->\n"
     );
     assert_eq!(
         clean("x", "x\n\ny", "z\n\nx".trim_start_matches("z\n\n")),
@@ -1712,4 +1712,22 @@ fn oracle_block_words_alternating_edits() {
         &theirs,
         &out,
     );
+}
+
+#[test]
+fn both_created_shared_heading_occurs_once() {
+    // P10 (fallback spec §3 empty base): shared blocks occur once; only the
+    // differing middle is paired.
+    use delu_sync::find_clashes;
+    let out = merge_markdown(
+        "",
+        "# Plan\n\nAlpha text.\n",
+        "# Plan\n\nBeta text.\n",
+        ("laptop", "phone"),
+    );
+    assert_eq!(out.text.matches("# Plan").count(), 1, "{}", out.text);
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert!(found[0].first.contains("Alpha text."), "{}", out.text);
+    assert!(found[0].second.contains("Beta text."), "{}", out.text);
 }

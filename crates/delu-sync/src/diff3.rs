@@ -71,7 +71,6 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Alignment {
         for k in 0..(h.base.start - bpos) {
             map[bpos + k] = vec![spos + k];
         }
-        spos += h.base.start - bpos;
         let blen = h.base.end - h.base.start;
         let nlen = h.new.end - h.new.start;
         if blen == nlen {

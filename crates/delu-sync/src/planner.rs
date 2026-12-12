@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::strategy::{MergeStrategy, classify, conflict_copy_name};
-use crate::{find_clashes, merge_annotation_logs, merge_format_files, merge_markdown, merge_words};
+use crate::{merge_annotation_logs, merge_format_files, merge_markdown};
 
 /// Which side of the three snapshots a text load belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -298,16 +298,12 @@ fn text_plan(
     theirs_s: &str,
     names: &PlannerNames<'_>,
 ) -> PathPlan {
-    let pair = (names.our_device, names.their_device);
-    let text = if base_s.is_empty() && !ours_s.is_empty() && !theirs_s.is_empty() {
-        crate::markdown::clash_pair_text(ours_s, theirs_s, pair)
-    } else {
-        match merge_words(base_s, ours_s, theirs_s, pair) {
-            Some(merged) => merged,
-            None => crate::markdown::clash_pair_text(ours_s, theirs_s, pair),
-        }
-    };
-    let clash_spans = find_clashes(&text);
+    let (text, clash_spans) = crate::markdown::narrow_lines(
+        base_s,
+        ours_s,
+        theirs_s,
+        (names.our_device, names.their_device),
+    );
     PathPlan {
         path: path.to_owned(),
         action: PlannedAction::Merged(text),
@@ -453,6 +449,64 @@ mod tests {
             other => panic!("expected clash merge, got {other:?}"),
         }
         assert_eq!(plans[0].clash_spans.len(), 1);
+    }
+
+    #[test]
+    fn text_file_narrowing_empty_base_and_distant_edits() {
+        // P11: empty base takes the shared prefix rule clean; P12: a large
+        // text file pairs only the overlapping lines.
+        let base = map(&[("a.txt", st("1"))]);
+        let ours = map(&[("a.txt", st("2"))]);
+        let theirs = map(&[("a.txt", st("3"))]);
+        let loader = MapLoader::new(&[
+            (Side::Base, "a.txt", ""),
+            (Side::Ours, "a.txt", "Mine.\n"),
+            (Side::Theirs, "a.txt", "Mine.\nYours.\n"),
+        ]);
+        let plans = plan_paths(&base, &ours, &theirs, &names(), &loader).unwrap();
+        assert_eq!(
+            plans[0].action,
+            PlannedAction::Merged("Mine.\nYours.\n".to_string())
+        );
+        assert!(
+            plans[0].clash_spans.is_empty(),
+            "{:?}",
+            plans[0].clash_spans
+        );
+
+        let line = |i: usize, w: &str| format!("l{i} {w} x\n");
+        let mk = |edits: &[(usize, &str)]| {
+            let mut lines: Vec<String> = (0..40_001).map(|i| line(i, "b")).collect();
+            for (i, w) in edits {
+                lines[*i] = line(*i, w);
+            }
+            lines.concat()
+        };
+        let (b_text, o_text, t_text) = (
+            mk(&[]),
+            mk(&[(0, "o0"), (40_000, "o9")]),
+            mk(&[(0, "t0"), (20_000, "t9")]),
+        );
+        let loader = MapLoader::new(&[
+            (Side::Base, "a.txt", &b_text),
+            (Side::Ours, "a.txt", &o_text),
+            (Side::Theirs, "a.txt", &t_text),
+        ]);
+        let plans = plan_paths(&base, &ours, &theirs, &names(), &loader).unwrap();
+        assert_eq!(plans[0].clash_spans.len(), 1, "{:?}", plans[0].clash_spans);
+        assert_eq!(plans[0].clash_spans[0].first, "l0 o0 x");
+        assert_eq!(plans[0].clash_spans[0].second, "l0 t0 x");
+        match &plans[0].action {
+            PlannedAction::Merged(text) => {
+                assert!(
+                    text.contains("l20000 t9 x"),
+                    "theirs distant edit kept clean"
+                );
+                assert!(text.contains("l40000 o9 x"), "ours distant edit kept clean");
+                assert_eq!(text.matches("l0 o0 x").count(), 1);
+            }
+            other => panic!("expected merged text, got {other:?}"),
+        }
     }
 
     #[test]

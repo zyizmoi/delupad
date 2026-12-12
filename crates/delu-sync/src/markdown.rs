@@ -215,6 +215,67 @@ pub(crate) fn clash_pair_text(ours: &str, theirs: &str, names: (&str, &str)) -> 
     clash_block(first, second, eol.as_str())
 }
 
+/// Line-level narrowing for non-Markdown text files (fallback spec §4/§5):
+/// lines align by diff against the base (empty base = pure insertions, shared
+/// lines once); an aligned line both sides changed merges by words or pairs
+/// alone. Returns the merged text and its clash spans.
+pub(crate) fn narrow_lines(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    names: (&str, &str),
+) -> (String, Vec<crate::resolve::ClashConflict>) {
+    let line_ranges = |s: &str| -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        let mut start = 0;
+        for (i, c) in s.char_indices() {
+            if c == '\n' {
+                ranges.push(start..i + 1);
+                start = i + 1;
+            }
+        }
+        if start < s.len() {
+            ranges.push(start..s.len());
+        }
+        ranges
+    };
+    let sub = |b1: &str, o1: &str, t1: &str| -> (String, Vec<SentenceClash>) {
+        if let Some(merged) = merge_words(b1, o1, t1, names) {
+            return (merged, Vec::new());
+        }
+        let text = clash_pair_text(o1, t1, names);
+        let spans = crate::find_clashes(&text)
+            .into_iter()
+            .map(|c| SentenceClash {
+                range: c.range,
+                base: break_trimmed(b1).to_string(),
+                first: c.first,
+                second: c.second,
+            })
+            .collect();
+        (text, spans)
+    };
+    let (text, spans) = align_merge(
+        base,
+        ours,
+        theirs,
+        &line_ranges(base),
+        &line_ranges(ours),
+        &line_ranges(theirs),
+        names,
+        &sub,
+    );
+    let clash_spans = spans
+        .into_iter()
+        .map(|s| crate::resolve::ClashConflict {
+            first: s.first,
+            second: s.second,
+            range: s.range,
+        })
+        .collect();
+    (text, clash_spans)
+}
+
 /// Byte ranges of the sentences in `text`: a sentence ends at `.`, `!`, `?` or
 /// `。` followed by whitespace or the end of the text (the rule `pick` groups
 /// by). Ranges exclude the whitespace between sentences.
@@ -754,15 +815,77 @@ fn empty_base_clash(
     let eol = Eol::before(text, text.len())
         .or_else(|| first_eol(&o_body).or_else(|| first_eol(&t_body)))
         .unwrap_or(body_eol);
-    let start = text.len();
-    text.push_str(&clash_block(&o_body, &t_body, eol.as_str()));
-    conflicts.push(ConflictRegion {
-        location: ConflictLocation::Body,
-        base: String::new(),
-        ours: break_trimmed(&o_body).to_string(),
-        theirs: break_trimmed(&t_body).to_string(),
-        range: start..text.len(),
-    });
+    // Trim common blocks (§3 empty base): shared prefix/suffix blocks occur
+    // once; only the differing middle pairs (or takes clean when one-sided).
+    let (ot, tt) = (break_trimmed(&o_body), break_trimmed(&t_body));
+    let (od, td) = (delu_md::parse(ot), delu_md::parse(tt));
+    let (ob, tb) = (od.blocks(), td.blocks());
+    let pre = ob
+        .iter()
+        .zip(tb.iter())
+        .take_while(|(x, y)| slice_of(ot, &x.range) == slice_of(tt, &y.range))
+        .count();
+    let suf = ob
+        .iter()
+        .rev()
+        .zip(tb.iter().rev())
+        .take_while(|(x, y)| slice_of(ot, &x.range) == slice_of(tt, &y.range))
+        .count()
+        .min(ob.len() - pre)
+        .min(tb.len() - pre);
+    let o_pre_end = if pre == 0 {
+        0
+    } else {
+        ob.get(pre - 1).map_or(0, |b| b.range.end)
+    };
+    let t_pre_end = if pre == 0 {
+        0
+    } else {
+        tb.get(pre - 1).map_or(0, |b| b.range.end)
+    };
+    let o_suf_start = if suf == 0 {
+        ot.len()
+    } else {
+        ob.get(ob.len() - suf).map_or(ot.len(), |b| b.range.start)
+    };
+    let t_suf_start = if suf == 0 {
+        tt.len()
+    } else {
+        tb.get(tb.len() - suf).map_or(tt.len(), |b| b.range.start)
+    };
+    text.push_str(ot.get(..o_pre_end).unwrap_or_default());
+    let (o_mid, t_mid) = (
+        ot.get(o_pre_end..o_suf_start).unwrap_or_default(),
+        tt.get(t_pre_end..t_suf_start).unwrap_or_default(),
+    );
+    let (o_trim, t_trim) = (break_trimmed(o_mid), break_trimmed(t_mid));
+    if o_trim.is_empty() && t_trim.is_empty() {
+        // Identical bodies: the prefix already carries everything.
+    } else if o_trim.is_empty() {
+        text.push_str(t_mid);
+    } else if t_trim.is_empty() {
+        text.push_str(o_mid);
+    } else {
+        let gap: String = leading_ws(o_mid)
+            .chars()
+            .filter(|c| matches!(c, '\n' | '\r'))
+            .collect();
+        text.push_str(&gap);
+        let start = text.len();
+        text.push_str(&clash_block(o_mid, t_mid, eol.as_str()));
+        conflicts.push(ConflictRegion {
+            location: ConflictLocation::Body,
+            base: String::new(),
+            ours: o_trim.to_string(),
+            theirs: t_trim.to_string(),
+            range: start..text.len(),
+        });
+    }
+    text.push_str(ot.get(o_suf_start..).unwrap_or_default());
+    if suf == 0 {
+        let trail_len = o_body.len() - o_body.trim_end_matches(['\r', '\n']).len();
+        text.push_str(&o_body[o_body.len() - trail_len..]);
+    }
     true
 }
 
