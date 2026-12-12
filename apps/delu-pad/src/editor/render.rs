@@ -1043,6 +1043,49 @@ impl R<'_> {
         col
     }
 
+    /// History scrub whole-block crossfade (spec section 1.2): a block that
+    /// does not blend through the text element (table, image, math, a text
+    /// block with an inline object) paints its older self over the new at
+    /// complementary alpha, both built by the normal dispatch above — no
+    /// second shaping path, nothing reshaped per frame. One-sided blocks
+    /// fade in or out. The layout height stays the new block's.
+    fn whole_scrub_wrap(
+        &self,
+        b: &Block,
+        siblings: &[Block],
+        idx: usize,
+        env: Env,
+        content: AnyElement,
+        cx: &mut Context<Editor>,
+    ) -> AnyElement {
+        if self.ghost {
+            return content;
+        }
+        let Some(sm) = self.ed.scrub_morph.as_ref() else {
+            return content;
+        };
+        let Some(whole) = sm.whole.get(&b.id) else {
+            return content;
+        };
+        let t = sm.t.clamp(0., 1.);
+        match whole {
+            super::view::WholeScrub::Crossfade(old) => {
+                let old_el = self.block(old, siblings, idx, env, cx);
+                div()
+                    .id(("scrub-whole", b.id.0))
+                    .debug_selector(|| "scrub-whole".to_owned())
+                    .relative()
+                    .child(content)
+                    .child(div().absolute().inset_0().opacity(1. - t).child(old_el))
+                    .into_any_element()
+            }
+            super::view::WholeScrub::FadeIn => div().opacity(t).child(content).into_any_element(),
+            super::view::WholeScrub::FadeOut => {
+                div().opacity(1. - t).child(content).into_any_element()
+            }
+        }
+    }
+
     pub(super) fn block(
         &self,
         b: &Block,
@@ -1215,6 +1258,7 @@ impl R<'_> {
                 ))
                 .into_any_element(),
         };
+        let content = self.whole_scrub_wrap(b, siblings, idx, env, content, cx);
         let atomic_sel = !self.ghost
             && !b.kind.has_text()
             && !b.kind.is_container()
@@ -3892,6 +3936,7 @@ impl R<'_> {
                 ))
                 .into_any_element(),
         };
+        let content = self.whole_scrub_wrap(b, siblings, idx, env, content, cx);
         let atomic_sel = !self.ghost
             && !b.kind.has_text()
             && !b.kind.is_container()
