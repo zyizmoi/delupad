@@ -119,6 +119,36 @@ fn section2_consent_and_section9_gated(cx: &mut TestAppContext) {
     close(&ws, cx);
 }
 
+/// H1 regression: after Delete vault on server, Turn on must not dead-end —
+/// with no session to cancel with (purge already final), it clears the dead
+/// vault binding and reaches the consent sheet for a fresh vault.
+#[gpui::test]
+fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(false, &root);
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_deleting = true;
+        p.delu_server_own = "https://sync.example.com".into();
+    });
+    open_page(&ws, cx, "settings", false);
+    draw(cx, &ws, (1100., 820.));
+    ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
+    cx.run_until_parked();
+    let after = crate::delu_sync::prefs::get();
+    assert!(
+        !after.delu_deleting,
+        "turning on after delete must clear the deleting state (vault binding kept: {:?})",
+        after.delu_vault_id
+    );
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "after-delete turn-on consent sheet");
+    close(&ws, cx);
+}
+
 /// Section 3: the recovery key, shown once (unticked and ticked).
 #[gpui::test]
 fn section3_recovery_key(cx: &mut TestAppContext) {

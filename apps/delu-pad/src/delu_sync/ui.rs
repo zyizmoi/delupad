@@ -196,7 +196,10 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
     );
     subs.push(
         cx.subscribe(&delu_server_own, |w, f, ev: &TextFieldEvent, cx| {
-            if matches!(ev, TextFieldEvent::Changed) {
+            // Saved on Submit only (M3): a half-typed address must never become
+            // the origin a round signs for. While a vault is bound the field
+            // is not shown at all (read-only effective origin instead).
+            if matches!(ev, TextFieldEvent::Submit) {
                 let t = f.read(cx).text.trim().to_owned();
                 let _ = prefs::update(|p| p.delu_server_own = t);
                 w.sync_poke();

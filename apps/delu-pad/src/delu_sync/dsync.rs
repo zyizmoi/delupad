@@ -26,8 +26,8 @@ use delu_crypt::{
 };
 use delu_native::{FsVault, OsRandomSource, SystemClock};
 use delu_ports::{
-    Clock, HttpClient, HttpMethod, HttpRequest, PortError, PortFuture, RandomSource, SecretStore,
-    SyncStateStore,
+    Clock, HttpClient, HttpMethod, HttpRequest, Meta, PortError, PortFuture, RandomSource,
+    SecretStore, SyncStateStore, Vault, VaultPath,
 };
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
 use delu_sync::engine::{HistoryHook, RoundReport, SyncEngine};
@@ -123,6 +123,101 @@ impl SyncStateStore for FileSyncStateStore {
                 Err(e) => Err(PortError::Io(e.to_string())),
             });
         Box::pin(std::future::ready(result))
+    }
+}
+
+/// The library folders as a [`Vault`] whose guarded writes hold the editor's
+/// write lock (sync-protocol section 7.4 RC4): the hash check and the rename
+/// happen inside `delu_doc::store::library_write_lock`, the same lock files
+/// an editor save takes in `begin_write`, so a sync apply can never overwrite
+/// a buffer the editor is saving at the same moment. The plain append/write
+/// paths are the engine's own (sealed once, then applied guarded); only the
+/// guarded pair overrides.
+pub(crate) struct EditorLockedVault {
+    inner: FsVault,
+    root: PathBuf,
+}
+
+impl EditorLockedVault {
+    pub(crate) fn new(inner: FsVault, root: PathBuf) -> Self {
+        Self { inner, root }
+    }
+
+    fn editor_guard(&self) -> Result<delu_doc::store::LibraryWriteGuard, PortError> {
+        delu_doc::store::library_write_lock(&self.root).map_err(|e| PortError::Io(e.to_string()))
+    }
+}
+
+impl Vault for EditorLockedVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        self.inner.list(prefix)
+    }
+
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        self.inner.read(path)
+    }
+
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.write(path, bytes)
+    }
+
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.append(path, bytes)
+    }
+
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.remove(path)
+    }
+
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        self.inner.rename(from, to)
+    }
+
+    fn stat<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Meta, PortError>> {
+        self.inner.stat(path)
+    }
+
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>>
+    where
+        Self: Sync,
+    {
+        Box::pin(async move {
+            let _guard = self.editor_guard()?;
+            self.inner
+                .write_if_unchanged(path, expected_hash, bytes)
+                .await
+        })
+    }
+
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>>
+    where
+        Self: Sync,
+    {
+        Box::pin(async move {
+            let _guard = self.editor_guard()?;
+            self.inner.remove_if_unchanged(path, expected_hash).await
+        })
     }
 }
 
@@ -378,8 +473,11 @@ pub(crate) async fn run_round(
         .ok()
         .flatten()
         .ok_or(delu_sync::engine::EngineError::BadState)?;
-    let vault = FsVault::open(root)
-        .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?;
+    let vault = EditorLockedVault::new(
+        FsVault::open(root)
+            .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?,
+        root.to_path_buf(),
+    );
     let state = FileSyncStateStore::new();
     let history = AppHistory::open(root);
     let mut engine = SyncEngine::new(
@@ -657,6 +755,88 @@ mod tests {
         let text = id.to_string();
         let spaced = format!("{} {}", &text[..8], &text[8..]);
         assert_eq!(parse_vault_id(&spaced).expect("parse"), id);
+    }
+
+    /// RC4 (H2): a guarded apply waits for the editor's write lock, then
+    /// refuses as Changed because the editor saved newer bytes meanwhile —
+    /// it can never overwrite an open buffer mid-save.
+    #[test]
+    fn guarded_write_waits_for_editor_lock_then_refuses_stale() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use delu_ports::{Vault as _, VaultPath};
+
+        use super::EditorLockedVault;
+
+        let dir = std::env::temp_dir().join(format!("delu-editor-lock-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let vault = FsVault::open(&dir).expect("vault");
+        let path = VaultPath::new("Plan.md").expect("path");
+        futures::executor::block_on(vault.write(&path, b"v1")).expect("write v1");
+        let hash_of = |bytes: &[u8]| -> String {
+            use sha2::{Digest, Sha256};
+            use std::fmt::Write as _;
+            let digest = Sha256::digest(bytes);
+            let mut out = String::with_capacity(64);
+            for b in digest {
+                let _ = write!(out, "{b:02x}");
+            }
+            out
+        };
+        let hash_v1 = hash_of(b"v1");
+        // The editor holds the library write lock (as in begin_write).
+        let editor_guard = delu_doc::store::library_write_lock(&dir).expect("editor lock");
+
+        let (tx, rx) = mpsc::channel();
+        let dir_in_thread = dir.clone();
+        let path_in_thread = path.clone();
+        let handle = std::thread::spawn(move || {
+            let locked = EditorLockedVault::new(
+                FsVault::open(&dir_in_thread).expect("vault in thread"),
+                dir_in_thread,
+            );
+            let result = futures::executor::block_on(locked.write_if_unchanged(
+                &path_in_thread,
+                &hash_v1,
+                b"merged",
+            ));
+            let _ = tx.send(result.is_ok());
+        });
+
+        // Blocked on the editor lock: no completion while it is held.
+        assert!(
+            rx.recv_timeout(Duration::from_millis(400)).is_err(),
+            "guarded write must wait for the editor lock"
+        );
+
+        // The editor saves newer bytes under the lock.
+        std::fs::write(dir.join("Plan.md"), b"editor v2").expect("editor save");
+        drop(editor_guard);
+
+        let applied = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("guarded write finishes after release");
+        handle.join().expect("thread");
+        assert!(
+            !applied,
+            "stale guarded write must refuse after the editor save"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("Plan.md")).expect("read back"),
+            b"editor v2",
+            "editor bytes survive"
+        );
+
+        // A guarded write carrying the current hash still applies cleanly.
+        let locked = EditorLockedVault::new(FsVault::open(&dir).expect("vault"), dir.clone());
+        let hash_v2 = hash_of(&futures::executor::block_on(locked.read(&path)).expect("read v2"));
+        futures::executor::block_on(locked.write_if_unchanged(&path, &hash_v2, b"merged"))
+            .expect("fresh guarded write applies");
+        assert_eq!(
+            futures::executor::block_on(locked.read(&path)).expect("read merged"),
+            b"merged"
+        );
     }
 }
 

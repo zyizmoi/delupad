@@ -117,6 +117,41 @@ fn callout(lines: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
+/// The effective server shown read-only (H3): the hosted origin prefilled, or
+/// the origin this vault is bound to (M3) — a bordered box like the field it
+/// replaces, so the mockup's filled-in server is what the person sees.
+fn server_text_control(origin: &str, width: f32) -> AnyElement {
+    div()
+        .w(px(width))
+        .h(px(28.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(delu::color(Token::Rule))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .font_family(crate::theme::MONO_FONT)
+                .text_size(px(12.5))
+                .text_color(delu::color(Token::Ink))
+                .child(origin.to_owned()),
+        )
+        .into_any_element()
+}
+
+/// The server control for the group row and the join/recover forms: read-only
+/// text while a vault is bound or the hosted default applies; the editable
+/// own-server field only before enrolment with a custom server typed.
+fn dsync_server_control(ui: &SyncUi, id: &'static str, width: f32) -> AnyElement {
+    let p = prefs::get();
+    if !p.delu_vault_origin.trim().is_empty() || p.delu_server_own.trim().is_empty() {
+        server_text_control(&p.delu_server_origin(), width)
+    } else {
+        field(id, &ui.delu_server_own, width).into_any_element()
+    }
+}
+
 /// One Delu Sync sheet (mockup sections 2-9) as a dialog: title, description,
 /// body and footer, drawn by `dsync_overlay` over a scrim on desktop and as a
 /// bottom sheet on the phone — the app's existing modal components.
@@ -136,6 +171,13 @@ fn enabled_for_root(p: &prefs::SyncPrefs, root: &std::path::Path) -> bool {
 
 fn git_on_for(p: &prefs::SyncPrefs, root: &std::path::Path) -> bool {
     p.enabled && !p.root.is_empty() && p.root == root.to_string_lossy()
+}
+
+/// Outcome of turning on while a vault deletion is in grace (H1).
+enum AfterDelete {
+    Resumed,
+    Fresh,
+    Failed(DeluFailure),
 }
 
 impl Workspace {
@@ -199,7 +241,6 @@ impl Workspace {
         let ui = cx.global::<SyncUi>();
         let (sheet, advanced_open, editing_secret) =
             (ui.sheet, ui.advanced_open, ui.editing_secret);
-        let server_own_f = ui.delu_server_own.clone();
         let secret_f = ui.delu_secret.clone();
         let device_f = ui.device.clone();
         let devices = ui.devices.clone();
@@ -247,7 +288,10 @@ impl Workspace {
                 ),
             ));
         }
-        let server_desc = if p.delu_is_hosted() {
+        let server_desc = if !p.delu_vault_origin.trim().is_empty() {
+            "This library is bound to this server. Turning Delu Sync off does not change it; delete the vault on the server to start on another."
+                .to_owned()
+        } else if p.delu_is_hosted() {
             "Ours, filled in for you. Nothing is sent until you turn Delu Sync on.".to_owned()
         } else {
             "Your own server receives encrypted blobs with random names, sizes and times \u{2014} never file names or words.".to_owned()
@@ -255,7 +299,7 @@ impl Workspace {
         rows.push(super::ui::row_pub(
             "Delu Sync server",
             server_desc,
-            field("delu-server-shown", &server_own_f, 280.),
+            dsync_server_control(ui, "delu-server-shown", 280.),
         ));
         rows.push(super::ui::row_pub(
             "This device's name",
@@ -442,8 +486,8 @@ impl Workspace {
         if advanced_open {
             rows.push(super::ui::row_pub(
                 "Use your own server",
-                format!("Type your own server's https address to use it instead of ours. Leave empty to use our hosted server, {host}."),
-                field("delu-server-own", &server_own_f, 280.),
+                format!("Type your own server's https address to use it instead of ours, then press Enter to save it. Leave empty to use our hosted server, {host}."),
+                dsync_server_control(ui, "delu-server-own", 280.),
             ));
             let secret_control = if editing_secret {
                 field("delu-secret", &secret_f, 280.).into_any_element()
@@ -891,7 +935,7 @@ impl Workspace {
                 alert: false,
                 body: vec![
                     dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
-                    field("delu-join-server", &ui.delu_server_own.clone(), 420.).into_any_element(),
+                    dsync_server_control(ui, "delu-join-server", 420.),
                     dim("Vault ID \u{b7} from the other device's screen").into_any_element(),
                     field("delu-join-vault", &ui.delu_vault.clone(), 420.).into_any_element(),
                     dim("Pairing ID \u{b7} from the other device's screen").into_any_element(),
@@ -956,7 +1000,7 @@ impl Workspace {
                 alert: false,
                 body: vec![
                     dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
-                    field("delu-rec-server", &ui.delu_server_own.clone(), 420.).into_any_element(),
+                    dsync_server_control(ui, "delu-rec-server", 420.),
                     dim("Vault ID").into_any_element(),
                     field("delu-rec-vault", &ui.delu_vault.clone(), 420.).into_any_element(),
                     dim("Recovery key").into_any_element(),
@@ -1034,6 +1078,13 @@ impl Workspace {
             return;
         };
         let p = prefs::get();
+        if p.delu_deleting
+            && !p.delu_vault_id.trim().is_empty()
+            && p.delu_root == root.to_string_lossy()
+        {
+            self.dsync_turn_on_after_delete(cx);
+            return;
+        }
         if !p.delu_vault_id.trim().is_empty() && p.delu_root == root.to_string_lossy() {
             let _ = prefs::update(|q| q.delu_enabled = true);
             self.sync.native.delu_removed = false;
@@ -1061,6 +1112,124 @@ impl Workspace {
             DeluSheet::Consent
         };
         cx.notify();
+    }
+
+    /// Turn on while a vault deletion is in its grace: cancel the deletion
+    /// and resume if the vault still exists; if it is already gone (purged,
+    /// or this device can no longer sign for it), clear the dead binding and
+    /// fall through to the consent/gated flow for a fresh vault (H1).
+    fn dsync_turn_on_after_delete(&mut self, cx: &mut Context<Self>) {
+        let p = prefs::get();
+        let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
+            self.dsync_finish_delete_gone(cx);
+            return;
+        };
+        if cx.global::<SyncUi>().busy {
+            return;
+        }
+        cx.global_mut::<SyncUi>().busy = true;
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc();
+        let config = self.dsync_config(None);
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut rng = OsRandomSource;
+                    let mut client = match Client::try_new(
+                        ports.http.as_ref(),
+                        secrets.as_ref(),
+                        &ports.clock,
+                        config.clone(),
+                        &mut rng,
+                    ) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            return AfterDelete::Failed(super::dsync::failure_of_client(&e, false));
+                        }
+                    };
+                    match client.load_session(vault_id).await {
+                        Ok(Some(session)) => match super::dsync::cancel_delete(
+                            &ports,
+                            &session.identity,
+                            &config,
+                            vault_id,
+                        )
+                        .await
+                        {
+                            Ok(()) => AfterDelete::Resumed,
+                            Err(DeluFailure::Expired) | Err(DeluFailure::Revoked) => {
+                                AfterDelete::Fresh
+                            }
+                            Err(f @ DeluFailure::Other(_)) => {
+                                if f.sentence(&prefs::get().delu_host())
+                                    .contains("vault_not_found")
+                                {
+                                    AfterDelete::Fresh
+                                } else {
+                                    AfterDelete::Failed(f)
+                                }
+                            }
+                            Err(f) => AfterDelete::Failed(f),
+                        },
+                        // No local session: nothing can sign a cancel (evicted
+                        // keys, restored prefs). The vault is unreachable from
+                        // here either way — start fresh.
+                        Ok(None) | Err(_) => AfterDelete::Fresh,
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                cx.global_mut::<SyncUi>().busy = false;
+                match outcome {
+                    AfterDelete::Resumed => {
+                        let _ = prefs::update(|q| {
+                            q.delu_deleting = false;
+                            q.delu_enabled = true;
+                        });
+                        w.sync.native.delu_removed = false;
+                        w.sync
+                            .native
+                            .delu_debounce
+                            .edited(crate::time::now_ms().saturating_sub(delu_git::COMMIT_IDLE_MS));
+                        w.sync_poke();
+                        cx.notify();
+                    }
+                    AfterDelete::Fresh => {
+                        w.dsync_finish_delete_gone(cx);
+                    }
+                    AfterDelete::Failed(f) => {
+                        w.show_toast_kind(
+                            crate::ui::ToastKind::Error,
+                            &f.sentence(&prefs::get().delu_host()),
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Clears a dead vault binding (purged server-side, or unreachable from
+    /// this device): the next Turn on starts fresh.
+    fn dsync_clear_dead_vault(&mut self) {
+        let _ = prefs::update(|q| {
+            q.delu_deleting = false;
+            q.delu_enabled = false;
+            q.delu_vault_id = String::new();
+            q.delu_root = String::new();
+            q.delu_vault_origin = String::new();
+        });
+    }
+
+    /// The deleted vault is gone for good: clear its binding and fall through
+    /// to the consent flow for a fresh vault.
+    pub(crate) fn dsync_finish_delete_gone(&mut self, cx: &mut Context<Self>) {
+        self.dsync_clear_dead_vault();
+        self.dsync_turn_on_begin(cx);
     }
 
     fn dsync_consent_confirm(&mut self, cx: &mut Context<Self>) {
@@ -1167,12 +1336,14 @@ impl Workspace {
                         ui.kept_recovery = false;
                         ui.sheet = DeluSheet::None;
                         let root = w.sync_library_root();
+                        let origin = prefs::get().delu_server_origin();
                         let _ = prefs::update(|q| {
                             q.delu_enabled = true;
                             if let Some(r) = &root {
                                 q.delu_root = r.to_string_lossy().into_owned();
                             }
                             q.delu_vault_id = vault_id.to_string();
+                            q.delu_vault_origin = origin;
                         });
                         w.sync.native.delu_failed = None;
                         w.sync.native.delu_removed = false;
@@ -2109,12 +2280,14 @@ impl Workspace {
                             ui.join_phase = JoinPhase::Done;
                             cx.notify();
                             let root = w.sync_library_root();
+                            let origin = prefs::get().delu_server_origin();
                             let _ = prefs::update(|q| {
                                 q.delu_enabled = true;
                                 if let Some(r) = &root {
                                     q.delu_root = r.to_string_lossy().into_owned();
                                 }
                                 q.delu_vault_id = vault_id.to_string();
+                                q.delu_vault_origin = origin;
                             });
                             w.dsync_refresh_devices(cx);
                             w.dsync_run(cx);
@@ -2212,12 +2385,14 @@ impl Workspace {
                     recovery_f.update(cx, |f, cx| f.set_text("", cx));
                     cx.notify();
                     let root = w.sync_library_root();
+                    let origin = prefs::get().delu_server_origin();
                     let _ = prefs::update(|q| {
                         q.delu_enabled = true;
                         if let Some(r) = &root {
                             q.delu_root = r.to_string_lossy().into_owned();
                         }
                         q.delu_vault_id = session.vault_id.to_string();
+                        q.delu_vault_origin = origin;
                     });
                     w.dsync_refresh_devices(cx);
                     w.dsync_run(cx);
@@ -2364,7 +2539,14 @@ impl Workspace {
 
     fn dsync_cancel_delete(&mut self, cx: &mut Context<Self>) {
         let p = prefs::get();
+        if p.delu_vault_id.trim().is_empty() {
+            self.dsync_clear_dead_vault();
+            cx.notify();
+            return;
+        }
         let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
+            self.dsync_clear_dead_vault();
+            cx.notify();
             return;
         };
         let ports = self.dsync_ports();
@@ -2394,11 +2576,24 @@ impl Workspace {
                     let _ = prefs::update(|q| q.delu_deleting = false);
                     cx.notify();
                 }
-                Err(f) => w.show_toast_kind(
-                    crate::ui::ToastKind::Error,
-                    &f.sentence(&prefs::get().delu_host()),
-                    cx,
-                ),
+                Err(f) => {
+                    let gone = matches!(f, DeluFailure::Expired | DeluFailure::Revoked)
+                        || f.sentence("").contains("vault_not_found");
+                    if gone {
+                        w.dsync_clear_dead_vault();
+                        w.show_toast(
+                            "The vault is already gone from the server. Turn Delu Sync on to start a new one.",
+                            cx,
+                        );
+                        cx.notify();
+                    } else {
+                        w.show_toast_kind(
+                            crate::ui::ToastKind::Error,
+                            &f.sentence(&prefs::get().delu_host()),
+                            cx,
+                        );
+                    }
+                }
             });
         })
         .detach();
