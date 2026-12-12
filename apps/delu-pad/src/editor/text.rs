@@ -127,6 +127,128 @@ pub struct TextLayout {
     pub total_rows: usize,
     /// Per hard line: first row, top, height, rows, uniform.
     line_rows: Rc<Vec<LineRows>>,
+    /// The History scrub morph side data of this layout (slice 2): the blend
+    /// table and the older side's shaped lines. `None` unless this block
+    /// blends between two versions.
+    pub morph: Option<Rc<MorphPrepared>>,
+}
+
+/// The older side of a scrub blend, shaped beside this block's own text: the
+/// morph table both sides' places came from, and the older lines to paint
+/// (cut words and the crossfade). Carried by the layout cache with the block.
+pub struct MorphPrepared {
+    pub block: super::version_morph::MorphBlock,
+    pub old_lines: Vec<super::version_morph::PreparedLine>,
+}
+
+impl TextLayout {
+    /// This layout's blend heights (older, newer), for the scrub anchor's
+    /// scroll compensation in the editor renderer.
+    pub fn morph_heights(&self) -> Option<(Pixels, Pixels)> {
+        self.morph.as_ref().map(|m| (m.block.h_old, m.block.h_new))
+    }
+}
+
+/// The height a measured layout reports for blend `m.t`: the lerped morph
+/// height when this layout carries a morph table, else its own height.
+fn morph_height(p: &Prepared, m: Option<&MorphPaint>) -> Pixels {
+    match (m, &p.morph) {
+        (Some(m), Some(mp)) => super::version_morph::frame(&mp.block, m.t).height,
+        _ => p.height,
+    }
+}
+
+/// Builds the morph side data for one element layout (slice 2): places for
+/// both shapings at this width, then the blend table. The element's own
+/// lines are the newer side (the older side for `Closes`); `Changed` shapes
+/// the older text again with this element's look. Word eligibility is the
+/// caller's `words` plus the glyph-flow caps (`stream_glyphs_for`) on both
+/// shapings; past them the table crossfades whole.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one morph table per block layout; each input is a shaping fact"
+)]
+fn build_morph_prepared(
+    id: BlockId,
+    m: &MorphPaint,
+    element_text: Option<&RichText>,
+    new_text: &str,
+    prepared: &Prepared,
+    spec: &TextSpec,
+    font_size: Pixels,
+    wrap_width: Option<Pixels>,
+    window: &Window,
+) -> Option<Rc<MorphPrepared>> {
+    use super::reflow_anim::stream_glyphs_for;
+    use super::version_morph::{build, prepare_side};
+    let lh = prepared.line_height;
+    let (own_places, _own_h, own_glyphs) =
+        super::version_morph::side_places(new_text, &prepared.lines, lh);
+    let eligible =
+        |text: &str, places: usize, glyphs: usize| stream_glyphs_for(text, places, glyphs);
+    let (block, old_lines) = match &m.side {
+        MorphSide::Changed(old) => {
+            let runs = build_runs(old, spec, None, None);
+            let shaped = window
+                .text_system()
+                .shape_text(old.text.clone().into(), font_size, &runs, wrap_width, None)
+                .unwrap_or_default()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let (old_lines, old_places, h_old, old_glyphs) =
+                prepare_side(old.text.as_str(), shaped, lh);
+            let words = m.words
+                && eligible(old.text.as_str(), old_places.len(), old_glyphs)
+                && eligible(new_text, own_places.len(), own_glyphs);
+            (
+                build(
+                    id,
+                    Some(old.text.as_str()),
+                    Some(new_text),
+                    &old_places,
+                    &own_places,
+                    h_old,
+                    prepared.height,
+                    words,
+                ),
+                old_lines,
+            )
+        }
+        MorphSide::Opens => {
+            let words = m.words && eligible(new_text, own_places.len(), own_glyphs);
+            (
+                build(
+                    id,
+                    None,
+                    Some(new_text),
+                    &[],
+                    &own_places,
+                    px(0.),
+                    prepared.height,
+                    words,
+                ),
+                Vec::new(),
+            )
+        }
+        MorphSide::Closes => {
+            let _ = element_text;
+            let words = m.words && eligible(new_text, own_places.len(), own_glyphs);
+            (
+                build(
+                    id,
+                    Some(new_text),
+                    None,
+                    &own_places,
+                    &[],
+                    prepared.height,
+                    px(0.),
+                    words,
+                ),
+                Vec::new(),
+            )
+        }
+    };
+    Some(Rc::new(MorphPrepared { block, old_lines }))
 }
 
 impl TextLayout {
@@ -917,6 +1039,30 @@ pub struct TitleTravelPaint {
     pub line: Rc<RefCell<Option<gpui::ShapedLine>>>,
 }
 
+/// Which side of a History scrub blend this element's block is on
+/// (docs/plans/history-scrub.md slice 2).
+#[derive(Clone, Debug)]
+pub enum MorphSide {
+    /// In both versions with different text: the element shows the new
+    /// text; the older text shapes beside it.
+    Changed(RichText),
+    /// Only in the newer version: the element's text opens.
+    Opens,
+    /// Only in the older version: the element's text closes.
+    Closes,
+}
+
+/// A History scrub blend on this element: its side, whether words may
+/// slide (`words`, else the block crossfades whole), and the blend `t`
+/// (0 is the older version, 1 the newer). The measured layout builds the
+/// morph table at the element's width; a frame only reads it.
+#[derive(Clone, Debug)]
+pub struct MorphPaint {
+    pub side: MorphSide,
+    pub words: bool,
+    pub t: f32,
+}
+
 pub struct RichTextElement {
     pub id: BlockId,
     pub text: RichText,
@@ -1010,6 +1156,9 @@ pub struct RichTextElement {
     /// they are not painted, but a hit test or drag target just off the viewport still reads
     /// exact geometry.
     pub overdraw: Pixels,
+    /// A History scrub blend (slice 2): this block paints between two
+    /// versions while the History track drags. `None` paints as before.
+    pub morph: Option<Rc<MorphPaint>>,
 }
 
 /// One hard line's visual rows in a block's height map: enough to find a row by position
@@ -1044,6 +1193,10 @@ pub struct Prepared {
     /// The longest line, the width of a `fit_content` element.
     width: Pixels,
     eqs: Vec<Rc<EqGeom>>,
+    /// The scrub morph side data shaped with this layout, when the element
+    /// carried a [`MorphPaint`]; cached with the layout (the cache key
+    /// hashes the older text, so a different pair never reuses it).
+    morph: Option<Rc<MorphPrepared>>,
 }
 
 /// What `request_layout` hands to `prepaint`: the shaped layout measured for this frame, and the
@@ -2596,6 +2749,8 @@ impl Element for RichTextElement {
         } else {
             style.size.width = relative(1.).into()
         }
+        let morph_paint = self.morph.clone();
+        let morph_text = morph_paint.is_some().then(|| self.text.clone());
         let st = state.prepared.clone();
         let anim = self.reflow_anim.clone();
         let reflow_id = self.id;
@@ -2606,7 +2761,7 @@ impl Element for RichTextElement {
         // key, so it takes the old path. The theme generation covers font and zoom changes.
         let cacheable =
             eq_src.is_empty() && self.spec.breaks.is_none() && self.spec.font_runs.is_none();
-        let key_seed = layout_seed(
+        let mut key_seed = layout_seed(
             self.id,
             text.as_ref(),
             &self.text.runs,
@@ -2615,6 +2770,21 @@ impl Element for RichTextElement {
             self.hidden.as_ref(),
             &self.spec,
         );
+        if let Some(m) = &morph_paint {
+            // The older side shapes beside this one: its text is part of the
+            // layout's identity, or a different pair would reuse this table.
+            let mut h = FxHasher::default();
+            match &m.side {
+                MorphSide::Changed(rt) => {
+                    rt.text.hash(&mut h);
+                    rt.runs.len().hash(&mut h);
+                }
+                MorphSide::Opens => 1u8.hash(&mut h),
+                MorphSide::Closes => 2u8.hash(&mut h),
+            }
+            m.words.hash(&mut h);
+            key_seed ^= h.finish().rotate_left(17);
+        }
         let cache = self.cache.clone();
         let layout_id =
             window.request_measured_layout(style, move |known, available, window, _cx| {
@@ -2628,10 +2798,11 @@ impl Element for RichTextElement {
                 };
                 if let Some(p) = st.borrow().as_ref()
                     && p.wrap_width == wrap_width
+                    && (morph_paint.is_none() || p.morph.is_some())
                 {
                     return size(
                         known.width.unwrap_or(if fit { p.width } else { px(0.) }),
-                        p.height,
+                        morph_height(p, morph_paint.as_deref()),
                     );
                 }
                 let key = cacheable.then(|| {
@@ -2661,7 +2832,10 @@ impl Element for RichTextElement {
                     }
                     let w = if fit { p.width } else { px(0.) };
                     *st.borrow_mut() = Some(p.clone());
-                    return size(known.width.unwrap_or(w), p.height);
+                    return size(
+                        known.width.unwrap_or(w),
+                        morph_height(&p, morph_paint.as_deref()),
+                    );
                 }
                 let custom =
                     spacing != px(0.) || !eq_src.is_empty() || breaks.is_some() || !wiki.is_empty();
@@ -2795,7 +2969,7 @@ impl Element for RichTextElement {
                     h = line_height;
                 }
                 let width = known.width.unwrap_or(w);
-                let prepared = Prepared {
+                let mut prepared = Prepared {
                     lines: Rc::new(out),
                     wrap_width,
                     line_height,
@@ -2804,7 +2978,28 @@ impl Element for RichTextElement {
                     height: h,
                     width: w,
                     eqs,
+                    morph: None,
                 };
+                // History scrub (slice 2): shape the older side beside this
+                // one and build the blend table at this width. Only on the
+                // plain path: equations and custom geometry have no second
+                // shaping to mirror, so those blocks simply do not blend.
+                if cacheable
+                    && !custom
+                    && let Some(m) = morph_paint.as_ref()
+                {
+                    prepared.morph = build_morph_prepared(
+                        reflow_id,
+                        m,
+                        morph_text.as_ref(),
+                        text.as_ref(),
+                        &prepared,
+                        &spec,
+                        font_size,
+                        wrap_width,
+                        window,
+                    );
+                }
                 // Shaped once per (text, look, width), never once per frame.
                 if let Some(key) = key {
                     cache.borrow_mut().remember(key, &prepared);
@@ -2826,8 +3021,9 @@ impl Element for RichTextElement {
                     });
                     *paint_slot.borrow_mut() = paint;
                 }
+                let ret = size(width, morph_height(&prepared, morph_paint.as_deref()));
                 *st.borrow_mut() = Some(prepared);
-                size(width, h)
+                ret
             });
         (layout_id, state)
     }
@@ -3041,6 +3237,7 @@ impl Element for RichTextElement {
             first_row,
             total_rows: p.rows.len(),
             line_rows: Rc::new(p.line_rows.clone()),
+            morph: p.morph.clone(),
         };
         let mut placed = vec![];
         for e in p.eqs {
@@ -3137,7 +3334,7 @@ impl Element for RichTextElement {
         // `[[wiki]]` chips: the paper-3 fill, radius 4, 5 px beyond the glyphs (mockup `.wl`).
         // The fill follows its words: the re-flow's offset when the block moves, the page row's
         // shift when only the row does, so it always sits behind the glyphs it marks.
-        if !self.text.is_empty() && !self.spec.mono {
+        if !self.text.is_empty() && !self.spec.mono && self.morph.is_none() {
             for (range, m) in self.text.spans() {
                 if !is_wiki(m) {
                     continue;
@@ -3176,7 +3373,7 @@ impl Element for RichTextElement {
         }
         // Inline code chips behind the text: a grey chip with a 1pt rim,
         // radius 3, 4.5pt beyond the glyphs.
-        if !self.text.is_empty() && !self.spec.mono {
+        if !self.text.is_empty() && !self.spec.mono && self.morph.is_none() {
             for (range, m) in self.text.spans() {
                 if !m.code {
                     continue;
@@ -3231,7 +3428,7 @@ impl Element for RichTextElement {
         };
         let sx = prepaint.sx;
         let o = point(bounds.left() + dx - sx, bounds.top());
-        if reflow.is_none() {
+        if reflow.is_none() && self.morph.is_none() {
             for (hi, first, count, tops_at) in layout.painted_lines() {
                 let line = &layout.lines[hi].1;
                 let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
@@ -3431,6 +3628,53 @@ impl Element for RichTextElement {
                 window.paint_quad(fill(eq.view, bg).corner_radii(px(4.)));
             }
         }
+        // History scrub (slice 2): the older side paints first (under the
+        // new), its cut words at their old places fading out; the loop below
+        // paints this element's own lines through the blend. A block that
+        // only closes paints its own lines through the older units instead.
+        let morph_frame = self
+            .morph
+            .as_ref()
+            .zip(layout.morph.as_ref())
+            .map(|(m, mp)| super::version_morph::frame(&mp.block, m.t));
+        if let (Some(f), Some(mp)) = (&morph_frame, &layout.morph) {
+            use super::version_morph::How;
+            if matches!(f.how, How::Words | How::Crossfade) {
+                let t = self.morph.as_ref().map_or(1., |m| m.t.clamp(0., 1.));
+                let rest = if f.how == How::Crossfade { 1. - t } else { 0. };
+                for pl in &mp.old_lines {
+                    let base = pl.base;
+                    let units = &f.old;
+                    let by = |byte: usize| {
+                        let abs = base + byte;
+                        let i = units.partition_point(|u| u.range.end <= abs);
+                        units
+                            .get(i)
+                            .filter(|u| u.range.contains(&abs))
+                            .map_or(Point::default(), |u| u.by)
+                    };
+                    let fade = |byte: usize| {
+                        let abs = base + byte;
+                        let i = units.partition_point(|u| u.range.end <= abs);
+                        units
+                            .get(i)
+                            .filter(|u| u.range.contains(&abs))
+                            .map_or(rest, |u| u.opacity)
+                    };
+                    let _ = pl.line.paint_rows_with_offsets_and_fade(
+                        o,
+                        lh,
+                        &pl.tops,
+                        gpui_align(&pl.line),
+                        Some(bounds),
+                        &by,
+                        &fade,
+                        window,
+                        cx,
+                    );
+                }
+            }
+        }
         for (hi, first, count, tops_at) in layout.painted_lines() {
             let (start, line) = &layout.lines[hi];
             let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
@@ -3446,6 +3690,60 @@ impl Element for RichTextElement {
                 let late = travel.late;
                 let by = |_: usize| Point::default();
                 let opacity = |byte: usize| if base + byte < hide { 0. } else { late };
+                let _ = if windowed {
+                    line.paint_rows_with_offsets_and_fade_window(
+                        o,
+                        lh,
+                        first,
+                        rows,
+                        gpui_align(line),
+                        Some(bounds),
+                        &by,
+                        &opacity,
+                        window,
+                        cx,
+                    )
+                } else {
+                    line.paint_rows_with_offsets_and_fade(
+                        o,
+                        lh,
+                        tops,
+                        gpui_align(line),
+                        Some(bounds),
+                        &by,
+                        &opacity,
+                        window,
+                        cx,
+                    )
+                };
+            } else if let Some(f) = &morph_frame {
+                // History scrub: this side's units at their offsets and
+                // opacities; a crossfade rides on `rest`, a closing block
+                // paints through the older units.
+                use super::version_morph::How;
+                let t = self.morph.as_ref().map_or(1., |m| m.t.clamp(0., 1.));
+                let (units, rest): (&[super::version_morph::FrameUnit], f32) = match f.how {
+                    How::Closes => (&f.old, 0.),
+                    How::Crossfade => (&f.new, t),
+                    _ => (&f.new, 1.),
+                };
+                let base = *start;
+                let by = |byte: usize| {
+                    let abs = base + byte;
+                    let i = units.partition_point(|u| u.range.end <= abs);
+                    units
+                        .get(i)
+                        .filter(|u| u.range.contains(&abs))
+                        .map_or(Point::default(), |u| u.by)
+                };
+                let opacity = |byte: usize| {
+                    let abs = base + byte;
+                    let i = units.partition_point(|u| u.range.end <= abs);
+                    units
+                        .get(i)
+                        .filter(|u| u.range.contains(&abs))
+                        .map_or(rest, |u| u.opacity)
+                };
                 let _ = if windowed {
                     line.paint_rows_with_offsets_and_fade_window(
                         o,
@@ -4918,6 +5216,7 @@ mod window_tests {
             height: top,
             width: px(100.),
             eqs: vec![],
+            morph: None,
         }
     }
 

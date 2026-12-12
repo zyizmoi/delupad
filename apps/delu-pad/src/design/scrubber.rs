@@ -18,6 +18,10 @@ use gpui::*;
 
 /// The track's height: an 18px label zone over a 44px touch zone, plus pad.
 pub const SCRUBBER_H: f32 = 64.;
+/// The desktop track's box: the mockup's 42px track plus its end-label
+/// overflow under the rail (the rail sits at 62% of 42px, 26px from the top;
+/// the box ends where the end labels do, matching the mockup's spacing).
+pub const SCRUBBER_H_COMPACT: f32 = 52.;
 const LABEL_H: f32 = 18.;
 const RAIL_INSET: f32 = 7.;
 
@@ -83,9 +87,13 @@ pub struct Scrubber {
     base: Stateful<Div>,
     ticks: Rc<Vec<ScrubTick>>,
     value: f32,
-    show_label: bool,
+    label_at: Option<f32>,
+    height: f32,
+    rail_dy: f32,
+    ends: Option<(Rc<str>, Rc<str>)>,
     on_drag: Option<ScrubChange>,
     on_release: Option<ScrubChange>,
+    on_hover: Option<Rc<dyn Fn(Option<f32>, &mut Window, &mut App)>>,
     debug_name: Option<&'static str>,
 }
 element!(Scrubber);
@@ -97,15 +105,38 @@ impl Scrubber {
             base: div().id(id),
             ticks: Rc::new(ticks),
             value: value.clamp(0., 1.),
-            show_label: false,
+            label_at: None,
+            height: SCRUBBER_H,
+            rail_dy: LABEL_H + 22.,
+            ends: None,
             on_drag: None,
             on_release: None,
+            on_hover: None,
             debug_name: None,
         }
     }
-    /// Show the nearest tick's label over the rail (while dragging).
-    pub fn label_visible(mut self, on: bool) -> Self {
-        self.show_label = on;
+    /// Show the label of the tick nearest `frac` over the rail (while
+    /// dragging, or under the pointer on desktop).
+    pub fn label_at(mut self, frac: Option<f32>) -> Self {
+        self.label_at = frac;
+        self
+    }
+    /// The desktop drawer track (mockup `.track`): rail 26px down, end
+    /// labels under it inside the box.
+    pub fn compact(mut self) -> Self {
+        self.height = SCRUBBER_H_COMPACT;
+        self.rail_dy = 26.;
+        self
+    }
+    /// End labels under the rail: the oldest version's date at the left,
+    /// "Now" at the right (mockup `.endlab`).
+    pub fn end_labels(mut self, left: impl Into<Rc<str>>, right: impl Into<Rc<str>>) -> Self {
+        self.ends = Some((left.into(), right.into()));
+        self
+    }
+    /// Calls with the hovered fraction (no press), `None` on exit.
+    pub fn on_hover(mut self, f: impl Fn(Option<f32>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hover = Some(Rc::new(f));
         self
     }
     /// A test selector name for this track.
@@ -127,7 +158,14 @@ impl Scrubber {
 
 impl RenderOnce for Scrubber {
     fn render(mut self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let (ticks, value, show_label) = (self.ticks.clone(), self.value, self.show_label);
+        let (ticks, value, label_at, height, rail_dy, ends) = (
+            self.ticks.clone(),
+            self.value,
+            self.label_at,
+            self.height,
+            self.rail_dy,
+            self.ends.clone(),
+        );
         let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let rail = |b: Bounds<Pixels>| {
             (
@@ -148,6 +186,7 @@ impl RenderOnce for Scrubber {
         };
         let drag = self.on_drag.take();
         let release = self.on_release.take();
+        let hover = self.on_hover.take();
         let paint_bounds = bounds.clone();
         if let Some(name) = self.debug_name {
             self.base = self.base.debug_selector(move || name.to_owned());
@@ -155,7 +194,7 @@ impl RenderOnce for Scrubber {
         under(self.base, |d| {
             d.relative()
                 .w_full()
-                .h(px(SCRUBBER_H))
+                .h(px(height))
                 .cursor_default()
                 .on_mouse_down(MouseButton::Left, {
                     let frac_at = frac_at.clone();
@@ -170,11 +209,22 @@ impl RenderOnce for Scrubber {
                 .on_mouse_move({
                     let frac_at = frac_at.clone();
                     let drag = drag.clone();
+                    let hover = hover.clone();
                     move |ev: &MouseMoveEvent, window, cx| {
-                        if ev.pressed_button == Some(MouseButton::Left)
-                            && let Some(f) = &drag
-                        {
-                            f(frac_at(ev.position.x), window, cx);
+                        if ev.pressed_button == Some(MouseButton::Left) {
+                            if let Some(f) = &drag {
+                                f(frac_at(ev.position.x), window, cx);
+                            }
+                        } else if let Some(f) = &hover {
+                            f(Some(frac_at(ev.position.x)), window, cx);
+                        }
+                    }
+                })
+                .on_mouse_exit({
+                    let hover = hover.clone();
+                    move |_: &MouseExitEvent, window, cx| {
+                        if let Some(f) = &hover {
+                            f(None, window, cx);
                         }
                     }
                 })
@@ -196,7 +246,7 @@ impl RenderOnce for Scrubber {
                         move |b, _, _| paint_bounds.set(b),
                         move |b, _, window, cx| {
                             let (x0, x1) = rail(b);
-                            let y = f32::from(b.top()) + LABEL_H + 22.;
+                            let y = f32::from(b.top()) + rail_dy;
                             let at = |frac: f32| x0 + (x1 - x0) * frac;
                             let ink4 = delu::color(Token::Ink4);
                             let cab = |c: Hsla, dim: bool| if dim { alpha(c, 0.35) } else { c };
@@ -260,8 +310,10 @@ impl RenderOnce for Scrubber {
                                 )
                                 .corner_radii(px(7.)),
                             );
-                            if show_label && !ticks.is_empty() {
-                                let idx = nearest_tick(value, &ticks);
+                            if let Some(lf) = label_at
+                                && !ticks.is_empty()
+                            {
+                                let idx = nearest_tick(lf, &ticks);
                                 let text = &ticks[idx].label;
                                 if !text.is_empty() {
                                     let run = TextRun {
@@ -279,7 +331,8 @@ impl RenderOnce for Scrubber {
                                         None,
                                     );
                                     let w = f32::from(line.width);
-                                    let lx = (hx - w / 2.).clamp(
+                                    let tx = at(fraction_for_index(idx, ticks.len()));
+                                    let lx = (tx - w / 2.).clamp(
                                         f32::from(b.left()),
                                         (f32::from(b.right()) - w).max(f32::from(b.left())),
                                     );
@@ -292,6 +345,62 @@ impl RenderOnce for Scrubber {
                                         cx,
                                     );
                                 }
+                            }
+                            if let Some((left, right)) = &ends {
+                                let paint_end =
+                                    |text: &str,
+                                     x: f32,
+                                     color: Hsla,
+                                     window: &mut Window,
+                                     cx: &mut App| {
+                                        let run = TextRun {
+                                            len: text.len(),
+                                            font: gpui::font(crate::theme::ui_family()),
+                                            color,
+                                            background_color: None,
+                                            underline: None,
+                                            strikethrough: None,
+                                        };
+                                        let line = window.text_system().shape_line(
+                                            text.to_owned().into(),
+                                            px(12.),
+                                            &[run],
+                                            None,
+                                        );
+                                        let _ = line.paint(
+                                            point(px(x), px(y + 9.)),
+                                            px(14.),
+                                            TextAlign::Left,
+                                            None,
+                                            window,
+                                            cx,
+                                        );
+                                        f32::from(line.width)
+                                    };
+                                let _ = paint_end(left, x0, delu::color(Token::Ink3), window, cx);
+                                let rw = {
+                                    let run = TextRun {
+                                        len: right.len(),
+                                        font: gpui::font(crate::theme::ui_family()),
+                                        color: delu::color(Token::Ink2),
+                                        background_color: None,
+                                        underline: None,
+                                        strikethrough: None,
+                                    };
+                                    f32::from(
+                                        window
+                                            .text_system()
+                                            .shape_line(
+                                                right.to_string().into(),
+                                                px(12.),
+                                                &[run],
+                                                None,
+                                            )
+                                            .width,
+                                    )
+                                };
+                                let _ =
+                                    paint_end(right, x1 - rw, delu::color(Token::Ink2), window, cx);
                             }
                         },
                     )
