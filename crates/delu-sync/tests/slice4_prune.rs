@@ -4267,7 +4267,7 @@ fn ordinary_fork_merge_publishes_delta_not_snapshot() {
 /// and the late delete standing — model-exact, on both devices.
 #[test]
 #[allow(clippy::too_many_lines)]
-fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
+fn x14_late_delta_same_anchor_edit_clash_exact() {
     let _g = serial();
     two_devices!(
         h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
@@ -4354,23 +4354,21 @@ fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
     let report = round(&mut ea);
     assert!(
         report
-            .conflicts
+            .clashes
             .iter()
-            .any(|c| c.path == "keep.md" && c.copy_path.is_some()),
-        "same-anchor conflict recorded with its copy: {report:?}"
+            .any(|c| c.path == "keep.md" && c.first == "main edit" && c.second == "late edit"),
+        "same-anchor clash recorded with both versions: {report:?}"
     );
-    let copies = copy_paths(&vault_a);
-    assert_eq!(copies.len(), 1, "exactly one conflict copy: {copies:?}");
-    assert_eq!(
-        read_text(&vault_a, &copies[0]),
-        "late edit\n",
-        "copy holds the other head's exact text"
-    );
+    assert_eq!(copy_paths(&vault_a).len(), 0, "no copies for text");
     let note = read_text(&vault_a, "keep.md");
-    assert_eq!(callout_count(&note), 1, "one callout: {note:?}");
+    assert_eq!(
+        delu_sync::find_clashes(&note).len(),
+        1,
+        "one clash: {note:?}"
+    );
     assert!(
         note.contains("main edit") && note.contains("late edit"),
-        "both versions in the callout: {note:?}"
+        "both versions in the clash: {note:?}"
     );
     assert!(
         read(&vault_a, "del.md").is_none(),
@@ -4380,12 +4378,7 @@ fn x14_late_delta_same_anchor_edit_conflict_copy_exact() {
     round(&mut eb);
     tick(&h, 5_000);
     round(&mut eb);
-    assert_eq!(
-        copy_paths(&vault_b).len(),
-        1,
-        "B converged with the one copy"
-    );
-    assert_eq!(read_text(&vault_b, &copy_paths(&vault_b)[0]), "late edit\n");
+    assert_eq!(copy_paths(&vault_b).len(), 0, "B converged with no copies");
     assert!(
         read(&vault_b, "del.md").is_none(),
         "late delete stands on B"

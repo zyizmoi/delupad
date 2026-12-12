@@ -24,8 +24,11 @@ struct Listed {
     odd: BTreeMap<String, Entry>,
 }
 
-/// The names that go into conflict copies.
+/// The device names merges are ordered by, and the date conflict copies are
+/// built from.
 pub(crate) struct Names<'a> {
+    /// This device's name ("ours").
+    pub(crate) our_device: &'a str,
     /// The device that made the other side's changes.
     pub(crate) their_device: &'a str,
     /// Today, `YYYY-MM-DD`.
@@ -158,6 +161,7 @@ pub(crate) fn merge_trees(
         &states(&o),
         &states(&t),
         &PlannerNames {
+            our_device: names.our_device,
             their_device: names.their_device,
             date: names.date,
         },
@@ -178,7 +182,6 @@ pub(crate) fn merge_trees(
                 path: plan.path.clone(),
                 kind: match kind {
                     PlannedConflict::EditedAndDeleted => ConflictKind::EditedAndDeleted,
-                    PlannedConflict::SameTextEdited => ConflictKind::SameTextEdited,
                     PlannedConflict::FileEditedOnBoth | _ => ConflictKind::FileEditedOnBoth,
                 },
                 copy: copy_path,
@@ -260,6 +263,7 @@ mod tests {
         let ours = tree_with(&repo, &[(b"a.md", b"a\nours\n"), (latin1, b"one\n")]);
         let theirs = tree_with(&repo, &[(b"a.md", b"a\n"), (latin1, b"two\n")]);
         let names = Names {
+            our_device: "laptop",
             their_device: "phone",
             date: "2026-12-04",
         };

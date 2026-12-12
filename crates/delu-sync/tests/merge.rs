@@ -8,7 +8,7 @@ use delu_sync::{ConflictLocation, merge_markdown};
 const BASE: &str = "# Trip plan\n\nWe leave on Monday. Pack light.\n\nThe hotel is near the station. Breakfast is included.\n\n- tickets\n- passports\n\nBudget is tight.\n";
 
 fn clean(base: &str, ours: &str, theirs: &str) -> String {
-    let out = merge_markdown(base, ours, theirs);
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
     assert!(out.is_clean(), "unexpected conflict in: {}", out.text);
     out.text
 }
@@ -56,30 +56,27 @@ fn same_sentence_different_words_merge() {
 }
 
 #[test]
-fn same_words_changed_differently_conflict() {
+fn same_words_changed_differently_clash() {
     let ours = BASE.replace("We leave on Monday.", "We leave on Tuesday.");
     let theirs = BASE.replace("We leave on Monday.", "We leave on Friday.");
-    let out = merge_markdown(BASE, &ours, &theirs);
+    let out = merge_markdown(BASE, &ours, &theirs, ("laptop", "phone"));
     assert_eq!(out.conflicts.len(), 1);
     let c = &out.conflicts[0];
     assert_eq!(c.location, ConflictLocation::Body);
-    assert_eq!(c.base, "We leave on Monday. Pack light.");
-    assert_eq!(c.ours, "We leave on Tuesday. Pack light.");
-    assert_eq!(c.theirs, "We leave on Friday. Pack light.");
-    let callout = &out.text[c.range.clone()];
-    assert!(callout.starts_with("> [!conflict] Edited on two devices\n"));
-    assert!(callout.contains("> **This device**\n>\n> We leave on Tuesday. Pack light.\n"));
-    assert!(callout.contains("> **Other device**\n>\n> We leave on Friday. Pack light."));
-    assert!(!callout.ends_with('\n'));
-    // Everything around the callout is untouched.
-    assert!(out.text.starts_with("# Trip plan\n\n> [!conflict]"));
+    assert_eq!(c.base, "We leave on Monday.");
+    assert_eq!(c.ours, "We leave on Tuesday.");
+    assert_eq!(c.theirs, "We leave on Friday.");
+    let clash = &out.text[c.range.clone()];
+    assert_eq!(
+        clash,
+        "<!-- delu-clash -->We leave on Tuesday.<!-- delu-clash-also -->We leave on Friday.<!-- /delu-clash -->"
+    );
+    // Everything around the clash is untouched.
+    assert!(out.text.starts_with("# Trip plan\n\n<!-- delu-clash -->"));
     assert!(out.text.ends_with("\n\nThe hotel is near the station. Breakfast is included.\n\n- tickets\n- passports\n\nBudget is tight.\n"));
-    // The callout is itself one callout block, followed by a blank line.
+    // The clash sits inline in its paragraph block.
     let doc = delu_md::parse(&out.text);
-    assert!(matches!(
-        doc.blocks()[1].kind,
-        delu_md::BlockKind::Callout { .. }
-    ));
+    assert!(doc.blocks()[1].text.contains("<!-- delu-clash -->"));
 }
 
 #[test]
@@ -90,22 +87,29 @@ fn delete_versus_edit_conflicts() {
         .to_string()
         + "\n";
     let theirs = BASE.replace("Budget is tight.", "Budget is tight, 500 euros.");
-    let out = merge_markdown(BASE, &ours, &theirs);
+    let out = merge_markdown(BASE, &ours, &theirs, ("laptop", "phone"));
     assert_eq!(out.conflicts.len(), 1);
     assert_eq!(out.conflicts[0].ours, "");
     assert_eq!(out.conflicts[0].theirs, "Budget is tight, 500 euros.");
-    assert!(out.text.contains("> _Deleted on this device._"));
-    assert!(out.text.ends_with("500 euros.\n"));
-    // The other way round.
-    let out = merge_markdown(BASE, &theirs, &ours);
-    assert!(out.text.contains("> _Deleted on the other device._"));
+    assert!(out.text.contains(
+        "<!-- delu-clash -->\n<!-- delu-clash-also -->\nBudget is tight, 500 euros.\n<!-- /delu-clash -->"
+    ));
+    assert!(
+        out.text
+            .trim_end_matches(['\r', '\n'])
+            .ends_with("<!-- /delu-clash -->")
+    );
+    // Swapping sides and names together gives the same bytes.
+    let swapped = merge_markdown(BASE, &theirs, &ours, ("phone", "laptop"));
+    assert_eq!(swapped.text, out.text);
+    assert_eq!(swapped.conflicts[0].ours, "");
 }
 
 #[test]
 fn delete_in_the_middle_versus_edit_keeps_following_block_separate() {
     let ours = BASE.replace("- tickets\n- passports\n\n", "");
     let theirs = BASE.replace("- passports", "- passports and visas");
-    let out = merge_markdown(BASE, &ours, &theirs);
+    let out = merge_markdown(BASE, &ours, &theirs, ("laptop", "phone"));
     assert_eq!(out.conflicts.len(), 1);
     let doc = delu_md::parse(&out.text);
     let last = doc.blocks().last().map(|b| b.text.clone());
@@ -144,7 +148,7 @@ fn different_insertions_at_same_spot_both_kept() {
     // names reach merge_markdown (slice 2).
     let ours = BASE.replace("Budget is tight.", "Ours first.\n\nBudget is tight.");
     let theirs = BASE.replace("Budget is tight.", "Theirs first.\n\nBudget is tight.");
-    let out = merge_markdown(BASE, &ours, &theirs);
+    let out = merge_markdown(BASE, &ours, &theirs, ("laptop", "phone"));
     assert!(out.is_clean(), "{}", out.text);
     let ours_at = out.text.find("Ours first.").expect("ours kept");
     let theirs_at = out.text.find("Theirs first.").expect("theirs kept");
@@ -155,7 +159,12 @@ fn different_insertions_at_same_spot_both_kept() {
 #[test]
 fn inserts_in_one_paragraph_at_same_spot_both_kept() {
     let base = "Hello world.\n";
-    let out = merge_markdown(base, "Hello big world.\n", "Hello small world.\n");
+    let out = merge_markdown(
+        base,
+        "Hello big world.\n",
+        "Hello small world.\n",
+        ("laptop", "phone"),
+    );
     assert!(out.is_clean(), "{}", out.text);
     assert_eq!(out.text, "Hello big small world.\n");
 }
@@ -175,26 +184,27 @@ fn crlf_notes_keep_crlf() {
 }
 
 #[test]
-fn crlf_conflict_callout_uses_crlf() {
+fn crlf_conflict_clash_uses_crlf() {
     let crlf = |s: &str| s.replace('\n', "\r\n");
     let out = merge_markdown(
         &crlf(BASE),
         &crlf(&BASE.replace("Monday", "Tuesday")),
         &crlf(&BASE.replace("Monday", "Friday")),
+        ("laptop", "phone"),
     );
     assert_eq!(out.conflicts.len(), 1);
     assert_eq!(
         out.text.matches('\n').count(),
         out.text.matches("\r\n").count()
     );
-    assert!(out.text[out.conflicts[0].range.clone()].starts_with("> [!conflict]"));
+    assert!(out.text[out.conflicts[0].range.clone()].starts_with("<!-- delu-clash -->"));
 }
 
 #[test]
 fn mixed_line_endings_follow_ours() {
     let ours = BASE.replace('\n', "\r\n").replace("Monday", "Tuesday");
     let theirs = BASE.replace("tight", "loose");
-    let out = merge_markdown(BASE, &ours, &theirs);
+    let out = merge_markdown(BASE, &ours, &theirs, ("laptop", "phone"));
     assert!(out.is_clean());
     assert_eq!(
         out.text,
@@ -202,11 +212,11 @@ fn mixed_line_endings_follow_ours() {
             .replace("tight", "loose")
             .replace('\n', "\r\n")
     );
-    // Conflict ranges still point at the callout after conversion.
+    // Conflict ranges still point at the clash pair after conversion.
     let theirs = BASE.replace("Monday", "Friday");
-    let out = merge_markdown(BASE, &ours, &theirs);
+    let out = merge_markdown(BASE, &ours, &theirs, ("laptop", "phone"));
     assert_eq!(out.conflicts.len(), 1);
-    assert!(out.text[out.conflicts[0].range.clone()].starts_with("> [!conflict]"));
+    assert!(out.text[out.conflicts[0].range.clone()].starts_with("<!-- delu-clash -->"));
 }
 
 #[test]
@@ -306,7 +316,7 @@ fn frontmatter_scalar_conflict_keeps_both_values() {
     let base = "---\ntitle: A\n---\n\nBody.\n";
     let ours = base.replace("title: A", "title: B");
     let theirs = base.replace("title: A", "title: C");
-    let out = merge_markdown(base, &ours, &theirs);
+    let out = merge_markdown(base, &ours, &theirs, ("laptop", "phone"));
     assert_eq!(out.conflicts.len(), 1);
     let c = &out.conflicts[0];
     assert_eq!(c.location, ConflictLocation::Property("title".into()));
@@ -316,17 +326,14 @@ fn frontmatter_scalar_conflict_keeps_both_values() {
     );
     assert!(
         out.text
-            .starts_with("---\ntitle: B\n---\n> [!conflict] Property")
+            .starts_with("---\ntitle: B\n---\n<!-- delu-clash -->")
     );
     assert!(out.text[c.range.clone()].contains("title: C"));
     assert!(out.text.ends_with("\n\nBody.\n"));
-    // Still a valid note: frontmatter intact, callout parsed as a block.
+    // Still a valid note: frontmatter intact, clash token parsed as a block.
     let doc = delu_md::parse(&out.text);
     assert!(doc.frontmatter().is_some());
-    assert!(matches!(
-        doc.blocks()[0].kind,
-        delu_md::BlockKind::Callout { .. }
-    ));
+    assert!(doc.blocks()[0].text.contains("<!-- delu-clash -->"));
 }
 
 #[test]
@@ -334,7 +341,7 @@ fn empty_and_tiny_inputs() {
     assert_eq!(clean("", "a\n", ""), "a\n");
     assert_eq!(clean("", "", "b\n"), "b\n");
     // Both sides created the whole text: §3.3 inserts at one anchor keep both, clean.
-    let out = merge_markdown("", "a\n", "b\n");
+    let out = merge_markdown("", "a\n", "b\n", ("laptop", "phone"));
     assert!(out.is_clean(), "{}", out.text);
     assert_eq!(out.text, "a\nb\n");
     assert_eq!(
@@ -358,11 +365,11 @@ fn unicode_text() {
 fn conflict_regions_are_ordered_and_disjoint() {
     let ours = BASE.replace("Monday", "Tuesday").replace("tight", "loose");
     let theirs = BASE.replace("Monday", "Friday").replace("tight", "huge");
-    let out = merge_markdown(BASE, &ours, &theirs);
+    let out = merge_markdown(BASE, &ours, &theirs, ("laptop", "phone"));
     assert_eq!(out.conflicts.len(), 2);
     assert!(out.conflicts[0].range.end <= out.conflicts[1].range.start);
     for c in &out.conflicts {
-        assert!(out.text[c.range.clone()].starts_with("> [!conflict]"));
+        assert!(out.text[c.range.clone()].starts_with("<!-- delu-clash -->"));
     }
     assert!(out.text.contains("- tickets\n- passports"));
 }
@@ -442,17 +449,21 @@ fn property_identity_laws() {
         let x = edit_note(&mut rng, &base);
         let y = edit_note(&mut rng, &base);
         assert_eq!(
-            merge_markdown(&base, &x, &base).text,
+            merge_markdown(&base, &x, &base, ("laptop", "phone")).text,
             x,
             "merge(base, x, base)"
         );
         assert_eq!(
-            merge_markdown(&base, &base, &y).text,
+            merge_markdown(&base, &base, &y, ("laptop", "phone")).text,
             y,
             "merge(base, base, y)"
         );
-        assert_eq!(merge_markdown(&base, &x, &x).text, x, "merge(base, x, x)");
-        assert!(merge_markdown(&base, &x, &x).is_clean());
+        assert_eq!(
+            merge_markdown(&base, &x, &x, ("laptop", "phone")).text,
+            x,
+            "merge(base, x, x)"
+        );
+        assert!(merge_markdown(&base, &x, &x, ("laptop", "phone")).is_clean());
     }
 }
 
@@ -472,10 +483,10 @@ fn property_edits_to_distant_paragraphs_compose() {
         let mut both = paras.clone();
         both[i].push_str(" Ours.");
         both[j].push_str(" Theirs.");
-        let out = merge_markdown(&join(&paras), &join(&a), &join(&b));
+        let out = merge_markdown(&join(&paras), &join(&a), &join(&b), ("laptop", "phone"));
         assert!(out.is_clean());
         assert_eq!(out.text, join(&both));
-        let out = merge_markdown(&join(&paras), &join(&b), &join(&a));
+        let out = merge_markdown(&join(&paras), &join(&b), &join(&a), ("laptop", "phone"));
         assert_eq!(out.text, join(&both));
     }
 }
@@ -489,14 +500,19 @@ fn property_merge_never_loses_a_side() {
         let base = note(&mut rng, "\n");
         let x = edit_note(&mut rng, &base);
         let y = edit_note(&mut rng, &base);
-        let out = merge_markdown(&base, &x, &y);
+        let out = merge_markdown(&base, &x, &y, ("laptop", "phone"));
         for side in [&x, &y] {
             for para in side.split("\n\n").filter(|p| !base.contains(*p)) {
                 let para = para.trim();
-                let unquoted = out.text.replace("\n> ", "\n").replace("\n>\n", "\n\n");
-                // §3.3 same-anchor inserts compose cleanly and can fuse a modified
-                // paragraph into its neighbour; its words must still all appear,
-                // in order (the clash-span form of this property is §10.3, slice 2).
+                // Clash tokens stripped (§10.3): a paragraph kept inside a clash
+                // span appears verbatim once the tokens are gone. Same-anchor
+                // inserts can also compose cleanly and fuse a modified paragraph
+                // into its neighbour; its words must still all appear, in order.
+                let unquoted = out
+                    .text
+                    .replace("<!-- delu-clash -->", "")
+                    .replace("<!-- delu-clash-also -->", "")
+                    .replace("<!-- /delu-clash -->", "");
                 let words_in_order = |hay: &str| {
                     let mut rest = hay;
                     para.split_whitespace().all(|w| match rest.find(w) {
@@ -529,7 +545,7 @@ fn frontmatter_deleted_on_one_side_keeps_the_fence_line_break() {
     let deleted = "# Title\n\nText.\n";
     let edited = base.replace("mood: calm", "mood: happy");
     for (ours, theirs) in [(deleted, edited.as_str()), (edited.as_str(), deleted)] {
-        let out = merge_markdown(base, ours, theirs);
+        let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
         assert!(out.is_clean(), "unexpected conflict in: {}", out.text);
         assert_eq!(
             out.text, "---\nmood: happy\n---\n# Title\n\nText.\n",
@@ -543,21 +559,15 @@ fn frontmatter_deleted_on_one_side_keeps_the_fence_line_break() {
 }
 
 #[test]
-fn frontmatter_added_with_first_block_conflict_stays_findable() {
-    // B10 C03-01, conflict arm: the callout after a one-sided head needs the
-    // fence's line break or find_conflicts never sees it.
+fn frontmatter_added_with_first_block_edit_keeps_fence_line_break() {
+    // B10 C03-01: the merged head ends at `---` with no break; the body piece
+    // after a one-sided head must not glue onto the fence.
     let base = "Milk and eggs.\n";
     let ours = "Oat milk and eggs.\n";
     let theirs = "---\ntags: [shop]\n---\nMilk and eggs.\n";
-    let out = merge_markdown(base, ours, theirs);
-    assert_eq!(out.conflicts.len(), 1);
-    assert!(
-        out.text
-            .starts_with("---\ntags: [shop]\n---\n> [!conflict]"),
-        "{}",
-        out.text
-    );
-    assert_eq!(delu_sync::find_conflicts(&out.text).len(), 1);
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+    assert!(out.is_clean(), "{}", out.text);
+    assert_eq!(out.text, "---\ntags: [shop]\n---\nOat milk and eggs.\n");
     assert!(delu_md::parse(&out.text).frontmatter().is_some());
 }
 
@@ -568,7 +578,7 @@ fn duplicated_frontmatter_key_is_kept_whole_and_reported() {
     let base = "---\nnote: first\nnote: second\nmood: calm\n---\n\nBody.\n";
     let ours = base.replace("mood: calm", "mood: happy");
     let theirs = base.replace("mood: calm", "mood: tired");
-    let out = merge_markdown(base, &ours, &theirs);
+    let out = merge_markdown(base, &ours, &theirs, ("laptop", "phone"));
     let head = out.text.split("\n---\n").next().unwrap_or("");
     assert_eq!(head.matches("note: first").count(), 1, "{}", out.text);
     assert!(head.contains("note: second"), "{}", out.text);
@@ -583,34 +593,34 @@ fn duplicated_frontmatter_key_is_kept_whole_and_reported() {
 
 #[test]
 fn two_property_conflicts_are_separated_by_blank_lines() {
-    // B10 C03-07: back-to-back property callouts render as one blockquote.
+    // B10 C03-07: back-to-back property pairs would read as one stretch.
     let base = "---\ntitle: A\nmood: calm\n---\n\nBody.\n";
     let ours = "---\ntitle: B\nmood: happy\n---\n\nBody.\n";
     let theirs = "---\ntitle: C\nmood: tired\n---\n\nBody.\n";
-    let out = merge_markdown(base, ours, theirs);
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
     assert_eq!(out.conflicts.len(), 2);
-    assert_eq!(delu_sync::find_conflicts(&out.text).len(), 2);
+    assert_eq!(delu_sync::find_clashes(&out.text).len(), 2);
     assert!(
-        out.text.contains("\n\n> [!conflict] Property"),
+        out.text.contains("\n\n<!-- delu-clash -->\nmood: tired"),
         "{}",
         out.text
     );
 }
 
 #[test]
-fn indented_block_conflict_callout_is_findable_and_keeps_indent() {
-    // B10 C03-03: an indented header is invisible to find_conflicts, and
-    // trimming used to drop the first line's indentation on resolve.
+fn indented_block_conflict_clash_is_findable_and_keeps_indent() {
+    // B10 C03-03: the clash pair stays findable and both versions keep their
+    // first-line indentation.
     let base = "# T\n\n    code one\n\nAfter.\n";
     let ours = "# T\n\n    code ours\n\nAfter.\n";
     let theirs = "# T\n\n    code theirs\n\nAfter.\n";
-    let out = merge_markdown(base, ours, theirs);
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
     assert_eq!(out.conflicts.len(), 1, "{}", out.text);
-    let found = delu_sync::find_conflicts(&out.text);
+    let found = delu_sync::find_clashes(&out.text);
     assert_eq!(found.len(), 1, "{}", out.text);
-    let text = delu_sync::resolve_conflict(&out.text, &found[0], delu_sync::Keep::Both);
-    assert!(text.contains("    code ours"), "{text}");
-    assert!(text.contains("    code theirs"), "{text}");
+    assert_eq!(found[0].first, "    code ours");
+    assert_eq!(found[0].second, "    code theirs");
+    assert_eq!(found[0].range, out.conflicts[0].range);
 }
 
 /// Merge asymmetry (found by the prune property leg, inj5): both sides insert
@@ -623,8 +633,8 @@ fn superset_same_chunk_insert_agrees_both_orders() {
     let base = "keep header\n";
     let subset = "keep header\nPR-line-one\n";
     let superset = "keep header\nPR-line-one\nPR-line-two\n";
-    let ours_superset = merge_markdown(base, superset, subset);
-    let theirs_superset = merge_markdown(base, subset, superset);
+    let ours_superset = merge_markdown(base, superset, subset, ("laptop", "phone"));
+    let theirs_superset = merge_markdown(base, subset, superset, ("laptop", "phone"));
     assert!(
         ours_superset.conflicts.is_empty() && theirs_superset.conflicts.is_empty(),
         "superset insert merges clean either way: ours={ours_superset:?} theirs={theirs_superset:?}"
@@ -659,14 +669,200 @@ fn clash_result_merges_against_itself() {
     // and a one-sided edit of it merges cleanly either way round.
     let ours = BASE.replace("Monday", "Tuesday");
     let theirs = BASE.replace("Monday", "Friday");
-    let out = merge_markdown(BASE, &ours, &theirs);
+    let out = merge_markdown(BASE, &ours, &theirs, ("laptop", "phone"));
     assert_eq!(out.conflicts.len(), 1);
-    let again = merge_markdown(&out.text, &out.text, &out.text);
+    let again = merge_markdown(&out.text, &out.text, &out.text, ("laptop", "phone"));
     assert!(again.is_clean());
     assert_eq!(again.text, out.text);
     let edited = out
         .text
         .replace("We leave on Tuesday.", "We leave on Wednesday.");
-    assert_eq!(merge_markdown(&out.text, &edited, &out.text).text, edited);
-    assert_eq!(merge_markdown(&out.text, &out.text, &edited).text, edited);
+    assert_eq!(
+        merge_markdown(&out.text, &edited, &out.text, ("laptop", "phone")).text,
+        edited
+    );
+    assert_eq!(
+        merge_markdown(&out.text, &out.text, &edited, ("laptop", "phone")).text,
+        edited
+    );
+}
+
+#[test]
+fn property_full_note_swap_identical_bytes() {
+    // §10.1 (slice 2): merged bytes — clash spans included — are identical with
+    // sides swapped and names swapped with them, on the seeded generators.
+    let mut rng = Rng(2024);
+    for _ in 0..200 {
+        let base = note(&mut rng, "\n");
+        let x = edit_note(&mut rng, &base);
+        let y = edit_note(&mut rng, &base);
+        let forward = merge_markdown(&base, &x, &y, ("laptop", "phone"));
+        let swapped = merge_markdown(&base, &y, &x, ("phone", "laptop"));
+        assert_eq!(forward, swapped, "base={base:?} x={x:?} y={y:?}");
+    }
+}
+
+#[test]
+fn frontmatter_list_order_is_swap_stable() {
+    // §3.6: base items in base order, then additions per side in device-name
+    // order, removals from either side applied.
+    let base = "---\ntags: [a, b]\n---\n\nBody.\n";
+    let ours = "---\ntags: [b, x]\n---\n\nBody.\n";
+    let theirs = "---\ntags: [a, y]\n---\n\nBody.\n";
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+    assert!(out.text.contains("tags: [x, y]"), "{}", out.text);
+    let swapped = merge_markdown(base, theirs, ours, ("phone", "laptop"));
+    assert_eq!(swapped.text, out.text);
+
+    let ours = "---\ntags: [b, a, c]\n---\n\nBody.\n";
+    let theirs = "---\ntags: [a, b, d]\n---\n\nBody ours.\n";
+    let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+    assert!(out.text.contains("tags: [a, b, c, d]"), "{}", out.text);
+}
+
+#[test]
+fn clash_cases_keep_both_versions() {
+    use delu_sync::find_clashes;
+    // Punctuation-only clash lands in the sentence pair.
+    let out = merge_markdown("Wait.\n", "Wait!\n", "Wait?\n", ("laptop", "phone"));
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert_eq!(
+        (found[0].first.as_str(), found[0].second.as_str()),
+        ("Wait!", "Wait?")
+    );
+
+    // A link edited on both sides keeps each link intact in its own version.
+    let out = merge_markdown(
+        "See [[Page]].\n",
+        "See [[Other]].\n",
+        "See [[Third]].\n",
+        ("laptop", "phone"),
+    );
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert_eq!(found[0].first, "See [[Other]].");
+    assert_eq!(found[0].second, "See [[Third]].");
+
+    // A list item both sides changed differently keeps both items (block pair).
+    let out = merge_markdown(
+        "# T\n\n- uno\n- two\n",
+        "# T\n\n- eins\n- two\n",
+        "# T\n\n- un\n- two\n",
+        ("laptop", "phone"),
+    );
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert!(found[0].first.contains("- eins"), "{}", out.text);
+    assert!(found[0].second.contains("- un"), "{}", out.text);
+
+    // Different items inserted at the same anchor are kept both, clean.
+    let out = merge_markdown(
+        "# T\n\n- a\n",
+        "# T\n\n- a\n- b\n",
+        "# T\n\n- a\n- c\n",
+        ("laptop", "phone"),
+    );
+    assert!(out.is_clean(), "{}", out.text);
+    assert!(out.text.contains("- b\n- c\n"), "{}", out.text);
+
+    // A table cell clash keeps both whole tables.
+    let out = merge_markdown(
+        "|a|b|\n|-|-|\n|1|2|\n",
+        "|a|b|\n|-|-|\n|9|2|\n",
+        "|a|b|\n|-|-|\n|8|2|\n",
+        ("laptop", "phone"),
+    );
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert!(found[0].first.contains("|9|2|"), "{}", out.text);
+    assert!(found[0].second.contains("|8|2|"), "{}", out.text);
+
+    // A code fence clash keeps both fences intact.
+    let out = merge_markdown(
+        "```\ncode x\n```\n",
+        "```\ncode y\n```\n",
+        "```\ncode z\n```\n",
+        ("laptop", "phone"),
+    );
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert!(found[0].first.contains("```\ncode y\n```"), "{}", out.text);
+    assert!(found[0].second.contains("```\ncode z\n```"), "{}", out.text);
+
+    // A BOM survives a clash exactly once.
+    let out = merge_markdown(
+        "\u{feff}One.\n",
+        "\u{feff}Ours.\n",
+        "\u{feff}Theirs.\n",
+        ("laptop", "phone"),
+    );
+    assert_eq!(out.text.matches('\u{feff}').count(), 1, "{}", out.text);
+    assert_eq!(find_clashes(&out.text).len(), 1, "{}", out.text);
+}
+
+#[test]
+fn mark_round_trips_and_orphans_are_content() {
+    use delu_sync::find_clashes;
+    // Merge output scans back to the same spans, ranges and versions.
+    let ours = BASE.replace("Budget is tight.", "");
+    let theirs = BASE.replace("Budget is tight.", "Budget is tight, 500 euros.");
+    let out = merge_markdown(BASE, &ours, &theirs, ("laptop", "phone"));
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), out.conflicts.len());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].range, out.conflicts[0].range);
+    assert_eq!(found[0].first, out.conflicts[0].ours);
+    assert_eq!(found[0].second, out.conflicts[0].theirs);
+
+    // An unpaired token is an ordinary comment.
+    assert_eq!(
+        find_clashes("Text.\n\n<!-- delu-clash -->\norphan\n").len(),
+        0
+    );
+    assert_eq!(find_clashes("Text <!-- /delu-clash --> more.\n").len(), 0);
+
+    // A second divider inside a pair is content of the second version.
+    let text = "<!-- delu-clash -->\nfirst\n<!-- delu-clash-also -->\nsecond\n<!-- delu-clash-also -->\nstill second\n<!-- /delu-clash -->\n";
+    let found = find_clashes(text);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].first, "first");
+    assert_eq!(
+        found[0].second,
+        "second\n<!-- delu-clash-also -->\nstill second"
+    );
+
+    // A second open inside a pair is content of the first version.
+    let text = "<!-- delu-clash -->\nfirst\n<!-- delu-clash -->\nmore first\n<!-- delu-clash-also -->\nsecond\n<!-- /delu-clash -->\n";
+    let found = find_clashes(text);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].first, "first\n<!-- delu-clash -->\nmore first");
+    assert_eq!(found[0].second, "second");
+}
+
+#[test]
+fn property_clash_carries_the_other_entry_verbatim() {
+    use delu_sync::find_clashes;
+    // §10.5/§3.6: the other side's multi-line entry sits byte for byte in the
+    // pair and scans back whole.
+    let base = "---\nbio: line one\n  line two\n---\n\nBody.\n";
+    let ours = base.replace("line two", "line ours");
+    let theirs = base.replace("line two", "line theirs");
+    let out = merge_markdown(base, &ours, &theirs, ("laptop", "phone"));
+    assert_eq!(out.conflicts.len(), 1);
+    assert_eq!(
+        out.conflicts[0].location,
+        ConflictLocation::Property("bio".into())
+    );
+    let found = find_clashes(&out.text);
+    assert_eq!(found.len(), 1, "{}", out.text);
+    assert_eq!(found[0].first, "bio: line one\n  line theirs");
+    assert_eq!(found[0].second, "");
+    assert_eq!(found[0].range, out.conflicts[0].range);
+    // This device's entry stays in the head.
+    assert!(
+        out.text.contains("bio: line one\n  line ours\n---\n"),
+        "{}",
+        out.text
+    );
 }

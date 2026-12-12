@@ -344,7 +344,13 @@ impl GitVault {
         } else {
             their_device
         };
+        let our_device = if self.config.device.trim().is_empty() {
+            "device"
+        } else {
+            self.config.device.trim()
+        };
         let names = Names {
+            our_device,
             their_device: &their_device,
             date: ctx.date,
         };

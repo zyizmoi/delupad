@@ -310,6 +310,31 @@ pub struct ConflictRecord {
     pub copy_path: Option<String>,
 }
 
+/// One clash pair a merge wrote into a note this round, for the app to
+/// snapshot (§7): both versions as they landed in the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClashRecord {
+    /// The path.
+    pub path: String,
+    /// The version between the open token and the divider (for a property
+    /// clash: the other device's entry lines).
+    pub first: String,
+    /// The version between the divider and the close token (empty for a
+    /// property clash).
+    pub second: String,
+}
+
+/// Appends one clash record per clash pair in merged `text` at `path`.
+fn record_clashes(clashes: &mut Vec<ClashRecord>, path: &str, text: &str) {
+    for clash in crate::find_clashes(text) {
+        clashes.push(ClashRecord {
+            path: path.to_string(),
+            first: clash.first,
+            second: clash.second,
+        });
+    }
+}
+
 /// Why a path was skipped this round (FM4): the status line can tell
 /// "retry later" from "this file never syncs".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -360,6 +385,8 @@ pub struct RoundReport {
     pub published: Option<BlobId>,
     /// Conflicts from the merge planner.
     pub conflicts: Vec<ConflictRecord>,
+    /// Clash pairs written into merged notes this round.
+    pub clashes: Vec<ClashRecord>,
     /// Paths skipped because they changed while applying (left dirty).
     pub skipped_dirty: Vec<String>,
     /// Every skipped path with why it was skipped (FM4).
@@ -1462,12 +1489,14 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
     ) -> Result<ResolvedRemote, EngineError> {
         let mut texts: BTreeMap<String, String> = BTreeMap::new();
         let mut conflicts: Vec<ConflictRecord> = Vec::new();
+        let mut clashes: Vec<ClashRecord> = Vec::new();
         if folded.heads.len() <= 1 {
             return Ok(ResolvedRemote {
                 files: folded.files.clone(),
                 roster: folded.roster.clone(),
                 texts,
                 conflicts,
+                clashes,
             });
         }
         let ancestor = crate::graph::common_ancestor(graph, &folded.heads);
@@ -1500,6 +1529,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     &mut acc,
                     &mut texts,
                     &mut conflicts,
+                    &mut clashes,
                 )
                 .await?;
             }
@@ -1509,6 +1539,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             roster: folded.roster.clone(),
             texts,
             conflicts,
+            clashes,
         })
     }
 
@@ -1524,6 +1555,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         acc: &mut BTreeMap<String, crate::manifest::ManifestEntry>,
         texts: &mut BTreeMap<String, String>,
         conflicts: &mut Vec<ConflictRecord>,
+        clashes: &mut Vec<ClashRecord>,
     ) -> Result<(), EngineError> {
         let base_entry = base_files.get(path).cloned();
         let ours_entry = acc.get(path).cloned();
@@ -1563,6 +1595,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             &state1(&ours_entry),
             &state1(&theirs_entry),
             &PlannerNames {
+                our_device: &self.config.device_name,
                 their_device,
                 date: their_date,
             },
@@ -1590,6 +1623,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     }
                 },
                 PlannedAction::Merged(text) => {
+                    record_clashes(clashes, path, &text);
                     acc.insert(path.to_string(), placeholder_entry(&text));
                     texts.insert(path.to_string(), text);
                 }
@@ -1624,6 +1658,7 @@ struct ResolvedRemote {
     roster: Vec<RosterEntry>,
     texts: BTreeMap<String, String>,
     conflicts: Vec<ConflictRecord>,
+    clashes: Vec<ClashRecord>,
 }
 
 impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
@@ -1770,6 +1805,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         skip_reasons: &mut Vec<SkipRecord>,
         stopped_unknown_version: &mut bool,
         skip_copy_write: bool,
+        clashes: &mut Vec<ClashRecord>,
     ) -> Result<(), EngineError> {
         let path = plan.path.as_str();
         let old_file = local.get(path);
@@ -1815,7 +1851,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     .write_path(path, text.as_bytes(), &expected, had_old)
                     .await?
                 {
-                    Ok(()) => {}
+                    Ok(()) => record_clashes(clashes, path, text),
                     Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
                 }
                 Ok(())
@@ -2262,6 +2298,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         }
         let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
         report.conflicts.extend(remote.conflicts.iter().cloned());
+        report.clashes.extend(remote.clashes.iter().cloned());
         let remote_files: BTreeMap<String, ManifestEntry> = remote
             .files
             .iter()
@@ -2273,6 +2310,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             roster: remote.roster.clone(),
             texts: remote.texts.clone(),
             conflicts: Vec::new(),
+            clashes: Vec::new(),
         };
         let (local, new_index, scan1_ms) = self
             .scan_local(&state.local_index, state.last_scan_ms)
@@ -2393,6 +2431,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             .unwrap_or_else(|| self.config.device_name.clone());
         let today = self.today();
         let names = PlannerNames {
+            our_device: &self.config.device_name,
             their_device: &their_device,
             date: &today,
         };
@@ -2635,6 +2674,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     &mut report.skip_reasons,
                     &mut report.stopped_unknown_version,
                     copy_reused,
+                    &mut report.clashes,
                 )
                 .await?;
                 if report.skipped_dirty.len() > skipped_before {
