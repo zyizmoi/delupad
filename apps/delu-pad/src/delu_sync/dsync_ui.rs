@@ -1493,6 +1493,10 @@ impl Workspace {
                         }
                         ui.busy = false;
                         ui.pairing_id_text = invite.pairing_id.to_string();
+                        ui.manual_ctx = Some(PairContext {
+                            vault_id: invite.vault_id,
+                            pairing_id: invite.pairing_id,
+                        });
                         ui.invite = Some(invite);
                         ui.manual_code = display;
                         ui.manual_approver = Some(approver);
@@ -1689,7 +1693,9 @@ impl Workspace {
         };
         let invite = ui.invite.take();
         let manual_key = ui.manual_key.clone();
-        let manual_ctx = ui.manual_approver.as_ref().map(|a| a.ctx());
+        let manual_ctx = ui
+            .manual_ctx
+            .or_else(|| ui.manual_approver.as_ref().map(|a| a.ctx()));
         ui.busy = true;
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc();
