@@ -4,8 +4,8 @@
 
 use super::{
     GraphNoticeAndRow, GraphTopReason, SIZES, assert_inside, draw, draw_graph_until_ready,
-    note_place, open, open_files, open_files_with, open_library, open_with_a_tension,
-    open_with_note, open_with_text, open_with_two_notes, phone_graph_point,
+    editor_focused, note_place, open, open_files, open_files_with, open_library,
+    open_with_a_tension, open_with_note, open_with_text, open_with_two_notes, phone_graph_point,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -3119,9 +3119,46 @@ fn zooming_in_opens_the_card(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn zooming_to_landing_opens_the_note_and_back_reverses(cx: &mut TestAppContext) {
-    let (ws, cx) = open_files(cx, &excerpt_files("Landing harbour lights"));
+    let long = |name: &str, other: &str| {
+        (
+            name.to_owned(),
+            format!(
+                "# {name}\n\n{}\n\nSee [[{other}]].\n",
+                (0..60)
+                    .map(|i| format!("Paragraph {i} of {name} with enough words to scroll."))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            ),
+        )
+    };
+    let (ws, cx) = open_files(cx, &[long("Note 0", "Note 1"), long("Note 1", "Note 0")]);
+    // Put the editor away from the top first: landing must show the first
+    // screen the card drew, not where the note was left. (No draw here:
+    // opening the Graph right after a Doc draw at this size leaves the
+    // canvas unpainted in the harness; the captured position below is set
+    // by the pending restore the landing must override.)
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.restore_top = Some((10, 0.));
+                cx.notify();
+            });
+        }
+    });
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
     draw_graph_until_ready(cx, &ws, (1440., 900.));
+    for _ in 0..50 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+        if ws.read_with(cx, |w, _| {
+            w.gx.scene
+                .as_ref()
+                .is_some_and(|s| s.by_path.contains_key("Note 0.md"))
+        }) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
     zoom_graph_on(&ws, cx, "Note 0.md", 12.);
     let mut landed = false;
     for _ in 0..50 {
@@ -3148,6 +3185,32 @@ fn zooming_to_landing_opens_the_note_and_back_reverses(cx: &mut TestAppContext) 
         ws.read_with(cx, |w, _| w.gx.zoom_landed.is_some()),
         "the landing is remembered for the reverse leaving"
     );
+    let (top, caret_at_start) = ws.read_with(cx, |w, cx| {
+        w.editor.as_ref().map_or((None, false), |e| {
+            let e = e.read(cx);
+            let first = e.core.doc.blocks.first().map(|b| b.id);
+            (
+                e.scroll_top(),
+                first == Some(e.core.sel.head.block) && e.core.sel.head.offset == 0,
+            )
+        })
+    });
+    assert_eq!(top, None, "landing shows the first screen, at the top");
+    assert!(
+        caret_at_start,
+        "the caret is at the start of the first block"
+    );
+    let mut focused = false;
+    for _ in 0..50 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+        if editor_focused(&ws, cx) {
+            focused = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(focused, "desktop landing keeps the normal open focus");
     // Back plays the growth in reverse to the pre-zoom camera.
     ws.update_in(cx, |w, window, cx| {
         w.go(crate::nav_history::Dir::Back, window, cx)
@@ -3202,6 +3265,10 @@ fn a_note_landed_from_the_graph_on_the_phone_keeps_the_library_chrome(cx: &mut T
     });
     assert_eq!(view, View::Doc, "landing opens the note on the phone");
     assert_eq!(cur_path.as_deref(), Some("A.md"));
+    assert!(
+        !editor_focused(&ws, cx),
+        "landing does not focus the editor on the phone (no keyboard for a reading gesture)"
+    );
     for name in [
         "sidebar-toggle",
         "phone-back",
