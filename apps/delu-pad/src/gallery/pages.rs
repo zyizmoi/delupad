@@ -96,7 +96,7 @@ fn swatches(g: &Gallery, k: K, n: u8, size: f32, cx: &mut Cx) -> Div {
 /// A slider to press and drag: the value in tenths (`pick`).
 fn slider(g: &Gallery, cx: &mut Cx) -> Stateful<Div> {
     let at = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
-    let (rec, a, b) = (at.clone(), at.clone(), at);
+    let (rec, a, b, td) = (at.clone(), at.clone(), at.clone(), at);
     let set = |g: &mut Gallery, x: Pixels, bd: Bounds<Pixels>| {
         let t = (f32::from(x - bd.left()) - 8.) / (f32::from(bd.size.width) - 16.);
         g.pick
@@ -108,6 +108,7 @@ fn slider(g: &Gallery, cx: &mut Cx) -> Stateful<Div> {
     });
     div()
         .id("sld-live")
+        .debug_selector(|| "sld-live".to_owned())
         .w(px(200.))
         .relative()
         .py(px(2.))
@@ -116,9 +117,41 @@ fn slider(g: &Gallery, cx: &mut Cx) -> Stateful<Div> {
                 .keys(0.1, move |v, window, cx| keys(&v, window, cx)),
         )
         .child(
-            canvas(move |bd, _, _| rec.set(bd), |_, _, _, _| {})
-                .absolute()
-                .inset_0(),
+            canvas(move |bd, _, _| rec.set(bd), {
+                let rec = td;
+                let ent = cx.entity();
+                move |_bd, _, window, _cx| {
+                    // Touch drags never become mouse events: claim presses
+                    // on the slider with prevent_default and drive the same
+                    // value from the touch's start position (P11 pattern).
+                    let rec2 = rec.clone();
+                    let ent2 = ent.clone();
+                    window.on_mouse_event(move |ev: &TouchDragEvent, phase, window, cx| {
+                        if phase != DispatchPhase::Bubble {
+                            return;
+                        }
+                        let bd = rec2.get();
+                        match ev.phase {
+                            TouchPhase::Started if bd.contains(&ev.start_position) => {
+                                window.prevent_default();
+                                ent2.update(cx, |g, cx| {
+                                    set(g, ev.start_position.x, bd);
+                                    cx.notify();
+                                });
+                            }
+                            TouchPhase::Moved if bd.contains(&ev.start_position) => {
+                                ent2.update(cx, |g, cx| {
+                                    set(g, ev.position.x, bd);
+                                    cx.notify();
+                                });
+                            }
+                            _ => {}
+                        }
+                    });
+                }
+            })
+            .absolute()
+            .inset_0(),
         )
         .on_mouse_down(
             MouseButton::Left,

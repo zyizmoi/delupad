@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Pad — Pick changes mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Pick changes (docs/plans/history-scrub.md slice 5): keeping single changes
+ * from a version. Same tokens and window language as
+ * design/mockup-history-scrub.html; layout from history-scrub.md sections
+ * 1.3, 1.5 and 8. No new colours: marks are underline (--ink), strikethrough
+ * in --ink-3, and the well the sync dialog already uses. */
+.th-light{
+  --board:oklch(93.2% 0.012 85);
+  --paper:oklch(97.5% 0.008 85);
+  --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85);
+  --well:oklch(95% 0.010 85);
+  --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85);
+  --rule-2:oklch(80% 0.014 85);
+  --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70);
+  --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75);
+  --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108);
+  --hl-ink:oklch(27% 0.05 108);
+  --banner:oklch(91% 0.17 108 / 0.16);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --bezel:oklch(24% 0.012 70);
+  --prose-w:400;
+}
+.th-dark{
+  --board:oklch(12% 0.008 80);
+  --paper:oklch(18.5% 0.008 80);
+  --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80);
+  --well:oklch(22.5% 0.010 80);
+  --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80);
+  --rule-2:oklch(36% 0.012 80);
+  --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85);
+  --ink-2:oklch(80% 0.008 85);
+  --ink-3:oklch(66% 0.010 85);
+  --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108);
+  --hl-ink:oklch(24% 0.05 108);
+  --banner:oklch(88% 0.16 108 / 0.13);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --bezel:oklch(30% 0.010 80);
+  --prose-w:370;
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--board,#ddd8cf);color:#1c1712;font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+body{background:oklch(93.2% 0.012 85)}
+p,h1,h2,h3,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+.board{max-width:1560px;margin:0 auto;padding:48px 32px 72px}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:48px;align-items:end;padding-bottom:32px;border-bottom:1px solid oklch(80% 0.014 85)}
+.wordmark{font-weight:800;font-size:56px;line-height:1;letter-spacing:-0.045em}
+.wordmark mark{background:oklch(91% 0.17 108);color:oklch(27% 0.05 108);padding:0 .12em;border-radius:6px}
+.lede{font-family:var(--font-prose);font-size:21px;line-height:1.45;color:oklch(37% 0.012 70);max-width:52ch;margin-top:16px}
+.decisions{display:grid;gap:8px;font-size:14px;color:oklch(37% 0.012 70)}
+.decisions li{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:baseline;padding:6px 0;border-top:1px solid oklch(89% 0.012 85)}
+.decisions li:first-child{border-top:0}
+.decisions .k{font-weight:650;color:oklch(21% 0.012 70)}
+.shot{margin-top:56px}
+.shot figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:32px;align-items:baseline;margin-bottom:20px}
+.shot h2{font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.pair{display:flex;flex-wrap:wrap;gap:48px;padding:8px}
+.stage{overflow-x:auto;padding-bottom:8px}
+.tag{display:block;font-size:12px;color:var(--ink-3);margin-bottom:8px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+
+/* ---------- window frame (from mockup-history-scrub.html) ---------- */
+.win{background:var(--paper);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;box-shadow:var(--shadow-note);display:flex;flex-direction:column}
+.winbar{height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--paper-2);border-bottom:1px solid var(--rule)}
+.winbar .dot{width:11px;height:11px;border-radius:50%;background:var(--rule-2)}
+.winbar .wtitle{font-size:12px;color:var(--ink-3);margin-left:8px}
+.winbody{display:flex;min-height:0;flex:1}
+.side{width:248px;flex:none;background:var(--paper-2);border-right:1px solid var(--rule);padding:14px 10px;font-size:13px;color:var(--ink-2)}
+.side .vault{font-weight:650;color:var(--ink);font-size:14px;padding:2px 6px 10px}
+.side .search{border:1px solid var(--rule-2);background:var(--raised);border-radius:6px;padding:6px 10px;color:var(--ink-3);font-size:12.5px;margin-bottom:12px}
+.side .row{display:flex;justify-content:space-between;padding:5px 6px;border-radius:6px}
+.side .row.on{background:var(--paper-3);color:var(--ink)}
+.side .sec{font-size:11px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3);padding:14px 6px 4px}
+.side .n{color:var(--ink-3);font-size:11.5px}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.topbar{height:44px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--rule);font-size:13px;color:var(--ink-2)}
+.topbar .crumb{color:var(--ink-3)}
+.topbar .here{color:var(--ink);font-weight:600}
+.topbar .sp{flex:1}
+.chip{border:1px solid var(--rule-2);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--ink-2);background:var(--raised)}
+.banner{flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;height:40px;background:var(--banner);border-bottom:1px solid var(--rule);font-size:12px}
+.banner .t{color:var(--ink);font-weight:600}
+.banner .sp{flex:1}
+.btn{font:inherit;font-size:12px;border-radius:6px;padding:4px 10px;border:1px solid transparent;cursor:default;white-space:nowrap}
+.btn.ghost{color:var(--ink-2)}
+.btn.line{border-color:var(--rule-2);background:var(--raised);color:var(--ink)}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn[aria-disabled="true"]{opacity:.45}
+.page{padding:36px 56px 48px;overflow:hidden}
+.page h1{font-family:var(--font-prose);font-weight:var(--prose-w);font-size:38px;line-height:1.12;letter-spacing:-0.02em;margin-bottom:14px}
+.page .meta{font-size:12px;color:var(--ink-3);margin-bottom:22px}
+.prose{font-family:var(--font-prose);font-weight:var(--prose-w);font-size:20px;line-height:1.55;max-width:620px}
+.prose p{margin:0 0 18px}
+
+/* ---------- the pick view ---------- */
+.pick{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--well);overflow:hidden}
+.pick-head{flex:none;padding:16px 24px 0}
+.pick-title{display:flex;align-items:center;gap:10px}
+.pick-title .name{flex:1;font-size:15px;line-height:22px;font-weight:650}
+.pick-hint{font-size:12px;color:var(--ink-3);margin-top:4px}
+.pick-bar{flex:none;display:flex;align-items:center;gap:8px;padding:12px 24px;border-bottom:1px solid var(--rule)}
+.pick-bar .count{font-size:12px;color:var(--ink-3);margin:0 6px;white-space:nowrap}
+.pick-bar .sp{flex:1}
+.pick-list{flex:1;overflow:hidden;padding:14px 24px 20px}
+.fm-row{display:flex;align-items:baseline;gap:12px;padding:7px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--raised);margin-bottom:8px}
+.fm-row .key{font-family:var(--font-mono);font-size:12px;color:var(--ink-3);flex:none;width:74px}
+.fm-row .val{flex:1;min-width:0;font-family:var(--font-prose);font-size:16.5px;line-height:1.45}
+.collapsed{display:flex;align-items:center;gap:12px;margin:14px 10px;color:var(--ink-3);font-size:12px}
+.collapsed::before,.collapsed::after{content:"";flex:1;height:1px;background:var(--rule)}
+.ppara{position:relative;margin:0 0 6px;padding:10px 12px 10px 44px;border-radius:8px;background:var(--raised);border:1px solid var(--rule)}
+.ppara .mtog{position:absolute;left:12px;top:13px;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--rule-3);background:var(--raised);display:flex;align-items:center;justify-content:center;color:var(--paper);font-size:11px;line-height:1}
+.ppara .mtog.some{background:var(--rule-3)}
+.ppara .mtog.all{background:var(--ink);border-color:var(--ink)}
+.ppara p{font-family:var(--font-prose);font-weight:var(--prose-w);font-size:17px;line-height:1.5;margin:0}
+.from-ver{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ink)}
+.left-out{color:var(--ink-3);text-decoration:line-through;text-decoration-color:var(--ink-3)}
+.taken-ver{color:var(--ink)}
+.ctxmenu{position:absolute;left:190px;top:64px;background:var(--raised);border:1px solid var(--rule-2);border-radius:8px;box-shadow:var(--shadow-pop);padding:5px;font-size:12.5px;color:var(--ink);z-index:3}
+.ctxmenu span{display:block;padding:5px 10px;border-radius:5px}
+.ctxmenu span.on{background:var(--paper-3)}
+.grain-note{font-size:12px;color:var(--ink-3);margin:4px 10px 14px 54px}
+
+.ctxmenu{position:absolute;left:230px;top:38px;background:var(--raised);border:1px solid var(--rule-2);border-radius:8px;box-shadow:var(--shadow-pop);padding:5px;font-size:12.5px;color:var(--ink);z-index:3}
+.phone{width:390px;border:1px solid var(--bezel);border-radius:36px;padding:10px;background:var(--bezel)}
+.scr{background:var(--paper);border-radius:28px;overflow:hidden;display:flex;flex-direction:column;height:760px;color:var(--ink)}
+.ptop{height:48px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--rule);font-size:14px}
+.ptop .back{font-size:20px;color:var(--ink-2);line-height:1}
+.ptop .fold{color:var(--ink-3)}
+.ptop .ttl{font-weight:650}
+.pp-head{flex:none;padding:12px 16px 0}
+.pp-title{display:flex;align-items:center;gap:8px}
+.pp-title .name{flex:1;font-size:15px;font-weight:650}
+.pp-hint{font-size:12px;color:var(--ink-3);margin-top:3px;line-height:1.45}
+.pp-bar{flex:none;display:flex;gap:8px;padding:10px 16px;border-bottom:1px solid var(--rule)}
+.pp-bar .btn{min-height:44px;display:flex;align-items:center}
+.pp-count{flex:none;padding:6px 16px 0;font-size:12px;color:var(--ink-3)}
+.pp-list{flex:1;overflow:hidden;padding:10px 16px}
+.pp-list .ppara{padding-left:48px}
+.pp-list .mtog{width:26px;height:26px;left:11px;top:11px}
+.pp-actions{flex:none;display:flex;gap:8px;padding:10px 16px 14px;border-top:1px solid var(--rule)}
+.pp-actions .btn{min-height:44px;display:flex;align-items:center}
+.pp-actions .sp{flex:1}
+
+/* ---------- sync clash mark (sync-no-conflicts.md section 7) ---------- */
+.tok{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);line-height:20px}
+.phone .tok{height:48px;display:flex;align-items:center}
+.statusline{flex:none;display:flex;align-items:center;gap:12px;padding:7px 16px;border-top:1px solid var(--rule);font-size:12px;color:var(--ink-3)}
+.statusline .sp{flex:1}
+
+.note{font-size:13px;color:oklch(37% 0.012 70);max-width:72ch;margin-top:16px;line-height:1.55}
+.note b{color:oklch(21% 0.012 70)}
+@media (max-width:900px){
+  .board-head{grid-template-columns:1fr}
+  .shot figcaption{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="board-head">
+    <div>
+      <div class="wordmark">Pick <mark>what to keep</mark></div>
+      <p class="lede">Comparing a version with the note as it is now, change by change. Underlined text is from the version; struck text is being left out. What you see is exactly the bytes that will be kept — the view is the Markdown source of the changed paragraphs.</p>
+    </div>
+    <ul class="decisions">
+      <li><span class="k">Grains</span><span>Click a change for a run of words; its sentence from the context menu or a double click; a whole paragraph from the margin toggle.</span></li>
+      <li><span class="k">Marks</span><span>Version-only underlined in ink; note-only struck through in ink-3. A taken change swaps them: the version's text plain, the note's struck.</span></li>
+      <li><span class="k">Save</span><span>The text before is snapshotted to History first, then the result becomes the note. One editor undo puts the words back; the exact earlier bytes stay in History.</span></li>
+      <li><span class="k">Preview</span><span>Preview renders the result read-only in the page; Back or Esc returns to the picks.</span></li>
+      <li><span class="k">Sync</span><span>No banner and no merge dialog: both versions stay in the note between faint comment tokens. Review is optional — from the mark, the palette, or History — and opens this same pick view.</span></li>
+    </ul>
+  </div>
+
+  <!-- ============ DESKTOP PICK VIEW ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>Picking changes from a version</h2>
+      <p>The page is replaced by the pick view. Light shows three changes taken (the frontmatter key and one run in the second paragraph); dark shows the untouched starting state, with Save disabled because nothing is taken.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light</span>
+        <div class="win th-light" style="width:1408px;height:760px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
+              <div class="row"><span>Projects</span></div>
+              <div class="row"><span>Daily</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Before the rewrite · 8 Dec, 14:05</span></div>
+              <div class="pick">
+                <div class="pick-head">
+                  <div class="pick-title"><span class="name">Pick what to keep</span><span class="chip">8 Dec, 14:05 · Before the rewrite</span></div>
+                  <p class="pick-hint">Underlined text is from this version. Click a change to take it.</p>
+                </div>
+                <div class="pick-bar">
+                  <span class="btn line">All from this version</span>
+                  <span class="btn line">All as it is now</span>
+                  <span class="count">3 of 12 changes taken</span>
+                  <span class="sp"></span>
+                  <span class="btn ghost">Cancel</span>
+                  <span class="btn line">Preview</span>
+                  <span class="btn pri">Save as new version</span>
+                </div>
+                <div class="pick-list">
+                  <div class="fm-row"><span class="key">tags</span><span class="val"><span class="taken-ver">cities, slow</span> <span class="left-out">cities</span></span><span class="btn line">Taken</span></div>
+                  <div class="fm-row"><span class="key">status</span><span class="val"><span class="from-ver">draft</span> <span class="left-out">done</span></span><span class="btn ghost">As now</span></div>
+                  <div class="collapsed"><span>3 paragraphs the same</span></div>
+                  <div class="ppara">
+                    <span class="mtog"></span>
+                    <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve. We talked about the <span class="left-out">maps</span> <span class="from-ver">letters</span> we had folded into the side pocket.</p>
+                    <div class="ctxmenu"><span class="on">Take this sentence</span><span>Leave this sentence</span></div>
+                  </div>
+                  <p class="grain-note">Context menu on a change (or double click): take or leave its whole sentence. The margin circle takes the paragraph.</p>
+                  <div class="ppara">
+                    <span class="mtog some"></span>
+                    <p>By the old mill the path turns toward the water. The <span class="taken-ver">lanterns</span> <span class="left-out">lamps</span> were still lit, though the morning had come up grey and quiet over the river.</p>
+                  </div>
+                  <div class="ppara">
+                    <span class="mtog all">✓</span>
+                    <p>The ferryman kept his timetable chalked on a board by the steps, and nobody in the village had ever seen him use it.</p>
+                  </div>
+                  <div class="collapsed"><span>12 paragraphs the same</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark</span>
+        <div class="win th-dark" style="width:1408px;height:760px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
+              <div class="row"><span>Projects</span></div>
+              <div class="row"><span>Daily</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Before the rewrite · 8 Dec, 14:05</span></div>
+              <div class="pick">
+                <div class="pick-head">
+                  <div class="pick-title"><span class="name">Pick what to keep</span><span class="chip">8 Dec, 14:05 · Before the rewrite</span></div>
+                  <p class="pick-hint">Underlined text is from this version. Click a change to take it.</p>
+                </div>
+                <div class="pick-bar">
+                  <span class="btn line">All from this version</span>
+                  <span class="btn line">All as it is now</span>
+                  <span class="count">Nothing taken yet</span>
+                  <span class="sp"></span>
+                  <span class="btn ghost">Cancel</span>
+                  <span class="btn line">Preview</span>
+                  <span class="btn pri" aria-disabled="true">Save as new version</span>
+                </div>
+                <div class="pick-list">
+                  <div class="fm-row"><span class="key">tags</span><span class="val"><span class="from-ver">cities, slow</span> <span class="left-out">cities</span></span><span class="btn ghost">As now</span></div>
+                  <div class="fm-row"><span class="key">status</span><span class="val"><span class="from-ver">draft</span> <span class="left-out">done</span></span><span class="btn ghost">As now</span></div>
+                  <div class="collapsed"><span>3 paragraphs the same</span></div>
+                  <div class="ppara">
+                    <span class="mtog"></span>
+                    <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve. We talked about the <span class="left-out">maps</span> <span class="from-ver">letters</span> we had folded into the side pocket.</p>
+                  </div>
+                  <div class="ppara">
+                    <span class="mtog"></span>
+                    <p>By the old mill the path turns toward the water. The <span class="left-out">lamps</span> <span class="from-ver">lanterns</span> were still lit, though the morning had come up grey and quiet over the river.</p>
+                  </div>
+                  <div class="ppara">
+                    <span class="mtog"></span>
+                    <p><span class="from-ver">The ferryman kept his timetable chalked on a board by the steps, and nobody in the village had ever seen him use it.</span></p>
+                  </div>
+                  <div class="collapsed"><span>12 paragraphs the same</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div></div>
+  </figure>
+
+  <!-- ============ PREVIEW ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>Preview</h2>
+      <p>Preview renders the result of the picks in the page, read-only. Back (or Esc) returns to the picks; Esc in the pick view asks before dropping them.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+      <div>
+        <span class="tag">Light</span>
+        <div class="win th-light" style="width:1408px;height:560px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Preview · 3 changes taken</span></div>
+              <div class="banner"><span class="t">Previewing your picks</span><span class="sp"></span><span class="btn line">Back to picks</span></div>
+              <div class="page">
+                <h1>A street is a room without a ceiling</h1>
+                <div class="meta">draft&nbsp;&nbsp;#cities #slow&nbsp;&nbsp;edited 2 min ago</div>
+                <div class="prose">
+                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve. We talked about the maps we had folded into the side pocket.</p>
+                  <p>By the old mill the path turns toward the water. The lanterns were still lit, though the morning had come up grey and quiet over the river.</p>
+                  <p>The ferryman kept his timetable chalked on a board by the steps, and nobody in the village had ever seen him use it.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </figure>
+
+  <!-- ============ PHONE ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>Phone pick view</h2>
+      <p>The same view at phone width: hint wraps, the margin toggle is a 26px circle in a 44px row, and the actions sit in a bottom bar with 44px targets.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light</span>
+        <div class="phone th-light"><div class="scr">
+          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
+          <div class="pp-head">
+            <div class="pp-title"><span class="name">Pick what to keep</span><span class="chip">8 Dec, 14:05</span></div>
+            <p class="pp-hint">Underlined text is from this version. Tap a change to take it.</p>
+          </div>
+          <div class="pp-bar">
+            <span class="btn line">All from this version</span>
+            <span class="btn line">All as it is now</span>
+          </div>
+          <div class="pp-count">3 of 12 changes taken</div>
+          <div class="pp-list">
+            <div class="fm-row"><span class="key">tags</span><span class="val"><span class="taken-ver">cities, slow</span> <span class="left-out">cities</span></span><span class="btn line">Taken</span></div>
+            <div class="collapsed"><span>3 paragraphs the same</span></div>
+            <div class="ppara">
+              <span class="mtog"></span>
+              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve. We talked about the <span class="left-out">maps</span> <span class="from-ver">letters</span> we had folded into the side pocket.</p>
+            </div>
+            <div class="ppara">
+              <span class="mtog some"></span>
+              <p>By the old mill the path turns toward the water. The <span class="taken-ver">lanterns</span> <span class="left-out">lamps</span> were still lit, though the morning had come up grey and quiet over the river.</p>
+            </div>
+            <div class="collapsed"><span>12 paragraphs the same</span></div>
+          </div>
+          <div class="pp-actions">
+            <span class="btn ghost">Cancel</span>
+            <span class="btn line">Preview</span>
+            <span class="sp"></span>
+            <span class="btn pri">Save as new version</span>
+          </div>
+        </div></div>
+      </div>
+
+      <div>
+        <span class="tag">Dark</span>
+        <div class="phone th-dark"><div class="scr">
+          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
+          <div class="pp-head">
+            <div class="pp-title"><span class="name">Pick what to keep</span><span class="chip">8 Dec, 14:05</span></div>
+            <p class="pp-hint">Underlined text is from this version. Tap a change to take it.</p>
+          </div>
+          <div class="pp-bar">
+            <span class="btn line">All from this version</span>
+            <span class="btn line">All as it is now</span>
+          </div>
+          <div class="pp-count">Nothing taken yet</div>
+          <div class="pp-list">
+            <div class="fm-row"><span class="key">tags</span><span class="val"><span class="from-ver">cities, slow</span> <span class="left-out">cities</span></span><span class="btn ghost">As now</span></div>
+            <div class="collapsed"><span>3 paragraphs the same</span></div>
+            <div class="ppara">
+              <span class="mtog"></span>
+              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve. We talked about the <span class="left-out">maps</span> <span class="from-ver">letters</span> we had folded into the side pocket.</p>
+            </div>
+            <div class="ppara">
+              <span class="mtog"></span>
+              <p>By the old mill the path turns toward the water. The <span class="left-out">lamps</span> <span class="from-ver">lanterns</span> were still lit, though the morning had come up grey and quiet over the river.</p>
+            </div>
+            <div class="collapsed"><span>12 paragraphs the same</span></div>
+          </div>
+          <div class="pp-actions">
+            <span class="btn ghost">Cancel</span>
+            <span class="btn line">Preview</span>
+            <span class="sp"></span>
+            <span class="btn pri" aria-disabled="true">Save as new version</span>
+          </div>
+        </div></div>
+      </div>
+
+    </div></div>
+  </figure>
+
+  <!-- ============ SYNC CLASH + REVIEW (SLICE 6, REDRAWN) ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>A clash, kept — and Review, only if the writer wants it</h2>
+      <p>Slice 6, redrawn to <i>sync-no-conflicts.md</i> (owner decision 12 Dec 2026; its section 13 accepted). A merge asks for nothing: both versions stay in the note between three faint comment tokens, prose on both sides, no box, no banner, no copy. The fact rides the status line once. Tapping a token line — or the palette's “Review this merge”, or History's labelled snapshots — opens Review: this same pick view over the two sides.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light</span>
+        <div class="win th-light" style="width:1408px;height:640px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">8 Dec · Before the rewrite</span></div>
+              <div class="page" style="flex:1">
+                <h1>A street is a room without a ceiling</h1>
+                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
+                <div class="prose">
+                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+                  <p class="tok">&lt;!-- delu-clash --&gt;</p>
+                  <p>We talked about the maps we had folded into the side pocket.</p>
+                  <p class="tok">&lt;!-- delu-clash-also --&gt;</p>
+                  <p>We talked about the letters we had folded into the side pocket of the bag.</p>
+                  <p class="tok">&lt;!-- /delu-clash --&gt;</p>
+                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
+                </div>
+              </div>
+              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark</span>
+        <div class="win th-dark" style="width:1408px;height:640px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">8 Dec · Before the rewrite</span></div>
+              <div class="page" style="flex:1">
+                <h1>A street is a room without a ceiling</h1>
+                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
+                <div class="prose">
+                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+                  <p class="tok">&lt;!-- delu-clash --&gt;</p>
+                  <p>We talked about the maps we had folded into the side pocket.</p>
+                  <p class="tok">&lt;!-- delu-clash-also --&gt;</p>
+                  <p>We talked about the letters we had folded into the side pocket of the bag.</p>
+                  <p class="tok">&lt;!-- /delu-clash --&gt;</p>
+                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
+                </div>
+              </div>
+              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div></div>
+    <div class="stage"><div class="pair">
+      <div>
+        <span class="tag">Review — light</span>
+        <div class="win th-light" style="width:1408px;height:560px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Other device · 8 Dec, 14:05</span></div>
+              <div class="pick">
+                <div class="pick-head">
+                  <div class="pick-title"><span class="name">Review this merge</span><span class="chip">This device · Other device</span></div>
+                  <p class="pick-hint">Underlined text is from the other device. Click a change to take it.</p>
+                </div>
+                <div class="pick-bar">
+                  <span class="btn line">All from the other device</span>
+                  <span class="btn line">All as this device</span>
+                  <span class="count">1 of 2 changes taken</span>
+                  <span class="sp"></span>
+                  <span class="btn ghost">Cancel</span>
+                  <span class="btn line">Preview</span>
+                  <span class="btn pri">Save as new version</span>
+                </div>
+                <div class="pick-list">
+                  <div class="ppara">
+                    <span class="mtog some"></span>
+                    <p>We talked about the <span class="left-out">maps</span> <span class="taken-ver">letters</span> we had folded into the side pocket <span class="from-ver">of the bag</span>.</p>
+                  </div>
+                  <div class="collapsed"><span>9 paragraphs the same</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <span class="tag">Phone — the mark</span>
+        <div class="phone th-light"><div class="scr">
+          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
+          <div class="ppage" style="flex:1">
+            <h1>A street is a room without a ceiling</h1>
+            <div class="meta">draft&nbsp;&nbsp;#cities #walking</div>
+            <div class="prose">
+              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+              <p class="tok">&lt;!-- delu-clash --&gt;</p>
+              <p>We talked about the maps we had folded into the side pocket.</p>
+              <p class="tok">&lt;!-- delu-clash-also --&gt;</p>
+              <p>We talked about the letters we had folded into the side pocket of the bag.</p>
+              <p class="tok">&lt;!-- /delu-clash --&gt;</p>
+            </div>
+          </div>
+          <div class="statusline" style="justify-content:center;text-align:center">Merged a note changed on two devices. Both versions kept.</div>
+          <div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div>
+        </div></div>
+      </div>
+    </div></div>
+    <p class="note">Decisions in this mockup for approval: (1) the pick view replaces the page on the well, inline marks only (underline for the other side, strike in ink-3 for text left out; a taken change shows the other side plain and this side struck). (2) Frontmatter keys are rows above the paragraphs, each with their own Taken/As-now toggle. (3) Unchanged stretches collapse to one centred line, counted in paragraphs. (4) The margin toggle shows the paragraph state at a glance: empty (nothing taken), filled grey (some changes taken), ink with a check (all taken); it flips every change in the paragraph. A paragraph that exists on one side only has just this toggle. (5) Save snapshots the current text to History first, then writes the result; the toast reads “Saved a new version” with “3 changes taken from 8 Dec, 14:05. The text before is in History.” One editor undo puts the words back. (6) If the note changed on disk meanwhile, Save writes nothing, clears the picks and shows the new diff: “This note changed on disk — Nothing was saved. Your picks were cleared; pick again against the new text.” Esc in Preview goes back to the picks; Esc in the pick view asks “Drop your picks?” first. (7) Notes in the XML format get no pick in this version; scrubbing still works. (8) The sync frames are redrawn to sync-no-conflicts.md (owner decision 12 Dec 2026, its section 13 accepted): the mark is file content — three HTML-comment tokens in mono ink-3, no box and no pear fill — with both versions as ordinary prose between them (device-name order). Tapping a token line (a 48px row on phone, drawn 11px) opens Review: this pick view over the two sides, saving replaces the whole marked span byte-exact after snapshotting both sides (the other side under its device name). Keeping both as they stand removes only the token lines. Legacy callouts and conflict copies open the same Review; a copy is deleted only through that save. The History toast in (5) stands for History picks; the sync spec specifies no Review toast copy yet, so Review reuses the Save label pending slice 6.</p>
+  </figure>
+</div>
+</body>
+</html>

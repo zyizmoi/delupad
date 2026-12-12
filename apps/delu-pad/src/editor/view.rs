@@ -1159,6 +1159,30 @@ impl Editor {
         cx.notify();
     }
 
+    /// History pick's save: the composed result becomes the document as
+    /// one undo step (the core checkpoints the live document first), unlike
+    /// [`Self::receive_document`], which trades the whole core — undo
+    /// history included — for the incoming one.
+    pub fn replace_document_undoable(
+        &mut self,
+        doc: crate::model::Document,
+        cx: &mut Context<Self>,
+    ) {
+        self.core.replace_document(doc);
+        self.marked = None;
+        self.menu = None;
+        self.slash = None;
+        self.cat_generation = None;
+        self.struct_key = None;
+        self.cat_width.0 = None;
+        self.ro_doc = self.read_only.then(|| self.core.doc.clone());
+        self.ro_gen = self.core.generation;
+        self.vim.reset_for_document();
+        (self.which_key.0, self.which_key.1) = (false, None);
+        self.refresh_find(false, cx);
+        cx.notify();
+    }
+
     pub fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.changed_with_scroll(ScrollIntent::RevealCaret, window, cx);
     }
