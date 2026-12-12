@@ -1,0 +1,303 @@
+//! The version scrubber: a rail with one tick per snapshot, evenly spaced,
+//! oldest on the left and Now on the right (docs/plans/history-scrub.md
+//! slices 2-3, design/mockup-history-scrub.html).
+//!
+//! The caller owns the position: it passes `value` (0..=1) and turns the
+//! drag/release callbacks into selection changes. The component only
+//! draws and reports fractions; it snaps on release via [`nearest_tick`].
+//! One code path for pointer and touch: GPUI delivers both as mouse
+//! events, so the drag below is the phone's touch drag unchanged.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use super::alpha;
+use super::base::{element, under};
+use crate::delu_theme::{self as delu, Token};
+use gpui::*;
+
+/// The track's height: an 18px label zone over a 44px touch zone, plus pad.
+pub const SCRUBBER_H: f32 = 64.;
+const LABEL_H: f32 = 18.;
+const RAIL_INSET: f32 = 7.;
+
+/// One tick of the track.
+#[derive(Clone, Debug, Default)]
+pub struct ScrubTick {
+    /// A named version: drawn as a ring instead of a dot.
+    pub named: bool,
+    /// A version that could not be read: dimmed and never snapped to.
+    pub dim: bool,
+    /// The right-hand "Now" tick.
+    pub now: bool,
+    /// Shown in the handle label while dragging (time, then name).
+    pub label: String,
+}
+
+/// The fraction (0..=1) of tick `index` among `count` ticks.
+pub fn fraction_for_index(index: usize, count: usize) -> f32 {
+    if count <= 1 {
+        1.
+    } else {
+        index as f32 / (count - 1) as f32
+    }
+}
+
+/// The tick nearest `value`, skipping dimmed ticks unless every tick is
+/// dimmed. `0` for an empty track.
+pub fn nearest_tick(value: f32, ticks: &[ScrubTick]) -> usize {
+    if ticks.is_empty() {
+        return 0;
+    }
+    let v = value.clamp(0., 1.);
+    let mut best: Option<usize> = None;
+    let mut best_d = f32::INFINITY;
+    for (i, t) in ticks.iter().enumerate() {
+        if t.dim {
+            continue;
+        }
+        let d = (fraction_for_index(i, ticks.len()) - v).abs();
+        if d < best_d {
+            best_d = d;
+            best = Some(i);
+        }
+    }
+    best.unwrap_or_else(|| {
+        ticks
+            .iter()
+            .enumerate()
+            .min_by(|a, b| {
+                let da = (fraction_for_index(a.0, ticks.len()) - v).abs();
+                let db = (fraction_for_index(b.0, ticks.len()) - v).abs();
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map_or(0, |(i, _)| i)
+    })
+}
+pub type ScrubChange = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+
+/// The version track. Draws only; the caller keeps the value and answers
+/// the drag and release callbacks.
+#[derive(IntoElement)]
+pub struct Scrubber {
+    base: Stateful<Div>,
+    ticks: Rc<Vec<ScrubTick>>,
+    value: f32,
+    show_label: bool,
+    on_drag: Option<ScrubChange>,
+    on_release: Option<ScrubChange>,
+    debug_name: Option<&'static str>,
+}
+element!(Scrubber);
+
+impl Scrubber {
+    /// A track of `ticks` with the handle at `value` (0..=1).
+    pub fn new(id: impl Into<ElementId>, ticks: Vec<ScrubTick>, value: f32) -> Self {
+        Scrubber {
+            base: div().id(id),
+            ticks: Rc::new(ticks),
+            value: value.clamp(0., 1.),
+            show_label: false,
+            on_drag: None,
+            on_release: None,
+            debug_name: None,
+        }
+    }
+    /// Show the nearest tick's label over the rail (while dragging).
+    pub fn label_visible(mut self, on: bool) -> Self {
+        self.show_label = on;
+        self
+    }
+    /// A test selector name for this track.
+    pub fn debug_selector(mut self, name: &'static str) -> Self {
+        self.debug_name = Some(name);
+        self
+    }
+    /// Calls with the unsnapped fraction on press and while dragging.
+    pub fn on_drag(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_drag = Some(Rc::new(f));
+        self
+    }
+    /// Calls on release with the fraction snapped to the nearest tick.
+    pub fn on_release(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_release = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Scrubber {
+    fn render(mut self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let (ticks, value, show_label) = (self.ticks.clone(), self.value, self.show_label);
+        let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+        let rail = |b: Bounds<Pixels>| {
+            (
+                f32::from(b.left()) + RAIL_INSET,
+                f32::from(b.right()) - RAIL_INSET,
+            )
+        };
+        let frac_at = {
+            let bounds = bounds.clone();
+            move |x: Pixels| -> f32 {
+                let (x0, x1) = rail(bounds.get());
+                if x1 <= x0 {
+                    1.
+                } else {
+                    ((f32::from(x) - x0) / (x1 - x0)).clamp(0., 1.)
+                }
+            }
+        };
+        let drag = self.on_drag.take();
+        let release = self.on_release.take();
+        let paint_bounds = bounds.clone();
+        if let Some(name) = self.debug_name {
+            self.base = self.base.debug_selector(move || name.to_owned());
+        }
+        under(self.base, |d| {
+            d.relative()
+                .w_full()
+                .h(px(SCRUBBER_H))
+                .cursor_default()
+                .on_mouse_down(MouseButton::Left, {
+                    let frac_at = frac_at.clone();
+                    let drag = drag.clone();
+                    move |ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(f) = &drag {
+                            f(frac_at(ev.position.x), window, cx);
+                        }
+                    }
+                })
+                .on_mouse_move({
+                    let frac_at = frac_at.clone();
+                    let drag = drag.clone();
+                    move |ev: &MouseMoveEvent, window, cx| {
+                        if ev.pressed_button == Some(MouseButton::Left)
+                            && let Some(f) = &drag
+                        {
+                            f(frac_at(ev.position.x), window, cx);
+                        }
+                    }
+                })
+                .on_mouse_up(MouseButton::Left, {
+                    let frac_at = frac_at.clone();
+                    let ticks = ticks.clone();
+                    move |ev: &MouseUpEvent, window, cx| {
+                        if let Some(f) = &release {
+                            let snapped = fraction_for_index(
+                                nearest_tick(frac_at(ev.position.x), &ticks),
+                                ticks.len(),
+                            );
+                            f(snapped, window, cx);
+                        }
+                    }
+                })
+                .child(
+                    canvas(
+                        move |b, _, _| paint_bounds.set(b),
+                        move |b, _, window, cx| {
+                            let (x0, x1) = rail(b);
+                            let y = f32::from(b.top()) + LABEL_H + 22.;
+                            let at = |frac: f32| x0 + (x1 - x0) * frac;
+                            let ink4 = delu::color(Token::Ink4);
+                            let cab = |c: Hsla, dim: bool| if dim { alpha(c, 0.35) } else { c };
+                            window.paint_quad(
+                                fill(
+                                    Bounds::new(
+                                        point(px(x0), px(y - 1.)),
+                                        size(px(x1 - x0), px(2.)),
+                                    ),
+                                    delu::color(Token::Rule2),
+                                )
+                                .corner_radii(px(1.)),
+                            );
+                            for (i, t) in ticks.iter().enumerate() {
+                                let cxp = at(fraction_for_index(i, ticks.len()));
+                                let dot = Bounds::new(
+                                    point(px(cxp - 3.), px(y - 3.)),
+                                    size(px(6.), px(6.)),
+                                );
+                                if t.named {
+                                    window.paint_quad(
+                                        fill(dot, cab(delu::color(Token::Ink2), t.dim))
+                                            .corner_radii(px(3.)),
+                                    );
+                                    let inner = Bounds::new(
+                                        point(px(cxp - 1.25), px(y - 1.25)),
+                                        size(px(2.5), px(2.5)),
+                                    );
+                                    window.paint_quad(
+                                        fill(inner, delu::color(Token::Raised))
+                                            .corner_radii(px(1.25)),
+                                    );
+                                } else {
+                                    let c = if t.now {
+                                        delu::color(Token::Ink2)
+                                    } else {
+                                        ink4
+                                    };
+                                    window
+                                        .paint_quad(fill(dot, cab(c, t.dim)).corner_radii(px(3.)));
+                                }
+                            }
+                            let hx = at(value);
+                            window.paint_quad(
+                                fill(
+                                    Bounds::new(
+                                        point(px(hx - 9.), px(y - 9.)),
+                                        size(px(18.), px(18.)),
+                                    ),
+                                    delu::color(Token::Raised),
+                                )
+                                .corner_radii(px(9.)),
+                            );
+                            window.paint_quad(
+                                fill(
+                                    Bounds::new(
+                                        point(px(hx - 7.), px(y - 7.)),
+                                        size(px(14.), px(14.)),
+                                    ),
+                                    delu::color(Token::Ink),
+                                )
+                                .corner_radii(px(7.)),
+                            );
+                            if show_label && !ticks.is_empty() {
+                                let idx = nearest_tick(value, &ticks);
+                                let text = &ticks[idx].label;
+                                if !text.is_empty() {
+                                    let run = TextRun {
+                                        len: text.len(),
+                                        font: gpui::font(crate::theme::ui_family()),
+                                        color: delu::color(Token::Ink3),
+                                        background_color: None,
+                                        underline: None,
+                                        strikethrough: None,
+                                    };
+                                    let line = window.text_system().shape_line(
+                                        text.clone().into(),
+                                        px(12.),
+                                        &[run],
+                                        None,
+                                    );
+                                    let w = f32::from(line.width);
+                                    let lx = (hx - w / 2.).clamp(
+                                        f32::from(b.left()),
+                                        (f32::from(b.right()) - w).max(f32::from(b.left())),
+                                    );
+                                    let _ = line.paint(
+                                        point(px(lx), b.top() + px(1.)),
+                                        px(16.),
+                                        TextAlign::Left,
+                                        None,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+        })
+    }
+}
