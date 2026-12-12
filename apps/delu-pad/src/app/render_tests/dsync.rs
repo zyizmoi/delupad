@@ -7,6 +7,16 @@ use super::{FrameClocks, draw, open_files, open_page, plain_frame};
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
+/// The sync prefs cache is process-global, so these tests (which set and
+/// async-read prefs) must not run concurrently with each other.
+static PREFS_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial_guard() -> std::sync::MutexGuard<'static, ()> {
+    PREFS_SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn budget(cx: &mut VisualTestContext, ws: &Entity<Workspace>, label: &str) {
     let mut cpu_times: Vec<std::time::Duration> = Vec::new();
     for _ in 0..6 {
@@ -59,6 +69,7 @@ fn delu_prefs(on: bool, root: &std::path::Path) {
 /// Section 1 (off, Advanced) and section 4 (on, paused flips) group frames.
 #[gpui::test]
 fn section1_off_and_section4_on_frames(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     let root = ws
@@ -70,6 +81,10 @@ fn section1_off_and_section4_on_frames(cx: &mut TestAppContext) {
     budget(cx, &ws, "section 1 off state");
     draw(cx, &ws, (390., 844.));
     budget(cx, &ws, "section 1 off state at phone width");
+    // H4: Advanced open with no saved own server draws the editable field.
+    show(&ws, cx, 16);
+    draw(cx, &ws, (1100., 820.));
+    budget(cx, &ws, "section 1 advanced open own-server field");
 
     delu_prefs(true, &root);
     ws.update(cx, |w: &mut Workspace, cx| {
@@ -89,6 +104,7 @@ fn section1_off_and_section4_on_frames(cx: &mut TestAppContext) {
 /// Sections 2 (consent) and 9 (Sync isn't open yet).
 #[gpui::test]
 fn section2_consent_and_section9_gated(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     let root = ws
@@ -124,6 +140,7 @@ fn section2_consent_and_section9_gated(cx: &mut TestAppContext) {
 /// vault binding and reaches the consent sheet for a fresh vault.
 #[gpui::test]
 fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     let root = ws
@@ -137,7 +154,14 @@ fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
     open_page(&ws, cx, "settings", false);
     draw(cx, &ws, (1100., 820.));
     ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
-    cx.run_until_parked();
+    // The cancel attempt runs on the background executor; under parallel
+    // load one park may return before it lands — poll briefly.
+    for _ in 0..50 {
+        cx.run_until_parked();
+        if !crate::delu_sync::prefs::get().delu_deleting {
+            break;
+        }
+    }
     let after = crate::delu_sync::prefs::get();
     assert!(
         !after.delu_deleting,
@@ -152,6 +176,7 @@ fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
 /// Section 3: the recovery key, shown once (unticked and ticked).
 #[gpui::test]
 fn section3_recovery_key(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     open_page(&ws, cx, "settings", false);
@@ -166,6 +191,7 @@ fn section3_recovery_key(cx: &mut TestAppContext) {
 /// Section 4b: Remove a device and Delete vault on server (alert dialogs).
 #[gpui::test]
 fn section4b_remove_and_delete(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     let root = ws
@@ -190,6 +216,7 @@ fn section4b_remove_and_delete(cx: &mut TestAppContext) {
 /// Section 5: Add a device (QR + typed code) and the approval sheet.
 #[gpui::test]
 fn section5_add_and_approve(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     open_page(&ws, cx, "settings", false);
@@ -210,6 +237,7 @@ fn section5_add_and_approve(cx: &mut TestAppContext) {
 /// Section 6: Join by typed code (form, waiting, done).
 #[gpui::test]
 fn section6_join_states(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     open_page(&ws, cx, "settings", false);
@@ -231,6 +259,7 @@ fn section6_join_states(cx: &mut TestAppContext) {
 /// Section 7: Recover (form, working, done).
 #[gpui::test]
 fn section7_recover_states(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     open_page(&ws, cx, "settings", false);
@@ -251,6 +280,7 @@ fn section7_recover_states(cx: &mut TestAppContext) {
 /// Section 8: the git-on warning rows and the removed-device panel.
 #[gpui::test]
 fn section8_git_warning_and_removed(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
     let root = ws

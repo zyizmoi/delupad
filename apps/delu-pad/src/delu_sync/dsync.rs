@@ -354,6 +354,19 @@ pub(crate) enum DeluFailure {
     ClockSkew,
     /// The server could not be reached.
     Unreachable,
+    /// The vault does not exist on the server (404 `vault_not_found`, e.g.
+    /// the 7-day purge after a delete has run). Distinct from `Expired`
+    /// (410 `gone`, a pairing session or deleting vault past its grace).
+    VaultGone,
+    /// The vault is not in the state this call needs (409 `invalid_state`,
+    /// e.g. cancelling a deletion that another device already cancelled).
+    AlreadyActive,
+    /// The server asked the client to slow down (429, with `Retry-After`
+    /// seconds when sent). Rounds that hit this made progress first.
+    RateLimited {
+        /// Server-provided wait in seconds, when sent.
+        retry_after_secs: Option<u64>,
+    },
     /// Anything else, with a sentence safe to show.
     Other(String),
 }
@@ -384,6 +397,16 @@ impl DeluFailure {
             Self::Unreachable => {
                 format!("Can't reach {host}. Check your connection, then try again. Your files on this device are not affected.")
             }
+            Self::VaultGone => {
+                "That vault is gone from the server. Turn Delu Sync off and on again to start a new one."
+                    .to_owned()
+            }
+            Self::AlreadyActive => {
+                "That vault is already active on the server.".to_owned()
+            }
+            Self::RateLimited { .. } => {
+                "The server is busy. Wait a moment, then try again.".to_owned()
+            }
             Self::Other(why) => why.clone(),
         }
     }
@@ -409,14 +432,20 @@ pub(crate) fn failure_of_client(
 ) -> DeluFailure {
     use delu_sync::client::ClientError;
     match error {
-        ClientError::Rejected { code, .. } => match code.as_str() {
+        ClientError::Rejected {
+            code,
+            retry_after_secs,
+            ..
+        } => match code.as_str() {
             "creation_closed" => DeluFailure::Gated,
             "revoked" => DeluFailure::Revoked,
             "gone" => DeluFailure::Expired,
+            "vault_not_found" => DeluFailure::VaultGone,
+            "invalid_state" => DeluFailure::AlreadyActive,
             "clock_skew" => DeluFailure::ClockSkew,
-            "rate_limited" => {
-                DeluFailure::Other("The server is busy. Wait a moment, then try again.".into())
-            }
+            "rate_limited" => DeluFailure::RateLimited {
+                retry_after_secs: *retry_after_secs,
+            },
             _ => DeluFailure::Other(format!("The server refused ({code}).")),
         },
         ClientError::Pending => DeluFailure::Expired,
@@ -441,6 +470,41 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
             "The server history no longer contains what this device last synced, so nothing was applied. Check the server, then sync again.".into(),
         ),
         other => DeluFailure::Other(other.to_string()),
+    }
+}
+
+/// When the next round may run after `failure`, as a debounce edit
+/// timestamp (the debounce fires 120 s after it) plus the new consecutive
+/// failure count. Terminal kinds (`Revoked`, `VaultGone`, `AlreadyActive`)
+/// never re-arm. A 429 holds the count (the round made journal progress
+/// before the server said slow down) and retries at `Retry-After`, capped
+/// at 60 s (default 60 s when the server sent none). Everything else backs
+/// off exponentially from 120 s, capped at 30 minutes.
+pub(crate) fn retry_edit_at(
+    failure: &DeluFailure,
+    failures_before: u32,
+    now_ms: u64,
+) -> (Option<u64>, u32) {
+    const IDLE_MS: u64 = 120_000;
+    match failure {
+        DeluFailure::Revoked | DeluFailure::VaultGone | DeluFailure::AlreadyActive => {
+            (None, failures_before)
+        }
+        DeluFailure::RateLimited { retry_after_secs } => {
+            let wait_ms = retry_after_secs
+                .map(|s| (s * 1000).min(60_000))
+                .unwrap_or(60_000);
+            (
+                Some((now_ms + wait_ms).saturating_sub(IDLE_MS)),
+                failures_before,
+            )
+        }
+        _ => {
+            let failures = failures_before.saturating_add(1);
+            let shift = (failures - 1).min(4);
+            let delay_ms = (IDLE_MS << shift).min(1_800_000);
+            (Some((now_ms + delay_ms).saturating_sub(IDLE_MS)), failures)
+        }
     }
 }
 
@@ -595,8 +659,13 @@ fn failure_for_status(status: u16, body: &[u8]) -> DeluFailure {
     match server_code(body).as_deref() {
         Some("revoked") => DeluFailure::Revoked,
         Some("gone") => DeluFailure::Expired,
+        Some("vault_not_found") => DeluFailure::VaultGone,
+        Some("invalid_state") => DeluFailure::AlreadyActive,
         Some("clock_skew") => DeluFailure::ClockSkew,
         Some("creation_closed") => DeluFailure::Gated,
+        Some("rate_limited") => DeluFailure::RateLimited {
+            retry_after_secs: None,
+        },
         _ if status == 401 || status == 403 => DeluFailure::Revoked,
         _ => DeluFailure::Other(format!("The server refused ({status}).")),
     }
@@ -838,6 +907,129 @@ mod tests {
             b"merged"
         );
     }
+
+    /// H1: a purged vault's `vault_not_found` is a typed outcome, never the
+    /// generic refusal (the substring check it replaces never matched).
+    #[test]
+    fn vault_not_found_and_invalid_state_are_typed() {
+        use super::failure_for_status;
+        let body = |code: &str| format!("{{\"error\":{{\"code\":\"{code}\",\"message\":\"x\"}}}}");
+        assert_eq!(
+            failure_for_status(404, body("vault_not_found").as_bytes()),
+            super::DeluFailure::VaultGone
+        );
+        assert_eq!(
+            failure_for_status(409, body("invalid_state").as_bytes()),
+            super::DeluFailure::AlreadyActive
+        );
+        assert_eq!(
+            failure_for_status(429, body("rate_limited").as_bytes()),
+            super::DeluFailure::RateLimited {
+                retry_after_secs: None
+            }
+        );
+        let rejected = delu_sync::client::ClientError::Rejected {
+            status: 429,
+            code: "rate_limited".into(),
+            retry_after_secs: Some(7),
+        };
+        assert_eq!(
+            super::failure_of_client(&rejected, false),
+            super::DeluFailure::RateLimited {
+                retry_after_secs: Some(7)
+            }
+        );
+        let gone = delu_sync::client::ClientError::Rejected {
+            status: 404,
+            code: "vault_not_found".into(),
+            retry_after_secs: None,
+        };
+        assert_eq!(
+            super::failure_of_client(&gone, false),
+            super::DeluFailure::VaultGone
+        );
+    }
+
+    /// Rate-limit advice: 429 holds the backoff counter and retries at
+    /// Retry-After (capped 60 s); terminal kinds never re-arm; transient
+    /// kinds back off exponentially from 120 s.
+    #[test]
+    fn retry_plan_holds_on_rate_limit_and_backs_off_otherwise() {
+        use super::{DeluFailure, retry_edit_at};
+        let now = 10_000_000u64;
+        let (at, n) = retry_edit_at(
+            &DeluFailure::RateLimited {
+                retry_after_secs: Some(30),
+            },
+            3,
+            now,
+        );
+        assert_eq!(n, 3, "429 holds the failure count");
+        // The edit timestamp must make the debounce (last + 120 s) fire at
+        // now + Retry-After.
+        assert_eq!(at.unwrap() + 120_000, now + 30_000);
+        let (at, n) = retry_edit_at(
+            &DeluFailure::RateLimited {
+                retry_after_secs: Some(600),
+            },
+            0,
+            now,
+        );
+        assert_eq!(n, 0);
+        assert_eq!(at.unwrap() + 120_000, now + 60_000, "capped at 60 s");
+        for terminal in [
+            DeluFailure::Revoked,
+            DeluFailure::VaultGone,
+            DeluFailure::AlreadyActive,
+        ] {
+            let (at, _) = retry_edit_at(&terminal, 2, now);
+            assert_eq!(at, None, "{terminal:?} must not re-arm");
+        }
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 0, now);
+        assert_eq!((at.unwrap() + 120_000, n), (now + 120_000, 1));
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 1, now);
+        assert_eq!((at.unwrap() + 120_000, n), (now + 240_000, 2));
+        let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 9, now);
+        assert_eq!((at.unwrap() + 120_000, n), (now + 1_800_000, 10));
+    }
+
+    /// H4: the Advanced own-server row is always editable while unbound; the
+    /// top row and forms show read-only text for hosted/bound, field only
+    /// when Advanced is open or an own server is saved.
+    #[test]
+    fn server_control_modes_match_the_rows() {
+        use super::super::dsync_ui::{ServerControlMode, server_control_mode};
+        // (bound, own_empty, advanced_open, advanced_row) -> mode
+        assert_eq!(
+            server_control_mode(true, true, true, true),
+            ServerControlMode::Text,
+            "bound vault is never repointed, even in Advanced"
+        );
+        assert_eq!(
+            server_control_mode(false, true, true, true),
+            ServerControlMode::Field,
+            "Advanced always offers the field while unbound"
+        );
+        assert_eq!(
+            server_control_mode(false, true, false, true),
+            ServerControlMode::Field
+        );
+        assert_eq!(
+            server_control_mode(false, true, false, false),
+            ServerControlMode::Text,
+            "top row shows hosted read-only when nothing saved"
+        );
+        assert_eq!(
+            server_control_mode(false, true, true, false),
+            ServerControlMode::Field,
+            "forms show the field when Advanced is open"
+        );
+        assert_eq!(
+            server_control_mode(false, false, false, false),
+            ServerControlMode::Field,
+            "forms/top show the field once an own server is saved"
+        );
+    }
 }
 
 /// App-level flow tests: the real client ceremonies and engine rounds over
@@ -859,7 +1051,7 @@ mod flow_tests {
     };
     use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
     use delu_sync::engine::{NoopHistory, SyncEngine};
-    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, handle};
+    use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
 
     use super::{DeluFailure, FileSyncStateStore, failure_of_client, failure_of_engine};
 
@@ -1059,6 +1251,54 @@ mod flow_tests {
             );
             futures::executor::block_on(engine.sync_round())
         }
+
+        fn client_via<'a>(
+            &'a self,
+            http: &'a (dyn HttpClient + Send + Sync),
+            clock: &'a FakeClock,
+            rng: &'a mut XorShift,
+            secret: Option<String>,
+            name: &str,
+        ) -> Client<'a, XorShift> {
+            Client::try_new(
+                http,
+                &self.secrets,
+                clock,
+                ClientConfig {
+                    server_origin: ORIGIN.into(),
+                    device_name: name.into(),
+                    creation_secret: secret,
+                },
+                rng,
+            )
+            .expect("client")
+        }
+
+        fn round_via(
+            &self,
+            http: &(dyn HttpClient + Send + Sync),
+            clock: &FakeClock,
+            rng: &mut XorShift,
+            session: VaultSession,
+        ) -> Result<delu_sync::engine::RoundReport, delu_sync::engine::EngineError> {
+            let mut engine = SyncEngine::new(
+                http,
+                &self.secrets,
+                &self.vault,
+                &self.state,
+                clock,
+                rng,
+                NoopHistory,
+                ClientConfig {
+                    server_origin: ORIGIN.into(),
+                    device_name: "test".into(),
+                    creation_secret: None,
+                },
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round())
+        }
     }
 
     /// One signed DELETE through the fake (device removal / vault deletion).
@@ -1084,6 +1324,45 @@ mod flow_tests {
         futures::executor::block_on(h.http.send(request))
             .expect("send")
             .status
+    }
+
+    /// One signed call through the fake, returning (status, body).
+    fn signed_call(
+        h: &Harness,
+        identity: &DeviceIdentity,
+        rng: &mut XorShift,
+        method: HttpMethod,
+        path: &str,
+        body: &[u8],
+    ) -> (u16, Vec<u8>) {
+        let mut nonce = [0u8; 16];
+        rng.fill(&mut nonce).expect("rng");
+        let now_ms = h.clock.now_ms();
+        let fingerprint = device_fingerprint_text(&identity.ed_pub());
+        let method_name = match method {
+            HttpMethod::Post => "POST",
+            HttpMethod::Delete => "DELETE",
+            _ => "GET",
+        };
+        let canonical = canonical_request(
+            method_name,
+            ORIGIN,
+            path,
+            body,
+            now_ms,
+            &nonce,
+            &fingerprint,
+        )
+        .expect("canon");
+        let signature = sign_request(&identity.signing, &canonical);
+        let request = HttpRequest::new(method, format!("{ORIGIN}{path}"))
+            .body(body.to_vec())
+            .header("X-Delu-Device", fingerprint)
+            .header("X-Delu-Timestamp", now_ms.to_string())
+            .header("X-Delu-Nonce", nonce_text(&nonce))
+            .header("X-Delu-Signature", b64_encode(&signature));
+        let response = futures::executor::block_on(h.http.send(request)).expect("send");
+        (response.status, response.body)
     }
 
     #[test]
@@ -2107,5 +2386,285 @@ mod flow_tests {
         eprintln!("rejoin: vault deleted on server");
         let _ = std::fs::remove_dir_all(a.vault.root());
         eprintln!("rejoin: PASS");
+    }
+    /// H1 flow: delete, purge past grace, then a signed cancel-delete answers
+    /// 404 vault_not_found, mapped typed (never the generic refusal); a
+    /// cancel on a live vault answers 409 invalid_state, typed as
+    /// AlreadyActive (resume, not error).
+    #[test]
+    fn cancel_after_purge_maps_vault_gone() {
+        let h = Harness::new(CreationGate::Open);
+        let a = Device::new();
+        let mut rng_a = XorShift(77);
+        a.write("Plan.md", "# Plan\n\nBody.\n");
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        a.round(&h, &mut rng_a, prepared.session).expect("round");
+        let session_a = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load")
+        .expect("session");
+        // Cancel on a live vault: invalid_state, typed.
+        let (status, body) = signed_call(
+            &h,
+            &session_a.identity,
+            &mut rng_a,
+            HttpMethod::Post,
+            &format!("/v1/vaults/{vault_id}/cancel-delete"),
+            b"{}",
+        );
+        assert_eq!(status, 409);
+        assert_eq!(
+            super::failure_for_status(status, &body),
+            super::DeluFailure::AlreadyActive
+        );
+        // Delete, purge past the grace, then cancel: vault_not_found, typed.
+        assert_eq!(
+            signed_delete(
+                &h,
+                &session_a.identity,
+                &mut rng_a,
+                &format!("/v1/vaults/{vault_id}")
+            ),
+            200
+        );
+        {
+            let mut guard = h.http.server.lock().unwrap();
+            guard.store.purge_vault(&vault_id);
+        }
+        let (status, body) = signed_call(
+            &h,
+            &session_a.identity,
+            &mut rng_a,
+            HttpMethod::Post,
+            &format!("/v1/vaults/{vault_id}/cancel-delete"),
+            b"{}",
+        );
+        assert_eq!(status, 404);
+        assert_eq!(
+            super::failure_for_status(status, &body),
+            super::DeluFailure::VaultGone
+        );
+    }
+
+    /// Rate-limit advice: a 300-note first sync converges under a synthetic
+    /// 110-PUTs-per-minute throttle (429 + Retry-After, clock advanced a
+    /// minute per window) without starving — journal progress is kept, so
+    /// delegated PUTs stay near one per note instead of re-uploading.
+    #[test]
+    fn first_sync_converges_under_put_limit() {
+        use delu_ports::HttpResponse;
+
+        struct ThrottleHttp {
+            inner: FakeHttp,
+            now: Arc<Mutex<i64>>,
+            window_puts: Arc<Mutex<u32>>,
+            delegated_puts: Arc<Mutex<u32>>,
+        }
+
+        impl HttpClient for ThrottleHttp {
+            fn send(
+                &self,
+                request: HttpRequest,
+            ) -> PortFuture<'_, Result<HttpResponse, delu_ports::PortError>> {
+                if request.method == HttpMethod::Put {
+                    let mut n = self.window_puts.lock().unwrap();
+                    *n += 1;
+                    if *n > 110 {
+                        *n = 0;
+                        *self.now.lock().unwrap() += 61_000;
+                        return Box::pin(std::future::ready(Ok(HttpResponse {
+                            status: 429,
+                            headers: vec![("Retry-After".into(), "5".into())],
+                            body: br#"{"error":{"code":"rate_limited","message":"Too many requests. Try again later."}}"#
+                                .to_vec(),
+                        })));
+                    }
+                    *self.delegated_puts.lock().unwrap() += 1;
+                }
+                self.inner.send(request)
+            }
+        }
+
+        let h = Harness::new(CreationGate::Open);
+        let throttle = ThrottleHttp {
+            inner: h.http.clone(),
+            now: h.now.clone(),
+            window_puts: Arc::new(Mutex::new(0)),
+            delegated_puts: Arc::new(Mutex::new(0)),
+        };
+        let a = Device::new();
+        let b = Device::new();
+        let mut rng_a = XorShift(101);
+        let mut rng_b = XorShift(202);
+        const NOTES: u32 = 300;
+        let mut prepared = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        for i in 0..NOTES {
+            a.write(
+                &format!("Notes/Note{i:03}.md"),
+                &format!("# Note {i}\n\nBody {i}.\n"),
+            );
+        }
+        let load_a = |rng: &mut XorShift| {
+            futures::executor::block_on(
+                a.client_via(&throttle, &h.clock, rng, None, "alpha")
+                    .load_session(vault_id),
+            )
+            .expect("load a")
+            .expect("session a")
+        };
+        let mut a_rounds = 0;
+        let mut published = false;
+        for _ in 0..12 {
+            a_rounds += 1;
+            let session = load_a(&mut rng_a);
+            match a.round_via(&throttle, &h.clock, &mut rng_a, session) {
+                Ok(report) => {
+                    if report.published.is_some() {
+                        published = true;
+                        break;
+                    }
+                }
+                Err(e) => {
+                    assert!(
+                        matches!(
+                            super::failure_of_engine(&e),
+                            super::DeluFailure::RateLimited { .. }
+                        ),
+                        "only rate limiting may interrupt the push: {e}"
+                    );
+                }
+            }
+        }
+        assert!(published, "300-note push converged in {a_rounds} rounds");
+        assert!(a_rounds <= 6, "push took {a_rounds} rounds (want <= 6)");
+        let delegated = *throttle.delegated_puts.lock().unwrap();
+        assert!(
+            delegated <= NOTES + 60,
+            "journal progress kept: {delegated} delegated PUTs for {NOTES} notes"
+        );
+
+        // B joins by typed code and pulls everything.
+        let session_a = load_a(&mut rng_a);
+        let head = session_a.head_manifest_id.expect("head");
+        let invite = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.open_pairing(&session_a)).expect("open pairing")
+        };
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let approver = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            let (_hello, approver) = futures::executor::block_on(client.start_manual_approver(
+                &session_a,
+                invite.pairing_id,
+                head,
+                &code,
+            ))
+            .expect("hello");
+            approver
+        };
+        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &b.secrets, &mut rng_b, vault_id,
+        ))
+        .expect("identity b");
+        let progress_b = {
+            let mut client = b.client_via(&throttle, &h.clock, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.join_manual(
+                vault_id,
+                invite.pairing_id,
+                &code,
+                &identity_b,
+                "bravo",
+            ))
+            .expect("join manual")
+        };
+        let pake_key = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            let msg_a = futures::executor::block_on(client.poll_manual_msg_a(&session_a, ctx))
+                .expect("msg a");
+            approver.finish(&msg_a).expect("finish pake")
+        };
+        let payload = {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.poll_manual_join(&session_a, ctx, &pake_key))
+                .expect("poll join")
+        };
+        {
+            let mut client = a.client_via(&throttle, &h.clock, &mut rng_a, None, "alpha");
+            let mut session_a = session_a;
+            futures::executor::block_on(client.approve_manual(
+                &mut session_a,
+                ctx,
+                &pake_key,
+                &payload,
+                head,
+            ))
+            .expect("approve");
+        }
+        {
+            let mut client = b.client_via(&throttle, &h.clock, &mut rng_b, None, "bravo");
+            futures::executor::block_on(client.collect_manual(&progress_b, &identity_b))
+                .expect("collect");
+        }
+        let mut b_rounds = 0;
+        for _ in 0..12 {
+            b_rounds += 1;
+            let session = futures::executor::block_on(
+                b.client_via(&throttle, &h.clock, &mut rng_b, None, "bravo")
+                    .load_session(vault_id),
+            )
+            .expect("load b")
+            .expect("session b");
+            match b.round_via(&throttle, &h.clock, &mut rng_b, session) {
+                Ok(_) => {}
+                Err(e) => {
+                    assert!(
+                        matches!(
+                            super::failure_of_engine(&e),
+                            super::DeluFailure::RateLimited { .. }
+                        ),
+                        "only rate limiting may interrupt the pull: {e}"
+                    );
+                }
+            }
+            let have = futures::executor::block_on(b.vault.list(""))
+                .expect("list b")
+                .iter()
+                .filter(|p| p.as_str().ends_with(".md"))
+                .count();
+            if have as u32 >= NOTES {
+                break;
+            }
+        }
+        assert_eq!(
+            b.read("Notes/Note299.md").as_deref(),
+            Some("# Note 299\n\nBody 299.\n")
+        );
+        assert_eq!(
+            b.read("Notes/Note000.md").as_deref(),
+            Some("# Note 0\n\nBody 0.\n")
+        );
+        assert!(b_rounds <= 6, "pull took {b_rounds} rounds");
     }
 }

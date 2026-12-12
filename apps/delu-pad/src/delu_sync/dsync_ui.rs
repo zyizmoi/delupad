@@ -140,15 +140,48 @@ fn server_text_control(origin: &str, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// The server control for the group row and the join/recover forms: read-only
-/// text while a vault is bound or the hosted default applies; the editable
-/// own-server field only before enrolment with a custom server typed.
-fn dsync_server_control(ui: &SyncUi, id: &'static str, width: f32) -> AnyElement {
-    let p = prefs::get();
-    if !p.delu_vault_origin.trim().is_empty() || p.delu_server_own.trim().is_empty() {
-        server_text_control(&p.delu_server_origin(), width)
+/// Which server control a row draws (see `server_control_mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServerControlMode {
+    Text,
+    Field,
+}
+
+/// H4: which server control a row draws. Bound vaults are never repointed
+/// (Text everywhere). Unbound, the Advanced row always offers the field;
+/// the top row and Join/Recover forms show the field only when Advanced is
+/// open or an own server is already saved, else the hosted origin as
+/// read-only prefilled text.
+pub(crate) fn server_control_mode(
+    bound: bool,
+    own_empty: bool,
+    advanced_open: bool,
+    advanced_row: bool,
+) -> ServerControlMode {
+    if bound {
+        ServerControlMode::Text
+    } else if advanced_row || advanced_open || !own_empty {
+        ServerControlMode::Field
     } else {
-        field(id, &ui.delu_server_own, width).into_any_element()
+        ServerControlMode::Text
+    }
+}
+
+fn dsync_server_control(
+    ui: &SyncUi,
+    id: &'static str,
+    width: f32,
+    advanced_row: bool,
+) -> AnyElement {
+    let p = prefs::get();
+    match server_control_mode(
+        !p.delu_vault_origin.trim().is_empty(),
+        p.delu_server_own.trim().is_empty(),
+        ui.advanced_open,
+        advanced_row,
+    ) {
+        ServerControlMode::Text => server_text_control(&p.delu_server_origin(), width),
+        ServerControlMode::Field => field(id, &ui.delu_server_own, width).into_any_element(),
     }
 }
 
@@ -310,7 +343,7 @@ impl Workspace {
         rows.push(super::ui::row_pub(
             "Delu Sync server",
             server_desc,
-            dsync_server_control(ui, "delu-server-shown", 280.),
+            dsync_server_control(ui, "delu-server-shown", 280., false),
         ));
         rows.push(super::ui::row_pub(
             "This device's name",
@@ -501,7 +534,7 @@ impl Workspace {
             rows.push(super::ui::row_pub(
                 "Use your own server",
                 format!("Type your own server's https address to use it instead of ours, then press Enter to save it. Leave empty to use our hosted server, {host}."),
-                dsync_server_control(ui, "delu-server-own", 280.),
+                dsync_server_control(ui, "delu-server-own", 280., true),
             ));
             let secret_control = if editing_secret {
                 field("delu-secret", &secret_f, 280.).into_any_element()
@@ -953,7 +986,7 @@ impl Workspace {
                 alert: false,
                 body: vec![
                     dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
-                    dsync_server_control(ui, "delu-join-server", 420.),
+                    dsync_server_control(ui, "delu-join-server", 420., false),
                     dim("Vault ID \u{b7} from the other device's screen").into_any_element(),
                     field("delu-join-vault", &ui.delu_vault.clone(), 420.).into_any_element(),
                     dim("Pairing ID \u{b7} from the other device's screen").into_any_element(),
@@ -1018,7 +1051,7 @@ impl Workspace {
                 alert: false,
                 body: vec![
                     dim("Delu Sync server \u{b7} prefilled \u{2014} ours, or yours from Advanced").into_any_element(),
-                    dsync_server_control(ui, "delu-rec-server", 420.),
+                    dsync_server_control(ui, "delu-rec-server", 420., false),
                     dim("Vault ID").into_any_element(),
                     field("delu-rec-vault", &ui.delu_vault.clone(), 420.).into_any_element(),
                     dim("Recovery key").into_any_element(),
@@ -1181,18 +1214,14 @@ impl Workspace {
                         .await
                         {
                             Ok(()) => AfterDelete::Resumed,
-                            Err(DeluFailure::Expired) | Err(DeluFailure::Revoked) => {
-                                AfterDelete::Fresh
-                            }
-                            Err(f @ DeluFailure::Other(_)) => {
-                                if f.sentence(&prefs::get().delu_host())
-                                    .contains("vault_not_found")
-                                {
-                                    AfterDelete::Fresh
-                                } else {
-                                    AfterDelete::Failed(f)
-                                }
-                            }
+                            // H1: purged (404) or unreachable: fresh start.
+                            // Already cancelled elsewhere (409): resume.
+                            Err(
+                                DeluFailure::Expired
+                                | DeluFailure::Revoked
+                                | DeluFailure::VaultGone,
+                            ) => AfterDelete::Fresh,
+                            Err(DeluFailure::AlreadyActive) => AfterDelete::Resumed,
                             Err(f) => AfterDelete::Failed(f),
                         },
                         // No local session: nothing can sign a cancel (evicted
@@ -1703,23 +1732,24 @@ impl Workspace {
                 }
                 n.delu_failed = Some(f.sentence(&prefs::get().delu_host()));
                 self.sync.status = Status::Failed(n.delu_failed.clone().unwrap_or_default());
-                // M2: permanent failures never retry on a timer; transient
-                // ones back off exponentially (120 s, 240 s, … capped 30 min)
-                // instead of every 2 minutes forever.
+                // M2 + rate-limit advice: terminal failures never re-arm,
+                // 429 holds the backoff and retries at Retry-After, other
+                // transient failures back off exponentially.
+                if matches!(f, DeluFailure::Revoked | DeluFailure::VaultGone) {
+                    n.delu_stopped = true;
+                }
                 match &e {
                     delu_sync::engine::EngineError::BadState => {
                         n.delu_debounce = delu_git::CommitDebounce::default();
                     }
-                    _ if matches!(f, DeluFailure::Revoked) => {
-                        n.delu_stopped = true;
-                        n.delu_debounce = delu_git::CommitDebounce::default();
-                    }
                     _ => {
-                        n.delu_failures = n.delu_failures.saturating_add(1);
-                        let shift = (n.delu_failures - 1).min(4);
-                        let delay_ms = (120_000u64 << shift).min(1_800_000);
-                        n.delu_debounce
-                            .edited(crate::time::now_ms() + delay_ms.saturating_sub(120_000));
+                        let (at, failures) =
+                            super::dsync::retry_edit_at(&f, n.delu_failures, crate::time::now_ms());
+                        n.delu_failures = failures;
+                        match at {
+                            Some(t) => n.delu_debounce.edited(t),
+                            None => n.delu_debounce = delu_git::CommitDebounce::default(),
+                        }
                     }
                 }
             }
@@ -2749,21 +2779,32 @@ impl Workspace {
                     cx.notify();
                 }
                 Err(f) => {
-                    let gone = matches!(f, DeluFailure::Expired | DeluFailure::Revoked)
-                        || f.sentence("").contains("vault_not_found");
-                    if gone {
-                        w.dsync_clear_dead_vault();
-                        w.show_toast(
-                            "The vault is already gone from the server. Turn Delu Sync on to start a new one.",
-                            cx,
-                        );
-                        cx.notify();
-                    } else {
-                        w.show_toast_kind(
+                    match f {
+                        // H1: purged/unreachable — clear the dead binding.
+                        DeluFailure::Expired
+                        | DeluFailure::Revoked
+                        | DeluFailure::VaultGone => {
+                            w.dsync_clear_dead_vault();
+                            w.show_toast(
+                                "The vault is already gone from the server. Turn Delu Sync on to start a new one.",
+                                cx,
+                            );
+                            cx.notify();
+                        }
+                        // Another device already cancelled: vault is active.
+                        DeluFailure::AlreadyActive => {
+                            let _ = prefs::update(|q| q.delu_deleting = false);
+                            w.show_toast(
+                                "That vault is already active on the server.",
+                                cx,
+                            );
+                            cx.notify();
+                        }
+                        _ => w.show_toast_kind(
                             crate::ui::ToastKind::Error,
                             &f.sentence(&prefs::get().delu_host()),
                             cx,
-                        );
+                        ),
                     }
                 }
             });
