@@ -46,3 +46,68 @@ fn every_gallery_page_draws(cx: &mut TestAppContext) {
         draw_page(cx, page, true);
     }
 }
+
+/// The live slider drags by touch as well as mouse (P11 pattern): a finger
+/// press anywhere on it jumps there, and moves follow — a touch pan only
+/// becomes a drag when the press claims it with `prevent_default`.
+#[gpui::test]
+fn the_slider_drags_by_touch(cx: &mut TestAppContext) {
+    setup(cx);
+    let page = PAGES
+        .iter()
+        .position(|(name, _, _)| *name == "Choice controls")
+        .expect("the choice controls page");
+    let (view, cx): (_, &mut VisualTestContext) = cx.add_window_view(|window, cx| {
+        let mut g = Gallery::new(window, cx);
+        g.page = page;
+        g
+    });
+    let root = view.clone();
+    cx.draw(
+        point(px(0.), px(0.)),
+        size(px(1360.), px(900.)),
+        move |_, _| -> AnyElement { root.into_any_element() },
+    );
+    // A second frame: paint-phase listeners (the touch claim) register for
+    // the frame after the one that paints them.
+    let root = view.clone();
+    cx.draw(
+        point(px(0.), px(0.)),
+        size(px(1360.), px(900.)),
+        move |_, _| -> AnyElement { root.into_any_element() },
+    );
+    let at = |cx: &VisualTestContext| view.read_with(cx, |g, _| g.at(("sld", 0)));
+    let before = at(cx);
+    let track = cx
+        .update(|window, _| window.debug_bounds("sld-live"))
+        .expect("the live slider is drawn");
+    let y = track.center().y;
+    let touch = |phase: gpui::TouchPhase, position: gpui::Point<gpui::Pixels>| gpui::TouchEvent {
+        id: gpui::TouchId(3),
+        phase,
+        position,
+        predicted_position: None,
+        force: None,
+    };
+    cx.simulate_event(touch(
+        gpui::TouchPhase::Started,
+        point(track.left() + px(20.), y),
+    ));
+    cx.run_until_parked();
+    cx.simulate_event(touch(
+        gpui::TouchPhase::Moved,
+        point(track.right() - px(20.), y),
+    ));
+    cx.run_until_parked();
+    cx.simulate_event(touch(
+        gpui::TouchPhase::Ended,
+        point(track.right() - px(20.), y),
+    ));
+    cx.run_until_parked();
+    assert!(
+        at(cx) >= 8 && at(cx) > before,
+        "a touch drag to the right end moves the slider ({} -> {})",
+        before,
+        at(cx)
+    );
+}

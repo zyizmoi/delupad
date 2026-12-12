@@ -191,6 +191,11 @@ impl RenderOnce for Scrubber {
         if let Some(name) = self.debug_name {
             self.base = self.base.debug_selector(move || name.to_owned());
         }
+        let frac_at_paint = frac_at.clone();
+        let drag_paint = drag.clone();
+        let release_paint = release.clone();
+        let ticks_paint = ticks.clone();
+        let paint_bounds_paint = paint_bounds.clone();
         under(self.base, |d| {
             d.relative()
                 .w_full()
@@ -201,6 +206,10 @@ impl RenderOnce for Scrubber {
                     let drag = drag.clone();
                     move |ev: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
+                        // Claim the gesture: a touch press that does not
+                        // prevent the default resolves as a scroll pan, and
+                        // the move/up never reach this track (P11).
+                        window.prevent_default();
                         if let Some(f) = &drag {
                             f(frac_at(ev.position.x), window, cx);
                         }
@@ -245,6 +254,58 @@ impl RenderOnce for Scrubber {
                     canvas(
                         move |b, _, _| paint_bounds.set(b),
                         move |b, _, window, cx| {
+                            {
+                                // Touch drags never become mouse events: a
+                                // finger press is offered as a TouchDrag and
+                                // only moves if claimed with prevent_default
+                                // (P11). Claim presses on the track and drive
+                                // the same callbacks the mouse path uses; the
+                                // touch's start position (on the track) is
+                                // what ties move/up to this track.
+                                let bounds = paint_bounds_paint.clone();
+                                window.on_mouse_event(
+                                    move |ev: &TouchDragEvent, phase, window, cx| {
+                                        if phase != DispatchPhase::Bubble {
+                                            return;
+                                        }
+                                        match ev.phase {
+                                            TouchPhase::Started => {
+                                                if bounds.get().contains(&ev.start_position) {
+                                                    window.prevent_default();
+                                                    if let Some(f) = &drag_paint {
+                                                        f(
+                                                            frac_at_paint(ev.start_position.x),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            TouchPhase::Moved => {
+                                                if bounds.get().contains(&ev.start_position)
+                                                    && let Some(f) = &drag_paint
+                                                {
+                                                    f(frac_at_paint(ev.position.x), window, cx);
+                                                }
+                                            }
+                                            TouchPhase::Ended | TouchPhase::Cancelled => {
+                                                if bounds.get().contains(&ev.start_position)
+                                                    && let Some(f) = &release_paint
+                                                {
+                                                    let snapped = fraction_for_index(
+                                                        nearest_tick(
+                                                            frac_at_paint(ev.position.x),
+                                                            &ticks_paint,
+                                                        ),
+                                                        ticks_paint.len(),
+                                                    );
+                                                    f(snapped, window, cx);
+                                                }
+                                            }
+                                        }
+                                    },
+                                );
+                            }
                             let (x0, x1) = rail(b);
                             let y = f32::from(b.top()) + rail_dy;
                             let at = |frac: f32| x0 + (x1 - x0) * frac;

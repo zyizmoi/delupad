@@ -26,6 +26,8 @@ mod graph;
 
 mod history_scrub;
 
+mod history_pick;
+
 mod joyride;
 
 mod navigation;
@@ -2715,16 +2717,90 @@ fn settle_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     cancel_reflow(ws, cx);
 }
 
+/// Wall and thread-CPU clocks for a frame-cost assert, started together.
+///
+/// The budget a frame-cost test asserts is a frame's cost on an uncontended machine
+/// (the CONSTITUTION's reference setup). Wall time alone measures that plus whatever
+/// the scheduler did to this thread while the rest of the suite ran in parallel: in
+/// one 349 s gate run a scrub frame whose uncontended cost is a few ms read a 54 ms
+/// median, and a cold frame that takes 1.9 ms alone read 50.7 ms. Thread CPU time
+/// excludes descheduling, and on an uncontended core it is the wall time, so the
+/// absolute budgets keep their numbers. CPU time alone would miss a frame that
+/// blocks (sleep, I/O, a lock) instead of working, so tests assert both clocks: a
+/// CPU statistic (median or p95, the honest typical or tail cost) and the wall
+/// minimum (at least one frame in the run went through with no block and no
+/// preemption; a fixed per-frame cost, busy or blocked, raises every sample and
+/// fails both). Where no thread-CPU clock exists (Windows, wasm) the CPU reading
+/// falls back to wall and the wall minimum carries the robustness.
+struct FrameClocks {
+    cpu_start: Option<std::time::Duration>,
+    wall_start: std::time::Instant,
+}
+
+impl FrameClocks {
+    fn start() -> Self {
+        Self {
+            cpu_start: thread_cpu_now(),
+            wall_start: std::time::Instant::now(),
+        }
+    }
+
+    /// `(cpu, wall)` since `start`; cpu equals wall where no thread clock reads.
+    fn elapsed(&self) -> (std::time::Duration, std::time::Duration) {
+        let wall = self.wall_start.elapsed();
+        let cpu = self
+            .cpu_start
+            .zip(thread_cpu_now())
+            .map(|(then, now)| now.saturating_sub(then))
+            .unwrap_or(wall);
+        (cpu, wall)
+    }
+}
+
+/// This thread's CPU time (user plus system), or `None` where the platform offers
+/// no thread CPU clock to read cheaply.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#[allow(
+    unsafe_code,
+    reason = "clock_gettime(CLOCK_THREAD_CPUTIME_ID) into a caller-owned timespec"
+)]
+fn thread_cpu_now() -> Option<std::time::Duration> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `time` is a valid, writable timespec; 0 is the read's success.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } != 0 {
+        return None;
+    }
+    Some(std::time::Duration::new(
+        u64::try_from(time.tv_sec).ok()?,
+        u32::try_from(time.tv_nsec).ok()?,
+    ))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+fn thread_cpu_now() -> Option<std::time::Duration> {
+    None
+}
+
 /// The window's new size, then the one forced frame the browser draws for it: cached views
-/// re-rendered and nothing else. No next-frame callback runs.
-fn forced_frame(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) -> f64 {
+/// re-rendered and nothing else. No next-frame callback runs. Returns `(cpu_ms, wall_ms)`
+/// for the draw on the clocks of `FrameClocks` (cpu equals wall where no thread clock
+/// reads); callers that only need the frame ignore the pair.
+fn forced_frame(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    (w, h): (f32, f32),
+) -> (f64, f64) {
     cx.simulate_resize(size(px(w), px(h)));
     cx.update(|window, cx| {
         window.refresh();
         ws.update(cx, |_, cx| cx.notify());
-        let t = std::time::Instant::now();
+        let clocks = FrameClocks::start();
         window.draw(cx).clear(cx);
-        t.elapsed().as_secs_f64() * 1000.
+        let (cpu, wall) = clocks.elapsed();
+        (cpu.as_secs_f64() * 1000., wall.as_secs_f64() * 1000.)
     })
 }
 

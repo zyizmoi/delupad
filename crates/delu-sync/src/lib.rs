@@ -11,7 +11,8 @@
 //! * [`merge_annotation_logs`]: union of two annotation event logs.
 //! * [`merge_format_files`]: the larger data format epoch of two `.delu/format.json` files.
 //! * [`detect_conflict_copy`] recognises copies made by Syncthing, Dropbox or Delu itself.
-//! * [`find_conflicts`] and [`resolve_conflict`] read and clear the callouts for a merge view.
+//! * [`find_conflicts`] and [`resolve_conflict`] read and clear legacy callouts; [`find_clashes`]
+//!   reads the clash pairs new merges write.
 //! * [`classify`] picks the [`MergeStrategy`] for a path; [`conflict_copy_name`] names the
 //!   file kept beside the original; [`gitattributes`] is the text the app writes for git.
 //! * [`word_diff`] lines two texts up token by token, for history scrubbing and picking edits.
@@ -22,22 +23,22 @@
 //! * [`client`]: Delu Sync client ceremonies over ports — create a vault, recover with
 //!   the recovery key, pair by QR or manual code, publish roster snapshots (§7.2, §7.6).
 //!
-//! # The conflict callout
+//! # The clash pair
 //! When both sides changed the same text in different ways, the merge keeps both versions in
-//! the note as an Obsidian callout, so nothing is lost and no tool-specific markers appear:
+//! the note between HTML-comment tokens, in device-name order, so nothing is lost and no
+//! action is forced:
 //!
 //! ```text
-//! > [!conflict] Edited on two devices
-//! > Keep the version you want, then delete the other one and this callout.
-//! >
-//! > **This device**
-//! >
-//! > Our paragraph.
-//! >
-//! > **Other device**
-//! >
-//! > Their paragraph.
+//! <!-- delu-clash -->
+//! Our paragraph.
+//!
+//! <!-- delu-clash-also -->
+//! Their paragraph.
+//! <!-- /delu-clash -->
 //! ```
+//!
+//! Legacy `> [!conflict]` callouts in older notes still parse with [`find_conflicts`];
+//! new merges no longer write them.
 //!
 //! ```
 //! use delu_sync::merge_markdown;
@@ -45,7 +46,7 @@
 //! let base = "# Plan\n\nFirst.\n\nSecond.\n";
 //! let ours = "# Plan\n\nFirst, edited.\n\nSecond.\n";
 //! let theirs = "# Plan\n\nFirst.\n\nSecond, edited.\n";
-//! let out = merge_markdown(base, ours, theirs);
+//! let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
 //! assert_eq!(out.text, "# Plan\n\nFirst, edited.\n\nSecond, edited.\n");
 //! assert!(out.conflicts.is_empty());
 //! ```
@@ -66,10 +67,13 @@ pub mod shared;
 mod strategy;
 mod words;
 pub use detect::{ConflictCopy, ConflictSource, detect_conflict_copy};
+pub use diff3::merge_words;
 pub use error::Error;
 pub use markdown::{ConflictLocation, ConflictRegion, MergeOutcome, merge_markdown};
 pub use pick::{Grain, Hunk, HunkId, Hunks, Piece, Side, compose, hunks, render};
-pub use resolve::{CalloutConflict, Keep, find_conflicts, resolve_conflict};
+pub use resolve::{
+    CalloutConflict, ClashConflict, Keep, find_clashes, find_conflicts, resolve_conflict,
+};
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
 pub use words::{MAX_TOKENS, WordKind, WordOp, word_diff, word_token_ranges};
 

@@ -381,14 +381,14 @@ fn every_generated_case_merges_to_its_expected_composition() {
     let all: Vec<Case> = cases().into_iter().chain((0..4096).map(seeded)).collect();
     for c in &all {
         assert_reaches_split(c);
-        let out = merge_markdown(&c.base, &c.ours, &c.theirs);
+        let out = merge_markdown(&c.base, &c.ours, &c.theirs, ("laptop", "phone"));
         assert!(out.is_clean(), "{}: unexpected conflict", c.name);
         assert_eq!(out.text, c.want, "{}: merged bytes", c.name);
         check_envelope(c, &c.base, &out.text, "merge");
 
         // §6.2.5: an identical merge returns the note unchanged.
         assert_eq!(
-            merge_markdown(&c.base, &c.base, &c.base).text,
+            merge_markdown(&c.base, &c.base, &c.base, ("laptop", "phone")).text,
             c.base,
             "{}: merge(x,x,x)",
             c.name
@@ -397,7 +397,7 @@ fn every_generated_case_merges_to_its_expected_composition() {
         // §6.2.6: idempotent, and a genuinely divergent second merge never compounds.
         let merged = &out.text;
         assert_eq!(
-            merge_markdown(merged, merged, merged).text,
+            merge_markdown(merged, merged, merged, ("laptop", "phone")).text,
             *merged,
             "{}: merge(merged,merged,merged)",
             c.name
@@ -407,7 +407,7 @@ fn every_generated_case_merges_to_its_expected_composition() {
         assert_ne!(ours2, theirs2, "{}: ours2 == theirs2", c.name);
         assert_ne!(ours2, *merged, "{}: ours2 == merged", c.name);
         assert_ne!(theirs2, *merged, "{}: theirs2 == merged", c.name);
-        let second = merge_markdown(merged, &ours2, &theirs2);
+        let second = merge_markdown(merged, &ours2, &theirs2, ("laptop", "phone"));
         assert!(second.is_clean(), "{}: second merge conflict", c.name);
         check_envelope(c, merged, &second.text, "second merge");
         assert_eq!(
@@ -442,7 +442,7 @@ fn fm_none_reaches_split_with_a_divergent_body() {
     for c in cases().into_iter().filter(|c| c.dims.fm == Fm::None) {
         assert_reaches_split(&c);
         assert_ne!(c.base, c.ours, "{}: Fm::None must carry a body", c.name);
-        let out = merge_markdown(&c.base, &c.ours, &c.theirs);
+        let out = merge_markdown(&c.base, &c.ours, &c.theirs, ("laptop", "phone"));
         assert_eq!(out.text, c.want, "{}: merged bytes", c.name);
         assert_ne!(
             out.text, c.ours,
@@ -474,7 +474,7 @@ fn mixed_eol_key_merge_keeps_the_untouched_opening_fence() {
     ] {
         let ours = base.replace("title: T", "title: TO");
         let theirs = base.replace("draft", "done");
-        let out = merge_markdown(&base, &ours, &theirs);
+        let out = merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
         assert!(out.is_clean(), "{out:?}");
         assert_eq!(out.text, want, "base {base:?}");
     }
@@ -486,7 +486,7 @@ fn every_line_ending_is_kept_on_a_mixed_body() {
     let ours = base.replace("One.", "One!");
     let theirs = base.replace("Two.", "Two!");
     let want = "---\ntitle: T\n---\n\r\nOne! Two!\r\nThird line\nFourth.\r\n";
-    let out = merge_markdown(base, &ours, &theirs);
+    let out = merge_markdown(base, &ours, &theirs, ("laptop", "phone"));
     assert_eq!(out.text, want);
     assert!(out.is_clean());
 }
@@ -498,7 +498,7 @@ fn a_bom_and_a_fence_pair_are_never_duplicated() {
         let ours = base.replace("One.", "OneX.");
         let theirs = base.replace("Two.", "TwoX.");
         let want = format!("{BOM}---{eol}title: T{eol}---{eol}{eol}OneX. TwoX.{eol}");
-        let out = merge_markdown(&base, &ours, &theirs);
+        let out = merge_markdown(&base, &ours, &theirs, ("laptop", "phone"));
         assert_eq!(out.text, want, "eol {eol:?}");
         assert_eq!(out.text.matches(BOM).count(), 1);
         assert_eq!(fm_blocks(&out.text), 1);
@@ -508,10 +508,13 @@ fn a_bom_and_a_fence_pair_are_never_duplicated() {
 #[test]
 fn utf8_bom_only_and_empty_notes_round_trip_through_merge() {
     for note in ["", BOM] {
-        assert_eq!(merge_markdown(note, note, note).text, note);
+        assert_eq!(
+            merge_markdown(note, note, note, ("laptop", "phone")).text,
+            note
+        );
         let ours = format!("{note}x");
         let theirs = format!("{note}y");
-        let out = merge_markdown(note, &ours, &theirs);
+        let out = merge_markdown(note, &ours, &theirs, ("laptop", "phone"));
         assert_eq!(boms(&out.text), boms(note), "{note:?}");
     }
 }

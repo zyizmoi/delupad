@@ -360,7 +360,7 @@ fn offline_edits_converge_and_clean_merge() {
 }
 
 #[test]
-fn concurrent_same_line_conflict_copy() {
+fn concurrent_same_line_clash_at_path() {
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
     let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
@@ -405,7 +405,10 @@ fn concurrent_same_line_conflict_copy() {
     round(&mut ea);
     let report_b = round(&mut eb);
     assert!(
-        report_b.conflicts.iter().any(|c| c.path == "a.md"),
+        report_b
+            .clashes
+            .iter()
+            .any(|c| c.path == "a.md" && c.first == "from laptop" && c.second == "from phone"),
         "{report_b:?}"
     );
     let merged_b = read_text(&vault_b, "a.md");
@@ -413,9 +416,9 @@ fn concurrent_same_line_conflict_copy() {
         merged_b.contains("from laptop") && merged_b.contains("from phone"),
         "{merged_b}"
     );
-    assert!(has_conflict_copy(&vault_b));
+    assert!(!has_conflict_copy(&vault_b));
     round(&mut ea);
-    assert!(has_conflict_copy(&vault_a));
+    assert!(!has_conflict_copy(&vault_a));
     assert_eq!(read_text(&vault_a, "a.md"), merged_b);
 }
 
@@ -1458,7 +1461,7 @@ impl Vault for FailOnceVault {
 #[test]
 // Reason: one harness scenario scripted start to finish.
 #[allow(clippy::too_many_lines)]
-fn kill_mid_apply_never_doubles_conflict_copy() {
+fn kill_mid_apply_never_doubles_clash() {
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
     let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
@@ -1559,13 +1562,17 @@ fn kill_mid_apply_never_doubles_conflict_copy() {
         .count();
     assert_eq!(
         copies_a,
-        1,
-        "exactly one conflict copy after kill-resume; files={:?}",
+        0,
+        "no conflict copies for text after kill-resume; files={:?}",
         futures::executor::block_on(vault_a.inner.list(""))
             .unwrap()
             .iter()
             .map(|p| p.as_str().to_string())
             .collect::<Vec<_>>()
+    );
+    assert!(
+        report.clashes.iter().any(|c| c.path == "a.md"),
+        "clash recorded on the resume round: {report:?}"
     );
     assert_eq!(
         read_text(&vault_a.inner, "a.md"),

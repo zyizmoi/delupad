@@ -105,7 +105,8 @@ fn quote(item: &str) -> String {
     }
 }
 
-/// Merges two list-valued entries as sets: adds from both sides, removals from either.
+/// Merges two list-valued entries item by item with counts: adds from both
+/// sides, removals from either, duplicates kept as many times as both sides kept them.
 fn merge_list(
     key: &str,
     base: Option<&Entry<'_>>,
@@ -118,14 +119,43 @@ fn merge_list(
         None => Vec::new(),
     };
     let (o, t) = (list_of(ours)?, list_of(theirs)?);
-    let mut merged: Vec<&String> = o
-        .iter()
-        .filter(|i| !base_items.contains(i) || t.contains(i))
-        .collect();
-    merged.extend(
-        t.iter()
-            .filter(|i| !o.contains(i) && !base_items.contains(i)),
-    );
+    // Order (§3.6): base items in base order that neither side removed, then each
+    // side's additions in that side's order. Sides arrive in device-name order
+    // (canonicalised in merge_markdown), so the written list is the same either
+    // way round the caller passed them. A side's reordering of base items is
+    // discarded (§3.6).
+    let count = |list: &[String], item: &String| list.iter().filter(|i| *i == item).count();
+    let mut merged: Vec<&String> = Vec::new();
+    let mut seen: Vec<&String> = Vec::new();
+    for i in &base_items {
+        if seen.contains(&i) {
+            continue;
+        }
+        seen.push(i);
+        let keep = count(&o, i).min(count(&t, i)).min(count(&base_items, i));
+        for _ in 0..keep {
+            merged.push(i);
+        }
+    }
+    let mut additions: Vec<&String> = Vec::new();
+    for i in o.iter().chain(t.iter()) {
+        if !additions.contains(&i) {
+            additions.push(i);
+        }
+    }
+    for i in additions {
+        let base_n = count(&base_items, i);
+        let extra = count(&o, i)
+            .saturating_sub(base_n)
+            .max(count(&t, i).saturating_sub(base_n));
+        if extra == 0 {
+            continue;
+        }
+        let have = merged.iter().filter(|m| *m == &i).count();
+        for _ in have..base_n + extra {
+            merged.push(i);
+        }
+    }
     let inline = ours
         .text
         .split_once(':')
