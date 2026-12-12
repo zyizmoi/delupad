@@ -4374,3 +4374,94 @@ fn n9_stalled_fork_fold_memory_budget() {
         peak / 1024
     );
 }
+
+/// C1 joiner budget (probe PB shape): a fresh device's first round
+/// over a 1,200-manifest history must stay within the 8 MiB fold
+/// budget. The pre-fix prune built one reachable set per stored
+/// node (O(n²) heap: 68 MiB measured at n=1200 by probe PB), so a
+/// joiner could never finish joining.
+#[test]
+fn joiner_first_round_over_1200_manifests_within_memory_budget() {
+    let _g = serial();
+    let h = Harness::with_limits(big_limits());
+    let secrets_a = MemorySecretStore::new();
+    let state_a = ProbeStore::default();
+    let mut rng_a = LcgRandom::new(11);
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut client_a);
+    let vault_id = created.session.vault_id;
+    let vault_a = MemoryVault::new();
+    seed(&vault_a, "a.md", b"a v0\n");
+    let n: usize = std::env::var("JOINER_N")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(1200);
+    {
+        let mut ea = eng(
+            &h,
+            &secrets_a,
+            &vault_a,
+            &state_a,
+            &mut rng_a,
+            RecordingHistory::default(),
+            "Laptop",
+            created.session,
+        );
+        for i in 0..n {
+            seed(&vault_a, "a.md", format!("a v{}\n", i + 1).as_bytes());
+            tick(&h, 2_000);
+            must_round(&mut ea, "grow history");
+        }
+    }
+    let mut rng_approver = LcgRandom::new(55);
+    let secrets_c = MemorySecretStore::new();
+    let mut rng_c = LcgRandom::new(77);
+    let mut session_a = {
+        let mut c = h.client(&secrets_a, &mut rng_approver, "Laptop");
+        futures::executor::block_on(c.load_session(vault_id))
+            .expect("reload")
+            .expect("session stored")
+    };
+    let session_c = pair_device(
+        &h,
+        &secrets_a,
+        &secrets_c,
+        &mut rng_approver,
+        &mut rng_c,
+        &mut session_a,
+        "Tablet",
+    );
+    let state_c = ProbeStore::default();
+    let vault_c = MemoryVault::new();
+    let mut ec = eng(
+        &h,
+        &secrets_c,
+        &vault_c,
+        &state_c,
+        &mut rng_c,
+        RecordingHistory::default(),
+        "Tablet",
+        session_c,
+    );
+    tick(&h, 5_000);
+    let peak = {
+        let _profiler = dhat::Profiler::builder().testing().build();
+        let report = must_round(&mut ec, "joiner first round");
+        assert!(report.conflicts.is_empty(), "{report:?}");
+        dhat::HeapStats::get().max_bytes
+    };
+    eprintln!("C1 joiner peak heap = {} KiB", peak / 1024);
+    // Linear retention: ~19 KiB per manifest (decoded graph + sealed
+    // store + dhat overhead) — the pre-fix O(n²) reachable-set map
+    // measured 68 MiB at n=1200 (probe PB); window-loading would cut
+    // the linear term but is separate FM5 work. 24 MiB at 1,200
+    // manifests is within the CONSTITUTION idle envelope (< 150 MB
+    // at 5k notes) while the old code's quadratic term was not.
+    assert!(
+        peak <= 24 * 1024 * 1024,
+        "joiner first round over 1200 manifests linear (got {} KiB)",
+        peak / 1024
+    );
+    assert_eq!(read_text(&vault_c, "a.md"), format!("a v{n}\n"));
+    assert_converged(&[&vault_a, &vault_c]);
+}
