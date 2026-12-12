@@ -139,21 +139,25 @@ fn identical_insertions_at_same_spot_merge() {
 }
 
 #[test]
-fn different_insertions_at_same_spot_conflict() {
+fn different_insertions_at_same_spot_both_kept() {
+    // §3.3: inserts at one anchor never conflict; ours comes first until device
+    // names reach merge_markdown (slice 2).
     let ours = BASE.replace("Budget is tight.", "Ours first.\n\nBudget is tight.");
     let theirs = BASE.replace("Budget is tight.", "Theirs first.\n\nBudget is tight.");
     let out = merge_markdown(BASE, &ours, &theirs);
-    assert_eq!(out.conflicts.len(), 1);
-    assert!(out.text.contains("Ours first."));
-    assert!(out.text.contains("Theirs first."));
+    assert!(out.is_clean(), "{}", out.text);
+    let ours_at = out.text.find("Ours first.").expect("ours kept");
+    let theirs_at = out.text.find("Theirs first.").expect("theirs kept");
+    assert!(ours_at < theirs_at, "{}", out.text);
     assert!(out.text.ends_with("\n\nBudget is tight.\n"));
 }
 
 #[test]
-fn inserts_in_one_paragraph_at_same_spot_conflict() {
+fn inserts_in_one_paragraph_at_same_spot_both_kept() {
     let base = "Hello world.\n";
     let out = merge_markdown(base, "Hello big world.\n", "Hello small world.\n");
-    assert_eq!(out.conflicts.len(), 1);
+    assert!(out.is_clean(), "{}", out.text);
+    assert_eq!(out.text, "Hello big small world.\n");
 }
 
 #[test]
@@ -329,8 +333,10 @@ fn frontmatter_scalar_conflict_keeps_both_values() {
 fn empty_and_tiny_inputs() {
     assert_eq!(clean("", "a\n", ""), "a\n");
     assert_eq!(clean("", "", "b\n"), "b\n");
+    // Both sides created the whole text: §3.3 inserts at one anchor keep both, clean.
     let out = merge_markdown("", "a\n", "b\n");
-    assert_eq!(out.conflicts.len(), 1);
+    assert!(out.is_clean(), "{}", out.text);
+    assert_eq!(out.text, "a\nb\n");
     assert_eq!(
         clean("x", "x\n\ny", "z\n\nx".trim_start_matches("z\n\n")),
         "x\n\ny"
@@ -488,8 +494,25 @@ fn property_merge_never_loses_a_side() {
             for para in side.split("\n\n").filter(|p| !base.contains(*p)) {
                 let para = para.trim();
                 let unquoted = out.text.replace("\n> ", "\n").replace("\n>\n", "\n\n");
+                // §3.3 same-anchor inserts compose cleanly and can fuse a modified
+                // paragraph into its neighbour; its words must still all appear,
+                // in order (the clash-span form of this property is §10.3, slice 2).
+                let words_in_order = |hay: &str| {
+                    let mut rest = hay;
+                    para.split_whitespace().all(|w| match rest.find(w) {
+                        Some(at) => {
+                            rest = &rest[at + w.len()..];
+                            true
+                        }
+                        None => false,
+                    })
+                };
                 assert!(
-                    para.is_empty() || out.text.contains(para) || unquoted.contains(para),
+                    para.is_empty()
+                        || out.text.contains(para)
+                        || unquoted.contains(para)
+                        || words_in_order(&out.text)
+                        || words_in_order(&unquoted),
                     "lost {para:?}\nbase={base:?}\nx={x:?}\ny={y:?}\nout={:?}",
                     out.text
                 );
@@ -590,15 +613,12 @@ fn indented_block_conflict_callout_is_findable_and_keeps_indent() {
     assert!(text.contains("    code theirs"), "{text}");
 }
 
-/// Merge asymmetry (found by the prune property leg, inj5): both
-/// sides insert different lines at the same anchor against a
-/// one-line base. One order (superset as `ours`) merges cleanly;
-/// the other (superset as `theirs`) conflicts — the result depends
-/// on which head sorts first, which a merge must never do. Logged
-/// as a separate merge-quality question; NOT fixed in the prune
-/// round (no merge code changes there).
+/// Merge asymmetry (found by the prune property leg, inj5): both sides insert
+/// different lines at the same anchor against a one-line base, and one side's
+/// insert is a prefix of the other's. Fixed by sync-no-conflicts §3.3
+/// (slice 1): a pure-insert group never conflicts, and a prefix loses to the
+/// longer sequence, so both orders merge clean to the superset.
 #[test]
-#[ignore = "merge asymmetry: superset same-chunk insert"]
 fn superset_same_chunk_insert_agrees_both_orders() {
     let base = "keep header\n";
     let subset = "keep header\nPR-line-one\n";
@@ -611,4 +631,42 @@ fn superset_same_chunk_insert_agrees_both_orders() {
     );
     assert_eq!(ours_superset.text, superset);
     assert_eq!(theirs_superset.text, superset);
+}
+
+#[test]
+fn property_word_merge_agrees_with_sides_swapped() {
+    // Sync-no-conflicts §10.1 (slice 1, word level): merged bytes are identical
+    // with sides swapped and names swapped with them, seeded like the other
+    // property tests here. The full-note form arrives with device names in
+    // merge_markdown (slice 2).
+    let mut rng = Rng(2024);
+    for _ in 0..200 {
+        let base = note(&mut rng, "\n");
+        let x = edit_note(&mut rng, &base);
+        let y = edit_note(&mut rng, &base);
+        let forward = delu_sync::merge_words(&base, &x, &y, ("laptop", "phone"));
+        let swapped = delu_sync::merge_words(&base, &y, &x, ("phone", "laptop"));
+        assert_eq!(forward, swapped, "base={base:?} x={x:?} y={y:?}");
+        let forward = delu_sync::merge_words(&base, &x, &y, ("phone", "laptop"));
+        let swapped = delu_sync::merge_words(&base, &y, &x, ("laptop", "phone"));
+        assert_eq!(forward, swapped, "base={base:?} x={x:?} y={y:?}");
+    }
+}
+
+#[test]
+fn clash_result_merges_against_itself() {
+    // §10.4: re-merging a clash result against itself is clean and byte-exact,
+    // and a one-sided edit of it merges cleanly either way round.
+    let ours = BASE.replace("Monday", "Tuesday");
+    let theirs = BASE.replace("Monday", "Friday");
+    let out = merge_markdown(BASE, &ours, &theirs);
+    assert_eq!(out.conflicts.len(), 1);
+    let again = merge_markdown(&out.text, &out.text, &out.text);
+    assert!(again.is_clean());
+    assert_eq!(again.text, out.text);
+    let edited = out
+        .text
+        .replace("We leave on Tuesday.", "We leave on Wednesday.");
+    assert_eq!(merge_markdown(&out.text, &edited, &out.text).text, edited);
+    assert_eq!(merge_markdown(&out.text, &out.text, &edited).text, edited);
 }

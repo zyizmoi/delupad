@@ -270,7 +270,9 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
     .to_string();
     let mut conflicts = property_callouts(&mut text, &mut head_open, key_conflicts, po.layout);
     let body_eol = po.layout.neighbour_eol(po.layout.body_start.0);
-    let chunks = merge3(&pb.segments, &po.segments, &pt.segments);
+    // Block inserts at one anchor keep ours first until device names reach
+    // merge_markdown with the clash mark (sync-no-conflicts slice 2).
+    let chunks = merge3(&pb.segments, &po.segments, &pt.segments, true);
     for (n, chunk) in chunks.iter().enumerate() {
         match chunk {
             Chunk::Clean(v) => {
@@ -281,7 +283,8 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
             }
             Chunk::Conflict { base, ours, theirs } => {
                 let (b, o, t) = (base.concat(), ours.concat(), theirs.concat());
-                if let Some(merged) = merge_words(&b, &o, &t) {
+                // No device names at this level yet (see above): equal names keep ours first.
+                if let Some(merged) = merge_words(&b, &o, &t, ("", "")) {
                     ensure_head_eol(&mut text, &mut head_open, &after_head_eol, &merged);
                     text.push_str(&merged);
                     continue;

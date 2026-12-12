@@ -66,6 +66,7 @@ pub mod shared;
 mod strategy;
 mod words;
 pub use detect::{ConflictCopy, ConflictSource, detect_conflict_copy};
+pub use diff3::merge_words;
 pub use error::Error;
 pub use markdown::{ConflictLocation, ConflictRegion, MergeOutcome, merge_markdown};
 pub use pick::{Grain, Hunk, HunkId, Hunks, Piece, Side, compose, hunks, render};
