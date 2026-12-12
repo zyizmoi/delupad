@@ -6,10 +6,12 @@
 //! sides changed: the shared version lands beside the note as a conflict copy.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use delu_sync::shared::{Action, Manifest, Stamp, plan};
+
+use super::mirror::{self, Listed, confined};
 use gpui_platform_android::{android_app, java_string_to_rust, with_activity};
 use jni::{
     Env, jni_sig, jni_str,
@@ -24,34 +26,6 @@ pub(crate) struct Report {
     pub removed: usize,
     pub conflicts: usize,
     pub failed: usize,
-}
-
-/// One file in the shared folder.
-struct Remote {
-    doc_id: String,
-    stamp: Stamp,
-}
-
-/// The mirror's folder and manifest for a tree, under the app's files directory.
-pub(crate) fn mirror_paths(files: &Path, tree: &str, name: &str) -> (PathBuf, PathBuf) {
-    let safe: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let tag = tree.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    let base = files.join("shared");
-    (
-        base.join(format!("{safe}")),
-        base.join(format!(".{tag:016x}.manifest")),
-    )
 }
 
 fn call<R>(f: impl for<'l> FnOnce(&mut Env<'l>, &JObject<'l>) -> Result<R>) -> Result<R> {
@@ -91,7 +65,9 @@ pub(crate) fn name(tree: &str) -> Result<String> {
     })
 }
 
-fn list(tree: &str) -> Result<BTreeMap<String, Remote>> {
+/// The shared folder's files. An error when the provider could not be read (Java returns null),
+/// so a failed listing is never taken for an empty folder.
+fn list(tree: &str) -> Result<BTreeMap<String, Listed>> {
     let text = call(|env, act| {
         let r = str_call(env, act, &[tree], |env, act, s| {
             env.call_method(
@@ -102,22 +78,17 @@ fn list(tree: &str) -> Result<BTreeMap<String, Remote>> {
             )
             .context("safList")
         })?;
-        java_string_to_rust(env, r.l()?)
+        let obj = r.l()?;
+        if obj.is_null() {
+            bail!("the provider did not list the folder");
+        }
+        java_string_to_rust(env, obj)
     })?;
-    Ok(text
-        .lines()
-        .filter_map(|l| {
-            let mut it = l.split('\t');
-            let (rel, id, m, s) = (it.next()?, it.next()?, it.next()?, it.next()?);
-            Some((
-                rel.to_owned(),
-                Remote {
-                    doc_id: id.to_owned(),
-                    stamp: Stamp::new(m.parse().ok()?, s.parse().ok()?),
-                },
-            ))
-        })
-        .collect())
+    let (listed, refused) = mirror::parse_listing(&text);
+    if refused > 0 {
+        log::warn!("android: skipped {refused} shared files whose names would leave the mirror");
+    }
+    Ok(listed)
 }
 
 fn bool_call(method: &'static str, tree: &str, a: &str, b: Option<&str>) -> bool {
@@ -176,82 +147,74 @@ fn stamp(meta: &std::fs::Metadata) -> Stamp {
     Stamp::new(ms, meta.len())
 }
 
-/// Today's date (UTC) as `YYYY-MM-DD`, for conflict copy names.
-fn today() -> String {
-    let days = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() / 86_400) as i64;
-    // Civil date from days since 1970 (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 /// Brings the mirror and the shared folder together. Safe to run again: a settled folder does nothing.
 pub(crate) fn rescan(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<Report> {
     let remote = list(tree)?;
-    std::fs::create_dir_all(mirror).context("create mirror")?;
-    let local = scan_local(mirror);
     let mut manifest = std::fs::read_to_string(manifest_file)
         .map(|t| Manifest::parse(&t))
         .unwrap_or_default();
+    if !mirror::listing_trusted(remote.len(), manifest.len()) {
+        bail!(
+            "the shared folder listed no files while {} are synced; nothing changed",
+            manifest.len()
+        );
+    }
+    std::fs::create_dir_all(mirror).context("create mirror")?;
+    let local = scan_local(mirror);
     let remote_stamps: BTreeMap<String, Stamp> =
         remote.iter().map(|(k, v)| (k.clone(), v.stamp)).collect();
     let actions = plan(&remote_stamps, &local, &manifest);
     let mut rep = Report::default();
-    let record = |manifest: &mut Manifest, rel: &str| {
-        let l = std::fs::metadata(mirror.join(rel)).map(|m| stamp(&m));
+    let record = |manifest: &mut Manifest, rel: &str, at: &Path| {
+        let l = std::fs::metadata(at).map(|m| stamp(&m));
         if let (Some(r), Ok(l)) = (remote_stamps.get(rel), l) {
             manifest.set(rel, *r, l);
         }
     };
+    let mut pushed = Vec::new();
     for action in actions {
+        let rel = match &action {
+            Action::Pull(r)
+            | Action::Push(r)
+            | Action::DeleteLocal(r)
+            | Action::DeleteRemote(r)
+            | Action::Conflict(r) => r.clone(),
+            other => {
+                log::warn!("android: unknown shared action {other:?}");
+                continue;
+            }
+        };
+        // Every path the plan names comes from the provider or the manifest: use it only inside the mirror.
+        let Some(at) = confined(mirror, &rel) else {
+            rep.failed += 1;
+            continue;
+        };
         match action {
-            Action::Pull(rel) => {
-                let dest = mirror.join(&rel);
-                if bool_call(
-                    "safPull",
-                    tree,
-                    &remote[&rel].doc_id,
-                    Some(&dest.to_string_lossy()),
-                ) {
+            Action::Pull(_) => {
+                let Some(r) = remote.get(&rel) else { continue };
+                if bool_call("safPull", tree, &r.doc_id, Some(&at.to_string_lossy())) {
                     rep.pulled += 1;
-                    record(&mut manifest, &rel);
+                    record(&mut manifest, &rel, &at);
                 } else {
                     rep.failed += 1;
                 }
             }
-            Action::Push(rel) => {
-                let src = mirror.join(&rel);
-                if bool_call("safPush", tree, &rel, Some(&src.to_string_lossy())) {
-                    rep.pushed += 1;
-                    // The provider stamps the document itself: read the shared side again.
-                    if let Ok(now) = list(tree) {
-                        if let (Some(r), Ok(m)) = (now.get(&rel), std::fs::metadata(&src)) {
-                            manifest.set(rel.as_str(), r.stamp, stamp(&m));
-                        }
-                    }
+            Action::Push(_) => {
+                if bool_call("safPush", tree, &rel, Some(&at.to_string_lossy())) {
+                    pushed.push((rel, at));
                 } else {
                     rep.failed += 1;
                 }
             }
-            Action::DeleteLocal(rel) => {
-                if std::fs::remove_file(mirror.join(&rel)).is_ok() {
+            Action::DeleteLocal(_) => {
+                if std::fs::remove_file(&at).is_ok() {
                     rep.removed += 1;
                     manifest.remove(&rel);
                 } else {
                     rep.failed += 1;
                 }
             }
-            Action::DeleteRemote(rel) => {
-                // The shared side is gone from `remote` only for DeleteLocal; here the id comes from the manifest-time listing.
+            Action::DeleteRemote(_) => {
                 if let Some(r) = remote.get(&rel) {
                     if bool_call("safRemove", tree, &r.doc_id, None) {
                         rep.removed += 1;
@@ -261,32 +224,50 @@ pub(crate) fn rescan(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<
                     }
                 }
             }
-            Action::Conflict(rel) => {
-                let copy = delu_sync::conflict_copy_name(&rel, "shared folder", &today());
-                if bool_call(
-                    "safPull",
-                    tree,
-                    &remote[&rel].doc_id,
-                    Some(&mirror.join(&copy).to_string_lossy()),
-                ) {
-                    rep.conflicts += 1;
-                    // Both versions are now local; the shared note is left as it is until the user keeps one.
-                    if let (Some(r), Ok(m)) = (
-                        remote_stamps.get(&rel),
-                        std::fs::metadata(mirror.join(&rel)),
-                    ) {
-                        manifest.set(rel.as_str(), *r, stamp(&m));
-                    }
-                } else {
+            Action::Conflict(_) => {
+                let Some(r) = remote.get(&rel) else { continue };
+                let copy_rel =
+                    delu_sync::conflict_copy_name(&rel, "shared folder", &mirror::today());
+                let Some(copy) = confined(mirror, &copy_rel) else {
                     rep.failed += 1;
+                    continue;
+                };
+                if !bool_call("safPull", tree, &r.doc_id, Some(&copy.to_string_lossy())) {
+                    rep.failed += 1;
+                    continue;
                 }
+                // Both sides hold the same bytes (a lost manifest, or the same edit made twice):
+                // nothing to choose between, so no copy.
+                let same = matches!(
+                    (std::fs::read(&copy), std::fs::read(&at)),
+                    (Ok(a), Ok(b)) if a == b
+                );
+                if same {
+                    let _ = std::fs::remove_file(&copy);
+                } else {
+                    // Both versions are now local; the shared note is left as it is until the user keeps one.
+                    rep.conflicts += 1;
+                }
+                record(&mut manifest, &rel, &at);
             }
-            other => log::warn!("android: unknown shared action {other:?}"),
+            _ => {}
         }
     }
-    if let Some(dir) = manifest_file.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    if !pushed.is_empty() {
+        // The provider stamps each document itself: read the shared side once, after every push,
+        // and record a push only when the shared copy holds all of the file.
+        let now = list(tree).unwrap_or_default();
+        for (rel, src) in pushed {
+            match (now.get(&rel), std::fs::metadata(&src)) {
+                (Some(r), Ok(m)) if r.stamp.size == m.len() => {
+                    rep.pushed += 1;
+                    manifest.set(rel.as_str(), r.stamp, stamp(&m));
+                }
+                _ => rep.failed += 1,
+            }
+        }
     }
-    std::fs::write(manifest_file, manifest.to_string()).context("write manifest")?;
+    mirror::write_atomic(manifest_file, manifest.to_string().as_bytes())
+        .context("write manifest")?;
     Ok(rep)
 }

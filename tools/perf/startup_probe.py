@@ -53,9 +53,7 @@ def launch_once(binary, library, paths, helper, work):
                 20, 'first window')
             return round(time.monotonic() - start, 3)
         finally:
-            if p.poll() is None:
-                p.terminate()
-                p.wait(timeout=10)
+            idle_probe.stop_app(p)
 
 
 def main():

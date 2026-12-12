@@ -265,6 +265,19 @@ fn insertion_of(stable: &str, out: &str, carried: &Range<usize>) -> (usize, isiz
     (a.len() - suffix, b.len() as isize - a.len() as isize)
 }
 
+/// The floating copy's painted max width; the size estimate is capped to it.
+const FLOATING_COPY_MAX_W: f32 = 360.;
+
+/// The floating copy's estimated size: about 0.55 em per character on one
+/// body line, at least 20 px and at most the painted max width.
+fn floating_copy_size(run_text: &str) -> Size<Pixels> {
+    let w = run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55;
+    size(
+        px(w.clamp(20., FLOATING_COPY_MAX_W)),
+        px(crate::editor_theme::body_line()),
+    )
+}
+
 /// The dimmed copy's rect in window coordinates: it follows the pointer, but
 /// stays inside the editor's viewport. A valid slot has no copy at all; the
 /// held frame already paints the run at its dropped place.
@@ -274,13 +287,45 @@ fn floating_copy_rect(
     run: Size<Pixels>,
     area: Bounds<Pixels>,
 ) -> Bounds<Pixels> {
-    let clamp =
-        |v: Pixels, lo: Pixels, hi: Pixels| px(f32::from(v).clamp(f32::from(lo), f32::from(hi)));
+    // A run wider (or taller) than the area pins to its left (top) edge:
+    // `f32::clamp` panics when the upper bound is below the lower one.
+    let clamp = |v: Pixels, lo: Pixels, hi: Pixels| {
+        let (lo, hi) = (f32::from(lo), f32::from(hi));
+        px(f32::from(v).clamp(lo, hi.max(lo)))
+    };
     let origin = point(
         clamp(at.x - grab.x, area.left(), area.right() - run.width),
         clamp(at.y - grab.y, area.top(), area.bottom() - run.height),
     );
     Bounds::new(origin, run)
+}
+
+#[cfg(test)]
+mod floating_copy_tests {
+    use super::{FLOATING_COPY_MAX_W, floating_copy_rect, floating_copy_size};
+    use gpui::{Bounds, point, px, size};
+
+    /// A carried run wider than the viewport (a long multi-block lift on a
+    /// phone) must not panic and pins to the viewport's left edge (A02-05).
+    #[test]
+    fn floating_copy_wider_than_area_pins_left() {
+        let area = Bounds::new(point(px(10.), px(20.)), size(px(390.), px(800.)));
+        let run = size(px(1650.), px(24.));
+        let r = floating_copy_rect(point(px(200.), px(300.)), point(px(5.), px(5.)), run, area);
+        assert_eq!(r.origin.x, px(10.));
+        assert_eq!(r.origin.y, px(295.));
+        let tall = size(px(50.), px(2000.));
+        let r = floating_copy_rect(point(px(200.), px(300.)), point(px(5.), px(5.)), tall, area);
+        assert_eq!(r.origin.y, px(20.));
+    }
+
+    /// The estimate is capped at the painted `max_w`.
+    #[test]
+    fn floating_copy_size_is_capped() {
+        let long = "x".repeat(200);
+        assert!(floating_copy_size(&long).width <= px(FLOATING_COPY_MAX_W));
+        assert!(floating_copy_size("").width >= px(20.));
+    }
 }
 
 impl PreviewFrame {
@@ -1340,6 +1385,10 @@ pub(super) struct TextDrag {
     /// The soft keyboard was dismissed for this drag (once, past the home slop). Outside
     /// every glide/paint table: a per-block reset must never re-arm or lose it.
     kbd_hidden: bool,
+    /// `core.generation` when the drag was armed: a drop onto a document that
+    /// changed since (a key, undo or sync while the button is down) cancels
+    /// instead of committing frames built from the old text (A02-01).
+    doc_generation: u64,
 }
 
 impl TextDrag {
@@ -1379,6 +1428,7 @@ impl TextDrag {
             window_size: Size::default(),
             size_refresh_pending: false,
             kbd_hidden: false,
+            doc_generation: 0,
             cross: None,
         }
     }
@@ -2929,6 +2979,7 @@ impl Editor {
         drag.grab_in_word = grab_in_word;
         drag.layout_width = self.layout.content;
         drag.window_size = window.bounds().size;
+        drag.doc_generation = self.core.generation;
         self.text_drag = Some(drag);
         self.restart_blink(window, cx);
     }
@@ -3174,7 +3225,9 @@ impl Editor {
         {
             return;
         }
-        let source = self.text_drag.as_ref().expect("an armed drag").source;
+        let Some(source) = self.text_drag.as_ref().map(|d| d.source) else {
+            return;
+        };
         if source.anchor.block == source.head.block && self.start_preview(at, window, cx) {
             self.update_text_drag_target(at, window, cx);
             return;
@@ -4590,10 +4643,19 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .text_drag
+            .as_ref()
+            .is_some_and(|d| d.phase == Phase::Moving && d.doc_generation != self.core.generation)
+        {
+            return self.cancel_text_drag_now(window, cx);
+        }
         let phase = self.text_drag.as_ref().map(|d| d.phase);
         let target = match phase {
             Some(Phase::Moving) => {
-                let d = self.text_drag.as_ref().expect("a moving drag");
+                let Some(d) = self.text_drag.as_ref() else {
+                    return;
+                };
                 // The same-block preview's one slot, verbatim: never a second
                 // hit test on the moved words. Otherwise main's cross-block gap.
                 if let Some(p) = d.preview.as_ref() {
@@ -4765,18 +4827,14 @@ impl Editor {
         if valid {
             return None;
         }
-        let run = size(
-            px(c.run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55)
-                .max(px(20.)),
-            px(crate::editor_theme::body_line()),
-        );
+        let run = floating_copy_size(&c.run_text);
         let o = self.content_origin.get();
         let rect = floating_copy_rect(d.at, d.grab, run, self.page.viewport_bounds());
         let copy = div()
             .absolute()
             .left(rect.origin.x - o.x)
             .top(rect.origin.y - o.y)
-            .max_w(px(360.))
+            .max_w(px(FLOATING_COPY_MAX_W))
             .font_family(crate::editor_theme::body_font())
             .text_size(px(crate::editor_theme::body_size()))
             .line_height(px(crate::editor_theme::body_line()))
@@ -5272,11 +5330,7 @@ impl Editor {
         if c.slot.is_some() && !c.frames.is_empty() {
             return None;
         }
-        let run = size(
-            px(c.run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55)
-                .max(px(20.)),
-            px(crate::editor_theme::body_line()),
-        );
+        let run = floating_copy_size(&c.run_text);
         Some(floating_copy_rect(
             d.at,
             d.grab,

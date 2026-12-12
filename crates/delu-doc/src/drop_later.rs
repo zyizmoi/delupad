@@ -3,6 +3,9 @@
 //! (15,000 notes: about 20 ms to free); the window replacing them with ones
 //! listed in the background must not spend a frame's time freeing the old.
 
+// Library code never panics on bad input (AGENTS.md); tests may.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 /// Drops `value` on a background thread (in place on the web, which has none).
 pub fn drop_later<T: Send + 'static>(value: T) {
     #[cfg(not(target_family = "wasm"))]
@@ -23,7 +26,11 @@ pub fn drop_later<T: Send + 'static>(value: T) {
             Mutex::new(tx)
         });
         // No thread (it could not start): freed here after all.
-        if let Err(back) = tx.lock().unwrap().send(Box::new(value)) {
+        if let Err(back) = tx
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .send(Box::new(value))
+        {
             drop(back.0);
         }
     }

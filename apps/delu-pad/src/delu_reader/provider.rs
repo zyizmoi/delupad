@@ -67,6 +67,8 @@ pub(crate) struct Target {
 pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
     let kind = match c.provider {
         Provider::Mock => return Ok(None),
+        // A saved LocalFake reaches here only with the dev options on: reader_choice maps it to the
+        // mock otherwise (delu_settings::effective_provider, X05-03).
         Provider::LocalFake => {
             // The model names the dialect the fake server speaks.
             return Ok(Some(if c.model.contains("openai") {

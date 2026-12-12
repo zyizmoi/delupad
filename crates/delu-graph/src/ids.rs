@@ -155,9 +155,26 @@ pub struct AreaId(pub u32);
 /// assert_eq!(Weight::new(7.0), Weight::ONE);
 /// assert_eq!(Weight::new(f32::NAN), Weight::ZERO);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Weight(u16);
+
+impl Serialize for Weight {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u16(self.0.min(Self::ONE.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for Weight {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // A log line written by another version (or by hand) may carry a raw fixed-point
+        // value past the strongest weight; reading it back through the clamp keeps the
+        // 0..=1 invariant instead of trusting the stored number.
+        let raw = u32::deserialize(deserializer)?;
+        Ok(Self(
+            u16::try_from(raw.min(u32::from(Self::ONE.0))).unwrap_or(Self::ONE.0),
+        ))
+    }
+}
 
 impl Weight {
     /// The strongest relation.
@@ -255,5 +272,20 @@ impl From<Reason> for String {
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Weight;
+
+    #[test]
+    fn a_stored_weight_past_the_maximum_reads_back_clamped() {
+        let w: Weight = serde_json::from_str("60000").unwrap();
+        assert_eq!(w, Weight::ONE);
+        assert_eq!(w.get(), 1.0);
+        let w: Weight = serde_json::from_str("5000").unwrap();
+        assert_eq!(w.get(), 0.5);
+        assert_eq!(serde_json::to_string(&w).unwrap(), "5000");
     }
 }

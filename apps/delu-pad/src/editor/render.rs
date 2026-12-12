@@ -71,6 +71,18 @@ pub(super) enum Item {
     Below,
 }
 
+/// The block id at an `Item::Block` path (child indices from the top level).
+fn block_at_path(doc: &crate::model::Document, path: &[usize]) -> Option<BlockId> {
+    let mut level = &doc.blocks;
+    let mut id = None;
+    for ix in path {
+        let b = level.get(*ix)?;
+        id = Some(b.id);
+        level = &b.children;
+    }
+    id
+}
+
 /// What to bring into view once the frame is laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Reveal {
@@ -182,15 +194,6 @@ impl Editor {
                     core::ordered_number(siblings, idx),
                     env.depth,
                 ))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        if !e.read_only {
-                            e.open_ordered_number(id, env.depth, ev.position, window, cx);
-                        }
-                    }),
-                )
                 .into_any_element(),
             _ => {
                 // The task box: a rounded square, hairline grey open,
@@ -934,6 +937,19 @@ impl R<'_> {
             // hit test or drag target just off the viewport stays exact.
             window_rows: true,
             overdraw: self.ed.page.overdraw(),
+            morph: if self.ghost || preview.is_some() {
+                None
+            } else {
+                self.ed.scrub_morph.as_ref().and_then(|sm| {
+                    sm.entries.get(&id).map(|(side, words)| {
+                        std::rc::Rc::new(super::text::MorphPaint {
+                            side: side.clone(),
+                            words: *words,
+                            t: sm.t,
+                        })
+                    })
+                })
+            },
         }
     }
 
@@ -1025,6 +1041,49 @@ impl R<'_> {
             col = col.child(self.ed.slot_el());
         }
         col
+    }
+
+    /// History scrub whole-block crossfade (spec section 1.2): a block that
+    /// does not blend through the text element (table, image, math, a text
+    /// block with an inline object) paints its older self over the new at
+    /// complementary alpha, both built by the normal dispatch above — no
+    /// second shaping path, nothing reshaped per frame. One-sided blocks
+    /// fade in or out. The layout height stays the new block's.
+    fn whole_scrub_wrap(
+        &self,
+        b: &Block,
+        siblings: &[Block],
+        idx: usize,
+        env: Env,
+        content: AnyElement,
+        cx: &mut Context<Editor>,
+    ) -> AnyElement {
+        if self.ghost {
+            return content;
+        }
+        let Some(sm) = self.ed.scrub_morph.as_ref() else {
+            return content;
+        };
+        let Some(whole) = sm.whole.get(&b.id) else {
+            return content;
+        };
+        let t = sm.t.clamp(0., 1.);
+        match whole {
+            super::view::WholeScrub::Crossfade(old) => {
+                let old_el = self.block(old, siblings, idx, env, cx);
+                div()
+                    .id(("scrub-whole", b.id.0))
+                    .debug_selector(|| "scrub-whole".to_owned())
+                    .relative()
+                    .child(content)
+                    .child(div().absolute().inset_0().opacity(1. - t).child(old_el))
+                    .into_any_element()
+            }
+            super::view::WholeScrub::FadeIn => div().opacity(t).child(content).into_any_element(),
+            super::view::WholeScrub::FadeOut => {
+                div().opacity(1. - t).child(content).into_any_element()
+            }
+        }
     }
 
     pub(super) fn block(
@@ -1199,6 +1258,7 @@ impl R<'_> {
                 ))
                 .into_any_element(),
         };
+        let content = self.whole_scrub_wrap(b, siblings, idx, env, content, cx);
         let atomic_sel = !self.ghost
             && !b.kind.has_text()
             && !b.kind.is_container()
@@ -2568,29 +2628,6 @@ impl Editor {
         }
     }
 
-    /// 放大 / 缩小's percentage in the note's corner.
-    /// ⌘-wheel (Ctrl off the Mac) or a pinch over the note, as `amount` steps of 放大 (up) or
-    /// 缩小: whole steps go to the window's ZoomInText / ZoomOutText, as ⌘+ and ⌘− do; a part
-    /// waits for the rest of the gesture, and turning back starts afresh (group report).
-    pub(super) fn zoom_gesture(&mut self, amount: f32, window: &mut Window, cx: &mut App) {
-        if amount == 0. {
-            return;
-        }
-        if amount.signum() != self.zoom_acc.signum() {
-            self.zoom_acc = 0.
-        }
-        self.zoom_acc += amount;
-        while self.zoom_acc.abs() >= 1. {
-            let up = self.zoom_acc > 0.;
-            self.zoom_acc -= self.zoom_acc.signum();
-            if up {
-                window.dispatch_action(Box::new(crate::zoom::ZoomInText), cx)
-            } else {
-                window.dispatch_action(Box::new(crate::zoom::ZoomOutText), cx)
-            }
-        }
-    }
-
     pub fn show_zoom_badge(&mut self, pct: u32, cx: &mut Context<Self>) {
         self.zoom_badge = Some((pct, web_time::Instant::now()));
         cx.notify();
@@ -2911,6 +2948,7 @@ impl Editor {
         self.page
             .set_body_line(px(crate::editor_theme::body_line()));
         self.tick_image_ui(window, cx);
+        self.scrub_frame(window, cx);
         // Overlays are positioned from last frame's layout, so build them
         // before the caches are reset for this frame.
         let overlays = self.render_overlays(window, cx);
@@ -3203,41 +3241,22 @@ impl Editor {
                     );
                 }
                 window.set_ime_active(!(ime_off && window.is_window_active()));
-                // ⌘-wheel (Ctrl off the Mac) and a trackpad pinch over the note zoom its text, as ⌘+ / ⌘−
-                // do, and never scroll it: a notch or `WHEEL_STEP` points of a trackpad, `PINCH_STEP`
-                // of a pinch is one step (a 数据库 in front keeps its own). A two-finger touch
-                // pinch is the same PinchEvent, but pinch on text does nothing (design-notes
-                // 11.6: pinch belongs to the Graph; text size is a setting) — the input
-                // modality below is what tells touch from trackpad.
-                const WHEEL_STEP: f32 = 48.;
-                const PINCH_STEP: f32 = 0.08;
-                let e = entity.clone();
-                window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture
-                        || !ev.modifiers.secondary(cx)
-                        || !bounds.contains(&ev.position)
+                // Pinch on text does nothing, in any modality (design-notes 11.6: pinch
+                // belongs to the Graph; text size is a setting — Settings › Text size and
+                // ⌘+ / ⌘− / ⌘0). No PinchEvent handler stands here: an unconsumed pinch
+                // has no default action, on a trackpad or under fingers. The ⌘-wheel zoom
+                // went with it, because on the web a trackpad pinch arrives as Ctrl+wheel
+                // and the two cannot be told apart there. A modifier wheel is swallowed
+                // in Capture instead, so the gesture falls through to nothing: not the
+                // bubble scroll below it, and not the page (gpui_web already
+                // preventDefaults wheel; the canvas carries touch-action: none).
+                window.on_mouse_event(move |ev: &ScrollEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture
+                        && (ev.modifiers.secondary(cx) || ev.modifiers.control)
+                        && bounds.contains(&ev.position)
                     {
-                        return;
+                        cx.stop_propagation();
                     }
-                    cx.stop_propagation();
-                    let steps = match ev.delta {
-                        ScrollDelta::Lines(l) => l.y,
-                        ScrollDelta::Pixels(p) => f32::from(p.y) / WHEEL_STEP,
-                    };
-                    e.update(cx, |ed, cx| ed.zoom_gesture(steps, window, cx));
-                });
-                let e = entity.clone();
-                window.on_mouse_event(move |ev: &PinchEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture
-                        || window.last_input_was_touch()
-                        || !bounds.contains(&ev.position)
-                    {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    e.update(cx, |ed, cx| {
-                        ed.zoom_gesture(ev.delta / PINCH_STEP, window, cx)
-                    });
                 });
                 // Links point (`cursor: pointer`).
                 for h in &link_hitboxes {
@@ -3570,6 +3589,68 @@ impl Render for Editor {
 }
 
 impl Editor {
+    /// 版本历史 scrub's per-frame step (slice 2): advance a release settle
+    /// (at most 160 ms; landing emits `ScrubSettled`) and keep the anchor
+    /// block still by scrolling with the summed height change above it.
+    /// At rest nothing runs: no settle, no frame asked for.
+    fn scrub_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let landed = {
+            let Some(sm) = self.scrub_morph.as_mut() else {
+                return;
+            };
+            let mut landed = None;
+            if let Some((from, to, start, target)) = sm.settle.clone() {
+                let k = (start.elapsed().as_secs_f32() / 0.16).min(1.);
+                let eased = 1. - (1. - k) * (1. - k);
+                sm.t = from + (to - from) * eased;
+                if k >= 1. {
+                    sm.settle = None;
+                    landed = Some(target);
+                } else {
+                    window.request_animation_frame();
+                }
+            }
+            // Anchor: scroll by the change in summed morph heights above
+            // the anchor item, once every morph block up there is measured.
+            let t = sm.t;
+            let anchor_ix = sm.anchor_ix.min(self.items.len());
+            let mut sum = px(0.);
+            let mut ready = true;
+            for item in &self.items[..anchor_ix] {
+                let Item::Block { path, .. } = item else {
+                    continue;
+                };
+                let Some(bid) = block_at_path(&self.core.doc, path) else {
+                    continue;
+                };
+                if sm.entries.contains_key(&bid)
+                    && let Some((ho, hn)) = self
+                        .cache
+                        .borrow()
+                        .get(&bid)
+                        .and_then(|l| l.morph_heights())
+                {
+                    sum += px(f32::from(ho) + (f32::from(hn) - f32::from(ho)) * t);
+                } else if sm.entries.contains_key(&bid) {
+                    ready = false;
+                    break;
+                }
+            }
+            if ready {
+                let d = sum - sm.above_px;
+                if sm.measured && d != px(0.) {
+                    self.page.scroll_by(d);
+                }
+                sm.above_px = sum;
+                sm.measured = true;
+            }
+            landed
+        };
+        if let Some(target) = landed {
+            cx.emit(super::view::EditorEvent::ScrubSettled(target));
+        }
+    }
+
     /// 版本历史 显示改动: the fill behind a block this snapshot added or
     /// rewrote. None while the toggle is off (the map itself is dropped).
     pub(super) fn mark_fill(&self, id: BlockId) -> Option<Hsla> {
@@ -3855,6 +3936,7 @@ impl R<'_> {
                 ))
                 .into_any_element(),
         };
+        let content = self.whole_scrub_wrap(b, siblings, idx, env, content, cx);
         let atomic_sel = !self.ghost
             && !b.kind.has_text()
             && !b.kind.is_container()

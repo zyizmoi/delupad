@@ -7,7 +7,9 @@ use std::time::Instant;
 use delu_graph::{Edge, EdgeId, EdgeType, GraphData, NoteKey, Origin};
 
 use super::paint::{LINE_PATHS, line_path, stroke_of};
-use super::scene::{ALL_ON, Camera, EdgeStyle, Frame, Params, Scene, hit_edge, hit_node};
+use super::scene::{
+    ALL_ON, Camera, CardParams, EdgeStyle, Frame, Params, Scene, hit_edge, hit_node,
+};
 
 /// The grid graph and its places, so a bench can build it twice (at its places, then moved). The strides keep one
 /// in that many down-links or diagonals, so a bench can land either side of the hairball guard.
@@ -97,6 +99,7 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         depth: Default::default(),
         card: None,
         excerpts: None,
+        zoom_card: None,
     }
 }
 
@@ -147,6 +150,38 @@ fn frame_cost_for_500_notes_and_1000_lines() {
         links.len(),
     );
     assert!(frame_us < 200_000. && tess_us < 400_000.);
+}
+
+/// The structural gate behind the ignored wall-clock benches: at a close zoom
+/// over a 2,000-note scene the frame keeps only the visible subset (a small
+/// fraction of the nodes and lines), so a culling regression fails a normal
+/// test run instead of only showing up in a hand-run bench.
+#[test]
+fn a_close_zoom_frame_keeps_only_the_visible_subset() {
+    let s = grid_scene(2000);
+    let fit = s.fit([1200., 800.], 72.);
+    let near = s.frame(&params(Camera {
+        x: fit.x,
+        y: fit.y,
+        zoom: 8.,
+    }));
+    assert!(
+        near.nodes.len() < 100,
+        "zoomed frame keeps {} of {} nodes",
+        near.nodes.len(),
+        s.nodes.len()
+    );
+    assert!(
+        near.edges.len() < 200,
+        "zoomed frame keeps {} of {} lines",
+        near.edges.len(),
+        s.edges.len()
+    );
+    assert!(
+        near.labels.len() < 100,
+        "zoomed frame keeps {} labels",
+        near.labels.len()
+    );
 }
 
 use super::canvas::{COUNTS, Cells, GraphCanvas, Input, Out, PAINT_NS, PAINT_SAMPLES, Sink};
@@ -214,6 +249,7 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
             excerpts: false,
             root: None,
             excerpt_drops: Vec::new(),
+            page_dy: 0.,
         });
     });
     let host = canvas.clone();
@@ -439,6 +475,42 @@ fn frame_cost_with_excerpts() {
     );
 }
 
+/// Slice 3, gate row 1's scene half: the card's geometry adds no measurable frame
+/// cost (the shaped text is painted, not shaped, per frame; the spike test owns
+/// the paint timing).
+#[test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn frame_cost_with_card() {
+    let s = grid_scene(500);
+    let fit = s.fit([1200., 800.], 72.);
+    let cam = Camera { zoom: 8., ..fit };
+    let p_without = params(cam);
+    let p_with = Params {
+        zoom_card: Some(CardParams {
+            target: None,
+            focus: [600., 400.],
+            page_dy: 0.,
+        }),
+        ..params(cam)
+    };
+    let f = s.frame(&p_with);
+    assert!(f.card.is_some(), "the bench must actually draw a card");
+    let without_us = avg_us(50, || {
+        std::hint::black_box(s.frame(&p_without));
+    });
+    let with_us = avg_us(50, || {
+        std::hint::black_box(s.frame(&p_with));
+    });
+    println!(
+        "graph frame with card: {with_us:.0} us vs {without_us:.0} us without (delta {:.0} us)",
+        with_us - without_us
+    );
+    assert!(
+        with_us <= without_us + 300.,
+        "the card adds at most 0.3 ms in this dev-profile bench: {with_us} vs {without_us} us"
+    );
+}
+
 /// Gate row 6 (slice 2): a settled canvas with the spike card on screen (static scale,
 /// no sweep) asks for no frames.
 #[gpui::test]
@@ -456,6 +528,111 @@ fn an_idle_canvas_with_a_card_draws_no_frames(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_secs(2));
     vcx.run_until_parked();
     assert_eq!(COUNTS.with(Cell::get), (0, 0, 0));
+}
+
+/// Gate row 6, the product card (slice 3): a settled canvas at card zoom, with
+/// the card's text shaped and painted, asks for no frames.
+#[gpui::test]
+fn an_idle_canvas_with_a_product_card_draws_no_frames(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 100);
+    rig.canvas.update(vcx, |c, _| {
+        if let Some(inp) = &mut c.input {
+            inp.excerpts = true;
+        }
+    });
+    let cam = rig.cells.cam.get().expect("fitted");
+    rig.cells.cam.set(Some(Camera { zoom: 8., ..cam }));
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    let node = rig
+        .cells
+        .frame
+        .borrow()
+        .as_ref()
+        .and_then(|f| f.card)
+        .map(|card| card.node)
+        .expect("a card at zoom 8");
+    let key = rig.canvas.read_with(vcx, |c, _| {
+        c.input.as_ref().expect("input").scene.nodes[node as usize]
+            .key
+            .as_str()
+            .to_owned()
+    });
+    rig.canvas.update(vcx, |c, _| {
+        c.put_card_for_test(&key, "# Note\n\nSome card words for the idle check.\n")
+    });
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    assert!(
+        rig.canvas.read_with(vcx, |c, _| c.painted_card()),
+        "the card's text painted"
+    );
+    COUNTS.with(|k| k.set((0, 0, 0)));
+    vcx.run_until_parked();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert_eq!(COUNTS.with(Cell::get), (0, 0, 0));
+}
+
+/// Gate row 4 (slice 4): the landing frame at the landing zoom, with the
+/// card's text already shaped, stays inside the 100 ms open-a-note budget.
+/// Wall-clock, so ignored like the other benches; the structural landing
+/// (the canvas tells LandCard once) is covered by the app render tests.
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn landing_frame_time_within_budget(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 100);
+    rig.canvas.update(vcx, |c, _| {
+        if let Some(inp) = &mut c.input {
+            inp.excerpts = true;
+        }
+    });
+    let cam = rig.cells.cam.get().expect("fitted");
+    rig.cells.cam.set(Some(Camera { zoom: 8., ..cam }));
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    let node = rig
+        .cells
+        .frame
+        .borrow()
+        .as_ref()
+        .and_then(|f| f.card)
+        .map(|card| card.node)
+        .expect("a card at zoom 8");
+    let key = rig.canvas.read_with(vcx, |c, _| {
+        c.input.as_ref().expect("input").scene.nodes[node as usize]
+            .key
+            .as_str()
+            .to_owned()
+    });
+    rig.canvas.update(vcx, |c, _| {
+        c.put_card_for_test(&key, "# Note\n\nSome card words for the landing check.\n")
+    });
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    assert!(
+        rig.canvas.read_with(vcx, |c, _| c.painted_card()),
+        "the card paints before the landing zoom"
+    );
+    let cam = rig.cells.cam.get().expect("fitted");
+    rig.cells.cam.set(Some(Camera {
+        zoom: crate::delu_graph::ui::scene::LAND_ZOOM,
+        ..cam
+    }));
+    let t = Instant::now();
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    println!("graph landing frame: {ms:.1} ms");
+    assert!(
+        rig.seen
+            .borrow()
+            .iter()
+            .any(|o| matches!(o, super::canvas::Out::LandCard { .. })),
+        "the landing was told"
+    );
+    assert!(ms < 100., "the landing frame inside 100 ms: {ms:.1} ms");
 }
 
 /// A click on a note reports it; a click on nothing reports nothing under the pointer.
@@ -679,6 +856,7 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             excerpts: false,
             root: None,
             excerpt_drops: Vec::new(),
+            page_dy: 0.,
         });
     });
     let side = cx.new(|_| Side);

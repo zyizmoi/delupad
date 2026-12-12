@@ -580,11 +580,9 @@ impl Writer<'_> {
                 } else {
                     lang.clone()
                 };
-                let fence = if b.text.text.contains("```") {
-                    "````"
-                } else {
-                    "```"
-                };
+                // Longer than any run of backticks in the code, so no line of it closes the
+                // block early when read back (C06-06).
+                let fence = "`".repeat(longest_backtick_run(&b.text.text).max(2) + 1);
                 format!("{fence}{lang}\n{}\n{fence}", b.text.text)
             }
             BlockKind::Quote => indent(&self.blocks(&b.children), "> "),
@@ -1715,8 +1713,11 @@ pub fn resolve_wiki(name: &str, from: &Path, vault: &Path) -> Option<PathBuf> {
         }
         out
     };
-    for hidden in [false, true] {
-        let names = walk_names(vault, hidden);
+    // The listing kept a minute (`names_of`), not a walk of the vault per click on the UI thread
+    // (C06-08). A name it has no file for, or one since removed, is asked again of a fresh walk:
+    // a note made within the minute is found.
+    for (fresh, hidden) in [(false, false), (true, false), (false, true), (true, true)] {
+        let names = names_of(vault, hidden, fresh);
         for w in &wanted {
             // A title the library had to rename on import (`:` and the like)
             // is found by the name it was given.
@@ -1745,6 +1746,9 @@ pub fn resolve_wiki(name: &str, from: &Path, vault: &Path) -> Option<PathBuf> {
                 };
                 let Some(last) = tail.last() else { continue };
                 let found = names.get(last).into_iter().flatten().filter(|p| {
+                    if !p.fs_exists() {
+                        return false;
+                    }
                     let rel = if relative {
                         norm(p)
                     } else {
@@ -1777,18 +1781,7 @@ type Names = std::collections::HashMap<String, Vec<PathBuf>>;
 /// Every file in `vault` by lower-case name (folders starting with `.` skipped;
 /// at most 50 000 entries). Kept a minute: a folder import asks once per page.
 fn vault_names(vault: &Path) -> std::sync::Arc<Names> {
-    static LAST: std::sync::Mutex<Option<(PathBuf, web_time::Instant, std::sync::Arc<Names>)>> =
-        std::sync::Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((v, t, n)) = &*last
-        && v == vault
-        && t.elapsed().as_secs() < 60
-    {
-        return n.clone();
-    }
-    let n = std::sync::Arc::new(walk_names(vault, false));
-    *last = Some((vault.to_path_buf(), web_time::Instant::now(), n.clone()));
-    n
+    names_of(vault, false, false)
 }
 
 /// The same index for the folders the walk above does not go into (#227): a
@@ -1798,16 +1791,26 @@ fn vault_names(vault: &Path) -> std::sync::Arc<Names> {
 /// `.cache` or `.stversions` cannot turn a picture that resolved into an
 /// ambiguous one. Its own 50 000-entry cap. Kept a minute, like the walk above.
 fn hidden_names(vault: &Path) -> std::sync::Arc<Names> {
-    static LAST: std::sync::Mutex<Option<(PathBuf, web_time::Instant, std::sync::Arc<Names>)>> =
-        std::sync::Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((v, t, n)) = &*last
+    names_of(vault, true, false)
+}
+
+type NamesCache = std::sync::Mutex<Option<(PathBuf, web_time::Instant, std::sync::Arc<Names>)>>;
+
+/// `walk_names` kept a minute per pass; `fresh` walks again and keeps that.
+fn names_of(vault: &Path, hidden: bool, fresh: bool) -> std::sync::Arc<Names> {
+    static VISIBLE: NamesCache = std::sync::Mutex::new(None);
+    static HIDDEN: NamesCache = std::sync::Mutex::new(None);
+    let mut last = if hidden { &HIDDEN } else { &VISIBLE }
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !fresh
+        && let Some((v, t, n)) = &*last
         && v == vault
         && t.elapsed().as_secs() < 60
     {
         return n.clone();
     }
-    let n = std::sync::Arc::new(walk_names(vault, true));
+    let n = std::sync::Arc::new(walk_names(vault, hidden));
     *last = Some((vault.to_path_buf(), web_time::Instant::now(), n.clone()));
     n
 }
@@ -3421,6 +3424,16 @@ fn lost_in(bs: &[Block], cell: bool, out: &mut std::collections::BTreeSet<Loss>)
         }
         lost_in(&b.children, cell, out);
     }
+}
+
+/// The longest run of backticks in `s`: a code fence must be longer (C06-06).
+fn longest_backtick_run(s: &str) -> usize {
+    let (mut most, mut run) = (0, 0);
+    for b in s.bytes() {
+        run = if b == b'`' { run + 1 } else { 0 };
+        most = most.max(run);
+    }
+    most
 }
 
 #[cfg(test)]
@@ -6506,5 +6519,34 @@ mod tests {
             t.join("loose")
         );
         let _ = crate::vfs::remove_dir_all(&t);
+    }
+    #[test]
+    fn code_fences_outlast_the_code() {
+        for code in ["a\n````\nb", "`````\nx\n```", "```\n```", "plain"] {
+            let doc = Document {
+                blocks: vec![
+                    Block::new(
+                        BlockKind::Code {
+                            lang: String::new(),
+                            caption: None,
+                            wrap: false,
+                            show_code: false,
+                        },
+                        RichText::plain(code),
+                    ),
+                    Block::text("after"),
+                ],
+                ..Default::default()
+            };
+            let text = write_file(&doc, "", None);
+            let back = parse_file(&text, "t", None);
+            assert_eq!(back.blocks[0].text.text, code, "{text}");
+            assert_eq!(
+                back.blocks.last().map(|b| b.text.text.as_str()),
+                Some("after"),
+                "{text}"
+            );
+        }
+        assert_eq!(super::longest_backtick_run("a `` b ````` c"), 5);
     }
 }

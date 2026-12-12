@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::client::{
-    CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, StreamEvent, StreamSink,
-    Usage,
+    CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message, StreamEvent,
+    StreamSink, Usage,
 };
 use crate::ids::{BlockId, NoteId};
-use crate::prompt::parse_tagged;
+use crate::prompt::{RUN_KINDS, parse_tagged};
 use crate::schema::{
     AiAnnotation, Confidence, CritiqueResponse, FallacyName, Kind, Severity, Source,
 };
@@ -180,10 +180,19 @@ struct Hit {
 }
 
 fn heuristic_reply(req: &CompletionRequest) -> Result<String, LlmError> {
+    // The run's kinds are the first line of the volatile tail (the last message), never the
+    // note: a paragraph that says "Kinds for this run:" cannot steer the mock.
     let enabled: Option<BTreeSet<Kind>> = req
-        .system
-        .lines()
-        .find_map(|l| l.strip_prefix("Enabled kinds:"))
+        .messages
+        .last()
+        .map(Message::joined_text)
+        .and_then(|t| {
+            t.lines()
+                .next()
+                .and_then(|l| l.strip_prefix(RUN_KINDS))
+                .map(str::to_owned)
+        })
+        .as_deref()
         .map(|rest| {
             rest.split(',')
                 .filter_map(|k| Kind::parse(k.trim()))

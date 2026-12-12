@@ -2,10 +2,10 @@ Windows 10: a window without a system title bar has no frame (client covers it, 
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_windows/src/events.rs b/crates/gpui_platform_windows/src/events.rs
-index 829cccf5aac8075250db183f5a656c9a93044018..25baea0437b1c9864d0b63f7512b0f2d824e1b33 100644
+index 3ab4a7378ee4473e071c7c6e5eef994c9046507b..93e95e896daca3fe28de22a46fe105ef6a52bd9d 100644
 --- a/crates/gpui_platform_windows/src/events.rs
 +++ b/crates/gpui_platform_windows/src/events.rs
-@@ -787,6 +787,12 @@ impl WindowsWindowInner {
+@@ -786,6 +786,12 @@ impl WindowsWindowInner {
              return None;
          }
  
@@ -18,7 +18,7 @@ index 829cccf5aac8075250db183f5a656c9a93044018..25baea0437b1c9864d0b63f7512b0f2d
          unsafe {
              let params = lparam.0 as *mut NCCALCSIZE_PARAMS;
              let saved_top = (*params).rgrc[0].top;
-@@ -1019,6 +1025,29 @@ impl WindowsWindowInner {
+@@ -1018,6 +1024,29 @@ impl WindowsWindowInner {
          };
  
          unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
@@ -49,10 +49,10 @@ index 829cccf5aac8075250db183f5a656c9a93044018..25baea0437b1c9864d0b63f7512b0f2d
              && !self.state.is_maximized()
              && 0 <= cursor_point.y
 diff --git a/crates/gpui_platform_windows/src/window.rs b/crates/gpui_platform_windows/src/window.rs
-index 1e37794b3123f8adf2164fe9e40831bfee80f052..3896304327823c38b3904b14cd4dfded1e9a10eb 100644
+index 0760f41017dc90b9503b6b63f2bc8a19f9cdea92..6b800bc9b838fb8cd3d234a6174f46a22c1e520d 100644
 --- a/crates/gpui_platform_windows/src/window.rs
 +++ b/crates/gpui_platform_windows/src/window.rs
-@@ -105,6 +105,9 @@ pub(crate) struct WindowsWindowInner {
+@@ -103,6 +103,9 @@ pub(crate) struct WindowsWindowInner {
      system_settings: WindowsSystemSettings,
      pub(crate) handle: AnyWindowHandle,
      pub(crate) hide_title_bar: bool,
@@ -62,7 +62,7 @@ index 1e37794b3123f8adf2164fe9e40831bfee80f052..3896304327823c38b3904b14cd4dfded
      pub(crate) is_movable: bool,
      pub(crate) is_resizable: bool,
      pub(crate) is_minimizable: bool,
-@@ -302,6 +305,7 @@ impl WindowsWindowInner {
+@@ -297,6 +300,7 @@ impl WindowsWindowInner {
              state,
              handle: context.handle,
              hide_title_bar: context.hide_title_bar,
@@ -70,7 +70,7 @@ index 1e37794b3123f8adf2164fe9e40831bfee80f052..3896304327823c38b3904b14cd4dfded
              is_movable: context.is_movable,
              is_resizable: context.is_resizable,
              is_minimizable: context.is_minimizable,
-@@ -428,6 +432,7 @@ struct WindowCreateContext {
+@@ -423,6 +427,7 @@ struct WindowCreateContext {
      inner: Option<Result<Rc<WindowsWindowInner>>>,
      handle: AnyWindowHandle,
      hide_title_bar: bool,
@@ -78,7 +78,7 @@ index 1e37794b3123f8adf2164fe9e40831bfee80f052..3896304327823c38b3904b14cd4dfded
      display: WindowsDisplay,
      is_movable: bool,
      is_resizable: bool,
-@@ -541,10 +546,16 @@ impl WindowsWindow {
+@@ -532,10 +537,16 @@ impl WindowsWindow {
          .or_else(WindowsDisplay::primary_monitor)
          .context("failed to find any monitor")?;
          let appearance = system_appearance().unwrap_or_default();
@@ -95,7 +95,7 @@ index 1e37794b3123f8adf2164fe9e40831bfee80f052..3896304327823c38b3904b14cd4dfded
              display,
              is_movable: params.is_movable,
              is_resizable: params.is_resizable,
-@@ -590,6 +601,17 @@ impl WindowsWindow {
+@@ -579,6 +590,17 @@ impl WindowsWindow {
          let this = this.unwrap();
  
          register_drag_drop(&this)?;
@@ -113,7 +113,7 @@ index 1e37794b3123f8adf2164fe9e40831bfee80f052..3896304327823c38b3904b14cd4dfded
          set_non_rude_hwnd(hwnd, true);
          configure_dwm_dark_mode(hwnd, appearance);
          if params.kind == WindowKind::PopUp {
-@@ -1678,6 +1700,19 @@ pub(crate) fn apply_background_appearance(
+@@ -1667,6 +1689,19 @@ pub(crate) fn apply_background_appearance(
      }
  }
  

@@ -8,7 +8,7 @@ use delu_core::Workspace;
 use delu_embed::{DEDUPE_THRESHOLD, Embedder, FlatIndex, cosine};
 use delu_ports::{Clock, IdGen, Vault, VaultPath};
 
-use crate::retrieve::{Earlier, candidates};
+use crate::retrieve::{BlockSpot, Earlier, candidates, clip, quote_spots, text_hash};
 
 /// Cosine similarity needed before a block counts as related.
 ///
@@ -16,10 +16,11 @@ use crate::retrieve::{Earlier, candidates};
 /// below 0.15.
 pub(crate) const MIN_SIMILARITY: f32 = 0.4;
 
+/// Where an indexed block is; its text is read from the note when it is quoted, not kept here.
 #[derive(Debug)]
 struct Entry {
     path: VaultPath,
-    earlier: Earlier,
+    spot: BlockSpot,
 }
 
 /// Remembers the meaning of each quote and says whether a new one repeats an old one.
@@ -59,12 +60,6 @@ pub(crate) struct SemanticIndex {
     seen: BTreeMap<VaultPath, u64>,
 }
 
-fn hash(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
-
 impl SemanticIndex {
     pub(crate) fn new(embedder: Arc<dyn Embedder>) -> Self {
         let dim = embedder.dim();
@@ -92,7 +87,7 @@ impl SemanticIndex {
             let Some(text) = ws.text(&meta.path) else {
                 continue;
             };
-            let h = hash(text);
+            let h = text_hash(text);
             if self.seen.get(&meta.path) != Some(&h) {
                 stale.push(&meta.path);
                 fresh.push((meta, text, h));
@@ -103,12 +98,13 @@ impl SemanticIndex {
         }
         self.index.retain(|e| !stale.contains(&&e.path));
         for (meta, text, h) in fresh {
-            for c in candidates(meta, text) {
-                let v = self.embedder.embed(&c.earlier.block.text);
+            let doc = delu_md::parse(text);
+            for c in candidates(meta, &doc) {
+                let v = self.embedder.embed(&clip(c.full));
                 self.index.add(
                     Entry {
                         path: meta.path.clone(),
-                        earlier: c.earlier,
+                        spot: c.spot,
                     },
                     &v,
                 );
@@ -146,29 +142,30 @@ impl SemanticIndex {
             return Vec::new();
         }
         self.sync(ws);
-        let mut best: BTreeMap<(&str, &str), (f32, &Earlier)> = BTreeMap::new();
+        let mut best: BTreeMap<(&str, &str), (f32, &Entry)> = BTreeMap::new();
         for b in review {
             let q = self.embedder.embed(&b.text);
             for hit in self.index.search_by(&q, limit, |e| &e.path != own) {
                 if hit.score < MIN_SIMILARITY {
                     break;
                 }
-                let e = &hit.key.earlier;
-                let key = (e.block.note_id.as_str(), e.block.block_id.as_str());
+                let e = &hit.key;
+                let key = (e.spot.note_id.as_str(), e.spot.block_id.as_str());
                 let slot = best.entry(key).or_insert((hit.score, e));
                 if hit.score > slot.0 {
                     *slot = (hit.score, e);
                 }
             }
         }
-        let mut ranked: Vec<(f32, &Earlier)> = best.into_values().collect();
+        let mut ranked: Vec<(f32, &Entry)> = best.into_values().collect();
         // The map is ordered by (note id, block id), and the sort is stable.
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        ranked
+        let top = ranked
             .into_iter()
             .take(limit)
-            .map(|(_, e)| e.clone())
-            .collect()
+            .map(|(_, e)| (e.path.clone(), e.spot.clone()))
+            .collect();
+        quote_spots(ws, top)
     }
 }
 

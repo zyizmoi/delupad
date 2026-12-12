@@ -204,7 +204,13 @@ impl Workspace {
         if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
             e.meta.width = width;
         }
-        let _ = self.store.set_width(&id, width);
+        if self.store.set_width(&id, width).is_err() {
+            self.show_toast_kind(
+                crate::ui::ToastKind::Error,
+                crate::settings::tr("无法保存页面宽度", "Could not save the page width"),
+                cx,
+            );
+        }
         if let Some(ed) = &self.editor {
             ed.update(cx, |e, cx| {
                 e.page_width = width;

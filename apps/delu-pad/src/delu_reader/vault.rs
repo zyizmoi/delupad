@@ -27,8 +27,12 @@ impl SidecarVault {
     /// An empty mirror; with `root`, existing sidecars are loaded and later changes persist there.
     pub(crate) fn new(root: Option<PathBuf>) -> Self {
         let access = root.as_ref().map_or(Access::ReadWrite, |r| {
-            let text = delu_doc::vfs::read_to_string(r.join(FORMAT_PATH)).ok();
-            Support::CURRENT.access(text.as_deref())
+            match read_format(r) {
+                Ok(text) => Support::CURRENT.access(text.as_deref()),
+                // Present but unreadable is not missing (C08-04): read like a garbled file, so
+                // nothing is written into a vault whose epoch this build could not check.
+                Err(_) => Support::CURRENT.access(Some("")),
+            }
         });
         let v = Self {
             mem: MemoryVault::new(),
@@ -62,7 +66,7 @@ impl SidecarVault {
             return Ok(());
         }
         let file = root.join(FORMAT_PATH);
-        let existing = delu_doc::vfs::read_to_string(&file).ok();
+        let existing = read_format(root).map_err(|e| PortError::Io(e.to_string()))?;
         let Some(text) =
             Support::CURRENT.stamp(existing.as_deref(), crate::buildinfo::format_channel())
         else {
@@ -71,7 +75,7 @@ impl SidecarVault {
         if let Some(parent) = file.parent() {
             delu_doc::vfs::create_dir_all(parent).map_err(|e| PortError::Io(e.to_string()))?;
         }
-        delu_doc::vfs::write(&file, text).map_err(|e| PortError::Io(e.to_string()))
+        write_atomic(&file, text.as_bytes()).map_err(|e| PortError::Io(e.to_string()))
     }
 
     /// Adds or replaces a mirrored note (not persisted).
@@ -95,7 +99,8 @@ impl SidecarVault {
             };
             for e in entries.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if !name.ends_with(ext) {
+                // a leading dot is a temporary file of an interrupted write, never a sidecar
+                if !name.ends_with(ext) || name.starts_with('.') {
                     continue;
                 }
                 if let Ok(text) = delu_doc::vfs::read_to_string(e.path()) {
@@ -106,6 +111,7 @@ impl SidecarVault {
         }
     }
 
+    /// Writes the whole of `path` from memory to disk, replacing the file in one step.
     async fn persist(&self, path: &VaultPath) -> Result<(), PortError> {
         let Some(disk) = self.disk_path(path) else {
             return Ok(());
@@ -117,8 +123,71 @@ impl SidecarVault {
         if let Some(parent) = disk.parent() {
             delu_doc::vfs::create_dir_all(parent).map_err(|e| PortError::Io(e.to_string()))?;
         }
-        delu_doc::vfs::write(&disk, bytes).map_err(|e| PortError::Io(e.to_string()))
+        write_atomic(&disk, &bytes).map_err(|e| PortError::Io(e.to_string()))
     }
+
+    /// Appends `bytes` to `path` on disk, then takes the disk copy back into memory.
+    ///
+    /// The annotation logs are append-only on disk (A09-02): every window on a library has its own
+    /// vault, and writing a window's in-memory snapshot over the file dropped the events another
+    /// window had appended since it opened (a highlight, a margin note). Appending only the new
+    /// lines keeps both, and reading the file back shows this window the other's events.
+    /// Returns the file as it is now, or `None` when there is no disk copy (no root, or not a sidecar).
+    fn append_disk(&self, path: &VaultPath, bytes: &[u8]) -> Result<Option<Vec<u8>>, PortError> {
+        let Some(disk) = self.disk_path(path) else {
+            return Ok(None);
+        };
+        if let Some(root) = &self.root {
+            self.stamp(root)?;
+        }
+        let io = |e: std::io::Error| PortError::Io(e.to_string());
+        if let Some(parent) = disk.parent() {
+            delu_doc::vfs::create_dir_all(parent).map_err(io)?;
+        }
+        {
+            use std::io::Write as _;
+            let mut f = delu_doc::vfs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&disk)
+                .map_err(io)?;
+            // one write call for the whole batch of lines, so another window's append cannot land
+            // between two of them
+            f.write_all(bytes).map_err(io)?;
+        }
+        delu_doc::vfs::read(&disk).map(Some).map_err(io)
+    }
+}
+
+/// The text of `root/.delu/format.json`: `None` when there is none, an error when it is there but
+/// could not be read.
+fn read_format(root: &std::path::Path) -> std::io::Result<Option<String>> {
+    match delu_doc::vfs::read_to_string(root.join(FORMAT_PATH)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Replaces `file` in one step: a temporary file beside it, then a rename, so a crash or a sync
+/// tool's read never sees a half-written sidecar (X03-06).
+fn write_atomic(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = file.with_file_name(format!(
+        ".{name}.{}.{}.tmp",
+        delu_doc::vfs::process_id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    if let Err(e) = delu_doc::vfs::write(&tmp, bytes) {
+        let _ = delu_doc::vfs::remove_file(&tmp);
+        return Err(e);
+    }
+    delu_doc::vfs::rename(&tmp, file).inspect_err(|_| {
+        let _ = delu_doc::vfs::remove_file(&tmp);
+    })
 }
 
 impl Vault for SidecarVault {
@@ -149,8 +218,10 @@ impl Vault for SidecarVault {
     ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             self.writable(path)?;
-            self.mem.append(path, bytes).await?;
-            self.persist(path).await
+            match self.append_disk(path, bytes)? {
+                Some(now) => self.mem.write(path, &now).await,
+                None => self.mem.append(path, bytes).await,
+            }
         })
     }
 
@@ -278,6 +349,41 @@ mod tests {
             "{\"epoch\": 2}"
         );
         assert!(!dir.join(".delu/annotations/n2.jsonl").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A09-02: two windows on one library each hold a vault over the same sidecars. Each one's
+    /// events must survive the other's later append (the log is append-only on disk).
+    #[test]
+    fn two_vaults_on_one_library_keep_each_others_events() {
+        let dir = temp();
+        let p = VaultPath::new(".delu/annotations/n1.jsonl").unwrap();
+        let one = SidecarVault::new(Some(dir.clone()));
+        let two = SidecarVault::new(Some(dir.clone()));
+        drive(one.append(&p, b"{\"from\":1}\n")).unwrap().unwrap();
+        drive(two.append(&p, b"{\"from\":2}\n")).unwrap().unwrap();
+        drive(one.append(&p, b"{\"from\":3}\n")).unwrap().unwrap();
+        let disk = std::fs::read_to_string(dir.join(".delu/annotations/n1.jsonl")).unwrap();
+        assert_eq!(disk, "{\"from\":1}\n{\"from\":2}\n{\"from\":3}\n");
+        // the window that wrote last also reads what the other one added
+        assert_eq!(
+            drive(one.read(&p)).unwrap().unwrap(),
+            disk.as_bytes(),
+            "the vault sees the other window's event after its own append"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// C08-04: a format file that exists but cannot be read is not "missing": the vault opens read
+    /// only and nothing stamps over it.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_format_file_is_read_only() {
+        let dir = temp();
+        // a directory where the file should be: reading it fails with something other than NotFound
+        std::fs::create_dir_all(dir.join(FORMAT_PATH)).unwrap();
+        let v = SidecarVault::new(Some(dir.clone()));
+        assert!(v.access().is_read_only());
         let _ = std::fs::remove_dir_all(dir);
     }
 

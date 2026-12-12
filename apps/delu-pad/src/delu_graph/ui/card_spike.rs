@@ -149,6 +149,12 @@ pub(crate) fn card_matrix(
 
 /// The card's display scale from the Graph zoom (spike mapping of the spec's stages:
 /// appears at PAGE_ZOOM 4, lands at LAND_ZOOM 12).
+/// (Kept for the slices 3 to 5 decision; nothing calls it while the spike is
+/// flag-gated, so the zoom mapping itself shows nothing.)
+#[expect(
+    dead_code,
+    reason = "spike zoom mapping retained for the slices 3-5 decision; the zoom path is flag-gated off"
+)]
 pub(crate) fn scale_from_zoom(zoom: f32) -> f32 {
     let t = ((zoom - 4.) / 8.).clamp(0., 1.);
     0.35 + 0.65 * t

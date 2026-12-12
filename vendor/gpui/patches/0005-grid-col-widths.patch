@@ -28,7 +28,7 @@ index 7ec12d39ac7ee628be1bdaba69e3c72885eee384..d39b3ce235632186ce4982b866ea06bd
  
              #[cfg(debug_assertions)]
 diff --git a/crates/gpui/src/styled.rs b/crates/gpui/src/styled.rs
-index aa77a20a44750221ee06e7cabdb6972779bf9356..0fd87bc371285fc3491c31fdd2b41704cde76a20 100644
+index b9c7cc84a9a571208ac755d2e17823b226aaecce..4ae5cb4f06bbc40cc7f888a0356f23ab8d1d9b95 100644
 --- a/crates/gpui/src/styled.rs
 +++ b/crates/gpui/src/styled.rs
 @@ -757,6 +757,12 @@ pub trait Styled: Sized {

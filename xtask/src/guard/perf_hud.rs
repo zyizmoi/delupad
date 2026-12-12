@@ -21,6 +21,8 @@ const DEV_PASSING: &[(&str, &[&str])] = &[
     ("scripts/android-build.sh", &["debug", "personal"]),
     ("scripts/android-check.sh", &["PERF_HUD"]),
     ("scripts/linux-personal.sh", &[]),
+    // The owner-run test of the feature-gated render tests (repo review A16-01); it builds no artefact.
+    ("scripts/test-dev-features.sh", &[]),
 ];
 
 /// Every dev path that must still carry the panel, so this guard cannot pass on a vanished

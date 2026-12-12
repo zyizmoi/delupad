@@ -323,8 +323,9 @@ impl Store {
         let was_numbered = numbers(to);
         match &place {
             Place::At(order, top_order) => {
-                let c = to.index.get_mut(id).unwrap();
-                (c.order, c.top_order) = (*order, *top_order);
+                if let Some(c) = to.index.get_mut(id) {
+                    (c.order, c.top_order) = (*order, *top_order);
+                }
             }
             Place::Before(before) => {
                 let mut siblings: Vec<String> = to
@@ -340,7 +341,9 @@ impl Store {
                     .unwrap_or(siblings.len());
                 siblings.insert(pos, id.to_string());
                 for (i, k) in siblings.iter().enumerate() {
-                    let c = to.index.get_mut(k).unwrap();
+                    let Some(c) = to.index.get_mut(k) else {
+                        continue;
+                    };
                     if parent.is_none() {
                         c.top_order = Some(i as u64 + 1);
                     } else {
@@ -430,7 +433,9 @@ impl Store {
                 }
         };
         let stage = |staged: &Path| -> Result<()> {
-            crate::vfs::create_dir_all(staged.parent().unwrap())?;
+            if let Some(dir) = staged.parent() {
+                crate::vfs::create_dir_all(dir)?;
+            }
             copy_tree(&from, staged)
         };
         let r = (|| -> Result<()> {
@@ -475,8 +480,10 @@ impl Store {
         }
         for (k, out) in &written {
             if let Err(e) = write_atomic(&to.path(k), out.as_bytes()) {
-                to.warnings
-                    .push(format!("未能更新文档中的链接（{}）：{e}", new_rel[k]));
+                to.warnings.push(format!(
+                    "Could not update the links in a note ({}): {e}",
+                    new_rel[k]
+                ));
             }
         }
         // 版本历史 goes along, by id.
@@ -508,7 +515,7 @@ impl Store {
                     let _ = crate::vfs::remove_dir_all(&out);
                 }
                 Err(e) => self.warnings.push(format!(
-                    "已移到另一个文件夹，未能删除原来的文件（{}）：{e}",
+                    "Moved to the other folder, but the original file could not be removed ({}): {e}",
                     m.rel
                 )),
             }
@@ -547,7 +554,7 @@ impl Store {
                     self.parsed.remove(&k);
                 }
                 Err(e) => self.warnings.push(format!(
-                    "未能更新文档中的链接（{}）：{e}",
+                    "Could not update the links in a note ({}): {e}",
                     self.index[&k].rel
                 )),
             }
@@ -555,7 +562,7 @@ impl Store {
         // The page is in the target already: an index not written here only lists it until the next `list` finds its file gone.
         if let Err(e) = self.save_index() {
             self.warnings
-                .push(format!("已移到另一个文件夹，原文件夹的索引未能更新：{e}"));
+                .push(format!("Moved to the other folder, but the original folder's index could not be updated: {e}"));
         }
         // Only what went over whole: a copy that failed leaves the versions where they were.
         for k in history {

@@ -1049,9 +1049,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                         "run {ri} slot {ei}: a release at home edits nothing"
                     );
                     let undone = ws.update(cx, |w, cx| {
-                        let Some(ed) = w.editor.clone() else {
-                            return false;
-                        };
+                        let ed = w.editor.clone().expect("the note is open");
                         ed.update(cx, |e, _| e.core.undo())
                     });
                     assert!(!undone, "run {ri} slot {ei}: home left no undo step");
@@ -1113,9 +1111,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                     }
                     let _ = carried;
                     let undone = ws.update(cx, |w, cx| {
-                        let Some(ed) = w.editor.clone() else {
-                            return false;
-                        };
+                        let ed = w.editor.clone().expect("the note is open");
                         ed.update(cx, |e, _| e.core.undo())
                     });
                     assert!(undone, "run {ri} slot {ei}: one undo");
@@ -2686,6 +2682,13 @@ fn frame_cost_of_a_slot_change(cx: &mut TestAppContext) {
             "slot change {name}: {} frames, p50 {p50:.2} ms, p95 {p95:.2} ms, max {max:.2} ms",
             times.len()
         );
+        // Budget asserted (A16-08): one frame in release; debug guardrail ~3x
+        // the measured debug p95 (~75 ms on a loaded machine).
+        let budget = if cfg!(debug_assertions) { 250.0 } else { 16.0 };
+        assert!(
+            p95 <= budget,
+            "slot change {name}: p95 {p95:.2} ms is over the {budget} ms budget"
+        );
         motion::freeze(None);
         motion::set_reflow_for_test(false);
         motion::set_test_level(None);
@@ -2921,9 +2924,7 @@ fn text_drag_v4_the_runs_own_seam_is_home_and_a_release_there_edits_nothing(
         "a release at home edits nothing"
     );
     let undone = ws.update(cx, |w, cx| {
-        let Some(ed) = w.editor.clone() else {
-            return false;
-        };
+        let ed = w.editor.clone().expect("the note is open");
         ed.update(cx, |e, _| e.core.undo())
     });
     assert!(!undone, "home left no undo step");

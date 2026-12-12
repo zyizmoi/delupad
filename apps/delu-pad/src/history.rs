@@ -7,7 +7,10 @@
 //! mode (`Editor::set_preview`) and `flush` refuses while a preview is up.
 
 use crate::app::{HEADER_H, Workspace};
-use crate::design::{Button, ButtonSize, Popover, Segment, Segmented, menu as dmenu};
+use crate::design::{
+    Button, ButtonSize, Popover, SCRUBBER_H, ScrubTick, Scrubber, Segment, Segmented,
+    fraction_for_index, menu as dmenu, nearest_tick,
+};
 use crate::editor::core::Core;
 use crate::input::{TextField, TextFieldEvent};
 use crate::theme::{self, Theme};
@@ -16,7 +19,7 @@ use delu_doc::changes::Change;
 use delu_doc::model::BlockId;
 use delu_doc::versions::Version;
 use gpui::{prelude::FluentBuilder, *};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The drawer sits inside the note, flush with its right edge.
 pub const DRAWER_W: f32 = 300.;
@@ -39,6 +42,18 @@ pub struct HistoryView {
     pub delta: HashMap<String, (usize, usize)>,
     pub error: Option<String>,
     pub list_scroll: ScrollHandle,
+    /// The track handle's fraction (0 oldest .. 1 Now); 1.0 at rest.
+    pub scrub_pos: f32,
+    /// A pointer is on the track: the label shows and selection syncs do
+    /// not snap the handle back to a tick.
+    pub scrub_dragging: bool,
+    /// The pointer's fraction over the desktop track (hover label), if any.
+    pub scrub_hover: Option<f32>,
+    /// The neighbouring pair currently blended in the page: (older version,
+    /// newer version — `None` is the live note). `None` when no blend runs.
+    pub scrub_pair: Option<(String, Option<String>)>,
+    /// Snapshots that failed to parse: dimmed ticks, never chosen.
+    pub unreadable: HashSet<String>,
 }
 
 /// The editor state before the preview began — document, caret, selection and
@@ -90,19 +105,387 @@ fn delta_text(name: &str, delta: &HashMap<String, (usize, usize)>) -> String {
     }
 }
 
+impl HistoryView {
+    /// The versions the track and list show, oldest first (`versions` is
+    /// stored newest first).
+    fn visible_oldest_first(&self) -> Vec<&Version> {
+        self.versions
+            .iter()
+            .rev()
+            .filter(|v| !self.named_only || v.label.is_some())
+            .collect()
+    }
+
+    /// One tick per visible version, oldest first, plus Now at the right end.
+    fn scrub_ticks(&self) -> Vec<ScrubTick> {
+        let mut ticks: Vec<ScrubTick> = self
+            .visible_oldest_first()
+            .iter()
+            .map(|v| ScrubTick {
+                named: v.label.is_some(),
+                dim: self.unreadable.contains(&v.name),
+                now: false,
+                label: tick_label(v),
+            })
+            .collect();
+        ticks.push(ScrubTick {
+            named: false,
+            dim: false,
+            now: true,
+            label: "Now".to_string(),
+        });
+        ticks
+    }
+
+    /// The track shows when there is at least one version beside Now.
+    fn shows_track(&self) -> bool {
+        self.scrub_ticks().len() >= 2
+    }
+
+    /// The fraction of the tick naming `name`, if it is on the track.
+    fn fraction_of(&self, name: &str) -> Option<f32> {
+        let vis = self.visible_oldest_first();
+        vis.iter()
+            .position(|v| v.name == name)
+            .map(|i| fraction_for_index(i, vis.len() + 1))
+    }
+
+    /// Snap the handle to the selected version's tick (or Now when none
+    /// is selected or it is filtered out). No-op while dragging.
+    fn sync_scrub_pos(&mut self) {
+        if self.scrub_dragging {
+            return;
+        }
+        self.scrub_pos = self
+            .selected
+            .as_deref()
+            .and_then(|n| self.fraction_of(n))
+            .unwrap_or(1.);
+    }
+}
+
+fn tick_label(v: &Version) -> String {
+    let mut s = format!("{}, {}", format_date(v.ms / 1000), hhmm(v.ms / 1000));
+    if let Some(l) = &v.label {
+        s.push_str(&format!(" · {l}"));
+    }
+    s
+}
+
+/// The compact banner's height, with or without the track row.
+fn compact_banner_h(show_track: bool) -> f32 {
+    COMPACT_BANNER_H + if show_track { SCRUBBER_H } else { 0. }
+}
+
+/// Each version's line delta against the next older one, by version name: the one
+/// loop the drawer and its refresh share (A12-07).
+fn version_line_deltas(
+    store: &crate::shared_store::SharedStore,
+    id: &str,
+    versions: &[Version],
+) -> HashMap<String, (usize, usize)> {
+    let mut delta = HashMap::new();
+    for (i, v) in versions.iter().enumerate() {
+        let Some(older) = versions.get(i + 1) else {
+            continue;
+        };
+        if let Ok(lines) = store.version_diff(id, &v.name, Some(&older.name)) {
+            delta.insert(v.name.clone(), delu_doc::diff::counts(&lines));
+        }
+    }
+    delta
+}
+
+/// Whether a block kind blends word by word (Playful), crossfades whole
+/// (code), or does not blend here at all (tables, images, equations and
+/// other whole-block kinds switch with the union doc). Inline objects on
+/// either side also stay out: their second shaping cannot be mirrored.
+fn morph_words(kind: &delu_doc::model::BlockKind) -> Option<bool> {
+    use delu_doc::model::BlockKind as K;
+    match kind {
+        K::Text | K::Heading { .. } | K::Bullet | K::Ordered { .. } | K::Todo { .. } | K::Quote => {
+            Some(true)
+        }
+        K::Code { .. } => Some(false),
+        _ => None,
+    }
+}
+
+fn has_inline_object(text: &delu_doc::model::RichText) -> bool {
+    text.spans().any(|(_, m)| m.inline.is_some())
+}
+
+/// Every block of a document by id, children included (the pairs walk the
+/// same flattening).
+fn blocks_by_id<'a>(
+    blocks: &'a [delu_doc::model::Block],
+    out: &mut HashMap<BlockId, &'a delu_doc::model::Block>,
+) {
+    for b in blocks {
+        out.insert(b.id, b);
+        blocks_by_id(&b.children, out);
+    }
+}
+
+/// The top-level index of the ancestor of `id` in `blocks`, for placing a
+/// cut block in the union near its old neighbours.
+fn top_level_index(blocks: &[delu_doc::model::Block], id: BlockId) -> Option<usize> {
+    fn contains(b: &delu_doc::model::Block, id: BlockId) -> bool {
+        b.id == id || b.children.iter().any(|c| contains(c, id))
+    }
+    blocks.iter().position(|b| contains(b, id))
+}
+
+/// The union document of two versions (spec section 3.3): the newer doc's
+/// structure, with each cut block of the older doc placed at the top level
+/// near where it stood, plus the morph entry of every block that blends.
+/// `words_ok` is false under Motion Gentle (everything crossfades).
+/// `None` past the pair cap, when scrubbing steps instead.
+fn scrub_union(
+    old: &delu_doc::model::Document,
+    new: &delu_doc::model::Document,
+    words_ok: bool,
+) -> Option<(
+    delu_doc::model::Document,
+    HashMap<BlockId, (crate::editor::text::MorphSide, bool)>,
+    HashMap<BlockId, crate::editor::view::WholeScrub>,
+)> {
+    use delu_doc::changes::BlockPair;
+    let pairs = delu_doc::changes::block_pairs(old, new)?;
+    let (mut old_by_id, mut new_by_id) = (HashMap::new(), HashMap::new());
+    blocks_by_id(&old.blocks, &mut old_by_id);
+    blocks_by_id(&new.blocks, &mut new_by_id);
+    let mut entries: HashMap<BlockId, (crate::editor::text::MorphSide, bool)> = HashMap::new();
+    let mut whole: HashMap<BlockId, crate::editor::view::WholeScrub> = HashMap::new();
+    let mut blocks: Vec<delu_doc::model::Block> = new.blocks.clone();
+    let mut inserted: HashSet<BlockId> = HashSet::new();
+    for (pi, pair) in pairs.iter().enumerate() {
+        match pair {
+            BlockPair::Same { .. } => {}
+            BlockPair::Changed { old: oid, new: nid } => {
+                let (Some(ob), Some(nb)) = (old_by_id.get(oid), new_by_id.get(nid)) else {
+                    continue;
+                };
+                let inline = has_inline_object(&ob.text) || has_inline_object(&nb.text);
+                match (!inline).then(|| morph_words(&nb.kind)).flatten() {
+                    Some(words) => {
+                        entries.insert(
+                            *nid,
+                            (
+                                crate::editor::text::MorphSide::Changed(ob.text.clone()),
+                                words_ok && words,
+                            ),
+                        );
+                    }
+                    None => {
+                        whole.insert(
+                            *nid,
+                            crate::editor::view::WholeScrub::Crossfade((*ob).clone()),
+                        );
+                    }
+                }
+            }
+            BlockPair::Added { new: nid } => {
+                let Some(nb) = new_by_id.get(nid) else {
+                    continue;
+                };
+                match (!has_inline_object(&nb.text))
+                    .then(|| morph_words(&nb.kind))
+                    .flatten()
+                {
+                    Some(words) => {
+                        entries.insert(
+                            *nid,
+                            (crate::editor::text::MorphSide::Opens, words_ok && words),
+                        );
+                    }
+                    None => {
+                        whole.insert(*nid, crate::editor::view::WholeScrub::FadeIn);
+                    }
+                }
+            }
+            BlockPair::Cut { old: oid } => {
+                let Some(ob) = old_by_id.get(oid) else {
+                    continue;
+                };
+                match (!has_inline_object(&ob.text))
+                    .then(|| morph_words(&ob.kind))
+                    .flatten()
+                {
+                    Some(words) => {
+                        entries.insert(
+                            *oid,
+                            (crate::editor::text::MorphSide::Closes, words_ok && words),
+                        );
+                    }
+                    None => {
+                        whole.insert(*oid, crate::editor::view::WholeScrub::FadeOut);
+                    }
+                }
+                // Place the cut block after the nearest preceding pair's
+                // top-level block (or before the next one's, else at ends).
+                let mut at: Option<usize> = None;
+                for prev in pairs[..pi].iter().rev() {
+                    let nid = match prev {
+                        BlockPair::Same { new, .. }
+                        | BlockPair::Changed { new, .. }
+                        | BlockPair::Added { new } => Some(*new),
+                        BlockPair::Cut { .. } => None,
+                        _ => None,
+                    };
+                    if let Some(nid) = nid
+                        && let Some(ix) = top_level_index(&new.blocks, nid)
+                    {
+                        at = Some(ix + 1);
+                        break;
+                    }
+                }
+                if at.is_none() {
+                    for next in pairs[pi + 1..].iter() {
+                        let nid = match next {
+                            BlockPair::Same { new, .. }
+                            | BlockPair::Changed { new, .. }
+                            | BlockPair::Added { new } => Some(*new),
+                            BlockPair::Cut { .. } => None,
+                            _ => None,
+                        };
+                        if let Some(nid) = nid
+                            && let Some(ix) = top_level_index(&new.blocks, nid)
+                        {
+                            at = Some(ix);
+                            break;
+                        }
+                    }
+                }
+                // `blocks` starts as the new top level; previously inserted
+                // cuts shift later anchors, so walk past them.
+                let mut ix = at.unwrap_or(0).min(blocks.len());
+                if at.is_some()
+                    && pairs[..pi]
+                        .iter()
+                        .any(|p| matches!(p, BlockPair::Cut { .. }))
+                {
+                    while ix < blocks.len() && inserted.contains(&blocks[ix].id) {
+                        ix += 1;
+                    }
+                }
+                blocks.insert(ix, (*ob).clone());
+                inserted.insert(*oid);
+            }
+            _ => {}
+        }
+    }
+    // Whole blocks the pairs never see (a table's own text is empty; its
+    // cells are not rows): match by kind in order, comparing content with
+    // ids stripped. Equal content crossfades nothing; a changed match
+    // crossfades whole, one-sided ones fade.
+    {
+        use delu_doc::changes::BlockPair as BP;
+        let paired: HashSet<BlockId> = pairs
+            .iter()
+            .flat_map(|p| match p {
+                BP::Same { old, new } | BP::Changed { old, new } => vec![*old, *new],
+                BP::Added { new } => vec![*new],
+                BP::Cut { old } => vec![*old],
+                _ => vec![],
+            })
+            .collect();
+        fn collect_whole<'a>(
+            blocks: &'a [delu_doc::model::Block],
+            paired: &HashSet<BlockId>,
+            out: &mut Vec<&'a delu_doc::model::Block>,
+        ) {
+            for b in blocks {
+                if morph_words(&b.kind).is_none() && !paired.contains(&b.id) {
+                    out.push(b);
+                }
+                collect_whole(&b.children, paired, out);
+                if let delu_doc::model::BlockKind::Table(t) = &b.kind {
+                    for row in &t.rows {
+                        for cell in row {
+                            collect_whole(&cell.blocks, paired, out);
+                        }
+                    }
+                }
+            }
+        }
+        fn content_key(b: &delu_doc::model::Block) -> String {
+            let mut s = format!(
+                "{:?}|{}",
+                std::mem::discriminant(&b.kind),
+                b.text.plain_text()
+            );
+            if let delu_doc::model::BlockKind::Table(t) = &b.kind {
+                for row in &t.rows {
+                    for cell in row {
+                        for cb in &cell.blocks {
+                            s.push_str(&content_key(cb));
+                            s.push(';');
+                        }
+                    }
+                }
+            }
+            for c in &b.children {
+                s.push_str(&content_key(c));
+                s.push(';');
+            }
+            s
+        }
+        let (mut olds, mut news) = (Vec::new(), Vec::new());
+        collect_whole(&old.blocks, &paired, &mut olds);
+        collect_whole(&new.blocks, &paired, &mut news);
+        let mut used_old: HashSet<BlockId> = HashSet::new();
+        for nb in &news {
+            let matched = olds.iter().find(|ob| {
+                !used_old.contains(&ob.id)
+                    && std::mem::discriminant(&ob.kind) == std::mem::discriminant(&nb.kind)
+            });
+            match matched {
+                Some(ob) => {
+                    used_old.insert(ob.id);
+                    if content_key(ob) != content_key(nb) {
+                        whole.insert(
+                            nb.id,
+                            crate::editor::view::WholeScrub::Crossfade((*ob).clone()),
+                        );
+                    }
+                }
+                None => {
+                    whole.insert(nb.id, crate::editor::view::WholeScrub::FadeIn);
+                }
+            }
+        }
+        for ob in olds.iter().filter(|ob| !used_old.contains(&ob.id)) {
+            whole.insert(ob.id, crate::editor::view::WholeScrub::FadeOut);
+            let at = top_level_index(&old.blocks, ob.id)
+                .unwrap_or(0)
+                .min(blocks.len());
+            blocks.insert(at, (*ob).clone());
+        }
+    }
+    Some((
+        delu_doc::model::Document {
+            title: new.title.clone(),
+            icon: new.icon.clone(),
+            cover: new.cover.clone(),
+            blocks,
+        },
+        entries,
+        whole,
+    ))
+}
+
 impl Workspace {
     pub fn open_history(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.flush(cx);
         let versions = self.store.versions(id);
-        let mut delta = HashMap::new();
-        for (i, v) in versions.iter().enumerate() {
-            let Some(older) = versions.get(i + 1) else {
-                continue;
-            };
-            if let Ok(lines) = self.store.version_diff(id, &v.name, Some(&older.name)) {
-                delta.insert(v.name.clone(), delu_doc::diff::counts(&lines));
-            }
-        }
+        let delta = version_line_deltas(&self.store, id, &versions);
+        // One parse per version marks the ticks that cannot be chosen.
+        let unreadable: HashSet<String> = versions
+            .iter()
+            .filter(|v| self.store.version_document(id, &v.name).is_err())
+            .map(|v| v.name.clone())
+            .collect();
         let first = versions.first().map(|v| v.name.clone());
         self.history = Some(HistoryView {
             id: id.to_string(),
@@ -113,6 +496,11 @@ impl Workspace {
             delta,
             error: None,
             list_scroll: ScrollHandle::new(),
+            scrub_pos: 1.,
+            scrub_hover: None,
+            scrub_pair: None,
+            scrub_dragging: false,
+            unreadable,
         });
         self.doc_menu = false;
         self.doc_sub = None;
@@ -173,6 +561,7 @@ impl Workspace {
                 e.set_read_only(true, cx);
                 e.set_preview(true, cx);
                 e.diff_marks = (!marks.is_empty()).then_some(marks);
+                e.scrub_morph = None;
                 // A much older version is often shorter: start at its top
                 // instead of leaving the view past the end.
                 e.page.scroll_to(ListOffset {
@@ -188,6 +577,8 @@ impl Workspace {
         if let Some(h) = self.history.as_mut() {
             h.selected = Some(name.to_string());
             h.error = None;
+            h.scrub_pair = None;
+            h.sync_scrub_pos();
         }
         cx.notify();
     }
@@ -199,15 +590,287 @@ impl Workspace {
             ed.update(cx, |e, cx| {
                 e.receive_document(&p.core, cx);
                 e.diff_marks = None;
+                e.scrub_morph = None;
                 e.set_preview(false, cx);
                 e.set_read_only(p.reading, cx);
                 cx.notify();
             });
         }
         if let Some(h) = self.history.as_mut() {
-            h.selected = None
+            h.selected = None;
+            h.scrub_pair = None;
+            h.sync_scrub_pos()
         }
         cx.notify();
+    }
+
+    /// Dragging the track: the handle follows the pointer. With Motion
+    /// Playful or Gentle the page blends the two neighbouring versions
+    /// (slice 2); with Off — or a pair that will not blend — it steps to
+    /// the nearer version, as it always has.
+    pub fn scrub_to(&mut self, value: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let plan = {
+            let Some(h) = self.history.as_mut() else {
+                return;
+            };
+            h.scrub_pos = value.clamp(0., 1.);
+            h.scrub_dragging = true;
+            let vis: Vec<String> = h
+                .visible_oldest_first()
+                .iter()
+                .map(|v| v.name.clone())
+                .collect();
+            if vis.is_empty() {
+                return;
+            }
+            let span = vis.len() as f32;
+            let f = (h.scrub_pos * span).min(span - 1e-4);
+            let i = f.floor() as usize;
+            let t = f - i as f32;
+            let older = vis[i].clone();
+            let newer = vis.get(i + 1).cloned();
+            let nearer = if t < 0.5 {
+                Some(older.clone())
+            } else {
+                newer.clone()
+            };
+            (i, t, older, newer, nearer)
+        };
+        let (_i, t, older, newer, nearer) = plan;
+        let level = crate::design::motion::level();
+        let mut blended = false;
+        if level != crate::design::motion::Level::Off {
+            let pair = (older.clone(), newer.clone());
+            let current = self.history.as_ref().and_then(|h| h.scrub_pair.clone());
+            if current.as_ref() != Some(&pair) {
+                blended = self.show_scrub_pair(&older, newer.as_deref(), t, level, cx);
+            } else if let Some(ed) = &self.editor {
+                ed.update(cx, |e, cx| {
+                    if let Some(sm) = e.scrub_morph.as_mut() {
+                        sm.t = t;
+                        sm.settle = None;
+                    }
+                    cx.notify();
+                });
+                blended = true;
+            }
+        }
+        if blended {
+            // The list row and the banner follow the nearer tick.
+            let shown = nearer.clone().unwrap_or_else(|| older.clone());
+            if let Some(p) = self.preview.as_mut() {
+                p.name = shown.clone();
+            }
+            if let Some(h) = self.history.as_mut() {
+                h.selected = nearer;
+            }
+        } else if let Some(name) = nearer
+            && self.history.as_ref().and_then(|h| h.selected.as_deref()) != Some(name.as_str())
+        {
+            self.preview_version(&name, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Put the blend of one neighbouring pair in the page: the union
+    /// document in the preview editor, morph entries per changed block.
+    /// Returns false when the pair cannot blend (then `scrub_to` steps).
+    fn show_scrub_pair(
+        &mut self,
+        older_name: &str,
+        newer_name: Option<&str>,
+        t: f32,
+        level: crate::design::motion::Level,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(h) = self.history.as_ref() else {
+            return false;
+        };
+        let id = h.id.clone();
+        let Ok(old_doc) = self.store.version_document(&id, older_name) else {
+            return false;
+        };
+        let new_doc = match newer_name {
+            Some(name) => match self.store.version_document(&id, name) {
+                Ok(d) => d,
+                Err(_) => return false,
+            },
+            None => match self.preview.as_ref() {
+                // The live note, exactly as the editor held it.
+                Some(p) => p.core.doc.clone(),
+                None => match self.editor.as_ref() {
+                    Some(ed) => ed.read(cx).core.doc.clone(),
+                    None => return false,
+                },
+            },
+        };
+        let words_ok = level == crate::design::motion::Level::Playful;
+        let Some((union, entries, whole)) = scrub_union(&old_doc, &new_doc, words_ok) else {
+            return false;
+        };
+        if self.preview.is_none()
+            && let Some(ed) = &self.editor
+        {
+            let e = ed.read(cx);
+            self.preview = Some(Preview {
+                core: e.core.clone(),
+                reading: e.read_only,
+                name: older_name.to_string(),
+            });
+        }
+        if let Some(ed) = &self.editor {
+            ed.update(cx, |e, cx| {
+                e.receive_document(&Core::new(union), cx);
+                e.set_read_only(true, cx);
+                e.set_preview(true, cx);
+                e.diff_marks = None;
+                e.scrub_morph = Some(crate::editor::view::ScrubMorph {
+                    t,
+                    entries,
+                    whole,
+                    anchor_ix: e.page.logical_scroll_top().item_ix,
+                    above_px: px(0.),
+                    measured: false,
+                    settle: None,
+                });
+                cx.notify();
+            });
+        }
+        if let Some(h) = self.history.as_mut() {
+            h.scrub_pair = Some((older_name.to_string(), newer_name.map(str::to_string)));
+        }
+        true
+    }
+
+    /// Releasing the track: settle on the nearest tick over at most 160 ms
+    /// (the editor advances it and lands by event); the right-hand tick
+    /// returns to Now. Without a blend, settle at once as before.
+    pub fn scrub_release(&mut self, value: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let (target, settle) = {
+            let Some(h) = self.history.as_mut() else {
+                return;
+            };
+            h.scrub_dragging = false;
+            let ticks = h.scrub_ticks();
+            let idx = nearest_tick(value, &ticks);
+            h.scrub_pos = fraction_for_index(idx, ticks.len());
+            let vis: Vec<String> = h
+                .visible_oldest_first()
+                .iter()
+                .map(|v| v.name.clone())
+                .collect();
+            let target = if idx + 1 >= ticks.len() {
+                None
+            } else {
+                vis.get(idx).cloned()
+            };
+            // A blend settles only onto one of its own two ticks.
+            let settle = match &h.scrub_pair {
+                Some((older, newer)) => {
+                    let older_ix = vis.iter().position(|v| v == older);
+                    match older_ix {
+                        Some(oi) if idx == oi => Some((0.0f32, Some(older.clone()))),
+                        Some(oi) if idx == oi + 1 => Some((1.0f32, newer.clone())),
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+            (target, settle)
+        };
+        if let Some((to_t, settle_target)) = settle
+            && let Some(ed) = &self.editor
+        {
+            let started_t = ed.read(cx).scrub_morph.as_ref().map(|sm| sm.t);
+            match started_t {
+                Some(t) if (t - to_t).abs() > f32::EPSILON => {
+                    let settle_target = settle_target.clone();
+                    ed.update(cx, |e, cx| {
+                        if let Some(sm) = e.scrub_morph.as_mut() {
+                            sm.settle = Some((t, to_t, web_time::Instant::now(), settle_target));
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
+                _ => {
+                    self.scrub_settled(settle_target, window, cx);
+                    return;
+                }
+            }
+        }
+        match target {
+            None => self.exit_preview(cx),
+            Some(name) => self.preview_version(&name, window, cx),
+        }
+    }
+
+    /// A scrub settle landed (the editor's event): show that version plain.
+    pub fn scrub_settled(
+        &mut self,
+        target: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ed) = &self.editor {
+            ed.update(cx, |e, cx| {
+                e.scrub_morph = None;
+                cx.notify();
+            });
+        }
+        if let Some(h) = self.history.as_mut() {
+            h.scrub_pair = None;
+        }
+        match target {
+            None => self.exit_preview(cx),
+            Some(name) => self.preview_version(&name, window, cx),
+        }
+    }
+
+    /// Left/Right keys with the drawer open: step one tick (skipping the
+    /// versions that cannot be read), landing plain on that version.
+    pub fn scrub_step(&mut self, dir: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let target = {
+            let Some(h) = self.history.as_ref() else {
+                return;
+            };
+            let vis: Vec<(String, bool)> = h
+                .visible_oldest_first()
+                .iter()
+                .map(|v| (v.name.clone(), h.unreadable.contains(&v.name)))
+                .collect();
+            // Index among ticks: 0..vis.len() are versions, vis.len() is Now.
+            let cur = h
+                .selected
+                .as_ref()
+                .and_then(|s| vis.iter().position(|(n, _)| n == s))
+                .unwrap_or(vis.len());
+            let mut ix = cur as i32 + dir;
+            let mut found: Option<Option<String>> = None;
+            while ix >= 0 && ix <= vis.len() as i32 {
+                let ixu = ix as usize;
+                if ixu == vis.len() {
+                    found = Some(None);
+                    break;
+                }
+                if !vis[ixu].1 {
+                    found = Some(Some(vis[ixu].0.clone()));
+                    break;
+                }
+                ix += dir;
+            }
+            match found {
+                Some(t) => t,
+                None => return,
+            }
+        };
+        if let Some(h) = self.history.as_mut() {
+            h.scrub_dragging = false;
+        }
+        match target {
+            None => self.exit_preview(cx),
+            Some(name) => self.preview_version(&name, window, cx),
+        }
     }
 
     pub fn close_history(&mut self, cx: &mut Context<Self>) {
@@ -235,6 +898,12 @@ impl Workspace {
         };
         h.marks = !h.marks;
         let on = h.marks;
+        // While a scrub blend is up the page is the union doc: the flip is
+        // remembered and the tints come back with the settled preview.
+        if h.scrub_pair.is_some() {
+            cx.notify();
+            return;
+        }
         let Some(name) = h.selected.clone() else {
             return;
         };
@@ -266,9 +935,21 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn toggle_history_named(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_history_named(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_blending = self
+            .history
+            .as_ref()
+            .is_some_and(|h| h.scrub_pair.is_some());
         if let Some(h) = self.history.as_mut() {
-            h.named_only = !h.named_only
+            h.named_only = !h.named_only;
+            h.sync_scrub_pos();
+        }
+        if was_blending {
+            // The filtered track may no longer hold the blended pair:
+            // land plain on the selected version.
+            let selected = self.history.as_ref().and_then(|h| h.selected.clone());
+            self.scrub_settled(selected, window, cx);
+            return;
         }
         cx.notify();
     }
@@ -308,15 +989,12 @@ impl Workspace {
         let id = h.id.clone();
         let keep = h.selected.clone();
         let versions = self.store.versions(&id);
-        let mut delta = HashMap::new();
-        for (i, v) in versions.iter().enumerate() {
-            let Some(older) = versions.get(i + 1) else {
-                continue;
-            };
-            if let Ok(lines) = self.store.version_diff(&id, &v.name, Some(&older.name)) {
-                delta.insert(v.name.clone(), delu_doc::diff::counts(&lines));
-            }
-        }
+        let delta = version_line_deltas(&self.store, &id, &versions);
+        let unreadable: HashSet<String> = versions
+            .iter()
+            .filter(|v| self.store.version_document(&id, &v.name).is_err())
+            .map(|v| v.name.clone())
+            .collect();
         // Only follow a version if the page was already showing one: 保存当前
         // 版本 from the live document must leave the user on the live document.
         let was_previewing = self.preview.is_some();
@@ -331,6 +1009,7 @@ impl Workspace {
             h.versions = versions;
             h.delta = delta;
             h.error = None;
+            h.unreadable = unreadable;
         }
         match target {
             Some(name) => self.preview_version(&name, window, cx),
@@ -340,7 +1019,8 @@ impl Workspace {
                     self.exit_preview(cx)
                 }
                 if let Some(h) = self.history.as_mut() {
-                    h.selected = None
+                    h.selected = None;
+                    h.sync_scrub_pos()
                 }
                 cx.notify();
             }
@@ -359,6 +1039,19 @@ impl Workspace {
             Ok(d) => d,
             Err(e) => return self.set_history_error(e.to_string(), cx),
         };
+        // The preview holds the live editor state from before it began: its
+        // unsaved tail (a flush that failed before the drawer opened never
+        // reached disk or 版本历史) is kept there before the restore replaces
+        // it, never silently dropped (A07-02).
+        if self.unsaved
+            && let Some(p) = &self.preview
+        {
+            let live = p.core.doc.clone();
+            let _ = self.store.with(Some(&id), |s| {
+                s.keep_unsaved(&id, &live);
+                Ok(())
+            });
+        }
         // Leave the preview first: from here on the editor holds the live
         // document again, and `flush` must work.
         self.exit_preview(cx);
@@ -604,28 +1297,55 @@ impl Workspace {
         if compact {
             // Stacked, full width, and the drawer starts below it (render_history):
             // the wide row's DRAWER_W reserve would squeeze the buttons under the
-            // drawer at phone width, leaving Restore unreachable.
+            // drawer at phone width, leaving Restore unreachable. The track
+            // sits between the title row and the buttons (slice 3).
+            let show_track = h.shows_track();
+            let mut banner = div()
+                .id("history-banner")
+                .debug_selector(|| "history-banner".to_owned())
+                .flex_none()
+                .h(px(compact_banner_h(show_track)))
+                .px(px(16.))
+                .py(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .bg(theme::ca(crate::theme::craft::O50, 0.6))
+                .border_b_1()
+                .border_color(Theme::line_divider())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(title_el)
+                        .child(delta_el),
+                );
+            if show_track {
+                banner = banner.child(
+                    Scrubber::new("history-scrub", h.scrub_ticks(), h.scrub_pos)
+                        .debug_selector("history-scrub")
+                        .label_at(h.scrub_dragging.then_some(h.scrub_pos))
+                        .end_labels(
+                            h.visible_oldest_first()
+                                .first()
+                                .map_or_else(String::new, |v| format_date(v.ms / 1000)),
+                            "Now",
+                        )
+                        .on_drag({
+                            let l =
+                                cx.listener(|w, v: &f32, window, cx| w.scrub_to(*v, window, cx));
+                            move |v: f32, window, cx| l(&v, window, cx)
+                        })
+                        .on_release({
+                            let l = cx
+                                .listener(|w, v: &f32, window, cx| w.scrub_release(*v, window, cx));
+                            move |v: f32, window, cx| l(&v, window, cx)
+                        }),
+                );
+            }
             return Some(
-                div()
-                    .id("history-banner")
-                    .flex_none()
-                    .h(px(COMPACT_BANNER_H))
-                    .px(px(16.))
-                    .py(px(6.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .bg(theme::ca(crate::theme::craft::O50, 0.6))
-                    .border_b_1()
-                    .border_color(Theme::line_divider())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(title_el)
-                            .child(delta_el),
-                    )
+                banner
                     .child(div().flex().items_center().gap(px(10.)).children([
                         show_changes,
                         back_now,
@@ -637,6 +1357,7 @@ impl Workspace {
         Some(
             div()
                 .id("history-banner")
+                .debug_selector(|| "history-banner".to_owned())
                 .flex_none()
                 .h(px(BANNER_H))
                 .px(px(16.))
@@ -790,6 +1511,18 @@ impl Workspace {
         let count = h.versions.iter().filter(|v| v.label.is_some()).count();
         let has_sel = selected.is_some();
         // 全部 / 已命名: a segmented control
+        let show_track = h.shows_track();
+        let track_ticks = h.scrub_ticks();
+        let track_pos = h.scrub_pos;
+        let track_label = if h.scrub_dragging {
+            Some(h.scrub_pos)
+        } else {
+            h.scrub_hover
+        };
+        let track_oldest = h
+            .visible_oldest_first()
+            .first()
+            .map_or_else(String::new, |v| format_date(v.ms / 1000));
         let tab = |id: &'static str, text: String, on: bool| Segment::new(id, text).selected(on);
         let header = div()
             .flex_none()
@@ -819,6 +1552,34 @@ impl Workspace {
                             .on_click(cx.listener(|w, _, _, cx| w.close_history(cx))),
                     ),
             )
+            .when(show_track, |d| {
+                d.child(
+                    Scrubber::new("history-scrub", track_ticks.clone(), track_pos)
+                        .compact()
+                        .debug_selector("history-scrub-drawer")
+                        .label_at(track_label)
+                        .end_labels(track_oldest.clone(), "Now")
+                        .on_drag({
+                            let l =
+                                cx.listener(|w, v: &f32, window, cx| w.scrub_to(*v, window, cx));
+                            move |v: f32, window, cx| l(&v, window, cx)
+                        })
+                        .on_release({
+                            let l = cx
+                                .listener(|w, v: &f32, window, cx| w.scrub_release(*v, window, cx));
+                            move |v: f32, window, cx| l(&v, window, cx)
+                        })
+                        .on_hover({
+                            let l = cx.listener(|w, v: &Option<f32>, _, cx| {
+                                if let Some(h) = w.history.as_mut() {
+                                    h.scrub_hover = *v;
+                                }
+                                cx.notify();
+                            });
+                            move |v: Option<f32>, window, cx| l(&v, window, cx)
+                        }),
+                )
+            })
             .child(
                 Segmented::new()
                     .named("history-tabs")
@@ -828,9 +1589,9 @@ impl Workspace {
                             crate::localized_format!("全部 {}", "All {}", h.versions.len()),
                             !h.named_only,
                         )
-                        .on_click(cx.listener(|w, _, _, cx| {
+                        .on_click(cx.listener(|w, _, window, cx| {
                             if w.history.as_ref().is_some_and(|h| h.named_only) {
-                                w.toggle_history_named(cx)
+                                w.toggle_history_named(window, cx)
                             }
                         })),
                     )
@@ -840,9 +1601,9 @@ impl Workspace {
                             crate::localized_format!("已命名 {}", "Named {}", count),
                             h.named_only,
                         )
-                        .on_click(cx.listener(|w, _, _, cx| {
+                        .on_click(cx.listener(|w, _, window, cx| {
                             if w.history.as_ref().is_some_and(|h| !h.named_only) {
-                                w.toggle_history_named(cx)
+                                w.toggle_history_named(window, cx)
                             }
                         })),
                     ),
@@ -947,7 +1708,7 @@ impl Workspace {
         {
             f32::from(window.insets().safe_area.top)
                 + crate::shell::chrome::bar_h()
-                + COMPACT_BANNER_H
+                + compact_banner_h(h.shows_track())
                 + 8.
         } else {
             HEADER_H + 8.

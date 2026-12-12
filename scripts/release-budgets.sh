@@ -55,6 +55,17 @@ defs='[
  {"id":"reader_cost_sonnet_usd","label":"Reader cost per run, Sonnet (USD)","budget":"0.01","limit":0.01,"better":"lower","status":"proposed"},
  {"id":"cache_read_share_pct","label":"Prompt cache read share (%)","budget":"at least 80","limit":80,"better":"higher","status":"proposed"}
 ]'
+# The size limits the gates enforce live in cicd/budgets.json (scripts/size-gate.py reads them): take them from
+# there, in MB, so this table cannot drift from the gate.
+budgets_json=cicd/budgets.json
+[[ -f $budgets_json ]] || die "no $budgets_json"
+defs=$(jq -c --slurpfile b "$budgets_json" '
+  ($b[0]) as $b
+  | {"web_folder_mb": "web.folder_raw", "web_compressed_mb": "web.folder_compressed", "apk_mb": "android.apk",
+     "installer_mb": "macos.dmg"} as $map
+  | map(if $map[.id] and ($b[$map[.id]].max != null)
+        then (($b[$map[.id]].max / 1000000)) as $mb | .limit = $mb | .budget = "under \($mb)" | .status = $b[$map[.id]].status
+        else . end)' <<<"$defs")
 
 # --- the table -------------------------------------------------------------------------------------
 print_table() {
@@ -88,6 +99,8 @@ fi
 [[ -z $installer ]] || { [[ -f $installer ]] || die "no such file: $installer"; add installer_mb "$(mb "$(size "$installer")")"; }
 manual='{}'
 for kv in ${sets[@]+"${sets[@]}"}; do
+  jq -e --arg k "${kv%%=*}" 'any(.[]; .id == $k)' <<<"$defs" >/dev/null \
+    || die "--set: unknown metric '${kv%%=*}' (known: $(jq -r '[.[].id] | join(", ")' <<<"$defs"))"
   manual=$(jq -c --arg k "${kv%%=*}" --argjson v "${kv#*=}" '. + {($k): $v}' <<<"$manual")
 done
 

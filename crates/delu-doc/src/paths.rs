@@ -4,6 +4,9 @@
 //! same wherever the folder is and whichever system opens it; read back with
 //! either separator, and absolute ones as they were written. docs/architecture/FORMAT.md.
 
+// Library code never panics on bad input (AGENTS.md); tests may.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use crate::vfs::PathExt;
 use std::path::{Component, Path, PathBuf};
 

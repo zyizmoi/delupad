@@ -8,10 +8,10 @@ call it behave as before.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/elements/list.rs b/crates/gpui/src/elements/list.rs
-index ec99a49cca9fb11e1245cd7805aab9f26bb749f3..0daf65fcefd40ae2dcbf360935dd69082501eaa2 100644
+index 40546e90e1404e13b554736ace1d2db18781fb5c..e8235a7c767e43f9399e0c6245a3156cba1a324d 100644
 --- a/crates/gpui/src/elements/list.rs
 +++ b/crates/gpui/src/elements/list.rs
-@@ -803,6 +803,14 @@ impl ListState {
+@@ -785,6 +785,14 @@ impl ListState {
          self.0.borrow().last_layout_bounds.unwrap_or_default()
      }
  

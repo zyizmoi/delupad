@@ -127,8 +127,14 @@ pub(crate) struct Bearer<S> {
     store: S,
     token_url: String,
     http: crate::delu_egress::HttpArc,
-    refreshing: futures::lock::Mutex<()>,
 }
+
+/// One refresh at a time in the whole process (A09-05): every window and every client rebuild makes
+/// its own `Bearer` over the one token store, and two refreshes with the same rotating refresh token
+/// fail one of them (and may revoke the family). The holder re-reads the store, so a waiter finds
+/// the set the first refresh saved.
+static REFRESHING: std::sync::LazyLock<futures::lock::Mutex<()>> =
+    std::sync::LazyLock::new(|| futures::lock::Mutex::new(()));
 
 impl<S: SecretStore> Bearer<S> {
     /// A source over `store` that refreshes at the real token endpoint.
@@ -142,12 +148,11 @@ impl<S: SecretStore> Bearer<S> {
             store,
             token_url: token_url.to_owned(),
             http: crate::delu_egress::oauth_http(),
-            refreshing: futures::lock::Mutex::new(()),
         }
     }
 
     async fn current(&self) -> Result<SecretValue, LlmError> {
-        let _one_at_a_time = self.refreshing.lock().await;
+        let _one_at_a_time = REFRESHING.lock().await;
         let stored = self
             .store
             .get(TOKENS_KEY)
@@ -525,6 +530,28 @@ mod tests {
             .unwrap();
         let saved = OAuthTokens::from_secret_json(&saved).unwrap();
         assert_eq!(saved.refresh_token().expose(), "new-refresh");
+    }
+
+    /// A09-05: two windows' bearers over one store refresh once between them; the second finds the
+    /// rotated set the first saved instead of spending the old refresh token again.
+    #[test]
+    fn two_bearers_on_one_store_refresh_once() {
+        let store = MemorySecretStore::new();
+        super::super::bridge::drive(
+            store.set(TOKENS_KEY, tokens("old-access", 10, 0).to_secret_json()),
+        );
+        // the endpoint answers one refresh, then is gone
+        let (url, server) = refresh_server();
+        let one = Bearer::with_token_url(store.clone(), &url);
+        let two = Bearer::with_token_url(store.clone(), &url);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (a, b) = rt.block_on(async { futures::join!(one.current(), two.current()) });
+        assert_eq!(a.unwrap().expose(), "new-access");
+        assert_eq!(b.unwrap().expose(), "new-access");
+        server.join().unwrap();
     }
 
     #[test]

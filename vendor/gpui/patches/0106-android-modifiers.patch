@@ -174,10 +174,10 @@ index 17043cae578955dd17e7d9c13f54a3e43625192f..d72338b1f11f8b1a89052c1f80c93f6e
 +    }
 +}
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index 3bae5a7612fe544b93163672f2622589ef793695..bdd5304b2ae5ac75e8664d28cc90d8a4ac4c0e4d 100644
+index 612e424a5d4cb931dae433096d251e8d12117823..5ecfeb4b29e1c49c27670b61c32359df560756e8 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
-@@ -461,7 +461,12 @@ impl AndroidWindow {
+@@ -465,7 +465,12 @@ impl AndroidWindow {
      /// Returns `false` for an unhandled Back, so the system closes the activity.
      pub(crate) fn handle_android_input(&self, event: &android_activity::input::InputEvent<'_>) -> bool {
          let scale = self.state.borrow().scale_factor;

@@ -317,6 +317,9 @@ mod hotkey {
             signature: 0,
             id: 0,
         };
+        // SAFETY: `event` is the Carbon event this handler was registered to receive, valid
+        // for the callback; the buffer is exactly a HotkeyId, writable only on a present
+        // parameter, and a nonzero status (checked below) means nothing was read.
         if unsafe {
             GetEventParameter(
                 event,
@@ -333,6 +336,7 @@ mod hotkey {
         {
             return -9874;
         }
+        // SAFETY: `event` is valid for this callback, as above.
         let release = unsafe { GetEventKind(event) } == 6;
         let repeated = HELD.with(|held| {
             let mut held = held.borrow_mut();
@@ -367,6 +371,8 @@ mod hotkey {
             slot.with(|k| {
                 let mut k = k.borrow_mut();
                 if !k.0.is_null() {
+                    // SAFETY: k.0 is a hotkey Ref this module registered in `install`, checked
+                    // non-null here, and cleared right after the unregister.
                     unsafe {
                         UnregisterEventHotKey(k.0);
                     }
@@ -387,6 +393,11 @@ mod hotkey {
         if slot.with(|k| k.borrow().1 == combo) {
             return Ok(());
         }
+        // SAFETY: `target` is the application event target, valid for the process; the
+        // handler and hotkey registrations write only to the null-initialized out-pointers,
+        // the event kinds and signature are this module's own, a failed status returns
+        // before anything is kept, and a previous Ref in the slot is unregistered before
+        // it is replaced below.
         unsafe {
             let target = GetApplicationEventTarget();
             if APP.with(|a| a.borrow().is_none()) {

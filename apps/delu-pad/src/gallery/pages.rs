@@ -2435,6 +2435,21 @@ pub fn history_morph(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
               the side pocket of the bag.",
         t,
     };
+    let demo_ticks: Vec<crate::design::ScrubTick> = (0..12)
+        .map(|i| crate::design::ScrubTick {
+            named: i % 4 == 2,
+            dim: i == 4,
+            now: false,
+            label: format!("5 Dec, {:02}:00", 9 + i),
+        })
+        .chain([crate::design::ScrubTick {
+            named: false,
+            dim: false,
+            now: true,
+            label: "Now".to_string(),
+        }])
+        .collect();
+    let scrub_value = g.pick.get(&("scrub", 0)).map_or(1., |v| *v as f32 / 10.);
     group(
         "Live",
         row()
@@ -2442,6 +2457,29 @@ pub fn history_morph(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 "History scrub: old → new (drag the slider)",
                 div().w(px(560.)).child(blend),
             ))
-            .child(item("Slider", slider(g, cx))),
+            .child(item("Slider", slider(g, cx)))
+            .child(item(
+                "Scrubber (drag the handle)",
+                div().w(px(320.)).child(
+                    crate::design::Scrubber::new("g-scrub", demo_ticks, scrub_value)
+                        .label_at(g.is(("scrub-drag", 0)).then_some(scrub_value))
+                        .on_drag({
+                            let l = cx.listener(|g, v: &f32, _, cx| {
+                                g.pick.insert(("scrub", 0), (v * 10.).round() as usize);
+                                g.on.insert(("scrub-drag", 0));
+                                cx.notify();
+                            });
+                            move |v: f32, window, cx| l(&v, window, cx)
+                        })
+                        .on_release({
+                            let l = cx.listener(|g, v: &f32, _, cx| {
+                                g.pick.insert(("scrub", 0), (v * 10.).round() as usize);
+                                g.on.remove(&("scrub-drag", 0));
+                                cx.notify();
+                            });
+                            move |v: f32, window, cx| l(&v, window, cx)
+                        }),
+                ),
+            )),
     )
 }

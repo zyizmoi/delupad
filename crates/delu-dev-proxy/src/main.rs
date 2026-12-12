@@ -17,14 +17,16 @@ mod cli {
     use delu_dev_proxy::{DEFAULT_PORT, Guard, Proxy, Route, default_routes};
 
     const USAGE: &str = "usage: delu-dev-proxy [--port 8830] [--allow-port N]... [--service NAME]
-                       [--upstream NAME=URL]... [--host IP]
+                       [--upstream NAME=URL]... [--host IP] [--max-calls N]
   --allow-port   only pages on these localhost ports may call the proxy (the binary's default is any
                  localhost port; scripts/dev-proxy passes 8791, or PAGE_PORT, unless told otherwise)
   --service      keychain service name (default delu-pad-dev; tests use a throwaway one)
   --upstream     send /NAME/... to URL instead of the real provider (tests, the fake server)
   --host IP      listen on one RFC 1918 local address instead of loopback (a VM on the NAT
                  network): only peers in its /24 may connect, every Origin is refused, and
-                 --allow-port is not accepted with it";
+                 --allow-port is not accepted with it
+  --max-calls N  forward at most N requests upstream, then answer 429 (a live run's spend cap,
+                 enforced here on the host that holds the key)";
 
     struct Args {
         port: u16,
@@ -32,6 +34,7 @@ mod cli {
         service: Option<String>,
         upstream: Vec<(String, String)>,
         host: Option<std::net::Ipv4Addr>,
+        max_calls: Option<usize>,
     }
 
     fn parse(mut it: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
@@ -41,6 +44,7 @@ mod cli {
             service: None,
             upstream: Vec::new(),
             host: None,
+            max_calls: None,
         };
         while let Some(flag) = it.next() {
             let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -56,6 +60,13 @@ mod cli {
                         .map_err(|_| "bad --allow-port".to_owned())?,
                 ),
                 "--service" => a.service = Some(value()?),
+                "--max-calls" => {
+                    a.max_calls = Some(
+                        value()?
+                            .parse()
+                            .map_err(|_| "bad --max-calls (want a count)".to_owned())?,
+                    );
+                }
                 "--upstream" => {
                     let v = value()?;
                     let (n, u) = v.split_once('=').ok_or("--upstream wants NAME=URL")?;
@@ -148,6 +159,10 @@ mod cli {
         if let Some(ip) = args.host {
             let o = ip.octets();
             proxy = proxy.with_peer_prefix([o[0], o[1], o[2]]);
+        }
+        if let Some(max) = args.max_calls {
+            println!("  call cap: {max} forwarded requests");
+            proxy = proxy.with_call_cap(max);
         }
         let proxy = Arc::new(proxy);
         match delu_dev_proxy::serve(&listener, &proxy) {

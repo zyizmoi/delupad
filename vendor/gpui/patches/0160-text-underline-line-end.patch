@@ -1,0 +1,99 @@
+Underlines and a trailing strikethrough open at a line's end run to the layout's end, moved by the last glyph's paint offset. Patch 0117 recorded the last glyph's left origin instead, so they stopped one glyph short (a link at a paragraph's end lost its last letter's underline; repo review V02-11). With a test.
+
+diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
+index 1935c8b696004b34b376fa2b6417ff820d75056b..5d20d70e084bfb87c4b4b738b21d4a362497daf0 100644
+--- a/crates/gpui/src/text_system/line.rs
++++ b/crates/gpui/src/text_system/line.rs
+@@ -1065,7 +1065,10 @@ fn paint_line(
+         let mut anchor_position = start.2;
+         let mut max_glyph_size = size(px(0.), px(0.));
+         let first_glyph_x = glyph_origin.x;
+-        let mut last_at: Option<Point<Pixels>> = None;
++        // delu: the last painted glyph's paint offset. A decoration open at the line's end runs
++        // to the layout's end moved by that offset: the glyph's left origin (what 0117 kept)
++        // stopped it one glyph short (repo review V02-11).
++        let mut last_by = Point::<Pixels>::default();
+         'rows: for (run_ix, run) in layout.runs.iter().enumerate() {
+             if run_ix < start.0 {
+                 continue;
+@@ -1251,7 +1254,7 @@ fn paint_line(
+                     origin: at,
+                     size: max_glyph_size,
+                 };
+-                last_at = Some(at);
++                last_by = by;
+ 
+                 let content_mask = window.content_mask();
+                 if max_glyph_bounds.intersects(&content_mask.bounds) {
+@@ -1323,13 +1326,11 @@ fn paint_line(
+             let glyph = &run.glyphs[boundary.glyph_ix];
+             last_line_end_x -= glyph.position.x;
+         }
++        last_line_end_x += last_by.x;
+ 
+         if let Some((mut underline_start, underline_style, underline_range)) =
+             current_underline.take()
+         {
+-            if let Some(at) = last_at {
+-                last_line_end_x = at.x;
+-            }
+             if last_line_end_x == underline_start.x {
+                 underline_start.x -= max_glyph_size.width.half()
+             };
+@@ -1804,6 +1805,56 @@ mod tests {
+         });
+     }
+ 
++    /// Repo review V02-11: an underline open at the end of the line runs to the line's end
++    /// (the last glyph's right edge), with or without paint offsets; recording the last
++    /// glyph's left origin cut it one glyph short.
++    #[gpui::test]
++    fn trailing_underline_reaches_the_line_end(cx: &mut TestAppContext) {
++        test_underline_handler_at_scales(cx, |window, _cx| {
++            let style = UnderlineStyle {
++                thickness: px(1.),
++                color: Some(black()),
++                wavy: false,
++            };
++            let decoration = DecorationRun {
++                len: 2,
++                color: black(),
++                background_color: None,
++                underline: Some(style),
++                strikethrough: None,
++            };
++            let line = make_shaped_line(
++                "ab",
++                &[(0, 0.), (1, 8.)],
++                16.,
++                std::slice::from_ref(&decoration),
++            );
++            let origin = point(px(10.), px(10.));
++            let shift = |_| point(px(5.), px(3.));
++            for offsets in [None, Some(&shift as &GlyphOffsetFn<'_>)] {
++                let mut strokes = Vec::new();
++                paint_line(
++                    origin,
++                    &line.layout,
++                    px(20.),
++                    TextAlign::Left,
++                    None,
++                    &line.decoration_runs,
++                    &[],
++                    None,
++                    offsets,
++                    None,
++                    None,
++                    window,
++                    &mut |range, origin, width, _, _| strokes.push((range, origin.x, width)),
++                )
++                .unwrap();
++                let dx = if offsets.is_some() { px(5.) } else { px(0.) };
++                assert_eq!(strokes, [(0..2, origin.x + dx, px(16.))]);
++            }
++        });
++    }
++
+     /// delu (0153): a transformed paint carries the matrix into every glyph sprite,
+     /// a plain paint carries the unit matrix, and an emoji glyph is skipped and
+     /// counted instead of painted untransformed.

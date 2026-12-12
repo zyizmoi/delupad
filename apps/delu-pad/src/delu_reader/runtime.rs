@@ -99,6 +99,17 @@ impl Spend {
         cost
     }
 
+    /// A run the author stopped: the provider bills what it generated up to the stop, but a stream
+    /// reports no usage before it ends (A09-08). It is charged what one run is expected to cost today
+    /// (the dearest run so far, or the floor), so stopping runs again and again cannot spend past the
+    /// cap. Returns the charge.
+    pub(crate) fn record_stopped(&mut self, now_ms: u64) -> MicroUsd {
+        let day = self.day(now_ms);
+        let estimate = self.auto_estimate(day);
+        self.budget.record(day, estimate);
+        estimate
+    }
+
     fn day(&self, now_ms: u64) -> u64 {
         day_number(now_ms, self.tz_offset_ms)
     }
@@ -263,6 +274,26 @@ mod tests {
             output,
             ..Usage::default()
         }
+    }
+
+    /// A09-08: every stopped run counts toward the cap, so stopping repeatedly reaches it.
+    #[test]
+    fn a_stopped_run_is_charged_an_estimate() {
+        let mut s = Spend::new(1, 0);
+        assert_eq!(s.record_stopped(T0), MicroUsd(AUTO_FLOOR));
+        assert_eq!(s.spent(T0), MicroUsd(AUTO_FLOOR));
+        // the dearest run of the day is the estimate once one has landed
+        let dear = s.record(T0, "claude-haiku-5-5", &run(100_000, 0));
+        assert_eq!(s.record_stopped(T0), dear.max(MicroUsd(AUTO_FLOOR)));
+        let mut stops = 0;
+        while s.allows_auto(T0) && stops < 1_000 {
+            s.record_stopped(T0);
+            stops += 1;
+        }
+        assert!(
+            !s.allows_auto(T0),
+            "stopping again and again reaches the cap"
+        );
     }
 
     #[test]

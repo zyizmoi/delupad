@@ -18,6 +18,7 @@ use jni::{JValue, jni_sig, jni_str};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) mod bars;
+mod mirror;
 pub(crate) mod power;
 mod probe;
 mod saf;
@@ -40,7 +41,7 @@ fn seed_library(app: &AndroidApp, root: &Path) {
         return;
     }
     match crate::welcome::seed(root, &bytes) {
-        Ok(()) => log::info!("android: the Demo library at {}", root.display()),
+        Ok(()) => log::info!("android: the Demo library is ready"),
         Err(e) => log::error!("android: the demo library: {e:#}"),
     }
 }
@@ -132,7 +133,10 @@ fn trust_system_cas() {
             continue;
         };
         let Some(end) = text.find(END) else { continue };
-        let pem = &text.as_bytes()[start..end + END.len()];
+        let Some(pem) = text.as_bytes().get(start..end + END.len()) else {
+            failed += 1;
+            continue;
+        };
         // SAFETY: the BIO reads the borrowed PEM bytes and is freed here; the parsed certificate is
         // released after libgit2 has taken its own reference; libgit2 options are set once at
         // start-up, before the git sync thread exists.
@@ -168,23 +172,46 @@ fn trust_system_cas() {
     );
 }
 
-/// Where the picked shared folders are listed: one `tree URI<TAB>mirror path` per line.
+/// Where the picked shared folders are listed: one `tree URI<TAB>mirror<TAB>manifest` per line.
 fn trees_file() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME").map(|c| PathBuf::from(c).join("shared-trees.txt"))
 }
 
-fn saved_trees() -> Vec<(String, PathBuf)> {
-    let text = trees_file()
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .unwrap_or_default();
-    text.lines()
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(t, m)| (t.to_owned(), PathBuf::from(m)))
-        .collect()
+/// The remembered shared folders. A list from before mirrors were keyed per tree is moved apart
+/// and saved again (`mirror::parse_trees`).
+fn saved_trees() -> Vec<mirror::Entry> {
+    let Some(file) = trees_file() else {
+        return Vec::new();
+    };
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let (trees, migrated) = mirror::parse_trees(&text, &files_dir());
+    if migrated {
+        save_trees(&trees);
+    }
+    trees
+}
+
+fn save_trees(trees: &[mirror::Entry]) {
+    if let Some(file) = trees_file()
+        && let Err(e) = mirror::write_atomic(&file, mirror::format_trees(trees).as_bytes())
+    {
+        log::warn!("android: cannot save the shared folder list: {e}");
+    }
 }
 
 fn files_dir() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/data/local/tmp"), PathBuf::from)
+}
+
+/// One rescan at a time across the lifecycle rescans and a folder just picked: two runs on one
+/// mirror would pull twice and lose a manifest write.
+static SCAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn rescan_one(e: &mirror::Entry) -> anyhow::Result<saf::Report> {
+    let _held = SCAN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    saf::rescan(&e.tree, &e.mirror, &e.manifest)
 }
 
 /// Brings every shared folder and its mirror together (BRIEF section 4: rescanned when the app
@@ -196,16 +223,15 @@ pub(crate) fn rescan_shared() {
         return;
     }
     std::thread::spawn(move || {
-        for (tree, mirror) in trees {
+        // Logs name no folder, tree or path (CONSTITUTION Article 6): only counts and times.
+        for (i, entry) in trees.iter().enumerate() {
             let started = std::time::Instant::now();
-            let manifest = mirror.with_extension("manifest");
-            match saf::rescan(&tree, &mirror, &manifest) {
+            match rescan_one(entry) {
                 Ok(r) => log::info!(
-                    "android: shared folder {} rescanned in {} ms: {r:?}",
-                    mirror.display(),
+                    "android: shared folder {i} rescanned in {} ms: {r:?}",
                     started.elapsed().as_millis()
                 ),
-                Err(e) => log::warn!("android: shared folder {}: {e:#}", mirror.display()),
+                Err(e) => log::warn!("android: shared folder {i}: {e:#}"),
             }
         }
         RUNNING.store(false, Ordering::Release);
@@ -226,28 +252,31 @@ pub(crate) fn resolve_picked(paths: Vec<PathBuf>) -> Vec<PathBuf> {
             out.push(p);
             continue;
         };
-        let name = saf::name(&tree).unwrap_or_else(|_| "Shared folder".to_owned());
-        let (mirror, _) = saf::mirror_paths(&files_dir(), &tree, &name);
-        let manifest = mirror.with_extension("manifest");
-        match saf::rescan(&tree, &mirror, &manifest) {
-            Ok(r) => log::info!("android: picked {name}: {r:?}"),
+        let mut trees = saved_trees();
+        let entry = match trees.iter().find(|e| e.tree == tree) {
+            Some(e) => e.clone(),
+            None => {
+                let name = saf::name(&tree).unwrap_or_else(|_| "Shared folder".to_owned());
+                let (mirror, manifest) = mirror::mirror_paths(&files_dir(), &tree, &name);
+                mirror::Entry {
+                    tree: tree.clone(),
+                    mirror,
+                    manifest,
+                }
+            }
+        };
+        match rescan_one(&entry) {
+            Ok(r) => log::info!("android: picked a shared folder: {r:?}"),
             Err(e) => {
-                log::warn!("android: cannot read {tree}: {e:#}");
+                log::warn!("android: cannot read the picked folder: {e:#}");
                 continue;
             }
         }
-        if let Some(file) = trees_file() {
-            let mut trees = saved_trees();
-            if !trees.iter().any(|(t, _)| *t == tree) {
-                trees.push((tree, mirror.clone()));
-            }
-            let text: String = trees
-                .iter()
-                .map(|(t, m)| format!("{t}\t{}\n", m.display()))
-                .collect();
-            let _ = std::fs::write(file, text);
+        if !trees.iter().any(|e| e.tree == tree) {
+            trees.push(entry.clone());
+            save_trees(&trees);
         }
-        out.push(mirror);
+        out.push(entry.mirror);
     }
     out
 }
@@ -303,7 +332,6 @@ fn android_main(app: AndroidApp) {
     set_environment(&files, &cache, &library);
     trust_system_cas();
     seed_library(&app, &library);
-    log::info!("android: library {}", library.display());
     // Off the start-up path: the first Keystore use generates a key.
     std::thread::spawn(probe_keystore);
     probe::run_if_requested(&files, &cache);

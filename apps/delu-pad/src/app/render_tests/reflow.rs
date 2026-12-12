@@ -235,8 +235,8 @@ fn open_reflow_note_with_text<'a>(
     (ws, cx)
 }
 
-/// The re-wrap's own frame cost, measured (not asserted here: this is a debug build; the budget
-/// is the release frame). Run with
+/// The re-wrap's own frame cost, measured and asserted against budgets below (debug
+/// guardrails; the release frame is the budget). Run with
 /// `cargo test -p delu-pad --bin delu-pad frame_cost_of_a_reflow -- --ignored --nocapture`.
 #[gpui::test]
 #[ignore = "wall-clock bench: run with --ignored --nocapture"]
@@ -269,6 +269,21 @@ fn reflow_frame_cost(cx: &mut TestAppContext, name: &str, text: &str, width: f32
         "{name} at {width}: re-wrap layout frame(s) {layout_ms:.2} ms; glide frames median {:.2} ms, p95 {p95:.2} ms, max {:.2} ms",
         draws[draws.len() / 2],
         draws[draws.len() - 1]
+    );
+    // Budgets asserted (A16-08): a glide frame is one frame in release; debug
+    // guardrails are ~3x the measured debug p95 (~80 ms) and layout (~500 ms cold).
+    let (glide_budget, layout_budget) = if cfg!(debug_assertions) {
+        (250.0, 2000.0)
+    } else {
+        (16.0, 1000.0)
+    };
+    assert!(
+        p95 <= glide_budget,
+        "{name} at {width}: glide p95 {p95:.2} ms is over the {glide_budget} ms budget"
+    );
+    assert!(
+        layout_ms <= layout_budget,
+        "{name} at {width}: layout frame {layout_ms:.2} ms is over the {layout_budget} ms budget"
     );
     crate::design::motion::freeze(None);
 }
@@ -2985,6 +3000,21 @@ fn stream_frame_cost(cx: &mut TestAppContext) {
             "{name}: {registered} registered blocks, rewrap layout frame {layout_ms:.2} ms, \
              glide frames p50 {p50:.2} ms p95 {p95:.2} ms (release harness)"
         );
+        // Budgets asserted (A16-08), as in `reflow_frame_cost`: debug guardrails
+        // with wide headroom over this bench's cold first draws.
+        let (glide_budget, layout_budget) = if cfg!(debug_assertions) {
+            (500.0, 3000.0)
+        } else {
+            (16.0, 1000.0)
+        };
+        assert!(
+            p95 <= glide_budget,
+            "{name}: glide p95 {p95:.2} ms is over the {glide_budget} ms budget"
+        );
+        assert!(
+            layout_ms <= layout_budget,
+            "{name}: layout frame {layout_ms:.2} ms is over the {layout_budget} ms budget"
+        );
         motion::set_test_level(None);
         motion::freeze(None);
     }
@@ -3011,6 +3041,17 @@ fn stream_registration_cost(cx: &mut TestAppContext) {
             "{label}: {paragraphs} paragraphs/draw, registration median {median:.3} ms \
              p95 {p95:.3} ms (n={})",
             samples_ms.len()
+        );
+        // Budget asserted (A16-08): summed registration per draw; debug is a
+        // catastrophe guardrail only, release is the spec gate's neighbourhood.
+        let budget = if cfg!(debug_assertions) {
+            5000.0
+        } else {
+            100.0
+        };
+        assert!(
+            median <= budget && p95 <= budget,
+            "{label}: registration median {median:.3} ms p95 {p95:.3} ms over the {budget} ms budget"
         );
     }
     fn draw_reg(cx: &mut VisualTestContext, ws: &Entity<Workspace>, w: f32) -> (f64, usize) {
@@ -3054,9 +3095,14 @@ fn stream_registration_cost(cx: &mut TestAppContext) {
 #[gpui::test]
 fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
     // A sibling test may leave the motion clock frozen mid-glide; this asserts the settled
-    // layout, so paint at layout positions. Each width opens fresh (a cold layout, as in
-    // production at that window size) rather than resizing in place.
-    crate::design::motion::freeze(None);
+    // layout, so pin every cold-open glide at its landed age BEFORE the note opens (a leg
+    // begun before the freeze keeps its real age, which is what made a freeze-after-open
+    // read mid-glide whatever the frozen age) and hold the legs' first-paint clock, stepped
+    // by hand below: no frame's age depends on wall time or on how fast the machine drew
+    // the last one. Each width opens fresh (a cold layout, as in production at that window
+    // size) rather than resizing in place.
+    crate::design::motion::freeze(Some(std::time::Duration::from_secs(2)));
+    crate::design::motion::hold_frame_clock();
     crate::design::motion::set_reflow_for_test(false);
     crate::design::motion::set_test_level(None);
     let text = "# A street is a room without a ceiling\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings, and it has furniture, or it ought to. It has a door, which is a place to come in.\n\n- Somebody should learn how to be a room with a ceiling again\n- The rain kept off the people standing under the awnings\n";
@@ -3064,19 +3110,34 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
         let (ws, cx) = open_with_text(cx, text);
         let (body, _) = text_block(&ws, cx);
         let title = crate::editor::core::TITLE;
-        // Settle first: a cold open can still be gliding (the sidebar landing, the re-wrap)
-        // on a thread a sibling test left mid-animation; the settled layout is the claim.
-        // Probe frame by frame until title and body agree (bounded), then assert for good.
+        // Settle first: a cold open glides (the sidebar landing, the title's travel, the
+        // stream-in), so probe frame by frame until title and body agree (bounded by
+        // frames, not wall time: each step advances the harness clock and the held
+        // first-paint clock past every leg's first-paint guard), then assert for good.
         let mut settled = None;
         for _ in 0..40 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            crate::design::motion::advance_frame_clock(std::time::Duration::from_millis(16));
             gpui::start_glyph_probe();
             draw(cx, &ws, (w, h));
             let taken = gpui::take_glyph_probe();
-            // last paint of a glyph wins (a resize frame may paint the column twice)
+            // Last paint of a glyph wins (a resize frame may paint the column twice),
+            // at the editor's own size for the block: other surfaces paint the same
+            // blocks' glyphs in UI text (the catalogue lists the title, the status bar
+            // repeats it), and which of them painted last must not stand in for the
+            // editor's rows. The editor sets a block at its largest size on screen.
+            let mut own: std::collections::HashMap<u64, f32> = std::collections::HashMap::new();
+            for (tag, _, _, size, index, ..) in &taken {
+                if *index != usize::MAX {
+                    let e = own.entry(*tag).or_insert(0.);
+                    *e = e.max(f32::from(*size));
+                }
+            }
             let mut by_index: std::collections::HashMap<(u64, usize), (f32, f32)> =
                 std::collections::HashMap::new();
-            for (tag, _, _, _, index, origin, advance, ..) in &taken {
-                if *index != usize::MAX {
+            for (tag, _, _, size, index, origin, advance, ..) in &taken {
+                if *index != usize::MAX && own.get(tag) == Some(&f32::from(*size)) {
                     by_index.insert((*tag, *index), (f32::from(origin.x), f32::from(*advance)));
                 }
             }
@@ -3111,6 +3172,8 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
             "{w}x{h}: body runs to {body_right}, past the pane"
         );
     }
+    crate::design::motion::release_frame_clock();
+    crate::design::motion::freeze(None);
 }
 
 /// The resize pile-up, fixed in one coordinate space: on a 1100 -> 800 window resize every

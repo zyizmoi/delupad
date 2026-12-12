@@ -2,10 +2,10 @@ gpui: Window::with_muted_hitboxes draws a subtree paint only: its elements regis
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index f02fa48e0e4a83f6041929b2958c322fb1d87b14..2fd84e1eebef7c584dc6863b38f8d19e76155a23 100644
+index 7dbd0f8deb5da059640bc3f9a2c17405ae45f883..ed217c03cb210ea1464b6911d5ccef3fca16047e 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -1494,6 +1494,10 @@ pub struct Window {
+@@ -1561,6 +1561,10 @@ pub struct Window {
      pub(crate) rendered_frame: Frame,
      pub(crate) next_frame: Frame,
      next_hitbox_id: HitboxId,
@@ -16,7 +16,7 @@ index f02fa48e0e4a83f6041929b2958c322fb1d87b14..2fd84e1eebef7c584dc6863b38f8d19e
      native_views: Vec<std::rc::Weak<NativeViewState>>,
      next_native_view_id: u64,
      pub(crate) next_tooltip_id: TooltipId,
-@@ -2701,6 +2705,7 @@ impl Window {
+@@ -2769,6 +2773,7 @@ impl Window {
              next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
              next_frame_callbacks,
              next_hitbox_id: HitboxId(0),
@@ -24,7 +24,7 @@ index f02fa48e0e4a83f6041929b2958c322fb1d87b14..2fd84e1eebef7c584dc6863b38f8d19e
              native_views: Vec::new(),
              next_native_view_id: 0,
              next_tooltip_id: TooltipId::default(),
-@@ -4889,11 +4894,14 @@ impl Window {
+@@ -4961,11 +4966,14 @@ impl Window {
      }
  
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -44,7 +44,7 @@ index f02fa48e0e4a83f6041929b2958c322fb1d87b14..2fd84e1eebef7c584dc6863b38f8d19e
          self.next_frame.tooltip_requests.extend(
              self.rendered_frame.tooltip_requests
                  [range.start.tooltips_index..range.end.tooltips_index]
-@@ -6481,10 +6489,27 @@ impl Window {
+@@ -6548,10 +6556,27 @@ impl Window {
              #[cfg(feature = "debug-selectors")]
              debug_selector: None,
          };

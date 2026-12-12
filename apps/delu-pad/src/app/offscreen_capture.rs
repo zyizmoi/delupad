@@ -40,12 +40,38 @@ use gpui::{
 };
 use std::time::Duration;
 
+/// The `NPE_LIB` folder, refused unless it sits under the temp dir or the repo's
+/// `target/`: captures run drags and folds that autosave, so an accidental real
+/// library path must never be editable here (A14-11).
+fn checked_lib() -> std::path::PathBuf {
+    let raw = std::env::var("NPE_LIB").expect("NPE_LIB");
+    let canon = std::path::Path::new(&raw)
+        .canonicalize()
+        .unwrap_or_else(|e| panic!("NPE_LIB {raw} is read: {e}"));
+    let temp = std::env::temp_dir()
+        .canonicalize()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    let target = repo.join("target");
+    if canon.starts_with(&temp) || canon.starts_with(&target) {
+        canon
+    } else {
+        panic!(
+            "NPE_LIB {} is outside the temp dir and the repo's target/; refusing to open it",
+            canon.display()
+        )
+    }
+}
+
 #[test]
 fn note_page_offscreen() {
     let Ok(shot) = std::env::var("NPE_SHOT") else {
         return;
     };
-    let lib = std::env::var("NPE_LIB").expect("NPE_LIB");
+    let lib = checked_lib();
     let note = std::env::var("NPE_NOTE").expect("NPE_NOTE");
     let size: Vec<f32> = std::env::var("NPE_SIZE")
         .unwrap_or("1440x900".into())

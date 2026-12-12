@@ -7,6 +7,9 @@
 //! so on) and kinds through [`KindExt`], since `Path`'s own methods always ask
 //! the real file system.
 
+// Library code never panics on bad input (AGENTS.md); tests may.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +18,161 @@ pub use std::fs::*;
 
 #[cfg(target_family = "wasm")]
 pub use mem::*;
+
+/// Replaces the file at `p` with `contents` in one step, for any file a user would miss if a crash
+/// left it empty or half written (notes, conflict choices, logs): a temporary file beside it is
+/// written, synced to the disk and renamed over it, then the folder is synced. The file keeps its mode
+/// (and on Apple systems its extended attributes); a sync tool holding it on Windows is waited out
+/// briefly. The library's own writer, public so app code stops hand-writing its own (X03-06, X03-13).
+/// For app-internal files that should be owner-only, use [`write_private`].
+///
+/// # Errors
+/// Whatever creating, writing, syncing or renaming the file reports; the old file is then as it was.
+///
+/// # Examples
+/// ```
+/// let dir = delu_doc::vfs::temp_dir().join(format!("delu-doc-write-atomic-{}", delu_doc::vfs::process_id()));
+/// delu_doc::vfs::create_dir_all(&dir).unwrap();
+/// let note = dir.join("note.md");
+/// delu_doc::vfs::write_atomic(&note, "one").unwrap();
+/// delu_doc::vfs::write_atomic(&note, "two").unwrap();
+/// assert_eq!(delu_doc::vfs::read_to_string(&note).unwrap(), "two");
+/// # delu_doc::vfs::remove_dir_all(&dir).unwrap();
+/// ```
+pub fn write_atomic<P: AsRef<Path>, C: AsRef<[u8]>>(p: P, contents: C) -> io::Result<()> {
+    crate::store::write_atomic(p.as_ref(), contents.as_ref()).map_err(|e| {
+        match e.downcast::<io::Error>() {
+            Ok(io) => io,
+            Err(e) => io::Error::other(e),
+        }
+    })
+}
+
+/// Renames `from` to `to` only while nothing is at `to`: a file a sync service or another app put
+/// there after the name was found free is never replaced (C04-13). Where the system can refuse in
+/// the rename itself (`renamex_np` with `RENAME_EXCL` on Apple systems, `renameat2` with
+/// `RENAME_NOREPLACE` on Linux, `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows) it
+/// does; elsewhere, or on a disk that cannot, the name is checked just before a plain rename. Still a
+/// rename either way, so sync services see a move.
+///
+/// # Errors
+/// `AlreadyExists` when something is at `to`; otherwise whatever the rename reports.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    match no_replace::rename(from, to) {
+        Some(Err(e)) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+        Some(Ok(())) => return Ok(()),
+        // Not supported here (the call, or this disk): the checked rename below. Any other error
+        // is reported by that rename too.
+        _ => {}
+    }
+    if symlink_metadata(to).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} exists", to.display()),
+        ));
+    }
+    rename(from, to)
+}
+
+/// The systems' renames that refuse to replace: `None` where there is none, or when the disk
+/// does not support it (the caller falls back).
+#[allow(
+    unsafe_code,
+    reason = "no-replace renames have no std equivalent; each call carries a SAFETY note"
+)]
+mod no_replace {
+    use std::io;
+    use std::path::Path;
+
+    #[cfg(any(target_vendor = "apple", all(target_os = "linux", target_env = "gnu")))]
+    fn c_path(p: &Path) -> io::Result<std::ffi::CString> {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::ffi::CString::new(p.as_os_str().as_bytes())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
+    }
+
+    /// Errors that mean "this disk or system cannot do it", not "it failed".
+    #[cfg(any(target_vendor = "apple", all(target_os = "linux", target_env = "gnu")))]
+    fn unsupported(e: &io::Error) -> bool {
+        // ENOTSUP / EOPNOTSUPP (45 / 102 on Apple systems, 95 on Linux), EINVAL, ENOSYS.
+        matches!(e.raw_os_error(), Some(22 | 38 | 45 | 78 | 95 | 102))
+    }
+
+    #[cfg(target_vendor = "apple")]
+    pub(super) fn rename(from: &Path, to: &Path) -> Option<io::Result<()>> {
+        unsafe extern "C" {
+            fn renamex_np(
+                from: *const std::ffi::c_char,
+                to: *const std::ffi::c_char,
+                flags: u32,
+            ) -> i32;
+        }
+        const RENAME_EXCL: u32 = 0x0000_0004;
+        let (a, b) = match (c_path(from), c_path(to)) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => return Some(Err(e)),
+        };
+        // SAFETY: two NUL-terminated paths that live across the call.
+        if unsafe { renamex_np(a.as_ptr(), b.as_ptr(), RENAME_EXCL) } == 0 {
+            return Some(Ok(()));
+        }
+        let e = io::Error::last_os_error();
+        (!unsupported(&e)).then_some(Err(e))
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    pub(super) fn rename(from: &Path, to: &Path) -> Option<io::Result<()>> {
+        unsafe extern "C" {
+            fn renameat2(
+                olddirfd: i32,
+                old: *const std::ffi::c_char,
+                newdirfd: i32,
+                new: *const std::ffi::c_char,
+                flags: u32,
+            ) -> i32;
+        }
+        const AT_FDCWD: i32 = -100;
+        const RENAME_NOREPLACE: u32 = 1;
+        let (a, b) = match (c_path(from), c_path(to)) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => return Some(Err(e)),
+        };
+        // SAFETY: two NUL-terminated paths that live across the call, relative to the working folder.
+        if unsafe { renameat2(AT_FDCWD, a.as_ptr(), AT_FDCWD, b.as_ptr(), RENAME_NOREPLACE) } == 0 {
+            return Some(Ok(()));
+        }
+        let e = io::Error::last_os_error();
+        (!unsupported(&e)).then_some(Err(e))
+    }
+
+    #[cfg(windows)]
+    pub(super) fn rename(from: &Path, to: &Path) -> Option<io::Result<()>> {
+        use std::os::windows::ffi::OsStrExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+        let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
+        let (a, b) = (wide(from), wide(to));
+        // SAFETY: two NUL-terminated wide paths that live across the call; without
+        // MOVEFILE_REPLACE_EXISTING the move fails when `to` exists.
+        if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+            return Some(Ok(()));
+        }
+        let e = io::Error::last_os_error();
+        // ERROR_FILE_EXISTS (80), ERROR_ALREADY_EXISTS (183).
+        Some(match e.raw_os_error() {
+            Some(80 | 183) => Err(io::Error::new(io::ErrorKind::AlreadyExists, e)),
+            _ => Err(e),
+        })
+    }
+
+    #[cfg(not(any(
+        target_vendor = "apple",
+        all(target_os = "linux", target_env = "gnu"),
+        windows
+    )))]
+    pub(super) fn rename(_: &Path, _: &Path) -> Option<io::Result<()>> {
+        None
+    }
+}
 
 /// Writes `contents` to `p` for the owner only: 0600 on Unix, replaced in one step (a temporary
 /// file beside it, synced, then renamed), so a reader never sees half a file and a file an older
@@ -340,11 +498,36 @@ pub fn seed(path: &Path, bytes: Vec<u8>) {
     });
 }
 
-/// `seed`, keeping the file's last-changed time (unix milliseconds) from where it was saved.
+/// `seed`, keeping the file's last-changed time (unix milliseconds) from where it was saved. That
+/// time is also kept as the file's time on disk ([`disk_modified_ms`]), for the saver to compare
+/// before it writes over the file there.
 #[cfg(target_family = "wasm")]
 pub fn seed_with_time(path: &Path, bytes: Vec<u8>, modified_ms: f64) {
     seed(path, bytes);
     mem::set_modified_ms(path, modified_ms);
+    mem::set_disk_modified_ms(path, modified_ms);
+}
+
+/// The last-changed time (unix milliseconds) the file at `path` had where it is saved (a linked
+/// folder), as last read or written there: a file there with another time was changed by someone
+/// else since, and is not written over (A08-07). None when unknown (a file made here).
+#[cfg(target_family = "wasm")]
+pub fn disk_modified_ms(path: &Path) -> Option<f64> {
+    mem::disk_modified_ms(path)
+}
+
+/// Records the time the file at `path` has where it is saved, after the saver wrote it there.
+#[cfg(target_family = "wasm")]
+pub fn set_disk_modified_ms(path: &Path, modified_ms: f64) {
+    mem::set_disk_modified_ms(path, modified_ms);
+}
+
+/// Calls `f` whenever the library changes in a way the saver must write out (each path the
+/// journal records), so the saver can arm one timer instead of polling (X04-07). `f` runs while
+/// the library is locked: it must only schedule work (a timer, a flag), never read or write files.
+#[cfg(target_family = "wasm")]
+pub fn on_change(f: fn()) {
+    mem::set_on_change(f);
 }
 
 /// Gives a file its last-changed time (unix milliseconds) without writing it: a restored
@@ -396,8 +579,33 @@ mod mem {
         if !CALM.load(Ordering::Relaxed) {
             journal(|j| {
                 j.mark(p);
-            })
+            });
+            if let Some(f) = *ON_CHANGE.lock().unwrap_or_else(PoisonError::into_inner) {
+                f()
+            }
         }
+    }
+
+    /// Who is told of a change (`vfs::on_change`).
+    static ON_CHANGE: Mutex<Option<fn()>> = Mutex::new(None);
+    pub fn set_on_change(f: fn()) {
+        *ON_CHANGE.lock().unwrap_or_else(PoisonError::into_inner) = Some(f);
+    }
+
+    /// Each file's time where it is saved (`vfs::disk_modified_ms`).
+    static DISK_MS: LazyLock<Mutex<BTreeMap<PathBuf, f64>>> = LazyLock::new(Default::default);
+    pub fn disk_modified_ms(p: &Path) -> Option<f64> {
+        DISK_MS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&norm(p))
+            .copied()
+    }
+    pub fn set_disk_modified_ms(p: &Path, ms: f64) {
+        DISK_MS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(norm(p), ms);
     }
 
     /// Runs `f` with its changes to the library left out of the journal.
@@ -507,7 +715,7 @@ mod mem {
         )
     }
     fn with<R>(f: impl FnOnce(&mut BTreeMap<PathBuf, Node>) -> R) -> R {
-        f(&mut NODES.lock().unwrap())
+        f(&mut NODES.lock().unwrap_or_else(PoisonError::into_inner))
     }
     fn parent_is_dir(m: &BTreeMap<PathBuf, Node>, p: &Path) -> bool {
         p.parent()
@@ -603,15 +811,17 @@ mod mem {
 
     /// `path` will be fetched from `url` on first use, by the fetcher.
     pub fn add_lazy(path: &Path, url: String) {
-        LAZY.lock().unwrap().insert(norm(path), Lazy::Remote(url));
+        LAZY.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(norm(path), Lazy::Remote(url));
     }
     /// Fetches a lazy file; it calls `super::seed` with the bytes when they arrive.
     pub fn set_fetcher(f: fn(PathBuf, String)) {
-        *FETCHER.lock().unwrap() = Some(f);
+        *FETCHER.lock().unwrap_or_else(PoisonError::into_inner) = Some(f);
     }
     pub(super) fn pending(p: &Path) -> bool {
         let p = norm(p);
-        let mut lazy = LAZY.lock().unwrap();
+        let mut lazy = LAZY.lock().unwrap_or_else(PoisonError::into_inner);
         let start = match lazy.get_mut(&p) {
             Some(l @ Lazy::Remote(_)) => match std::mem::replace(l, Lazy::Loading) {
                 Lazy::Remote(url) => Some(url),
@@ -621,16 +831,23 @@ mod mem {
             None => return false,
         };
         drop(lazy);
-        if let (Some(url), Some(fetch)) = (start, *FETCHER.lock().unwrap()) {
+        if let (Some(url), Some(fetch)) = (
+            start,
+            *FETCHER.lock().unwrap_or_else(PoisonError::into_inner),
+        ) {
             fetch(p, url)
         }
         true
     }
     pub(super) fn lazy(p: &Path) -> bool {
-        LAZY.lock().unwrap().contains_key(&norm(p))
+        LAZY.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&norm(p))
     }
     fn arrived(p: &Path) {
-        LAZY.lock().unwrap().remove(p);
+        LAZY.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(p);
     }
 
     pub fn metadata<P: AsRef<Path>>(p: P) -> io::Result<Metadata> {
@@ -643,7 +860,7 @@ mod mem {
             }),
             Some(Node::File(d, t)) => Ok(Metadata {
                 kind: FileType { dir: false },
-                len: d.lock().unwrap().len() as u64,
+                len: d.lock().unwrap_or_else(PoisonError::into_inner).len() as u64,
                 modified: *t,
             }),
             None => Err(not_found(&p)),
@@ -663,7 +880,7 @@ mod mem {
     pub fn read<P: AsRef<Path>>(p: P) -> io::Result<Vec<u8>> {
         let p = norm(p.as_ref());
         with(|m| match m.get(&p) {
-            Some(Node::File(d, _)) => Ok(d.lock().unwrap().clone()),
+            Some(Node::File(d, _)) => Ok(d.lock().unwrap_or_else(PoisonError::into_inner).clone()),
             Some(Node::Dir(_)) => Err(io::Error::new(
                 io::ErrorKind::IsADirectory,
                 "is a directory",
@@ -786,11 +1003,41 @@ mod mem {
             return metadata(&from).map(|_| ());
         }
         with(|m| {
-            if !m.contains_key(&from) {
-                return Err(not_found(&from));
-            }
+            let from_dir = match m.get(&from) {
+                None => return Err(not_found(&from)),
+                Some(n) => matches!(n, Node::Dir(_)),
+            };
             if !parent_is_dir(m, &to) {
                 return Err(not_found(&to));
+            }
+            // As std does (C04-07): a folder never goes inside itself, a file never replaces a
+            // folder, and a folder replaces only an empty one; nothing at the destination is lost.
+            if from_dir && to.starts_with(&from) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "cannot move a folder into itself",
+                ));
+            }
+            match m.get(&to) {
+                Some(Node::Dir(_)) if !from_dir => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::IsADirectory,
+                        "is a directory",
+                    ));
+                }
+                Some(Node::Dir(_)) if children(m, &to).next().is_some() => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::DirectoryNotEmpty,
+                        "not empty",
+                    ));
+                }
+                Some(Node::File(..)) if from_dir => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotADirectory,
+                        "not a directory",
+                    ));
+                }
+                _ => {}
             }
             touch(&from);
             let mut moved: Vec<(PathBuf, Node)> = Vec::new();
@@ -798,8 +1045,9 @@ mod mem {
                 .chain(children(m, &from).cloned())
                 .collect();
             for k in keys {
-                let node = m.remove(&k).unwrap();
-                let rest = k.strip_prefix(&from).unwrap();
+                let (Some(node), Ok(rest)) = (m.remove(&k), k.strip_prefix(&from)) else {
+                    continue;
+                };
                 moved.push((
                     if rest.as_os_str().is_empty() {
                         to.clone()
@@ -808,13 +1056,6 @@ mod mem {
                     },
                     node,
                 ));
-            }
-            if let Some(Node::Dir(_)) = m.get(&to) {
-                let gone: Vec<PathBuf> = children(m, &to).cloned().collect();
-                for k in gone {
-                    touch(&k);
-                    m.remove(&k);
-                }
             }
             for (k, n) in moved {
                 touch(&k);
@@ -927,7 +1168,7 @@ mod mem {
                             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "exists"));
                         }
                         if self.truncate {
-                            d.lock().unwrap().clear();
+                            d.lock().unwrap_or_else(PoisonError::into_inner).clear();
                             touch(&p)
                         }
                         Ok(d.clone())
@@ -946,7 +1187,7 @@ mod mem {
                 }
             })?;
             let pos = if self.append {
-                data.lock().unwrap().len() as u64
+                data.lock().unwrap_or_else(PoisonError::into_inner).len() as u64
             } else {
                 0
             };
@@ -998,21 +1239,28 @@ mod mem {
             Ok(())
         }
         pub fn set_len(&self, n: u64) -> io::Result<()> {
-            self.data.lock().unwrap().resize(n as usize, 0);
+            self.data
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .resize(n as usize, 0);
             touch(&self.path);
             Ok(())
         }
         pub fn metadata(&self) -> io::Result<Metadata> {
             Ok(Metadata {
                 kind: FileType { dir: false },
-                len: self.data.lock().unwrap().len() as u64,
+                len: self
+                    .data
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .len() as u64,
                 modified: SystemTime::now(),
             })
         }
     }
     impl Read for File {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            let d = self.data.lock().unwrap();
+            let d = self.data.lock().unwrap_or_else(PoisonError::into_inner);
             let start = (self.pos as usize).min(d.len());
             let n = buf.len().min(d.len() - start);
             buf[..n].copy_from_slice(&d[start..start + n]);
@@ -1022,7 +1270,7 @@ mod mem {
     }
     impl Write for File {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            let mut d = self.data.lock().unwrap();
+            let mut d = self.data.lock().unwrap_or_else(PoisonError::into_inner);
             if self.append {
                 self.pos = d.len() as u64
             }
@@ -1041,7 +1289,11 @@ mod mem {
     }
     impl Seek for File {
         fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-            let len = self.data.lock().unwrap().len() as i64;
+            let len = self
+                .data
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len() as i64;
             let at = match to {
                 SeekFrom::Start(n) => n as i64,
                 SeekFrom::End(n) => len + n,
@@ -1084,6 +1336,35 @@ mod private_tests {
             1,
             "no temp file left"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod rename_new_tests {
+    use super::rename_new;
+
+    /// C04-13: a name taken after it was found free is never replaced, for files and folders.
+    #[test]
+    fn rename_new_never_replaces() {
+        let dir = std::env::temp_dir().join(format!("delu-vfs-rename-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (a, b, c) = (dir.join("a.md"), dir.join("b.md"), dir.join("c.md"));
+        std::fs::write(&a, "a").expect("a");
+        std::fs::write(&b, "b").expect("b");
+        let err = rename_new(&a, &b).expect_err("taken");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&b).expect("b"), "b");
+        assert_eq!(std::fs::read_to_string(&a).expect("a"), "a");
+        rename_new(&a, &c).expect("free");
+        assert!(!a.exists());
+        assert_eq!(std::fs::read_to_string(&c).expect("c"), "a");
+        let (d, e) = (dir.join("d"), dir.join("e"));
+        std::fs::create_dir_all(d.join("x")).expect("d");
+        std::fs::create_dir_all(e.join("y")).expect("e");
+        assert!(rename_new(&d, &e).is_err());
+        assert!(e.join("y").is_dir() && d.join("x").is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

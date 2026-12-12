@@ -88,10 +88,10 @@ index 2b0434f789ccc5908abec71270b632e26de73e6a..dacb231698e9f2c66bf46ca41e5d55f2
  /// preference back to the system (`false`). Some OEM layers (ColorOS among them) act only on the
  /// window's `preferredDisplayModeId`, not on the surface vote, so both are sent together.
 diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
-index 701d5c5713ad1f40be1bd220ef3c3e6826da669e..380f5e7f49e4870075d8e8b99fee6ab6216cc532 100644
+index 7a864e47c482d9c1ecbc90eefb183cfe8d2844a0..7a61935fcc869f92b9581f64aaf44c4a67cfd3b4 100644
 --- a/crates/gpui_platform_android/src/android/platform.rs
 +++ b/crates/gpui_platform_android/src/android/platform.rs
-@@ -317,6 +317,9 @@ impl Platform for AndroidPlatform {
+@@ -320,6 +320,9 @@ impl Platform for AndroidPlatform {
          // LTPO panel can idle down. This is what a 60 Hz lock on a 120 Hz phone needs: the panel
          // only goes to 120 when the app asks, and asking once at surface attach is not enough.
          let mut fast_until: Option<Instant> = None;
@@ -101,7 +101,7 @@ index 701d5c5713ad1f40be1bd220ef3c3e6826da669e..380f5e7f49e4870075d8e8b99fee6ab6
          // Whether a frame was drawn since the display last ticked. Input that arrives between
          // ticks is drawn at once (once per tick), the way `gpui_macos`'s `draw_after_input`
          // does: waiting for the callback would hold a keystroke or a finger's movement for a
-@@ -415,6 +418,12 @@ impl Platform for AndroidPlatform {
+@@ -418,6 +421,12 @@ impl Platform for AndroidPlatform {
              // the expired deadline is dropped, so the loop blocks again instead of spinning on it.
              if launched && let Some(window) = self.window.borrow().as_ref() {
                  let now = Instant::now();

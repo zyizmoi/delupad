@@ -4,7 +4,7 @@ GPUI's touch recognizer locks a one-finger pan to its dominant axis, as list scr
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index f01dfa66a9ca911dddcaf326e07ad16443095648..8a0efaf73e2634ab9a148ec7c5cbb760b27f7e92 100644
+index 3db40f513f738924159c2245fd0cd342f3df31a8..4d728315dc0f25406b9742552794839057407104 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
 @@ -767,6 +767,14 @@ impl Interactivity {
@@ -66,7 +66,7 @@ index f01dfa66a9ca911dddcaf326e07ad16443095648..8a0efaf73e2634ab9a148ec7c5cbb760
              || style.mouse_cursor.is_some()
              || self.group.is_some()
 diff --git a/crates/gpui/src/gestures.rs b/crates/gpui/src/gestures.rs
-index a982adc21255c785e0eb54226126a4b8057a3d73..aa9bb0de08a2da264fcbea8bbce69363234e0f9f 100644
+index a1bd1b2af9e545ce5e9260b9c7750a58eaf041df..70d03ca5189dd2009127c6f0843d20fc34adb5df 100644
 --- a/crates/gpui/src/gestures.rs
 +++ b/crates/gpui/src/gestures.rs
 @@ -531,6 +531,9 @@ pub(crate) struct TouchGestureRecognizer {
@@ -322,7 +322,7 @@ index a982adc21255c785e0eb54226126a4b8057a3d73..aa9bb0de08a2da264fcbea8bbce69363
      fn slow_release_does_not_start_momentum() {
          let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index dc6938ea83af02e2c36389a790125c8688ec3bc6..f37b16ce476905b5e242cfc0cc93a31738b393e6 100644
+index 6bd861c82d4f044a84e286171429efbe3d7b8145..153d826c0ecb5ee9b2ea14290d2c42b85cc68c0b 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -857,6 +857,9 @@ pub struct Hitbox {
@@ -335,7 +335,7 @@ index dc6938ea83af02e2c36389a790125c8688ec3bc6..f37b16ce476905b5e242cfc0cc93a317
      /// delu: the debug selector of the element that inserted it (`debug-selectors` builds only),
      /// so a debug API can say what a tap at a point would hit.
      #[cfg(feature = "debug-selectors")]
-@@ -6416,6 +6419,7 @@ impl Window {
+@@ -6483,6 +6486,7 @@ impl Window {
              bounds,
              content_mask,
              behavior,
@@ -343,7 +343,7 @@ index dc6938ea83af02e2c36389a790125c8688ec3bc6..f37b16ce476905b5e242cfc0cc93a317
              #[cfg(feature = "debug-selectors")]
              debug_selector: None,
          };
-@@ -6423,6 +6427,20 @@ impl Window {
+@@ -6490,6 +6494,20 @@ impl Window {
          hitbox
      }
  
@@ -364,7 +364,7 @@ index dc6938ea83af02e2c36389a790125c8688ec3bc6..f37b16ce476905b5e242cfc0cc93a317
      /// delu: names the hitbox `id` inserted by the current element, for `debug-selectors` builds.
      #[cfg(feature = "debug-selectors")]
      pub fn set_hitbox_debug_selector(&mut self, id: HitboxId, selector: String) {
-@@ -6974,6 +6992,12 @@ impl Window {
+@@ -7041,6 +7059,12 @@ impl Window {
          if !self.touch_prediction_enabled {
              event.predicted_position = None;
          }
@@ -377,7 +377,7 @@ index dc6938ea83af02e2c36389a790125c8688ec3bc6..f37b16ce476905b5e242cfc0cc93a317
          let recognized_gestures = self.touch_gestures.handle_event(&event);
          if event.phase == crate::TouchPhase::Started
              && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
-@@ -7008,6 +7032,19 @@ impl Window {
+@@ -7075,6 +7099,19 @@ impl Window {
          }
      }
  

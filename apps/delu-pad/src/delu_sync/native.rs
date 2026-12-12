@@ -1070,7 +1070,7 @@ fn apply_choice(root: &std::path::Path, item: &Item, choice: Choice) -> Result<A
                 Choice::Other => delu_sync::Keep::OtherDevice,
                 Choice::Both => delu_sync::Keep::Both,
             };
-            std::fs::write(&path, delu_sync::resolve_conflict(&text, c, keep))
+            delu_doc::vfs::write_atomic(&path, delu_sync::resolve_conflict(&text, c, keep))
                 .map_err(|e| e.to_string())?;
             Ok(Applied::Changed)
         }
@@ -1084,7 +1084,7 @@ fn apply_choice(root: &std::path::Path, item: &Item, choice: Choice) -> Result<A
                 }
                 Choice::Other => {
                     let theirs = std::fs::read(&copy_path).map_err(|e| e.to_string())?;
-                    std::fs::write(&path, theirs).map_err(|e| e.to_string())?;
+                    delu_doc::vfs::write_atomic(&path, theirs).map_err(|e| e.to_string())?;
                     std::fs::remove_file(&copy_path).map_err(|e| e.to_string())?;
                     Ok(Applied::Changed)
                 }

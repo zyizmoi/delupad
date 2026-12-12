@@ -28,6 +28,8 @@ pub struct NotesRun {
     pub spent: MicroUsd,
     /// Notes left unrun because the cap was reached.
     pub skipped: usize,
+    /// Paragraphs in the notes left unrun.
+    pub skipped_paragraphs: usize,
     /// Notes sent.
     pub notes: usize,
 }
@@ -69,6 +71,8 @@ pub fn group_notes(dataset: &Dataset, count: usize, per_note: usize) -> Vec<Vec<
 }
 
 /// Sends each note as one Check me request and scores every paragraph.
+// Reason: one loop over the notes with the budget, skip and report steps inline reads best.
+#[allow(clippy::too_many_lines)]
 pub async fn run_notes<C: LlmClient + ?Sized>(
     client: &C,
     dataset: &Dataset,
@@ -83,12 +87,16 @@ pub async fn run_notes<C: LlmClient + ?Sized>(
     let mut spent = MicroUsd(0);
     let mut sent_notes = 0;
     let mut skipped = 0;
+    let mut skipped_paragraphs = 0;
+    let mut ran: Vec<Case> = Vec::new();
     for (i, note) in notes.iter().enumerate() {
-        if budget.is_some_and(|b| spent >= b.cap()) {
+        if budget.is_some_and(Budget::reached) {
             skipped = notes.len() - i;
+            skipped_paragraphs = notes.iter().skip(i).map(Vec::len).sum();
             break;
         }
         sent_notes += 1;
+        ran.extend(note.iter().map(|c| (*c).clone()));
         let blocks: Vec<BlockText> = note
             .iter()
             .map(|c| BlockText::new(c.paragraph().id.as_str(), c.paragraph().text.as_str()))
@@ -118,7 +126,8 @@ pub async fn run_notes<C: LlmClient + ?Sized>(
         match client.complete(request).await {
             Ok(reply) => {
                 if let Some(b) = budget {
-                    let cost = b.cost(&config.model.model, &reply.usage).unwrap_or(b.cap());
+                    let cost = b.reader_cost(&config.model.model, &reply.usage);
+                    b.charge(cost);
                     spent = MicroUsd(spent.0.saturating_add(cost.0));
                 }
                 usage.add(reply.usage);
@@ -168,10 +177,13 @@ pub async fn run_notes<C: LlmClient + ?Sized>(
             }
         }
     }
+    // The report covers only the paragraphs that were sent, never the whole dataset.
+    let covered = dataset.with_cases(ran);
     NotesRun {
-        report: Report::new(config.model.to_string(), dataset, scores, usage),
+        report: Report::new(config.model.to_string(), &covered, scores, usage),
         spent,
         skipped,
+        skipped_paragraphs,
         notes: sent_notes,
     }
 }
@@ -221,5 +233,24 @@ mod tests {
         assert_eq!((out.notes, out.skipped), (2, 0));
         assert_eq!(out.report.headline.cases, 3);
         assert_eq!(out.report.headline.call_errors, 0);
+        assert_eq!(out.report.dataset.paragraphs, 3, "only the paragraphs sent");
+    }
+
+    #[test]
+    fn a_run_stopped_by_the_cap_reports_only_the_notes_that_ran() {
+        let d = data();
+        let config = RunConfig::new(ModelRef {
+            provider: ProviderKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+        });
+        // A cap of one micro-dollar: the first note spends it, the second is never sent.
+        let budget = Budget::new(MicroUsd(1), delu_ai::PriceTable::bundled());
+        let out = block_on(run_notes(&MockLlm::new(), &d, &config, 2, 8, Some(&budget)));
+        assert_eq!((out.notes, out.skipped, out.skipped_paragraphs), (1, 1, 1));
+        assert_eq!(out.report.headline.cases, 2);
+        assert_eq!(
+            out.report.dataset.paragraphs, 2,
+            "the report covers what ran"
+        );
     }
 }

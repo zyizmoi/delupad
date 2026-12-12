@@ -2,7 +2,7 @@ Keep the bitmap representation alongside a single copied file reference on macOS
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_macos/src/pasteboard.rs b/crates/gpui_platform_macos/src/pasteboard.rs
-index 95fafd41ad2568b7c277fbf265c808e29341b7ed..499f60b78716fbf61015cba43e167daec643c126 100644
+index a42001c9112c0b1ece1389b11e948f4b6c373a0d..d37c72237ceb3c07e1d40586cc27cb7f861229bf 100644
 --- a/crates/gpui_platform_macos/src/pasteboard.rs
 +++ b/crates/gpui_platform_macos/src/pasteboard.rs
 @@ -80,6 +80,7 @@ impl Pasteboard {

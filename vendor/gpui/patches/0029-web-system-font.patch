@@ -2,7 +2,7 @@ WebPlatform::new_with_system_font: the family .SystemUIFont maps to on the web (
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_web/src/platform.rs b/crates/gpui_platform_web/src/platform.rs
-index b496aa4f2b57f71a8653e4adafbddb52078a10e2..e9ef2de91c21df56395cc5eb8acc1c8f037a4db9 100644
+index 885358f3fca6d577575fe665f1188c3b8e1aaa11..1b569c2a3cfeb02eccfc67e69dacc9eea8cda92b 100644
 --- a/crates/gpui_platform_web/src/platform.rs
 +++ b/crates/gpui_platform_web/src/platform.rs
 @@ -167,6 +167,17 @@ impl WebPlatform {

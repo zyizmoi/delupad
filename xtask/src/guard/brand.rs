@@ -9,8 +9,8 @@
 //!    case. Exempt: our own docs (*.md, docs/, design/), which explain what changed from the fork,
 //!    the upstream licence notice, this guard and unmodified upstream Zed source.
 
-use crate::util::{self, Report, git_files, output, root};
-use anyhow::Result;
+use crate::util::{self, Report, git_files, root};
+use anyhow::{Result, bail};
 use sha2::{Digest, Sha256};
 use std::process::Command;
 
@@ -180,6 +180,16 @@ pub fn run() -> Result<()> {
         ":!vendor/notify/LICENSE-CC0",
     ]);
     let out = grep.output()?;
+    // git grep exits 0 with hits, 1 with none, and anything else (128: a bad pathspec, not a
+    // repository) on an error, which must not read as "no hits".
+    match out.status.code() {
+        Some(0 | 1) => {}
+        code => bail!(
+            "git grep for the old name failed ({}): {}",
+            code.map_or_else(|| "killed by a signal".to_string(), |c| format!("exit {c}")),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+    }
     let hits: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(String::from)
@@ -194,6 +204,5 @@ pub fn run() -> Result<()> {
     if !util::read("scripts/dev-bundle.sh")?.contains("<string>Delu Pad Dev</string>") {
         report.bad("scripts/dev-bundle.sh no longer names the dev app Delu Pad Dev");
     }
-    let _ = output; // keep the shared helper imported for guards that shell out
     report.finish("passed")
 }

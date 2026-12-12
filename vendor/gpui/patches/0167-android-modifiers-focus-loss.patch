@@ -1,0 +1,24 @@
+Held modifier keys are cleared when the window loses focus: a key-up that lands while another app has focus never arrives, so a Ctrl held across an app switch stayed held and turned the next letter into a shortcut (repo review V02-15).
+
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index d1d752471064a2c77581ac0c6fd8d67bf3d4b98b..8469e936ad9e9174ef6aad5b74e45d3ac8445a02 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -951,7 +951,16 @@ impl AndroidWindow {
+     }
+ 
+     pub(crate) fn dispatch_active_status(&self, active: bool) {
+-        self.state.borrow_mut().is_active = active;
++        {
++            let mut state = self.state.borrow_mut();
++            state.is_active = active;
++            // Key-ups that land while another app has focus never reach us: a Ctrl held across
++            // an app switch would otherwise stay held and turn the next "a" into select-all
++            // (repo review V02-15). The keys still down re-report on their next event.
++            if !active {
++                state.modifiers = Modifiers::default();
++            }
++        }
+         invoke_callback(self, |callbacks| {
+             if let Some(handler) = callbacks.active_status_change.as_mut() {
+                 handler(active);

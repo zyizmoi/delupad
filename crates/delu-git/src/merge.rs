@@ -3,7 +3,7 @@
 //! Git's own merge is not used: it would report conflicts and write markers into notes. Every
 //! path that both sides changed goes through [`delu_sync::classify`] instead.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use delu_sync::planner::{
     FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, plan_paths,
@@ -16,6 +16,13 @@ use crate::report::{ConflictKind, ConflictNotice};
 /// A file in a tree: blob id and git file mode.
 type Entry = (Oid, i32);
 type Files = BTreeMap<String, Entry>;
+
+/// A tree's files: those with UTF-8 paths, merged by path, and those whose path is not UTF-8
+/// (by lossy name), which are never merged: this device's version stays.
+struct Listed {
+    files: Files,
+    odd: BTreeMap<String, Entry>,
+}
 
 /// The names that go into conflict copies.
 pub(crate) struct Names<'a> {
@@ -32,27 +39,30 @@ pub(crate) struct Merged {
     pub(crate) conflicts: Vec<ConflictNotice>,
 }
 
-fn files(tree: Option<&Tree<'_>>) -> Result<Files, Error> {
-    let mut out = Files::new();
+fn files(tree: Option<&Tree<'_>>) -> Result<Listed, Error> {
+    let mut out = Listed {
+        files: Files::new(),
+        odd: BTreeMap::new(),
+    };
     let Some(tree) = tree else {
         return Ok(out);
     };
-    let mut bad_name = None;
     tree.walk(TreeWalkMode::PreOrder, |root, entry| {
         if entry.kind() != Some(ObjectType::Blob) {
             return TreeWalkResult::Ok;
         }
-        let Ok(name) = entry.name() else {
-            bad_name = Some(String::from_utf8_lossy(entry.name_bytes()).into_owned());
-            return TreeWalkResult::Abort;
-        };
-        out.insert(format!("{root}{name}"), (entry.id(), entry.filemode()));
+        let e = (entry.id(), entry.filemode());
+        if let Ok(name) = entry.name() {
+            out.files.insert(format!("{root}{name}"), e);
+        } else {
+            // A name from another system (Latin-1, say): carried through untouched, never a
+            // reason to stop every future merge.
+            let name = String::from_utf8_lossy(entry.name_bytes());
+            out.odd.insert(format!("{root}{name}"), e);
+        }
         TreeWalkResult::Ok
     })?;
-    match bad_name {
-        Some(name) => Err(Error::Path(name)),
-        None => Ok(out),
-    }
+    Ok(out)
 }
 
 fn mode(m: i32) -> FileMode {
@@ -109,7 +119,21 @@ pub(crate) fn merge_trees(
     theirs: &Tree<'_>,
     names: &Names<'_>,
 ) -> Result<Merged, Error> {
-    let (b, o, t) = (files(base)?, files(Some(ours))?, files(Some(theirs))?);
+    let (lb, lo, lt) = (files(base)?, files(Some(ours))?, files(Some(theirs))?);
+    let mut conflicts = Vec::new();
+    // Paths that are not UTF-8 cannot be written through the tree builder: this device's
+    // version stays (the tree is built on ours), and a change on the other side is reported.
+    let odd: BTreeSet<&String> = lo.odd.keys().chain(lt.odd.keys()).collect();
+    for name in odd {
+        if lo.odd.get(name) != lt.odd.get(name) && lt.odd.get(name) != lb.odd.get(name) {
+            conflicts.push(ConflictNotice {
+                path: name.clone(),
+                kind: ConflictKind::NameNotUtf8,
+                copy: None,
+            });
+        }
+    }
+    let (b, o, t) = (lb.files, lo.files, lt.files);
     let states = |tree_files: &Files| {
         let mut out = FileStates::new();
         for (path, (id, entry_mode)) in tree_files {
@@ -138,7 +162,6 @@ pub(crate) fn merge_trees(
     })?;
     let mut edits = Vec::new();
     let mut merged = Vec::new();
-    let mut conflicts = Vec::new();
     for plan in &plans {
         let copy_path = match &plan.action {
             PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
@@ -206,4 +229,40 @@ pub(crate) fn merge_trees(
         paths: merged,
         conflicts,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn tree_with<'r>(repo: &'r Repository, entries: &[(&[u8], &[u8])]) -> Tree<'r> {
+        let mut tb = repo.treebuilder(None).unwrap();
+        for (name, body) in entries {
+            let blob = repo.blob(body).unwrap();
+            tb.insert(name.to_vec(), blob, 0o100_644).unwrap();
+        }
+        repo.find_tree(tb.write().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_never_stops_the_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let latin1: &[u8] = b"caf\xe9.md";
+        let base = tree_with(&repo, &[(b"a.md", b"a\n"), (latin1, b"one\n")]);
+        let ours = tree_with(&repo, &[(b"a.md", b"a\nours\n"), (latin1, b"one\n")]);
+        let theirs = tree_with(&repo, &[(b"a.md", b"a\n"), (latin1, b"two\n")]);
+        let names = Names {
+            their_device: "phone",
+            date: "2026-12-04",
+        };
+        let m = merge_trees(&repo, Some(&base), &ours, &theirs, &names).unwrap();
+        assert_eq!(m.conflicts.len(), 1);
+        assert_eq!(m.conflicts[0].kind, ConflictKind::NameNotUtf8);
+        // This device's version of the odd file stays, and the rest merged.
+        let tree = repo.find_tree(m.tree).unwrap();
+        let odd = tree.iter().find(|e| e.name_bytes() == latin1).unwrap();
+        assert_eq!(repo.find_blob(odd.id()).unwrap().content(), b"one\n");
+    }
 }

@@ -22,9 +22,41 @@ pub enum Job {
     Print,
 }
 
+/// One print/PDF job at a time (A14-02): a second `run` is refused instead
+/// of clobbering the first job's completion state.
+static IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Overall bound on the post-load print/PDF wait on both platforms (A14-02).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const PRINT_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Lays out `html` and runs the job; `Ok(false)` when the user cancelled
-/// the print panel.
+/// the print panel. A second job while one runs is refused.
 pub async fn run(
+    html: String,
+    title: String,
+    job: Job,
+    parent: usize,
+    cx: &mut AsyncApp,
+) -> Result<bool, String> {
+    if IN_FLIGHT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err(crate::settings::tr(
+            "打印或导出 PDF 进行中，请稍候",
+            "A print or PDF export is already running",
+        )
+        .into());
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _guard = Guard;
+    run_inner(html, title, job, parent, cx).await
+}
+
+async fn run_inner(
     html: String,
     title: String,
     job: Job,
@@ -64,6 +96,44 @@ pub fn parent_of(window: &Window) -> usize {
     }
 }
 
+/// The folder Windows print pages live in (the user's own app folder, never
+/// a shared temp dir). Shared with the tests (A14-08).
+#[cfg(target_os = "windows")]
+pub(crate) fn print_page_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .map(|d| d.join("delu-pad").join("print"))
+        .unwrap_or_else(|| delu_doc::vfs::temp_dir().join("delu-pad-print"))
+}
+
+/// Removes print pages older than `max_age` in `dir` (A14-05/A14-08).
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn sweep_print_pages(dir: &std::path::Path, max_age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let stale = e
+            .file_name()
+            .to_string_lossy()
+            .starts_with("delu-pad-print-")
+            && e.metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > max_age);
+        if stale {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Removes print pages a crashed Windows run left behind. Called once at
+/// startup (A14-05), so note text does not sit in AppData until the next print.
+#[cfg(target_os = "windows")]
+pub(crate) fn sweep_leftovers() {
+    sweep_print_pages(&print_page_dir(), Duration::from_secs(300));
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) mod native {
     use super::*;
@@ -90,35 +160,43 @@ pub(crate) mod native {
     const PX_PER_PT: f64 = 96. / 72.;
     const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 
-    /// 0 running, 1 done, 2 cancelled or failed.
-    static STATE: AtomicU8 = AtomicU8::new(0);
-
+    /// The delegate's completion callback: `ctx` is the job's
+    /// `Arc<AtomicU8>` (0 running, 1 done, 2 cancelled or failed), passed
+    /// through `contextInfo` so jobs never share a flag (A14-02).
     extern "C" fn did_run(
         _: &Object,
         _: Sel,
         _op: *mut Object,
         success: BOOL,
-        _ctx: *mut std::ffi::c_void,
+        ctx: *mut std::ffi::c_void,
     ) {
-        STATE.store(if success == YES { 1 } else { 2 }, Ordering::SeqCst);
+        if !ctx.is_null() {
+            // SAFETY: `run` passes a leaked `Arc<AtomicU8>` clone as
+            // contextInfo and reclaims it only after this store is observed.
+            let state = unsafe { &*(ctx as *const AtomicU8) };
+            state.store(if success == YES { 1 } else { 2 }, Ordering::SeqCst);
+        }
     }
 
-    fn delegate_class() -> &'static Class {
+    fn delegate_class() -> Option<&'static Class> {
         if let Some(c) = Class::get("FDLPrintDelegate") {
-            return c;
+            return Some(c);
         }
-        let mut decl =
-            ClassDecl::new("FDLPrintDelegate", class!(NSObject)).expect("FDLPrintDelegate");
+        let mut decl = ClassDecl::new("FDLPrintDelegate", class!(NSObject))?;
+        // SAFETY: the selector and method signature match `did_run`'s
+        // `extern "C"` fn above; AppKit calls it with those exact arguments.
         unsafe {
             decl.add_method(
                 sel!(printOperationDidRun:success:contextInfo:),
                 did_run as extern "C" fn(&Object, Sel, *mut Object, BOOL, *mut std::ffi::c_void),
             );
         }
-        decl.register()
+        Some(decl.register())
     }
 
     pub(crate) unsafe fn ns_string(s: &str) -> *mut Object {
+        // SAFETY: `s` is a live &str for the call; NSString copies the bytes
+        // (initWithBytes:length:encoding: is UTF-8) and the result is autoreleased.
         unsafe {
             let o: *mut Object = msg_send![class!(NSString), alloc];
             let o: *mut Object =
@@ -140,6 +218,8 @@ pub(crate) mod native {
         setup: impl FnOnce(*mut Object),
     ) -> (*mut Object, *mut Object) {
         unsafe {
+            // SAFETY: every receiver is a fresh AppKit object from alloc/new
+            // above, messaged with its own class's selectors; `close` releases them.
             let holder: *mut Object = msg_send![class!(NSWindow), alloc];
             let holder: *mut Object = msg_send![holder,
                 initWithContentRect: rect(-20000., -20000., width, 1000.)
@@ -162,6 +242,7 @@ pub(crate) mod native {
 
     /// Releases what `offscreen` made.
     pub(crate) fn close(holder: *mut Object, web: *mut Object) {
+        // SAFETY: `holder`/`web` are the pair `offscreen` made, released nowhere else.
         unsafe {
             let _: () = msg_send![holder, setContentView: std::ptr::null_mut::<Object>()];
             let _: () = msg_send![web, release];
@@ -185,6 +266,7 @@ pub(crate) mod native {
             cx.background_executor()
                 .timer(Duration::from_millis(50))
                 .await;
+            // SAFETY: `web` is the live WKWebView `offscreen` returned.
             let loading: BOOL = unsafe { msg_send![web, isLoading] };
             if loading == NO {
                 break;
@@ -198,9 +280,21 @@ pub(crate) mod native {
         cx.background_executor()
             .timer(Duration::from_millis(300))
             .await;
-        STATE.store(0, Ordering::SeqCst);
         let print = matches!(job, Job::Print);
-        unsafe {
+        // Per-job completion flag, leaked into `contextInfo` below and
+        // reclaimed once the delegate has stored into it (A14-02).
+        let state = std::sync::Arc::new(AtomicU8::new(0));
+        let ctx_raw = std::sync::Arc::into_raw(state.clone()) as *mut std::ffi::c_void;
+        let Some(delegate_cls) = delegate_class() else {
+            // SAFETY: the flag never escaped to AppKit, so reclaiming is sound.
+            unsafe { drop(std::sync::Arc::from_raw(ctx_raw as *const AtomicU8)) };
+            cleanup();
+            return Err(crate::settings::text("打印失败，请重试").into());
+        };
+        // SAFETY: every receiver is a live AppKit object made above or in
+        // `offscreen`, messaged with its own selectors; `info` is released
+        // after the operation takes it, `op` lives until the modal run ends.
+        let outcome = unsafe {
             let shared: *mut Object = msg_send![class!(NSPrintInfo), sharedPrintInfo];
             let info: *mut Object = msg_send![shared, copy];
             let _: () = msg_send![info, setPaperSize: CGSize::new(PAPER.0, PAPER.1)];
@@ -228,31 +322,53 @@ pub(crate) mod native {
             // WebKit paginates its print view at this frame's width.
             let view: *mut Object = msg_send![op, view];
             let _: () = msg_send![view, setFrame: rect(0., 0., width_px, 1000.)];
-            let delegate: *mut Object = msg_send![delegate_class(), new];
+            let delegate: *mut Object = msg_send![delegate_cls, new];
             let parent: *mut Object = if ns_view != 0 {
                 msg_send![ns_view as *mut Object, window]
             } else {
                 holder
             };
+            // A detached view has no window: the modal needs one (A14-09).
+            let parent = if parent.is_null() { holder } else { parent };
             let _: () = msg_send![op,
                 runOperationModalForWindow: parent
                 delegate: delegate
                 didRunSelector: sel!(printOperationDidRun:success:contextInfo:)
-                contextInfo: std::ptr::null_mut::<std::ffi::c_void>()];
+                contextInfo: ctx_raw];
             // The operation keeps no strong reference to its delegate.
             let keep = delegate as usize;
-            loop {
+            let op_started = web_time::Instant::now();
+            let outcome = loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
-                if STATE.load(Ordering::SeqCst) != 0 {
-                    break;
+                let s = state.load(Ordering::SeqCst);
+                if s != 0 {
+                    break s;
                 }
+                if op_started.elapsed() > super::PRINT_TIMEOUT {
+                    break 0;
+                }
+            };
+            if outcome != 0 {
+                let _: () = msg_send![keep as *mut Object, release];
             }
-            let _: () = msg_send![keep as *mut Object, release];
+            // On timeout the delegate leaks with the flag: AppKit may still
+            // message it, and its callback writes through `ctx_raw`.
+            outcome
+        };
+        if outcome != 0 {
+            // SAFETY: the delegate stored into the flag before `outcome`
+            // was observed nonzero, so nothing writes through `ctx_raw`
+            // any more; this reclaims the clone leaked above.
+            unsafe { drop(std::sync::Arc::from_raw(ctx_raw as *const AtomicU8)) };
         }
         cleanup();
-        Ok(STATE.load(Ordering::SeqCst) == 1)
+        if outcome == 0 {
+            Err(crate::settings::text("打印超时，请稍后重试").into())
+        } else {
+            Ok(outcome == 1)
+        }
     }
 }
 
@@ -334,7 +450,11 @@ pub(crate) mod webview2 {
             nStartPage: START_PAGE_GENERAL,
             ..Default::default()
         };
+        // SAFETY: pd is fully initialized above and `ranges` outlives the call.
         let shown = unsafe { PrintDlgExW(&mut pd) };
+        // SAFETY: hDevNames/hDevMode are null or GlobalLock-able handles
+        // PrintDlgExW returned; their offsets name NUL-terminated data
+        // inside them, and each handle is unlocked right after its read.
         let read = |pd: &PRINTDLGEXW| unsafe {
             let mut c = Choice {
                 printer: String::new(),
@@ -385,6 +505,7 @@ pub(crate) mod webview2 {
             c
         };
         let choice = (shown.is_ok() && pd.dwResultAction == PD_RESULT_PRINT).then(|| read(&pd));
+        // SAFETY: the handles are the dialog's own, freed exactly once here.
         unsafe {
             for h in [pd.hDevMode, pd.hDevNames] {
                 if !h.is_invalid() {
@@ -419,9 +540,7 @@ pub(crate) mod webview2 {
         const PREFIX: &'static str = "delu-pad-print-";
 
         fn folder() -> PathBuf {
-            dirs::data_local_dir()
-                .map(|d| d.join("delu-pad").join("print"))
-                .unwrap_or_else(|| delu_doc::vfs::temp_dir().join("delu-pad-print"))
+            super::print_page_dir()
         }
 
         fn create(html: &str) -> std::io::Result<Self> {
@@ -430,7 +549,7 @@ pub(crate) mod webview2 {
             static N: AtomicU64 = AtomicU64::new(0);
             let dir = Self::folder();
             std::fs::create_dir_all(&dir)?;
-            Self::sweep(&dir);
+            super::sweep_print_pages(&dir, Duration::from_secs(3600));
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos());
@@ -456,24 +575,6 @@ pub(crate) mod webview2 {
                 }
             }
             Err(std::io::ErrorKind::AlreadyExists.into())
-        }
-
-        /// Removes pages a crashed run left behind (older than an hour).
-        fn sweep(dir: &std::path::Path) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for e in entries.flatten() {
-                let stale = e.file_name().to_string_lossy().starts_with(Self::PREFIX)
-                    && e.metadata()
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age > Duration::from_secs(3600));
-                if stale {
-                    let _ = std::fs::remove_file(e.path());
-                }
-            }
         }
     }
 
@@ -511,6 +612,7 @@ pub(crate) mod webview2 {
         };
         let guard = PrintPage::create(&html).map_err(|_| fail())?;
         let page = guard.0.clone();
+        // SAFETY: STATIC is a registered system class; the rest are plain values or null.
         let host = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -531,6 +633,7 @@ pub(crate) mod webview2 {
             return Err(fail());
         };
         let res = print_in(host, &page, job, choice, cx).await;
+        // SAFETY: `host` is the window created above, destroyed once here.
         unsafe {
             let _ = DestroyWindow(host);
         }
@@ -548,6 +651,7 @@ pub(crate) mod webview2 {
     ) -> Result<bool, Option<String>> {
         let (env, controller) = controller(host, cx).await?;
         let res = print_with(&env, &controller, page, job, choice, cx).await;
+        // SAFETY: `controller` is the live WebView2 controller for `host`.
         unsafe {
             let _ = controller.Close();
         }
@@ -564,6 +668,7 @@ pub(crate) mod webview2 {
         let data = delu_doc::app_dirs::data_dir().join("WebView2");
         let env_slot: Slot<windows::core::Result<ICoreWebView2Environment>> = Rc::default();
         let s = env_slot.clone();
+        // SAFETY: the profile path is valid for the call; the handler owns `s`.
         let made = unsafe {
             CreateCoreWebView2EnvironmentWithOptions(
                 PCWSTR::null(),
@@ -589,6 +694,7 @@ pub(crate) mod webview2 {
 
         let ctl_slot: Slot<windows::core::Result<ICoreWebView2Controller>> = Rc::default();
         let s = ctl_slot.clone();
+        // SAFETY: `env` and `host` are live; the completion handler owns `s`.
         unsafe {
             env.CreateCoreWebView2Controller(
                 host,
@@ -618,6 +724,7 @@ pub(crate) mod webview2 {
         choice: Option<Choice>,
         cx: &mut AsyncApp,
     ) -> Result<bool, Option<String>> {
+        // SAFETY: `controller` is live; bounds and visibility are plain values.
         let web = unsafe {
             let _ = controller.SetBounds(RECT {
                 left: 0,
@@ -631,6 +738,7 @@ pub(crate) mod webview2 {
         let nav_slot: Slot<bool> = Rc::default();
         let s = nav_slot.clone();
         let mut token = 0i64;
+        // SAFETY: `web` is live, the handler owns `s`, and `token` outlives the call.
         unsafe {
             web.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
@@ -661,6 +769,7 @@ pub(crate) mod webview2 {
             .timer(Duration::from_millis(300))
             .await;
 
+        // SAFETY: `env` is live; every setter takes plain values.
         let settings = unsafe {
             let env6: ICoreWebView2Environment6 = env.cast().map_err(|_| None)?;
             let p = env6.CreatePrintSettings().map_err(|_| None)?;
@@ -680,6 +789,7 @@ pub(crate) mod webview2 {
             Job::Pdf(path) => {
                 let done: Slot<bool> = Rc::default();
                 let s = done.clone();
+                // SAFETY: `web` and `settings` are live; the handler owns `s`.
                 unsafe {
                     let web7: ICoreWebView2_7 = web.cast().map_err(|_| None)?;
                     web7.PrintToPdf(
@@ -692,12 +802,15 @@ pub(crate) mod webview2 {
                     )
                     .map_err(|_| None)?;
                 }
-                Ok(wait(&done, None, cx).await.unwrap_or(false))
+                Ok(wait(&done, Some(super::PRINT_TIMEOUT), cx)
+                    .await
+                    .unwrap_or(false))
             }
             Job::Print => {
                 let c = choice.ok_or(None)?;
                 let done: Slot<bool> = Rc::default();
                 let s = done.clone();
+                // SAFETY: `web` and `settings` are live; the handler owns `s`.
                 unsafe {
                     let p2: ICoreWebView2PrintSettings2 = settings.cast().map_err(|_| None)?;
                     let _ = p2.SetMediaSize(COREWEBVIEW2_PRINT_MEDIA_SIZE_CUSTOM);
@@ -730,12 +843,51 @@ pub(crate) mod webview2 {
                         )
                         .map_err(|_| None)?;
                 }
-                if wait(&done, None, cx).await.unwrap_or(false) {
+                if wait(&done, Some(super::PRINT_TIMEOUT), cx)
+                    .await
+                    .unwrap_or(false)
+                {
                     Ok(true)
                 } else {
                     Err(None)
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::sweep_print_pages;
+
+    /// A14-08: the sweep removes only stale print pages (note text), keeps
+    /// fresh pages and unrelated files.
+    #[test]
+    fn sweep_removes_only_stale_print_pages() {
+        let dir = delu_doc::vfs::temp_dir().join(format!(
+            "delu-print-sweep-{}-{}",
+            delu_doc::vfs::process_id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stale = dir.join("delu-pad-print-1-2.html");
+        let fresh = dir.join("delu-pad-print-1-3.html");
+        let other = dir.join("keep.txt");
+        for p in [&stale, &fresh, &other] {
+            std::fs::write(p, "note text").unwrap();
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        delu_doc::vfs::set_modified(&stale, now - 7200).unwrap();
+        delu_doc::vfs::set_modified(&other, now - 7200).unwrap();
+        sweep_print_pages(&dir, std::time::Duration::from_secs(3600));
+        assert!(!stale.exists(), "stale print page swept");
+        assert!(fresh.exists(), "fresh print page kept");
+        assert!(other.exists(), "unrelated file kept");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

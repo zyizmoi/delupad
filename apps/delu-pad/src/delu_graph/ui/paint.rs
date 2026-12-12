@@ -15,6 +15,17 @@ fn tok(t: Token) -> Hsla {
     delu::color(t)
 }
 
+/// A colour mixed between two tokens (the card fill travels from the dot's ink
+/// to `--raised` as the dot opens).
+pub(crate) fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    Hsla {
+        h: a.h + (b.h - a.h) * t,
+        s: a.s + (b.s - a.s) * t,
+        l: a.l + (b.l - a.l) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
 fn pt(p: [f32; 2], o: Point<Pixels>) -> Point<Pixels> {
     point(o.x + px(p[0]), o.y + px(p[1]))
 }
@@ -25,8 +36,12 @@ pub(crate) fn plum() -> kinds::Hue {
 }
 
 thread_local! {
-    /// Shaped labels by text, size and style. Bounded: cleared when it passes 512 lines.
-    static SHAPED: RefCell<HashMap<(String, u32, u8), ShapedLine>> = RefCell::new(HashMap::new());
+    /// Shaped labels by text, size, style and colour. Bounded: cleared when it passes 512 lines.
+    /// The colour bits are part of the key: GPUI bakes the run colour into the shaped
+    /// line, so sharing one entry across colours would paint labels in the first
+    /// colour ever shaped (Note in Ink2, then NoteDim in Ink3 reusing it).
+    static SHAPED: RefCell<HashMap<(String, u32, u8, [u32; 4]), ShapedLine>> =
+        RefCell::new(HashMap::new());
 }
 
 #[cfg(test)]
@@ -56,6 +71,12 @@ pub(crate) fn shape(
         text.to_owned(),
         (size * 10.) as u32,
         (weight / 50.) as u8 | if mono { 0x80 } else { 0 } | (u8::from(theme::dark()) << 6),
+        [
+            color.h.to_bits(),
+            color.s.to_bits(),
+            color.l.to_bits(),
+            color.a.to_bits(),
+        ],
     );
     let hit = SHAPED.with(|s| s.borrow().get(&key).cloned());
     if let Some(l) = hit {
@@ -206,22 +227,10 @@ fn add_arrow(b: &mut PathBuilder, o: Point<Pixels>, e: &DrawEdge) -> bool {
 }
 
 fn arrow(window: &mut Window, o: Point<Pixels>, e: &DrawEdge, color: Hsla) {
-    let (dx, dy) = (e.b[0] - e.a[0], e.b[1] - e.a[1]);
-    let l = (dx * dx + dy * dy).sqrt();
-    if l < 14. {
-        return;
-    }
-    let (ux, uy) = (dx / l, dy / l);
-    // Stop at the note's edge, not its centre.
-    let tip = [e.b[0] - ux * 7., e.b[1] - uy * 7.];
-    let base = [tip[0] - ux * 5., tip[1] - uy * 5.];
-    let (px_, py_) = (-uy * 2.6, ux * 2.6);
     let mut b = PathBuilder::fill();
-    b.move_to(pt(tip, o));
-    b.line_to(pt([base[0] + px_, base[1] + py_], o));
-    b.line_to(pt([base[0] - px_, base[1] - py_], o));
-    b.close();
-    if let Ok(p) = b.build() {
+    if add_arrow(&mut b, o, e)
+        && let Ok(p) = b.build()
+    {
         window.paint_path(p, color);
     }
 }
@@ -509,6 +518,10 @@ pub(crate) fn paint_frame_cached(
     }
     // notes
     for n in &f.nodes {
+        // The zoom card's note is drawn as the card below, not as a dot.
+        if f.card.as_ref().is_some_and(|c| c.node == n.ix) {
+            continue;
+        }
         let b = Bounds::new(
             pt([n.p[0] - n.r, n.p[1] - n.r], o),
             size(px(2. * n.r), px(2. * n.r)),
@@ -557,6 +570,42 @@ pub(crate) fn paint_frame_cached(
                 q
             },
         );
+        stats.quads += 1;
+    }
+    // The zoom card's surface (slice 3): the target note's dot, opened. Its text
+    // is painted by the canvas, which owns the shaped lines; the surface itself
+    // needs no shaping. Lines to the target ran behind it above.
+    if let Some(c) = &f.card {
+        let b = Bounds::new(
+            pt([c.rect[0], c.rect[1]], o),
+            size(px(c.rect[2] - c.rect[0]), px(c.rect[3] - c.rect[1])),
+        );
+        if c.morph >= 1. {
+            // The whisper shadow, from the card stage on (the mockup's values).
+            let sb = Bounds::new(
+                pt([c.rect[0] - 1., c.rect[1] - 1.], o),
+                size(
+                    px(c.rect[2] - c.rect[0] + 2.),
+                    px(c.rect[3] - c.rect[1] + 2.),
+                ),
+            );
+            window.paint_quad(
+                fill(
+                    sb,
+                    tok(Token::Ink).opacity(if theme::dark() { 0.4 } else { 0.07 }),
+                )
+                .corner_radii(px(c.radius + 1.)),
+            );
+            stats.quads += 1;
+        }
+        window.paint_quad(quad(
+            b,
+            px(c.radius),
+            lerp_hsla(tok(Token::Ink3), tok(Token::Raised), c.fill_mix),
+            px(1.),
+            tok(Token::Rule2).opacity(c.fill_mix),
+            BorderStyle::Solid,
+        ));
         stats.quads += 1;
     }
     // glyph tiles and count pills — decluttered in edge order (F03 at 800: midpoints of a

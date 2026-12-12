@@ -43,9 +43,13 @@ impl<'s> CText<'s> {
         Self { utf8 }
     }
 
-    #[allow(clippy::len_without_is_empty)]
     pub const fn len(self) -> usize {
         self.utf8.len() + UTF8_START.len() + UTF8_END.len()
+    }
+
+    /// True when the text to encode is empty (zed-xim-ctext 0.3.0 API).
+    pub const fn is_empty(self) -> bool {
+        self.utf8.is_empty()
     }
 
     #[cfg(feature = "std")]

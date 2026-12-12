@@ -165,21 +165,15 @@ impl Workspace {
                     } else {
                         "Voice notes aren't available in this build yet, so there is no recording to keep."
                     }),
-                    switch(
-                        "voice-audio",
-                        p.keep_audio && !cfg!(target_family = "wasm"),
-                    )
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        // the web has no recording to keep: the switch does nothing there
-                        if !cfg!(target_family = "wasm") {
-                            w.set_pref(|p| p.voice.keep_audio = !p.voice.keep_audio, cx)
-                        }
-                    })),
+                    // No engine keeps a recording yet, on any platform: the switch stays off and
+                    // takes no tap, so a choice made now cannot turn keeping on later without a
+                    // fresh one (A12-05, Constitution 6.8). `keep_audio` has no reader.
+                    switch("voice-audio", false),
                 )
                 .into_any_element()],
             ))
             .child(div().px(px(4.)).text_size(px(12.)).child(
-                "Nothing is heard until you press Speak. Words save to .delu/voice as they arrive, so closing the tab loses nothing.",
+                "Nothing is heard until you press Speak. The words are saved to .delu/voice when you press Stop, before the card opens.",
             ));
         col.into_any_element()
     }

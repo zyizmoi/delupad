@@ -1262,9 +1262,7 @@ fn phone_home_lift_with_jitter_changes_nothing(cx: &mut TestAppContext) {
                 );
             });
             let undone = ws.update(cx, |w, cx| {
-                let Some(ed) = w.editor.clone() else {
-                    return false;
-                };
+                let ed = w.editor.clone().expect("the note is open");
                 ed.update(cx, |e, _| e.core.undo())
             });
             assert!(!undone, "case {i} {run:?}: home left no undo step");
@@ -1340,9 +1338,7 @@ fn mouse_home_lift_with_a_sub_slop_move_changes_nothing(cx: &mut TestAppContext)
             "{scale}: a release at home edits nothing"
         );
         let undone = ws.update(cx, |w, cx| {
-            let Some(ed) = w.editor.clone() else {
-                return false;
-            };
+            let ed = w.editor.clone().expect("the note is open");
             ed.update(cx, |e, _| e.core.undo())
         });
         assert!(!undone, "{scale}: home left no undo step");
@@ -1411,9 +1407,7 @@ fn mouse_drag_out_and_back_home_edits_nothing_then_a_real_slot_undoes_once(
         "out and back edits nothing"
     );
     let undone = ws.update(cx, |w, cx| {
-        let Some(ed) = w.editor.clone() else {
-            return false;
-        };
+        let ed = w.editor.clone().expect("the note is open");
         ed.update(cx, |e, _| e.core.undo())
     });
     assert!(!undone, "out and back left no undo step");
@@ -1430,9 +1424,7 @@ fn mouse_drag_out_and_back_home_edits_nothing_then_a_real_slot_undoes_once(
         "the real slot moved the run"
     );
     let undone = ws.update(cx, |w, cx| {
-        let Some(ed) = w.editor.clone() else {
-            return false;
-        };
+        let ed = w.editor.clone().expect("the note is open");
         ed.update(cx, |e, _| e.core.undo())
     });
     assert!(undone, "one undo step restores the move");

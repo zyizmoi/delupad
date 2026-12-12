@@ -2,7 +2,7 @@ Test-only glyph paint probe: debug builds can record the visible glyphs a frame 
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
-index 8d751e2f931cc2eda4c49ab587bb01f392e57dc0..70cf0bbbd291f888b5fb2ccdad020dafe5f3ccba 100644
+index 7cd4f25985b70b2486ff462b0a43ce6a240da6ce..e72006bfcbb30103cdebc32a4a37fafc3b529034 100644
 --- a/crates/gpui/src/text_system/line.rs
 +++ b/crates/gpui/src/text_system/line.rs
 @@ -1,11 +1,11 @@
@@ -51,7 +51,7 @@ index 8d751e2f931cc2eda4c49ab587bb01f392e57dc0..70cf0bbbd291f888b5fb2ccdad020daf
  /// Pre-computed glyph data for efficient painting without per-glyph cache lookups.
  ///
  /// This is produced by `ShapedLine::compute_glyph_raster_data` during prepaint
-@@ -988,6 +1013,27 @@ fn paint_line(
+@@ -984,6 +1009,27 @@ fn paint_line(
                          )?;
                      } else {
                          let alpha = fade.map_or(1., |f| f(glyph.index));

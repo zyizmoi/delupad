@@ -309,7 +309,45 @@ impl Editor {
         cx.notify();
     }
 
+    /// Every hit of `q` in the text units, in document order, at most `limit`:
+    /// a regex when `regex` (none while it does not compile).
+    pub(super) fn hits_of(
+        &self,
+        q: &str,
+        regex: bool,
+        limit: usize,
+    ) -> Vec<(BlockId, Range<usize>)> {
+        let re = if regex {
+            match compile(q) {
+                Ok(re) => re,
+                Err(_) => return vec![],
+            }
+        } else {
+            None
+        };
+        let mut out = vec![];
+        for u in self.core.units().iter().filter(|u| u.text) {
+            if out.len() >= limit {
+                break;
+            }
+            if let Some(t) = self.core.text_of(u.id) {
+                let hits = match &re {
+                    Some(re) => find_re(t, re, limit - out.len()),
+                    None if regex => vec![],
+                    None => find_in(t, q),
+                };
+                out.extend(hits.into_iter().map(|r| (u.id, r)));
+            }
+        }
+        out.truncate(limit);
+        out
+    }
+
     fn replace_one(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Said up front, rather than undone by the read-only revert (A04-06).
+        if self.read_only {
+            return self.read_only_toast(cx);
+        }
         let Some((id, r)) = self
             .find
             .as_ref()
@@ -339,11 +377,20 @@ impl Editor {
     }
 
     fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return self.read_only_toast(cx);
+        }
         let Some(f) = &self.find else { return };
         if f.matches.is_empty() {
             return;
         }
-        let matches = f.matches.clone();
+        // The bar lists at most MAX_HITS; Replace All means every one (A04-04).
+        let matches = if f.capped {
+            let q = self.find_field.read(cx).text.clone();
+            self.hits_of(&q, f.regex, usize::MAX)
+        } else {
+            f.matches.clone()
+        };
         let with = self.replace_field.read(cx).text.clone();
         // Fill in every hit's groups before the text changes.
         let mut edits = vec![];

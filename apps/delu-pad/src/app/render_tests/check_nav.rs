@@ -564,6 +564,7 @@ fn a_check_survives_a_step_to_another_library_folder(cx: &mut TestAppContext) {
         let dir =
             std::env::temp_dir().join(format!("delu-two-top-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp library");
+        super::track_test_dir(&dir);
         std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
         dir
     };
@@ -729,6 +730,7 @@ fn two_libraries_with_the_same_untitled_note_do_not_resume_each_other(cx: &mut T
         let dir =
             std::env::temp_dir().join(format!("delu-same-name-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp library");
+        super::track_test_dir(&dir);
         std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
         dir
     };
@@ -898,6 +900,7 @@ fn argue_back_lands_in_its_own_folder_when_another_is_open(cx: &mut TestAppConte
         let dir =
             std::env::temp_dir().join(format!("delu-reply-top-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp library");
+        super::track_test_dir(&dir);
         std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
         dir
     };
@@ -1096,6 +1099,7 @@ fn a_bridge_taken_back_from_parking_reads_the_current_settings(cx: &mut TestAppC
         let dir =
             std::env::temp_dir().join(format!("delu-parked-top-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp library");
+        super::track_test_dir(&dir);
         std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
         dir
     };

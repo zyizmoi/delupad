@@ -2,7 +2,7 @@ Clear the frame ring on HUD reset and tag frames with the app's navigation trigg
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/render_counts.rs b/crates/gpui/src/render_counts.rs
-index f80bc81ef011998f3470f5fbfba947c751a1455f..f747ebbfc350fe34cc90143954332a5a85b5ec4e 100644
+index 49d77a61a06a93191602eabe4124460e0d2d6718..a42a59ebb92ff41555a76457c7e00fbad136a5e6 100644
 --- a/crates/gpui/src/render_counts.rs
 +++ b/crates/gpui/src/render_counts.rs
 @@ -118,6 +118,9 @@ pub struct FrameSample {

@@ -241,3 +241,81 @@ fn types_that_are_derived_cannot_be_confirmed_and_bad_yaml_writes_nothing() {
         .is_err()
     );
 }
+
+/// A vault whose log appends always fail: the note write succeeds, the log does not.
+struct AppendFails(MemoryVault);
+
+impl Vault for AppendFails {
+    fn list<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> delu_ports::PortFuture<'a, Result<Vec<delu_ports::VaultPath>, delu_ports::PortError>> {
+        self.0.list(prefix)
+    }
+
+    fn read<'a>(
+        &'a self,
+        path: &'a delu_ports::VaultPath,
+    ) -> delu_ports::PortFuture<'a, Result<Vec<u8>, delu_ports::PortError>> {
+        self.0.read(path)
+    }
+
+    fn write<'a>(
+        &'a self,
+        path: &'a delu_ports::VaultPath,
+        bytes: &'a [u8],
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        self.0.write(path, bytes)
+    }
+
+    fn append<'a>(
+        &'a self,
+        path: &'a delu_ports::VaultPath,
+        _bytes: &'a [u8],
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        let _ = path;
+        Box::pin(async { Err(delu_ports::PortError::Io("disk full".into())) })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        path: &'a delu_ports::VaultPath,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        self.0.remove(path)
+    }
+
+    fn rename<'a>(
+        &'a self,
+        from: &'a delu_ports::VaultPath,
+        to: &'a delu_ports::VaultPath,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        self.0.rename(from, to)
+    }
+
+    fn stat<'a>(
+        &'a self,
+        path: &'a delu_ports::VaultPath,
+    ) -> delu_ports::PortFuture<'a, Result<delu_ports::Meta, delu_ports::PortError>> {
+        self.0.stat(path)
+    }
+}
+
+#[test]
+fn a_failed_log_append_puts_the_note_back() {
+    let (inner, a, b, r) = setup("---\nstatus: draft\n---\nBody\n");
+    let vault = AppendFails(inner);
+    let store = GraphStore::new(&vault);
+    let before = String::from_utf8(block_on(vault.0.read(a.path())).unwrap()).unwrap();
+    assert!(
+        block_on(confirm_relation(
+            &vault,
+            &store,
+            &r,
+            &req(EdgeType::Supports, &a, &b, &a, "e1")
+        ))
+        .is_err()
+    );
+    let after = String::from_utf8(block_on(vault.0.read(a.path())).unwrap()).unwrap();
+    assert_eq!(after, before, "the confirmed key was taken back out");
+    let _ = (a, b);
+}

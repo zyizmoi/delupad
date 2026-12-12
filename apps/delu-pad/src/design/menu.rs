@@ -592,7 +592,10 @@ pub(crate) fn typed_row(labels: &[Option<&str>], at: Option<usize>, typed: &str)
         .find(|&i| labels[i].is_some_and(|l| l.to_lowercase().starts_with(&t)))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one argument per key-handling input (event, rows, focus, submenu, callbacks)"
+)]
 fn menu_key(
     ev: &KeyDownEvent,
     rows: &Shared,
@@ -908,6 +911,9 @@ struct Grace {
     /// The submenu is on the right.
     right: bool,
     turn: u64,
+    /// The grace timer task: replacing it cancels the previous timer, so a
+    /// pointer crossing at 120 Hz keeps one live timer, not dozens (A15-07).
+    task: Option<gpui::Task<()>>,
     /// What the row the pointer reached would have done, kept for when the grace ends.
     pending: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
@@ -1012,7 +1018,9 @@ fn watch_grace(row: Bounds<Pixels>, window: &mut Window) {
                 if last.is_some_and(|l| l.x != p.x) {
                     GRACE.with(|g| {
                         if let Some(g) = g.borrow_mut().as_mut() {
-                            g.turn = grace_clock(window, cx)
+                            let (turn, task) = grace_clock(window, cx);
+                            g.turn = turn;
+                            g.task = Some(task)
                         }
                     })
                 }
@@ -1025,12 +1033,13 @@ fn watch_grace(row: Bounds<Pixels>, window: &mut Window) {
                 if !(in_polygon(p, &area) && heading(right)) {
                     return;
                 }
-                let turn = grace_clock(window, cx);
+                let (turn, task) = grace_clock(window, cx);
                 GRACE.with(|g| {
                     *g.borrow_mut() = Some(Grace {
                         area,
                         right,
                         turn,
+                        task: Some(task),
                         pending: None,
                     })
                 });
@@ -1052,14 +1061,15 @@ fn watch_grace(row: Bounds<Pixels>, window: &mut Window) {
 }
 
 /// A new turn of the grace's clock: unless the pointer moves on towards the submenu (a newer turn),
-/// the grace ends `GRACE_MS` from now.
-fn grace_clock(window: &mut Window, cx: &mut App) -> u64 {
+/// the grace ends `GRACE_MS` from now. The caller keeps the task and drops
+/// (cancels) the previous one (A15-07).
+fn grace_clock(window: &mut Window, cx: &mut App) -> (u64, gpui::Task<()>) {
     let turn = GEN.with(|g| {
         g.set(g.get() + 1);
         g.get()
     });
     let w = window.window_handle();
-    cx.spawn(async move |cx| {
+    let task = cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(GRACE_MS))
             .await;
@@ -1068,9 +1078,8 @@ fn grace_clock(window: &mut Window, cx: &mut App) -> u64 {
                 end_grace(true, window, cx)
             }
         });
-    })
-    .detach();
-    turn
+    });
+    (turn, task)
 }
 
 /// Keeps `f` for when the grace ends if the pointer is on its way to a submenu; false if it isn't.

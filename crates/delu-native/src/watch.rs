@@ -184,9 +184,14 @@ fn to_change(root: &Path, path: &Path) -> Option<Change> {
 /// edit. When the same batch names files too, the directory is a save's mtime event (Delu's own
 /// writes are a temp file, a rename and the directory's mtime): re-reading every note after each
 /// save would burn power, so the named files are the batch.
+///
+/// A path that is gone and has no file extension may have been a folder (trashed, moved or
+/// renamed outside the app): its notes cannot be named any more, so the batch is a
+/// [`WatchBatch::Rescan`] rather than one removal the app would drop as not a note.
 fn batch_of(root: &Path, paths: &[PathBuf]) -> WatchBatch {
     let mut changes = Vec::new();
     let mut directory = false;
+    let mut vanished_folder = false;
     for path in paths {
         let Some(rel) = vault_rel(root, path) else {
             continue;
@@ -200,10 +205,13 @@ fn batch_of(root: &Path, paths: &[PathBuf]) -> WatchBatch {
             Err(_) => ChangeKind::Removed,
         };
         if let Ok(path) = VaultPath::new(rel) {
+            if kind == ChangeKind::Removed && path.extension().is_none() {
+                vanished_folder = true;
+            }
             changes.push(Change { path, kind });
         }
     }
-    if directory && changes.is_empty() {
+    if vanished_folder || (directory && changes.is_empty()) {
         return WatchBatch::Rescan;
     }
     changes.sort_by(|a, b| a.path.cmp(&b.path));
@@ -647,6 +655,31 @@ mod tests {
         assert!(matches!(
             batch_of(dir.path(), &[dir.path().to_path_buf(), file]),
             WatchBatch::Changes(changes) if changes.len() == 1
+        ));
+    }
+
+    #[test]
+    fn a_folder_removed_or_renamed_outside_the_app_rescans() {
+        let dir = root();
+        // The folder "Trip" (with Trip/a.md) was moved to the trash: it no longer exists, so
+        // its notes cannot be named.
+        assert_eq!(
+            batch_of(dir.path(), &[dir.path().join("Trip")]),
+            WatchBatch::Rescan
+        );
+        // A rename names the old folder (gone) and the new one.
+        fs::create_dir_all(dir.path().join("Trip 2")).unwrap();
+        assert_eq!(
+            batch_of(
+                dir.path(),
+                &[dir.path().join("Trip"), dir.path().join("Trip 2")]
+            ),
+            WatchBatch::Rescan
+        );
+        // A removed note is still just a removal.
+        assert!(matches!(
+            batch_of(dir.path(), &[dir.path().join("gone.md")]),
+            WatchBatch::Changes(c) if c.len() == 1 && c[0].kind == ChangeKind::Removed
         ));
     }
 

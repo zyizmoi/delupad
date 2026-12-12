@@ -728,6 +728,15 @@ impl Workspace {
     }
 
     pub(crate) fn restore_doc(&mut self, id: &str, cx: &mut Context<Self>) {
+        // As `purge_trash`: a restore waits behind a file task or pending tree
+        // writes instead of blocking the window thread on their lock (A07-06).
+        if self.store.file_task_busy() || self.file_history.busy {
+            return;
+        }
+        let later = id.to_string();
+        if self.after_tree_writes(move |w, _, cx| w.restore_doc(&later, cx)) {
+            return;
+        }
         let file_before = self.store.track_file_changes();
         match self.store.restore(id) {
             Ok(moved) => {
@@ -795,20 +804,36 @@ impl Workspace {
             return;
         };
         // Each top-level folder's 回收站 is its own: one writer, and one write, per top-level folder.
+        // An id with no owner, or whose owner's writer cannot be made, is skipped:
+        // its row stays and the miss is reported, never a success for a page that
+        // was not deleted (A07-05).
         let mut writers: Vec<(String, crate::store::Store, Vec<String>)> = vec![];
+        let mut skipped_count = 0usize;
         for id in &ids {
             let Some(key) = self.store.trash_top(id) else {
+                skipped_count += 1;
                 continue;
             };
             match writers.iter_mut().find(|(k, _, _)| *k == key) {
                 Some((_, _, v)) => v.push(id.clone()),
-                None => {
-                    if let Some(w) = self.store.top_writer(&key) {
-                        writers.push((key, w, vec![id.clone()]));
-                    }
-                }
+                None => match self.store.top_writer(&key) {
+                    Some(w) => writers.push((key, w, vec![id.clone()])),
+                    None => skipped_count += 1,
+                },
             }
         }
+        let queued: std::collections::HashSet<String> = writers
+            .iter()
+            .flat_map(|(_, _, v)| v.iter().cloned())
+            .collect();
+        let skipped_msg = (skipped_count > 0).then(|| {
+            crate::localized_count!(
+                skipped_count,
+                "{skipped_count} 个回收站条目找不到所属文件夹，没有删除",
+                "{skipped_count} trash entry could not be found and was not deleted",
+                "{skipped_count} trash entries could not be found and were not deleted"
+            )
+        });
         let task = cx.background_executor().spawn(async move {
             let (mut errors, mut lists, mut warnings) = (vec![], vec![], vec![]);
             for (key, mut writer, gone) in writers {
@@ -819,9 +844,9 @@ impl Workspace {
             }
             (PurgedTrash { errors }, ListedTrash { lists, warnings })
         });
-        // The rows go now; the 回收站 read back afterwards replaces this.
-        let ids: std::collections::HashSet<String> = ids.into_iter().collect();
-        self.trash.retain(|t| !ids.contains(&t.id));
+        // The queued rows go now; the 回收站 read back afterwards replaces this.
+        // A skipped id's row stays until a later pass can delete it (A07-05).
+        self.trash.retain(|t| !queued.contains(&t.id));
         self.trash_menu = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -832,6 +857,9 @@ impl Workspace {
                     w.trash = w.store.merge_trash(&key, trash);
                 }
                 let mut errors = done.errors;
+                if let Some(msg) = skipped_msg {
+                    errors.push(msg);
+                }
                 errors.extend(
                     listed
                         .warnings

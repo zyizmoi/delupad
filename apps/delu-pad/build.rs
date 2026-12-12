@@ -21,16 +21,36 @@ fn main() {
         .collect();
     embed("assets", "assets.rs", &skip);
     // The Android cdylib (src/android_lib.rs) is main.rs minus its crate attributes.
+    // Mirrored into OUT_DIR (A05-05/X01-09): a read-only source tree builds, and
+    // concurrent builds with different features cannot overwrite each other's
+    // copy. The mirror keeps `mod x;` resolution (nested modules included)
+    // and relative `include_bytes!` (`../demo`) identical to the source tree.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR");
+        let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+        let manifest = Path::new(&manifest_dir);
+        let mirror = Path::new(&out_dir).join("mirror");
+        mirror_tree(&manifest.join("src"), &mirror.join("src"), true);
+        // `../demo`, `../assets`, `../packaging` and `../../../tools` relative
+        // includes resolve through these links exactly as from `src/`.
+        mirror_tree(&manifest.join("demo"), &mirror.join("demo"), false);
+        mirror_tree(&manifest.join("assets"), &mirror.join("assets"), false);
+        mirror_tree(
+            &manifest.join("packaging"),
+            &mirror.join("packaging"),
+            false,
+        );
+        link_or_copy(
+            &manifest.join("../../tools"),
+            &Path::new(&out_dir).join("../tools"),
+        );
         let main = std::fs::read_to_string("src/main.rs").expect("src/main.rs");
         let body: String = main
             .lines()
             .filter(|l| !l.starts_with("#!["))
             .map(|l| format!("{l}\n"))
             .collect();
-        // Written beside the sources (git-ignored): `mod x;` paths resolve from the including file.
-        let out = Path::new("src/main_android.rs");
-        std::fs::write(out, body).expect("main_android.rs");
+        std::fs::write(mirror.join("src/main_android.rs"), body).expect("main_android.rs");
         println!("cargo:rerun-if-changed=src/main.rs");
     }
     // The personal builds (feature `personal`): the provider key arrives in a file named by
@@ -241,6 +261,73 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
                 .to_string_lossy()
                 .replace('\\', "/");
             out.push((rel, p.to_string_lossy().into_owned()));
+        }
+    }
+}
+
+/// Mirrors `from` at `to` for the Android copy: symlinks on Unix (the hosts
+/// that build Android here), copies elsewhere. With `per_entry`, `to` is a
+/// real directory of links (so the generated `main_android.rs` can sit
+/// beside them); otherwise `to` is one link/copy of the whole tree.
+fn mirror_tree(from: &Path, to: &Path, per_entry: bool) {
+    if !per_entry {
+        link_or_copy(from, to);
+        return;
+    }
+    std::fs::create_dir_all(to).expect("mirror dir");
+    for e in std::fs::read_dir(from).expect("mirror read_dir").flatten() {
+        if e.file_name() != "main_android.rs" {
+            link_or_copy(&e.path(), &to.join(e.file_name()));
+        }
+    }
+}
+
+fn link_or_copy(from: &Path, to: &Path) {
+    #[cfg(unix)]
+    {
+        // A stale copy from an older mirror scheme is replaced by the link;
+        // an existing link already points at the live source.
+        match to.symlink_metadata() {
+            Ok(md) if md.file_type().is_symlink() => return,
+            Ok(_) => {
+                if to.is_dir() {
+                    std::fs::remove_dir_all(to).expect("mirror stale dir");
+                } else {
+                    std::fs::remove_file(to).expect("mirror stale file");
+                }
+            }
+            Err(_) => {}
+        }
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).expect("mirror parent");
+        }
+        std::os::unix::fs::symlink(from, to).expect("mirror symlink");
+    }
+    #[cfg(not(unix))]
+    {
+        if from.is_dir() {
+            copy_tree(from, to);
+        } else {
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).expect("mirror parent");
+            }
+            std::fs::copy(from, to).expect("mirror copy");
+        }
+    }
+}
+
+/// Copies `from`'s tree into `to` (the non-Unix mirror fallback).
+#[cfg_attr(unix, allow(dead_code, reason = "non-Unix fallback"))]
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("mirror dir");
+    for e in std::fs::read_dir(from).expect("mirror read_dir").flatten() {
+        let p = e.path();
+        let dst = to.join(e.file_name());
+        if p.is_dir() {
+            copy_tree(&p, &dst);
+        } else if e.file_name() != "main_android.rs" {
+            std::fs::copy(&p, &dst).expect("mirror copy");
+            println!("cargo:rerun-if-changed={}", p.display());
         }
     }
 }

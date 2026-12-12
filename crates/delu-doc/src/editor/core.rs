@@ -248,7 +248,7 @@ pub fn container_mut<'a>(
         return Some((blocks, i));
     }
     let parent = block_at_mut(blocks, &path[..path.len() - 1])?;
-    match *path.last().unwrap() {
+    match *path.last()? {
         Seg::Child(k) => Some((&mut parent.children, k)),
         Seg::Cell(r, c, k) => match &mut parent.kind {
             BlockKind::Table(t) => Some((&mut t.rows.get_mut(r)?.get_mut(c)?.blocks, k)),
@@ -342,7 +342,10 @@ pub fn units(doc: &Document) -> Vec<Unit> {
     out
 }
 
+/// The grapheme start before `offset`. An offset past the end or inside a
+/// character is first floored to a character edge, so this never panics.
 pub fn prev_grapheme(s: &str, offset: usize) -> usize {
+    let offset = s.floor_char_boundary(offset);
     s[..offset]
         .grapheme_indices(true)
         .next_back()
@@ -350,12 +353,55 @@ pub fn prev_grapheme(s: &str, offset: usize) -> usize {
         .unwrap_or(0)
 }
 
+/// The grapheme end after `offset`. An offset past the end or inside a
+/// character is first floored to a character edge, so this never panics.
 pub fn next_grapheme(s: &str, offset: usize) -> usize {
+    let offset = s.floor_char_boundary(offset);
     s[offset..]
         .graphemes(true)
         .next()
         .map(|g| offset + g.len())
         .unwrap_or(s.len())
+}
+
+/// `t` as title text: plain, on one line (line breaks become spaces), the
+/// way paste writes the title (C07-08).
+fn title_text(t: &RichText) -> RichText {
+    RichText::plain(t.plain_text().replace(['\r', '\n'], " "))
+}
+
+/// Every character of `s` with its case swapped (⌘⇧U, Vim `~`).
+pub(crate) fn swap_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_lowercase() {
+            out.extend(c.to_uppercase());
+        } else {
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
+/// `range` of `t` rebuilt run by run: `f` maps each run's text and marks,
+/// so a bold word or a link inside the range keeps its own marks (C07-05).
+fn remap_runs(
+    t: &RichText,
+    range: &Range<usize>,
+    mut f: impl FnMut(&str, &Marks) -> (String, Marks),
+) -> RichText {
+    let mut out = RichText::default();
+    for (r, m) in t.spans() {
+        let (s, e) = (r.start.max(range.start), r.end.min(range.end));
+        let Some(part) = t.text.get(s..e).filter(|p| !p.is_empty()) else {
+            continue;
+        };
+        let (text, marks) = f(part, m);
+        if !text.is_empty() {
+            out.push(&text, marks);
+        }
+    }
+    out
 }
 
 pub fn prev_word(s: &str, offset: usize) -> usize {
@@ -416,7 +462,9 @@ struct Snapshot {
 const UNDO_STEPS: usize = 500;
 /// … and roughly this much memory (every step is a whole document), but
 /// never fewer than `UNDO_MIN_STEPS` steps however long the document.
-const UNDO_BYTES: usize = 256 << 20;
+/// 32 MiB keeps a long session in a large note well inside the app's memory
+/// budget (X04-12); short notes still get the full `UNDO_STEPS`.
+const UNDO_BYTES: usize = 32 << 20;
 const UNDO_MIN_STEPS: usize = 20;
 
 fn doc_bytes(doc: &Document) -> usize {
@@ -619,6 +667,10 @@ pub struct MoveFrame {
     pub selection: (Pos, Pos),
     /// The one old-to-new map the preview and the sidecar write share.
     pub map: MoveMap,
+    /// [`Core::generation`] when the frame was planned. An edit, undo or
+    /// fold since then makes the frame stale: committing it would overwrite
+    /// that change, so [`Core::commit_move_frame`] refuses it (A02-01).
+    pub generation: u64,
 }
 
 /// One substitution in a [`MoveFrame`].
@@ -993,7 +1045,15 @@ impl Core {
         let Some(len) = self.text_of(p.block).map(|t| t.len()) else {
             return false;
         };
-        let p = Pos::new(p.block, p.offset.min(len));
+        // A caret never sits inside a character: the multi-caret edits slice
+        // the text at it (C07-01).
+        let Some(offset) = self
+            .text_of(p.block)
+            .map(|t| t.text.floor_char_boundary(p.offset))
+        else {
+            return false;
+        };
+        let p = Pos::new(p.block, offset.min(len));
         let new = Selection::caret(p);
         if self.sel.is_collapsed() && new.anchor == self.sel.head {
             return false;
@@ -1078,26 +1138,40 @@ impl Core {
             return false;
         };
         let (line, line_start, _) = line_at(&text, head.offset);
-        let column = head.offset.saturating_sub(line_start);
+        // The column is counted in characters, not bytes: a byte column
+        // applied to another line can land inside a character (C07-01).
+        let column = text
+            .get(line_start..text.floor_char_boundary(head.offset))
+            .map_or(0, |s| s.chars().count());
+        let at_column = |t: &str, (start, end): (usize, usize)| {
+            start
+                + t.get(start..end)
+                    .map_or(0, |l| char_column_offset(l, column))
+        };
         let target = if down {
             if line + 1 < line_count(&text) {
-                let (start, end) = nth_line(&text, line + 1);
-                Some(Pos::new(head.block, start + column.min(end - start)))
+                Some(Pos::new(
+                    head.block,
+                    at_column(&text, nth_line(&text, line + 1)),
+                ))
             } else {
                 self.adjacent_text_block(head.block, true).and_then(|id| {
-                    let t = self.text_of(id)?.text.clone();
-                    let first_end = nth_line(&t, 0).1;
-                    Some(Pos::new(id, column.min(first_end)))
+                    let t = &self.text_of(id)?.text;
+                    Some(Pos::new(id, at_column(t, nth_line(t, 0))))
                 })
             }
         } else if line > 0 {
-            let (start, end) = nth_line(&text, line - 1);
-            Some(Pos::new(head.block, start + column.min(end - start)))
+            Some(Pos::new(
+                head.block,
+                at_column(&text, nth_line(&text, line - 1)),
+            ))
         } else {
             self.adjacent_text_block(head.block, false).and_then(|id| {
-                let t = self.text_of(id)?.text.clone();
-                let (start, end) = nth_line(&t, line_count(&t) - 1);
-                Some(Pos::new(id, start + column.min(end - start)))
+                let t = &self.text_of(id)?.text;
+                Some(Pos::new(
+                    id,
+                    at_column(t, nth_line(t, line_count(t).saturating_sub(1))),
+                ))
             })
         };
         target.is_some_and(|p| self.add_caret(p))
@@ -1599,7 +1673,8 @@ impl Core {
         if s.block == e.block {
             return self
                 .text_of(s.block)
-                .map(|t| t.text[s.offset..e.offset].to_string())
+                .and_then(|t| t.text.get(s.offset..e.offset))
+                .map(str::to_string)
                 .unwrap_or_default();
         }
         let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
@@ -1620,7 +1695,11 @@ impl Core {
             if wrote {
                 out.push('\n');
             }
-            out.push_str(&t.text[a.min(t.len())..b.min(t.len())]);
+            out.push_str(
+                t.text
+                    .get(a.min(t.len())..b.min(t.len()))
+                    .unwrap_or_default(),
+            );
             wrote = true;
         }
         out
@@ -1674,7 +1753,14 @@ impl Core {
             Some((k, t, b)) if k == kind && kind != EditKind::Other && b == block
                 && (kind == EditKind::Equation || now.duration_since(t) < Duration::from_millis(700))
         );
-        if !coalesce && self.group.0 != Some(true) {
+        // A step whose state is the one already on top would undo to the same
+        // document: a caller that checkpoints and then calls an edit that
+        // checkpoints again (a link's text, Vim `~`) opens one step, not two
+        // (A03-15, C07-03).
+        if !coalesce
+            && self.group.0 != Some(true)
+            && !self.undo.back().is_some_and(|s| s.doc == self.doc)
+        {
             self.push_undo(Snapshot::new(
                 self.doc.clone(),
                 self.sel,
@@ -1851,6 +1937,12 @@ impl Core {
         self.last_edit = None;
     }
 
+    /// How many undo steps the history holds (the fuzzer's one-undo check).
+    #[cfg(test)]
+    pub(crate) fn undo_len(&self) -> usize {
+        self.undo.len()
+    }
+
     fn push_undo(&mut self, s: Snapshot) {
         self.undo.push_back(std::sync::Arc::new(s));
         let mut total: usize = self.undo.iter().map(|s| s.bytes).sum();
@@ -2001,6 +2093,18 @@ impl Core {
             anchor: fix(self, self.sel.anchor),
             head: fix(self, self.sel.head),
         };
+        // A secondary caret an edit left past its block's end, inside a
+        // character or in a block that is gone is dropped: the multi-caret
+        // edits slice the text at it (C07-09).
+        let valid = |core: &Core, p: Pos| {
+            core.text_of(p.block)
+                .is_some_and(|t| t.text.is_char_boundary(p.offset))
+        };
+        let extras = std::mem::take(&mut self.extras);
+        self.extras = extras
+            .into_iter()
+            .filter(|s| valid(self, s.anchor) && valid(self, s.head))
+            .collect();
         // A text selection stays inside one table cell or outside tables (an undo can bring back
         // one that crossed: its blocks have moved since); then it is the caret where its head is.
         let scope = |id: BlockId| us.iter().find(|u| u.id == id).map(|u| u.scope);
@@ -2124,10 +2228,17 @@ impl Core {
             return s;
         }
         let us = self.units();
-        let si = self.unit_index(&us, s.block).unwrap_or(0);
-        let ei = self.unit_index(&us, e.block).unwrap_or(0);
-        let start_unit = us[si];
-        let end_unit = us[ei];
+        // Both ends must be visible units; one hidden or gone leaves the
+        // document as it is rather than slicing a reversed range (C07-11).
+        let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
+        else {
+            self.sel = Selection::caret(s);
+            return s;
+        };
+        let (Some(&start_unit), Some(&end_unit)) = (us.get(si), us.get(ei)) else {
+            self.sel = Selection::caret(s);
+            return s;
+        };
         // Tail of the end block survives and joins the start block.
         let tail = if end_unit.text {
             self.text_of(e.block)
@@ -2136,9 +2247,17 @@ impl Core {
         } else {
             RichText::default()
         };
-        let middle: Vec<BlockId> = us[si + 1..ei].iter().map(|u| u.id).collect();
+        let middle: Vec<BlockId> = us
+            .get(si + 1..ei)
+            .unwrap_or_default()
+            .iter()
+            .map(|u| u.id)
+            .collect();
         if start_unit.text {
-            let tail = if self.is_code(s.block) {
+            let tail = if s.block == TITLE {
+                // The title is one plain line (C07-08).
+                title_text(&tail)
+            } else if self.is_code(s.block) {
                 RichText::plain(tail.plain_text())
             } else {
                 tail
@@ -2198,7 +2317,13 @@ impl Core {
         let us = self.units();
         let si = self.unit_index(&us, s.block).unwrap_or(0);
         let ei = self.unit_index(&us, e.block).unwrap_or(0);
-        let middle: Vec<BlockId> = us[si + 1..ei].iter().map(|u| u.id).collect();
+        // A missing end gives an empty middle, not a reversed slice (C07-11).
+        let middle: Vec<BlockId> = us
+            .get(si + 1..ei)
+            .unwrap_or_default()
+            .iter()
+            .map(|u| u.id)
+            .collect();
         let start = if let Some(t) = self.text_mut(s.block) {
             let at = s.offset.min(t.len());
             t.replace(at..t.len(), &RichText::default());
@@ -2234,7 +2359,9 @@ impl Core {
             .get(i.wrapping_sub(1))
             .filter(|u| u.text && u.scope == in_scope && u.id != TITLE)
             .map(|u| u.id);
-        let (list, k) = container_mut(&mut self.doc.blocks, &p).unwrap();
+        let Some((list, k)) = container_mut(&mut self.doc.blocks, &p) else {
+            return self.sel.head;
+        };
         let pos = if let Some(n) = next.or(prev) {
             list.remove(k);
             if Some(n) == next {
@@ -2645,13 +2772,24 @@ impl Core {
             }
         }
         for block in &blocks {
-            if !old_ids.contains(&block.id) {
-                edits.push(FrameEdit::InsertAfter {
-                    after: anchor,
-                    blocks: vec![block.clone()],
-                });
-                anchor = block.id;
+            if old_ids.contains(&block.id) {
+                continue;
             }
+            if self.block(block.id).is_some() {
+                // A block between the source and the target that the move
+                // does not touch stays where it is. Inserting it again left
+                // it in the note twice (a duplicate id).
+                edits.push(FrameEdit::Replace {
+                    id: block.id,
+                    block: block.clone(),
+                });
+                continue;
+            }
+            edits.push(FrameEdit::InsertAfter {
+                after: anchor,
+                blocks: vec![block.clone()],
+            });
+            anchor = block.id;
         }
         fn common_prefix(a: &str, b: &str, limit: usize) -> usize {
             let mut at = 0;
@@ -2732,6 +2870,7 @@ impl Core {
         let stable = preview.stable;
         let carried = preview.carried;
         Some(MoveFrame {
+            generation: self.generation,
             blocks,
             stable,
             edits,
@@ -2746,9 +2885,18 @@ impl Core {
 
     /// Commit exactly the stored frame. No second hit test and no recomputed
     /// move: the value the writer saw while held is the value saved.
+    ///
+    /// A frame planned before the document last changed (typing, Backspace
+    /// or undo while the button is held) commits nothing and returns `None`,
+    /// so the caller cancels the drag rather than undoing that edit (A02-01).
     pub fn commit_move_frame(&mut self, frame: &MoveFrame) -> Option<(Pos, Pos)> {
-        self.checkpoint(EditKind::Other);
-        self.break_coalescing();
+        if frame.generation != self.generation {
+            return None;
+        }
+        // Applied to the document first and checked: a frame that would
+        // leave a block twice (a nested source, found by the fuzzer) is
+        // refused whole, and the drop cancels instead of corrupting the note.
+        let saved = self.doc.clone();
         for edit in &frame.edits {
             match edit {
                 FrameEdit::Replace { id, block } => {
@@ -2762,6 +2910,18 @@ impl Core {
                 }
             }
         }
+        let mut seen = HashSet::default();
+        let mut unique = true;
+        self.doc.for_each_block(|b| unique &= seen.insert(b.id));
+        if !unique {
+            self.doc = saved;
+            return None;
+        }
+        // The undo step holds the document before the move.
+        let moved = std::mem::replace(&mut self.doc, saved);
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        self.doc = moved;
         self.sel = Selection {
             anchor: frame.selection.0,
             head: frame.selection.1,
@@ -3018,7 +3178,9 @@ impl Core {
         let start = at - before_spaces;
         let end = at + after_spaces;
         let marks = self.text_of(id).map(|t| t.marks_at(at)).unwrap_or_default();
-        let t = self.text_mut(id).expect("the block was just read");
+        let Some(t) = self.text_mut(id) else {
+            return 0;
+        };
         t.replace(start..end, &RichText::default());
         if want {
             t.insert_plain(start, " ", marks);
@@ -3676,15 +3838,10 @@ impl Core {
             let Some(t) = self.text_of(id) else {
                 return false;
             };
-            let old = &t.text[range.clone()];
-            let mut new = String::with_capacity(old.len());
-            for c in old.chars() {
-                if c.is_lowercase() {
-                    new.extend(c.to_uppercase());
-                } else {
-                    new.extend(c.to_lowercase());
-                }
-            }
+            let Some(old) = t.text.get(range.clone()) else {
+                return false;
+            };
+            let new = swap_case(old);
             if new != old {
                 edits.push((id, range, new));
             }
@@ -3695,16 +3852,8 @@ impl Core {
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
         // In a block's reverse order, though one range per block is the norm.
-        for (id, range, new) in edits.iter().rev() {
-            let marks = self
-                .text_of(*id)
-                .map(|t| t.marks_at(range.start))
-                .unwrap_or_default();
-            let mut ins = RichText::default();
-            ins.push(new, marks);
-            if let Some(t) = self.text_mut(*id) {
-                t.replace(range.clone(), &ins);
-            }
+        for (id, range, _) in edits.iter().rev() {
+            self.remap_in_block_now(*id, range.clone(), |s, m| (swap_case(s), m.clone()));
         }
         let map = |p: Pos| {
             for (id, range, new) in &edits {
@@ -4217,13 +4366,15 @@ impl Core {
         let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
         for sel in list {
             let (id, lo, hi) = Self::single_block_range(sel);
-            let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            // Borrowed, not cloned: one copy of a long block per caret
+            // made many-caret edits slow (C07-07).
+            let Some(prev) = self.text_of(id).map(|t| prev_grapheme(&t.text, lo)) else {
                 continue;
             };
             let (start, end) = if lo < hi {
                 (lo, hi)
             } else if lo > 0 {
-                (prev_grapheme(&text, lo), lo)
+                (prev, lo)
             } else {
                 carets.push((sel, Pos::new(id, 0)));
                 continue;
@@ -4261,13 +4412,16 @@ impl Core {
         let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
         for sel in list {
             let (id, lo, hi) = Self::single_block_range(sel);
-            let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            let Some((len, next)) = self
+                .text_of(id)
+                .map(|t| (t.len(), next_grapheme(&t.text, hi)))
+            else {
                 continue;
             };
             let (start, end) = if hi > lo {
                 (lo, hi)
-            } else if hi < text.len() {
-                (hi, next_grapheme(&text, hi))
+            } else if hi < len {
+                (hi, next)
             } else {
                 carets.push((sel, Pos::new(id, hi)));
                 continue;
@@ -4292,9 +4446,31 @@ impl Core {
         self.replace_in_block_now(id, range, s);
     }
 
+    /// Rewrite `range` of block `id` run by run, after the caller took the
+    /// undo snapshot: `f` maps each run's text and marks, so marks inside the
+    /// range survive (toggle case, Vim `~` and `r`). Inline objects pass
+    /// through `f` like any run. Returns the rewritten range's new length.
+    pub(crate) fn remap_in_block_now(
+        &mut self,
+        id: BlockId,
+        range: Range<usize>,
+        f: impl FnMut(&str, &Marks) -> (String, Marks),
+    ) -> usize {
+        let Some(t) = self.text_mut(id) else {
+            return 0;
+        };
+        let e = t.text.floor_char_boundary(range.end);
+        let range = t.text.floor_char_boundary(range.start).min(e)..e;
+        let new = remap_runs(t, &range, f);
+        let len = new.len();
+        t.replace(range, &new);
+        len
+    }
+
     /// [`Self::replace_in_block`] after its caller took the undo snapshot: the edit lands in
-    /// the step just opened rather than starting one of its own.
-    fn replace_in_block_now(&mut self, id: BlockId, range: Range<usize>, s: &str) {
+    /// the step just opened rather than starting one of its own (a link's text
+    /// change, A03-15).
+    pub fn replace_in_block_now(&mut self, id: BlockId, range: Range<usize>, s: &str) {
         let marks = self
             .text_of(id)
             .map(|t| t.marks_at(range.start))
@@ -4610,8 +4786,11 @@ impl Core {
             let first_empty = self.doc.blocks.first().is_some_and(|b| {
                 matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
             });
-            if tail.is_empty() && first_empty {
-                self.sel = Selection::caret(Pos::new(first.unwrap(), 0));
+            if tail.is_empty()
+                && first_empty
+                && let Some(first) = first
+            {
+                self.sel = Selection::caret(Pos::new(first, 0));
             } else {
                 let b = Block::new(BlockKind::Text, tail);
                 let id = b.id;
@@ -4644,9 +4823,9 @@ impl Core {
                 .take_while(|c| *c == ' ' || *c == '\t')
                 .collect();
             let ins = format!("\n{indent}");
-            self.text_mut(p.block)
-                .unwrap()
-                .insert_plain(p.offset, &ins, Marks::default());
+            if let Some(t) = self.text_mut(p.block) {
+                t.insert_plain(p.offset, &ins, Marks::default());
+            }
             self.sel = Selection::caret(Pos::new(p.block, p.offset + ins.len()));
             return;
         }
@@ -4656,7 +4835,9 @@ impl Core {
             if self.parent_is_text_block(p.block) {
                 self.outdent_one(p.block);
             } else {
-                self.block_mut(p.block).unwrap().kind = BlockKind::Text;
+                if let Some(v) = self.block_mut(p.block) {
+                    v.kind = BlockKind::Text;
+                }
             }
             self.sel = Selection::caret(Pos::new(p.block, 0));
             return;
@@ -4668,7 +4849,9 @@ impl Core {
                 && parent.children.last().map(|c| c.id) == Some(p.block)
             {
                 if parent.children.len() > 1 {
-                    let b = self.remove_subtree(p.block).unwrap();
+                    let Some(b) = self.remove_subtree(p.block) else {
+                        return;
+                    };
                     self.insert_after(parent.id, b);
                     self.sel = Selection::caret(Pos::new(p.block, 0));
                 } else {
@@ -4712,7 +4895,9 @@ impl Core {
             self.sel = Selection::caret(Pos::new(p.block, 0));
             return;
         }
-        let tail = self.text_mut(p.block).unwrap().split_off(p.offset);
+        let Some(tail) = self.text_mut(p.block).map(|v| v.split_off(p.offset)) else {
+            return;
+        };
         let mut nb = Block::new(
             if tail.is_empty() {
                 new_kind
@@ -4729,7 +4914,9 @@ impl Core {
         let has_kids = !block.children.is_empty() && !block.folded;
         if has_kids {
             // New item becomes the first child, like an outliner.
-            self.block_mut(p.block).unwrap().children.insert(0, nb);
+            if let Some(v) = self.block_mut(p.block) {
+                v.children.insert(0, nb);
+            }
         } else {
             // A folded heading keeps its section: the new block goes below it.
             let after = self.fold_end(p.block);
@@ -4759,7 +4946,9 @@ impl Core {
         let p = self.sel.head;
         if p.offset > 0 {
             self.checkpoint(EditKind::Delete);
-            let t = self.text_mut(p.block).unwrap();
+            let Some(t) = self.text_mut(p.block) else {
+                return;
+            };
             let start = prev_grapheme(&t.text, p.offset);
             t.replace(start..p.offset, &RichText::default());
             self.sel = Selection::caret(Pos::new(p.block, start));
@@ -4813,14 +5002,18 @@ impl Core {
         match block.kind {
             BlockKind::Text => {}
             BlockKind::Code { .. } => {
-                if block.text.is_empty() {
-                    self.block_mut(p.block).unwrap().kind = BlockKind::Text;
+                if block.text.is_empty()
+                    && let Some(v) = self.block_mut(p.block)
+                {
+                    v.kind = BlockKind::Text;
                 }
                 return;
             }
             _ => {
                 // Non-text block at offset 0 first degrades to a paragraph.
-                let b = self.block_mut(p.block).unwrap();
+                let Some(b) = self.block_mut(p.block) else {
+                    return;
+                };
                 b.kind = BlockKind::Text;
                 return;
             }
@@ -4832,8 +5025,12 @@ impl Core {
         }
         // First paragraph in a quote/callout: lift it out.
         if self.first_in_quote(p.block) {
-            let parent = self.parent_of(p.block).unwrap().id;
-            let b = self.remove_subtree(p.block).unwrap();
+            let Some(parent) = self.parent_of(p.block).map(|v| v.id) else {
+                return;
+            };
+            let Some(b) = self.remove_subtree(p.block) else {
+                return;
+            };
             self.insert_before(parent, b);
             self.normalize();
             return;
@@ -4871,7 +5068,9 @@ impl Core {
                     .is_some_and(|b| b.children.is_empty() && matches!(b.kind, BlockKind::Text))
             {
                 let table = self.table_scope_at(&p);
-                *p.last_mut().unwrap() = Seg::Cell(r, c, 1);
+                if let Some(seg) = p.last_mut() {
+                    *seg = Seg::Cell(r, c, 1);
+                }
                 match block_at(&self.doc.blocks, &p).map(|b| (b.id, b.kind.has_text())) {
                     Some((next, true)) => {
                         self.remove_subtree(id);
@@ -4928,12 +5127,21 @@ impl Core {
             return;
         }
         let text = self.text_of(id).cloned().unwrap_or_default();
+        // Into the title (backspace_to_title) only plain text on one line goes (C07-08).
+        let text = if prev.id == TITLE {
+            title_text(&text)
+        } else {
+            text
+        };
         let kids = self
             .block_mut(id)
             .map(|b| std::mem::take(&mut b.children))
             .unwrap_or_default();
         let at = self.len_of(prev.id);
-        self.text_mut(prev.id).unwrap().append(&text);
+        let Some(pt) = self.text_mut(prev.id) else {
+            return;
+        };
+        pt.append(&text);
         self.remove_subtree(id);
         match self.block_mut(prev.id) {
             Some(pb) if pb.kind.nests() => pb.children.extend(kids),
@@ -4965,7 +5173,9 @@ impl Core {
         };
         if p.offset < len {
             self.checkpoint(EditKind::Delete);
-            let t = self.text_mut(p.block).unwrap();
+            let Some(t) = self.text_mut(p.block) else {
+                return;
+            };
             let end = next_grapheme(&t.text, p.offset);
             t.replace(p.offset..end, &RichText::default());
             return;
@@ -5028,7 +5238,9 @@ impl Core {
     pub fn delete_word_back(&mut self) {
         let p = self.sel.head;
         if self.sel.is_collapsed() && p.offset > 0 {
-            let t = &self.text_of(p.block).unwrap().text;
+            let Some(t) = self.text_of(p.block).map(|v| &v.text) else {
+                return;
+            };
             self.sel.anchor = Pos::new(p.block, prev_word(t, p.offset));
         }
         self.backspace();
@@ -5063,7 +5275,10 @@ impl Core {
 
     pub fn indent(&mut self) {
         let ids = self.selected_blocks();
-        if ids.is_empty() {
+        // A press that moves nothing opens no undo step and leaves the note
+        // clean (C07-03). Indenting one block never makes a later one
+        // indentable that was not, so checking the current tree is enough.
+        if !ids.iter().any(|id| self.can_indent(*id)) {
             return;
         }
         self.checkpoint(EditKind::Other);
@@ -5075,17 +5290,24 @@ impl Core {
     /// Whether Tab would nest `id` under its previous sibling.
     pub fn can_indent(&self, id: BlockId) -> bool {
         let Some(p) = self.path(id) else { return false };
-        let i = seg_index(*p.last().unwrap());
+        let Some(&last) = p.last() else {
+            return false;
+        };
+        let i = seg_index(last);
         if i == 0 {
             return false;
         }
         let mut prev_path = p.clone();
-        *prev_path.last_mut().unwrap() = with_index(*p.last().unwrap(), i - 1);
+        if let Some(seg) = prev_path.last_mut() {
+            *seg = with_index(last, i - 1);
+        }
         let Some(prev) = block_at(&self.doc.blocks, &prev_path) else {
             return false;
         };
         let can_parent = prev.kind.nests();
-        let me = block_at(&self.doc.blocks, &p).unwrap();
+        let Some(me) = block_at(&self.doc.blocks, &p) else {
+            return false;
+        };
         can_parent
             && !matches!(me.kind, BlockKind::Column { .. })
             && nest_depth(&p) < MAX_NEST_DEPTH
@@ -5105,12 +5327,17 @@ impl Core {
 
     fn indent_one(&mut self, id: BlockId) -> bool {
         let Some(p) = self.path(id) else { return false };
-        let i = seg_index(*p.last().unwrap());
+        let Some(&last) = p.last() else {
+            return false;
+        };
+        let i = seg_index(last);
         if i == 0 {
             return false;
         }
         let mut prev_path = p.clone();
-        *prev_path.last_mut().unwrap() = with_index(*p.last().unwrap(), i - 1);
+        if let Some(seg) = prev_path.last_mut() {
+            *seg = with_index(last, i - 1);
+        }
         let Some(prev) = block_at(&self.doc.blocks, &prev_path) else {
             return false;
         };
@@ -5123,22 +5350,29 @@ impl Core {
                 | BlockKind::Ordered { .. }
                 | BlockKind::Todo { .. }
         );
-        let me = block_at(&self.doc.blocks, &p).unwrap();
+        let Some(me) = block_at(&self.doc.blocks, &p) else {
+            return false;
+        };
         if !can_parent
             || matches!(me.kind, BlockKind::Column { .. })
             || nest_depth(&p) >= MAX_NEST_DEPTH
         {
             return false;
         }
-        let b = self.remove_subtree(id).unwrap();
-        let prev = block_at_mut(&mut self.doc.blocks, &prev_path).unwrap();
+        let Some(b) = self.remove_subtree(id) else {
+            return false;
+        };
+        let Some(prev) = block_at_mut(&mut self.doc.blocks, &prev_path) else {
+            return false;
+        };
         prev.children.push(b);
         true
     }
 
     pub fn outdent(&mut self) {
         let ids = self.selected_blocks();
-        if ids.is_empty() {
+        // As in indent: nothing to lift, no undo step (C07-03).
+        if !ids.iter().any(|id| self.can_outdent(*id)) {
             return;
         }
         self.checkpoint(EditKind::Other);
@@ -5160,8 +5394,13 @@ impl Core {
             return false;
         }
         let parent_id = parent.id;
-        let i = seg_index(*p.last().unwrap());
-        let pb = block_at_mut(&mut self.doc.blocks, pp).unwrap();
+        let Some(&last) = p.last() else {
+            return false;
+        };
+        let i = seg_index(last);
+        let Some(pb) = block_at_mut(&mut self.doc.blocks, pp) else {
+            return false;
+        };
         let mut b = pb.children.remove(i);
         let following: Vec<Block> = pb.children.drain(i..).collect();
         // They stay below it: as its children, or after it when it can't hold any (code).
@@ -5301,18 +5540,21 @@ impl Core {
                 l.len() == p.len()
                     && l[..l.len() - 1] == p[..p.len() - 1]
                     // (the next in the same list: a table's next cell is another)
-                    && with_index(*l.last().unwrap(), seg_index(*l.last().unwrap()) + 1) == *p.last().unwrap()
+                    && matches!((l.last(), p.last()), (Some(&a), Some(&b)) if with_index(a, seg_index(a) + 1) == b)
             });
-            if adjacent {
-                groups.last_mut().unwrap().push(id);
-            } else {
-                groups.push(vec![id]);
+            match groups.last_mut() {
+                Some(g) if adjacent => g.push(id),
+                _ => groups.push(vec![id]),
             }
             last = Some(p);
         }
         for g in groups {
-            let p = self.path(g[0]).unwrap();
-            let (list, i) = container_mut(&mut self.doc.blocks, &p).unwrap();
+            let Some(p) = self.path(g[0]) else {
+                return;
+            };
+            let Some((list, i)) = container_mut(&mut self.doc.blocks, &p) else {
+                return;
+            };
             let inner: Vec<Block> = list.drain(i..i + g.len()).collect();
             list.insert(
                 i,
@@ -5330,9 +5572,15 @@ impl Core {
         if !matches!(parent.kind, BlockKind::Quote | BlockKind::Callout { .. }) {
             return;
         }
-        let i = parent.children.iter().position(|c| c.id == id).unwrap();
-        let pp = self.path(parent.id).unwrap();
-        let (list, k) = container_mut(&mut self.doc.blocks, &pp).unwrap();
+        let Some(i) = parent.children.iter().position(|c| c.id == id) else {
+            return;
+        };
+        let Some(pp) = self.path(parent.id) else {
+            return;
+        };
+        let Some((list, k)) = container_mut(&mut self.doc.blocks, &pp) else {
+            return;
+        };
         let mut before = list.remove(k);
         let kind = before.kind.clone();
         let mut after_kids = before.children.split_off(i);
@@ -5363,7 +5611,9 @@ impl Core {
                     return;
                 }
                 let Some(p) = self.path(id) else { return };
-                let (list, i) = container_mut(&mut self.doc.blocks, &p).unwrap();
+                let Some((list, i)) = container_mut(&mut self.doc.blocks, &p) else {
+                    return;
+                };
                 let inner = list.remove(i);
                 let wrapper = Block::new(kind, RichText::default()).with_children(vec![inner]);
                 list.insert(i, wrapper);
@@ -5638,12 +5888,14 @@ impl Core {
             && self.block(at).is_some_and(|x| {
                 matches!(x.kind, BlockKind::Text) && x.text.is_empty() && x.children.is_empty()
             });
-        if replace {
-            let p = self.path(at).unwrap();
-            let (list, i) = container_mut(&mut self.doc.blocks, &p).unwrap();
-            list[i] = b;
-        } else {
-            self.insert_after(at, b);
+        let slot = if replace { self.path(at) } else { None };
+        match slot
+            .as_ref()
+            .and_then(|p| container_mut(&mut self.doc.blocks, p))
+            .and_then(|(list, i)| list.get_mut(i))
+        {
+            Some(old) => *old = b,
+            None => self.insert_after(at, b),
         }
         id
     }
@@ -5803,12 +6055,23 @@ impl Core {
         let column = self.parent_of(target).map(|b| b.id);
         let grid = column.and_then(|col| self.parent_of(col).map(|b| b.id));
         self.checkpoint(EditKind::Other);
-        let moved = self.remove_subtree(image).unwrap();
+        let Some(moved) = self.remove_subtree(image) else {
+            return false;
+        };
         let new_column = Block::new(BlockKind::Column { ratio: 0.5 }, RichText::default())
             .with_children(vec![moved]);
         if let (Some(grid), Some(column)) = (grid, column) {
-            let g = self.block_mut(grid).unwrap();
-            let at = g.children.iter().position(|c| c.id == column).unwrap() + usize::from(!before);
+            let Some(g) = self.block_mut(grid) else {
+                return false;
+            };
+            let Some(at) = g
+                .children
+                .iter()
+                .position(|c| c.id == column)
+                .map(|v| v + usize::from(!before))
+            else {
+                return false;
+            };
             let ratio = 1. / (g.children.len() as f32 + 1.);
             for col in &mut g.children {
                 if let BlockKind::Column { ratio: r } = &mut col.kind {
@@ -5820,7 +6083,9 @@ impl Core {
             g.children.insert(at, new_column);
         } else {
             let grid = Block::new(BlockKind::Grid, RichText::default());
-            let slot = self.block_mut(target).unwrap();
+            let Some(slot) = self.block_mut(target) else {
+                return false;
+            };
             let original = std::mem::replace(slot, grid);
             let old_column = Block::new(BlockKind::Column { ratio: 0.5 }, RichText::default())
                 .with_children(vec![original]);
@@ -5984,12 +6249,15 @@ impl Core {
         if targets.is_empty() {
             return;
         }
-        let all = targets
-            .iter()
-            .all(|(id, r)| self.text_of(*id).unwrap().all_marks(r.clone(), get));
+        let all = targets.iter().all(|(id, r)| {
+            self.text_of(*id)
+                .is_some_and(|t| t.all_marks(r.clone(), get))
+        });
         self.checkpoint(EditKind::Other);
         for (id, r) in targets {
-            self.text_mut(id).unwrap().update_marks(r, |m| set(m, !all));
+            if let Some(v) = self.text_mut(id) {
+                v.update_marks(r, |m| set(m, !all));
+            }
         }
     }
 
@@ -6007,7 +6275,9 @@ impl Core {
         }
         self.checkpoint(EditKind::Other);
         for (id, r) in targets {
-            self.text_mut(id).unwrap().update_marks(r, f);
+            if let Some(v) = self.text_mut(id) {
+                v.update_marks(r, f);
+            }
         }
     }
 
@@ -6269,7 +6539,9 @@ impl Core {
         };
         let (s, e) = if a <= h { (a, h) } else { (h, a) };
         let all = self.block_order(false);
-        let first = all.iter().position(|x| *x == vis[s]).unwrap();
+        let Some(first) = all.iter().position(|x| *x == vis[s]) else {
+            return Vec::new();
+        };
         // Extend the end over anything hidden behind the last visible block.
         let next_vis = vis
             .get(e + 1)
@@ -6277,7 +6549,9 @@ impl Core {
             .unwrap_or(all.len());
         let paths = path_index(&self.doc.blocks);
         let last_path = &paths[&vis[e]];
-        let mut end = all.iter().position(|x| *x == vis[e]).unwrap();
+        let Some(mut end) = all.iter().position(|x| *x == vis[e]) else {
+            return Vec::new();
+        };
         while end + 1 < next_vis {
             // Only absorb hidden blocks; stop at anything outside the last
             // block's container (e.g. leaving a table cell).
@@ -6413,7 +6687,9 @@ impl Core {
                 base = n;
                 break;
             }
-            let anc = block_at(&self.doc.blocks, &p[..n]).unwrap();
+            let Some(anc) = block_at(&self.doc.blocks, &p[..n]) else {
+                return;
+            };
             if matches!(
                 anc.kind,
                 BlockKind::Callout { .. } | BlockKind::Column { .. } | BlockKind::Quote
@@ -6422,11 +6698,15 @@ impl Core {
                 break;
             }
         }
-        let top = block_at(&self.doc.blocks, &p[..=base]).unwrap().id;
+        let Some(top) = block_at(&self.doc.blocks, &p[..=base]).map(|v| v.id) else {
+            return;
+        };
         let siblings: Vec<BlockId> = match parent_path(&p[..=base]) {
             None => self.doc.blocks.iter().map(|b| b.id).collect(),
             Some(pp) => {
-                let parent = block_at(&self.doc.blocks, pp).unwrap();
+                let Some(parent) = block_at(&self.doc.blocks, pp) else {
+                    return;
+                };
                 match (p[base], &parent.kind) {
                     (Seg::Cell(r, c, _), BlockKind::Table(t)) => {
                         t.rows[r][c].blocks.iter().map(|b| b.id).collect()
@@ -6436,9 +6716,12 @@ impl Core {
             }
         };
         let edge = if down {
-            *siblings.last().unwrap()
+            siblings.last().copied()
         } else {
-            siblings[0]
+            siblings.first().copied()
+        };
+        let Some(edge) = edge else {
+            return;
         };
         self.select_range(top, edge);
     }
@@ -6587,14 +6870,18 @@ impl Core {
     fn stop_chain(&self, path: &[Seg]) -> Vec<Stop> {
         let mut out = vec![];
         for n in (1..=path.len()).rev() {
-            let b = block_at(&self.doc.blocks, &path[..n]).unwrap();
+            let Some(b) = block_at(&self.doc.blocks, &path[..n]) else {
+                return Vec::new();
+            };
             if matches!(b.kind, BlockKind::Table(_) | BlockKind::Callout { .. }) {
                 out.push(Stop::Block(b.id));
             }
             if n >= 2
                 && let Seg::Cell(r, c, _) = path[n - 1]
             {
-                let t = block_at(&self.doc.blocks, &path[..n - 1]).unwrap().id;
+                let Some(t) = block_at(&self.doc.blocks, &path[..n - 1]).map(|v| v.id) else {
+                    return Vec::new();
+                };
                 out.push(Stop::Cell(t, r, c));
             }
         }
@@ -6708,7 +6995,13 @@ impl Core {
         if !self.sel.is_collapsed() || !self.markdown_enabled(p.block) {
             return false;
         }
-        let prefix = self.text_of(p.block).unwrap().text[..p.offset].to_string();
+        let Some(prefix) = self
+            .text_of(p.block)
+            .and_then(|t| t.text.get(..p.offset))
+            .map(str::to_string)
+        else {
+            return false;
+        };
         let Some(kind) = self.block_trigger(p.block, &prefix, enter) else {
             return false;
         };
@@ -6716,7 +7009,9 @@ impl Core {
         // another, so the first ⌘Z restores the literal prefix.
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
-        let t = self.text_mut(p.block).unwrap();
+        let Some(t) = self.text_mut(p.block) else {
+            return false;
+        };
         t.replace(0..p.offset, &RichText::default());
         if matches!(kind, BlockKind::Quote) {
             self.wrap_blocks(&[p.block], kind);
@@ -6742,17 +7037,26 @@ impl Core {
             return false;
         }
         let in_callout = self.parent_kind_is(p.block, |k| matches!(k, BlockKind::Callout { .. }));
-        let text = &self.text_of(p.block).unwrap().text;
+        let Some(text) = self.text_of(p.block).map(|v| &v.text) else {
+            return false;
+        };
         let head = text[..p.offset].trim_end_matches(' ');
         if in_callout || !matches!(head, "---" | "***") {
             return false;
         }
-        let tail = self.text_mut(p.block).unwrap().split_off(p.offset);
+        // The snapshot comes before the cut, so one undo brings the tail back (C07-04).
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
+        let Some(tail) = self.text_mut(p.block).map(|t| t.split_off(p.offset)) else {
+            return false;
+        };
         let id = p.block;
-        let path = self.path(id).unwrap();
-        let (list, i) = container_mut(&mut self.doc.blocks, &path).unwrap();
+        let Some(path) = self.path(id) else {
+            return false;
+        };
+        let Some((list, i)) = container_mut(&mut self.doc.blocks, &path) else {
+            return false;
+        };
         let old = std::mem::replace(
             &mut list[i],
             Block::new(BlockKind::Divider, RichText::default()),
@@ -6802,9 +7106,9 @@ impl Core {
         };
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
-        self.text_mut(p.block)
-            .unwrap()
-            .update_marks(range, |m| m.link = Some(href.clone()));
+        if let Some(t) = self.text_mut(p.block) {
+            t.update_marks(range, |m| m.link = Some(href.clone()));
+        }
         true
     }
 
@@ -6831,7 +7135,9 @@ impl Core {
             return false;
         }
         self.checkpoint(EditKind::Typing);
-        crate::spacing::insert_spaces(self.text_mut(p.block).unwrap(), &gaps);
+        if let Some(t) = self.text_mut(p.block) {
+            crate::spacing::insert_spaces(t, &gaps);
+        }
         self.sel = Selection::caret(Pos::new(p.block, p.offset + gaps.len()));
         true
     }
@@ -6942,7 +7248,9 @@ impl Core {
                 continue;
             };
             let inner = &before[open + delim.len()..inner_end];
-            let dc = delim.chars().next().unwrap();
+            let Some(dc) = delim.chars().next() else {
+                return false;
+            };
             if inner.is_empty()
                 || inner.starts_with(char::is_whitespace)
                 || inner.starts_with(dc)
@@ -6976,12 +7284,16 @@ impl Core {
             core_inner.update_marks(0..len, set);
             self.checkpoint(EditKind::Other);
             self.break_coalescing();
-            let t = self.text_mut(p.block).unwrap();
+            let Some(t) = self.text_mut(p.block) else {
+                return false;
+            };
             t.replace(open..p.offset, &core_inner);
             let end = open + len;
             self.sel = Selection::caret(Pos::new(p.block, end));
             // Typing after the converted span continues unformatted.
-            let mut m = self.text_of(p.block).unwrap().marks_at(end);
+            let Some(mut m) = self.text_of(p.block).map(|v| v.marks_at(end)) else {
+                return false;
+            };
             m.bold = false;
             m.italic = false;
             m.underline = false;
@@ -7123,14 +7435,18 @@ impl Core {
     /// `range` of `block` (a `$` pair and what is between, which starts at
     /// `inner`) becomes an equation of `src`, as one undo step.
     fn make_equation(&mut self, block: BlockId, range: Range<usize>, inner: usize, src: String) {
-        let t = self.text_of(block).unwrap();
+        let Some(t) = self.text_of(block) else {
+            return;
+        };
         let mut marks = t.marks_at(inner);
         marks.inline = Some(crate::docxml::to_inline(InlineKind::Equation(src)));
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
         let mut ins = RichText::default();
         ins.push(EQUATION, marks);
-        self.text_mut(block).unwrap().replace(range, &ins);
+        if let Some(v) = self.text_mut(block) {
+            v.replace(range, &ins);
+        }
     }
 
     // ---- paste
@@ -7166,9 +7482,9 @@ impl Core {
             // starts the body.
             let first = blocks.remove(0);
             let text = first.text.plain_text().replace('\n', " ");
-            self.text_mut(TITLE)
-                .unwrap()
-                .insert_plain(p.offset, &text, Marks::default());
+            if let Some(t) = self.text_mut(TITLE) {
+                t.insert_plain(p.offset, &text, Marks::default());
+            }
             self.sel = Selection::caret(Pos::new(TITLE, p.offset + text.len()));
             let mut prev = TITLE;
             for b in blocks {
@@ -7203,7 +7519,7 @@ impl Core {
             let mut lines = vec![];
             flat(&blocks, 0, &mut lines);
             let text = lines.join("\n");
-            let t = self.text_mut(p.block).unwrap();
+            let t = self.text_mut(p.block)?;
             t.insert_plain(p.offset, &text, Marks::default());
             self.sel = Selection::caret(Pos::new(p.block, p.offset + text.len()));
             return Some((p, self.sel.head));
@@ -7222,7 +7538,7 @@ impl Core {
             // Caret on an atomic block: insert after it.
             let first = blocks.first().map(|b| b.id)?;
             let mut prev = p.block;
-            let last = blocks.last().unwrap().id;
+            let last = blocks.last().map(|v| v.id)?;
             for b in blocks {
                 let id = b.id;
                 self.insert_after(prev, b);
@@ -7233,14 +7549,14 @@ impl Core {
             let (start, end) = self.inserted_selection(Pos::new(first, 0), self.sel.head);
             return Some((start, end));
         };
-        let tail = self.text_mut(p.block).unwrap().split_off(p.offset);
+        let tail = self.text_mut(p.block).map(|v| v.split_off(p.offset))?;
         // First block merges into the head.
         let plain_head = is_plain(&blocks[0]);
         let block_start = (!plain_head).then(|| Pos::new(blocks[0].id, 0));
         let mut caret = Pos::new(p.block, p.offset);
         if plain_head {
             let first = blocks.remove(0);
-            let t = self.text_mut(p.block).unwrap();
+            let t = self.text_mut(p.block)?;
             t.append(&first.text);
             caret = Pos::new(p.block, t.len());
         }
@@ -7260,7 +7576,9 @@ impl Core {
                 .is_some_and(|b| b.kind.has_text() && !matches!(b.kind, BlockKind::Code { .. }));
             if last_is_text {
                 let len = self.len_of(last);
-                self.text_mut(last).unwrap().append(&tail);
+                if let Some(v) = self.text_mut(last) {
+                    v.append(&tail);
+                }
                 caret = Pos::new(last, len);
                 // Pasting a non-text first block into an empty paragraph replaces it.
                 if head_empty && matches!(cur.kind, BlockKind::Text) && cur.children.is_empty() {
@@ -7280,7 +7598,9 @@ impl Core {
                 return Some((start, end));
             }
         } else {
-            self.text_mut(p.block).unwrap().append(&tail);
+            if let Some(v) = self.text_mut(p.block) {
+                v.append(&tail);
+            }
         }
         self.normalize();
         self.sel = Selection::caret(caret);
@@ -7486,6 +7806,14 @@ enum Seam {
 }
 
 /// The number of lines in `text` (`\n` soft breaks).
+/// The byte offset of character `column` in `line`, or its end when the
+/// line is shorter.
+fn char_column_offset(line: &str, column: usize) -> usize {
+    line.char_indices()
+        .nth(column)
+        .map_or(line.len(), |(i, _)| i)
+}
+
 fn line_count(text: &str) -> usize {
     text.bytes().filter(|b| *b == b'\n').count() + 1
 }
@@ -7512,7 +7840,7 @@ fn nth_line(text: &str, index: usize) -> (usize, usize) {
 
 /// The line index and byte range of the line containing `offset`.
 fn line_at(text: &str, offset: usize) -> (usize, usize, usize) {
-    let off = offset.min(text.len());
+    let off = text.floor_char_boundary(offset);
     let start = text[..off].rfind('\n').map_or(0, |i| i + 1);
     let end = text[off..].find('\n').map_or(text.len(), |i| off + i);
     (line_index(text, start), start, end)
@@ -7808,7 +8136,12 @@ fn alpha(mut n: u32) -> String {
     s.iter().rev().collect()
 }
 
+/// Lower-case Roman numerals up to 3999; larger numbers stay digits, so a
+/// huge list number costs nothing per frame (C07-12).
 fn roman(mut n: u32) -> String {
+    if n > 3999 {
+        return n.to_string();
+    }
     const T: [(u32, &str); 13] = [
         (1000, "m"),
         (900, "cm"),
@@ -7837,6 +8170,14 @@ fn roman(mut n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_ordered_numbers_stay_cheap() {
+        assert_eq!(ordered_marker(3999, 2), "mmmcmxcix.");
+        assert_eq!(ordered_marker(4000, 2), "4000.");
+        assert_eq!(ordered_marker(u32::MAX, 2), "4294967295.");
+        assert_eq!(ordered_marker(u32::MAX, 1).len(), 8);
+    }
 
     #[test]
     fn word_at_takes_the_word_to_the_left_at_its_end() {
@@ -8263,8 +8604,13 @@ mod tests {
     #[test]
     fn undo_history_is_bounded() {
         let mut c = doc("<title>T</title><p>a</p>");
+        let a = id(&c, 1);
         for _ in 0..UNDO_STEPS + 10 {
+            // Each step changes the document: an unchanged one opens no step.
             c.checkpoint(EditKind::Other);
+            if let Some(t) = c.text_mut(a) {
+                t.insert_plain(0, "x", Marks::default());
+            }
         }
         assert_eq!(c.undo.len(), UNDO_STEPS);
         // Huge steps: memory wins, down to the minimum.
@@ -11279,6 +11625,198 @@ mod tests {
         assert_eq!(c.extras(), &[Selection::caret(Pos::new(b, 1))]);
     }
 
+    /// C07-01: the column is counted in characters, so a caret added over
+    /// CJK text lands on a character edge, and Backspace or Delete at it
+    /// does not slice inside a character.
+    #[test]
+    fn code_carets_added_over_cjk_land_on_character_edges() {
+        // "中文字中文字" starts at byte 7; four characters in is byte 7 + 12.
+        let (mut c, a) = multiline("abcdef\n中文字中文字");
+        c.sel = Selection::caret(Pos::new(a, 4));
+        assert!(c.add_caret_below());
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 19))]);
+        c.backspace();
+        assert_eq!(text(&c, a), "abcef\n中文字文字");
+        // Back up from CJK to ASCII: four characters in is byte 4.
+        let (mut c, a) = multiline("abcdef\n中文字中文字");
+        c.sel = Selection::caret(Pos::new(a, 19));
+        assert!(c.add_caret_above());
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 4))]);
+        // Across a block edge into a CJK paragraph.
+        let mut c = doc("<title>t</title><p>abcdef</p><p>中文字</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(a, 4));
+        assert!(c.add_caret_below());
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(b, 9))]);
+        c.sel = Selection::caret(Pos::new(a, 2));
+        c.clear_extras();
+        assert!(c.add_caret_below());
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(b, 6))]);
+        c.delete_forward();
+        assert_eq!(text(&c, a), "abdef");
+        assert_eq!(text(&c, b), "中文");
+        // A caret asked for mid-character lands on the character's start.
+        let mut c = doc("<title>t</title><p>ab</p><p>中文</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.add_caret(Pos::new(b, 4)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(b, 3))]);
+        c.backspace();
+        assert_eq!(text(&c, b), "文");
+    }
+
+    fn undo_len(c: &Core) -> usize {
+        c.undo.len()
+    }
+
+    /// C07-03: Tab or Shift+Tab that can move nothing opens no undo step and
+    /// leaves the note clean.
+    #[test]
+    fn a_tab_that_moves_nothing_opens_no_undo_step() {
+        let mut c = doc("<title>t</title><p>one</p><p>two</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 0));
+        c.dirty = false;
+        for _ in 0..5 {
+            c.outdent();
+            c.indent();
+        }
+        assert_eq!(undo_len(&c), 0);
+        assert!(!c.dirty);
+        // A Tab that moves something is still one step.
+        let b = id(&c, 2);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        c.indent();
+        assert_eq!(undo_len(&c), 1);
+        assert!(c.dirty);
+    }
+
+    /// C07-04: the divider shortcut's undo step holds the text after the caret.
+    #[test]
+    fn one_undo_of_the_divider_shortcut_brings_the_tail_back() {
+        let mut c = doc("<title>t</title><p>---text</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 3));
+        assert!(c.markdown_divider());
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "---text");
+    }
+
+    /// C07-05: ⌘⇧U swaps case run by run; bold and links inside keep their marks.
+    #[test]
+    fn toggle_case_keeps_the_marks_inside_the_range() {
+        let mut c = doc("<title>t</title><p>ab<b>cd</b>ef</p>");
+        let a = id(&c, 1);
+        let before: Vec<_> = c.text_of(a).unwrap().runs.clone();
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(a, 6),
+        };
+        assert!(c.toggle_case());
+        let t = c.text_of(a).unwrap();
+        assert_eq!(t.text, "ABCDEF");
+        assert_eq!(t.runs, before);
+    }
+
+    /// C07-08: text that reaches the title from a deletion or a merge is one
+    /// plain line.
+    #[test]
+    fn text_merged_into_the_title_is_one_plain_line() {
+        let mut c = doc("<title>T</title><p>x</p>");
+        let a = id(&c, 1);
+        if let Some(t) = c.text_mut(a) {
+            *t = RichText::default();
+            t.push("a\nb", Marks::default());
+            t.push(
+                "c",
+                Marks {
+                    bold: true,
+                    ..Marks::default()
+                },
+            );
+        }
+        c.sel = Selection {
+            anchor: Pos::new(TITLE, 1),
+            head: Pos::new(a, 1),
+        };
+        c.delete_forward();
+        assert_eq!(c.doc.title.text, "T bc");
+        assert!(!c.doc.title.text.contains('\n'));
+        assert!(c.doc.title.runs.iter().all(|r| r.marks == Marks::default()));
+        // Backspace at the body's start into the title, when allowed.
+        let mut c = doc("<title>T</title><p>x</p>");
+        let a = id(&c, 1);
+        if let Some(t) = c.text_mut(a) {
+            *t = RichText::default();
+            t.push(
+                "a\nb",
+                Marks {
+                    bold: true,
+                    ..Marks::default()
+                },
+            );
+        }
+        c.backspace_to_title = true;
+        c.sel = Selection::caret(Pos::new(a, 0));
+        c.backspace();
+        assert_eq!(c.doc.title.text, "Ta b");
+        assert!(c.doc.title.runs.iter().all(|r| r.marks == Marks::default()));
+    }
+
+    /// C07-11: a selection whose ends are both gone deletes nothing instead
+    /// of slicing a reversed range.
+    #[test]
+    fn deleting_a_selection_whose_ends_are_gone_does_not_panic() {
+        let mut c = doc("<title>t</title><p>one</p><p>two</p>");
+        let before = xml(&c);
+        c.sel = Selection {
+            anchor: Pos::new(BlockId(9_000), 0),
+            head: Pos::new(BlockId(9_001), 0),
+        };
+        c.delete_selection_inner();
+        assert_eq!(xml(&c), before);
+    }
+
+    /// A03-15: a caller that checkpoints and then makes an edit that
+    /// checkpoints again (a link's new text) gets one undo step, not two.
+    #[test]
+    fn a_second_checkpoint_before_any_change_opens_no_step() {
+        let mut c = doc("<title>t</title><p>one</p>");
+        let a = id(&c, 1);
+        c.checkpoint(EditKind::Other);
+        c.break_coalescing();
+        c.replace_in_block(a, 0..3, "two");
+        assert_eq!(undo_len(&c), 1);
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "one");
+        assert!(!c.undo());
+    }
+
+    /// C07-09: Core itself drops a secondary caret an edit left out of range,
+    /// and copying with one does not panic.
+    #[test]
+    fn fix_selection_drops_carets_left_out_of_range() {
+        let mut c = doc("<title>t</title><p>abcdef</p><p>中文</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(a, 0));
+        c.extras = vec![
+            Selection::caret(Pos::new(a, 99)),
+            Selection::caret(Pos::new(b, 4)),
+            Selection::caret(Pos::new(b, 3)),
+        ];
+        assert_eq!(c.selection_text(c.extras[0]), "");
+        c.fix_selection();
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(b, 3))]);
+    }
+
+    #[test]
+    fn grapheme_steps_are_total_off_a_character_edge() {
+        assert_eq!(prev_grapheme("中文", 4), 0);
+        assert_eq!(next_grapheme("中文", 4), 6);
+        assert_eq!(prev_grapheme("ab", 9), 1);
+        assert_eq!(next_grapheme("ab", 9), 2);
+    }
+
     #[test]
     fn code_carets_refuse_the_title_overlaps_and_switch_modes() {
         let mut c = doc("<title>title</title><p>one two</p>");
@@ -11481,6 +12019,75 @@ mod tests {
         assert_eq!(text(&committed, a), "alpha gamma");
         assert_eq!(text(&committed, b), "one beta two three");
         assert_eq!(base.doc, plan.doc, "planning never edits the document");
+    }
+
+    /// The app's QA 75 N36 drop: a run from a paragraph's start into the next
+    /// paragraph moves whole; the stored frame commits.
+    #[test]
+    fn a_whole_paragraph_move_frame_commits() {
+        let mut c = doc(
+            "<title>t</title><h1>N</h1><p>When an adult says</p><p>Nobody is born</p><p>I am my own</p><p>Can anyone really learn?</p>",
+        );
+        let (a, b, t) = (id(&c, 2), id(&c, 3), id(&c, 5));
+        let frame = c
+            .plan_move_frame((Pos::new(a, 0), Pos::new(b, 1)), Pos::new(t, 6))
+            .expect("a planned move");
+        let mut seen = HashSet::default();
+        let mut dups = vec![];
+        let mut probe = c.clone();
+        for e in &frame.edits {
+            match e {
+                FrameEdit::Replace { id, block } => {
+                    if let Some(cur) = probe.block_mut(*id) {
+                        *cur = block.clone();
+                    }
+                }
+                FrameEdit::Skip { id } => probe.remove_lift(*id),
+                FrameEdit::InsertAfter { after, blocks } => {
+                    probe.insert_all_after(*after, blocks.clone())
+                }
+            }
+        }
+        probe.doc.for_each_block(|b| {
+            if !seen.insert(b.id) {
+                dups.push(b.id)
+            }
+        });
+        assert!(dups.is_empty(), "dups {dups:?} edits {:?}", frame.edits);
+        assert!(c.commit_move_frame(&frame).is_some());
+        assert!(!c.units().iter().any(|u| u.id == a));
+    }
+
+    /// A frame that would leave a block twice commits nothing (found by the
+    /// fuzzer, seed 27: a source that starts in a child and ends in its parent).
+    #[test]
+    fn a_move_frame_never_duplicates_a_block() {
+        let mut c = doc("<title>t</title><p>中</p><p>éxy字1字1中<p>中文</p><p></p></p>");
+        let (p, k1, k2) = (id(&c, 2), id(&c, 3), id(&c, 4));
+        let Some(frame) = c.plan_move_frame((Pos::new(k1, 0), Pos::new(p, 12)), Pos::new(k2, 0))
+        else {
+            return;
+        };
+        let _ = c.commit_move_frame(&frame);
+        let mut seen = HashSet::default();
+        c.doc
+            .for_each_block(|b| assert!(seen.insert(b.id), "{:?} twice", b.id));
+    }
+
+    /// A02-01: an edit made while the drag is held makes the stored frame
+    /// stale; the drop commits nothing and the edit stays.
+    #[test]
+    fn a_stale_move_frame_commits_nothing() {
+        let mut c = doc("<title>t</title><p>alpha beta gamma</p><p>one two three</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        let frame = c
+            .plan_move_frame((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(b, 4))
+            .expect("a planned move");
+        c.sel = Selection::caret(Pos::new(b, 13));
+        c.insert_text("!");
+        assert_eq!(c.commit_move_frame(&frame), None);
+        assert_eq!(text(&c, a), "alpha beta gamma");
+        assert_eq!(text(&c, b), "one two three!");
     }
 
     /// Slice 4 step 1: a multi-block frame is a list of edits, not a `\n`

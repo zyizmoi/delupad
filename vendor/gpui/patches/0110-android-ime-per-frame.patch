@@ -2,7 +2,7 @@ Android asks the IME about the editor only when something may have changed
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
-index d11eb6681fb13f8d8e7f64302598a4aba727eeb5..e2b0d5238426b21e7b9ef37465acd50c8f61be02 100644
+index 149930099d079153943080848b45af4533341cd1..6ea981cfba40fd7654098267a9c2d15304fe2015 100644
 --- a/crates/gpui_platform_android/src/android/window.rs
 +++ b/crates/gpui_platform_android/src/android/window.rs
 @@ -4,6 +4,7 @@ use std::{
@@ -23,7 +23,7 @@ index d11eb6681fb13f8d8e7f64302598a4aba727eeb5..e2b0d5238426b21e7b9ef37465acd50c
      WindowBounds, WindowControlArea, WindowInsets, WindowParams, WindowVisibility, px,
  };
  
-@@ -128,6 +130,14 @@ struct WindowState {
+@@ -132,6 +134,14 @@ struct WindowState {
      /// the gesture itself could send an empty state (the handler is still being installed),
      /// which the IME took as the new buffer and later re-sent as an insertion.
      ime_needs_push: bool,
@@ -38,7 +38,7 @@ index d11eb6681fb13f8d8e7f64302598a4aba727eeb5..e2b0d5238426b21e7b9ef37465acd50c
      /// Whether the app would handle the system Back action (navigation depth > 0).
      back_enabled: bool,
      /// Whether frames drawn now are shown (a surface is alive).
-@@ -273,6 +283,8 @@ impl AndroidWindow {
+@@ -277,6 +287,8 @@ impl AndroidWindow {
                  ime_inset_seen: false,
                  ime_hidden_ticks: 0,
                  ime_needs_push: false,
@@ -47,7 +47,7 @@ index d11eb6681fb13f8d8e7f64302598a4aba727eeb5..e2b0d5238426b21e7b9ef37465acd50c
                  focused_field_bottom_y: None,
                  insets: WindowInsets::default(),
                  back_enabled: false,
-@@ -460,6 +472,14 @@ impl AndroidWindow {
+@@ -464,6 +476,14 @@ impl AndroidWindow {
  
      /// Forwards one input event to GPUI's input callback and returns what it did with it.
      pub(crate) fn dispatch_input(&self, event: PlatformInput) -> DispatchEventResult {
@@ -62,7 +62,7 @@ index d11eb6681fb13f8d8e7f64302598a4aba727eeb5..e2b0d5238426b21e7b9ef37465acd50c
          if let PlatformInput::MouseMove(ev) = &event {
              self.state.borrow_mut().mouse_position = ev.position;
          }
-@@ -768,11 +788,14 @@ impl AndroidWindow {
+@@ -772,11 +792,14 @@ impl AndroidWindow {
      /// reading this does nothing, which also keeps devices whose inset query
      /// is unavailable (pre-API-30) on the old behaviour.
      fn note_system_keyboard(&self) {
@@ -80,7 +80,7 @@ index d11eb6681fb13f8d8e7f64302598a4aba727eeb5..e2b0d5238426b21e7b9ef37465acd50c
          if inset > px(0.) {
              state.ime_inset_seen = true;
              state.ime_hidden_ticks = 0;
-@@ -903,7 +926,22 @@ impl AndroidWindow {
+@@ -907,7 +930,22 @@ impl AndroidWindow {
      /// focus moves to another block. Typing then diffs against the IME's stale buffer and lands
      /// in the wrong place, so when the editor's text or selection differs from the last state the
      /// IME and the editor agreed on (and nothing is being composed), push the editor's.

@@ -21,6 +21,7 @@ watch-live = []
 delu-ports = { path = "../delu-ports" }
 delu-core = { path = "../delu-core" }
 delu-embed = { path = "../delu-embed" }
+delu-crypt.workspace = true
 getrandom.workspace = true
 notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 notify-debouncer-mini = { version = "0.8", default-features = false }
@@ -31,8 +32,8 @@ serde.workspace = true
 serde_json.workspace = true
 keyring-core.workspace = true
 # Encrypted-file fallback for machines with no OS keychain (headless Linux).
-argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
-chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+argon2.workspace = true
+chacha20poly1305.workspace = true
 sha2.workspace = true
 base64.workspace = true
 futures.workspace = true

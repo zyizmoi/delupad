@@ -17,6 +17,9 @@ use crate::{Error, SyncBackend, SyncContext};
 /// How many times a sync starts over when the remote moves under its feet.
 const PUSH_ATTEMPTS: usize = 3;
 
+/// A lock file older than this was left by a git program that stopped (a crash, a power cut).
+const STALE_LOCK: std::time::Duration = std::time::Duration::from_mins(10);
+
 /// Settings for one device's copy of the vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitConfig {
@@ -78,6 +81,26 @@ fn is_temp(path: &Path) -> bool {
     })
 }
 
+/// Adds one merge's results to the report. A retried sync (the push was refused) adds to what an
+/// earlier attempt merged: its conflict copies are in the tree too, and the banner must still
+/// name them.
+fn absorb(
+    report: &mut SyncReport,
+    paths: Vec<String>,
+    conflicts: Vec<crate::report::ConflictNotice>,
+) {
+    for p in paths {
+        if !report.merged.contains(&p) {
+            report.merged.push(p);
+        }
+    }
+    for c in conflicts {
+        if !report.conflicts.contains(&c) {
+            report.conflicts.push(c);
+        }
+    }
+}
+
 fn head_commit(repo: &Repository) -> Result<Option<Commit<'_>>, Error> {
     match repo.head() {
         Ok(head) => Ok(Some(head.peel_to_commit()?)),
@@ -106,8 +129,53 @@ impl GitVault {
             }
             Err(e) => return Err(e.into()),
         };
+        // Link entries from a remote are checked out as small plain files holding the target,
+        // never as links: a shared or compromised remote cannot point a note outside the library.
+        repo.config()?.set_bool("core.symlinks", false)?;
+        let vault = Self { repo, config };
+        vault.clear_stale_locks(STALE_LOCK);
         Self::ensure_attributes(root)?;
-        Ok(Self { repo, config })
+        Ok(vault)
+    }
+
+    /// Removes lock files that a crash or power cut left behind: the index lock, HEAD's, and the
+    /// synced branch's local and tracking refs, when older than `max_age`. A fresh lock belongs to
+    /// a git program still at work and is left alone.
+    fn clear_stale_locks(&self, max_age: std::time::Duration) {
+        let git = self.repo.path();
+        let branch = self.current_branch();
+        let candidates = [
+            git.join("index.lock"),
+            git.join("HEAD.lock"),
+            git.join("refs/heads").join(format!("{branch}.lock")),
+            git.join("refs/remotes")
+                .join(&self.config.remote)
+                .join(format!("{branch}.lock")),
+        ];
+        for lock in candidates {
+            let stale = std::fs::metadata(&lock)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age >= max_age);
+            if stale {
+                let _ = std::fs::remove_file(&lock);
+            }
+        }
+    }
+
+    /// Refuses to commit or sync over an operation started by hand (a merge with conflict
+    /// markers in the files, a rebase) or a detached HEAD, which would commit markers or sync the
+    /// wrong branch.
+    fn check_state(&self) -> Result<(), Error> {
+        let state = self.repo.state();
+        if state != git2::RepositoryState::Clean {
+            return Err(Error::Unfinished(format!("{state:?}")));
+        }
+        if self.repo.head_detached().unwrap_or(false) {
+            return Err(Error::Unfinished("detached HEAD".to_owned()));
+        }
+        Ok(())
     }
 
     fn ensure_attributes(root: &Path) -> Result<(), Error> {
@@ -117,7 +185,13 @@ impl GitVault {
             .lines()
             .find(|l| !l.starts_with('#'))
             .unwrap_or_default();
-        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        // Only a missing file reads as empty: one that cannot be read (or is not UTF-8) is the
+        // user's and is never replaced by Delu's line alone.
+        let current = match std::fs::read(&path) {
+            Ok(bytes) => String::from_utf8(bytes).map_err(|_| Error::Busy)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return Err(Error::Busy),
+        };
         if current.lines().any(|l| l.trim() == rule) {
             return Ok(());
         }
@@ -126,7 +200,13 @@ impl GitVault {
             next.push('\n');
         }
         next.push_str(want);
-        std::fs::write(&path, next).map_err(|_| Error::Busy)
+        // Written beside it and renamed over it, so a crash never leaves half a file.
+        let tmp = root.join(".delu-tmp-gitattributes");
+        std::fs::write(&tmp, next).map_err(|_| Error::Busy)?;
+        std::fs::rename(&tmp, &path).map_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+            Error::Busy
+        })
     }
 
     /// The settings this vault was opened with.
@@ -135,15 +215,19 @@ impl GitVault {
     }
 
     /// Points the remote at `url` (an HTTPS or SSH address, or a local path), creating it if
-    /// needed.
+    /// needed. A remote that is already set to another address is replaced: the app asks first
+    /// ([`GitVault::remote_differs`]).
+    ///
+    /// `http://` and `git://` addresses are refused (they would send the notes, and a token, in
+    /// the clear), and so is an address with a password in it (it would be stored in
+    /// `.git/config`; the token belongs in the secret store, under [`crate::token_secret_key`]).
     ///
     /// # Errors
-    /// [`Error::BadRemote`] for an empty address, or [`Error::Git`].
+    /// [`Error::BadRemote`] for an empty, unencrypted or password-carrying address, or
+    /// [`Error::Git`].
     pub fn set_remote(&self, url: &str) -> Result<(), Error> {
         let url = url.trim();
-        if url.is_empty() {
-            return Err(Error::BadRemote(url.to_owned()));
-        }
+        crate::credentials::classify_remote(url)?;
         match self.repo.find_remote(&self.config.remote) {
             Ok(r) if r.url().is_ok_and(|u| u == url) => Ok(()),
             Ok(_) => Ok(self.repo.remote_set_url(&self.config.remote, url)?),
@@ -152,6 +236,12 @@ impl GitVault {
                 Ok(())
             }
         }
+    }
+
+    /// True when a remote is already set to an address other than `url`: replacing it would
+    /// point an existing library at another place, so the app asks the person first.
+    pub fn remote_differs(&self, url: &str) -> bool {
+        self.remote_url().is_some_and(|u| u != url.trim())
     }
 
     /// The remote's address, if one is set.
@@ -203,7 +293,7 @@ impl GitVault {
 
     fn callbacks<'a>(plan: &'a mut crate::credentials::Plan<'_>) -> RemoteCallbacks<'a> {
         let mut cb = RemoteCallbacks::new();
-        cb.credentials(move |_url, user, allowed| plan.next(user, allowed));
+        cb.credentials(move |url, user, allowed| plan.next(url, user, allowed));
         cb
     }
 
@@ -278,8 +368,7 @@ impl GitVault {
             .commit(None, &sig, &sig, &message, &tree, &[&ours, &theirs])?;
         self.checkout_and_move(&tree, id, "merge")?;
         report.pulled = Pulled::Merged;
-        report.merged = merged.paths;
-        report.conflicts = merged.conflicts;
+        absorb(report, merged.paths, merged.conflicts);
         Ok(())
     }
 
@@ -350,6 +439,7 @@ impl GitVault {
 
 impl SyncBackend for GitVault {
     fn commit_pending(&self, now_secs: i64) -> Result<Option<String>, Error> {
+        self.check_state()?;
         let mut index = self.repo.index()?;
         index.add_all(
             ["*"],
@@ -375,6 +465,7 @@ impl SyncBackend for GitVault {
     }
 
     fn sync(&self, creds: &Credentials, ctx: &SyncContext<'_>) -> Result<SyncReport, Error> {
+        self.check_state()?;
         let mut report = SyncReport {
             committed: self.commit_pending(ctx.now_secs)?,
             ..SyncReport::default()
@@ -413,5 +504,56 @@ impl SyncBackend for GitVault {
                 git2::TreeWalkResult::Ok
             })?;
         Ok(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// The checkout that brings the remote's version in is the safe kind: an edit made since the
+    /// last commit (the person typing while a sync runs) stops it, and the branch does not move.
+    #[test]
+    fn checkout_and_move_never_overwrites_an_uncommitted_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = dir.path().join("Plan.md");
+        std::fs::write(&plan, "v1\n").unwrap();
+        let v = GitVault::open_or_init(dir.path(), GitConfig::new("laptop")).unwrap();
+        v.commit_pending(1_796_000_000).unwrap();
+        let head = head_commit(&v.repo).unwrap().unwrap();
+        // The remote's version: v2, as a commit on top that the branch does not point at yet.
+        let blob = v.repo.blob(b"v2\n").unwrap();
+        let mut tb = v.repo.treebuilder(Some(&head.tree().unwrap())).unwrap();
+        tb.insert("Plan.md", blob, 0o100_644).unwrap();
+        let tree = v.repo.find_tree(tb.write().unwrap()).unwrap();
+        let sig = v.signature(1_796_000_010).unwrap();
+        let theirs = v
+            .repo
+            .commit(None, &sig, &sig, "theirs", &tree, &[&head])
+            .unwrap();
+        // The person types meanwhile.
+        std::fs::write(&plan, "typed\n").unwrap();
+        let err = v
+            .checkout_and_move(&tree, theirs, "fast-forward")
+            .unwrap_err();
+        assert!(matches!(err, Error::Busy), "{err:?}");
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), "typed\n");
+        assert_eq!(head_commit(&v.repo).unwrap().unwrap().id(), head.id());
+    }
+
+    #[test]
+    fn a_retried_merge_keeps_the_conflicts_an_earlier_attempt_found() {
+        let mut report = SyncReport::default();
+        let first = crate::report::ConflictNotice {
+            path: "Plan.md".into(),
+            kind: crate::ConflictKind::SameTextEdited,
+            copy: Some("Plan (conflict).md".into()),
+        };
+        absorb(&mut report, vec!["Plan.md".into()], vec![first.clone()]);
+        // The retry merges cleanly, touching the same note again.
+        absorb(&mut report, vec!["Plan.md".into()], Vec::new());
+        assert_eq!(report.conflicts, vec![first]);
+        assert_eq!(report.merged, ["Plan.md"]);
     }
 }

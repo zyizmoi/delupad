@@ -222,7 +222,7 @@ impl Store {
                 .index
                 .get(key)
                 .filter(|m| m.folder.is_some())
-                .ok_or_else(|| anyhow::anyhow!("目标文件夹不存在"))?;
+                .ok_or_else(|| anyhow::anyhow!("The target folder no longer exists"))?;
             p = m.parent.as_deref();
         }
         Ok(())
@@ -461,9 +461,10 @@ impl Store {
                 Ok(()) => {
                     self.parsed.remove(new);
                 }
-                Err(e) => self
-                    .warnings
-                    .push(format!("未能更新文档中的链接（{}）：{e}", m.rel)),
+                Err(e) => self.warnings.push(format!(
+                    "Could not update the links in a note ({}): {e}",
+                    m.rel
+                )),
             }
         }
         Ok(())
@@ -583,10 +584,14 @@ impl Store {
                 }
             }
         }
-        self.index.get_mut(id).unwrap().parent = parent.map(str::to_string);
+        if let Some(m) = self.index.get_mut(id) {
+            m.parent = parent.map(str::to_string);
+        }
         if hand_order {
             for (i, key) in siblings.iter().enumerate() {
-                let m = self.index.get_mut(key).unwrap();
+                let Some(m) = self.index.get_mut(key) else {
+                    continue;
+                };
                 if parent.is_none() {
                     m.top_order = Some(i as u64 + 1);
                 } else {

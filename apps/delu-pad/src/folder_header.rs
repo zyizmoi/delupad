@@ -330,7 +330,7 @@ impl Workspace {
                         .checked(self.folder_page.sort_dir == dir)
                         .on_click(cx.listener(move |w, _, _, cx| {
                             w.folder_page.sort_dir = dir;
-                            w.save_page_view();
+                            w.save_page_view(cx);
 
                             w.folder_page.view_menu = false;
                             w.folder_page
@@ -358,7 +358,7 @@ impl Workspace {
                         return;
                     }
                     w.folder_page.folders_first = !w.folder_page.folders_first;
-                    w.save_page_view();
+                    w.save_page_view(cx);
                     w.folder_page.view_menu = false;
                     cx.notify();
                 })),
@@ -374,7 +374,7 @@ impl Workspace {
                 .checked(self.folder_page.grid == grid)
                 .on_click(cx.listener(move |w, _, _, cx| {
                     w.folder_page.grid = grid;
-                    w.save_page_view();
+                    w.save_page_view(cx);
                     w.folder_page.view_menu = false;
                     cx.notify();
                 }))

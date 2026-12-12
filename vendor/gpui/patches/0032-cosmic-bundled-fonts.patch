@@ -2,10 +2,10 @@ cosmic-text (Linux, web): add_fonts replaces the system's faces of the same fami
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
-index f01cc525c45580a4662cceeb137a85bb7f89f85f..9fc86c31ca00df8ee8c7a0513ff0f2ba127bfdd6 100644
+index cbd64756664f1a283c73011b310d0a8082be33e1..a9bb2378e45d1c978cb704d91e2802b19016acad 100644
 --- a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
 +++ b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
-@@ -355,7 +355,23 @@ impl CosmicTextSystemState {
+@@ -330,7 +330,23 @@ impl CosmicTextSystemState {
          self.font_ids_by_family_cache.clear();
          let db = self.font_system.db_mut();
          for bytes in fonts {
@@ -29,7 +29,7 @@ index f01cc525c45580a4662cceeb137a85bb7f89f85f..9fc86c31ca00df8ee8c7a0513ff0f2ba
          }
          Ok(())
      }
-@@ -440,6 +456,7 @@ impl CosmicTextSystemState {
+@@ -415,6 +431,7 @@ impl CosmicTextSystemState {
              let allowed_bad_font_names = [
                  "SegoeFluentIcons", // NOTE: Segoe fluent icons postscript name is inconsistent
                  "Segoe Fluent Icons",

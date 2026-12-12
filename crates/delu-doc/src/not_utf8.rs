@@ -8,6 +8,9 @@
 //! No timer, walker or thread lives here: the set is filled by the read attempt the list
 //! already makes, and its records are bounded by the refused files in the library.
 
+// Library code never panics on bad input (AGENTS.md); tests may.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::path::PathBuf;
 
 /// A file the library refused to read because its bytes are not UTF-8.

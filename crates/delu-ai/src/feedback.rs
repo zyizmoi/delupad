@@ -1,6 +1,6 @@
 //! Feedback ledger: what the author did with each kind of annotation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,9 @@ pub const MUTE_DURATION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const SUGGEST_FEWER_AT: u32 = 2;
 /// Consecutive dismissals in one note that mute the kind there.
 const MUTE_AT: u32 = 3;
+/// Dismissed fingerprints kept per note, newest last; older ones fall out (C09-10). A
+/// fingerprint names a session block id, so an old one rarely matches again anyway.
+const MAX_DISMISSED_PER_NOTE: usize = 256;
 
 /// What the author did with an annotation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -51,7 +54,17 @@ struct NoteKindState {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct NoteFeedback {
     kinds: BTreeMap<Kind, NoteKindState>,
-    dismissed: BTreeSet<String>,
+    /// Oldest first, no repeats, at most [`MAX_DISMISSED_PER_NOTE`]. Serialised as the same
+    /// JSON array the earlier set was, so saved ledgers still load.
+    dismissed: Vec<String>,
+}
+
+/// Remembers `fp` as the newest dismissal in `list`, dropping the oldest past the cap.
+fn remember_dismissal(list: &mut Vec<String>, fp: &str) {
+    list.retain(|d| d != fp);
+    list.push(fp.to_owned());
+    let over = list.len().saturating_sub(MAX_DISMISSED_PER_NOTE);
+    list.drain(..over);
 }
 
 /// The ledger. Serialisable so the app can persist it.
@@ -87,7 +100,7 @@ impl Feedback {
         match action {
             FeedbackAction::Dismiss => {
                 totals.dismiss += 1;
-                note_fb.dismissed.insert(fingerprint.to_owned());
+                remember_dismissal(&mut note_fb.dismissed, fingerprint);
                 state.consecutive_dismissals += 1;
                 if state.consecutive_dismissals >= MUTE_AT {
                     state.muted_until_ms = Some(now_ms.saturating_add(MUTE_DURATION_MS));
@@ -125,7 +138,7 @@ impl Feedback {
     pub fn is_dismissed(&self, note: &NoteId, fingerprint: &str) -> bool {
         self.notes
             .get(note)
-            .is_some_and(|n| n.dismissed.contains(fingerprint))
+            .is_some_and(|n| n.dismissed.iter().any(|d| d == fingerprint))
     }
 
     /// Moves one note's per-note state (dismissed fingerprints and mute streaks) from `from`
@@ -150,7 +163,9 @@ impl Feedback {
             return;
         };
         let target = self.notes.entry(to.clone()).or_default();
-        target.dismissed.extend(moved.dismissed);
+        for fp in &moved.dismissed {
+            remember_dismissal(&mut target.dismissed, fp);
+        }
         for (kind, state) in moved.kinds {
             let slot = target.kinds.entry(kind).or_default();
             slot.consecutive_dismissals = slot
@@ -158,6 +173,21 @@ impl Feedback {
                 .max(state.consecutive_dismissals);
             slot.muted_until_ms = slot.muted_until_ms.max(state.muted_until_ms);
         }
+    }
+
+    /// Drops the per-note state of every note `keep` rejects, such as notes that no longer
+    /// exist, before the ledger is saved. Action totals stay.
+    ///
+    /// ```
+    /// use delu_ai::{Feedback, FeedbackAction, Kind, NoteId};
+    /// let mut fb = Feedback::default();
+    /// fb.record(&NoteId::new("gone.md"), Kind::Fallacy, "fp", FeedbackAction::Dismiss, 0);
+    /// fb.retain_notes(|n| n.as_str() != "gone.md");
+    /// assert!(!fb.is_dismissed(&NoteId::new("gone.md"), "fp"));
+    /// assert_eq!(fb.counts(Kind::Fallacy).dismiss, 1);
+    /// ```
+    pub fn retain_notes(&mut self, mut keep: impl FnMut(&NoteId) -> bool) {
+        self.notes.retain(|n, _| keep(n));
     }
 }
 
@@ -255,6 +285,30 @@ mod tests {
         fb.rekey_note(&NoteId::new("nowhere"), &b);
         fb.rekey_note(&b, &b);
         assert_eq!(fb, before);
+    }
+
+    /// C09-10: a note keeps only its newest dismissals; a repeat moves to the newest place.
+    #[test]
+    fn dismissals_per_note_are_capped_oldest_first() {
+        let mut fb = Feedback::default();
+        fb.record(&n(), Kind::Question, "keep", FeedbackAction::Dismiss, 0);
+        for i in 0..MAX_DISMISSED_PER_NOTE {
+            if i == MAX_DISMISSED_PER_NOTE / 2 {
+                fb.record(&n(), Kind::Question, "keep", FeedbackAction::Dismiss, 0);
+            }
+            fb.record(
+                &n(),
+                Kind::Question,
+                &format!("f{i}"),
+                FeedbackAction::Dismiss,
+                0,
+            );
+        }
+        assert!(!fb.is_dismissed(&n(), "f0"), "the oldest fell out");
+        assert!(fb.is_dismissed(&n(), "keep"), "a repeat was refreshed");
+        let last = format!("f{}", MAX_DISMISSED_PER_NOTE - 1);
+        assert!(fb.is_dismissed(&n(), &last));
+        assert_eq!(fb.notes[&n()].dismissed.len(), MAX_DISMISSED_PER_NOTE);
     }
 
     #[test]

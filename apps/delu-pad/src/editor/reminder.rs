@@ -184,7 +184,9 @@ pub fn current_slot(now: i64) -> i64 {
 /// A typed time ("9:5", "14：30", "3:00 pm") as ms of the day.
 pub fn parse_time(s: &str) -> Option<i64> {
     let s = s.replace('：', ":");
-    let pm = s.to_lowercase().contains("pm");
+    let lower = s.to_lowercase();
+    let pm = lower.contains("pm");
+    let am = !pm && lower.contains("am");
     let t: String = s
         .chars()
         .filter(|c| c.is_ascii_digit() || *c == ':')
@@ -205,6 +207,10 @@ pub fn parse_time(s: &str) -> Option<i64> {
     }
     if pm && h < 12 {
         h += 12;
+    }
+    // 12 am is midnight (A04-03).
+    if am && h == 12 {
+        h = 0;
     }
     Some(h * HOUR + m * MINUTE)
 }
@@ -394,7 +400,9 @@ impl RmUi {
                     .await;
                 let open = this
                     .update(cx, |e, cx| {
-                        if e.rm.panel.is_some() {
+                        // The popover itself, not a panel left behind by a path
+                        // that cleared only the menu (A04-01).
+                        if e.reminder_open() {
                             cx.notify();
                             true
                         } else {
@@ -433,6 +441,12 @@ fn track(cell: &Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
 }
 
 impl Editor {
+    /// Forgets the reminder popover's state, for the paths that close every
+    /// menu at once (A04-01: its 30 s tick ran on after them).
+    pub(super) fn drop_reminder_panel(&mut self) {
+        self.rm.panel = None;
+    }
+
     pub(super) fn reminder_open(&self) -> bool {
         self.rm.panel.is_some() && matches!(self.menu, Some(Menu::Reminder { .. }))
     }
@@ -1104,6 +1118,11 @@ mod tests {
         assert_eq!(parse_time("9:5"), Some(9 * HOUR + 5 * MINUTE));
         assert_eq!(parse_time("14：30"), Some(14 * HOUR + 30 * MINUTE));
         assert_eq!(parse_time("3:00 pm"), Some(15 * HOUR));
+        // A04-03: 12 am is midnight, 12 pm noon.
+        assert_eq!(parse_time("12:15 am"), Some(15 * MINUTE));
+        assert_eq!(parse_time("12:15 AM"), Some(15 * MINUTE));
+        assert_eq!(parse_time("12:15 pm"), Some(12 * HOUR + 15 * MINUTE));
+        assert_eq!(parse_time("9:00 am"), Some(9 * HOUR));
         assert_eq!(parse_time("24:00"), None);
         assert_eq!(parse_time("12:60"), None);
         assert_eq!(parse_time("930"), None);

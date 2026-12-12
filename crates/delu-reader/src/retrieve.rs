@@ -1,7 +1,7 @@
 //! Related blocks from other notes: plain keyword overlap over the workspace. The meaning-based
 //! version, used when embeddings are on, is in [`crate::semantic`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use delu_ai::{BlockText, EarlierBlock};
 use delu_core::{NoteMeta, Workspace};
@@ -38,25 +38,44 @@ fn keywords(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn clip(s: &str) -> String {
+pub(crate) fn clip(s: &str) -> String {
     s.chars().take(MAX_CHARS).collect()
 }
 
-/// An earlier block that is worth quoting, before any ranking.
-pub(crate) struct Candidate {
-    pub(crate) earlier: Earlier,
-    /// The block's whole text (`earlier.block.text` is clipped).
-    pub(crate) full: String,
+/// A cheap hash of a note's text (FNV-1a), to tell whether it changed since it was indexed.
+pub(crate) fn text_hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
-/// The prose blocks of one note that could be quoted as an earlier note: long enough, and
-/// not an id line, code or table.
-pub(crate) fn candidates(meta: &NoteMeta, text: &str) -> Vec<Candidate> {
-    let note_id = meta
-        .id
+/// Where an earlier block is: enough to quote it later without keeping a copy of its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BlockSpot {
+    pub(crate) note_id: String,
+    pub(crate) block_id: String,
+    /// The block's index in a parse of the note's text.
+    pub(crate) index: usize,
+}
+
+/// An earlier block that is worth quoting, before any ranking.
+pub(crate) struct Candidate<'t> {
+    pub(crate) spot: BlockSpot,
+    /// The block's whole text, borrowed from the parse (used for keywords or embeddings).
+    pub(crate) full: &'t str,
+}
+
+/// The note id an earlier block of `meta` is cited under.
+fn note_id_of(meta: &NoteMeta) -> String {
+    meta.id
         .as_ref()
-        .map_or_else(|| meta.path.to_string(), |id| id.as_str().to_owned());
-    let doc = delu_md::parse(text);
+        .map_or_else(|| meta.path.to_string(), |id| id.as_str().to_owned())
+}
+
+/// The prose blocks of one parsed note that could be quoted as an earlier note: long enough,
+/// and not an id line, code or table.
+pub(crate) fn candidates<'t>(meta: &NoteMeta, doc: &'t delu_md::Document) -> Vec<Candidate<'t>> {
+    let note_id = note_id_of(meta);
     let mut out = Vec::new();
     for b in doc.blocks() {
         let prose = matches!(
@@ -74,49 +93,126 @@ pub(crate) fn candidates(meta: &NoteMeta, text: &str) -> Vec<Candidate> {
             b.id.as_ref()
                 .map_or_else(|| format!("p{}", b.index), |id| format!("^{id}"));
         out.push(Candidate {
-            earlier: Earlier {
-                block: EarlierBlock::new(note_id.clone(), block_id, clip(&b.text)),
-                title: meta.title.clone(),
+            spot: BlockSpot {
+                note_id: note_id.clone(),
+                block_id,
+                index: b.index,
             },
-            full: b.text.clone(),
+            full: &b.text,
         });
     }
     out
 }
 
-/// The best `limit` blocks of other notes that share keywords with `review`.
-///
-/// Ties break by path then position, so the result is deterministic. This parses every other
-/// note on each run; [`SemanticIndex`](crate::semantic::SemanticIndex) replaces it when
-/// embeddings are on.
+/// Turns ranked spots into earlier blocks, reading each one's text from the note as it is now
+/// (one parse per note named). A spot whose block is gone is skipped.
+pub(crate) fn quote_spots<V: Vault, C: Clock, I: IdGen>(
+    ws: &Workspace<V, C, I>,
+    spots: Vec<(VaultPath, BlockSpot)>,
+) -> Vec<Earlier> {
+    let mut parsed: BTreeMap<VaultPath, delu_md::Document> = BTreeMap::new();
+    let mut out = Vec::new();
+    for (path, spot) in spots {
+        let (Some(meta), Some(text)) = (ws.note(&path), ws.text(&path)) else {
+            continue;
+        };
+        let doc = parsed
+            .entry(path.clone())
+            .or_insert_with(|| delu_md::parse(text));
+        let Some(b) = doc.block(spot.index) else {
+            continue;
+        };
+        out.push(Earlier {
+            block: EarlierBlock::new(spot.note_id, spot.block_id, clip(&b.text)),
+            title: meta.title.clone(),
+        });
+    }
+    out
+}
+
+/// One indexed note: its text hash and the keywords of each block worth quoting.
+#[derive(Debug, Default)]
+struct NoteKeywords {
+    hash: u64,
+    blocks: Vec<(BlockSpot, BTreeSet<String>)>,
+}
+
+/// Keywords of every quotable block of every note, re-parsed only when a note's text changes
+/// (C09-03): a run hashes the notes and scores the cached keywords instead of parsing the
+/// whole library again.
+#[derive(Debug, Default)]
+pub(crate) struct KeywordIndex {
+    notes: BTreeMap<VaultPath, NoteKeywords>,
+}
+
+impl KeywordIndex {
+    fn sync<V: Vault, C: Clock, I: IdGen>(&mut self, ws: &Workspace<V, C, I>) {
+        self.notes.retain(|p, _| ws.note(p).is_some());
+        for meta in ws.notes() {
+            let Some(text) = ws.text(&meta.path) else {
+                continue;
+            };
+            let h = text_hash(text);
+            if self.notes.get(&meta.path).is_some_and(|n| n.hash == h) {
+                continue;
+            }
+            let doc = delu_md::parse(text);
+            let blocks = candidates(meta, &doc)
+                .into_iter()
+                .map(|c| (c.spot, keywords(c.full)))
+                .collect();
+            self.notes
+                .insert(meta.path.clone(), NoteKeywords { hash: h, blocks });
+        }
+    }
+
+    /// The best `limit` blocks of other notes that share keywords with `review`.
+    ///
+    /// Ties break by note id then block id, so the result is deterministic.
+    pub(crate) fn retrieve<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        own: &VaultPath,
+        review: &[BlockText],
+        limit: usize,
+    ) -> Vec<Earlier> {
+        let wanted: BTreeSet<String> = review.iter().flat_map(|b| keywords(&b.text)).collect();
+        if wanted.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        self.sync(ws);
+        let mut scored: Vec<(usize, &VaultPath, &BlockSpot)> = Vec::new();
+        for (path, note) in self.notes.iter().filter(|(p, _)| *p != own) {
+            for (spot, kw) in &note.blocks {
+                let overlap = kw.intersection(&wanted).count();
+                if overlap >= MIN_OVERLAP {
+                    scored.push((overlap, path, spot));
+                }
+            }
+        }
+        scored.sort_by(|(sa, _, a), (sb, _, b)| {
+            sb.cmp(sa)
+                .then_with(|| a.note_id.cmp(&b.note_id))
+                .then_with(|| a.block_id.cmp(&b.block_id))
+        });
+        let top = scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, p, s)| (p.clone(), s.clone()))
+            .collect();
+        quote_spots(ws, top)
+    }
+}
+
+/// [`KeywordIndex::retrieve`] over a fresh index.
+#[cfg(test)]
 pub(crate) fn retrieve<V: Vault, C: Clock, I: IdGen>(
     ws: &Workspace<V, C, I>,
     own: &VaultPath,
     review: &[BlockText],
     limit: usize,
 ) -> Vec<Earlier> {
-    let wanted: BTreeSet<String> = review.iter().flat_map(|b| keywords(&b.text)).collect();
-    if wanted.is_empty() || limit == 0 {
-        return Vec::new();
-    }
-    let mut scored: Vec<(usize, Earlier)> = Vec::new();
-    for meta in ws.notes().filter(|m| &m.path != own) {
-        let Some(text) = ws.text(&meta.path) else {
-            continue;
-        };
-        for c in candidates(meta, text) {
-            let overlap = keywords(&c.full).intersection(&wanted).count();
-            if overlap >= MIN_OVERLAP {
-                scored.push((overlap, c.earlier));
-            }
-        }
-    }
-    scored.sort_by(|(sa, a), (sb, b)| {
-        sb.cmp(sa)
-            .then_with(|| a.block.note_id.cmp(&b.block.note_id))
-            .then_with(|| a.block.block_id.cmp(&b.block.block_id))
-    });
-    scored.into_iter().take(limit).map(|(_, e)| e).collect()
+    KeywordIndex::default().retrieve(ws, own, review, limit)
 }
 
 #[cfg(test)]
@@ -205,6 +301,24 @@ mod tests {
         assert!(retrieve(&w, &own, &review("a an the"), 5).is_empty());
         assert!(retrieve(&w, &own, &review("parking mandates housing"), 0).is_empty());
         assert!(retrieve(&w, &own, &[], 5).is_empty());
+    }
+
+    /// C09-03: a note is parsed again only when its text changed.
+    #[test]
+    fn the_index_follows_edits_without_reparsing_unchanged_notes() {
+        let mut w = ws(&[("a.md", "Parking mandates raise housing costs for renters.")]);
+        let own = VaultPath::new("zz.md").unwrap();
+        let mut idx = KeywordIndex::default();
+        let q = review("parking mandates housing");
+        assert_eq!(idx.retrieve(&w, &own, &q, 5).len(), 1);
+        let a = VaultPath::new("a.md").unwrap();
+        let h = idx.notes[&a].hash;
+        assert_eq!(idx.retrieve(&w, &own, &q, 5).len(), 1);
+        assert_eq!(idx.notes[&a].hash, h);
+        block_on(w.apply_block_edit(&a, 0, "Tomatoes need sun and water every summer day."))
+            .unwrap();
+        assert!(idx.retrieve(&w, &own, &q, 5).is_empty(), "the edit is seen");
+        assert_ne!(idx.notes[&a].hash, h);
     }
 
     #[test]

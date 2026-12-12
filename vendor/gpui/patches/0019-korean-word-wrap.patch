@@ -10,10 +10,10 @@ characters. test_break_indices_delu covers the rules.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/text_system/line_wrapper.rs b/crates/gpui/src/text_system/line_wrapper.rs
-index fea2c7921ceb70786c8929ef43cd9854b2cb4eb0..848f5ca9518c617fdac34898a46bf3ff6d4300fd 100644
+index d66919a669d3176745e4d2aaf84ef67533442f74..c8d5edc4492dfcdd31bd823411adcfc9d7731a0e 100644
 --- a/crates/gpui/src/text_system/line_wrapper.rs
 +++ b/crates/gpui/src/text_system/line_wrapper.rs
-@@ -545,6 +545,25 @@ impl LineWrapper {
+@@ -515,6 +515,25 @@ impl LineWrapper {
      pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
          icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
              .segment_str(text)
@@ -39,7 +39,7 @@ index fea2c7921ceb70786c8929ef43cd9854b2cb4eb0..848f5ca9518c617fdac34898a46bf3ff
      }
  
      #[inline(always)]
-@@ -1109,6 +1128,23 @@ mod tests {
+@@ -1038,6 +1057,23 @@ mod tests {
          );
      }
  

@@ -37,7 +37,8 @@ pub(crate) fn library_name(from_query: Option<&str>, from_global: Option<&str>) 
 }
 
 /// Calls `put(relative path, data)` for every file in the bundle; returns how many.
-/// A path that climbs out of the library (`..`) is skipped.
+/// A path that is not a valid vault-relative path ([`delu_ports::VaultPath`]:
+/// absolute, empty, `.`/`..` segments, backslashes) is skipped (X03-01/X03-12).
 pub(crate) fn unpack(bytes: &[u8], mut put: impl FnMut(&str, Vec<u8>)) -> Result<usize, String> {
     let inflated;
     let bytes = match bytes.strip_prefix(b"QMZ1") {
@@ -67,7 +68,7 @@ pub(crate) fn unpack(bytes: &[u8], mut put: impl FnMut(&str, Vec<u8>)) -> Result
         let len = take(4)?;
         let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
         let data = take(len)?.to_vec();
-        if path.split('/').any(|c| c == "..") {
+        if delu_ports::VaultPath::new(&path).is_err() {
             continue;
         }
         put(&path, data);
@@ -141,7 +142,16 @@ mod tests {
 
     #[test]
     fn unpacks_files_and_skips_escapes() {
-        let b = bundle(&[("a.md", b"one"), ("../evil.md", b"x"), ("d/b.md", b"two")]);
+        let b = bundle(&[
+            ("a.md", b"one"),
+            ("../evil.md", b"x"),
+            ("/abs.md", b"x"),
+            ("a//b.md", b"x"),
+            ("a/./b.md", b"x"),
+            ("a\\b.md", b"x"),
+            ("", b"x"),
+            ("d/b.md", b"two"),
+        ]);
         let mut got = Vec::new();
         let n = unpack(&b, |p, d| got.push((p.to_string(), d))).unwrap();
         assert_eq!(n, 2);

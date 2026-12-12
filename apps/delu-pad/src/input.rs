@@ -396,22 +396,7 @@ impl TextField {
         if record {
             self.remember(range.start, typed);
         }
-        let mut s = if self.multiline {
-            s.replace("\r\n", "\n").replace('\r', "\n")
-        } else {
-            s.replace(['\n', '\r'], " ")
-        };
-        if self.digits {
-            s.retain(|c| c.is_ascii_digit());
-        }
-        if let Some(max) = self.max_len {
-            let room = max.saturating_sub(
-                self.text.chars().count() - self.text[range.clone()].chars().count(),
-            );
-            if let Some((cut, _)) = s.char_indices().nth(room) {
-                s.truncate(cut);
-            }
-        }
+        let s = self.admit(&range, s);
         // a key's edit (Backspace, ⌘X, ⌘V…) ends a composition: its old range would outlive the text (#505)
         if record {
             self.marked = None;
@@ -423,6 +408,18 @@ impl TextField {
         self.history.typing_at = (typed || !record).then_some(o);
         cx.emit(TextFieldEvent::Changed);
         cx.notify();
+    }
+
+    /// What of `s` this field lets in at `range` (see [`admit`]).
+    fn admit(&self, range: &Range<usize>, s: &str) -> String {
+        admit(
+            &self.text,
+            range,
+            s,
+            self.multiline,
+            self.digits,
+            self.max_len,
+        )
     }
 
     fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
@@ -738,6 +735,36 @@ pub(crate) fn live_marked(s: &str, marked: Option<Range<usize>>) -> Option<Range
     marked.filter(|r| clamp_range(s, r.clone()) == *r)
 }
 
+/// What of `s` a field lets in over `range` of `text`: line breaks as the field takes them,
+/// only ASCII digits in a number field, and no more than `max_len` characters in all. Typing,
+/// pasting and an input method's composition all pass through it (A12-06).
+pub(crate) fn admit(
+    text: &str,
+    range: &Range<usize>,
+    s: &str,
+    multiline: bool,
+    digits: bool,
+    max_len: Option<usize>,
+) -> String {
+    let range = clamp_range(text, range.clone());
+    let mut s = if multiline {
+        s.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        s.replace(['\n', '\r'], " ")
+    };
+    if digits {
+        s.retain(|c| c.is_ascii_digit());
+    }
+    if let Some(max) = max_len {
+        let kept = text.chars().count() - text[range].chars().count();
+        let room = max.saturating_sub(kept);
+        if let Some((cut, _)) = s.char_indices().nth(room) {
+            s.truncate(cut);
+        }
+    }
+    s
+}
+
 /// What a composition replaces: `range16` (UTF-16, the platform's), or the composition so far, or the selection.
 fn compose_range(
     s: &str,
@@ -859,12 +886,16 @@ impl EntityInputHandler for TextField {
             let r = compose_range(&self.text, &self.sel, self.marked.clone(), range.clone());
             self.remember(r.start, r.is_empty());
         }
+        // the field's rules hold for a composition too: a digits field takes no letters from an
+        // input method, and a capped one no more than its cap (A12-06)
+        let r = compose_range(&self.text, &self.sel, self.marked.clone(), range.clone());
+        let s = self.admit(&r, s);
         let (sel, marked) = compose(
             &mut self.text,
             &self.sel,
             self.marked.clone(),
             range,
-            s,
+            &s,
             new_sel,
         );
         (self.sel, self.marked) = (sel, marked);
@@ -955,6 +986,7 @@ impl Render for TextField {
             scroll: Some(self.scroll.clone()),
             window_rows: false,
             overdraw: gpui::px(0.),
+            morph: None,
         };
         let entity = cx.entity();
         let focus = self.focus.clone();
@@ -1033,6 +1065,27 @@ impl Render for TextField {
 mod tests {
     // (`test` here is GPUI's, through the glob)
     use super::*;
+
+    /// A12-06: an input method's composition keeps a field's rules, as typing does: no letters
+    /// in a digits field, nothing past the cap, no line break in a single-line field.
+    #[core::prelude::v1::test]
+    fn a_composition_keeps_the_fields_rules() {
+        assert_eq!(admit("12", &(2..2), "a3b4", false, true, None), "34");
+        assert_eq!(admit("12", &(2..2), "345", false, true, Some(3)), "3");
+        // replacing a selection frees its room
+        assert_eq!(admit("123", &(1..3), "456", false, true, Some(3)), "45");
+        assert_eq!(admit("", &(0..0), "a\nb", false, false, None), "a b");
+        assert_eq!(admit("", &(0..0), "a\r\nb", true, false, None), "a\nb");
+        // a stale range from the platform is clamped, never sliced past the end
+        assert_eq!(admit("ab", &(5..9), "c", false, false, Some(3)), "c");
+        // the composition stores what was let in, and marks exactly that
+        let mut text = String::from("12");
+        let s = admit(&text, &(2..2), "x9", false, true, Some(3));
+        let (sel, marked) = compose(&mut text, &(2..2), None, None, &s, None);
+        assert_eq!(text, "129");
+        assert_eq!(marked, Some(2..3));
+        assert_eq!(sel, 3..3);
+    }
 
     fn at(text: &str) -> Snapshot {
         Snapshot {

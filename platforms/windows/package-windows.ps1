@@ -35,6 +35,10 @@ try {
     $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item target/dist/delu-pad.exe, target/dist/delu.exe $stage -Force
+    # What ships carries no dev-key reader, personal-build marker or dev-proxy entry (as the Linux,
+    # APK and macOS release paths check): cargo xtask guard no-dev-keys --no-build on the staged exes.
+    & cargo run -q --locked -p xtask -- guard no-dev-keys --no-build "$stage/delu-pad.exe" "$stage/delu.exe"
+    if ($LASTEXITCODE -ne 0) { throw 'The staged executables carry dev-key or personal-build strings' }
     if (!$env:VCToolsRedistDir) { throw 'Run from a Visual Studio developer shell to locate the C++ runtime' }
     $runtime = Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC*.CRT/vcruntime140.dll') | Select-Object -First 1
     if (!$runtime) { throw 'The redistributable x64 vcruntime140.dll was not found' }

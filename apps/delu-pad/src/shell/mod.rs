@@ -11,6 +11,9 @@
 //! does. See docs/architecture/perf-shell-plan.md.
 
 pub(crate) mod chrome;
+// Unused until its first caller lands (A05-08): compiled only for tests so
+// the dead code does not ship in the binary.
+#[cfg(test)]
 pub(crate) mod modal_layer;
 pub(crate) mod region;
 pub(crate) mod status_bar;

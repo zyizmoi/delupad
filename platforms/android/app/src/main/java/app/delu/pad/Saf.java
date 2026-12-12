@@ -55,22 +55,41 @@ final class Saf {
         return "Shared folder";
     }
 
-    /** One line per file: relative path, tab, document id, tab, modified ms, tab, size. */
+    /**
+     * One line per file: relative path, tab, document id, tab, modified ms, tab, size. Null when
+     * the provider could not list every folder (no cursor, or a listing still loading): a partial
+     * or failed listing must never read as files deleted from the shared folder.
+     */
     static String list(Context c, String treeUri) {
-        Uri tree = Uri.parse(treeUri);
-        StringBuilder out = new StringBuilder();
-        walk(c.getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), "", out, new int[] {0});
-        return out.toString();
+        try {
+            Uri tree = Uri.parse(treeUri);
+            StringBuilder out = new StringBuilder();
+            walk(c.getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), "", out, new int[] {0});
+            return out.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** A name that is one plain path segment; anything else could climb out of the mirror. */
+    private static boolean plainName(String name) {
+        return name != null && !name.isEmpty() && !name.equals(".") && !name.equals("..")
+            && name.indexOf('/') < 0 && name.indexOf('\\') < 0
+            && name.indexOf('\t') < 0 && name.indexOf('\n') < 0;
     }
 
     private static void walk(ContentResolver r, Uri tree, String parentId, String prefix, StringBuilder out, int[] count) {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
         List<String[]> dirs = new ArrayList<>();
         try (Cursor q = r.query(children, COLS, null, null, null)) {
-            if (q == null) return;
+            if (q == null) throw new IllegalStateException("no listing");
+            android.os.Bundle extras = q.getExtras();
+            if (extras != null && extras.getBoolean(DocumentsContract.EXTRA_LOADING, false)) {
+                throw new IllegalStateException("listing still loading");
+            }
             while (q.moveToNext() && count[0] < MAX_ENTRIES) {
                 String id = q.getString(0), name = q.getString(1), mime = q.getString(2);
-                if (name == null || SKIP.contains(name) || name.indexOf('\t') >= 0 || name.indexOf('\n') >= 0) continue;
+                if (!plainName(name) || SKIP.contains(name)) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     dirs.add(new String[] {id, name});
                 } else {

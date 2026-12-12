@@ -7,10 +7,10 @@ platform call it used through CursorStyle::None.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
-index 64a79c7942132b69d9f1d76bb5ecbbcbece9a51a..12e4690e6023321db495f7d2878a07494c13350a 100644
+index f1a55cb5ca1072fa240d45749ed747b538642663..9f6c2849f4d36e2f3fca00463e263f1ade379c13 100644
 --- a/crates/gpui/src/app.rs
 +++ b/crates/gpui/src/app.rs
-@@ -1398,6 +1398,12 @@ impl App {
+@@ -1504,6 +1504,12 @@ impl App {
          self.cursor_hide_mode = mode;
      }
  

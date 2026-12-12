@@ -6,10 +6,10 @@ other fonts.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_apple/src/text_system.rs b/crates/gpui_platform_apple/src/text_system.rs
-index 63dd0fc62fb3dd21c87826842e9eb2c137c9f01f..9eee3e5e1a22de4a7496d106415e35fb1d802013 100644
+index 94b4f53adbc5a1a07b4603b783991d962b4b5c6a..56ab5ec3656260f672bb69749d99606d9e295be6 100644
 --- a/crates/gpui_platform_apple/src/text_system.rs
 +++ b/crates/gpui_platform_apple/src/text_system.rs
-@@ -311,8 +311,11 @@ impl AppleTextSystemState {
+@@ -327,8 +327,11 @@ impl AppleTextSystemState {
                  // but we need to be able to load it for rendering Windows icons in
                  // the Storybook (on macOS).
                  let is_segoe_fluent_icons = font.full_name() == "Segoe Fluent Icons";

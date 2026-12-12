@@ -413,7 +413,8 @@ impl Platform for AndroidPlatform {
             // While a top-rate request is in force, wake once when it expires to release it; at
             // rest afterwards the loop blocks with no timeout again (one wake-up per release, no
             // heartbeat).
-            let mut timeout = if due { Some(Duration::ZERO) } else { None };
+            // A degraded clock (no Choreographer) paces itself: block until its next frame.
+            let mut timeout = if due { Some(Duration::ZERO) } else { vsync.degraded_wait() };
             if let Some(until) = fast_until {
                 let wait = until
                     .saturating_duration_since(Instant::now())
@@ -486,6 +487,12 @@ impl Platform for AndroidPlatform {
                     fast_until = None;
                 }
                 if fast {
+                    // The display's period now, not at loop start: a fold or an external display
+                    // can change the rate mid-run (repo review V02-08). An atomic load.
+                    let display_interval = self
+                        .active_display
+                        .refresh_interval()
+                        .unwrap_or(display_interval);
                     if hint.is_none() {
                         hint = super::performance_hint::PerformanceHint::start(
                             &frame_threads,

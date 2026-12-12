@@ -7,6 +7,8 @@ use delu_ai::{
     try_process_response, with_related_contradiction,
 };
 use delu_embed::{Embedder, STRONG_SIMILARITY, cosine};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::app::{AppPolicy, SignalSource};
 use crate::dataset::{Case, Dataset};
@@ -86,17 +88,50 @@ pub(crate) fn input_for(case: &Case, config: &RunConfig, kinds: &[Kind]) -> Prom
 /// The run stops before the next call once the money spent has reached the cap, so it can end at
 /// most one call over. A reply whose cost is unknown (a model missing from the table, and no cost
 /// reported) counts as the whole cap: the run stops rather than spend blind.
+///
+/// Every paid call of a run charges the same budget: the reader's replies and the decision
+/// gate's ([`JevSignals::with_budget`](crate::JevSignals::with_budget)). Clones share the
+/// money spent, so one cap covers both.
 #[derive(Clone, Debug)]
 pub struct Budget {
     cap: MicroUsd,
     prices: PriceTable,
+    /// Micro-dollars spent so far by every holder of a clone.
+    spent: Arc<AtomicU64>,
+    /// False when the reader under test costs nothing (the mock or cassettes) and only the
+    /// decision gate is paid.
+    reader_priced: bool,
 }
 
 impl Budget {
     /// A cap of `cap`, priced by `prices`.
     #[must_use]
     pub fn new(cap: MicroUsd, prices: PriceTable) -> Self {
-        Self { cap, prices }
+        Self {
+            cap,
+            prices,
+            spent: Arc::new(AtomicU64::new(0)),
+            reader_priced: true,
+        }
+    }
+
+    /// A cap of `cap` for a run whose reader is free (the mock, or cassettes) while the decision
+    /// gate makes live calls: only the gate's calls are charged.
+    ///
+    /// ```
+    /// use delu_ai::MicroUsd;
+    /// use delu_evals::Budget;
+    ///
+    /// let b = Budget::decision_only(MicroUsd(10));
+    /// b.charge(MicroUsd(10));
+    /// assert!(b.reached());
+    /// ```
+    #[must_use]
+    pub fn decision_only(cap: MicroUsd) -> Self {
+        Self {
+            reader_priced: false,
+            ..Self::new(cap, PriceTable::bundled())
+        }
     }
 
     /// The cap.
@@ -105,9 +140,35 @@ impl Budget {
         self.cap
     }
 
-    /// What `usage` of `model` costs, when the table has a price for it.
-    pub(crate) fn cost(&self, model: &str, usage: &delu_ai::Usage) -> Option<MicroUsd> {
-        self.prices.cost(model, usage)
+    /// What every call charged to this budget (and its clones) has cost so far.
+    #[must_use]
+    pub fn spent(&self) -> MicroUsd {
+        MicroUsd(self.spent.load(Ordering::Relaxed))
+    }
+
+    /// True once the money spent has reached the cap: no further paid call may start.
+    #[must_use]
+    pub fn reached(&self) -> bool {
+        self.spent() >= self.cap
+    }
+
+    /// Adds `cost` to the money spent (saturating).
+    pub fn charge(&self, cost: MicroUsd) {
+        let _ = self
+            .spent
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |s| {
+                Some(s.saturating_add(cost.0))
+            });
+    }
+
+    /// What a reader reply with `usage` of `model` costs: nothing when the reader is free, the
+    /// whole cap when the table has no price for it.
+    pub(crate) fn reader_cost(&self, model: &str, usage: &delu_ai::Usage) -> MicroUsd {
+        if self.reader_priced {
+            self.prices.cost(model, usage).unwrap_or(self.cap)
+        } else {
+            MicroUsd(0)
+        }
     }
 
     /// True when the table has a price for `model`, so spending on it can be counted.
@@ -323,7 +384,7 @@ pub async fn run_with_related<C: LlmClient + ?Sized>(
     let mut spent = MicroUsd(0);
     let mut skipped = 0;
     for (i, case) in dataset.cases().iter().enumerate() {
-        if budget.is_some_and(|b| spent >= b.cap) {
+        if budget.is_some_and(Budget::reached) {
             skipped = dataset.len() - i;
             break;
         }
@@ -357,10 +418,8 @@ pub async fn run_with_related<C: LlmClient + ?Sized>(
         match client.complete(request).await {
             Ok(reply) => {
                 if let Some(b) = budget {
-                    let cost = b
-                        .prices
-                        .cost(&config.model.model, &reply.usage)
-                        .unwrap_or(b.cap);
+                    let cost = b.reader_cost(&config.model.model, &reply.usage);
+                    b.charge(cost);
                     spent = MicroUsd(spent.0.saturating_add(cost.0));
                 }
                 usage.add(reply.usage);

@@ -275,17 +275,25 @@ pub fn check_read_only(query: &str) -> Result<(), GraphError> {
         "alter",
     ];
     let lower = query.to_lowercase();
+    // Backtick identifiers and quoted strings are skipped whole, with backslash escapes
+    // honored inside them, so a quote inside a backtick name (`` `a'b` ``) cannot open a
+    // string that hides the write clause after it, and an escaped quote cannot close one.
     let mut in_str: Option<char> = None;
+    let mut escaped = false;
     let mut word = String::new();
     let bad = |w: &str| WRITES.contains(&w);
     for c in lower.chars().chain(std::iter::once(' ')) {
         if let Some(q) = in_str {
-            if c == q {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
                 in_str = None;
             }
             continue;
         }
-        if c == '\'' || c == '"' {
+        if c == '\'' || c == '"' || c == '`' {
             in_str = Some(c);
             continue;
         }
@@ -301,6 +309,24 @@ pub fn check_read_only(query: &str) -> Result<(), GraphError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::check_read_only;
+
+    #[test]
+    fn a_quote_in_a_backtick_identifier_cannot_hide_a_write() {
+        assert!(check_read_only("MATCH (`a'`) DETACH DELETE n WITH 1 AS x RETURN 'x").is_err());
+        assert!(check_read_only("MATCH (`a\"b`) SET n.x = 1").is_err());
+    }
+
+    #[test]
+    fn write_words_inside_strings_and_backticks_stay_reads() {
+        assert!(check_read_only("MATCH (a) WHERE a.name = 'delete set' RETURN a").is_ok());
+        assert!(check_read_only("MATCH (`delete`) RETURN `delete`").is_ok());
+        assert!(check_read_only(r"MATCH (a) WHERE a.name = 'it\'s a delete' RETURN a").is_ok());
+    }
 }
 
 /// What the model said about one pair, before any check.
@@ -548,6 +574,13 @@ impl RelationGate {
     #[must_use]
     pub fn cap(&self) -> u32 {
         self.cap
+    }
+
+    /// Changes the hourly cap, keeping the starts already counted, so stepping the cap
+    /// up and down cannot reopen a spent hour. Counts live only in this session: a
+    /// restart starts a fresh hour (the shared daily dollar cap still applies).
+    pub fn set_cap(&mut self, cap: u32) {
+        self.cap = cap.clamp(1, 12);
     }
 
     /// Starts a check if both caps allow it, and counts it. `day` is the day number the

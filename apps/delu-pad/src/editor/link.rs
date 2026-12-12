@@ -113,12 +113,14 @@ pub fn normalize(s: &str) -> String {
     }
 }
 
-/// Only web pages, mail and VS Code are opened (`normalize` gives bare addresses
-/// `http://`); other schemes a link is recognized by (`PROTO`: ftp, git …) stay
-/// links but are not opened, nor is anything a control character splits.
+/// Only web pages and mail are opened (`normalize` gives bare addresses
+/// `http://`); other schemes a link is recognized by (`PROTO`: ftp, git, vscode …)
+/// stay links but are not opened, nor is anything a control character splits.
+/// `vscode:` is not opened: one click on a shared note's
+/// `vscode://vscode.git/clone?url=…` would hand VS Code a repository (A03-07).
 fn openable(url: &str) -> bool {
     url.split_once(':').is_some_and(|(scheme, _)| {
-        ["http", "https", "mailto", "vscode"]
+        ["http", "https", "mailto"]
             .iter()
             .any(|s| s.eq_ignore_ascii_case(scheme))
     }) && !url.chars().any(char::is_control)
@@ -975,17 +977,12 @@ mod tests {
 
     #[test]
     fn opens_only_web_and_mail_schemes() {
-        for ok in [
-            "https://example.com/a?b",
-            "HTTP://X.CN",
-            "mailto:a@b.cn",
-            "vscode://file/x",
-            "VSCode:x",
-        ] {
+        for ok in ["https://example.com/a?b", "HTTP://X.CN", "mailto:a@b.cn"] {
             assert!(openable(ok), "{ok}");
         }
+        assert!(!openable("VSCode:x"));
         // Recognized as links, not opened.
-        for scheme in ["ftp", "sftp", "ftps", "nfs", "svn", "git"] {
+        for scheme in ["ftp", "sftp", "ftps", "nfs", "svn", "git", "vscode"] {
             let u = format!("{scheme}://host/x");
             assert!(is_link_input(&u) && !openable(&u), "{u}");
         }

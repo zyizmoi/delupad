@@ -120,7 +120,7 @@ index 0000000000000000000000000000000000000000..93d6421db5df4c498ba07c0e59ffa4d3
 +    Scope::new(name)
 +}
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 62555b483a30dd690b4c77dc4fdac36acd616438..28bd0707a9b1b9f002fa30316f06549007fa826c 100644
+index f07cfb6319c1e143b77f536fd96458355166da20..7dbd0f8deb5da059640bc3f9a2c17405ae45f883 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -4282,6 +4282,10 @@ impl Window {

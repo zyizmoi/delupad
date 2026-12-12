@@ -51,6 +51,7 @@ impl PlatformAtlas for NoopAtlas {
         false
     }
 }
+use super::ime_edit::{compose_replacement, inferred_replacement, utf16_diff, utf16_len};
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use ndk::native_window::NativeWindow;
 use parking_lot::Mutex;
@@ -677,9 +678,10 @@ impl AndroidWindow {
     /// pushes. We snapshot the state we apply and ignore re-deliveries that
     /// match it bit-for-bit, mirroring the makepad pattern.
     pub(crate) fn dispatch_text_event(&self, state: TextInputState) {
-        log::info!(
-            "dispatch_text_event: text={:?} compose={:?} selection={:?}",
-            state.text,
+        // Lengths and ranges only: the text is the user's note (CONSTITUTION Article 6).
+        log::debug!(
+            "dispatch_text_event: text utf16 {} compose={:?} selection={:?}",
+            utf16_len(&state.text),
             state.compose_region,
             state.selection,
         );
@@ -793,10 +795,10 @@ impl AndroidWindow {
         let text_changed = !inserted.is_empty() || diff_range.start != diff_range.end;
         let compose_changed = prev_compose != new_compose;
 
-        log::info!(
-            "dispatch_text_event: diff range={:?} inserted={:?} compose_changed={}",
+        log::debug!(
+            "dispatch_text_event: diff range={:?} inserted utf16 {} compose_changed={}",
             diff_range,
-            inserted,
+            utf16_len(&inserted),
             compose_changed,
         );
 
@@ -949,7 +951,16 @@ impl AndroidWindow {
     }
 
     pub(crate) fn dispatch_active_status(&self, active: bool) {
-        self.state.borrow_mut().is_active = active;
+        {
+            let mut state = self.state.borrow_mut();
+            state.is_active = active;
+            // Key-ups that land while another app has focus never reach us: a Ctrl held across
+            // an app switch would otherwise stay held and turn the next "a" into select-all
+            // (repo review V02-15). The keys still down re-report on their next event.
+            if !active {
+                state.modifiers = Modifiers::default();
+            }
+        }
         invoke_callback(self, |callbacks| {
             if let Some(handler) = callbacks.active_status_change.as_mut() {
                 handler(active);
@@ -1210,211 +1221,6 @@ impl AndroidWindow {
             _ => TextInputAction::None,
         };
         self.state.borrow_mut().pending_editor_info = Some((input_type, action));
-    }
-}
-
-/// delu android-ime-compose-mark: the `replace_and_mark_text_in_range` call for a
-/// composing delivery, or `None` to fall back to a plain replace. The replacement
-/// is the whole compose span of `new_text` (UTF-16 units, like every range here);
-/// the range it replaces in the handler's (previous) text is the previous compose
-/// span, or the diff when composition is just starting. Handlers with a live
-/// marked range replace that range and ignore the argument, so the span only
-/// matters on the first composing keystroke. The diff must land inside the new
-/// span: a change that also touches text outside it goes out plain, because
-/// marking it would drop the outside edit.
-fn compose_replacement(
-    new_text: &str,
-    prev_text_len: usize,
-    prev_compose: &Option<Range<usize>>,
-    new_compose: &Range<usize>,
-    diff_range: &Range<usize>,
-    inserted_end: usize,
-    selection_start: usize,
-) -> Option<(Range<usize>, String, Range<usize>)> {
-    if new_compose.start > diff_range.start
-        || inserted_end > new_compose.end
-        || new_compose.start >= new_compose.end
-        || new_compose.end > utf16_len(new_text)
-    {
-        return None;
-    }
-    let composed_utf16: Vec<u16> = new_text
-        .encode_utf16()
-        .skip(new_compose.start)
-        .take(new_compose.end - new_compose.start)
-        .collect();
-    // A span that splits a surrogate pair is not a replacement anyone can apply.
-    let composed = String::from_utf16(&composed_utf16).ok()?;
-    let composed_len = composed_utf16.len();
-    let sel = if (new_compose.start..=new_compose.end).contains(&selection_start) {
-        selection_start - new_compose.start
-    } else {
-        composed_len
-    };
-    let old_range = prev_compose
-        .clone()
-        .filter(|r| r.start <= r.end && r.end <= prev_text_len)
-        .unwrap_or_else(|| diff_range.clone());
-    Some((old_range, composed, sel..sel))
-}
-
-/// delu android-ime-compose-mark: the inferred composing replacement for a
-/// commit-per-letter delivery (see the call site). Returns the same triple as
-/// [`compose_replacement`]: the word-so-far span in the previous text, the
-/// whole word in the new text, and the caret at its end (UTF-16 units).
-fn inferred_replacement(
-    new_text: &str,
-    diff_range: &Range<usize>,
-    inserted: &str,
-    inserted_end: usize,
-    selection_start: usize,
-    selection_end: usize,
-) -> Option<(Range<usize>, String, Range<usize>)> {
-    let word_char = |c: char| c.is_alphanumeric() || c == '\'';
-    if diff_range.start != diff_range.end
-        || inserted.is_empty()
-        || !inserted.chars().all(word_char)
-        || selection_start != selection_end
-        || selection_start != inserted_end
-        || inserted_end > utf16_len(new_text)
-    {
-        return None;
-    }
-    // Byte offset of inserted_end (UTF-16 units) → walk back over word chars.
-    let mut end_byte = None;
-    let mut units = 0usize;
-    for (i, c) in new_text.char_indices() {
-        if units == inserted_end {
-            end_byte = Some(i);
-            break;
-        }
-        units += c.len_utf16();
-    }
-    let end_byte = end_byte.or(if units == inserted_end {
-        Some(new_text.len())
-    } else {
-        None
-    })?;
-    let mut start_byte = end_byte;
-    for (i, c) in new_text[..end_byte].char_indices().rev() {
-        if !word_char(c) {
-            break;
-        }
-        start_byte = i;
-    }
-    let word_start = utf16_len(&new_text[..start_byte]);
-    if word_start > diff_range.start {
-        return None;
-    }
-    let composed = new_text[start_byte..end_byte].to_owned();
-    let composed_len = utf16_len(&composed);
-    Some((word_start..diff_range.start, composed, composed_len..composed_len))
-}
-
-/// Compute the UTF-16 range in `old` and the replacement text such that
-/// applying `replace_text_in_range(diff_range, inserted)` to a document
-/// equal to `old` produces `new`. Operates in UTF-16 code units because
-/// that's the unit `PlatformInputHandler` ranges are documented in (matches
-/// macOS's `NSTextInputClient` and the Android `CharSequence` surface that
-/// android-activity's `TextSpan` indexes into).
-fn utf16_diff(old: &str, new: &str) -> (Range<usize>, String) {
-    let old_u16: Vec<u16> = old.encode_utf16().collect();
-    let new_u16: Vec<u16> = new.encode_utf16().collect();
-    let prefix = old_u16
-        .iter()
-        .zip(new_u16.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let suffix = old_u16[prefix..]
-        .iter()
-        .rev()
-        .zip(new_u16[prefix..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let old_end = old_u16.len() - suffix;
-    let new_end = new_u16.len() - suffix;
-    let inserted = String::from_utf16(&new_u16[prefix..new_end]).unwrap_or_default();
-    (prefix..old_end, inserted)
-}
-
-fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
-#[cfg(test)]
-mod compose_replacement_tests {
-    use super::compose_replacement;
-    use super::inferred_replacement;
-
-    /// The second letter of a Gboard word: the span covers "ho", the diff only
-    /// the new "o". The call replaces the previous span with the whole word and
-    /// keeps the caret after it (android-sweep F3b).
-    #[test]
-    fn second_letter_replaces_the_whole_word() {
-        let got = compose_replacement(
-            "say ho",
-            5,
-            &Some(4..5),
-            &(4..6),
-            &(5..5),
-            6,
-            6,
-        );
-        assert_eq!(got, Some((4..5, "ho".to_owned(), 2..2)));
-    }
-
-    #[test]
-    fn first_letter_replaces_the_empty_diff() {
-        let got = compose_replacement("say h", 4, &None, &(4..5), &(4..4), 5, 5);
-        assert_eq!(got, Some((4..4, "h".to_owned(), 1..1)));
-    }
-
-    #[test]
-    fn a_change_outside_the_span_stays_plain() {
-        // The diff starts before the span: marking it would drop the outside edit.
-        let got = compose_replacement("acb", 2, &None, &(2..3), &(1..1), 2, 3);
-        assert_eq!(got, None);
-    }
-
-    #[test]
-    fn a_span_past_the_text_stays_plain() {
-        let got = compose_replacement("ab", 2, &None, &(0..9), &(2..2), 2, 2);
-        assert_eq!(got, None);
-    }
-
-    #[test]
-    fn a_span_splitting_a_surrogate_pair_stays_plain() {
-        // "a" + lone high surrogate of U+1F600: not valid UTF-16 on its own.
-        let got = compose_replacement("a\u{1F600}b", 4, &None, &(0..2), &(0..0), 2, 2);
-        assert_eq!(got, None);
-    }
-
-    #[test]
-    fn committed_letter_infers_the_word_so_far() {
-        // "say ho" from "say h": the Gboard path (no compose span ever arrives).
-        let got = inferred_replacement("say ho", &(5..5), "o", 6, 6, 6);
-        assert_eq!(got, Some((4..5, "ho".to_owned(), 2..2)));
-        // First letter after a space infers just itself.
-        let got = inferred_replacement("say h", &(4..4), "h", 5, 5, 5);
-        assert_eq!(got, Some((4..4, "h".to_owned(), 1..1)));
-        // An apostrophe stays inside the word.
-        let got = inferred_replacement("don't", &(3..3), "'t", 5, 5, 5);
-        assert_eq!(got, Some((0..3, "don't".to_owned(), 5..5)));
-    }
-
-    #[test]
-    fn non_word_or_off_caret_insertions_stay_plain() {
-        // Space ends the word: no inference (the editor ends the mark instead).
-        assert_eq!(inferred_replacement("say ho ", &(6..6), " ", 7, 7, 7), None);
-        // A replacement (suggestion commit) is not an append.
-        assert_eq!(
-            inferred_replacement("say house", &(4..6), "house", 9, 9, 9),
-            None
-        );
-        // Caret not at the insertion end (mid-word edit elsewhere).
-        assert_eq!(inferred_replacement("say ho", &(5..5), "o", 6, 4, 4), None);
-        // Deletion is not an insertion.
-        assert_eq!(inferred_replacement("say h", &(5..6), "", 5, 5, 5), None);
     }
 }
 

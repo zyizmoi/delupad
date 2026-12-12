@@ -1,0 +1,65 @@
+ADPF: the frame-budget target follows the display's current period instead of the one read at loop start (repo review V02-08), and once the platform declines a session the loop stops asking for one: it was a createSession binder call and an INFO line on every frame of every run on devices with no hint HAL (V02-14).
+
+diff --git a/crates/gpui_platform_android/src/android/performance_hint.rs b/crates/gpui_platform_android/src/android/performance_hint.rs
+index c46e876b4b01b5e7e8a2156dd4f5cbfe85df7c60..245577f05f964554461e85db819a668488892910 100644
+--- a/crates/gpui_platform_android/src/android/performance_hint.rs
++++ b/crates/gpui_platform_android/src/android/performance_hint.rs
+@@ -17,6 +17,12 @@
+ 
+ use std::ffi::{c_char, c_int, c_void};
+ use std::sync::OnceLock;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++/// Set once the platform has declined a session (no hint HAL, as on emulators): the loop would
++/// otherwise ask again on every frame of every run, a binder round trip and a log line each
++/// (repo review V02-14). A device either has the service or it does not.
++static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+ use std::time::Duration;
+ 
+ /// Opaque ADPF types; the pointees are never touched.
+@@ -128,6 +134,9 @@ impl PerformanceHint {
+     /// Opens a session over `thread_ids` with `target` as the frame budget, or `None` when the
+     /// platform has no ADPF (below API 33, or no hint service on this build).
+     pub(crate) fn start(thread_ids: &[i32], target: Duration) -> Option<Self> {
++        if UNAVAILABLE.load(Ordering::Relaxed) {
++            return None;
++        }
+         let symbols = symbols()?;
+         if thread_ids.is_empty() {
+             return None;
+@@ -138,6 +147,8 @@ impl PerformanceHint {
+         let session = unsafe {
+             let manager = (symbols.get_manager)();
+             if manager.is_null() {
++                UNAVAILABLE.store(true, Ordering::Relaxed);
++                log::info!("adpf: no performance-hint manager on this device");
+                 return None;
+             }
+             (symbols.create_session)(
+@@ -148,7 +159,8 @@ impl PerformanceHint {
+             )
+         };
+         if session.is_null() {
+-            log::info!("adpf: no performance-hint session on this device");
++            UNAVAILABLE.store(true, Ordering::Relaxed);
++            log::info!("adpf: no performance-hint session on this device; not asking again");
+             return None;
+         }
+         log::info!(
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index d5302cb944f1984f9f955bebf89ef6ad12fdffd2..aeaa3266833b13c52ab47a4d65af9a3ac00d95f8 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -487,6 +487,12 @@ impl Platform for AndroidPlatform {
+                     fast_until = None;
+                 }
+                 if fast {
++                    // The display's period now, not at loop start: a fold or an external display
++                    // can change the rate mid-run (repo review V02-08). An atomic load.
++                    let display_interval = self
++                        .active_display
++                        .refresh_interval()
++                        .unwrap_or(display_interval);
+                     if hint.is_none() {
+                         hint = super::performance_hint::PerformanceHint::start(
+                             &frame_threads,

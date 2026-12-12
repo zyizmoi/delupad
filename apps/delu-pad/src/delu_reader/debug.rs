@@ -445,8 +445,6 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     set("rewrap", rewrap.as_ref().clone());
     rewrap.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
-    // Focus, blur, visibility and charging events feed the reader's gates.
-    super::env::install_web(|| {
-        with_ws(|w, cx| w.reader_env_changed(cx));
-    });
+    // Focus, blur, visibility and charging events are installed for every web build in
+    // `DeluReader::new` (env::install_web_for), not here.
 }
