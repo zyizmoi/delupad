@@ -528,6 +528,51 @@ fn an_idle_canvas_with_a_card_draws_no_frames(cx: &mut TestAppContext) {
     assert_eq!(COUNTS.with(Cell::get), (0, 0, 0));
 }
 
+/// Gate row 6, the product card (slice 3): a settled canvas at card zoom, with
+/// the card's text shaped and painted, asks for no frames.
+#[gpui::test]
+fn an_idle_canvas_with_a_product_card_draws_no_frames(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 100);
+    rig.canvas.update(vcx, |c, _| {
+        if let Some(inp) = &mut c.input {
+            inp.excerpts = true;
+        }
+    });
+    let cam = rig.cells.cam.get().expect("fitted");
+    rig.cells.cam.set(Some(Camera { zoom: 8., ..cam }));
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    let node = rig
+        .cells
+        .frame
+        .borrow()
+        .as_ref()
+        .and_then(|f| f.card)
+        .map(|card| card.node)
+        .expect("a card at zoom 8");
+    let key = rig.canvas.read_with(vcx, |c, _| {
+        c.input.as_ref().expect("input").scene.nodes[node as usize]
+            .key
+            .as_str()
+            .to_owned()
+    });
+    rig.canvas.update(vcx, |c, _| {
+        c.put_card_for_test(&key, "# Note\n\nSome card words for the idle check.\n")
+    });
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    assert!(
+        rig.canvas.read_with(vcx, |c, _| c.painted_card()),
+        "the card's text painted"
+    );
+    COUNTS.with(|k| k.set((0, 0, 0)));
+    vcx.run_until_parked();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert_eq!(COUNTS.with(Cell::get), (0, 0, 0));
+}
+
 /// A click on a note reports it; a click on nothing reports nothing under the pointer.
 #[gpui::test]
 fn a_click_reports_what_is_under_it(cx: &mut TestAppContext) {
