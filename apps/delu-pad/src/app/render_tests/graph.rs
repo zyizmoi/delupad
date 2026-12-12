@@ -3062,6 +3062,61 @@ fn poll_excerpt(ws: &Entity<Workspace>, cx: &mut VisualTestContext, needle: &str
     painted_excerpts(ws, cx)
 }
 
+fn painted_card(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    let canvas = ws.read_with(cx, |w, _| w.gx.canvas.clone());
+    match canvas {
+        Some(c) => c.read_with(cx, |c, _| c.painted_card()),
+        None => false,
+    }
+}
+
+/// Draws until the zoom card's text is painted (its read is background).
+fn poll_card(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    for _ in 0..200 {
+        draw(cx, ws, (1440., 900.));
+        cx.run_until_parked();
+        if painted_card(ws, cx) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    painted_card(ws, cx)
+}
+
+#[gpui::test]
+fn zooming_in_opens_the_card(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Cardigan harbour lights"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Note 0.md", 8.);
+    assert!(poll_card(&ws, cx), "the card's text paints at card zoom");
+    let (card_node, want) = ws.read_with(cx, |w, _| {
+        let node =
+            w.gx.frame
+                .borrow()
+                .as_ref()
+                .and_then(|f| f.card)
+                .map(|c| c.node);
+        let want =
+            w.gx.scene
+                .as_ref()
+                .and_then(|s| s.by_path.get("Note 0.md").copied());
+        (node, want)
+    });
+    assert_eq!(card_node, want, "the card belongs to the zoomed note");
+    zoom_graph_on(&ws, cx, "Note 0.md", 5.);
+    assert!(
+        poll_card(&ws, cx),
+        "the card's text paints under the veil mid-morph"
+    );
+    zoom_graph_on(&ws, cx, "Note 0.md", 1.);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(!painted_card(&ws, cx), "zooming back out drops the card");
+    let gone = ws.read_with(cx, |w, _| w.gx.frame.borrow().as_ref().and_then(|f| f.card));
+    assert!(gone.is_none(), "no card under PAGE_ZOOM");
+}
+
 #[gpui::test]
 fn zooming_in_shows_two_lines_under_a_label(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
