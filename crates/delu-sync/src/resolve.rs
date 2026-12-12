@@ -69,6 +69,113 @@ pub struct ClashConflict {
     pub range: Range<usize>,
 }
 
+/// What to do with one clash pair from its label menu (mockup-sync-clash:
+/// Keep mine / Use this one / Keep both; Review opens the pick view instead).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClashAction {
+    /// This device's version stays; the other version and the tokens go.
+    KeepMine,
+    /// The other device's shown version stays; this device's version and the
+    /// tokens go. For a property pair, the other entry is spliced into the
+    /// frontmatter head in place of this device's entry.
+    UseOther,
+    /// Only the tokens go; both versions stay, this device's first.
+    KeepBoth,
+}
+
+/// Whether `pair` (found in `text`) is a frontmatter property pair: no
+/// divider, the other device's entry lines between the tokens (§3.6).
+pub fn is_property_pair(text: &str, pair: &ClashConflict) -> bool {
+    pair.second.is_empty()
+        && !pair.first.is_empty()
+        && text
+            .get(pair.range.clone())
+            .is_some_and(|range| !range.contains(CLASH_ALSO))
+}
+
+/// The head entry line for `key` inside `head` (the frontmatter block before
+/// its closing fence), as a byte range excluding the line terminator.
+fn head_entry_range(head: &str, key: &str) -> Option<Range<usize>> {
+    let mut at = 0;
+    for line in head.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let found = body
+            .split_once(':')
+            .is_some_and(|(k, _)| k.trim_end() == key);
+        if found {
+            return Some(at..at + body.len());
+        }
+        at += line.len();
+    }
+    None
+}
+
+/// Applies one label-menu choice to `pair` in `text`, returning the new note
+/// text byte-exactly (the caller snapshots to History before writing).
+/// A pair whose range does not fit `text` returns `text` unchanged.
+pub fn apply_clash_action(text: &str, pair: &ClashConflict, action: ClashAction) -> String {
+    let Some(range_text) = text.get(pair.range.clone()) else {
+        return text.to_string();
+    };
+    let (pre, post) = (
+        text.get(..pair.range.start).unwrap_or_default(),
+        text.get(pair.range.end..).unwrap_or_default(),
+    );
+    if is_property_pair(text, pair) {
+        return match action {
+            ClashAction::KeepMine => format!("{pre}{post}"),
+            ClashAction::KeepBoth => format!("{pre}{}{post}", pair.first),
+            ClashAction::UseOther => {
+                // Splice the other entry into the head entry for its key, or
+                // add it at the head's end when this device has no such key.
+                let key = pair
+                    .first
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_once(':'))
+                    .map_or("", |(k, _)| k.trim_end());
+                let eol = if pre.contains("\r\n") { "\r\n" } else { "\n" };
+                let spliced = match head_entry_range(pre, key) {
+                    Some(line) => format!(
+                        "{}{}{}",
+                        pre.get(..line.start).unwrap_or_default(),
+                        pair.first,
+                        pre.get(line.end..).unwrap_or_default()
+                    ),
+                    None => {
+                        // Insert before the closing fence line.
+                        match pre.rfind("\n---") {
+                            Some(fence) => format!(
+                                "{}{}{}{}",
+                                pre.get(..fence + 1).unwrap_or_default(),
+                                pair.first,
+                                eol,
+                                pre.get(fence + 1..).unwrap_or_default()
+                            ),
+                            None => format!("{pre}{}{eol}", pair.first),
+                        }
+                    }
+                };
+                format!("{spliced}{post}")
+            }
+        };
+    }
+    let both = if pair.first.is_empty() || pair.second.is_empty() {
+        format!("{}{}", pair.first, pair.second)
+    } else if range_text.contains('\n') {
+        format!("{}\n\n{}", pair.first, pair.second)
+    } else {
+        format!("{} {}", pair.first, pair.second)
+    };
+    let middle = match action {
+        ClashAction::KeepMine => pair.first.as_str(),
+        ClashAction::UseOther => pair.second.as_str(),
+        ClashAction::KeepBoth => both.as_str(),
+    };
+    format!("{pre}{middle}{post}")
+}
+
 /// Strips the quote marker from one callout line.
 fn unquote(line: &str) -> &str {
     let line = line.trim_end_matches('\r');
@@ -406,5 +513,72 @@ mod tests {
             range: 5..99,
         };
         assert_eq!(resolve_conflict("abc", &c, Keep::Both), "abc");
+    }
+    #[test]
+    fn clash_actions_on_a_block_pair_are_byte_exact() {
+        let text = "# T\n\n<!-- delu-clash -->\n\nLocal words here.\n\n<!-- delu-clash-also -->\n\nOther words here.\n\n<!-- /delu-clash -->\n\nTail.\n";
+        let pair = &find_clashes(text)[0];
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::KeepMine),
+            "# T\n\nLocal words here.\n\nTail.\n"
+        );
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::UseOther),
+            "# T\n\nOther words here.\n\nTail.\n"
+        );
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::KeepBoth),
+            "# T\n\nLocal words here.\n\nOther words here.\n\nTail.\n"
+        );
+    }
+
+    #[test]
+    fn clash_actions_on_an_inline_pair_are_byte_exact() {
+        let text = "One stays. <!-- delu-clash -->Mine sentence.<!-- delu-clash-also -->Other sentence.<!-- /delu-clash --> Three stays.\n";
+        let pair = &find_clashes(text)[0];
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::KeepMine),
+            "One stays. Mine sentence. Three stays.\n"
+        );
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::UseOther),
+            "One stays. Other sentence. Three stays.\n"
+        );
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::KeepBoth),
+            "One stays. Mine sentence. Other sentence. Three stays.\n"
+        );
+    }
+
+    #[test]
+    fn clash_actions_on_a_property_pair_are_byte_exact() {
+        let text = "---\nmood: calm\n---\n<!-- delu-clash -->\nmood: bright\n<!-- /delu-clash -->\n\nBody.\n";
+        let pair = &find_clashes(text)[0];
+        assert!(is_property_pair(text, pair));
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::KeepMine),
+            "---\nmood: calm\n---\n\n\nBody.\n"
+        );
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::UseOther),
+            "---\nmood: bright\n---\n\n\nBody.\n"
+        );
+        assert_eq!(
+            apply_clash_action(text, pair, ClashAction::KeepBoth),
+            "---\nmood: calm\n---\nmood: bright\n\nBody.\n"
+        );
+    }
+
+    #[test]
+    fn a_clash_range_that_does_not_fit_leaves_the_text_alone() {
+        let pair = ClashConflict {
+            first: "mine".into(),
+            second: "other".into(),
+            range: 5..99,
+        };
+        assert_eq!(
+            apply_clash_action("abc", &pair, ClashAction::KeepBoth),
+            "abc"
+        );
     }
 }

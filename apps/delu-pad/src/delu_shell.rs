@@ -2817,6 +2817,7 @@ impl Workspace {
                 cx.notify();
             }
         });
+        self.refresh_clash_info(cx);
     }
 }
 

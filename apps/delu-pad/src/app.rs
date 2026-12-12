@@ -2555,7 +2555,9 @@ impl Workspace {
                 EditorEvent::OpenRelative(url) => this.open_relative(url, window, cx),
                 EditorEvent::OpenFile(path) => this.open_in_own_window(path, window, cx),
                 EditorEvent::OpenDoc(id) => this.open(id, window, cx),
-                EditorEvent::ClashTap(id) => this.open_clash_pick_at(*id, window, cx),
+                EditorEvent::ClashAction { ordinal, choice } => {
+                    this.resolve_clash(*ordinal, *choice, window, cx)
+                }
                 // from inside the editor's own update: leave once that finishes
                 EditorEvent::FocusEscape => {
                     cx.defer_in(window, |w, window, cx| w.leave_focus(window, cx))
