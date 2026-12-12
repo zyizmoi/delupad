@@ -168,14 +168,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .pp-actions .btn{min-height:44px;display:flex;align-items:center}
 .pp-actions .sp{flex:1}
 
-/* ---------- sync variant ---------- */
-.syncdlg{width:760px;max-width:100%;background:var(--raised);color:var(--ink);border:1px solid var(--rule-2);border-radius:12px;box-shadow:var(--shadow-pop);overflow:hidden}
-.syncdlg .shead{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--rule)}
-.syncdlg .stitle{flex:1;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.syncdlg .pick-list{padding:12px 18px 4px}
-.syncdlg .sfoot{display:flex;align-items:center;gap:8px;padding:12px 18px;border-top:1px solid var(--rule)}
-.syncdlg .sfoot .sp{flex:1}
-.btn.sel{border-color:var(--ink-2);color:var(--ink);background:var(--paper-3);font-weight:600}
+/* ---------- sync clash mark (sync-no-conflicts.md section 7) ---------- */
+.tok{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);line-height:20px}
+.phone .tok{height:48px;display:flex;align-items:center}
+.statusline{flex:none;display:flex;align-items:center;gap:12px;padding:7px 16px;border-top:1px solid var(--rule);font-size:12px;color:var(--ink-3)}
+.statusline .sp{flex:1}
 
 .note{font-size:13px;color:oklch(37% 0.012 70);max-width:72ch;margin-top:16px;line-height:1.55}
 .note b{color:oklch(21% 0.012 70)}
@@ -197,7 +194,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <li><span class="k">Marks</span><span>Version-only underlined in ink; note-only struck through in ink-3. A taken change swaps them: the version's text plain, the note's struck.</span></li>
       <li><span class="k">Save</span><span>The text before is snapshotted to History first, then the result becomes the note. One editor undo puts the words back; the exact earlier bytes stay in History.</span></li>
       <li><span class="k">Preview</span><span>Preview renders the result read-only in the page; Back or Esc returns to the picks.</span></li>
-      <li><span class="k">Sync</span><span>The same picker settles a sync conflict (slice 6): This device is the base, the other device's text is underlined.</span></li>
+      <li><span class="k">Sync</span><span>No banner and no merge dialog: both versions stay in the note between faint comment tokens. Review is optional — from the mark, the palette, or History — and opens this same pick view.</span></li>
     </ul>
   </div>
 
@@ -455,85 +452,158 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     </div></div>
   </figure>
 
-  <!-- ============ SYNC VARIANT (SLICE 6) ============ -->
+  <!-- ============ SYNC CLASH + REVIEW (SLICE 6, REDRAWN) ============ -->
   <figure class="shot">
     <figcaption>
-      <h2>The same picker in a sync conflict</h2>
-      <p>Slice 6. The merge dialog gains a fourth button; picking swaps its two panes for this view with This device as the base. Saving settles the callout, or snapshots both sides and deletes the conflict copy.</p>
+      <h2>A clash, kept — and Review, only if the writer wants it</h2>
+      <p>Slice 6, redrawn to <i>sync-no-conflicts.md</i> (owner decision 12 Dec 2026; its section 13 accepted). A merge asks for nothing: both versions stay in the note between three faint comment tokens, prose on both sides, no box, no banner, no copy. The fact rides the status line once. Tapping a token line — or the palette's “Review this merge”, or History's labelled snapshots — opens Review: this same pick view over the two sides.</p>
     </figcaption>
     <div class="stage"><div class="pair">
+
       <div>
         <span class="tag">Light</span>
-        <div class="syncdlg th-light">
-          <div class="shead"><span class="stitle">Essays/A street is a room without a ceiling.md (1 of 2)</span><span class="chip">Other device · 8 Dec, 14:05</span></div>
-          <div class="pick-head" style="padding:12px 18px 0">
-            <div class="pick-title"><span class="name">Pick what to keep</span></div>
-            <p class="pick-hint">Underlined text is from the other device. Click a change to take it.</p>
-          </div>
-          <div class="pick-list">
-            <div class="ppara">
-              <span class="mtog"></span>
-              <p>We talked about the <span class="left-out">maps</span> <span class="from-ver">letters</span> we had folded into the side pocket <span class="from-ver">of the bag</span>.</p>
+        <div class="win th-light" style="width:1408px;height:640px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
             </div>
-            <div class="ppara">
-              <span class="mtog some"></span>
-              <p>The <span class="taken-ver">lanterns</span> <span class="left-out">lamps</span> were still lit over the river.</p>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">8 Dec · Before the rewrite</span></div>
+              <div class="page" style="flex:1">
+                <h1>A street is a room without a ceiling</h1>
+                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
+                <div class="prose">
+                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+                  <p class="tok">&lt;!-- delu-clash --&gt;</p>
+                  <p>We talked about the maps we had folded into the side pocket.</p>
+                  <p class="tok">&lt;!-- delu-clash-also --&gt;</p>
+                  <p>We talked about the letters we had folded into the side pocket of the bag.</p>
+                  <p class="tok">&lt;!-- /delu-clash --&gt;</p>
+                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
+                </div>
+              </div>
+              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
             </div>
-            <div class="collapsed"><span>9 paragraphs the same</span></div>
           </div>
-          <div class="pick-bar" style="border-top:1px solid var(--rule);border-bottom:0">
-            <span class="btn line">All from the other device</span>
-            <span class="btn line">All as this device</span>
-            <span class="count">2 of 5 changes taken</span>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark</span>
+        <div class="win th-dark" style="width:1408px;height:640px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">8 Dec · Before the rewrite</span></div>
+              <div class="page" style="flex:1">
+                <h1>A street is a room without a ceiling</h1>
+                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
+                <div class="prose">
+                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+                  <p class="tok">&lt;!-- delu-clash --&gt;</p>
+                  <p>We talked about the maps we had folded into the side pocket.</p>
+                  <p class="tok">&lt;!-- delu-clash-also --&gt;</p>
+                  <p>We talked about the letters we had folded into the side pocket of the bag.</p>
+                  <p class="tok">&lt;!-- /delu-clash --&gt;</p>
+                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
+                </div>
+              </div>
+              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
+            </div>
           </div>
-          <div class="sfoot">
-            <span class="sp"></span>
-            <span class="btn ghost">Next</span>
-            <span class="btn ghost">Close</span>
-            <span class="btn line">Keep both</span>
-            <span class="btn line">Keep the other device's</span>
-            <span class="btn line sel">Pick changes</span>
-            <span class="btn pri">Keep these</span>
+        </div>
+      </div>
+
+    </div></div>
+    <div class="stage"><div class="pair">
+      <div>
+        <span class="tag">Review — light</span>
+        <div class="win th-light" style="width:1408px;height:560px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Other device · 8 Dec, 14:05</span></div>
+              <div class="pick">
+                <div class="pick-head">
+                  <div class="pick-title"><span class="name">Review this merge</span><span class="chip">This device · Other device</span></div>
+                  <p class="pick-hint">Underlined text is from the other device. Click a change to take it.</p>
+                </div>
+                <div class="pick-bar">
+                  <span class="btn line">All from the other device</span>
+                  <span class="btn line">All as this device</span>
+                  <span class="count">1 of 2 changes taken</span>
+                  <span class="sp"></span>
+                  <span class="btn ghost">Cancel</span>
+                  <span class="btn line">Preview</span>
+                  <span class="btn pri">Save as new version</span>
+                </div>
+                <div class="pick-list">
+                  <div class="ppara">
+                    <span class="mtog some"></span>
+                    <p>We talked about the <span class="left-out">maps</span> <span class="taken-ver">letters</span> we had folded into the side pocket <span class="from-ver">of the bag</span>.</p>
+                  </div>
+                  <div class="collapsed"><span>9 paragraphs the same</span></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
       <div>
-        <span class="tag">Dark</span>
-        <div class="syncdlg th-dark">
-          <div class="shead"><span class="stitle">Essays/A street is a room without a ceiling.md (1 of 2)</span><span class="chip">Other device · 8 Dec, 14:05</span></div>
-          <div class="pick-head" style="padding:12px 18px 0">
-            <div class="pick-title"><span class="name">Pick what to keep</span></div>
-            <p class="pick-hint">Underlined text is from the other device. Click a change to take it.</p>
-          </div>
-          <div class="pick-list">
-            <div class="ppara">
-              <span class="mtog"></span>
-              <p>We talked about the <span class="left-out">maps</span> <span class="from-ver">letters</span> we had folded into the side pocket <span class="from-ver">of the bag</span>.</p>
+        <span class="tag">Phone — the mark</span>
+        <div class="phone th-light"><div class="scr">
+          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
+          <div class="ppage" style="flex:1">
+            <h1>A street is a room without a ceiling</h1>
+            <div class="meta">draft&nbsp;&nbsp;#cities #walking</div>
+            <div class="prose">
+              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+              <p class="tok">&lt;!-- delu-clash --&gt;</p>
+              <p>We talked about the maps we had folded into the side pocket.</p>
+              <p class="tok">&lt;!-- delu-clash-also --&gt;</p>
+              <p>We talked about the letters we had folded into the side pocket of the bag.</p>
+              <p class="tok">&lt;!-- /delu-clash --&gt;</p>
             </div>
-            <div class="ppara">
-              <span class="mtog"></span>
-              <p>The <span class="left-out">lamps</span> <span class="from-ver">lanterns</span> were still lit over the river.</p>
-            </div>
-            <div class="collapsed"><span>9 paragraphs the same</span></div>
           </div>
-          <div class="pick-bar" style="border-top:1px solid var(--rule);border-bottom:0">
-            <span class="btn line">All from the other device</span>
-            <span class="btn line">All as this device</span>
-            <span class="count">Nothing taken yet</span>
-          </div>
-          <div class="sfoot">
-            <span class="sp"></span>
-            <span class="btn ghost">Next</span>
-            <span class="btn ghost">Close</span>
-            <span class="btn line">Keep both</span>
-            <span class="btn line">Keep the other device's</span>
-            <span class="btn line sel">Pick changes</span>
-            <span class="btn pri" aria-disabled="true">Keep these</span>
-          </div>
-        </div>
+          <div class="statusline" style="justify-content:center;text-align:center">Merged a note changed on two devices. Both versions kept.</div>
+          <div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div>
+        </div></div>
       </div>
     </div></div>
-    <p class="note">Decisions in this mockup for approval: (1) the pick view replaces the page on the well, inline marks only (underline for the other side, strike in ink-3 for text left out; a taken change shows the other side plain and this side struck). (2) Frontmatter keys are rows above the paragraphs, each with its own Taken/As-now toggle. (3) Unchanged stretches collapse to one centred line, counted in paragraphs. (4) The margin toggle shows the paragraph state at a glance: empty (nothing taken), filled grey (some changes taken), ink with a check (all taken); it flips every change in the paragraph. A paragraph that exists on one side only has just this toggle. (5) Save snapshots the current text to History first, then writes the result; the toast reads “Saved a new version” with “3 changes taken from 8 Dec, 14:05. The text before is in History.” One editor undo puts the words back. (6) If the note changed on disk meanwhile, Save writes nothing, clears the picks and shows the new diff: “This note changed on disk — Nothing was saved. Your picks were cleared; pick again against the new text.” Esc in Preview goes back to the picks; Esc in the pick view asks “Drop your picks?” first. (7) Notes in the XML format get no pick in this version; scrubbing still works.</p>
+    <p class="note">Decisions in this mockup for approval: (1) the pick view replaces the page on the well, inline marks only (underline for the other side, strike in ink-3 for text left out; a taken change shows the other side plain and this side struck). (2) Frontmatter keys are rows above the paragraphs, each with their own Taken/As-now toggle. (3) Unchanged stretches collapse to one centred line, counted in paragraphs. (4) The margin toggle shows the paragraph state at a glance: empty (nothing taken), filled grey (some changes taken), ink with a check (all taken); it flips every change in the paragraph. A paragraph that exists on one side only has just this toggle. (5) Save snapshots the current text to History first, then writes the result; the toast reads “Saved a new version” with “3 changes taken from 8 Dec, 14:05. The text before is in History.” One editor undo puts the words back. (6) If the note changed on disk meanwhile, Save writes nothing, clears the picks and shows the new diff: “This note changed on disk — Nothing was saved. Your picks were cleared; pick again against the new text.” Esc in Preview goes back to the picks; Esc in the pick view asks “Drop your picks?” first. (7) Notes in the XML format get no pick in this version; scrubbing still works. (8) The sync frames are redrawn to sync-no-conflicts.md (owner decision 12 Dec 2026, its section 13 accepted): the mark is file content — three HTML-comment tokens in mono ink-3, no box and no pear fill — with both versions as ordinary prose between them (device-name order). Tapping a token line (a 48px row on phone, drawn 11px) opens Review: this pick view over the two sides, saving replaces the whole marked span byte-exact after snapshotting both sides (the other side under its device name). Keeping both as they stand removes only the token lines. Legacy callouts and conflict copies open the same Review; a copy is deleted only through that save. The History toast in (5) stands for History picks; the sync spec specifies no Review toast copy yet, so Review reuses the Save label pending slice 6.</p>
   </figure>
 </div>
 </body>
