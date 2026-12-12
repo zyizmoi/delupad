@@ -610,6 +610,37 @@ fn clash_undo_restores_the_live_bytes(cx: &mut TestAppContext) {
     set_test_level(None);
 }
 
+/// Round-2 review R2-B1: with no sidecar entry (the fast-forward device
+/// never writes one), orientation is unproven — neutral Version A/B labels,
+/// no Keep mine offered, Keep this one keeps the labelled version.
+#[gpui::test]
+fn clash_without_a_sidecar_entry_the_labels_stay_neutral(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let zeta = "# Title\n\nZeta words for the middle paragraph.\n\nTail paragraph stays.\n";
+    let live = "# Title\n\n<!-- delu-clash -->\nAlpha words for the middle paragraph.\n<!-- delu-clash-also -->\nZeta words for the middle paragraph.\n<!-- /delu-clash -->\n\nTail paragraph stays.\n";
+    let (ws, cx, id, _v1, _v2) = two_versions(cx, zeta, live);
+    leave_fixture_preview(&ws, cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    assert!(
+        cx.debug_bounds("clash-label-a-0").is_some(),
+        "version A carries its own neutral label"
+    );
+    open_clash_menu(&ws, cx);
+    assert!(
+        cx.debug_bounds("clash-keep-mine").is_none(),
+        "no Keep mine is offered without proof"
+    );
+    click_selector(cx, "clash-keep-this-one");
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        zeta,
+        "Keep this one on version B keeps the second version"
+    );
+    set_test_level(None);
+}
+
 #[gpui::test]
 fn clash_sentence_steps_out_with_its_label(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
@@ -626,12 +657,12 @@ fn clash_sentence_steps_out_with_its_label(cx: &mut TestAppContext) {
         "the sentence label is drawn"
     );
     open_clash_menu(&ws, cx);
-    click_selector(cx, "clash-keep-mine");
+    click_selector(cx, "clash-keep-this-one");
     draw(cx, &ws, (1280., 800.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
-        "# Title\n\nOne stays. Mine sentence. Three stays.\n",
-        "the other sentence and the tokens are gone"
+        "# Title\n\nOne stays. Other sentence. Three stays.\n",
+        "neutral Keep this one on version B keeps the second sentence (no sidecar in this fixture)"
     );
     set_test_level(None);
 }
@@ -704,16 +735,16 @@ fn clash_nested_pairs_label_in_order_and_act_on_the_right_pair(cx: &mut TestAppC
     );
     cx.run_until_parked();
     draw(cx, &ws, (1280., 800.));
-    click_selector(cx, "clash-keep-mine");
+    click_selector(cx, "clash-keep-this-one");
     draw(cx, &ws, (1280., 800.));
     let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
     let expected = live_before.replace(
         "<!-- delu-clash -->\n\nThird mine.\n\n<!-- delu-clash-also -->\n\nThird other.\n\n<!-- /delu-clash -->",
-        "Third mine.",
+        "Third other.",
     );
     assert_eq!(
         text, expected,
-        "only the third pair resolved, to its first version"
+        "only the third pair resolved, to its second version (neutral: no sidecar here)"
     );
     set_test_level(None);
 }
@@ -745,6 +776,7 @@ fn clash_label_bounds_do_not_survive_their_pair(cx: &mut TestAppContext) {
 fn clash_pair_spacing_matches_the_paragraph_rhythm(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
     let (ws, cx, _id, _v1) = clash_fixture(cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
     draw(cx, &ws, (1280., 800.));
     let (above, below) = ws.read_with(cx, |w, cx| {
         let ed = w.editor.as_ref().expect("the note").read(cx);

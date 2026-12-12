@@ -1384,6 +1384,24 @@ impl Workspace {
         };
         for (i, pair) in pairs.iter().enumerate() {
             let prop = delu_sync::is_property_pair(&live, pair);
+            fn snap_contains_plain(snap: &str, seg: &str) -> bool {
+                if seg.is_empty() {
+                    return false;
+                }
+                let snap_pairs = delu_sync::find_clashes(snap);
+                let mut from = 0;
+                while let Some(rel) = snap[from..].find(seg) {
+                    let at = from + rel;
+                    if !snap_pairs
+                        .iter()
+                        .any(|p| at >= p.range.start && at < p.range.end)
+                    {
+                        return true;
+                    }
+                    from = at + 1;
+                }
+                false
+            }
             let key = pair
                 .first
                 .lines()
@@ -1403,33 +1421,46 @@ impl Workspace {
             };
             let mut chosen: Option<(usize, bool)> = None;
             if let Some(root) = &internal {
-                for (ei, entry) in entries.iter().enumerate() {
+                // Newest entry first; a segment counts only where it stands
+                // as plain text in the snapshot, not inside a carried pair.
+                for (ei, entry) in entries.iter().enumerate().rev() {
                     let snap = snap_cache.entry(entry.local.clone()).or_insert_with(|| {
                         delu_doc::versions::read_bytes(root, &id, &entry.local, false)
                             .map(|b| String::from_utf8_lossy(&b).into_owned())
                             .unwrap_or_default()
                     });
-                    let has_first = !first_seg.is_empty() && snap.contains(&first_seg);
-                    let has_second = !second_seg.is_empty() && snap.contains(&second_seg);
+                    let has_first = !first_seg.is_empty() && snap_contains_plain(snap, &first_seg);
+                    let has_second =
+                        !second_seg.is_empty() && snap_contains_plain(snap, &second_seg);
                     if has_first ^ has_second {
                         chosen = Some((ei, has_first));
                         break;
                     }
                 }
             }
+            let proven = chosen.is_some();
             let (device, rel, mine_first) = match chosen {
                 Some((ei, mf)) => {
                     let e = &entries[ei];
                     (e.other_device.clone(), crate::ui::when(e.ts), mf)
                 }
                 None => match entries.last() {
-                    Some(e) => (
-                        e.other_device.clone(),
-                        crate::ui::when(e.ts),
-                        e.local_device.as_bytes() <= e.other_device.as_bytes(),
-                    ),
+                    Some(e) => (e.other_device.clone(), String::new(), true),
                     None => ("another device".to_string(), String::new(), true),
                 },
+            };
+            let neutral_pair = match chosen
+                .map(|(ei, _)| &entries[ei])
+                .or_else(|| entries.last())
+            {
+                Some(e) => {
+                    if e.local_device.as_bytes() <= e.other_device.as_bytes() {
+                        (e.local_device.clone(), e.other_device.clone())
+                    } else {
+                        (e.other_device.clone(), e.local_device.clone())
+                    }
+                }
+                None => ("another device".to_string(), "another device".to_string()),
             };
             let spoken = if rel.is_empty() {
                 format!("Also from {device}. Choose what to keep.")
@@ -1443,6 +1474,8 @@ impl Workspace {
             info.rels.push(rel);
             info.spokents.push(spoken);
             info.mine_first.push(mine_first);
+            info.proven.push(proven);
+            info.neutral_devices.push(neutral_pair);
             info.other_texts.push(if mine_first {
                 second_seg.clone()
             } else {
@@ -1508,6 +1541,7 @@ impl Workspace {
         &mut self,
         ordinal: usize,
         choice: crate::editor::view::ClashChoice,
+        first: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1533,17 +1567,30 @@ impl Workspace {
             self.refresh_clash_info(cx);
             return;
         };
-        let (action, toast_msg) = match choice {
+        let (action, toast_msg, mine_first) = match choice {
             ClashChoice::KeepMine => (
                 delu_sync::ClashAction::KeepMine,
                 "Kept yours · the other is in History",
+                mine_first,
             ),
             ClashChoice::UseThisOne => (
                 delu_sync::ClashAction::UseOther,
                 "Used that one · yours is in History",
+                mine_first,
             ),
-            ClashChoice::KeepBoth => (delu_sync::ClashAction::KeepBoth, "Kept both versions"),
-            ClashChoice::Review => (delu_sync::ClashAction::KeepBoth, "Kept both versions"),
+            ClashChoice::KeepBoth => (
+                delu_sync::ClashAction::KeepBoth,
+                "Kept both versions",
+                mine_first,
+            ),
+            ClashChoice::KeepThisOne => {
+                (delu_sync::ClashAction::KeepMine, "Kept this version", first)
+            }
+            ClashChoice::Review => (
+                delu_sync::ClashAction::KeepBoth,
+                "Kept both versions",
+                mine_first,
+            ),
         };
         let new_text = delu_sync::apply_clash_action(&live, pair, action, mine_first);
         match self.store.replace_text(&id, &new_text, &live) {

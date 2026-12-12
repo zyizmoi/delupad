@@ -487,9 +487,11 @@ impl Editor {
                 Some(Menu::Reminder { block, offset }) => {
                     self.reminder_popover(block, offset, window, cx)
                 }
-                Some(Menu::Clash { ordinal, selected }) => {
-                    self.clash_menu(ordinal, selected, window, cx)
-                }
+                Some(Menu::Clash {
+                    ordinal,
+                    selected,
+                    first,
+                }) => self.clash_menu(ordinal, selected, first, window, cx),
                 _ => None,
             });
         if ghost.is_some() {
@@ -1008,6 +1010,7 @@ impl Editor {
         &self,
         ordinal: usize,
         selected: usize,
+        first: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1017,36 +1020,63 @@ impl Editor {
         let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
         let rule = crate::delu_theme::color(crate::delu_theme::Token::Rule);
         let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
-        let rows: [(ClashChoice, &str, &str, &str, &str); 4] = [
-            (
-                ClashChoice::KeepMine,
-                "Keep mine",
-                "your words stay",
-                "Your words stay; the other goes to History",
-                "clash-keep-mine",
-            ),
-            (
-                ClashChoice::UseThisOne,
-                "Use this one",
-                "version below stays",
-                "The version below stays; yours goes to History",
-                "clash-use-this-one",
-            ),
-            (
-                ClashChoice::KeepBoth,
-                "Keep both",
-                "both stay",
-                "Both versions stay, one after the other",
-                "clash-keep-both",
-            ),
-            (
-                ClashChoice::Review,
-                "Review…",
-                "pick words and sentences",
-                "Pick words and sentences from both",
-                "clash-review",
-            ),
-        ];
+        let proven = self.clash_info.is_proven(ordinal);
+        let rows: Vec<(ClashChoice, &str, &str, &str, &str)> = if proven {
+            vec![
+                (
+                    ClashChoice::KeepMine,
+                    "Keep mine",
+                    "your words stay",
+                    "Your words stay; the other goes to History",
+                    "clash-keep-mine",
+                ),
+                (
+                    ClashChoice::UseThisOne,
+                    "Use this one",
+                    "version below stays",
+                    "The version below stays; yours goes to History",
+                    "clash-use-this-one",
+                ),
+                (
+                    ClashChoice::KeepBoth,
+                    "Keep both",
+                    "both stay",
+                    "Both versions stay, one after the other",
+                    "clash-keep-both",
+                ),
+                (
+                    ClashChoice::Review,
+                    "Review…",
+                    "pick words and sentences",
+                    "Pick words and sentences from both",
+                    "clash-review",
+                ),
+            ]
+        } else {
+            vec![
+                (
+                    ClashChoice::KeepThisOne,
+                    "Keep this one",
+                    "this version stays",
+                    "This version stays; the other goes to History",
+                    "clash-keep-this-one",
+                ),
+                (
+                    ClashChoice::KeepBoth,
+                    "Keep both",
+                    "both stay",
+                    "Both versions stay, one after the other",
+                    "clash-keep-both",
+                ),
+                (
+                    ClashChoice::Review,
+                    "Review…",
+                    "pick words and sentences",
+                    "Pick words and sentences from both",
+                    "clash-review",
+                ),
+            ]
+        };
         let act = |choice: ClashChoice| {
             cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
@@ -1097,7 +1127,15 @@ impl Editor {
                         .text_size(px(17.))
                         .font_weight(gpui::FontWeight(700.))
                         .text_color(ink)
-                        .child(format!("Also from {}", info.device_at(ordinal))),
+                        .child(if proven {
+                            format!("Also from {}", info.device_at(ordinal))
+                        } else {
+                            format!(
+                                "Version {} · from {}",
+                                if first { "A" } else { "B" },
+                                info.neutral_device(ordinal, first)
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -1223,7 +1261,7 @@ impl Editor {
             .w(px(252.))
             .role(Role::Menu);
         for (idx, (choice, title, sub, _phone_sub, dbg)) in rows.iter().enumerate() {
-            if idx == 3 {
+            if idx == rows.len() - 1 {
                 m = m.child(div().h(px(1.)).bg(rule).mx(px(10.)).my(px(5.)));
             }
             let dbg = *dbg;

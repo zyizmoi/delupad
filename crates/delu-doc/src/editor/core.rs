@@ -141,6 +141,43 @@ pub(crate) fn inline_token_spans(text: &str) -> Vec<(Range<usize>, u8)> {
     out
 }
 
+/// Clash tokens in user-supplied text, broken so they can never be live
+/// markup again: a zero-width space after the `<` (round-2 review R2-H3).
+/// Pasted, dropped, IME-committed and Vim-replaced text goes through here;
+/// tokens already in the document (from sync) are never touched by this.
+pub(crate) fn neutralise_clash_tokens(text: &str) -> String {
+    let mut out = text.to_string();
+    for tok in CLASH_TOKENS {
+        let neutral = format!("<\u{200b}{}", &tok[1..]);
+        out = out.replace(tok, &neutral);
+    }
+    out
+}
+
+/// Neutralises clash tokens in a block about to be pasted (raw token blocks
+/// become plain text; inline tokens inside text are broken open).
+fn neutralise_block_tokens(b: &mut Block) {
+    let raw_token = match &b.kind {
+        BlockKind::Raw { xml, .. } if CLASH_TOKENS.contains(&xml.trim()) => {
+            Some(xml.trim().to_string())
+        }
+        _ => None,
+    };
+    if let Some(xml) = raw_token {
+        let neutral = neutralise_clash_tokens(&xml);
+        b.kind = BlockKind::Text;
+        b.text = RichText::plain(&neutral);
+    } else if !matches!(b.kind, BlockKind::Code { .. }) && b.text.text.contains("<!--") {
+        let neutral = neutralise_clash_tokens(&b.text.text);
+        if neutral != b.text.text {
+            b.text = RichText::plain(&neutral);
+        }
+    }
+    for c in &mut b.children {
+        neutralise_block_tokens(c);
+    }
+}
+
 // ------------------------------------------------------------------ tree access
 
 pub fn find_path(blocks: &[Block], id: BlockId) -> Option<Path> {
@@ -2623,6 +2660,52 @@ impl Core {
         range
     }
 
+    /// Neutralises clash tokens that an insertion assembled across its own
+    /// boundaries (typed char by char): token spans overlapping the inserted
+    /// range that were not already there (shifted) are broken open.
+    /// Returns the caret delta in bytes.
+    fn neutralise_new_tokens(
+        &mut self,
+        id: BlockId,
+        inserted: Range<usize>,
+        pre_spans: &[Range<usize>],
+    ) -> isize {
+        if self.is_code(id) {
+            return 0;
+        }
+        let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            return 0;
+        };
+        let shift = inserted.end - inserted.start;
+        let pre_shifted: Vec<Range<usize>> = pre_spans
+            .iter()
+            .map(|r| {
+                if r.start >= inserted.start {
+                    (r.start + shift)..(r.end + shift)
+                } else {
+                    r.clone()
+                }
+            })
+            .collect();
+        let mut spans: Vec<Range<usize>> = inline_token_spans(&text)
+            .into_iter()
+            .map(|(r, _)| r)
+            .filter(|r| {
+                r.start < inserted.end && inserted.start < r.end && !pre_shifted.contains(r)
+            })
+            .collect();
+        spans.sort_by(|a, b| b.start.cmp(&a.start));
+        let mut delta = 0isize;
+        for r in spans {
+            let neutral = neutralise_clash_tokens(text.get(r.clone()).unwrap_or_default());
+            delta += neutral.len() as isize - (r.end - r.start) as isize;
+            if let Some(t) = self.text_mut(id) {
+                t.replace(r, &RichText::plain(&neutral));
+            }
+        }
+        delta
+    }
+
     /// Delete the current selection (if any). Returns the collapsed caret.
     fn delete_selection_inner(&mut self) -> Pos {
         let (s, e) = self.ordered();
@@ -4621,6 +4704,8 @@ impl Core {
             self.extras.clear();
         }
         self.clamp_caret_out_of_tokens();
+        let neutral = neutralise_clash_tokens(s);
+        let s = &neutral;
         // An IME committing the composition the document already holds is not an edit: typing
         // the same text over it would only open an undo step that undoes nothing (QA 59: the
         // first ⌘Z appeared to need a second tap).
@@ -4649,10 +4734,27 @@ impl Core {
         } else {
             marks
         };
+        let pre_spans: Vec<Range<usize>> = if self.is_code(p.block) {
+            Vec::new()
+        } else {
+            self.text_of(p.block)
+                .map(|t| {
+                    inline_token_spans(&t.text)
+                        .into_iter()
+                        .map(|(r, _)| r)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         if let Some(t) = self.text_mut(p.block) {
             t.insert_plain(p.offset, s, marks);
         }
         self.sel = Selection::caret(Pos::new(p.block, p.offset + s.len()));
+        let delta = self.neutralise_new_tokens(p.block, p.offset..p.offset + s.len(), &pre_spans);
+        if delta != 0 {
+            let head = self.sel.head;
+            self.sel.head = Pos::new(head.block, (head.offset as isize + delta).max(0) as usize);
+        }
     }
 
     /// The caret typing `s` over the selection would leave, when the selection already reads `s`
@@ -4736,6 +4838,8 @@ impl Core {
     fn insert_text_at_selections(&mut self, s: &str) {
         let primary = self.sel;
         let list = self.selections_in_reverse();
+        let neutral = neutralise_clash_tokens(s);
+        let s = &neutral;
         self.checkpoint(EditKind::Typing);
         let marks = self.pending_marks.take();
         let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
@@ -4924,6 +5028,8 @@ impl Core {
     /// the step just opened rather than starting one of its own (a link's text
     /// change, A03-15).
     pub fn replace_in_block_now(&mut self, id: BlockId, range: Range<usize>, s: &str) {
+        let neutral = neutralise_clash_tokens(s);
+        let s = &neutral;
         let marks = self
             .text_of(id)
             .map(|t| t.marks_at(range.start))
@@ -8010,6 +8116,9 @@ impl Core {
         }
         let p = self.delete_selection_inner();
         let mut blocks: Vec<Block> = blocks.iter().map(|b| b.fresh_ids()).collect();
+        for b in &mut blocks {
+            neutralise_block_tokens(b);
+        }
         let is_plain = |b: &Block| matches!(b.kind, BlockKind::Text) && b.children.is_empty();
         if p.block == TITLE {
             // Only the first block's text goes into the title; the rest
@@ -8211,6 +8320,7 @@ impl Core {
     /// Paste plain text: newlines create paragraphs (or stay literal in code).
     pub fn paste_text(&mut self, s: &str) {
         let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        let s = neutralise_clash_tokens(&s);
         if !s.contains('\n') || self.is_code(self.sel.head.block) {
             self.break_coalescing();
             self.insert_text(&s);
@@ -8227,6 +8337,7 @@ impl Core {
     /// own kind.
     pub fn paste_markdown(&mut self, s: &str) {
         let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        let s = neutralise_clash_tokens(&s);
         let id = self.sel.head.block;
         if id == TITLE || self.is_code(id) {
             return self.paste_text(&s);

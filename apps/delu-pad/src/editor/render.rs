@@ -5,7 +5,7 @@ use super::core::{self, Pos, TITLE, Unit};
 use super::drag::{Flow, Shift};
 use super::text::{RichTextElement, SharedLayoutCache, TextSpec};
 use super::view::ClashGroup;
-use super::view::{BoundsMap, Editor, Menu};
+use super::view::{BoundsMap, Editor, LabelWhich, Menu};
 use crate::editor_theme::{self as theme, Theme, craft};
 use crate::editor_ui::{TipExt, icon};
 use crate::model::*;
@@ -839,6 +839,15 @@ impl R<'_> {
             } else {
                 (seg.second_range.clone(), seg.first_range.clone())
             };
+            let proven = self.ed.clash_info.is_proven(seg.ordinal);
+            if !proven {
+                col = col.child(self.ed.clash_label_el(
+                    seg.ordinal,
+                    &[b.id],
+                    LabelWhich::VersionA,
+                    cx,
+                ));
+            }
             let lead = concat_rich(
                 slice_rich(text, cursor..seg.pair_range.start),
                 slice_rich(text, mine_r),
@@ -863,7 +872,16 @@ impl R<'_> {
                 .flex()
                 .flex_col()
                 .w_full()
-                .child(self.ed.clash_label_el(seg.ordinal, &[b.id], cx));
+                .child(self.ed.clash_label_el(
+                    seg.ordinal,
+                    &[b.id],
+                    if proven {
+                        LabelWhich::Other
+                    } else {
+                        LabelWhich::VersionB
+                    },
+                    cx,
+                ));
             let other_seg = slice_rich(text, other_r);
             if !other_seg.text.is_empty() {
                 let mut dim = spec.clone();
@@ -1210,7 +1228,16 @@ impl R<'_> {
         let ink2 = crate::delu_theme::color(crate::delu_theme::Token::Ink2);
         let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
         let pair_ids: Vec<BlockId> = sub.iter().map(|b| b.id).collect();
+        let proven = self.ed.clash_info.is_proven(group.ordinal);
         let mut col = div().flex().flex_col().w_full();
+        if !proven {
+            col = col.child(self.ed.clash_label_el(
+                group.ordinal,
+                &pair_ids,
+                LabelWhich::VersionA,
+                cx,
+            ));
+        }
         for (n, local) in mine_range.enumerate() {
             let Some(gap) = local_gaps.get(&local).copied() else {
                 continue;
@@ -1237,7 +1264,16 @@ impl R<'_> {
             .flex()
             .flex_col()
             .w_full()
-            .child(self.ed.clash_label_el(group.ordinal, &pair_ids, cx));
+            .child(self.ed.clash_label_el(
+                group.ordinal,
+                &pair_ids,
+                if proven {
+                    LabelWhich::Other
+                } else {
+                    LabelWhich::VersionB
+                },
+                cx,
+            ));
         for (n, local) in other_range.enumerate() {
             let Some(gap) = local_gaps.get(&local).copied() else {
                 continue;
