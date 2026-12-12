@@ -335,6 +335,16 @@ fn sentence_merge(base: &str, ours: &str, theirs: &str) -> Option<(String, Vec<S
     {
         out.push_str(src.get(last.end..).unwrap_or_default());
     }
+    // Postcondition (§6): with the clash tokens removed, the splice must still
+    // be one paragraph, or the caller pairs the span as a block instead of
+    // inventing structure neither side wrote.
+    let stripped = out
+        .replace(CLASH_OPEN, "")
+        .replace(CLASH_ALSO, "")
+        .replace(CLASH_CLOSE, "");
+    if !single_paragraph(&stripped) {
+        return None;
+    }
     Some((out, spans))
 }
 
@@ -453,7 +463,9 @@ fn submerge_item(
         Some(p) => format!("{p}{body}"),
         None => body,
     };
-    if let Some(merged) = merge_words(bp, op, tp, names) {
+    if let Some(merged) = merge_words(bp, op, tp, names)
+        && single_paragraph(&merged)
+    {
         return (with_prefix(merged), Vec::new());
     }
     if let Some((merged, subs)) = sentence_merge(bp, op, tp) {
