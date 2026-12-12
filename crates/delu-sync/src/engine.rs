@@ -1521,6 +1521,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     .map(|s| s.device_name.clone())
                     .or_else(|| node.delta.as_ref().map(|d| d.device_name.clone()))
             })
+            .filter(|name| !name.is_empty())
+            .or_else(|| Some(folded.heads[0].clone()))
             .unwrap_or_default();
         for head in &folded.heads[1..] {
             let head_files = snapshot_at(graph, head)?;
@@ -1534,6 +1536,8 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         .map(|s| s.device_name.clone())
                         .or_else(|| node.delta.as_ref().map(|d| d.device_name.clone()))
                 })
+                .filter(|name| !name.is_empty())
+                .or_else(|| Some(head.clone()))
                 .unwrap_or_default();
             let their_date = today_from_ms(graph.get(head).map_or(0, |node| node.at));
             for path in &merged.conflicts {
@@ -2440,12 +2444,17 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         let their_device = folded
             .heads
             .first()
-            .and_then(|head| graph.get(head))
-            .and_then(|node| {
-                node.snapshot
-                    .as_ref()
-                    .map(|s| s.device_name.clone())
-                    .or_else(|| node.delta.as_ref().map(|d| d.device_name.clone()))
+            .and_then(|head| {
+                graph
+                    .get(head)
+                    .and_then(|node| {
+                        node.snapshot
+                            .as_ref()
+                            .map(|s| s.device_name.clone())
+                            .or_else(|| node.delta.as_ref().map(|d| d.device_name.clone()))
+                    })
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| Some(head.clone()))
             })
             .unwrap_or_default();
         let today = self.today();

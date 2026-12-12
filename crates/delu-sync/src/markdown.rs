@@ -529,6 +529,27 @@ fn block_pair_merge(
     if bb.is_empty() || ob.len() != bb.len() || tb.len() != bb.len() {
         return None;
     }
+    // Index alignment is honest only when no block shifted: if a side's block
+    // at i is some other base block, a delete+insert moved the pairing and
+    // index pairs would be unrelated (R2-L2) — fall back to the whole clash.
+    let texts = |blocks: &[delu_md::Block], src: &str| -> Vec<String> {
+        blocks
+            .iter()
+            .map(|blk| slice_of(src, &blk.range).to_string())
+            .collect()
+    };
+    let (bt, ot, tt) = (texts(bb, b), texts(ob, o), texts(tb, t));
+    let shifted = bt.iter().enumerate().any(|(i, base_text)| {
+        let hit = |side: &Vec<String>| {
+            side.get(i).is_some_and(|v| {
+                v != base_text && bt.iter().enumerate().any(|(j, w)| j != i && w == v)
+            })
+        };
+        hit(&ot) || hit(&tt)
+    });
+    if shifted {
+        return None;
+    }
     let eol = first_eol(b)
         .or_else(|| first_eol(o))
         .or_else(|| first_eol(t))
