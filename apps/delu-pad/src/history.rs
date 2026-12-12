@@ -1661,14 +1661,24 @@ impl Workspace {
             })
             .label(crate::settings::tr("显示改动", "Show changes"))
             .into_any_element();
+        let compact =
+            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
         let back_now = Button::outline("history-back")
             .sized(ButtonSize::Tool)
-            .label(crate::settings::tr("返回当前", "Back to now"))
+            .label(if compact {
+                crate::settings::tr("返回", "Back")
+            } else {
+                crate::settings::tr("返回当前", "Back to now")
+            })
             .on_click(cx.listener(|w, _, _, cx| w.exit_preview(cx)))
             .into_any_element();
         let restore = Button::primary("history-restore")
             .sized(ButtonSize::Tool)
-            .label(crate::settings::tr("恢复此版本", "Restore this version"))
+            .label(if compact {
+                crate::settings::tr("恢复", "Restore")
+            } else {
+                crate::settings::tr("恢复此版本", "Restore this version")
+            })
             .on_click(cx.listener(|w, _, window, cx| w.restore_selected(window, cx)))
             .debug_name("history-restore")
             .into_any_element();
@@ -1682,8 +1692,6 @@ impl Workspace {
             .text_size(px(11.))
             .text_color(Theme::text_caption())
             .child(delta);
-        let compact =
-            f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
         let pick_btn = Button::outline("history-pick")
             .sized(ButtonSize::Tool)
             .disabled(!self.editor.as_ref().is_some_and(|e| e.read(cx).markdown))
