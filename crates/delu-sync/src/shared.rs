@@ -83,8 +83,9 @@ impl Manifest {
         self.entries.is_empty()
     }
 
-    /// Parses the text [`Manifest`]'s `Display` writes. Lines that do not parse are skipped, which
-    /// at worst makes the next rescan treat those files as new.
+    /// Parses the text [`Manifest`]'s `Display` writes. Lines that do not parse are skipped,
+    /// leaving those files with no entry: present on both sides with the same stamp they
+    /// count as settled, with differing stamps they conflict (never overwritten).
     pub fn parse(text: &str) -> Self {
         let mut m = Self::default();
         for line in text.lines() {
@@ -114,8 +115,10 @@ impl fmt::Display for Manifest {
 }
 
 /// The actions that bring the shared folder and its mirror together. A file counts as changed
-/// when its stamp differs from the one the manifest holds. Nothing is ever overwritten when both
-/// sides changed: that is a [`Action::Conflict`].
+/// when its stamp differs from the one the manifest holds. A file present on both sides with
+/// no manifest entry and the same stamp on both sides is already in sync and plans nothing
+/// (B10 C03-08). Nothing is ever overwritten when both sides changed: that is a
+/// [`Action::Conflict`].
 pub fn plan(
     remote: &BTreeMap<String, Stamp>,
     local: &BTreeMap<String, Stamp>,
@@ -137,6 +140,7 @@ pub fn plan(
             (Some(_), None) => out.push(Action::DeleteRemote(rel)),
             (None, Some(_)) if m.is_none() || l_changed => out.push(Action::Push(rel)),
             (None, Some(_)) => out.push(Action::DeleteLocal(rel)),
+            (Some(rv), Some(lv)) if m.is_none() && rv == lv => {}
             (Some(_), Some(_)) => match (r_changed, l_changed) {
                 (false, false) => {}
                 (true, false) => out.push(Action::Pull(rel)),
@@ -225,6 +229,23 @@ mod tests {
         let remote = map(&[("a.md", 1)]);
         let local = map(&[("a.md", 4)]);
         assert_eq!(plan(&remote, &local, &m).len(), 0);
+    }
+
+    #[test]
+    fn a_file_on_both_sides_with_no_entry_and_equal_stamps_is_settled() {
+        // B10 C03-08: a lost manifest line must not turn identical files into conflicts.
+        let a = plan(
+            &map(&[("a.md", 7)]),
+            &map(&[("a.md", 7)]),
+            &Manifest::default(),
+        );
+        assert_eq!(a.len(), 0);
+        let differing = plan(
+            &map(&[("a.md", 7)]),
+            &map(&[("a.md", 9)]),
+            &Manifest::default(),
+        );
+        assert_eq!(differing, vec![Action::Conflict("a.md".into())]);
     }
 
     #[test]

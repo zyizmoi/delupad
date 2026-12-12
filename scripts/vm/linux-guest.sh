@@ -379,6 +379,7 @@ except Exception:
     data = {}
 reader = data.get("reader") or {}
 reader["provider"] = provider
+reader["dev"] = True
 reader["confirmed"] = ["proxy_open_code_go"]
 reader["opencode_terms"] = True
 reader.setdefault("cadence", "paragraph")
@@ -397,6 +398,12 @@ live_poll() {
     read -r calls micro <<EOF
 $(python3 "$LIB/usage-report.py" poll "$OUT/app-live.log" 2>/dev/null || echo "0 0")
 EOF
+    local mock=0
+    mock=$(python3 "$LIB/usage-report.py" mock "$OUT/app-live.log" 2>/dev/null || echo 0)
+    if [ "${mock:-0}" -gt 0 ] && [ "${calls:-0}" -eq 0 ]; then
+      printf 'live poll: model=mock: the dev-proxy provider did not take effect\n'
+      return 1
+    fi
     if [ "${calls:-0}" != "$last" ]; then last=${calls:-0}; idle_n=0; else idle_n=$((idle_n + 1)); fi
     if [ "${micro:-0}" -ge 500000 ] || [ "${calls:-0}" -ge 40 ]; then guard=1; break; fi
     if [ "${calls:-0}" -ge 3 ] && [ $idle_n -ge 15 ]; then break; fi

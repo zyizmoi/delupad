@@ -19,8 +19,7 @@ const ORIGIN: &str = "https://sync.example";
 const NOW: i64 = 1_700_000_000_000;
 
 fn b64(bytes: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    delu_crypt::b64_encode(bytes)
 }
 
 struct FakeClock {

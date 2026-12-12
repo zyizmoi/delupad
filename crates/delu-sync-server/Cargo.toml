@@ -15,7 +15,6 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 delu-crypt.workspace = true
 delu-ports.workspace = true
-base64.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 serde.workspace = true
@@ -44,7 +43,6 @@ required-features = ["axum"]
 delu-ports = { path = "../delu-ports", features = ["testing"] }
 delu-crypt.workspace = true
 serde_json.workspace = true
-base64.workspace = true
 ed25519-dalek.workspace = true
 x25519-dalek.workspace = true
 

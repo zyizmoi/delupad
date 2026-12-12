@@ -269,6 +269,15 @@ steps:
     timeout_sec: 5400
     run: 'cargo build -p delu-pad --locked --features dev-keys'
 
+  # devtools is off by default (the default graph is the shipped graph); compile it here so it
+  # cannot rot: the desktop-dev + dev-proxy build is what scripts/vm-test.sh macos builds for
+  # its shots and live runs (sanity P1: a bare `Object` in desk_grab went unnoticed nightly-only).
+  - name: app-build-devtools
+    description: app native build with the devtools and dev-proxy features (what the macOS VM harness builds)
+    depends: app-build
+    timeout_sec: 5400
+    run: 'cargo build -p delu-pad --locked --features devtools,dev-proxy'
+
   # The app compiled for Android with the APK build's target, profile and features: a cfg break on
   # that target alone (nav_history.rs once) is invisible to app-build and the wasm steps. Run by hand,
   # the script passes with a notice where the NDK, cargo-ndk or the target is missing; here
