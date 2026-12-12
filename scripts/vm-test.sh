@@ -321,6 +321,12 @@ audit_usage() { # <rundir> ; returns 1 on breach
   calls=$(sed -n 's/.*calls=\([0-9]*\).*/\1/p' "$totals" | head -1)
   micro=$(sed -n 's/.*cost_micro_usd=\([0-9]*\).*/\1/p' "$totals" | head -1)
   [ -n "$calls" ] && [ -n "$micro" ] || { warn "usage totals unparsable"; return 1; }
+  local mockcalls
+  mockcalls=$(sed -n 's/^mock_calls=\([0-9]*\).*/\1/p' "$totals" | head -1)
+  if [ -n "$mockcalls" ] && [ "$mockcalls" -gt 0 ]; then
+    warn "live run ran the mock model ($mockcalls mock call(s), model=mock): the dev-proxy provider never took effect"
+    return 1
+  fi
   if [ "$calls" -gt 48 ] || [ "$micro" -gt 600000 ]; then
     warn "spend guard breached: calls=$calls cost_micro_usd=$micro (guard was 40 / 500000)"
     return 1
