@@ -39,6 +39,12 @@ pub struct FsVault {
     root: PathBuf,
     /// Serializes appends made through this vault, so each one lands as a whole.
     appends: Arc<Mutex<()>>,
+    /// Serializes guarded (hash-then-rename) writes against each other, so the
+    /// check and the rename are one step for vault callers (sync-protocol
+    /// section 7.4 RC4). The app editor saves through a different path, so this
+    /// narrows but cannot close the window against an in-app save; the engine
+    /// still treats a mismatched path as skipped-dirty.
+    guards: Arc<Mutex<()>>,
 }
 
 impl FsVault {
@@ -67,6 +73,7 @@ impl FsVault {
         Ok(Self {
             root,
             appends: Arc::new(Mutex::new(())),
+            guards: Arc::new(Mutex::new(())),
         })
     }
 
@@ -158,6 +165,16 @@ impl FsVault {
     }
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    use core::fmt::Write as _;
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
 /// Creates the folders above `abs`, so a write into a new folder works.
 fn create_parents(abs: &Path, shown: &str, access: Access) -> Result<(), PortError> {
     let Some(dir) = abs.parent() else {
@@ -245,5 +262,27 @@ impl Vault for FsVault {
 
     fn stat<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Meta, PortError>> {
         Box::pin(ready(self.stat_now(path)))
+    }
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>>
+    where
+        Self: Sync,
+    {
+        Box::pin(ready(self.write_guarded_now(path, expected_hash, bytes)))
+    }
+
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>>
+    where
+        Self: Sync,
+    {
+        Box::pin(ready(self.remove_guarded_now(path, expected_hash)))
     }
 }

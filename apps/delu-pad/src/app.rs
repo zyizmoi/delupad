@@ -1254,6 +1254,8 @@ impl Workspace {
                     if !this.tree_writes_pending() {
                         this.flush(cx);
                     }
+                    #[cfg(not(target_family = "wasm"))]
+                    this.dsync_background_flush(cx);
                 }
             }),
             cx.subscribe_in(

@@ -287,7 +287,7 @@ impl Harness {
         }
     }
 
-    fn client<'a, R: RandomSource>(
+    fn client<'a, R: RandomSource + Send>(
         &'a self,
         secrets: &'a MemorySecretStore,
         rng: &'a mut R,
@@ -1048,24 +1048,24 @@ fn assert_converged(vaults: &[&MemoryVault]) {
     }
 }
 
-fn round<V: Vault + Sync, R: RandomSource>(
+fn round<V: Vault + Sync, R: RandomSource + Send>(
     engine: &mut SyncEngine<'_, V, R, RecordingHistory>,
 ) -> RoundReport {
     futures::executor::block_on(engine.sync_round()).expect("round")
 }
 
-fn try_round<V: Vault + Sync, R: RandomSource>(
+fn try_round<V: Vault + Sync, R: RandomSource + Send>(
     e: &mut SyncEngine<'_, V, R, RecordingHistory>,
 ) -> Result<RoundReport, String> {
     futures::executor::block_on(e.sync_round()).map_err(|e| e.to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
-fn eng<'a, V: Vault + Sync, R: RandomSource>(
+fn eng<'a, V: Vault + Sync, R: RandomSource + Send>(
     h: &'a Harness,
     secrets: &'a MemorySecretStore,
     vault: &'a V,
-    state: &'a dyn SyncStateStore,
+    state: &'a (dyn SyncStateStore + Send + Sync),
     rng: &'a mut R,
     history: RecordingHistory,
     name: &str,
@@ -1120,7 +1120,7 @@ fn pair_device(
 }
 
 /// prepare + commit, returning the prepared vault (session head pinned).
-fn create_sync<R: RandomSource>(a: &mut Client<'_, R>) -> delu_sync::client::PreparedVault {
+fn create_sync<R: RandomSource + Send>(a: &mut Client<'_, R>) -> delu_sync::client::PreparedVault {
     let mut prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
     futures::executor::block_on(a.commit_create(&mut prepared)).expect("commit");
     prepared

@@ -151,6 +151,8 @@ gpui_platform = { path = "../../vendor/gpui/crates/gpui_platform", features = ["
 # folder watcher and the local embedding model.
 delu-git.workspace = true
 delu-native.workspace = true
+# Pairing QR modules (mockup section 5); native only, the web stub shows no QR.
+qrcode.workspace = true
 # Runs the ChatGPT sign-in's token request (reqwest needs a tokio runtime).
 tokio = { version = "1", default-features = false, features = ["rt"] }
 
@@ -204,6 +206,9 @@ delu-doc = { workspace = true, features = ["test-state-root"] }
 # A bare repository stands in for the remote in the sync tests.
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 git2 = { version = "0.21", default-features = false }
+# Flow tests drive the real client ceremonies against the slice-2 in-memory
+# server (no sockets); test builds only, never in the shipped graph.
+delu-sync-server.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_platform_apple = { path = "../../vendor/gpui/crates/gpui_platform_apple", features = ["font-kit"] }
