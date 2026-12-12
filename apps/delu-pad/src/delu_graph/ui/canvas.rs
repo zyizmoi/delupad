@@ -469,6 +469,14 @@ impl GraphCanvas {
             gpui::size(px(dc.rect[2] - dc.rect[0]), px(dc.rect[3] - dc.rect[1])),
         );
         super::card::paint_card_text(&text, origin, dc.text_scale, bounds, window, cx);
+        if dc.text_fade > 0. {
+            // One quad over the card in the card's fill, at the veil's opacity:
+            // the text fades in under it exactly as the mockup draws, with no
+            // reshaping and no new glyphs.
+            let veil = super::paint::lerp_hsla(c(Token::Ink3), c(Token::Raised), dc.fill_mix)
+                .opacity(dc.text_fade);
+            window.paint_quad(fill(bounds, veil).corner_radii(px(dc.radius)));
+        }
         #[cfg(test)]
         {
             self.card_painted = true;
