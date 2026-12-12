@@ -1431,7 +1431,10 @@ impl Workspace {
                 })
                 .await;
             let _ = this.update(cx, |_w, cx| {
-                if !devices.is_empty() {
+                // Settings may never have been opened this run (the round that
+                // triggered this refresh runs on app start): no SyncUi global
+                // exists yet, and the group creates it on first draw.
+                if !devices.is_empty() && cx.has_global::<SyncUi>() {
                     cx.global_mut::<SyncUi>().devices = devices;
                 }
                 cx.notify();
