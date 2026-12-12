@@ -700,6 +700,9 @@ pub(crate) struct DrawCard {
     pub(crate) radius: f32,
     /// Fill mix from the dot's ink to `--raised` (0 to 1 over the morph's first third).
     pub(crate) fill_mix: f32,
+    /// Opacity of the card-fill veil painted over the text: 1 until morph 0.35,
+    /// 0 from 0.65 (the mockup's text fade; the glyphs stay at full alpha under it).
+    pub(crate) text_fade: f32,
 }
 
 /// What the card stage reads from the canvas (graph-zoom slice 3).
@@ -841,6 +844,13 @@ pub(crate) fn morph_of(zoom: f32) -> f32 {
 /// untouched to morph .25, gone by .55 (the mockup's fade).
 pub(crate) fn card_label_fade(morph: f32) -> f32 {
     1. - ((morph - 0.25) / 0.3).clamp(0., 1.)
+}
+
+/// The veil over the card text (the mockup's fade): full until morph 0.35,
+/// gone at 0.65, smoothstep between.
+pub(crate) fn card_text_fade(morph: f32) -> f32 {
+    let t = ((morph - 0.35) / 0.3).clamp(0., 1.);
+    1. - t * t * (3. - 2. * t)
 }
 
 /// The card text column inside the page rect: its width, its offset from the
@@ -1371,6 +1381,7 @@ impl Scene {
                     morph: m,
                     radius,
                     fill_mix: (m / 0.35).clamp(0., 1.),
+                    text_fade: card_text_fade(m),
                 })
             })
         };
@@ -3083,6 +3094,28 @@ mod tests {
         };
         assert_eq!(label_at(4.3), 1., "early in the morph the label stands");
         assert_eq!(label_at(5.5), 0., "by morph .79 the label is gone");
+    }
+
+    #[test]
+    fn the_card_text_fade_follows_the_mockup_fade() {
+        let s = ring(6, 0);
+        let fade_at = |zoom: f32| {
+            let mut p = card_params(zoom, None);
+            p.cam = Camera {
+                x: 400.,
+                y: 0.,
+                zoom,
+            };
+            s.frame(&p).card.expect("a card").text_fade
+        };
+        assert_eq!(fade_at(4.3), 1., "before the fade window the veil is full");
+        let mid = fade_at(5.);
+        assert!(
+            mid > 0.2 && mid < 0.32,
+            "mid-fade at morph .55 the veil is mostly lifted: {mid}"
+        );
+        assert_eq!(fade_at(6.), 0., "from morph .65 the veil is gone");
+        assert_eq!(fade_at(8.), 0.);
     }
     #[test]
 

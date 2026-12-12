@@ -437,12 +437,8 @@ impl GraphCanvas {
         cx: &mut Context<Self>,
     ) {
         let Some(dc) = &frame.card else { return };
-        // The mockup fades the text in over morph .35 to .65; transformed paint
-        // has no per-frame alpha, so the text appears at the fade's start
-        // (fitted into the still-growing card) instead of popping at its end.
-        if dc.morph < 0.35 {
-            return;
-        }
+        // The text paints at full alpha from the first card frame; the mockup's
+        // fade-in is the veil quad below, not a pop and not reshaped alpha.
         let Some(n) = scene.nodes.get(dc.node as usize) else {
             return;
         };

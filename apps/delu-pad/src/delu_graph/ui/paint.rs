@@ -17,7 +17,7 @@ fn tok(t: Token) -> Hsla {
 
 /// A colour mixed between two tokens (the card fill travels from the dot's ink
 /// to `--raised` as the dot opens).
-fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
+pub(crate) fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
     Hsla {
         h: a.h + (b.h - a.h) * t,
         s: a.s + (b.s - a.s) * t,
