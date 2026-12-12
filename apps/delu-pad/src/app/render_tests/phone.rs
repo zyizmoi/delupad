@@ -3434,6 +3434,174 @@ fn phone_back_appears_only_with_history_and_steps_back(cx: &mut TestAppContext) 
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// Sanity P10: on the phone the palette's Commands list (the `>` chip's tab)
+/// carries the shared "Move to folder" command for the open note, and running
+/// it opens the Move dialog for that note.
+#[gpui::test]
+fn phone_palette_commands_list_move_to_folder(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files = [
+        ("Parking".to_owned(), "# Parking\n\nCars.\n".to_owned()),
+        (
+            "Essays/Newsletter".to_owned(),
+            "# Newsletter\n\nWords.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, (390., 844.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text(">", cx));
+            let rows = w.palette_rows(cx).to_vec();
+            let ix = rows
+                .iter()
+                .position(
+                    |r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Move to folder"),
+                )
+                .expect("Move to folder is in the phone palette's Commands list");
+            w.run_palette_row(ix, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.move_dlg.is_some()),
+        "the command opened the Move dialog for the open note"
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("dialog-card").is_some(),
+        "the Move dialog is drawn at phone width"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Sanity P10: the editor ⋯ menu's "Move to folder…" row opens the Move dialog
+/// for the open note; at phone widths (390 and 360) the dialog fits the window
+/// with 48 px targets, and choosing a folder moves the note there.
+#[gpui::test]
+fn phone_move_to_folder_from_the_more_menu_moves_the_note(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files = [
+        ("Parking".to_owned(), "# Parking\n\nCars.\n".to_owned()),
+        (
+            "Essays/Newsletter".to_owned(),
+            "# Newsletter\n\nWords.\n".to_owned(),
+        ),
+        ("Ideas/Ines".to_owned(), "# Ines\n\nA friend.\n".to_owned()),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let (parking, essays) = ws.read_with(cx, |w, _| {
+        let parking = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed");
+        let essays = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title == "Essays")
+            .map(|e| e.id.clone())
+            .expect("the Essays folder is listed");
+        (parking, essays)
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, (390., 844.));
+    // ⋯ menu -> Move to folder…
+    let more = cx.debug_bounds("doc-more").expect("the More button");
+    cx.simulate_click(more.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let mv = cx
+        .debug_bounds("dm-move")
+        .expect("Move to folder… in the ⋯ menu");
+    cx.simulate_click(mv.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.move_dlg.is_some()),
+        "the row opened the Move dialog"
+    );
+    let card = cx
+        .debug_bounds("dialog-card")
+        .expect("the Move dialog card");
+    assert!(
+        card.left() >= px(0.) && card.right() <= px(390.) && card.top() >= px(0.),
+        "the dialog fits 390 wide: {card:?}"
+    );
+    let row = cx
+        .update(|window, _| window.debug_bounds(&format!("move-{essays}")))
+        .expect("the Essays folder row");
+    assert!(
+        row.size.height >= px(48.),
+        "folder rows are 48 px targets on the phone: {row:?}"
+    );
+    let ok = cx.debug_bounds("move-ok").expect("the Move button");
+    assert!(
+        ok.size.height >= px(48.),
+        "the Move button is a 48 px target on the phone: {ok:?}"
+    );
+    // choose Essays and move
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_click(ok.center(), gpui::Modifiers::none());
+    let mut moved = false;
+    for _ in 0..20 {
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        moved = ws.read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .any(|e| e.title == "Parking" && e.meta.rel == "Essays/Parking.md")
+        });
+        if moved {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert!(moved, "Parking moved into Essays (rel Essays/Parking.md)");
+    // at 360 the dialog still fits, with the same targets
+    let current = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    ws.update_in(cx, |w, window, cx| w.open_move(vec![current], window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (360., 640.));
+    draw(cx, &ws, (360., 640.));
+    let card = cx
+        .debug_bounds("dialog-card")
+        .expect("the Move dialog at 360");
+    assert!(
+        card.left() >= px(0.) && card.right() <= px(360.) && card.bottom() <= px(640.),
+        "the dialog fits 360x640: {card:?}"
+    );
+    let ok = cx.debug_bounds("move-ok").expect("the Move button at 360");
+    assert!(
+        ok.size.height >= px(48.),
+        "the Move button stays a 48 px target at 360: {ok:?}"
+    );
+    let cancel = cx
+        .debug_bounds("move-cancel")
+        .expect("the Cancel button at 360");
+    cx.simulate_click(cancel.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (360., 640.));
+    assert!(
+        ws.read_with(cx, |w, _| w.move_dlg.is_none()),
+        "Cancel closed the dialog"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Sanity P5: a real touch tap on a wikilink chip opens the linked note on the
 /// phone, the Back chevron appears in the top bar naming the note the chip was
 /// in, and tapping it returns there. System Back repeated past the first note
