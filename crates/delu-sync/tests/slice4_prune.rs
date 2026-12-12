@@ -4112,6 +4112,154 @@ fn x13_rollback_still_detected_after_the_pin_moved() {
     );
 }
 
+/// I2/PA-shaped: an ordinary fork above a pruned window merges as a
+/// DELTA, not a snapshot. The stall mitigation must not fire when
+/// the stored set is inside the window bound (snapshot + ~100
+/// deltas): here the newest snapshot's drop set is empty because its
+/// ancestors were already pruned, which the pre-fix trigger mistook
+/// for a stall on every fork.
+#[test]
+fn ordinary_fork_merge_publishes_delta_not_snapshot() {
+    let _g = serial();
+    two_devices!(
+        h, secrets_a, secrets_b, state_a, state_b, rng_a, rng_b, created, session_b, vault_id
+    );
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    seed(&vault_a, "a.md", b"a v1\n");
+    seed(&vault_a, "b.md", b"b v1\n");
+    let mut ea = eng(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    let r = round(&mut ea);
+    let d1 = r.head.expect("head").to_string();
+    let (key, epoch) = (
+        ea.session().vault_key.as_bytes().to_vec(),
+        ea.session().epoch,
+    );
+    let bid = |tag: u8, i: u32| {
+        let mut b = [0u8; 16];
+        b[0] = tag;
+        b[1] = (i >> 8) as u8;
+        b[2] = i as u8;
+        b
+    };
+    let st = state_json(&state_a, &format!("state/{vault_id}"));
+    let roster = st["roster"].to_string();
+    let mut files = st["snapshot"].as_object().unwrap().clone();
+    let mut prev = d1.clone();
+    for i in 0..100u32 {
+        let fname = format!("f{}.md", i % 10);
+        let entry = put_data(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            bid(0xA1, i),
+            format!("file {i}\n").as_bytes(),
+            1000 + u64::try_from(i).unwrap_or(0),
+        );
+        files.insert(fname.clone(), serde_json::from_str(&entry).unwrap());
+        let body = format!(
+            r#"{{"v":1,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
+            NOW + i64::try_from(i).unwrap_or(0)
+        );
+        put_manifest(
+            &h,
+            &ea.session().identity,
+            &key,
+            epoch,
+            vault_id,
+            bid(0xA2, i),
+            &body,
+            2000 + u64::try_from(i).unwrap_or(0),
+        );
+        prev = BlobId::from_bytes(bid(0xA2, i)).to_string();
+    }
+    let snap_body = format!(
+        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
+        NOW + 500,
+        serde_json::Value::Object(files)
+    );
+    put_snapshot(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        bid(0xA3, 0),
+        &snap_body,
+        3000,
+    );
+    let snap_id = BlobId::from_bytes(bid(0xA3, 0)).to_string();
+    let mut eb = eng(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut ea);
+    round(&mut eb);
+    assert!(
+        manifest_ids_of(&state_b, &vault_id).len() < 50,
+        "B pruned behind the snapshot: {}",
+        manifest_ids_of(&state_b, &vault_id).len()
+    );
+    seed(&vault_a, "a.md", b"a v2 from the laptop\n");
+    tick(&h, 5_000);
+    round(&mut ea);
+    let b_entry = put_data(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        bid(0xA1, 900),
+        b"b v2 from the tablet\n",
+        4000,
+    );
+    let tablet_body = format!(
+        r#"{{"v":1,"parents":["{snap_id}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"b.md":{b_entry}}},"deletes":[]}}"#,
+        NOW + 600
+    );
+    put_manifest(
+        &h,
+        &ea.session().identity,
+        &key,
+        epoch,
+        vault_id,
+        bid(0xA4, 901),
+        &tablet_body,
+        4001,
+    );
+    tick(&h, 5_000);
+    let report = round(&mut eb);
+    let published = report.published.expect("merge published");
+    let sealed = h.stored_blob(&vault_id, &published);
+    let header = delu_crypt::parse_header(&sealed).expect("sealed header");
+    assert_eq!(
+        header.kind_byte, 2,
+        "ordinary fork merge publishes a delta, not a snapshot"
+    );
+    assert!(report.conflicts.is_empty(), "{report:?}");
+    assert_eq!(read_text(&vault_b, "a.md"), "a v2 from the laptop\n");
+    assert_eq!(read_text(&vault_b, "b.md"), "b v2 from the tablet\n");
+    tick(&h, 5_000);
+    round(&mut ea);
+    assert_converged(&[&vault_a, &vault_b]);
+}
+
 /// Same-anchor leg (inj5 follow-up coverage): a late delta and the
 /// main line edit the SAME first line of keep.md from the same fork
 /// point. Resolution must produce exactly one conflict copy holding
