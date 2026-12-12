@@ -1396,10 +1396,10 @@ fn merge_many_short_paragraphs_within_budget() {
 }
 
 #[test]
-fn shifted_blocks_are_not_mispaired_by_index() {
-    // R2-L2: ours deletes the first paragraph and inserts one at the end;
-    // theirs edits paragraphs in place. Index alignment would pair unrelated
-    // blocks (B with A!, C with B!); the merge must clash the run whole instead.
+fn shifted_blocks_align_by_diff() {
+    // R2-L2, step 4: ours deletes the first paragraph and inserts one at the
+    // end; theirs edits paragraphs in place. Alignment by diff pairs only the
+    // delete-vs-edit on A; every later block composes from its own side.
     use delu_sync::find_clashes;
     let base = "A one.\n\nB two.\n\nC three.\n\nD four.\n\nE five.\n";
     let ours = "B two.\n\nC three!\n\nD four.\n\nE five.\n\nF six.\n";
@@ -1407,16 +1407,12 @@ fn shifted_blocks_are_not_mispaired_by_index() {
     let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
     let found = find_clashes(&out.text);
     assert_eq!(found.len(), 1, "{}", out.text);
-    assert!(
-        found[0].first.contains("B two.") && found[0].first.contains("F six."),
-        "{}",
-        out.text
-    );
-    assert!(
-        found[0].second.contains("A one!") && found[0].second.contains("E five!"),
-        "{}",
-        out.text
-    );
+    assert_eq!(found[0].first, "");
+    assert_eq!(found[0].second, "A one!");
+    for kept in ["B two!", "C three!", "D four!", "E five!", "F six."] {
+        assert!(out.text.contains(kept), "{kept}: {}", out.text);
+    }
+    assert_eq!(out.text.matches("A one!").count(), 1, "{}", out.text);
 }
 
 #[test]
