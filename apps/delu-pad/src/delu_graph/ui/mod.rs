@@ -296,6 +296,14 @@ pub(crate) struct LiveHit {
     pub(crate) cut: bool,
 }
 
+/// A note entered by zooming in the Graph (graph-zoom slice 4): the note's
+/// path and the camera from before the card zoom began.
+#[derive(Debug, Clone)]
+pub(crate) struct ZoomLanded {
+    pub(crate) key: String,
+    pub(crate) pre_cam: Option<Camera>,
+}
+
 /// The Graph's view state, one per window.
 pub(crate) struct GraphUi {
     /// The engine's answers kept between draws.
@@ -383,6 +391,12 @@ pub(crate) struct GraphUi {
     pub(crate) shown: Rc<Cell<Option<[f32; 3]>>>,
     /// A note was picked on the canvas: a phone shows its sheet only then.
     pub(crate) picked: bool,
+    /// A note landed from the Graph by zooming in (graph-zoom slice 4):
+    /// leaving it (Back, Esc, the Back swipe) plays the growth in reverse.
+    pub(crate) zoom_landed: Option<ZoomLanded>,
+    /// A landing the canvas reported, consumed at the next Workspace render
+    /// (which has the window `open` needs).
+    pub(crate) pending_land: Option<(u32, Option<Camera>)>,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
     pub(crate) filters: bool,
     /// The sheet's Scope section: None (the lists folded in), Some(false) folders, Some(true) tags.
@@ -457,6 +471,8 @@ impl Default for GraphUi {
             touched: Rc::default(),
             shown: Rc::default(),
             picked: false,
+            zoom_landed: None,
+            pending_land: None,
             filters: false,
             sheet_scope: None,
             page: page::PageViews::default(),

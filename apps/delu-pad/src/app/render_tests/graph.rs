@@ -3118,6 +3118,120 @@ fn zooming_in_opens_the_card(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn zooming_to_landing_opens_the_note_and_back_reverses(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &excerpt_files("Landing harbour lights"));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Note 0.md", 12.);
+    let mut landed = false;
+    for _ in 0..50 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+        if ws.read_with(cx, |w, _| w.view) == View::Doc {
+            landed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(landed, "landing opens the note on the normal page");
+    let (view, cur_path) = ws.read_with(cx, |w, _| {
+        let path = w
+            .current
+            .as_ref()
+            .and_then(|id| w.entries.iter().find(|e| e.id == *id))
+            .map(|e| e.meta.rel.clone());
+        (w.view, path)
+    });
+    assert_eq!(view, View::Doc, "landing opens the note on the normal page");
+    assert_eq!(cur_path.as_deref(), Some("Note 0.md"));
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.zoom_landed.is_some()),
+        "the landing is remembered for the reverse leaving"
+    );
+    // Back plays the growth in reverse to the pre-zoom camera.
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    let mut reversed = false;
+    for _ in 0..200 {
+        draw(cx, &ws, (1440., 900.));
+        cx.run_until_parked();
+        if matches!(ws.read_with(cx, |w, _| w.gx.cam.get()), Some(c) if c.zoom < 4.) {
+            reversed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(reversed, "the reverse played back out under PAGE_ZOOM");
+    let (view, sel) = ws.read_with(cx, |w, _| (w.view, w.gx.selected.clone()));
+    assert_eq!(view, View::Graph);
+    assert_eq!(
+        sel.as_deref(),
+        Some("Note 0.md"),
+        "the landed note is selected on return"
+    );
+}
+
+/// Slice 4 acceptance, phone side: a note landed from the Graph at phone
+/// width carries the same top bar and dock as one opened from the library
+/// (the parity test `the_phone_note_chrome_leads_back_to_the_library` pins
+/// for the library path), and its drawer button opens the library.
+#[gpui::test]
+fn a_note_landed_from_the_graph_on_the_phone_keeps_the_library_chrome(cx: &mut TestAppContext) {
+    let files: Vec<_> = [
+        ("A", "# A\n\nA note about A.\n"),
+        ("B", "# B\n\nSee [[A]].\n"),
+    ]
+    .iter()
+    .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
+    .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    zoom_graph_on(&ws, cx, "A.md", 12.);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (view, cur_path) = ws.read_with(cx, |w, _| {
+        let path = w
+            .current
+            .as_ref()
+            .and_then(|id| w.entries.iter().find(|e| e.id == *id))
+            .map(|e| e.meta.rel.clone());
+        (w.view, path)
+    });
+    assert_eq!(view, View::Doc, "landing opens the note on the phone");
+    assert_eq!(cur_path.as_deref(), Some("A.md"));
+    for name in [
+        "sidebar-toggle",
+        "phone-back",
+        "phone-conn",
+        "doc-more",
+        "bb-search",
+        "bb-notes",
+        "bb-check",
+    ] {
+        assert!(
+            cx.debug_bounds(name).is_some(),
+            "{name} drawn on the landed phone note"
+        );
+    }
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the drawer button");
+    let at = point(
+        toggle.origin.x + toggle.size.width / 2.,
+        toggle.origin.y + toggle.size.height / 2.,
+    );
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer button opens the library from the landed note"
+    );
+}
+
+#[gpui::test]
 fn zooming_in_shows_two_lines_under_a_label(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(cx, &excerpt_files("Quarrylights shine"));
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
