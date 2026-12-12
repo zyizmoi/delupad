@@ -256,6 +256,42 @@ impl NavHistory {
         }
     }
 
+    /// Slice 4 landing retargets the note's history entry to its top: the
+    /// scroll and caret the restore will apply whenever the editor's load
+    /// lands (which can be after land_reset_editor already ran, the same
+    /// race as focus). Panel state is kept.
+    pub fn set_note_back_pos(&mut self, id: &str) {
+        fn fix(e: &mut Entry, id: &str) -> bool {
+            if e.place != Place::Note(id.to_owned()) {
+                return false;
+            }
+            let panel = match &e.pos {
+                Some(Pos::Text { panel, .. }) => panel.clone(),
+                _ => None,
+            };
+            e.pos = Some(Pos::Text {
+                scroll: Some((0, 0.)),
+                caret: Some((0, 0)),
+                anchor: None,
+                panel,
+            });
+            true
+        }
+        if self.at.as_mut().is_some_and(|e| fix(e, id)) {
+            return;
+        }
+        for e in self.back.iter_mut().rev() {
+            if fix(e, id) {
+                return;
+            }
+        }
+        for e in self.forward.iter_mut().rev() {
+            if fix(e, id) {
+                return;
+            }
+        }
+    }
+
     /// `place` is on screen now. After a step to it: that step, and the position to
     /// restore. Else a move, which drops what was ahead; the same place again adds nothing.
     pub fn visit(&mut self, place: Place) -> Option<Pos> {
@@ -1586,8 +1622,22 @@ impl Workspace {
                 // reopen the latest note as a move over it (finding 2)
                 self.shell_hold_home();
             }
+            // Browser Back onto the Graph from a zoom-landed note reverses
+            // the growth like the app's own Back (slice 4): the entry was
+            // retargeted to the pre-zoom camera at landing, so the restore
+            // already sits there; begin_reverse plays back to it.
+            let reverse = if place.is_graph() {
+                self.gx.zoom_landed.take()
+            } else {
+                None
+            };
             self.open_place(place, window, cx);
             self.web_apply_settings_hash(hash, cx);
+            if let Some(zl) = reverse {
+                cx.defer_in(window, move |w, _window, cx| {
+                    w.begin_zoom_reverse(&zl, cx);
+                });
+            }
             return;
         }
         let entries = &self.entries;
@@ -1846,6 +1896,43 @@ mod tests {
             .map(|(s, e)| (s, e.place.clone()))
             .collect();
         assert_eq!(rows, vec![(3, n("a"))]);
+    }
+
+    /// Slice 4 landing: the note's entry behind takes the top as its restored
+    /// scroll/caret, so the restore (whenever the editor load applies it)
+    /// shows the first screen the card drew.
+    #[test]
+    fn landing_retargets_the_note_entry_to_the_top() {
+        let mut h = NavHistory::default();
+        h.visit(n("a"));
+        h.set_pos(Some(Pos::Text {
+            scroll: Some((9, 12.)),
+            caret: Some((9, 4)),
+            anchor: Some((9, 1)),
+            panel: None,
+        }));
+        h.visit(Place::Graph);
+        h.set_note_back_pos("a");
+        let pos = h
+            .back
+            .iter()
+            .rev()
+            .find(|e| e.place == n("a"))
+            .and_then(|e| e.pos.clone());
+        assert!(
+            matches!(
+                pos,
+                Some(Pos::Text {
+                    scroll: Some((0, 0.)),
+                    caret: Some((0, 0)),
+                    anchor: None,
+                    ..
+                })
+            ),
+            "{pos:?}"
+        );
+        // The Graph entry on screen is untouched.
+        assert_eq!(h.here(), Some(&Place::Graph));
     }
 
     /// QA 54 B: Back with nothing before it lands on the default page (the library the button

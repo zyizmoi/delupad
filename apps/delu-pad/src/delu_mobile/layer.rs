@@ -799,9 +799,9 @@ impl Render for TouchLayer {
                                 }
                             }
                             TouchPhase::Moved => {
-                                let (lifting, lift_at) = {
+                                let (lifting, lift_at, dragging) = {
                                     let l = tt.read(cx);
-                                    (l.lifting, l.lift_at)
+                                    (l.lifting, l.lift_at, l.drag.is_some())
                                 };
                                 if lifting {
                                     // The run is up: the finger moves it, as after any long press.
@@ -823,7 +823,14 @@ impl Render for TouchLayer {
                                 } else {
                                     tt.update(cx, |l, cx| l.drag_to(e.position, cx));
                                 }
-                                cx.stop_propagation();
+                                // Only a drag this layer is actually handling
+                                // stops the event: an unclaimed move belongs
+                                // to whatever claimed the press (the History
+                                // scrubber's track, a slider), not to the
+                                // selection handles.
+                                if lifting || lift_at.is_some() || dragging {
+                                    cx.stop_propagation();
+                                }
                             }
                             _ => {
                                 tt.update(cx, |l, cx| {

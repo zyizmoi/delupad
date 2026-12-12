@@ -2565,7 +2565,12 @@ impl Workspace {
                     let this = cx.entity();
                     cx.defer(move |cx| {
                         this.update(cx, |w, cx| {
-                            if w.preview.is_some() {
+                            if w.history
+                                .as_ref()
+                                .is_some_and(|h| h.pick.as_ref().is_some_and(|p| p.preview))
+                            {
+                                w.back_to_picks(cx)
+                            } else if w.preview.is_some() {
                                 w.exit_preview(cx)
                             } else {
                                 w.close_history(cx)
@@ -5100,6 +5105,7 @@ impl Workspace {
                     // The editor's content group (handle, text column, gap, margin) glides with the
                     // sidebar's room while the pane keeps the width it had; layout stays put until the
                     // room lands (motion-v2 §2.3, motion::slide_x).
+                    let pick_on = self.pick_list_active();
                     crate::design::motion::slide_x(
                         crate::delu_mobile::metrics::slide(),
                         div()
@@ -5114,6 +5120,9 @@ impl Workspace {
                                     .h_full()
                                     // a note that was just opened fades up from a third seen over 160 ms; it takes keys at once
                                     .children(self.editor.clone().map(|e| {
+                                        if pick_on {
+                                            return self.render_pick(window, cx);
+                                        }
                                         // cached: the caret's blink and the keys notify the editor alone
                                         let id = e.entity_id();
                                         // The opening fade's start lives with the window, not
@@ -5133,22 +5142,37 @@ impl Workspace {
                                                 e,
                                             ),
                                         )
+                                        .into_any_element()
                                     }))
                                     // The caret blink's overlay: paints the rects the
                                     // editor's blocks recorded, over the cached
                                     // editor element, so a blink never dirties it.
-                                    .children(self.editor.as_ref().map(|e| {
-                                        gpui::AnyView::from(e.read(cx).caret_blink.clone())
-                                    }))
+                                    .children(
+                                        (!pick_on)
+                                            .then(|| {
+                                                self.editor.as_ref().map(|e| {
+                                                    gpui::AnyView::from(
+                                                        e.read(cx).caret_blink.clone(),
+                                                    )
+                                                })
+                                            })
+                                            .flatten(),
+                                    )
                                     .children(
                                         self.editor
                                             .is_none()
                                             .then(|| self.opening_placeholder(cx))
                                             .flatten(),
                                     )
-                                    .children(self.render_margin(window, cx))
                                     .children(
-                                        (!compact).then(|| self.reader_focus_footer(cx)).flatten(),
+                                        (!pick_on)
+                                            .then(|| self.render_margin(window, cx))
+                                            .flatten(),
+                                    )
+                                    .children(
+                                        (!compact && !pick_on)
+                                            .then(|| self.reader_focus_footer(cx))
+                                            .flatten(),
                                     ),
                             )
                             .children(self.gx_panel(pane_w, window, cx))
@@ -5816,6 +5840,15 @@ impl Workspace {
                 }
                 // 版本历史: the editor keeps the caret, so Esc has to be taken
                 // before it reaches the read-only key handler.
+                // Pick changes: Esc walks back (Preview → picks → confirm → version).
+                if ev.keystroke.key == "escape"
+                    && w.history.as_ref().is_some_and(|h| h.pick.is_some())
+                {
+                    w.pick_escape(window, cx);
+                    w.esc_spend();
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape" && w.preview.is_some() {
                     w.exit_preview(cx);
                     w.esc_spend();
@@ -5831,6 +5864,7 @@ impl Workspace {
                 // 版本历史: Left/Right step the version track while the
                 // drawer is open (not while renaming a version).
                 if w.history.is_some()
+                    && w.history.as_ref().is_some_and(|h| h.pick.is_none())
                     && w.version_rename.is_none()
                     && !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && matches!(k.key.as_str(), "left" | "right")
