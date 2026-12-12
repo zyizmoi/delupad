@@ -139,17 +139,18 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
  * both sides: both are the writer's words. No box, no fill, no pear. */
 .clash{margin:0 0 18px}
 .clash>p{margin-bottom:0}
-.also{margin-top:12px;padding-left:16px;border-left:2px solid var(--rule-2);color:var(--ink-2)}
+.also{position:relative;margin-top:12px;padding-left:16px;border-left:2px solid var(--rule-2);color:var(--ink-2)}
 .also>h4{margin:0}
 .also-text>p{margin:0}
 .also-label{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 8px 3px 0;margin-left:-8px;border:0;border-radius:6px;background:transparent;color:var(--ink-3);font-family:var(--font-ui);font-size:12.5px;font-weight:600;cursor:pointer}
 .also-label:hover{color:var(--ink-2)}
 .also-label:focus-visible,.menu-row:focus-visible,.sheet-row:focus-visible,.sheet-cancel:focus-visible,.toast button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .also-label[aria-expanded="true"]{color:var(--ink)}
+.also-label.faded{opacity:.32}
+.also-label.faded:hover,.also-label.faded:focus-visible{opacity:1}
 
-/* label menu (shown in flow so both versions stay readable on the board;
- * in the app it floats as a popover over the margin, anchored to the label) */
-.menu{width:252px;max-width:100%;background:var(--raised);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-pop);padding:5px;margin:8px 0 12px -18px}
+/* label menu: a small floating popover under the label, over the page */
+.menu{position:absolute;left:-2px;top:34px;z-index:5;width:252px;max-width:100%;background:var(--raised);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-pop);padding:5px}
 .menu-row{display:flex;align-items:baseline;gap:10px;width:100%;min-height:38px;padding:7px 10px;border:0;border-radius:6px;background:transparent;color:var(--ink);font-size:13px;font-weight:600;text-align:left;cursor:pointer}
 .menu-row .sub{margin-left:auto;font-size:11.5px;font-weight:400;color:var(--ink-3);white-space:nowrap}
 .menu-row.on{background:var(--paper-3)}
@@ -239,7 +240,8 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
     </div>
     <ul class="decisions">
       <li><span class="k">Display</span><span>No banner, no box, no colour. This device&rsquo;s paragraph is plain prose; the other version sits below it behind a 2&nbsp;px margin line in dimmer ink, under a small label: &ldquo;Also from Pixel &middot; 2 min ago&rdquo;.</span></li>
-      <li><span class="k">Keep this</span><span>History snapshots first, then the file keeps only this device&rsquo;s version &mdash; the other version and the tokens go. A toast offers Undo; the other version stays in History.</span></li>
+      <li><span class="k">Keep mine</span><span>History snapshots first, then the file keeps only this device&rsquo;s words &mdash; the other version and the tokens go. Toast: &ldquo;Kept yours &middot; the other is in History &middot; Undo&rdquo;.</span></li>
+      <li><span class="k">Use this one</span><span>History snapshots first (this device&rsquo;s words), then the file keeps only the version shown below the label &mdash; this device&rsquo;s paragraph and the tokens go. Toast: &ldquo;Used that one &middot; yours is in History &middot; Undo&rdquo;.</span></li>
       <li><span class="k">Keep both</span><span>Only the tokens go. Both paragraphs stay as ordinary prose, this device&rsquo;s first.</span></li>
       <li><span class="k">Review</span><span>Opens the existing pick view (<a href="mockup-history-pick.html">mockup-history-pick.html</a>), not redrawn here. Saving snapshots first, then writes the picked words and removes the tokens.</span></li>
       <li><span class="k">In the file</span><span>Unchanged: <code>&lt;!-- delu-clash --&gt;</code>, <code>&lt;!-- delu-clash-also --&gt;</code>, <code>&lt;!-- /delu-clash --&gt;</code> around the two versions. The editor hides them; panels below show them only so the mapping is visible.</span></li>
@@ -351,7 +353,7 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
   <figure class="shot">
     <figcaption>
       <h2>2 &middot; The label&rsquo;s menu</h2>
-      <p>Clicking (or pressing Enter on) the label opens three choices, anchored to it. &ldquo;Keep this&rdquo; is this device&rsquo;s paragraph above. &ldquo;Review&rdquo; opens the pick view from frame 1 of <a href="mockup-history-pick.html">its own mockup</a> &mdash; the entry is drawn here, the view is not redrawn.</p>
+      <p>Clicking (or pressing Enter on) the label opens a small popover floating under it, over the page. &ldquo;Keep mine&rdquo; keeps this device&rsquo;s paragraph above; &ldquo;Use this one&rdquo; takes the version shown below. &ldquo;Review&rdquo; opens the pick view from frame 1 of <a href="mockup-history-pick.html">its own mockup</a> &mdash; the entry is drawn here, the view is not redrawn.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -383,10 +385,11 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
                     <div class="also">
                       <h4><button class="also-label" aria-expanded="true" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h4>
                       <div class="menu" role="menu" aria-label="Choose what to keep">
-                        <button class="menu-row on" role="menuitem">Keep this<span class="sub">this device&rsquo;s words</span></button>
+                        <button class="menu-row on" role="menuitem">Keep mine<span class="sub">your words stay</span></button>
+                        <button class="menu-row" role="menuitem">Use this one<span class="sub">version below stays</span></button>
                         <button class="menu-row" role="menuitem">Keep both<span class="sub">both stay</span></button>
                         <div class="menu-sep"></div>
-                        <button class="menu-row" role="menuitem">Review&hellip;<span class="sub">pick changes</span></button>
+                        <button class="menu-row" role="menuitem">Review&hellip;<span class="sub">pick words and sentences</span></button>
                       </div>
                       <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
                     </div>
@@ -428,10 +431,11 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
                     <div class="also">
                       <h4><button class="also-label" aria-expanded="true" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h4>
                       <div class="menu" role="menu" aria-label="Choose what to keep">
-                        <button class="menu-row on" role="menuitem">Keep this<span class="sub">this device&rsquo;s words</span></button>
+                        <button class="menu-row on" role="menuitem">Keep mine<span class="sub">your words stay</span></button>
+                        <button class="menu-row" role="menuitem">Use this one<span class="sub">version below stays</span></button>
                         <button class="menu-row" role="menuitem">Keep both<span class="sub">both stay</span></button>
                         <div class="menu-sep"></div>
-                        <button class="menu-row" role="menuitem">Review&hellip;<span class="sub">pick changes</span></button>
+                        <button class="menu-row" role="menuitem">Review&hellip;<span class="sub">pick words and sentences</span></button>
                       </div>
                       <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
                     </div>
@@ -446,14 +450,14 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
       </div>
 
     </div></div>
-    <p class="note">On the board the menu sits in the flow so both versions stay readable; in the app it is a popover anchored to the label, over the page. Writes: <b>Keep this</b> &mdash; snapshot to History first, then the other version and tokens leave the file. <b>Keep both</b> &mdash; only the tokens leave. <b>Review</b> &mdash; the pick view; its Save snapshots first, then writes the picked result with no tokens.</p>
+    <p class="note">The menu floats under the label over the page; Esc closes it and returns focus to the label. Writes: <b>Keep mine</b> &mdash; snapshot to History first, then the other version and tokens leave the file. <b>Use this one</b> &mdash; snapshot this device&rsquo;s words first, then this paragraph and the tokens leave, and the shown version stays. <b>Keep both</b> &mdash; only the tokens leave. <b>Review</b> &mdash; the pick view; its Save snapshots first, then writes the picked result with no tokens.</p>
   </figure>
 
   <!-- ============ 3. DESKTOP, SENTENCE-LEVEL ============ -->
   <figure class="shot">
     <figcaption>
       <h2>3 &middot; One sentence inside a paragraph</h2>
-      <p>Same treatment, smaller span. This device&rsquo;s sentence stays in the paragraph&rsquo;s flow; the other device&rsquo;s sentence steps out directly beneath it behind the margin line, and the paragraph then carries on at full measure. One label, same three choices.</p>
+      <p>Same treatment, smaller span. This device&rsquo;s sentence stays in the paragraph&rsquo;s flow; the other device&rsquo;s sentence steps out directly beneath it behind the margin line, and the paragraph then carries on at full measure. One label, same four choices.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -591,7 +595,7 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
   <figure class="shot">
     <figcaption>
       <h2>5 &middot; Phone, the label&rsquo;s sheet</h2>
-      <p>Tapping the label raises a sheet over a flat scrim: the other version quoted at the top, then the same three choices as full-width 56&nbsp;px rows (48&nbsp;px hit area minimum), each saying what it writes. Cancel, or swipe down, returns to the paragraph untouched.</p>
+      <p>Tapping the label raises a sheet over a flat scrim: the other version quoted at the top, then the same four choices as full-width 56&nbsp;px rows (48&nbsp;px hit area minimum), each with a one-line explanation of what it writes. Cancel, or swipe down, returns to the paragraph untouched.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -620,7 +624,8 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
             <p class="sub">2 min ago &middot; from another device</p>
             <p class="sheet-quote">We talked about the letters we had folded into the side pocket of the bag.</p>
             <div class="sheet-rows">
-              <button class="sheet-row"><span><span class="sr-t">Keep this</span><span class="sr-s">This device&rsquo;s words stay; the other goes to History</span></span><span class="go">›</span></button>
+              <button class="sheet-row"><span><span class="sr-t">Keep mine</span><span class="sr-s">Your words stay; the other goes to History</span></span><span class="go">›</span></button>
+              <button class="sheet-row"><span><span class="sr-t">Use this one</span><span class="sr-s">The version below stays; yours goes to History</span></span><span class="go">›</span></button>
               <button class="sheet-row"><span><span class="sr-t">Keep both</span><span class="sr-s">Both versions stay, one after the other</span></span><span class="go">›</span></button>
               <button class="sheet-row"><span><span class="sr-t">Review&hellip;</span><span class="sr-s">Pick words and sentences from both</span></span><span class="go">›</span></button>
             </div>
@@ -654,7 +659,8 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
             <p class="sub">2 min ago &middot; from another device</p>
             <p class="sheet-quote">We talked about the letters we had folded into the side pocket of the bag.</p>
             <div class="sheet-rows">
-              <button class="sheet-row"><span><span class="sr-t">Keep this</span><span class="sr-s">This device&rsquo;s words stay; the other goes to History</span></span><span class="go">›</span></button>
+              <button class="sheet-row"><span><span class="sr-t">Keep mine</span><span class="sr-s">Your words stay; the other goes to History</span></span><span class="go">›</span></button>
+              <button class="sheet-row"><span><span class="sr-t">Use this one</span><span class="sr-s">The version below stays; yours goes to History</span></span><span class="go">›</span></button>
               <button class="sheet-row"><span><span class="sr-t">Keep both</span><span class="sr-s">Both versions stay, one after the other</span></span><span class="go">›</span></button>
               <button class="sheet-row"><span><span class="sr-t">Review&hellip;</span><span class="sr-s">Pick words and sentences from both</span></span><span class="go">›</span></button>
             </div>
@@ -666,11 +672,11 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
     </div></div>
   </figure>
 
-  <!-- ============ 6. AFTER KEEP THIS ============ -->
+  <!-- ============ 6. AFTER KEEP MINE ============ -->
   <figure class="shot">
     <figcaption>
-      <h2>6 &middot; After &ldquo;Keep this&rdquo;</h2>
-      <p>The clean paragraph: this device&rsquo;s words, the other version and the tokens gone (History was snapshotted first). One toast, bottom centre, names where the other version went and offers Undo. Nothing else changes on the page.</p>
+      <h2>6 &middot; After &ldquo;Keep mine&rdquo;</h2>
+      <p>The clean paragraph: this device&rsquo;s words, the other version and the tokens gone (History was snapshotted first). One toast, bottom centre, names where the other version went and offers Undo. &ldquo;Use this one&rdquo; instead reads &ldquo;Used that one &middot; yours is in History &middot; Undo&rdquo;. Nothing else changes on the page.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -701,7 +707,7 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
                   <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
                 </div>
               </div>
-              <div class="toast" role="status"><span>Kept this version &middot; the other is in History</span><button>Undo</button></div>
+              <div class="toast" role="status"><span>Kept yours &middot; the other is in History</span><button>Undo</button></div>
               <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div>
             </div>
           </div>
@@ -735,7 +741,7 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
                   <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
                 </div>
               </div>
-              <div class="toast" role="status"><span>Kept this version &middot; the other is in History</span><button>Undo</button></div>
+              <div class="toast" role="status"><span>Kept yours &middot; the other is in History</span><button>Undo</button></div>
               <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div>
             </div>
           </div>
@@ -874,16 +880,60 @@ mood: bright
             <li><span class="k">Grain follows the span</span><span>Paragraph, sentence, list item, property &mdash; the dimmed block is exactly as large as the words that changed on both sides.</span></li>
             <li><span class="k">Edit in place</span><span>Typing inside either version leaves the pair intact; the edited words are the writer&rsquo;s from that point.</span></li>
             <li><span class="k">Broken pair</span><span>If the tokens are deleted by hand, both versions stay as ordinary prose &mdash; the same end state as Keep both. Nothing errors.</span></li>
-            <li><span class="k">Focus mode</span><span>Versions stay visible; only the label fades with the rest of the chrome. (Taken from the spec&rsquo;s starting values &mdash; confirm or drop.)</span></li>
+            <li><span class="k">Focus mode</span><span>Versions stay visible; the label fades until hover, or the caret enters the block (frame 8, below).</span></li>
           </ul>
         </div>
-        <p class="edge-cap"><b>To confirm:</b> the in-flow menu on the board vs a floating popover in the app, and whether the label sits above the other version (drawn) or below it as a caption.</p>
+        <p class="edge-cap"><b>Decided:</b> the desktop menu floats under the label (frame 2), and the label sits above the other version.</p>
       </div>
 
     </div>
   </figure>
 
-  <p class="note"><b>For approval:</b> (1) the other version under a 2 px margin line in dimmed ink, label first &mdash; no banner, box or colour, and the word &ldquo;clash&rdquo; kept out of the page itself. (2) Menu and sheet offer exactly Keep this / Keep both / Review&hellip;, each naming what it writes; History snapshots before any of them. (3) Sentence spans step out under their own line instead of interleaving. (4) A property&rsquo;s other value shows in the properties area, not at the fence. Tokens on disk are unchanged throughout &mdash; see the &ldquo;in the .md file&rdquo; panels. This board replaces the raw-token frame in <a href="mockup-history-pick.html">mockup-history-pick.html</a> when that mockup is next redrawn; that file is untouched here.</p>
+  <!-- ============ 8. FOCUS MODE ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>8 &middot; Focus mode: the label waits</h2>
+      <p>In focus mode the chrome goes and the label fades to a whisper &mdash; both versions stay on the page, so nothing the writer wrote is hidden. Hover the block, or put the caret in it, and the label returns at full strength; shown faded here. Tab reaches it and restores it the same way.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light &middot; faded</span>
+        <div class="mini th-light" style="width:660px;max-width:100%;min-height:0">
+          <div class="prose">
+            <div class="clash">
+              <p>We talked about the maps we had folded into the side pocket.</p>
+              <div class="also">
+                <h4><button class="also-label faded" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h4>
+                <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
+              </div>
+            </div>
+            <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark &middot; faded</span>
+        <div class="mini th-dark" style="width:660px;max-width:100%;min-height:0">
+          <div class="prose">
+            <div class="clash">
+              <p>We talked about the maps we had folded into the side pocket.</p>
+              <div class="also">
+                <h4><button class="also-label faded" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h4>
+                <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
+              </div>
+            </div>
+            <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
+          </div>
+        </div>
+      </div>
+
+    </div></div>
+    <p class="note">The fade is visual only (opacity): the label stays a real button in Tab order, and focus, hover, or a caret anywhere in the block brings it back to full --ink-3. The other version&rsquo;s dimmed ink does not change in focus mode.</p>
+  </figure>
+
+  <p class="note"><b>Decided:</b> (1) the other version under a 2 px margin line in dimmed ink, label above it &mdash; no banner, box or colour, and the word &ldquo;clash&rdquo; kept out of the page itself. (2) Menu and sheet each offer four actions &mdash; Keep mine / Use this one / Keep both / Review&hellip; &mdash; each with a one-line explanation of what it writes; History snapshots before any choice that removes a version. (3) Sentence spans step out under their own line instead of interleaving. (4) A property&rsquo;s other value shows in the properties area, not at the fence. (5) In focus mode the label fades until hover, focus, or the caret enters its block. Tokens on disk are unchanged throughout &mdash; see the &ldquo;in the .md file&rdquo; panels. This board replaces the raw-token frame in <a href="mockup-history-pick.html">mockup-history-pick.html</a> when that mockup is next redrawn; that file is untouched here.</p>
 </div>
 </body>
 </html>
