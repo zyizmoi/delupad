@@ -259,6 +259,42 @@ fn the_same_text_edited_twice_keeps_both_in_a_clash_at_the_path() {
 }
 
 #[test]
+fn an_old_clash_is_not_reported_again_on_a_clean_merge() {
+    // Review M2: a clash pair already in the note must not be re-reported when
+    // a later round merges cleanly around it.
+    let (_remote, a, b) = pair(&[("Plan.md", PLAN)]);
+    a.write(
+        "Plan.md",
+        "# Plan\n\nLaptop wording.\n\nSecond paragraph.\n",
+    );
+    b.write("Plan.md", "# Plan\n\nPhone wording.\n\nSecond paragraph.\n");
+    a.sync(10);
+    let r1 = b.sync(11);
+    assert_eq!(r1.clashes, ["Plan.md".to_string()], "{r1:?}");
+    a.sync(12);
+    // Round two: each side appends a different tail, cleanly around the pair.
+    let mut a_text = a.read("Plan.md");
+    a_text.push_str("\nA tail.\n");
+    a.write("Plan.md", &a_text);
+    let mut b_text = b.read("Plan.md");
+    b_text.push_str("\nB tail.\n");
+    b.write("Plan.md", &b_text);
+    a.sync(20);
+    let r2 = b.sync(21);
+    assert!(r2.clashes.is_empty(), "old clash re-reported: {r2:?}");
+    assert!(r2.conflicts.is_empty(), "{r2:?}");
+    let note = b.read("Plan.md");
+    assert!(
+        note.contains("<!-- delu-clash -->"),
+        "pair preserved: {note}"
+    );
+    assert!(
+        note.contains("A tail.") && note.contains("B tail."),
+        "{note}"
+    );
+}
+
+#[test]
 fn annotation_logs_from_both_devices_are_unioned() {
     let base = event_line("a0", 1);
     let (_remote, a, b) = pair(&[("Plan.md", PLAN), (LOG, &base)]);

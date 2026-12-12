@@ -249,7 +249,9 @@ fn apply_plans(
                     omode,
                 ));
                 out.merged.push(plan.path.clone());
-                if let Some(pair) = clash_pair(repo, o, t, &plan.path, content) {
+                if !plan.clash_spans.is_empty()
+                    && let Some(pair) = clash_pair(repo, o, t, &plan.path)
+                {
                     out.clashes.push(pair);
                 }
             }
@@ -284,11 +286,7 @@ fn clash_pair(
     ours: &Files,
     theirs: &Files,
     path: &str,
-    content: &str,
 ) -> Option<(String, Vec<u8>, Vec<u8>)> {
-    if delu_sync::find_clashes(content).is_empty() {
-        return None;
-    }
     let (oid, _) = ours.get(path)?;
     let (tid, _) = theirs.get(path)?;
     Some((

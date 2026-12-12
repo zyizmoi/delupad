@@ -70,6 +70,11 @@ pub(crate) struct SyncState {
     pub(crate) items: Vec<Item>,
     pub(crate) notices: Vec<Item>,
     pub(crate) outcome: Option<String>,
+    /// Paths dismissed from the "to look at" list this session (legacy copies
+    /// and notices the person set aside; the files stay on disk).
+    pub(crate) ignored: std::collections::HashSet<String>,
+    /// Clash paths recorded by the last sync round, for the Review entry.
+    pub(crate) last_clash_paths: Vec<String>,
     pub(crate) embed: EmbedPhase,
     /// The model download's progress as last reported to the UI: bytes in of
     /// the pinned total, and whether the checker holds the files right now.

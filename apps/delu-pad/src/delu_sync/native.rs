@@ -271,12 +271,7 @@ impl Workspace {
 
     /// The conflicts to show: from the last scan and the last report, minus what was set aside.
     pub(crate) fn sync_items(&self) -> Vec<Item> {
-        self.sync
-            .items
-            .iter()
-            .chain(&self.sync.notices)
-            .cloned()
-            .collect()
+        super::model::visible_items(&self.sync.items, &self.sync.notices, &self.sync.ignored)
     }
 
     fn sync_tick(&mut self, cx: &mut Context<Self>) {
@@ -588,6 +583,7 @@ impl Workspace {
         n.debounce.committed();
         self.sync.status = Status::Syncing;
         self.sync.outcome = None;
+        self.sync.last_clash_paths.clear();
         let at = now_secs();
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -616,24 +612,33 @@ impl Workspace {
                 let _ = prefs::update(|p| p.last_sync_secs = at);
                 self.sync.status = Status::Synced(at);
                 self.sync.notices = notices_from(&report);
-                let outcome = super::model::outcome_sentence(
+                let binary_copies = report
+                    .conflicts
+                    .iter()
+                    .filter(|c| c.kind == delu_git::ConflictKind::FileEditedOnBoth)
+                    .count();
+                let kept_after_delete = report
+                    .conflicts
+                    .iter()
+                    .filter(|c| c.kind == delu_git::ConflictKind::EditedAndDeleted)
+                    .count();
+                let mut outcome = super::model::outcome_sentence(
                     report.clashes.len(),
-                    report
-                        .conflicts
-                        .iter()
-                        .filter(|c| c.kind == delu_git::ConflictKind::FileEditedOnBoth)
-                        .count(),
-                    report
-                        .conflicts
-                        .iter()
-                        .filter(|c| c.kind == delu_git::ConflictKind::EditedAndDeleted)
-                        .count(),
+                    binary_copies,
+                    kept_after_delete,
                 );
+                if report.clashes.len() == 1 && binary_copies == 0 && kept_after_delete == 0 {
+                    outcome = format!(
+                        "Merged {} changed on two devices. Both versions kept in the note.",
+                        report.clashes[0]
+                    );
+                }
                 self.sync.outcome = if outcome.is_empty() {
                     None
                 } else {
                     Some(outcome)
                 };
+                self.sync.last_clash_paths.clone_from(&report.clashes);
                 self.sync.native.debounce = CommitDebounce::default();
                 // A fast-forward's files are listed before the count, the rows and the
                 // Settings line read them (§5), including one the library cannot read.
@@ -887,25 +892,20 @@ impl Workspace {
     // ---- review entry
 
     /// Whether the open note currently holds a clash pair or a legacy callout.
-    fn current_has_clash(&self) -> bool {
+    pub(crate) fn current_has_clash(&self) -> bool {
         let Some(id) = self.current.as_ref() else {
             return false;
         };
         self.store
             .file_path(id)
             .and_then(|p| std::fs::read_to_string(p).ok())
-            .is_some_and(|t| {
-                !delu_sync::find_clashes(&t).is_empty() || !delu_sync::find_conflicts(&t).is_empty()
-            })
+            .is_some_and(|t| crate::history::note_has_clash(&t))
     }
 
-    /// The newest device-labelled snapshot of `id`, if the clash snapshots are there.
-    fn newest_clash_snapshot(&self, id: &str) -> Option<String> {
-        self.store
-            .versions(id)
-            .into_iter()
-            .find(|v| v.label.is_some())
-            .map(|v| v.name)
+    /// The other side's clash snapshot of `id` from the newest sidecar pair entry.
+    fn clash_other_snapshot_for(&self, id: &str) -> Option<String> {
+        let root = self.sync_library_root()?;
+        crate::history::clash_other_snapshot(&root.join(delu_doc::store::INTERNAL), id)
     }
 
     /// Review entry (§7): open History on the open note's clash, previewing the
@@ -922,22 +922,85 @@ impl Workspace {
             return;
         }
         self.open_history(&id, window, cx);
-        if let Some(name) = self.newest_clash_snapshot(&id) {
+        if let Some(name) = self.clash_other_snapshot_for(&id) {
             self.preview_version(&name, window, cx);
         }
     }
 
-    /// Top-bar / Settings entry: review when the open note has a clash, else sync now.
+    /// Top-bar / Settings entry: review the open note's clash, else open the
+    /// first clashed note from the last round, else the first item's note,
+    /// else sync now. Never runs a sync while a reviewable item exists.
     pub(crate) fn sync_review_first_item(
         &mut self,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.flush(cx) {
+            return;
+        }
         if self.current_has_clash() {
             self.sync_review_merge(window, cx);
-        } else {
-            self.sync_run(cx);
+            return;
         }
+        if let Some(path) = self.sync.last_clash_paths.first().cloned()
+            && self.open_sync_path(&path, window, cx)
+        {
+            self.sync_review_merge(window, cx);
+            return;
+        }
+        if let Some(item) = self.sync_items().into_iter().next() {
+            let is_copy = matches!(item.kind, super::model::ItemKind::Copy { .. });
+            if self.open_sync_path(&item.path, window, cx) {
+                if is_copy {
+                    self.show_toast(
+                        "A copy from another device sits beside this note. Compare them here, or dismiss it from Settings sync.",
+                        cx,
+                    );
+                }
+                return;
+            }
+        }
+        self.sync_run(cx);
+    }
+
+    /// Sets aside the first remaining item (legacy copies and notices): it
+    /// leaves the to-look-at list this session; files stay on disk.
+    pub(crate) fn sync_dismiss_first_item(&mut self, cx: &mut Context<Self>) {
+        if let Some(item) = self.sync_items().into_iter().next() {
+            self.sync.ignored.insert(item.path);
+            cx.notify();
+        }
+    }
+
+    /// Opens the note at library-relative `path` by store id; false if unknown.
+    fn open_sync_path(
+        &mut self,
+        path: &str,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(root) = self.sync_library_root() else {
+            return false;
+        };
+        let Some(id) = self
+            .entries
+            .iter()
+            .find(|e| {
+                self.store
+                    .file_path(&e.id)
+                    .and_then(|p| {
+                        p.strip_prefix(&root)
+                            .ok()
+                            .map(|r| r.to_string_lossy() == path)
+                    })
+                    .unwrap_or(false)
+            })
+            .map(|e| e.id.clone())
+        else {
+            return false;
+        };
+        self.open(&id, window, cx);
+        true
     }
 
     /// Settings: turns sync on for the library the person is in, or off.

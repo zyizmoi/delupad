@@ -128,8 +128,11 @@ impl Workspace {
     pub(crate) fn sync_top_bar(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
         None
     }
-    pub(crate) fn sync_review_merge(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
-    pub(crate) fn sync_review_first_item(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+    pub(crate) fn sync_review_merge(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.show_toast("Review is not available in the web build yet.", cx);
+    }
+    pub(crate) fn sync_review_first_item(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.show_toast("Review is not available in the web build yet.", cx);
     }
     /// The reader bridge stays word-based in the browser (its index syncs all at
     /// once, with no slicing); the graph gets the model through

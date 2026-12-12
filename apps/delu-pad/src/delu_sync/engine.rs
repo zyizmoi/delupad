@@ -33,9 +33,20 @@ pub(crate) fn sync_once(
     let vault = GitVault::open_or_init(&t.root, GitConfig::new(t.device.clone()))?;
     vault.set_remote(&t.remote)?;
     let date = civil_date(now_secs);
-    let root = t.root.clone();
+    // Resolve clash snapshot ids through the store (format 5/6 libraries keep
+    // ids in meta files, not index.json). Only when this root already is a
+    // library; snapshot failures never fail the sync (review H1/M1).
+    let internal = t.root.join(delu_doc::store::INTERNAL);
+    let has_store = internal.is_dir() || t.root.join("index.json").is_file();
+    let store = has_store
+        .then(|| delu_doc::store::Store::open_library(t.root.clone()))
+        .transpose()
+        .ok()
+        .flatten();
     let on_clash = move |path: &str, our: &str, local: &[u8], their: &str, remote: &[u8]| {
-        snapshot_clash_pair(&root, path, our, local, their, remote);
+        if let Some(store) = &store {
+            snapshot_clash_pair(store, &internal, path, our, local, their, remote);
+        }
     };
     vault.sync(
         creds,
@@ -47,74 +58,83 @@ pub(crate) fn sync_once(
     )
 }
 
-/// Snapshots both sides of one clash into the note's version history, labelled
-/// with each device's name, so History can offer the pair for review (§7).
-/// Best-effort: a failure here never fails the sync — the clash pair itself
-/// is already in the note.
+/// Snapshots both sides of one clash into the note's version history before
+/// the write, at the library's own history limit, and records the pair in a
+/// sidecar (`clash-pairs.jsonl` beside the snapshots) so History can offer
+/// exactly this pair later. Clash snapshots are plain versions: no named-
+/// version labels, so they neither trim the user's named versions nor enjoy
+/// the named-version budget exemption (review M1/M5).
+/// Best-effort: failures are logged and never fail the sync — the clash pair
+/// itself is already in the note.
+#[allow(clippy::print_stderr)]
 fn snapshot_clash_pair(
-    root: &std::path::Path,
+    store: &delu_doc::store::Store,
+    internal: &std::path::Path,
     path: &str,
     our: &str,
     local: &[u8],
     their: &str,
     remote: &[u8],
 ) {
-    let Some(id) = clash_note_id(root, path) else {
+    let Some(id) = store.ids_at(path).into_iter().next() else {
+        eprintln!("[delu-sync] clash snapshot skipped (no note id yet): {path}");
         return;
     };
-    let internal = root.join(delu_doc::store::INTERNAL);
+    let limit = store.settings().history_limit();
     let now = delu_doc::time::now_ms();
+    let mut written: Vec<(String, String)> = Vec::new();
     for (bytes, device) in [(local, our), (remote, their)] {
         let before: std::collections::HashSet<String> =
-            delu_doc::versions::list(&internal, &id, false)
+            delu_doc::versions::list(internal, &id, false)
                 .iter()
                 .map(|v| v.name.clone())
                 .collect();
-        if delu_doc::versions::snapshot_bytes(
-            &internal,
-            &id,
-            "md",
-            bytes,
-            now,
-            delu_doc::versions::DEFAULT_LIMIT,
-            true,
-        )
-        .is_err()
-        {
-            continue;
+        match delu_doc::versions::snapshot_bytes(internal, &id, "md", bytes, now, limit, true) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("[delu-sync] clash snapshot failed for {path}: {e}");
+                continue;
+            }
         }
-        if let Some(newest) = delu_doc::versions::list(&internal, &id, false)
-            .into_iter()
+        let after = delu_doc::versions::list(internal, &id, false);
+        let name = after
+            .iter()
             .find(|v| !before.contains(&v.name))
-        {
-            let _ =
-                delu_doc::versions::set_label(&internal, &id, &newest.name, Some(device), false);
+            .or_else(|| after.first())
+            .map(|v| v.name.clone());
+        if let Some(name) = name {
+            written.push((device.to_string(), name));
         }
     }
-}
-
-/// The note id the library index holds for `rel`, from either layout's index file.
-fn clash_note_id(root: &std::path::Path, rel: &str) -> Option<String> {
-    for index in [
-        root.join(delu_doc::store::INTERNAL).join("index.json"),
-        root.join("index.json"),
-    ] {
-        let Ok(text) = std::fs::read_to_string(&index) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-            continue;
-        };
-        if let Some(id) = value
-            .get(rel)
-            .and_then(|e| e.get("id"))
-            .and_then(|i| i.as_str())
-            .filter(|i| !i.is_empty())
+    if written.len() == 2 {
+        let line = serde_json::json!({
+            "ts": now,
+            "local_device": written[0].0,
+            "local": written[0].1,
+            "other_device": written[1].0,
+            "other": written[1].1,
+        })
+        .to_string();
+        let sidecar = internal.join("history").join(&id).join("clash-pairs.jsonl");
+        match std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&sidecar)
         {
-            return Some(id.to_string());
+            Ok(mut f) => {
+                use std::io::Write as _;
+                if let Err(e) = writeln!(f, "{line}") {
+                    eprintln!("[delu-sync] clash pair record failed for {path}: {e}");
+                }
+            }
+            Err(e) => eprintln!("[delu-sync] clash pair record failed for {path}: {e}"),
         }
+    } else {
+        eprintln!(
+            "[delu-sync] clash snapshot incomplete for {path}: {} of 2 sides written",
+            written.len()
+        );
     }
-    None
 }
 
 #[cfg(test)]
@@ -153,6 +173,11 @@ mod tests {
             std::fs::read_to_string(b.join("Plan.md")).unwrap(),
             "# Plan\n\nOne.\n"
         );
+        // Establish the library on B so clash snapshots resolve a note id (H1).
+        let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+        let _ = store_b.list();
+        let plan_id = store_b.ids_at("Plan.md").into_iter().next().unwrap();
+        drop(store_b);
 
         // Both edit the same words.
         std::fs::write(a.join("Plan.md"), "# Plan\n\nLaptop.\n").unwrap();
@@ -172,8 +197,74 @@ mod tests {
             "{text}"
         );
         assert!(!b.join("Plan (conflict 2026-12-04 laptop).md").exists());
+        // Both sides were snapshot before the write (B's pre-sync text is
+        // among them), unlabelled, with a sidecar pair recorded.
+        let internal = b.join(delu_doc::store::INTERNAL);
+        let snaps = delu_doc::versions::list(&internal, &plan_id, false);
+        let texts: Vec<Vec<u8>> = snaps
+            .iter()
+            .map(|v| delu_doc::versions::read_bytes(&internal, &plan_id, &v.name, false).unwrap())
+            .collect();
+        assert!(
+            texts.contains(&b"# Plan\n\nPhone.\n".to_vec()),
+            "local pre-write snapshot: {snaps:?}"
+        );
+        assert!(
+            texts.contains(&b"# Plan\n\nLaptop.\n".to_vec()),
+            "other side snapshot: {snaps:?}"
+        );
+        assert!(
+            snaps.iter().all(|v| v.label.is_none()),
+            "no named-version labels: {snaps:?}"
+        );
+        let sidecar = std::fs::read_to_string(
+            internal
+                .join("history")
+                .join(&plan_id)
+                .join("clash-pairs.jsonl"),
+        )
+        .unwrap();
+        assert!(sidecar.contains("\"other_device\":\"laptop\""), "{sidecar}");
         sync_once(&ta, &none, now + 4).unwrap();
         assert_eq!(std::fs::read_to_string(a.join("Plan.md")).unwrap(), text);
+        for d in [remote, a, b] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn clash_snapshot_failure_never_loses_a_side_or_the_sync() {
+        let remote = temp("remote2");
+        git2::Repository::init_bare(&remote).unwrap();
+        let (a, b) = (temp("a2"), temp("b2"));
+        std::fs::write(a.join("Plan.md"), "# Plan\n\nOne.\n").unwrap();
+        let ta = target(&a, "laptop", &remote);
+        let tb = target(&b, "phone", &remote);
+        let none = Credentials::none();
+        let now = 1_796_342_400;
+        sync_once(&ta, &none, now).unwrap();
+        sync_once(&tb, &none, now + 1).unwrap();
+        let mut store_b = delu_doc::store::Store::open_library(b.clone()).unwrap();
+        let _ = store_b.list();
+        let plan_id = store_b.ids_at("Plan.md").into_iter().next().unwrap();
+        drop(store_b);
+        // Sabotage B's history dir for this note: a file where the dir belongs.
+        let hist = b.join(delu_doc::store::INTERNAL).join(&plan_id);
+        std::fs::create_dir_all(hist.parent().unwrap()).unwrap();
+        if hist.is_dir() {
+            std::fs::remove_dir_all(&hist).unwrap();
+        }
+        std::fs::write(&hist, b"not a dir").unwrap();
+        std::fs::write(a.join("Plan.md"), "# Plan\n\nLaptop.\n").unwrap();
+        std::fs::write(b.join("Plan.md"), "# Plan\n\nPhone.\n").unwrap();
+        sync_once(&ta, &none, now + 2).unwrap();
+        let r = sync_once(&tb, &none, now + 3).unwrap();
+        assert_eq!(r.clashes, ["Plan.md".to_string()], "{r:?}");
+        let text = std::fs::read_to_string(b.join("Plan.md")).unwrap();
+        assert!(
+            text.contains("Laptop.") && text.contains("Phone."),
+            "both sides in note: {text}"
+        );
         for d in [remote, a, b] {
             let _ = std::fs::remove_dir_all(d);
         }
