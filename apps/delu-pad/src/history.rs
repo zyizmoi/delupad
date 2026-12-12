@@ -7,7 +7,10 @@
 //! mode (`Editor::set_preview`) and `flush` refuses while a preview is up.
 
 use crate::app::{HEADER_H, Workspace};
-use crate::design::{Button, ButtonSize, Popover, Segment, Segmented, menu as dmenu};
+use crate::design::{
+    Button, ButtonSize, Popover, SCRUBBER_H, ScrubTick, Scrubber, Segment, Segmented,
+    fraction_for_index, menu as dmenu, nearest_tick,
+};
 use crate::editor::core::Core;
 use crate::input::{TextField, TextFieldEvent};
 use crate::theme::{self, Theme};
@@ -16,7 +19,7 @@ use delu_doc::changes::Change;
 use delu_doc::model::BlockId;
 use delu_doc::versions::Version;
 use gpui::{prelude::FluentBuilder, *};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The drawer sits inside the note, flush with its right edge.
 pub const DRAWER_W: f32 = 300.;
@@ -39,6 +42,13 @@ pub struct HistoryView {
     pub delta: HashMap<String, (usize, usize)>,
     pub error: Option<String>,
     pub list_scroll: ScrollHandle,
+    /// The track handle's fraction (0 oldest .. 1 Now); 1.0 at rest.
+    pub scrub_pos: f32,
+    /// A pointer is on the track: the label shows and selection syncs do
+    /// not snap the handle back to a tick.
+    pub scrub_dragging: bool,
+    /// Snapshots that failed to parse: dimmed ticks, never chosen.
+    pub unreadable: HashSet<String>,
 }
 
 /// The editor state before the preview began — document, caret, selection and
@@ -90,6 +100,78 @@ fn delta_text(name: &str, delta: &HashMap<String, (usize, usize)>) -> String {
     }
 }
 
+impl HistoryView {
+    /// The versions the track and list show, oldest first (`versions` is
+    /// stored newest first).
+    fn visible_oldest_first(&self) -> Vec<&Version> {
+        self.versions
+            .iter()
+            .rev()
+            .filter(|v| !self.named_only || v.label.is_some())
+            .collect()
+    }
+
+    /// One tick per visible version, oldest first, plus Now at the right end.
+    fn scrub_ticks(&self) -> Vec<ScrubTick> {
+        let mut ticks: Vec<ScrubTick> = self
+            .visible_oldest_first()
+            .iter()
+            .map(|v| ScrubTick {
+                named: v.label.is_some(),
+                dim: self.unreadable.contains(&v.name),
+                now: false,
+                label: tick_label(v),
+            })
+            .collect();
+        ticks.push(ScrubTick {
+            named: false,
+            dim: false,
+            now: true,
+            label: "Now".to_string(),
+        });
+        ticks
+    }
+
+    /// The track shows when there is at least one version beside Now.
+    fn shows_track(&self) -> bool {
+        self.scrub_ticks().len() >= 2
+    }
+
+    /// The fraction of the tick naming `name`, if it is on the track.
+    fn fraction_of(&self, name: &str) -> Option<f32> {
+        let vis = self.visible_oldest_first();
+        vis.iter()
+            .position(|v| v.name == name)
+            .map(|i| fraction_for_index(i, vis.len() + 1))
+    }
+
+    /// Snap the handle to the selected version's tick (or Now when none
+    /// is selected or it is filtered out). No-op while dragging.
+    fn sync_scrub_pos(&mut self) {
+        if self.scrub_dragging {
+            return;
+        }
+        self.scrub_pos = self
+            .selected
+            .as_deref()
+            .and_then(|n| self.fraction_of(n))
+            .unwrap_or(1.);
+    }
+}
+
+fn tick_label(v: &Version) -> String {
+    let mut s = format!("{}, {}", format_date(v.ms / 1000), hhmm(v.ms / 1000));
+    if let Some(l) = &v.label {
+        s.push_str(&format!(" · {l}"));
+    }
+    s
+}
+
+/// The compact banner's height, with or without the track row.
+fn compact_banner_h(show_track: bool) -> f32 {
+    COMPACT_BANNER_H + if show_track { SCRUBBER_H } else { 0. }
+}
+
 /// Each version's line delta against the next older one, by version name: the one
 /// loop the drawer and its refresh share (A12-07).
 fn version_line_deltas(
@@ -114,6 +196,12 @@ impl Workspace {
         self.flush(cx);
         let versions = self.store.versions(id);
         let delta = version_line_deltas(&self.store, id, &versions);
+        // One parse per version marks the ticks that cannot be chosen.
+        let unreadable: HashSet<String> = versions
+            .iter()
+            .filter(|v| self.store.version_document(id, &v.name).is_err())
+            .map(|v| v.name.clone())
+            .collect();
         let first = versions.first().map(|v| v.name.clone());
         self.history = Some(HistoryView {
             id: id.to_string(),
@@ -124,6 +212,9 @@ impl Workspace {
             delta,
             error: None,
             list_scroll: ScrollHandle::new(),
+            scrub_pos: 1.,
+            scrub_dragging: false,
+            unreadable,
         });
         self.doc_menu = false;
         self.doc_sub = None;
@@ -199,6 +290,7 @@ impl Workspace {
         if let Some(h) = self.history.as_mut() {
             h.selected = Some(name.to_string());
             h.error = None;
+            h.sync_scrub_pos();
         }
         cx.notify();
     }
@@ -216,9 +308,54 @@ impl Workspace {
             });
         }
         if let Some(h) = self.history.as_mut() {
-            h.selected = None
+            h.selected = None;
+            h.sync_scrub_pos()
         }
         cx.notify();
+    }
+
+    /// Dragging the track: the handle follows the pointer and the page
+    /// steps to the nearer version (the neighbouring blend is slice 2's).
+    pub fn scrub_to(&mut self, value: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let name = {
+            let Some(h) = self.history.as_mut() else {
+                return;
+            };
+            h.scrub_pos = value.clamp(0., 1.);
+            h.scrub_dragging = true;
+            let ticks = h.scrub_ticks();
+            let idx = nearest_tick(h.scrub_pos, &ticks);
+            h.visible_oldest_first().get(idx).map(|v| v.name.clone())
+        };
+        if let Some(name) = name
+            && self.history.as_ref().and_then(|h| h.selected.as_deref()) != Some(name.as_str())
+        {
+            self.preview_version(&name, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Releasing the track: settle on the nearest tick (the component
+    /// already snapped the value); the right-hand tick returns to Now.
+    pub fn scrub_release(&mut self, value: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let target = {
+            let Some(h) = self.history.as_mut() else {
+                return;
+            };
+            h.scrub_dragging = false;
+            let ticks = h.scrub_ticks();
+            let idx = nearest_tick(value, &ticks);
+            h.scrub_pos = fraction_for_index(idx, ticks.len());
+            if idx + 1 >= ticks.len() {
+                None
+            } else {
+                h.visible_oldest_first().get(idx).map(|v| v.name.clone())
+            }
+        };
+        match target {
+            None => self.exit_preview(cx),
+            Some(name) => self.preview_version(&name, window, cx),
+        }
     }
 
     pub fn close_history(&mut self, cx: &mut Context<Self>) {
@@ -279,7 +416,8 @@ impl Workspace {
 
     pub fn toggle_history_named(&mut self, cx: &mut Context<Self>) {
         if let Some(h) = self.history.as_mut() {
-            h.named_only = !h.named_only
+            h.named_only = !h.named_only;
+            h.sync_scrub_pos();
         }
         cx.notify();
     }
@@ -320,6 +458,11 @@ impl Workspace {
         let keep = h.selected.clone();
         let versions = self.store.versions(&id);
         let delta = version_line_deltas(&self.store, &id, &versions);
+        let unreadable: HashSet<String> = versions
+            .iter()
+            .filter(|v| self.store.version_document(&id, &v.name).is_err())
+            .map(|v| v.name.clone())
+            .collect();
         // Only follow a version if the page was already showing one: 保存当前
         // 版本 from the live document must leave the user on the live document.
         let was_previewing = self.preview.is_some();
@@ -334,6 +477,7 @@ impl Workspace {
             h.versions = versions;
             h.delta = delta;
             h.error = None;
+            h.unreadable = unreadable;
         }
         match target {
             Some(name) => self.preview_version(&name, window, cx),
@@ -343,7 +487,8 @@ impl Workspace {
                     self.exit_preview(cx)
                 }
                 if let Some(h) = self.history.as_mut() {
-                    h.selected = None
+                    h.selected = None;
+                    h.sync_scrub_pos()
                 }
                 cx.notify();
             }
@@ -620,28 +765,49 @@ impl Workspace {
         if compact {
             // Stacked, full width, and the drawer starts below it (render_history):
             // the wide row's DRAWER_W reserve would squeeze the buttons under the
-            // drawer at phone width, leaving Restore unreachable.
+            // drawer at phone width, leaving Restore unreachable. The track
+            // sits between the title row and the buttons (slice 3).
+            let show_track = h.shows_track();
+            let mut banner = div()
+                .id("history-banner")
+                .debug_selector(|| "history-banner".to_owned())
+                .flex_none()
+                .h(px(compact_banner_h(show_track)))
+                .px(px(16.))
+                .py(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .bg(theme::ca(crate::theme::craft::O50, 0.6))
+                .border_b_1()
+                .border_color(Theme::line_divider())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(title_el)
+                        .child(delta_el),
+                );
+            if show_track {
+                banner = banner.child(
+                    Scrubber::new("history-scrub", h.scrub_ticks(), h.scrub_pos)
+                        .debug_selector("history-scrub")
+                        .label_visible(h.scrub_dragging)
+                        .on_drag({
+                            let l =
+                                cx.listener(|w, v: &f32, window, cx| w.scrub_to(*v, window, cx));
+                            move |v: f32, window, cx| l(&v, window, cx)
+                        })
+                        .on_release({
+                            let l = cx
+                                .listener(|w, v: &f32, window, cx| w.scrub_release(*v, window, cx));
+                            move |v: f32, window, cx| l(&v, window, cx)
+                        }),
+                );
+            }
             return Some(
-                div()
-                    .id("history-banner")
-                    .flex_none()
-                    .h(px(COMPACT_BANNER_H))
-                    .px(px(16.))
-                    .py(px(6.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .bg(theme::ca(crate::theme::craft::O50, 0.6))
-                    .border_b_1()
-                    .border_color(Theme::line_divider())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(title_el)
-                            .child(delta_el),
-                    )
+                banner
                     .child(div().flex().items_center().gap(px(10.)).children([
                         show_changes,
                         back_now,
@@ -653,6 +819,7 @@ impl Workspace {
         Some(
             div()
                 .id("history-banner")
+                .debug_selector(|| "history-banner".to_owned())
                 .flex_none()
                 .h(px(BANNER_H))
                 .px(px(16.))
@@ -963,7 +1130,7 @@ impl Workspace {
         {
             f32::from(window.insets().safe_area.top)
                 + crate::shell::chrome::bar_h()
-                + COMPACT_BANNER_H
+                + compact_banner_h(h.shows_track())
                 + 8.
         } else {
             HEADER_H + 8.
