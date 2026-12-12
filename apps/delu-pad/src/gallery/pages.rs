@@ -2462,7 +2462,7 @@ pub fn history_morph(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
                 "Scrubber (drag the handle)",
                 div().w(px(320.)).child(
                     crate::design::Scrubber::new("g-scrub", demo_ticks, scrub_value)
-                        .label_visible(g.is(("scrub-drag", 0)))
+                        .label_at(g.is(("scrub-drag", 0)).then_some(scrub_value))
                         .on_drag({
                             let l = cx.listener(|g, v: &f32, _, cx| {
                                 g.pick.insert(("scrub", 0), (v * 10.).round() as usize);

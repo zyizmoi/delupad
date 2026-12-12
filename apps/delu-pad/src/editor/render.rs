@@ -71,6 +71,18 @@ pub(super) enum Item {
     Below,
 }
 
+/// The block id at an `Item::Block` path (child indices from the top level).
+fn block_at_path(doc: &crate::model::Document, path: &[usize]) -> Option<BlockId> {
+    let mut level = &doc.blocks;
+    let mut id = None;
+    for ix in path {
+        let b = level.get(*ix)?;
+        id = Some(b.id);
+        level = &b.children;
+    }
+    id
+}
+
 /// What to bring into view once the frame is laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Reveal {
@@ -925,6 +937,19 @@ impl R<'_> {
             // hit test or drag target just off the viewport stays exact.
             window_rows: true,
             overdraw: self.ed.page.overdraw(),
+            morph: if self.ghost || preview.is_some() {
+                None
+            } else {
+                self.ed.scrub_morph.as_ref().and_then(|sm| {
+                    sm.entries.get(&id).map(|(side, words)| {
+                        std::rc::Rc::new(super::text::MorphPaint {
+                            side: side.clone(),
+                            words: *words,
+                            t: sm.t,
+                        })
+                    })
+                })
+            },
         }
     }
 
@@ -2879,6 +2904,7 @@ impl Editor {
         self.page
             .set_body_line(px(crate::editor_theme::body_line()));
         self.tick_image_ui(window, cx);
+        self.scrub_frame(window, cx);
         // Overlays are positioned from last frame's layout, so build them
         // before the caches are reset for this frame.
         let overlays = self.render_overlays(window, cx);
@@ -3519,6 +3545,68 @@ impl Render for Editor {
 }
 
 impl Editor {
+    /// 版本历史 scrub's per-frame step (slice 2): advance a release settle
+    /// (at most 160 ms; landing emits `ScrubSettled`) and keep the anchor
+    /// block still by scrolling with the summed height change above it.
+    /// At rest nothing runs: no settle, no frame asked for.
+    fn scrub_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let landed = {
+            let Some(sm) = self.scrub_morph.as_mut() else {
+                return;
+            };
+            let mut landed = None;
+            if let Some((from, to, start, target)) = sm.settle.clone() {
+                let k = (start.elapsed().as_secs_f32() / 0.16).min(1.);
+                let eased = 1. - (1. - k) * (1. - k);
+                sm.t = from + (to - from) * eased;
+                if k >= 1. {
+                    sm.settle = None;
+                    landed = Some(target);
+                } else {
+                    window.request_animation_frame();
+                }
+            }
+            // Anchor: scroll by the change in summed morph heights above
+            // the anchor item, once every morph block up there is measured.
+            let t = sm.t;
+            let anchor_ix = sm.anchor_ix.min(self.items.len());
+            let mut sum = px(0.);
+            let mut ready = true;
+            for item in &self.items[..anchor_ix] {
+                let Item::Block { path, .. } = item else {
+                    continue;
+                };
+                let Some(bid) = block_at_path(&self.core.doc, path) else {
+                    continue;
+                };
+                if sm.entries.contains_key(&bid)
+                    && let Some((ho, hn)) = self
+                        .cache
+                        .borrow()
+                        .get(&bid)
+                        .and_then(|l| l.morph_heights())
+                {
+                    sum += px(f32::from(ho) + (f32::from(hn) - f32::from(ho)) * t);
+                } else if sm.entries.contains_key(&bid) {
+                    ready = false;
+                    break;
+                }
+            }
+            if ready {
+                let d = sum - sm.above_px;
+                if sm.measured && d != px(0.) {
+                    self.page.scroll_by(d);
+                }
+                sm.above_px = sum;
+                sm.measured = true;
+            }
+            landed
+        };
+        if let Some(target) = landed {
+            cx.emit(super::view::EditorEvent::ScrubSettled(target));
+        }
+    }
+
     /// 版本历史 显示改动: the fill behind a block this snapshot added or
     /// rewrote. None while the toggle is off (the map itself is dropped).
     pub(super) fn mark_fill(&self, id: BlockId) -> Option<Hsla> {

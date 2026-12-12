@@ -2572,6 +2572,13 @@ impl Workspace {
                         });
                     });
                 }
+                EditorEvent::ScrubSettled(target) => {
+                    // From inside the editor's render: land once it finishes.
+                    let target = target.clone();
+                    cx.defer_in(window, move |w, window, cx| {
+                        w.scrub_settled(target, window, cx)
+                    })
+                }
                 EditorEvent::Duplicate => {
                     if let Some(id) = this.current.clone() {
                         this.duplicate_doc(&id, window, cx);
@@ -5806,6 +5813,18 @@ impl Workspace {
                 if ev.keystroke.key == "escape" && w.history.is_some() {
                     w.close_history(cx);
                     w.esc_spend();
+                    cx.stop_propagation();
+                    return;
+                }
+                // 版本历史: Left/Right step the version track while the
+                // drawer is open (not while renaming a version).
+                if w.history.is_some()
+                    && w.version_rename.is_none()
+                    && !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && matches!(k.key.as_str(), "left" | "right")
+                {
+                    let dir = if k.key == "right" { 1 } else { -1 };
+                    w.scrub_step(dir, window, cx);
                     cx.stop_propagation();
                     return;
                 }

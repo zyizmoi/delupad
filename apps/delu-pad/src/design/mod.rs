@@ -117,7 +117,10 @@ pub use menu::{
 };
 #[allow(unused_imports)]
 pub use scroll::ScrollBar;
-pub use scrubber::{SCRUBBER_H, ScrubTick, Scrubber, fraction_for_index, nearest_tick};
+#[allow(unused_imports, reason = "SCRUBBER_H_COMPACT is used by render tests")]
+pub use scrubber::{
+    SCRUBBER_H, SCRUBBER_H_COMPACT, ScrubTick, Scrubber, fraction_for_index, nearest_tick,
+};
 #[allow(unused_imports)]
 pub use toast::{Toast, ToastTone};
 #[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
