@@ -27,8 +27,7 @@ struct FakeClock {
 }
 
 fn b64(bytes: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    delu_crypt::b64_encode(bytes)
 }
 
 impl Clock for FakeClock {
@@ -559,10 +558,7 @@ fn forged_wrap_is_refused_by_joiner() {
         .header("X-Delu-Device", fp_text)
         .header("X-Delu-Timestamp", NOW.to_string())
         .header("X-Delu-Nonce", nonce_text(&nonce))
-        .header("X-Delu-Signature", {
-            use base64::Engine as _;
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature)
-        })
+        .header("X-Delu-Signature", delu_crypt::b64_encode(&signature))
         .body(body);
     let resp = futures::executor::block_on(h.http.send(request)).expect("send");
     assert_eq!(resp.status, 403);
