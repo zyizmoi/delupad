@@ -3143,6 +3143,82 @@ fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
     );
 }
 
+/// P11: a touch drag that starts anywhere on the phone track (not on the
+/// thumb) moves it — the press claims the gesture (`prevent_default`), so
+/// the recognizer resolves a drag instead of a scroll pan and the moves
+/// reach the scrubber. Without the claim the swipe resolved as scroll and
+/// the thumb never moved on the Pixel.
+#[gpui::test]
+fn a_touch_drag_on_the_track_moves_the_thumb(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst marker alpha.\n");
+    let id = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note is open");
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, _| {
+        assert!(w.store.save_version_now(&id).expect("v1 saves"));
+    });
+    cx.simulate_input(" beta");
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.flush(cx));
+    ws.update(cx, |w, _| {
+        assert!(w.store.save_version_now(&id).expect("v2 saves"));
+    });
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    assert_eq!(versions.len(), 2, "two versions: {versions:?}");
+    let older = versions[1].name.clone();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_history(&id, window, cx);
+            w.preview_version(&older, window, cx);
+        })
+    });
+    draw(cx, &ws, (390., 844.));
+    let track = cx.debug_bounds("history-scrub").expect("the track");
+    assert!(
+        (ws.read_with(cx, |w, _| w.history.as_ref().expect("history").scrub_pos)).abs() < 1e-6,
+        "the thumb starts on the oldest tick"
+    );
+    let y = track.center().y;
+    let start = point(track.center().x, y);
+    let mid = point(track.right() - px(60.), y);
+    let touch = |phase: gpui::TouchPhase, position: gpui::Point<gpui::Pixels>| gpui::TouchEvent {
+        id: gpui::TouchId(7),
+        phase,
+        position,
+        predicted_position: None,
+        force: None,
+    };
+    cx.simulate_event(touch(gpui::TouchPhase::Started, start));
+    draw(cx, &ws, (390., 844.));
+    let after_press = ws.read_with(cx, |w, _| w.history.as_ref().expect("history").scrub_pos);
+    assert!(
+        after_press > 0.3,
+        "a press anywhere on the track jumps there (pos {after_press})"
+    );
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, mid));
+    draw(cx, &ws, (390., 844.));
+    let after_move = ws.read_with(cx, |w, _| w.history.as_ref().expect("history").scrub_pos);
+    assert!(
+        after_move > after_press,
+        "the moves reach the scrubber (pos {after_press} -> {after_move})"
+    );
+    cx.simulate_event(touch(gpui::TouchPhase::Ended, mid));
+    cx.run_until_parked();
+    for _ in 0..24 {
+        draw(cx, &ws, (390., 844.));
+        if ws.read_with(cx, |w, _| w.preview.is_none()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.preview.is_none()),
+        "releasing near the right end settles on Now"
+    );
+}
+
 /// Title travels slice 2: a drawer tap seeds the travel from the row's label at
 /// the tap; the drawer slides away under the copy and the note opens a frame
 /// after it, typable, with the title landing at `--dur-medium`.
