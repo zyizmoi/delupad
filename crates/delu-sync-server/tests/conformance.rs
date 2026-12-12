@@ -5,7 +5,6 @@
 //! as a real client would; no sockets anywhere.
 #![cfg(not(target_arch = "wasm32"))]
 
-use base64::Engine as _;
 use delu_crypt::{
     BlobId, JoinPayload, Kind, PairContext, PairingId, VaultId, VaultKey, WrapPayload,
     canonical_request, device_fingerprint, device_fingerprint_text, enrol_public_bytes,
@@ -91,7 +90,7 @@ const ORIGIN: &str = "https://sync.example";
 const NOW: i64 = 1_700_000_000_000;
 
 fn b64(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    delu_crypt::b64_encode(bytes)
 }
 
 struct Client {
@@ -1438,9 +1437,7 @@ fn manual_hello_and_pake_msg_flow_impl<S: TestStore>() {
 }
 
 fn b64_decode(text: &str) -> Vec<u8> {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(text)
-        .unwrap()
+    delu_crypt::b64_decode(text).expect("decode wire base64")
 }
 
 fn lower_case_vault_id_in_path_is_refused_impl<S: TestStore>() {

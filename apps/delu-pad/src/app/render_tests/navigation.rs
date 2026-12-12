@@ -3,9 +3,9 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    SIZES, WORDS, assert_inside, draw, editor_focused, long_note, note_place, open, open_files,
-    open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text,
-    open_with_two_notes, set_note_place, touch_device,
+    SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused, long_note,
+    note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled, open_with_note,
+    open_with_text, open_with_two_notes, set_note_place, touch_device,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -388,6 +388,182 @@ fn back_on_a_fresh_note_goes_to_the_library(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("nav-back").is_some(),
         "Back is drawn (never greyed) on a fresh note"
+    );
+}
+
+/// Sanity P4: a wikilink chip click opens the linked note (the real mouse path:
+/// press remembers the link, release opens it), and Back — the arrow here —
+/// returns to the note the chip was in. A repeated Back never goes forward: with
+/// nothing behind the first note it lands on the library, as on a fresh note.
+#[gpui::test]
+fn back_after_a_wikilink_chip_click_returns_on_desktop(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nSee [[Newsletter]].\n".to_owned(),
+        ),
+        (
+            "Newsletter".to_owned(),
+            "# Newsletter\n\nWords.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let (parking, newsletter) = ws.read_with(cx, |w, _| {
+        let find = |title: &str| {
+            w.entries
+                .iter()
+                .find(|e| e.title == title)
+                .map(|e| e.id.clone())
+                .expect("the note is listed")
+        };
+        (find("Parking"), find("Newsletter"))
+    });
+    // a window that opened on Parking: one place, nothing behind it
+    ws.update_in(cx, |w, window, cx| {
+        w.open(&parking, window, cx);
+        w.nav = Default::default();
+        w.nav_here(cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(parking.clone())
+    );
+    // the real chip click: down on the chip, up on the chip
+    let block = block_with_text(&ws, cx, "Newsletter");
+    let at = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .text_of(block)
+            .and_then(|t| t.text.find("Newsletter"))
+            .expect("the chip's words")
+    });
+    let press = caret_point(&ws, cx, block, at + 2) + gpui::point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(newsletter.clone()),
+        "the chip opened the linked note"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.back_entry_label()),
+        Some("Back to Parking".into()),
+        "history names the note the chip was in"
+    );
+    let back = cx.debug_bounds("nav-back").expect("the Back arrow");
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(parking.clone()),
+        "Back returned to the note the chip was in"
+    );
+    // a repeated Back never goes forward again: nothing is behind Parking, so
+    // it lands on the library (View::Default), not back on Newsletter.
+    let back = cx.debug_bounds("nav-back").expect("the Back arrow again");
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_ne!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(newsletter.clone()),
+        "the second Back went forward to the linked note"
+    );
+    assert!(
+        matches!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Default | View::Folder
+        ),
+        "the second Back landed on the library (the default page, drawn as its folder page), view={:?}",
+        ws.read_with(cx, |w, _| w.view),
+    );
+}
+
+/// Sanity P4 (palette leg): with the tour card up — the first-run state the
+/// Linux run was in — the palette's "Go back" row names the chip's note and,
+/// when chosen, steps history there. It is a deliberate move out of the
+/// palette, so the tour layer does not keep it standing on the linked note.
+#[gpui::test]
+fn palette_go_back_steps_after_a_chip_open_with_the_tour_up(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nSee [[Newsletter]].\n".to_owned(),
+        ),
+        (
+            "Newsletter".to_owned(),
+            "# Newsletter\n\nWords.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let (parking, newsletter) = ws.read_with(cx, |w, _| {
+        let find = |title: &str| {
+            w.entries
+                .iter()
+                .find(|e| e.title == title)
+                .map(|e| e.id.clone())
+                .expect("the note is listed")
+        };
+        (find("Parking"), find("Newsletter"))
+    });
+    // a window that opened on Parking (one place, nothing behind it) with the
+    // tour up, as on first launch
+    ws.update_in(cx, |w, window, cx| {
+        w.open(&parking, window, cx);
+        w.nav = Default::default();
+        w.nav_here(cx);
+        w.set_pref(|p| p.joyride_seen = false, cx);
+        w.joyride_start(cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.joyride.open),
+        "the tour is up before the chip opens its note"
+    );
+    // the chip's own handler (the mouse routing to the chip is covered by
+    // back_after_a_wikilink_chip_click_returns_on_desktop)
+    ws.update_in(cx, |w, window, cx| {
+        w.open_relative("delu-wiki:Newsletter", window, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(newsletter.clone()),
+        "the chip opened the linked note"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.back_entry_label()),
+        Some("Back to Parking".into())
+    );
+    // the palette's Go back row, chosen with Enter
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("Go back", cx));
+            let ix = w
+                .palette_rows(cx)
+                .iter()
+                .position(|r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Go back"))
+                .expect("Go back is listed");
+            w.run_palette_row(ix, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(parking.clone()),
+        "the palette's Go back returned to the note the chip was in"
     );
 }
 

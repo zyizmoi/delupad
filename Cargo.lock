@@ -1838,8 +1838,6 @@ dependencies = [
 name = "delu-sync"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
- "chacha20poly1305",
  "delu-annot",
  "delu-crypt",
  "delu-md",
@@ -1848,10 +1846,8 @@ dependencies = [
  "dhat",
  "ed25519-dalek",
  "futures",
- "hkdf 0.12.4",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "similar",
  "thiserror 2.0.21",
  "x25519-dalek",
@@ -1863,7 +1859,6 @@ name = "delu-sync-server"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
  "bytes",
  "delu-crypt",
  "delu-ports",
