@@ -1454,3 +1454,36 @@ fn past_the_cell_bound_one_insert_and_one_edit_merge_clean() {
         base.len()
     );
 }
+
+#[test]
+fn sentence_splice_never_creates_structure() {
+    // R2-M1 / fallback spec §6: separators and sentences from different sides
+    // must not combine into a heading or list item neither side wrote. The
+    // sentence step refuses; the span pairs as a block instead.
+    use delu_sync::find_clashes;
+    for (base, ours, theirs) in [
+        ("A.\n2. x\n", "A. 1. x\n", "A!\n2. x\n"),
+        ("A.\nB.\n", "A. # B.\n", "A!\nB.\n"),
+        ("A.\nB.\n", "A. - B.\n", "A!\nB.\n"),
+    ] {
+        let out = merge_markdown(base, ours, theirs, ("laptop", "phone"));
+        assert_eq!(
+            find_clashes(&out.text).len(),
+            1,
+            "block pair expected: {}",
+            out.text
+        );
+        let doc = delu_md::parse(&out.text);
+        assert!(
+            doc.blocks().iter().all(|b| !matches!(
+                b.kind,
+                delu_md::BlockKind::List { .. } | delu_md::BlockKind::Heading { .. }
+            )),
+            "no invented structure: {:?}",
+            doc.blocks()
+                .iter()
+                .map(|b| b.kind.clone())
+                .collect::<Vec<_>>()
+        );
+    }
+}
