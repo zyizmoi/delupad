@@ -1,0 +1,1394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Pad — Delu Sync in Settings mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Delu Sync in the app (docs/spec/sync-protocol.md section 7, esp. 7.2,
+ * 7.6, 7.7; docs/spec/specs/delu-sync-deploy.md). Same tokens and window
+ * language as design/mockup-sync-clash.html and
+ * design/mockup-history-pick.html. No new colours: destructive is the one
+ * delete token. Status is ink and words, never green (design-notes s3).
+ * The recovery key below is invented example text, shown only in s3. */
+.th-light{
+  --board:oklch(93.2% 0.012 85);
+  --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85); --well:oklch(95% 0.010 85);
+  --raised:oklch(99% 0.005 85); --rule:oklch(89% 0.012 85);
+  --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108); --hl-ink:oklch(27% 0.05 108);
+  --focus:oklch(21% 0.012 70); --scrim:oklch(21% 0.012 70 / 0.28);
+  --destr:oklch(57.7% 0.245 27.3);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --bezel:oklch(24% 0.012 70); --prose-w:400;
+}
+.th-dark{
+  --board:oklch(12% 0.008 80);
+  --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80); --well:oklch(22.5% 0.010 80);
+  --raised:oklch(22.5% 0.010 80); --rule:oklch(26.5% 0.010 80);
+  --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85);
+  --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108); --hl-ink:oklch(24% 0.05 108);
+  --focus:oklch(88% 0.16 108); --scrim:oklch(8% 0.008 80 / 0.5);
+  --destr:oklch(70.4% 0.191 22.2);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --bezel:oklch(30% 0.010 80); --prose-w:370;
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:oklch(93.2% 0.012 85);color:#1c1712;font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,h4,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.board{max-width:1560px;margin:0 auto;padding:48px 32px 72px}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:48px;align-items:start;padding-bottom:28px;border-bottom:1px solid oklch(80% 0.014 85)}
+.wordmark{font-weight:800;font-size:56px;line-height:1;letter-spacing:-0.045em}
+.wordmark mark{background:oklch(91% 0.17 108);color:oklch(27% 0.05 108);padding:0 .12em;border-radius:6px}
+.lede{font-family:var(--font-prose);font-size:21px;line-height:1.45;color:oklch(37% 0.012 70);max-width:54ch;margin-top:16px}
+.lede code,.decisions code,.widepanels code{font-family:var(--font-mono);font-size:12px}
+.decisions{display:grid;gap:2px;font-size:14px;color:oklch(37% 0.012 70)}
+.decisions li{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:baseline;padding:5px 0;border-top:1px solid oklch(89% 0.012 85)}
+.decisions .k{font-weight:650;color:oklch(21% 0.012 70)}
+.widepanels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;padding:22px 0 4px;border-bottom:1px solid oklch(80% 0.014 85)}
+.widepanel{background:oklch(99% 0.005 85);border:1px solid oklch(80% 0.014 85);border-radius:10px;padding:16px 18px 14px}
+.widepanel h3{font-size:15px;font-weight:700;letter-spacing:-0.01em;margin-bottom:10px}
+.widepanel li{position:relative;padding-left:16px;margin-bottom:9px;font-size:13.5px;line-height:1.5;color:oklch(37% 0.012 70)}
+.widepanel li::before{content:"–";position:absolute;left:1px;color:oklch(62.5% 0.014 82)}
+.widepanel b{color:oklch(21% 0.012 70);font-weight:650}
+.shot{margin-top:56px}
+.shot figcaption{display:grid;grid-template-columns:minmax(0,24ch) minmax(0,64ch);gap:32px;align-items:baseline;margin-bottom:20px}
+.shot h2{font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot figcaption p{font-size:14.5px;line-height:1.55;color:oklch(37% 0.012 70)}
+.shot figcaption p b{color:oklch(21% 0.012 70)}
+.pair{display:flex;flex-wrap:wrap;gap:40px;padding:8px}
+.stage{overflow-x:auto;padding-bottom:8px}
+.stack{display:grid;gap:26px;width:600px;max-width:100%}
+.tag{display:block;font-size:12px;color:oklch(49.5% 0.012 75);margin-bottom:8px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.note{font-size:13px;color:oklch(37% 0.012 70);max-width:76ch;margin-top:14px;line-height:1.55}
+.note b{color:oklch(21% 0.012 70)}
+.note code{font-family:var(--font-mono);font-size:12px}
+
+/* ---------- window + Settings (real layout: 216 section list, flat rows) ---------- */
+.win{background:var(--paper);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;box-shadow:var(--shadow-note);display:flex;flex-direction:column}
+.winbar{height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--paper-2);border-bottom:1px solid var(--rule)}
+.winbar .dot{width:11px;height:11px;border-radius:50%;background:var(--rule-2)}
+.winbar .wtitle{font-size:12px;color:var(--ink-3);margin-left:8px}
+.winbody{display:flex;min-height:0;flex:1}
+.setside{width:216px;flex:none;background:var(--paper-2);border-right:1px solid var(--rule);padding:14px 10px;font-size:13px;color:var(--ink-2)}
+.setside .back{display:flex;align-items:center;gap:6px;font-weight:650;color:var(--ink);padding:4px 8px 12px}
+.setside .srow{display:flex;align-items:center;min-height:28px;padding:4px 8px;border-radius:6px;margin-bottom:1px}
+.setside .srow.on{background:var(--paper-3);color:var(--ink);font-weight:600}
+.setside .foot{margin-top:18px;padding:10px 8px 0;border-top:1px solid var(--rule);font-family:var(--font-mono);font-size:11px;color:var(--ink-3)}
+.setmain{flex:1;min-width:0;padding:26px 40px 30px}
+.setmain h1{font-size:28px;font-weight:750;letter-spacing:-0.025em;line-height:1.1}
+.setmain .intro{font-size:14.5px;color:var(--ink-2);margin-top:6px;max-width:64ch}
+.sgroup{margin-top:26px}
+.sgroup:first-of-type{margin-top:22px}
+.scap{font-size:12.5px;font-weight:650;color:var(--ink-3);padding-bottom:7px;border-bottom:1px solid var(--rule)}
+.srow2{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:28px;align-items:center;padding:11px 0;border-bottom:1px solid var(--rule)}
+.srow2.last{border-bottom:0}
+.srow2 .t{font-size:13px;font-weight:600;line-height:1.35}
+.srow2 .d{font-size:12px;line-height:1.45;color:var(--ink-3);margin-top:2px;max-width:58ch}
+.srow2 .d b{color:var(--ink-2);font-weight:600}
+.footline{font-size:12px;color:var(--ink-3);margin-top:10px;max-width:72ch;line-height:1.5}
+.statusline{flex:none;display:flex;align-items:center;gap:10px;padding:7px 16px;border-top:1px solid var(--rule);font-size:11.5px;font-family:var(--font-mono);color:var(--ink-3)}
+.statusline .sp{flex:1}
+.statusline .sdot{width:6px;height:6px;border-radius:50%;background:var(--ink-4);flex:none}
+
+/* controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:4px 10px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--ink-2);font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+.btn.line{border-color:var(--rule-2);background:var(--raised);color:var(--ink)}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn.ghost{color:var(--ink-2);font-weight:500}
+.btn.danger{color:var(--destr)}
+.btn.dangerfill{background:var(--destr);border-color:var(--destr);color:var(--paper)}
+.btn[aria-disabled="true"]{opacity:.42;pointer-events:none}
+.field{display:flex;align-items:center;min-height:34px;padding:5px 10px;border:1px solid var(--rule-3);border-radius:6px;background:var(--raised);font-size:12.5px;color:var(--ink);min-width:0}
+.field.mono{font-family:var(--font-mono);font-size:12px}
+.field .ph{color:var(--ink-4)}
+.field.w300{width:300px}.field.w220{width:220px}.field.w180{width:180px}.field.w160{width:160px}
+.sw{width:44px;height:26px;flex:none;border-radius:999px;border:1px solid var(--rule-3);background:var(--paper-3);position:relative}
+.sw i{position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:50%;background:var(--raised);border:1px solid var(--rule-2)}
+.sw.on{background:var(--ink);border-color:var(--ink)}
+.sw.on i{left:20px;background:var(--paper);border-color:var(--ink)}
+.savednote{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3)}
+.disclose{display:inline-flex;align-items:center;gap:6px;min-height:32px;font-size:13px;font-weight:600;color:var(--ink);background:none;border:0;cursor:pointer;padding:2px 4px 2px 0}
+.disclose .chev{color:var(--ink-3);font-size:16px;line-height:1}
+
+/* dialogs / sheets over a flat scrim */
+.scrimstage{background:var(--paper-2);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-note);padding:52px 24px;display:flex;justify-content:center}
+.dlg{width:600px;max-width:100%;background:var(--raised);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-pop);padding:24px 26px 22px}
+.dlg h3{font-size:20px;font-weight:750;letter-spacing:-0.02em;line-height:1.2}
+.dlg .sub{font-size:13px;color:var(--ink-3);margin-top:3px}
+.dlg p.body{font-size:14px;line-height:1.55;color:var(--ink-2);margin-top:12px}
+.dlg p.body b{color:var(--ink);font-weight:650}
+.dlg .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
+.dlg .acts .btn{min-height:32px;padding:5px 14px}
+.hostline{font-family:var(--font-mono);font-size:12px;color:var(--ink-2)}
+.stored{font-size:13px;line-height:1.6;color:var(--ink-2);max-width:72ch;padding:11px 0 2px}
+.stored b{color:var(--ink);font-weight:650}
+.devrow{display:flex;align-items:center;gap:14px;min-height:48px;padding:7px 0;border-bottom:1px solid var(--rule)}
+.devrow .dn{font-size:13.5px;font-weight:650}
+.devrow .fp{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);margin-top:1px;letter-spacing:.02em}
+.devrow .this{font-size:11.5px;font-weight:600;color:var(--ink-3);border:1px solid var(--rule-2);border-radius:999px;padding:2px 8px;background:var(--paper-2);white-space:nowrap}
+.devrow .sp{flex:1}
+.checkrow{display:flex;align-items:flex-start;gap:10px;min-height:44px;padding:8px 0;font-size:13.5px;line-height:1.45;color:var(--ink);cursor:pointer}
+.box{width:18px;height:18px;flex:none;margin-top:1px;border:1.5px solid var(--rule-3);border-radius:4px;background:var(--raised);display:flex;align-items:center;justify-content:center;color:var(--paper)}
+.box.on{background:var(--ink);border-color:var(--ink)}
+.warnline{display:flex;gap:9px;align-items:flex-start;margin-top:14px;padding:11px 13px;background:var(--well);border:1px solid var(--rule);border-radius:8px;font-size:13px;line-height:1.5;color:var(--ink-2)}
+.warnline b{color:var(--ink)}
+.warnline svg{margin-top:1px;color:var(--ink-3)}
+.keybox{margin-top:16px;background:var(--well);border:1px solid var(--rule-2);border-radius:10px;padding:18px 16px 14px;text-align:center}
+.keybox .key{font-family:var(--font-mono);font-size:17px;line-height:1.6;letter-spacing:.06em;color:var(--ink);word-break:break-all}
+.keybox .cap{font-size:11.5px;color:var(--ink-3);margin-top:8px}
+.actrow{display:flex;gap:8px;margin-top:14px}
+.actrow .btn{min-height:34px;padding:5px 14px}
+.prog{height:6px;border-radius:3px;background:var(--paper-3);margin-top:14px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--ink);border-radius:3px}
+.steplist{margin-top:14px;display:grid;gap:7px;font-size:13.5px;color:var(--ink-2)}
+.steplist li{display:flex;gap:9px;align-items:baseline}
+.steplist .done{color:var(--ink)}
+.steplist .wait{color:var(--ink-4)}
+.okmark{width:34px;height:34px;border-radius:50%;border:1.5px solid var(--rule-3);background:var(--well);display:flex;align-items:center;justify-content:center;color:var(--ink);margin-bottom:12px}
+.errline{display:flex;gap:9px;align-items:flex-start;margin-top:12px;font-size:13.5px;line-height:1.5;color:var(--ink-2)}
+.errline svg{margin-top:1px;color:var(--ink-3)}
+.errline b{color:var(--ink)}
+.qrwrap{display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:4px}
+.qrbox{width:184px;height:184px;border:1px solid var(--rule-2);border-radius:10px;background:var(--raised);display:flex;align-items:center;justify-content:center;padding:10px}
+.qrbox svg{width:100%;height:100%}
+.expires{font-family:var(--font-mono);font-size:12px;color:var(--ink-3);margin-top:10px}
+.codebox{margin-top:14px;background:var(--well);border:1px solid var(--rule);border-radius:8px;padding:12px;text-align:center}
+.codebox .lab{font-size:12px;color:var(--ink-3)}
+.codebox .code{font-family:var(--font-mono);font-size:24px;letter-spacing:.18em;color:var(--ink);margin-top:4px}
+.fpblock{margin-top:14px;background:var(--well);border:1px solid var(--rule);border-radius:8px;padding:12px 14px}
+.fpblock .lab{font-size:12px;color:var(--ink-3)}
+.fpblock .fp{font-family:var(--font-mono);font-size:14px;line-height:1.7;color:var(--ink);margin-top:4px;word-break:break-all}
+.flabel{display:block;font-size:12.5px;font-weight:650;color:var(--ink);margin:16px 0 6px}
+.flabel .opt{font-weight:400;color:var(--ink-3)}
+.fhelp{font-size:12px;color:var(--ink-3);margin-top:5px;line-height:1.45}
+.field.full{width:100%;min-height:36px}
+textarea.field{resize:none;line-height:1.5;padding:8px 10px}
+
+/* ---------- phone (390, 48px targets) ---------- */
+.phone{width:390px;max-width:100%;border:1px solid var(--bezel);border-radius:36px;padding:10px;background:var(--bezel)}
+.scr{background:var(--paper);border-radius:28px;overflow:hidden;display:flex;flex-direction:column;color:var(--ink);position:relative}
+.ptop{min-height:56px;flex:none;display:flex;align-items:center;gap:6px;padding:4px 10px 4px 4px;border-bottom:1px solid var(--rule);font-size:15px}
+.ptop .back{min-width:48px;min-height:48px;display:flex;align-items:center;justify-content:center;font-size:24px;color:var(--ink-2)}
+.ptop .ttl{font-weight:650}
+.pscrim{position:relative;flex:1;background:var(--paper-2);padding:20px 16px 22px;display:flex;flex-direction:column}
+.pbody{flex:1;padding:22px 22px 24px}
+.pbody h1{font-size:24px;font-weight:750;letter-spacing:-0.02em;line-height:1.15}
+.pbody .psub{font-size:14px;line-height:1.5;color:var(--ink-3);margin-top:6px}
+.pbody p.body{font-size:14.5px;line-height:1.55;color:var(--ink-2);margin-top:12px}
+.pbody p.body b{color:var(--ink)}
+.pbtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;padding:10px 16px;border-radius:10px;border:1px solid transparent;font-size:15px;font-weight:650;cursor:pointer}
+.pbtn.line{border-color:var(--rule-2);background:var(--raised);color:var(--ink)}
+.pbtn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.pbtn.ghost{background:transparent;color:var(--ink-2)}
+.pbtn.dangerfill{background:var(--destr);border-color:var(--destr);color:var(--paper)}
+.pacts{display:grid;gap:10px;margin-top:18px}
+.pfield{display:flex;align-items:center;width:100%;min-height:48px;padding:8px 12px;border:1px solid var(--rule-3);border-radius:8px;background:var(--raised);font-size:14.5px;color:var(--ink)}
+.pfield.mono{font-family:var(--font-mono);font-size:13px}
+.pfield .ph{color:var(--ink-4)}
+textarea.pfield{align-items:flex-start;line-height:1.55}
+.plabel{display:block;font-size:13px;font-weight:650;margin:18px 0 7px}
+.plabel .opt{font-weight:400;color:var(--ink-3)}
+.pcheck{display:flex;align-items:flex-start;gap:11px;width:100%;min-height:48px;padding:10px 2px;font-size:14.5px;line-height:1.45;text-align:left;background:none;border:0;color:var(--ink);cursor:pointer}
+.pcheck .box{width:22px;height:22px;border-radius:5px}
+.pcheck .box.on{background:var(--ink)}
+.prow{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:8px 2px;border:0;border-bottom:1px solid var(--rule);background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+.prow .rt{display:block;font-size:15.5px;font-weight:650}
+.prow .rs{display:block;font-size:12.5px;color:var(--ink-3);margin-top:1px;font-family:var(--font-mono)}
+.prow .go{margin-left:auto;color:var(--ink-3);font-size:20px}
+.pqr{display:flex;flex-direction:column;align-items:center;text-align:center}
+.pqr .qrbox{width:212px;height:212px}
+.viewfinder{flex:1;min-height:300px;margin:14px 2px 4px;border-radius:14px;background:var(--paper-3);border:1px solid var(--rule-2);position:relative;display:flex;align-items:center;justify-content:center;color:var(--ink-3);font-size:13px;text-align:center;padding:24px}
+.viewfinder .corner{position:absolute;width:34px;height:34px;border-color:var(--ink-2);border-style:solid}
+.viewfinder .c1{top:14px;left:14px;border-width:2px 0 0 2px;border-radius:8px 0 0 0}
+.viewfinder .c2{top:14px;right:14px;border-width:2px 2px 0 0;border-radius:0 8px 0 0}
+.viewfinder .c3{bottom:14px;left:14px;border-width:0 0 2px 2px;border-radius:0 0 0 8px}
+.viewfinder .c4{bottom:14px;right:14px;border-width:0 2px 2px 0;border-radius:0 0 8px 0}
+.minipanel{background:var(--paper);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-note);padding:18px 20px 18px}
+.minipanel h3{font-size:17px;font-weight:700;letter-spacing:-0.015em;line-height:1.25}
+.minipanel .body{font-size:13.5px;line-height:1.55;color:var(--ink-2);margin-top:8px}
+.statline{display:flex;align-items:center;gap:9px;min-height:40px;padding:7px 0;border-bottom:1px solid var(--rule);font-size:13px}
+.statline:last-child{border-bottom:0}
+.statline .mono{font-family:var(--font-mono);font-size:12px;color:var(--ink-3)}
+.statline .sp{flex:1}
+@media (max-width:1100px){ .widepanels{grid-template-columns:1fr} }
+@media (max-width:900px){
+  .board-head{grid-template-columns:1fr}
+  .shot figcaption{grid-template-columns:1fr}
+  .wordmark{font-size:40px}
+  .board{padding:36px 16px 56px}
+}
+@media (max-width:560px){
+  .board{padding:32px 10px 48px}
+  .pair{padding:0;gap:24px}
+  .pair>div{min-width:0;max-width:100%}
+  .decisions li{grid-template-columns:110px minmax(0,1fr)}
+}
+</style>
+</head>
+<body>
+<!-- shared QR drawing: fixed light modules on purpose, so it stays scannable in dark -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="qr" viewBox="0 0 21 21">
+    <rect x="0" y="0" width="21" height="21" fill="#fdfcf8"/>
+    <g fill="#1c1712">
+      <rect x="1" y="1" width="7" height="7"/><rect x="13" y="1" width="7" height="7"/><rect x="1" y="13" width="7" height="7"/>
+      <rect x="9" y="1" width="1" height="1"/><rect x="11" y="3" width="1" height="1"/><rect x="9" y="5" width="2" height="1"/>
+      <rect x="4" y="9" width="1" height="1"/><rect x="6" y="10" width="2" height="1"/><rect x="9" y="9" width="1" height="2"/>
+      <rect x="11" y="10" width="2" height="1"/><rect x="13" y="9" width="1" height="1"/><rect x="15" y="10" width="2" height="2"/>
+      <rect x="18" y="9" width="1" height="1"/><rect x="19" y="11" width="1" height="2"/><rect x="10" y="12" width="1" height="1"/>
+      <rect x="12" y="13" width="2" height="1"/><rect x="15" y="13" width="1" height="2"/><rect x="17" y="14" width="3" height="1"/>
+      <rect x="19" y="16" width="1" height="1"/><rect x="17" y="17" width="2" height="1"/><rect x="14" y="18" width="1" height="1"/>
+      <rect x="12" y="17" width="2" height="2"/><rect x="10" y="19" width="1" height="1"/><rect x="9" y="16" width="1" height="1"/>
+      <rect x="9" y="14" width="2" height="1"/><rect x="4" y="11" width="1" height="2"/><rect x="1" y="10" width="2" height="1"/>
+      <rect x="2" y="12" width="1" height="1"/><rect x="5" y="14" width="2" height="1"/><rect x="8" y="15" width="1" height="2"/>
+      <rect x="3" y="18" width="2" height="1"/><rect x="6" y="19" width="1" height="1"/><rect x="4" y="17" width="1" height="1"/>
+      <rect x="18" y="4" width="1" height="1"/><rect x="16" y="6" width="1" height="2"/><rect x="19" y="7" width="1" height="1"/>
+      <rect x="14" y="5" width="1" height="1"/><rect x="11" y="7" width="2" height="1"/>
+    </g>
+    <g fill="#fdfcf8">
+      <rect x="2" y="2" width="5" height="5"/><rect x="14" y="2" width="5" height="5"/><rect x="2" y="14" width="5" height="5"/>
+    </g>
+    <g fill="#1c1712">
+      <rect x="3" y="3" width="3" height="3"/><rect x="15" y="3" width="3" height="3"/><rect x="3" y="15" width="3" height="3"/>
+    </g>
+  </symbol>
+</svg>
+
+<div class="board">
+  <div class="board-head">
+    <div>
+      <div class="wordmark"><mark>Delu Sync</mark> in Settings</div>
+      <p class="lede">An encrypted copy of this library on a server you choose. Notes are scrambled on this device first; the server gets random blobs, sizes and times, and this library&rsquo;s device public keys. No account, no email. These frames follow sync-protocol.md &sect;7.2, &sect;7.6 and &sect;7.7, beside the git sync block already in Settings.</p>
+    </div>
+    <ul class="decisions">
+      <li><span class="k">1 — Off</span><span>Settings &rsaquo; General: the Sync group as it is, git first. Under it, a Delu Sync group with an empty server address. Nothing is sent while off.</span></li>
+      <li><span class="k">2 — Consent</span><span>&sect;7.7 words before the first upload. One decision, remembered per library.</span></li>
+      <li><span class="k">3 — Recovery key</span><span>Shown once at creation, with Print and Save as file&hellip;. Creation finishes only after &ldquo;I kept it&rdquo;.</span></li>
+      <li><span class="k">4 — On</span><span>Status, what&rsquo;s stored, enrolled devices, Add / Remove / Delete vault on server&hellip;.</span></li>
+      <li><span class="k">5 — Add a device</span><span>QR for 10 minutes, typed code beside it. Approving is the human step: name and fingerprint first.</span></li>
+      <li><span class="k">6 — Join</span><span>Camera on the phone; type the code on desktop and web. Then waiting, then done.</span></li>
+      <li><span class="k">7 — Recover</span><span>Server, vault and recovery key in; progress; plain errors. The key is never stored after.</span></li>
+      <li><span class="k">8 — Ongoing</span><span>Status-line wording, a failed round, a removed device&rsquo;s view, and the gated-server secret.</span></li>
+    </ul>
+  </div>
+
+  <div class="widepanels">
+    <div class="widepanel">
+      <h3>Stored where</h3>
+      <ul>
+        <li><b>Device keys and the wrapped vault key</b> — the OS keychain on native (Keychain, Credential Manager, Secret Service, Android Keystore). On web, non-extractable WebCrypto keys in IndexedDB (&sect;7.6). Never in the notes folder.</li>
+        <li><b>Server address and device name</b> — plain settings in <code>delu-sync.json</code>, beside the git sync settings. Not secrets.</li>
+        <li><b>Creation secret</b> — the keychain, per host, like a git token: <code>delu-creation-secret:&lt;host&gt;</code>. Sent only to that host, only when creating a vault.</li>
+        <li><b>Merge base, cursor and journal</b> — app data (<code>delu-sync/&lt;vault&gt;/</code>) on native, OPFS on web. Outside the library, never synced.</li>
+        <li><b>Recovery key</b> — nowhere in the app. The scrambled recovery slot sits on the server and is useless without it.</li>
+      </ul>
+    </div>
+    <div class="widepanel">
+      <h3>Never leaves this device</h3>
+      <ul>
+        <li><b>Note words and file names in the clear.</b> Blobs are encrypted first and carry random ids.</li>
+        <li><b>The vault key in the clear.</b> Only wrapped copies exist; the server never holds it.</li>
+        <li><b>Device private keys.</b> The server stores public keys and fingerprints only.</li>
+        <li><b>The pairing secret.</b> Screen to camera in the QR, or a typed code through PAKE — never through the server.</li>
+        <li><b>The recovery key.</b> It unwraps the slot on this device and is sent nowhere.</li>
+        <li>The server can still see <b>sizes, times, counts, device public keys, and your address while connected</b> (&sect;7.1, in the consent words).</li>
+      </ul>
+    </div>
+    <div class="widepanel">
+      <h3>Open questions — recommendation first</h3>
+      <ul>
+        <li><b>Empty server address:</b> keep <b>Turn on Delu Sync</b> unavailable until an <code>https://</code> address is typed. No hosted server is filled in for anyone. <i>Recommend: yes.</i></li>
+        <li><b>Creation secret:</b> an <b>Advanced</b> field under the server address (&sect;8 shows it open), saved to the keychain per host. The &sect;8 prompt appears only if a gated server refuses creation. <i>Recommend: this.</i></li>
+        <li><b>Device name:</b> one name, shared with git sync; either block edits the same value. <i>Recommend: shared.</i></li>
+        <li><b>Typed pairing needs more than the code:</b> server, vault id and pairing id too. <i>Recommend: fields on the join screen, server prefilled; the approver screen lists the ids under its code.</i></li>
+        <li><b>Git sync also on:</b> two engines writing one folder. <i>Recommend: warn when turning Delu Sync on, and offer to pause Delu Sync for this library (&sect;7.5).</i></li>
+        <li><b>Turn off vs delete:</b> turning off leaves the server copy. <i>Recommend: a separate Turn off&hellip; in &sect;4; Delete vault on server&hellip; stays its own destructive sheet.</i></li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ============ 1. SETTINGS, DELU SYNC OFF (DESKTOP) ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>1 · Settings › Sync, off</h2>
+      <p>The Sync group on the General page, as built today: git first, one switch row while off. Under it the new <b>Delu Sync</b> group. Its server address starts <b>empty</b> — a typed self-hosted address works like a git remote, and no hosted address is filled in. <b>Turn on Delu Sync</b> stays unavailable until an <code>https://</code> address is typed. <b>Advanced</b> is where a gated server&rsquo;s creation secret goes (&sect;8 shows it open). The status strip says off in mono, with no colour.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light — desktop</span>
+        <div class="th-light">
+          <div class="win" style="width:1080px">
+            <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">Umbrella Notes — Settings</span></div>
+            <div class="winbody">
+              <div class="setside">
+                <div class="back">‹ Umbrella Notes</div>
+                <div class="srow on">General</div><div class="srow">Appearance</div><div class="srow">Delu</div>
+                <div class="srow">Connections and graph</div><div class="srow">Voice</div><div class="srow">Shortcuts</div>
+                <div class="foot">About</div>
+              </div>
+              <div class="setmain">
+                <h1>General</h1>
+                <p class="intro">Opening, saving, searching, writing and your folders.</p>
+
+                <div class="sgroup">
+                  <div class="scap">Sync with a git remote</div>
+                  <div class="srow2">
+                    <div><div class="t">Sync with a remote</div>
+                    <div class="d">Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.</div></div>
+                    <span class="sw"><i></i></span>
+                  </div>
+                  <p class="footline">Sync copies .delu/ too: margin notes, the relation log and any kept voice transcripts.</p>
+                </div>
+
+                <div class="sgroup">
+                  <div class="scap">Delu Sync</div>
+                  <div class="srow2">
+                    <div><div class="t">Delu Sync</div>
+                    <div class="d">Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.</div></div>
+                    <span class="sw"><i></i></span>
+                  </div>
+                  <div class="srow2">
+                    <div><div class="t">Server address</div>
+                    <div class="d">A server you choose, typed here — your own, or one someone gave you. Nothing is sent until you turn Delu Sync on.</div></div>
+                    <div class="field mono w300"><span class="ph">https://sync.example.com</span></div>
+                  </div>
+                  <div class="srow2">
+                    <div><div class="t">This device&rsquo;s name</div>
+                    <div class="d">Names this device to your other devices. They see it when you add this device.</div></div>
+                    <div class="field w160">Studio Mac</div>
+                  </div>
+                  <div class="srow2 last">
+                    <div><div class="t">Advanced</div>
+                    <div class="d">Creation secret, for a server that asks for one when a vault is created.</div></div>
+                    <button class="disclose" type="button">Show <span class="chev">⌄</span></button>
+                  </div>
+                  <div style="display:flex;justify-content:flex-end;padding-top:14px">
+                    <span class="btn pri" aria-disabled="true" style="min-height:32px;padding:5px 14px">Turn on Delu Sync</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="statusline"><span class="sdot"></span><span>Umbrella Notes · saved</span><span class="sp"></span><span>Sync · off</span><span>·</span><span>Delu Sync · off</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — desktop</span>
+        <div class="th-dark">
+          <div class="win" style="width:1080px">
+            <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">Umbrella Notes — Settings</span></div>
+            <div class="winbody">
+              <div class="setside">
+                <div class="back">‹ Umbrella Notes</div>
+                <div class="srow on">General</div><div class="srow">Appearance</div><div class="srow">Delu</div>
+                <div class="srow">Connections and graph</div><div class="srow">Voice</div><div class="srow">Shortcuts</div>
+                <div class="foot">About</div>
+              </div>
+              <div class="setmain">
+                <h1>General</h1>
+                <p class="intro">Opening, saving, searching, writing and your folders.</p>
+
+                <div class="sgroup">
+                  <div class="scap">Sync with a git remote</div>
+                  <div class="srow2">
+                    <div><div class="t">Sync with a remote</div>
+                    <div class="d">Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.</div></div>
+                    <span class="sw"><i></i></span>
+                  </div>
+                  <p class="footline">Sync copies .delu/ too: margin notes, the relation log and any kept voice transcripts.</p>
+                </div>
+
+                <div class="sgroup">
+                  <div class="scap">Delu Sync</div>
+                  <div class="srow2">
+                    <div><div class="t">Delu Sync</div>
+                    <div class="d">Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.</div></div>
+                    <span class="sw"><i></i></span>
+                  </div>
+                  <div class="srow2">
+                    <div><div class="t">Server address</div>
+                    <div class="d">A server you choose, typed here — your own, or one someone gave you. Nothing is sent until you turn Delu Sync on.</div></div>
+                    <div class="field mono w300"><span class="ph">https://sync.example.com</span></div>
+                  </div>
+                  <div class="srow2">
+                    <div><div class="t">This device&rsquo;s name</div>
+                    <div class="d">Names this device to your other devices. They see it when you add this device.</div></div>
+                    <div class="field w160">Studio Mac</div>
+                  </div>
+                  <div class="srow2 last">
+                    <div><div class="t">Advanced</div>
+                    <div class="d">Creation secret, for a server that asks for one when a vault is created.</div></div>
+                    <button class="disclose" type="button">Show <span class="chev">⌄</span></button>
+                  </div>
+                  <div style="display:flex;justify-content:flex-end;padding-top:14px">
+                    <span class="btn pri" aria-disabled="true" style="min-height:32px;padding:5px 14px">Turn on Delu Sync</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="statusline"><span class="sdot"></span><span>Umbrella Notes · saved</span><span class="sp"></span><span>Sync · off</span><span>·</span><span>Delu Sync · off</span></div>
+          </div>
+        </div>
+      </div>
+
+    </div></div>
+    <p class="note"><b>Decided here:</b> no new Settings page — the Delu Sync group sits under the git group on General, sharing its switch-off meaning. The Delu rows stay visible while off so the address and device name can be typed before the consent sheet. The switch row repeats the group&rsquo;s off state; <b>Turn on Delu Sync</b> is a button, not the switch, because turning on has a consent step and a key ceremony. Open: whether the device name is one shared value (&sect;top, recommend shared).</p>
+  </figure>
+
+  <!-- ============ 2. CONSENT SHEET (DESKTOP) ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>2 · Turning it on: consent</h2>
+      <p>The sheet <b>Turn on Delu Sync</b> opens, with the &sect;7.7 words in substance: what is encrypted, what the server can see, the recovery key, and no account or email. <b>sync.example.com</b> stands for whatever address was typed in &sect;1. Nothing is uploaded until this is answered.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light — desktop</span>
+        <div class="th-light" style="width:820px">
+          <div class="scrimstage">
+            <div class="dlg">
+              <h3>Delu Sync</h3>
+              <p class="sub hostline">sync.example.com</p>
+              <p class="body">Delu Sync keeps an encrypted copy of this library on <b>sync.example.com</b>. Your notes are encrypted on this device first. The server gets scrambled blobs with random names — never your file names or your words. It can see blob sizes, times, and how many changes you make.</p>
+              <p class="body">Delu Sync creates a recovery key for this library and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can&rsquo;t be opened again. Your files on this device are not affected.</p>
+              <p class="body">sync.example.com is a server you chose. There is no account and no email. Nothing is uploaded until you turn this on.</p>
+              <div class="acts"><span class="btn ghost">Not now</span><span class="btn pri">Turn on Delu Sync</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — desktop</span>
+        <div class="th-dark" style="width:820px">
+          <div class="scrimstage">
+            <div class="dlg">
+              <h3>Delu Sync</h3>
+              <p class="sub hostline">sync.example.com</p>
+              <p class="body">Delu Sync keeps an encrypted copy of this library on <b>sync.example.com</b>. Your notes are encrypted on this device first. The server gets scrambled blobs with random names — never your file names or your words. It can see blob sizes, times, and how many changes you make.</p>
+              <p class="body">Delu Sync creates a recovery key for this library and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can&rsquo;t be opened again. Your files on this device are not affected.</p>
+              <p class="body">sync.example.com is a server you chose. There is no account and no email. Nothing is uploaded until you turn this on.</p>
+              <div class="acts"><span class="btn ghost">Not now</span><span class="btn pri">Turn on Delu Sync</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div></div>
+    <p class="note"><b>Copy source:</b> sync-protocol.md &sect;7.7, &ldquo;Turning it on&rdquo;, with the host named. On the web build this sheet gains one sentence (&sect;7.7): &ldquo;The site serving Delu can read this library while the tab runs. Enrol this browser from a device you trust.&rdquo; — shown in &sect;4&rsquo;s note rather than cluttering the native sheet.</p>
+  </figure>
+
+  <!-- ============ 3. RECOVERY KEY CEREMONY ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>3 · The recovery key, shown once</h2>
+      <p>After consent on the first device. The key is <b>shown once</b>: Print, or Save as file&hellip; to a place the person chooses. The plain warning says what losing it costs. <b>Finish</b> stays unavailable until &ldquo;I kept it&rdquo; is ticked — creation completes only then. The key here is invented example text, grouped as it would print; no other key material is ever shown.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light — desktop</span>
+        <div class="th-light" style="width:820px">
+          <div class="scrimstage">
+            <div class="dlg">
+              <h3>Keep this recovery key</h3>
+              <p class="body" style="margin-top:8px">Delu Sync is on for this library on <span class="hostline">sync.example.com</span>. This key is shown once — Delu does not keep a copy.</p>
+              <div class="keybox">
+                <div class="key">7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F</div>
+                <div class="cap">Example key, written as it prints</div>
+              </div>
+              <div class="actrow">
+                <span class="btn line"><svg class="i" viewBox="0 0 24 24"><path d="M7 8V3h10v5"/><path d="M5 8h14a1 1 0 011 1v7h-4"/><path d="M4 16h16v5H4z"/><path d="M7 13h10v8H7z"/></svg>Print</span>
+                <span class="btn line"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 21h16"/></svg>Save as file&hellip;</span>
+              </div>
+              <div class="warnline">
+                <svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg>
+                <span><b>If you lose every device and this key, the synced copy can&rsquo;t be opened again.</b> Your files on this device are not affected.</span>
+              </div>
+              <label class="checkrow"><span class="box"></span><span>I kept this recovery key somewhere safe</span></label>
+              <div class="acts"><span class="btn ghost">Not now</span><span class="btn pri" aria-disabled="true">Finish</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — desktop</span>
+        <div class="th-dark" style="width:820px">
+          <div class="scrimstage">
+            <div class="dlg">
+              <h3>Keep this recovery key</h3>
+              <p class="body" style="margin-top:8px">Delu Sync is on for this library on <span class="hostline">sync.example.com</span>. This key is shown once — Delu does not keep a copy.</p>
+              <div class="keybox">
+                <div class="key">7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F</div>
+                <div class="cap">Example key, written as it prints</div>
+              </div>
+              <div class="actrow">
+                <span class="btn line"><svg class="i" viewBox="0 0 24 24"><path d="M7 8V3h10v5"/><path d="M5 8h14a1 1 0 011 1v7h-4"/><path d="M4 16h16v5H4z"/><path d="M7 13h10v8H7z"/></svg>Print</span>
+                <span class="btn line"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 21h16"/></svg>Save as file&hellip;</span>
+              </div>
+              <div class="warnline">
+                <svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg>
+                <span><b>If you lose every device and this key, the synced copy can&rsquo;t be opened again.</b> Your files on this device are not affected.</span>
+              </div>
+              <label class="checkrow"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg></span><span>I kept this recovery key somewhere safe</span></label>
+              <div class="acts"><span class="btn ghost">Not now</span><span class="btn pri">Finish</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div></div>
+
+    <div class="stage" style="margin-top:28px"><div class="pair">
+
+      <div>
+        <span class="tag">Light — phone 390</span>
+        <div class="th-light">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Delu Sync</span></div>
+            <div class="pbody">
+              <h1>Keep this recovery key</h1>
+              <p class="psub">Shown once. Delu does not keep a copy.</p>
+              <div class="keybox"><div class="key">7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F</div><div class="cap">Example key, written as it prints</div></div>
+              <div class="pacts">
+                <button class="pbtn line" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M7 8V3h10v5"/><path d="M5 8h14a1 1 0 011 1v7h-4"/><path d="M4 16h16v5H4z"/><path d="M7 13h10v8H7z"/></svg>Print</button>
+                <button class="pbtn line" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 21h16"/></svg>Save as file&hellip;</button>
+              </div>
+              <div class="warnline">
+                <svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg>
+                <span><b>If you lose every device and this key, the synced copy can&rsquo;t be opened again.</b> Your files on this device are not affected.</span>
+              </div>
+              <button class="pcheck" type="button"><span class="box"></span><span>I kept this recovery key somewhere safe</span></button>
+              <div class="pacts"><button class="pbtn pri" type="button" aria-disabled="true" style="opacity:.42">Finish</button></div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — phone 390</span>
+        <div class="th-dark">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Delu Sync</span></div>
+            <div class="pbody">
+              <h1>Keep this recovery key</h1>
+              <p class="psub">Shown once. Delu does not keep a copy.</p>
+              <div class="keybox"><div class="key">7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F</div><div class="cap">Example key, written as it prints</div></div>
+              <div class="pacts">
+                <button class="pbtn line" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M7 8V3h10v5"/><path d="M5 8h14a1 1 0 011 1v7h-4"/><path d="M4 16h16v5H4z"/><path d="M7 13h10v8H7z"/></svg>Print</button>
+                <button class="pbtn line" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 21h16"/></svg>Save as file&hellip;</button>
+              </div>
+              <div class="warnline">
+                <svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg>
+                <span><b>If you lose every device and this key, the synced copy can&rsquo;t be opened again.</b> Your files on this device are not affected.</span>
+              </div>
+              <button class="pcheck" type="button"><span class="box on"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg></span><span>I kept this recovery key somewhere safe</span></button>
+              <div class="pacts"><button class="pbtn pri" type="button">Finish</button></div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+    </div></div>
+    <p class="note"><b>States shown across themes:</b> unticked with Finish unavailable (light), ticked with Finish live (dark). &ldquo;Not now&rdquo; leaves Delu Sync off and creates nothing on the server. Open: whether a Copy button joins Print and Save as file&hellip; — <b>recommend no</b>, per &sect;7.2&rsquo;s print / save-as-file ceremony; confirm with owner.</p>
+  </figure>
+
+  <!-- ============ 4. DELU SYNC ON ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>4 · Delu Sync on: devices and actions</h2>
+      <p>What&rsquo;s stored stays visible while on (&sect;7.7): encrypted blobs, random ids, sizes and times, device public keys, the recovery slot — and not file names, note text or an email. Below: <b>enrolled devices</b> by name and fingerprint, then <b>Add a device</b>, <b>Remove a device&hellip;</b> and <b>Delete vault on server&hellip;</b>. Deleting explains its 7-day grace in its own sheet (&sect;4b).</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light — desktop</span>
+        <div class="th-light">
+          <div class="win" style="width:1080px">
+            <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">Umbrella Notes — Settings</span></div>
+            <div class="winbody">
+              <div class="setside">
+                <div class="back">‹ Umbrella Notes</div>
+                <div class="srow on">General</div><div class="srow">Appearance</div><div class="srow">Delu</div>
+                <div class="srow">Connections and graph</div><div class="srow">Voice</div><div class="srow">Shortcuts</div>
+                <div class="foot">About</div>
+              </div>
+              <div class="setmain">
+                <h1>General</h1>
+                <p class="intro">Opening, saving, searching, writing and your folders.</p>
+                <div class="sgroup">
+                  <div class="scap">Delu Sync</div>
+                  <div class="srow2">
+                    <div><div class="t">Delu Sync</div>
+                    <div class="d">On: encrypted copy on <b>sync.example.com</b>. Last synced 3 min ago.</div></div>
+                    <span class="sw on"><i></i></span>
+                  </div>
+                  <div class="srow2">
+                    <div><div class="t">Server address</div>
+                    <div class="d">sync.example.com receives encrypted blobs with random names, sizes and times — never file names or words.</div></div>
+                    <div class="field mono w300">https://sync.example.com</div>
+                  </div>
+                  <div class="srow2">
+                    <div><div class="t">Sync now</div>
+                    <div class="d">Synced 3 min ago to sync.example.com.</div></div>
+                    <span class="btn line">Sync now</span>
+                  </div>
+                  <p class="stored">On <b>sync.example.com</b>: encrypted note blobs and a change list (random ids, sizes, times), this library&rsquo;s device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email — there is no account.</p>
+                  <div class="scap" style="margin-top:18px">Devices</div>
+                  <div class="devrow">
+                    <div><div class="dn">Studio Mac</div><div class="fp">7KQ2 4M9X 8T3A 6BPD K5R9 2W7C</div></div>
+                    <span class="this">This device</span><span class="sp"></span>
+                  </div>
+                  <div class="devrow">
+                    <div><div class="dn">Pixel 9</div><div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
+                    <span class="sp"></span><span class="btn ghost">Remove&hellip;</span>
+                  </div>
+                  <div class="devrow" style="border-bottom:0">
+                    <div><div class="dn">ThinkPad X1</div><div class="fp">9H3F 2W7C 3F8A 8T3A K5R9 7K2Q</div></div>
+                    <span class="sp"></span><span class="btn ghost">Remove&hellip;</span>
+                  </div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:16px">
+                    <span class="btn line">Add a device</span>
+                    <span class="btn line">Remove a device&hellip;</span>
+                    <span class="sp" style="flex:1"></span>
+                    <span class="btn danger">Delete vault on server&hellip;</span>
+                  </div>
+                  <p class="footline">Your server, your limits. Turning Delu Sync off leaves the copy on the server; only Delete vault on server&hellip; removes it.</p>
+                </div>
+              </div>
+            </div>
+            <div class="statusline"><span class="sdot"></span><span>Umbrella Notes · saved</span><span class="sp"></span><span>Sync · synced 3 min ago</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — desktop</span>
+        <div class="th-dark">
+          <div class="win" style="width:1080px">
+            <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">Umbrella Notes — Settings</span></div>
+            <div class="winbody">
+              <div class="setside">
+                <div class="back">‹ Umbrella Notes</div>
+                <div class="srow on">General</div><div class="srow">Appearance</div><div class="srow">Delu</div>
+                <div class="srow">Connections and graph</div><div class="srow">Voice</div><div class="srow">Shortcuts</div>
+                <div class="foot">About</div>
+              </div>
+              <div class="setmain">
+                <h1>General</h1>
+                <p class="intro">Opening, saving, searching, writing and your folders.</p>
+                <div class="sgroup">
+                  <div class="scap">Delu Sync</div>
+                  <div class="srow2">
+                    <div><div class="t">Delu Sync</div>
+                    <div class="d">On: encrypted copy on <b>sync.example.com</b>. Last synced 3 min ago.</div></div>
+                    <span class="sw on"><i></i></span>
+                  </div>
+                  <div class="srow2">
+                    <div><div class="t">Server address</div>
+                    <div class="d">sync.example.com receives encrypted blobs with random names, sizes and times — never file names or words.</div></div>
+                    <div class="field mono w300">https://sync.example.com</div>
+                  </div>
+                  <div class="srow2">
+                    <div><div class="t">Sync now</div>
+                    <div class="d">Synced 3 min ago to sync.example.com.</div></div>
+                    <span class="btn line">Sync now</span>
+                  </div>
+                  <p class="stored">On <b>sync.example.com</b>: encrypted note blobs and a change list (random ids, sizes, times), this library&rsquo;s device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email — there is no account.</p>
+                  <div class="scap" style="margin-top:18px">Devices</div>
+                  <div class="devrow">
+                    <div><div class="dn">Studio Mac</div><div class="fp">7KQ2 4M9X 8T3A 6BPD K5R9 2W7C</div></div>
+                    <span class="this">This device</span><span class="sp"></span>
+                  </div>
+                  <div class="devrow">
+                    <div><div class="dn">Pixel 9</div><div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
+                    <span class="sp"></span><span class="btn ghost">Remove&hellip;</span>
+                  </div>
+                  <div class="devrow" style="border-bottom:0">
+                    <div><div class="dn">ThinkPad X1</div><div class="fp">9H3F 2W7C 3F8A 8T3A K5R9 7K2Q</div></div>
+                    <span class="sp"></span><span class="btn ghost">Remove&hellip;</span>
+                  </div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:16px">
+                    <span class="btn line">Add a device</span>
+                    <span class="btn line">Remove a device&hellip;</span>
+                    <span class="sp" style="flex:1"></span>
+                    <span class="btn danger">Delete vault on server&hellip;</span>
+                  </div>
+                  <p class="footline">Your server, your limits. Turning Delu Sync off leaves the copy on the server; only Delete vault on server&hellip; removes it.</p>
+                </div>
+              </div>
+            </div>
+            <div class="statusline"><span class="sdot"></span><span>Umbrella Notes · saved</span><span class="sp"></span><span>Sync · synced 3 min ago</span></div>
+          </div>
+        </div>
+      </div>
+
+    </div></div>
+
+    <div class="stage" style="margin-top:28px"><div class="pair">
+
+      <div>
+        <span class="tag">Light — phone 390</span>
+        <div class="th-light">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Settings › Sync</span></div>
+            <div class="pbody">
+              <h1>Delu Sync</h1>
+              <p class="psub">On · sync.example.com · synced 3 min ago</p>
+              <span class="plabel" style="margin-top:22px">Devices</span>
+              <div class="devrow" style="min-height:56px">
+                <div><div class="dn">Studio Mac</div><div class="fp">7KQ2 4M9X 8T3A 6BPD</div></div>
+                <span class="this">This device</span>
+              </div>
+              <div class="devrow" style="min-height:56px">
+                <div><div class="dn">Pixel 9</div><div class="fp">3F8A 9H3F 7K2Q 4M9X</div></div>
+                <span class="sp"></span><span class="btn ghost" style="min-height:48px;padding:0 12px">Remove&hellip;</span>
+              </div>
+              <div class="devrow" style="min-height:56px;border-bottom:0">
+                <div><div class="dn">ThinkPad X1</div><div class="fp">9H3F 2W7C 3F8A 8T3A</div></div>
+                <span class="sp"></span><span class="btn ghost" style="min-height:48px;padding:0 12px">Remove&hellip;</span>
+              </div>
+              <div class="pacts">
+                <button class="pbtn line" type="button">Add a device</button>
+                <button class="pbtn line" type="button">Remove a device&hellip;</button>
+                <button class="pbtn ghost" type="button" style="color:var(--destr)">Delete vault on server&hellip;</button>
+              </div>
+              <p class="fhelp" style="margin-top:14px">On sync.example.com: encrypted blobs and a change list, device public keys, and the recovery slot. Not stored: file names, note text, your email — there is no account.</p>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — phone 390</span>
+        <div class="th-dark">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Settings › Sync</span></div>
+            <div class="pbody">
+              <h1>Delu Sync</h1>
+              <p class="psub">On · sync.example.com · synced 3 min ago</p>
+              <span class="plabel" style="margin-top:22px">Devices</span>
+              <div class="devrow" style="min-height:56px">
+                <div><div class="dn">Studio Mac</div><div class="fp">7KQ2 4M9X 8T3A 6BPD</div></div>
+                <span class="this">This device</span>
+              </div>
+              <div class="devrow" style="min-height:56px">
+                <div><div class="dn">Pixel 9</div><div class="fp">3F8A 9H3F 7K2Q 4M9X</div></div>
+                <span class="sp"></span><span class="btn ghost" style="min-height:48px;padding:0 12px">Remove&hellip;</span>
+              </div>
+              <div class="devrow" style="min-height:56px;border-bottom:0">
+                <div><div class="dn">ThinkPad X1</div><div class="fp">9H3F 2W7C 3F8A 8T3A</div></div>
+                <span class="sp"></span><span class="btn ghost" style="min-height:48px;padding:0 12px">Remove&hellip;</span>
+              </div>
+              <div class="pacts">
+                <button class="pbtn line" type="button">Add a device</button>
+                <button class="pbtn line" type="button">Remove a device&hellip;</button>
+                <button class="pbtn ghost" type="button" style="color:var(--destr)">Delete vault on server&hellip;</button>
+              </div>
+              <p class="fhelp" style="margin-top:14px">On sync.example.com: encrypted blobs and a change list, device public keys, and the recovery slot. Not stored: file names, note text, your email — there is no account.</p>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+    </div></div>
+    <p class="note"><b>Web only (&sect;7.7):</b> in a browser library this group adds one line — &ldquo;The site serving Delu can read this library while the tab runs. Enrol this browser from a device you trust.&rdquo; Removing a device takes effect at once for sync; the removed device keeps copies it already downloaded (&sect;4b). This device&rsquo;s own row has no Remove — leaving the vault is turning Delu Sync off here.</p>
+  </figure>
+
+  <!-- ============ 4b. REMOVE + DELETE SHEETS ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>4b · Remove a device · Delete vault on server</h2>
+      <p>The two destructive sheets behind &sect;4&rsquo;s buttons, in &sect;7.7&rsquo;s words. Deleting the vault on the server is <b>soft first, purge after 7 days</b>, cancellable until then; files on this device are not deleted. The typed <b>DELETE</b> gates the destructive button.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light</span>
+        <div class="th-light"><div class="stack" style="width:560px">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Remove Pixel 9?</h3>
+            <p class="body">Pixel 9 can no longer sync, starting now. It keeps whatever it already downloaded — removing it can&rsquo;t reach into a device you don&rsquo;t have, and it can still read copies it already has. It cannot re-join by recovery: that needs your recovery key, which devices never store. Keep that key like a vault key.</p>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn dangerfill">Remove device</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Delete vault on server?</h3>
+            <p class="body">This permanently deletes the encrypted copy on <b>sync.example.com</b>: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered — by us either. Files on this device are not deleted.</p>
+            <span class="flabel">Type DELETE to begin</span>
+            <div class="field mono full">DELETE</div>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn dangerfill" aria-disabled="true">Delete vault</span></div>
+          </div>
+        </div></div>
+      </div>
+
+      <div>
+        <span class="tag">Dark</span>
+        <div class="th-dark"><div class="stack" style="width:560px">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Remove Pixel 9?</h3>
+            <p class="body">Pixel 9 can no longer sync, starting now. It keeps whatever it already downloaded — removing it can&rsquo;t reach into a device you don&rsquo;t have, and it can still read copies it already has. It cannot re-join by recovery: that needs your recovery key, which devices never store. Keep that key like a vault key.</p>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn dangerfill">Remove device</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Delete vault on server?</h3>
+            <p class="body">This permanently deletes the encrypted copy on <b>sync.example.com</b>: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered — by us either. Files on this device are not deleted.</p>
+            <span class="flabel">Type DELETE to begin</span>
+            <div class="field mono full"><span class="ph">DELETE</span></div>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn dangerfill" aria-disabled="true">Delete vault</span></div>
+          </div>
+        </div></div>
+      </div>
+
+    </div></div>
+    <p class="note"><b>After deleting:</b> the group returns to &sect;1&rsquo;s off state, with a line while the grace runs — &ldquo;Deleting from sync.example.com · purge within 7 days&rdquo; — and a <b>Cancel deletion</b> button until the purge. On a phone these two sheets are bottom sheets; every target there is 48&nbsp;px.</p>
+  </figure>
+
+  <!-- ============ 5. ADD A DEVICE (APPROVING) ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>5 · Add a device, from this device</h2>
+      <p>Three states, top to bottom. <b>Show the code:</b> a QR with a <b>10-minute</b> expiry, and the 8-digit typed code beside it for a device with no camera. <b>Waiting</b> for the new device to connect. <b>Approve:</b> the joining device&rsquo;s name and fingerprint, checked against its own screen before approving — the human step (&sect;7.2 step 3).</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light — desktop states</span>
+        <div class="th-light"><div class="stack">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Add a device</h3>
+            <p class="sub">Scan this with Delu on the new device.</p>
+            <div class="qrwrap" style="margin-top:16px">
+              <div class="qrbox"><svg aria-label="Pairing QR code example"><use href="#qr"/></svg></div>
+              <p class="expires">Expires in 9:41 · after 10 minutes, make a new code</p>
+            </div>
+            <div class="codebox"><div class="lab">No camera? Type this code on the new device</div><div class="code">4829 1357</div></div>
+            <div class="acts"><span class="btn ghost">Cancel</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Waiting for a device</h3>
+            <p class="body">The new device connects on its own. When it does, its name and fingerprint appear here for approval.</p>
+            <p class="expires" style="margin-top:12px">Code expires in 9:41</p>
+            <div class="acts"><span class="btn ghost">Cancel</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Pixel 9 wants to join</h3>
+            <p class="sub">sync.example.com · this library</p>
+            <div class="fpblock"><div class="lab">Fingerprint on the new device — check it matches its screen</div>
+            <div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
+            <p class="body">Approve only if the new device shows the same fingerprint.</p>
+            <div class="acts"><span class="btn ghost">Not now</span><span class="btn pri">Approve Pixel 9</span></div>
+          </div>
+        </div></div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — desktop states</span>
+        <div class="th-dark"><div class="stack">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Add a device</h3>
+            <p class="sub">Scan this with Delu on the new device.</p>
+            <div class="qrwrap" style="margin-top:16px">
+              <div class="qrbox"><svg aria-label="Pairing QR code example"><use href="#qr"/></svg></div>
+              <p class="expires">Expires in 9:41 · after 10 minutes, make a new code</p>
+            </div>
+            <div class="codebox"><div class="lab">No camera? Type this code on the new device</div><div class="code">4829 1357</div></div>
+            <div class="acts"><span class="btn ghost">Cancel</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Waiting for a device</h3>
+            <p class="body">The new device connects on its own. When it does, its name and fingerprint appear here for approval.</p>
+            <p class="expires" style="margin-top:12px">Code expires in 9:41</p>
+            <div class="acts"><span class="btn ghost">Cancel</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Pixel 9 wants to join</h3>
+            <p class="sub">sync.example.com · this library</p>
+            <div class="fpblock"><div class="lab">Fingerprint on the new device — check it matches its screen</div>
+            <div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
+            <p class="body">Approve only if the new device shows the same fingerprint.</p>
+            <div class="acts"><span class="btn ghost">Not now</span><span class="btn pri">Approve Pixel 9</span></div>
+          </div>
+        </div></div>
+      </div>
+
+    </div></div>
+
+    <div class="stage" style="margin-top:28px"><div class="pair">
+
+      <div>
+        <span class="tag">Light — phone 390, approve</span>
+        <div class="th-light">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Add a device</span></div>
+            <div class="pscrim">
+              <div class="pqr" aria-hidden="true" style="opacity:.35">
+                <div class="qrbox"><svg><use href="#qr"/></svg></div>
+                <p class="expires">Expires in 9:41</p>
+              </div>
+              <div style="position:absolute;left:0;right:0;bottom:0;background:var(--raised);border-top:1px solid var(--rule-2);border-radius:22px 22px 0 0;box-shadow:var(--shadow-pop);padding:10px 22px 22px">
+                <div style="width:36px;height:5px;border-radius:3px;background:var(--rule-2);margin:0 auto 14px"></div>
+                <h3 style="font-size:20px;font-weight:750;letter-spacing:-0.02em">Pixel 9 wants to join</h3>
+                <div class="fpblock"><div class="lab">Check it matches the new device&rsquo;s screen</div><div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
+                <div class="pacts">
+                  <button class="pbtn pri" type="button">Approve Pixel 9</button>
+                  <button class="pbtn ghost" type="button">Not now</button>
+                </div>
+              </div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — phone 390, approve</span>
+        <div class="th-dark">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Add a device</span></div>
+            <div class="pscrim">
+              <div class="pqr" aria-hidden="true" style="opacity:.35">
+                <div class="qrbox"><svg><use href="#qr"/></svg></div>
+                <p class="expires">Expires in 9:41</p>
+              </div>
+              <div style="position:absolute;left:0;right:0;bottom:0;background:var(--raised);border-top:1px solid var(--rule-2);border-radius:22px 22px 0 0;box-shadow:var(--shadow-pop);padding:10px 22px 22px">
+                <div style="width:36px;height:5px;border-radius:3px;background:var(--rule-2);margin:0 auto 14px"></div>
+                <h3 style="font-size:20px;font-weight:750;letter-spacing:-0.02em">Pixel 9 wants to join</h3>
+                <div class="fpblock"><div class="lab">Check it matches the new device&rsquo;s screen</div><div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
+                <div class="pacts">
+                  <button class="pbtn pri" type="button">Approve Pixel 9</button>
+                  <button class="pbtn ghost" type="button">Not now</button>
+                </div>
+              </div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+    </div></div>
+    <p class="note"><b>The QR carries the secret screen-to-camera (&sect;7.2 step 1); the server never sees it.</b> The typed code runs the PAKE fallback (step 6). Expiry is a mono countdown, not a spinner — nothing moves at rest. After 10 minutes the code is dead and <b>Make a new code</b> replaces Cancel&rsquo;s slot.</p>
+  </figure>
+
+  <!-- ============ 6. JOIN (NEW DEVICE) ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>6 · Join, on the new device</h2>
+      <p>On a phone, <b>scan with the camera</b> — shown here at its permission prompt, and scanning. On desktop and web there may be no camera, so <b>type the code</b>: the 8 digits, with the server, vault id and pairing id from the other device&rsquo;s screen. Then <b>waiting for approval</b>, showing this device&rsquo;s fingerprint to compare, and done.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light — desktop states</span>
+        <div class="th-light"><div class="stack">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Join a Delu Sync library</h3>
+            <p class="sub">Type the code from a device that is already in.</p>
+            <span class="flabel">Server address</span>
+            <div class="field mono full">https://sync.example.com</div>
+            <span class="flabel">Vault ID <span class="opt">· from the other device&rsquo;s screen</span></span>
+            <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
+            <span class="flabel">Pairing code <span class="opt">· 8 digits</span></span>
+            <div class="field mono full" style="font-size:16px;letter-spacing:.14em">4829 1357</div>
+            <span class="flabel">This device&rsquo;s name</span>
+            <div class="field full">Pixel 9</div>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn pri">Join</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Waiting for approval</h3>
+            <p class="body">Studio Mac hasn&rsquo;t approved this device yet. Keep this screen open.</p>
+            <div class="fpblock"><div class="lab">This device&rsquo;s fingerprint — Studio Mac will show it to check</div>
+            <div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
+            <div class="acts"><span class="btn ghost">Cancel</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <div class="okmark"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></div>
+            <h3 style="font-size:18px">Pixel 9 is in</h3>
+            <p class="body">This device now syncs with sync.example.com. Notes already here stay; the first sync merges them with the synced copy.</p>
+            <div class="acts"><span class="btn pri">Open library</span></div>
+          </div>
+        </div></div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — desktop states</span>
+        <div class="th-dark"><div class="stack">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Join a Delu Sync library</h3>
+            <p class="sub">Type the code from a device that is already in.</p>
+            <span class="flabel">Server address</span>
+            <div class="field mono full">https://sync.example.com</div>
+            <span class="flabel">Vault ID <span class="opt">· from the other device&rsquo;s screen</span></span>
+            <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
+            <span class="flabel">Pairing code <span class="opt">· 8 digits</span></span>
+            <div class="field mono full" style="font-size:16px;letter-spacing:.14em">4829 1357</div>
+            <span class="flabel">This device&rsquo;s name</span>
+            <div class="field full">Pixel 9</div>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn pri">Join</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Waiting for approval</h3>
+            <p class="body">Studio Mac hasn&rsquo;t approved this device yet. Keep this screen open.</p>
+            <div class="fpblock"><div class="lab">This device&rsquo;s fingerprint — Studio Mac will show it to check</div>
+            <div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
+            <div class="acts"><span class="btn ghost">Cancel</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <div class="okmark"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></div>
+            <h3 style="font-size:18px">Pixel 9 is in</h3>
+            <p class="body">This device now syncs with sync.example.com. Notes already here stay; the first sync merges them with the synced copy.</p>
+            <div class="acts"><span class="btn pri">Open library</span></div>
+          </div>
+        </div></div>
+      </div>
+
+    </div></div>
+
+    <div class="stage" style="margin-top:28px"><div class="pair">
+
+      <div>
+        <span class="tag">Light — phone 390, camera permission</span>
+        <div class="th-light">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Join Delu Sync</span></div>
+            <div class="pscrim">
+              <div class="viewfinder"><span class="corner c1"></span><span class="corner c2"></span><span class="corner c3"></span><span class="corner c4"></span><span>Point at the QR code<br>on the other device</span></div>
+              <div style="background:var(--raised);border:1px solid var(--rule-2);border-radius:14px;box-shadow:var(--shadow-pop);padding:18px 20px 18px;margin-top:14px">
+                <h3 style="font-size:17px;font-weight:700">Allow Delu to use the camera?</h3>
+                <p class="body" style="font-size:14px;line-height:1.5;color:var(--ink-2);margin-top:6px">Only to scan the pairing QR. Nothing is uploaded, and the camera turns off when you leave this screen.</p>
+                <div class="pacts" style="margin-top:14px">
+                  <button class="pbtn pri" type="button">Allow camera</button>
+                  <button class="pbtn line" type="button">Enter code instead</button>
+                </div>
+              </div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — phone 390, scanning</span>
+        <div class="th-dark">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Join Delu Sync</span></div>
+            <div class="pbody" style="display:flex;flex-direction:column">
+              <h1>Scan the QR code</h1>
+              <p class="psub">On Studio Mac: Settings › Sync › Add a device.</p>
+              <div class="viewfinder" style="flex:1"><span class="corner c1"></span><span class="corner c2"></span><span class="corner c3"></span><span class="corner c4"></span><span>Point at the QR code<br>on the other device</span></div>
+              <div class="pacts">
+                <button class="pbtn line" type="button">Enter code instead</button>
+                <button class="pbtn ghost" type="button">Cancel</button>
+              </div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+    </div></div>
+    <p class="note"><b>Entry points:</b> Settings › Sync › Delu Sync › <b>Add this device&hellip;</b> on a device that is not in yet, offering both routes. If the camera is refused, <b>Enter code instead</b> is the same typed screen as desktop — the permission prompt never blocks joining. Wrong or expired codes fail plainly: &ldquo;That code doesn&rsquo;t work. Check it, or make a new one on the other device.&rdquo;</p>
+  </figure>
+
+  <!-- ============ 7. RECOVER ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>7 · Recover on a new device</h2>
+      <p>No enrolled device left: enter the <b>server, vault id and recovery key</b>. The key is checked and unwraps the vault key <b>on this device</b> (&sect;7.2 recovery); progress names each step. <b>Wrong key</b> and <b>offline</b> are plain sentences, and nothing local changes on either.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light — desktop states</span>
+        <div class="th-light"><div class="stack">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Recover on this device</h3>
+            <p class="sub">Use the recovery key from when Delu Sync was turned on.</p>
+            <span class="flabel">Server address</span>
+            <div class="field mono full">https://sync.example.com</div>
+            <span class="flabel">Vault ID</span>
+            <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
+            <span class="flabel">Recovery key</span>
+            <textarea class="field mono full" rows="2" placeholder="7K2Q-4M9X-…"></textarea>
+            <p class="fhelp">Paste or type it with or without dashes. The key stays on this device and is not stored after recovery.</p>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn pri">Recover</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Opening the synced copy&hellip;</h3>
+            <ul class="steplist">
+              <li class="done"><span>✓</span><span>Recovery key checked on this device</span></li>
+              <li><span>·</span><span>Downloading encrypted notes from sync.example.com</span></li>
+              <li class="wait"><span>·</span><span>First sync</span></li>
+            </ul>
+            <div class="prog"><i style="width:62%"></i></div>
+            <p class="fhelp" style="margin-top:8px">1,240 of 2,000 files · can be cancelled and resumed</p>
+            <div class="acts"><span class="btn ghost">Cancel</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <div class="okmark"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></div>
+            <h3 style="font-size:18px">Library recovered</h3>
+            <p class="body">This device is in Devices, and syncs with sync.example.com. Keep the recovery key where it is — it is still the only way back in if every device is lost.</p>
+            <div class="acts"><span class="btn pri">Open library</span></div>
+          </div>
+        </div></div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — desktop states</span>
+        <div class="th-dark"><div class="stack">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Recover on this device</h3>
+            <p class="sub">Use the recovery key from when Delu Sync was turned on.</p>
+            <span class="flabel">Server address</span>
+            <div class="field mono full">https://sync.example.com</div>
+            <span class="flabel">Vault ID</span>
+            <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
+            <span class="flabel">Recovery key</span>
+            <textarea class="field mono full" rows="2">7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F</textarea>
+            <p class="fhelp">Paste or type it with or without dashes. The key stays on this device and is not stored after recovery.</p>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn pri">Recover</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Opening the synced copy&hellip;</h3>
+            <ul class="steplist">
+              <li class="done"><span>✓</span><span>Recovery key checked on this device</span></li>
+              <li><span>·</span><span>Downloading encrypted notes from sync.example.com</span></li>
+              <li class="wait"><span>·</span><span>First sync</span></li>
+            </ul>
+            <div class="prog"><i style="width:62%"></i></div>
+            <p class="fhelp" style="margin-top:8px">1,240 of 2,000 files · can be cancelled and resumed</p>
+            <div class="acts"><span class="btn ghost">Cancel</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <div class="okmark"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></div>
+            <h3 style="font-size:18px">Library recovered</h3>
+            <p class="body">This device is in Devices, and syncs with sync.example.com. Keep the recovery key where it is — it is still the only way back in if every device is lost.</p>
+            <div class="acts"><span class="btn pri">Open library</span></div>
+          </div>
+        </div></div>
+      </div>
+
+    </div></div>
+
+    <div class="stage" style="margin-top:28px"><div class="pair">
+
+      <div>
+        <span class="tag">Light — errors</span>
+        <div class="th-light"><div class="stack" style="width:560px">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">That recovery key doesn&rsquo;t open this copy</h3>
+            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span>Check the key belongs to this vault, then try again. <b>Nothing was changed.</b></span></div>
+            <div class="acts"><span class="btn pri">Try again</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Can&rsquo;t reach sync.example.com</h3>
+            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span>Check your connection, then try again. <b>Your files on this device are not affected.</b></span></div>
+            <div class="acts"><span class="btn line">Try again</span></div>
+          </div>
+        </div></div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — errors</span>
+        <div class="th-dark"><div class="stack" style="width:560px">
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">That recovery key doesn&rsquo;t open this copy</h3>
+            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span>Check the key belongs to this vault, then try again. <b>Nothing was changed.</b></span></div>
+            <div class="acts"><span class="btn pri">Try again</span></div>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">Can&rsquo;t reach sync.example.com</h3>
+            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span>Check your connection, then try again. <b>Your files on this device are not affected.</b></span></div>
+            <div class="acts"><span class="btn line">Try again</span></div>
+          </div>
+        </div></div>
+      </div>
+
+    </div></div>
+
+    <div class="stage" style="margin-top:28px"><div class="pair">
+
+      <div>
+        <span class="tag">Light — phone 390, form</span>
+        <div class="th-light">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Recover</span></div>
+            <div class="pbody">
+              <h1>Recover on this device</h1>
+              <p class="psub">Use the recovery key from when Delu Sync was turned on.</p>
+              <span class="plabel">Server address</span>
+              <div class="pfield mono">https://sync.example.com</div>
+              <span class="plabel">Vault ID</span>
+              <div class="pfield mono">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
+              <span class="plabel">Recovery key</span>
+              <textarea class="pfield mono" rows="3" placeholder="7K2Q-4M9X-…"></textarea>
+              <p class="fhelp">The key stays on this device and is not stored after recovery.</p>
+              <div class="pacts"><button class="pbtn pri" type="button">Recover</button><button class="pbtn ghost" type="button">Cancel</button></div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — phone 390, wrong key</span>
+        <div class="th-dark">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Recover</span></div>
+            <div class="pbody">
+              <h1>Recover on this device</h1>
+              <p class="psub">Use the recovery key from when Delu Sync was turned on.</p>
+              <span class="plabel">Server address</span>
+              <div class="pfield mono">https://sync.example.com</div>
+              <span class="plabel">Vault ID</span>
+              <div class="pfield mono">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
+              <span class="plabel">Recovery key</span>
+              <textarea class="pfield mono" rows="3">7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F</textarea>
+              <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span>That recovery key doesn&rsquo;t open this copy. <b>Nothing was changed.</b></span></div>
+              <div class="pacts"><button class="pbtn pri" type="button">Try again</button><button class="pbtn ghost" type="button">Cancel</button></div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+    </div></div>
+    <p class="note"><b>Why three fields:</b> recovery fetches the slot by vault id from the typed server (&sect;7.2) — the key alone names nothing. A first sync of a large library says so plainly (&ldquo;1,240 of 2,000 files&rdquo;, &sect;7.6) and resumes after a cancel. A wrong key and a damaged slot fail the same way, so the sentence never blames the key alone.</p>
+  </figure>
+
+  <!-- ============ 8. ONGOING ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>8 · Ongoing: status, errors, removal, gated servers</h2>
+      <p>The shared status line (&sect;7.6 reuses git sync&rsquo;s wording) with Delu Sync&rsquo;s own failure sentences. A removed device&rsquo;s view, on its phone. And the <b>creation secret</b>: its home is the <b>Advanced</b> field under the server address (&sect;1, shown open here) — this prompt is only the rescue path when a gated server refuses creation without one.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light — desktop panels</span>
+        <div class="th-light"><div class="stack">
+          <div class="minipanel">
+            <h3>Status line</h3>
+            <div style="margin-top:8px">
+              <div class="statline"><span><b>Sync</b> · synced 3 min ago</span><span class="sp"></span><span class="mono">sync.example.com</span></div>
+              <div class="statline"><span><b>Sync</b> · syncing&hellip; 1,240 of 2,000 files</span><span class="sp"></span><span class="mono">first sync</span></div>
+              <div class="statline"><span><b>Sync</b> · changes waiting</span><span class="sp"></span><span class="mono">last synced 2 h ago</span></div>
+              <div class="statline"><span><b>Sync</b> · synced 3 min ago · 1 note to look at</span><span class="sp"></span><span class="mono">conflict kept both</span></div>
+            </div>
+            <p class="body">In Settings the same facts read: &ldquo;Last synced 3 min ago to sync.example.com.&rdquo; A failed round replaces the line, never a spinner:</p>
+            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span><b>Delu Sync couldn&rsquo;t reach sync.example.com.</b> Your files are unchanged on this device. <span style="text-decoration:underline;text-underline-offset:3px">Try again</span></span></div>
+          </div>
+          <div class="minipanel">
+            <h3 style="font-size:15px">Advanced — creation secret</h3>
+            <span class="flabel">Creation secret <span class="opt">· only if your server asks for one</span></span>
+            <div class="field mono full"><span class="ph">••••••••••</span></div>
+            <p class="fhelp">Kept in your keychain for sync.example.com, and sent only when a vault is created there. Devices already enrolled never need it.</p>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">This server needs a creation secret</h3>
+            <p class="body">sync.example.com only lets vaults be created with its secret. Enter it to create this vault. It is kept in your keychain for this host.</p>
+            <span class="flabel">Creation secret</span>
+            <div class="field mono full"><span class="ph">Creation secret</span></div>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn pri" aria-disabled="true">Continue</span></div>
+          </div>
+        </div></div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — desktop panels</span>
+        <div class="th-dark"><div class="stack">
+          <div class="minipanel">
+            <h3>Status line</h3>
+            <div style="margin-top:8px">
+              <div class="statline"><span><b>Sync</b> · synced 3 min ago</span><span class="sp"></span><span class="mono">sync.example.com</span></div>
+              <div class="statline"><span><b>Sync</b> · syncing&hellip; 1,240 of 2,000 files</span><span class="sp"></span><span class="mono">first sync</span></div>
+              <div class="statline"><span><b>Sync</b> · changes waiting</span><span class="sp"></span><span class="mono">last synced 2 h ago</span></div>
+              <div class="statline"><span><b>Sync</b> · synced 3 min ago · 1 note to look at</span><span class="sp"></span><span class="mono">conflict kept both</span></div>
+            </div>
+            <p class="body">In Settings the same facts read: &ldquo;Last synced 3 min ago to sync.example.com.&rdquo; A failed round replaces the line, never a spinner:</p>
+            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span><b>Delu Sync couldn&rsquo;t reach sync.example.com.</b> Your files are unchanged on this device. <span style="text-decoration:underline;text-underline-offset:3px">Try again</span></span></div>
+          </div>
+          <div class="minipanel">
+            <h3 style="font-size:15px">Advanced — creation secret</h3>
+            <span class="flabel">Creation secret <span class="opt">· only if your server asks for one</span></span>
+            <div class="field mono full">••••••••••</div>
+            <p class="fhelp">Kept in your keychain for sync.example.com, and sent only when a vault is created there. Devices already enrolled never need it.</p>
+          </div>
+          <div class="dlg" style="width:100%">
+            <h3 style="font-size:18px">This server needs a creation secret</h3>
+            <p class="body">sync.example.com only lets vaults be created with its secret. Enter it to create this vault. It is kept in your keychain for this host.</p>
+            <span class="flabel">Creation secret</span>
+            <div class="field mono full"><span class="ph">Creation secret</span></div>
+            <div class="acts"><span class="btn ghost">Cancel</span><span class="btn pri" aria-disabled="true">Continue</span></div>
+          </div>
+        </div></div>
+      </div>
+
+    </div></div>
+
+    <div class="stage" style="margin-top:28px"><div class="pair">
+
+      <div>
+        <span class="tag">Light — phone 390, removed device</span>
+        <div class="th-light">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Delu Sync</span></div>
+            <div class="pbody">
+              <h1>This device was removed</h1>
+              <p class="body">Studio Mac removed this device from Delu Sync. It can no longer sync with sync.example.com.</p>
+              <p class="body">Files already on this device are unchanged, and this device can still read them. To sync again, pair this device from Studio Mac, or recover with the recovery key.</p>
+              <div class="pacts">
+                <button class="pbtn line" type="button">Turn Delu Sync off on this device</button>
+                <button class="pbtn ghost" type="button">Open Settings</button>
+              </div>
+            </div>
+            <div class="statusline" style="margin-top:auto"><span class="sdot"></span><span>Delu Sync · this device was removed</span></div>
+          </div></div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark — phone 390, removed device</span>
+        <div class="th-dark">
+          <div class="phone"><div class="scr">
+            <div class="ptop"><span class="back">‹</span><span class="ttl">Delu Sync</span></div>
+            <div class="pbody">
+              <h1>This device was removed</h1>
+              <p class="body">Studio Mac removed this device from Delu Sync. It can no longer sync with sync.example.com.</p>
+              <p class="body">Files already on this device are unchanged, and this device can still read them. To sync again, pair this device from Studio Mac, or recover with the recovery key.</p>
+              <div class="pacts">
+                <button class="pbtn line" type="button">Turn Delu Sync off on this device</button>
+                <button class="pbtn ghost" type="button">Open Settings</button>
+              </div>
+            </div>
+            <div class="statusline" style="margin-top:auto"><span class="sdot"></span><span>Delu Sync · this device was removed</span></div>
+          </div></div>
+        </div>
+      </div>
+
+    </div></div>
+    <p class="note"><b>Decided:</b> the creation secret lives in <b>Advanced</b> under the server address (&sect;1), keychain per host — the owner&rsquo;s gated server then needs no surprise prompt in the consent flow. The rescue prompt above is only for a server that refuses creation without one. The status vocabulary is git sync&rsquo;s (<code>off · waiting · syncing&hellip; · synced {ago} · {n} to look at</code>); Delu Sync adds only its failure sentences, including &ldquo;this device was removed from the vault&rdquo; in the status strip.</p>
+  </figure>
+
+  <p class="note" style="margin-top:40px"><b>Board notes.</b> Light and dark use the same tokens as mockup-sync-clash.html and mockup-history-pick.html; status is ink and words, never a colour. Phones are 390&nbsp;px with 48&nbsp;px targets (&sect;&sect;3–8). No vault key material appears anywhere; the recovery key in &sect;3 is invented example text. Nothing here changes app code. Spec: docs/spec/sync-protocol.md &sect;7.2, &sect;7.6, &sect;7.7 and docs/spec/specs/delu-sync-deploy.md (&sect;&sect;6, 11 Q3–Q4).</p>
+</div>
+</body>
+</html>
