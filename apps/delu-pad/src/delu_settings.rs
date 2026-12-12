@@ -281,13 +281,12 @@ impl Provider {
     }
 
     /// The providers this build lists: the ones that cannot run here are hidden, and the dev
-    /// fake server is hidden unless `dev` (see [`dev_options`]). The "via dev proxy" entries are
-    /// for the web build only: a desktop build reads the dev keychain itself.
+    /// fake server is hidden unless `dev` (see [`dev_options`]). The "via dev proxy" entries
+    /// reach the proxy on loopback only, so a dev build may list them on any target: the VM
+    /// guests run the desktop build with no keychain of their own (`scripts/vm-test.sh --live`).
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
         Provider::ALL.into_iter().filter(move |p| {
-            p.available()
-                && (dev || *p != Provider::LocalFake)
-                && (!p.is_dev_proxy() || (dev && cfg!(target_family = "wasm")))
+            p.available() && (dev || *p != Provider::LocalFake) && (!p.is_dev_proxy() || dev)
         })
     }
 
@@ -4175,12 +4174,11 @@ mod tests {
             Provider::listed(false).count(),
             if cfg!(target_family = "wasm") { 7 } else { 10 }
         );
-        // The proxy entries are for the web build only.
-        let proxies = if cfg!(all(target_family = "wasm", feature = "dev-proxy")) {
-            4
-        } else {
-            0
-        };
+        // The proxy entries need the dev-proxy feature and dev options.
+        let proxies = Provider::ALL
+            .into_iter()
+            .filter(|p| p.is_dev_proxy() && p.available())
+            .count();
         assert_eq!(
             Provider::listed(true).count(),
             Provider::listed(false).count() + 1 + proxies
