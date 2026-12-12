@@ -2307,7 +2307,9 @@ impl Workspace {
         });
     }
 
-    /// The phone's top bar (design/mobile/phone-writing.png): the sidebar, reader count, more.
+    /// The phone's top bar (design/mobile/phone-writing.png): the library drawer button, the
+    /// Back chevron when history holds a place to step back to (owner, 12 Dec 2026), the
+    /// folder title, the stable Links slot, the reader count and More.
     pub(crate) fn phone_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let folder = self
             .current
@@ -2320,6 +2322,7 @@ impl Workspace {
             })
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
             .unwrap_or_default();
+        let chip = self.gx_chip(cx);
         let count = self.reader.live().count();
         // The count is the phone's status: "nothing to add" is a normal result and shows nothing.
         let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
@@ -2338,17 +2341,23 @@ impl Workspace {
             .text_color(ink2)
             .title_bar()
             .child(
-                // the library as a drawer over the note (owner's change, 5 Dec 2026); History Back and
-                // Forward stay on the system back, Android back and the history entries
+                // the library as a drawer over the note (owner's change, 5 Dec 2026); the
+                // Back chevron after it (below) runs the same step as the system Back.
+                // No title-gap spacer here: Back takes that slot on the phone.
                 crate::shell::chrome::slid(crate::shell::chrome::leading(
                     self,
                     Some(crate::shell::chrome::Toggle::Library),
                     false,
-                    true,
+                    false,
                     px(0.),
                     cx,
                 )),
             )
+            .when_some(self.back_entry_label(), |d, label| {
+                d.child(crate::shell::chrome::slid(
+                    crate::shell::chrome::phone_back(label, cx),
+                ))
+            })
             .child(crate::shell::chrome::slid(
                 crate::shell::chrome::title(if folder.is_empty() {
                     "Notes".to_string()
@@ -2364,94 +2373,112 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
-                    .children(
-                        self.gx_chip(cx)
-                            .filter(|(n, t, p)| *n + *t + *p > 0 || self.gx_live_dot())
-                            .map(|_| {
-                                // The same Links button as the desktop bar's, icon only at this
-                                // width: a 48 px touch target, no count and no tension tile.
-                                div()
-                                    .id("phone-conn")
-                                    .debug_selector(|| "phone-conn".into())
-                                    .no_drag()
-                                    .w(px(48.))
-                                    .h(px(48.))
-                                    .flex_none()
-                                    .mr(px(6.))
-                                    .relative()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .bg(if self.gx.note_connections {
-                                        c(Token::Rule2)
-                                    } else {
-                                        c(Token::Paper3)
-                                    })
-                                    .text_color(ink)
-                                    .cursor_pointer()
-                                    .tip("Links", None)
-                                    .child(icon("dl-graph", 18., ink))
-                                    .when(self.gx_live_dot(), |d| {
-                                        // Slice D: the silent signal — a 6 px ink dot, no badge.
-                                        d.child(
-                                            div()
-                                                .when(cfg!(test), |d| {
-                                                    d.debug_selector(|| {
-                                                        "phone-conn-live-dot".into()
-                                                    })
-                                                })
-                                                .absolute()
-                                                .top(px(7.))
-                                                .right(px(7.))
-                                                .w(px(6.))
-                                                .h(px(6.))
-                                                .rounded_full()
-                                                .bg(ink),
-                                        )
-                                    })
-                                    .child(crate::joyride::anchor_marker(
-                                        self.joyride.anchor_cell(crate::joyride::Anchor::Links),
-                                    ))
-                                    .on_click(
-                                        cx.listener(|w, _, window, cx| {
-                                            w.gx_toggle_panel(window, cx)
-                                        }),
-                                    )
-                            }),
-                    )
+                    .child({
+                        // Stable slot (owner, 12 Dec 2026): always drawn, so the count
+                        // and More never shift when links appear or vanish. Enabled
+                        // whenever the panel can render (a note with a path), zero
+                        // links included: the panel's empty state ("No connections
+                        // yet. Link with [[, or keep writing.") plus Show in graph is
+                        // useful, and the desktop pill already shows for every open
+                        // note. Inert (--ink-4, no fill, no press) only when no panel
+                        // could render at all: no open note's path.
+                        let links_live = chip.is_some() || self.gx.note_connections;
+                        div()
+                            .id("phone-conn")
+                            .debug_selector(|| "phone-conn".into())
+                            .no_drag()
+                            .w(px(48.))
+                            .h(px(48.))
+                            .flex_none()
+                            .mr(px(6.))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .when(links_live, |d| {
+                                d.bg(if self.gx.note_connections {
+                                    c(Token::Rule2)
+                                } else {
+                                    c(Token::Paper3)
+                                })
+                            })
+                            .text_color(ink)
+                            .when(links_live, |d| d.cursor_pointer())
+                            .tip("Links", None)
+                            .child(icon(
+                                "dl-graph",
+                                18.,
+                                if links_live { ink } else { c(Token::Ink4) },
+                            ))
+                            .when(self.gx_live_dot(), |d| {
+                                // Slice D: the silent signal — a 6 px ink dot, no badge.
+                                d.child(
+                                    div()
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "phone-conn-live-dot".into())
+                                        })
+                                        .absolute()
+                                        .top(px(7.))
+                                        .right(px(7.))
+                                        .w(px(6.))
+                                        .h(px(6.))
+                                        .rounded_full()
+                                        .bg(ink),
+                                )
+                            })
+                            .child(crate::joyride::anchor_marker(
+                                self.joyride.anchor_cell(crate::joyride::Anchor::Links),
+                            ))
+                            .when(links_live, |d| {
+                                d.on_click(
+                                    cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)),
+                                )
+                            })
+                    })
                     .children(
                         (self.current.is_some()
                             && self.reader.path.is_some()
                             && self.reader.bridge.is_some())
                         .then(|| {
+                            // The pill keeps its 36 px look; the wrapper carries the
+                            // 48 px hit area (owner, 12 Dec 2026, Material/HIG minimum).
                             div()
                                 .id("phone-count")
                                 .when(cfg!(test), |d| d.debug_selector(|| "phone-count".into()))
                                 .no_drag()
-                                .h(px(36.))
+                                .h(px(48.))
+                                .min_w(px(48.))
                                 .flex_none()
-                                .px(px(12.))
                                 .flex()
                                 .items_center()
-                                .gap(px(6.))
-                                .rounded_full()
-                                .bg(c(Token::Paper3))
-                                .font_weight(FontWeight(650.))
-                                .text_size(px(14.))
-                                .text_color(ink)
+                                .justify_center()
                                 .cursor_pointer()
-                                .child(icon(
-                                    crate::delu_face::mark(self.reader.troubled()),
-                                    18.,
-                                    ink,
-                                ))
                                 .child(
                                     div()
-                                        .when(cfg!(test), |d| {
-                                            d.debug_selector(|| "phone-count-label".into())
-                                        })
-                                        .child(count.to_string()),
+                                        .h(px(36.))
+                                        .flex_none()
+                                        .px(px(12.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .rounded_full()
+                                        .bg(c(Token::Paper3))
+                                        .font_weight(FontWeight(650.))
+                                        .text_size(px(14.))
+                                        .text_color(ink)
+                                        .child(icon(
+                                            crate::delu_face::mark(self.reader.troubled()),
+                                            18.,
+                                            ink,
+                                        ))
+                                        .child(
+                                            div()
+                                                .when(cfg!(test), |d| {
+                                                    d.debug_selector(|| "phone-count-label".into())
+                                                })
+                                                .child(count.to_string()),
+                                        ),
                                 )
                                 .on_click(
                                     cx.listener(|w, _, window, cx| {
