@@ -116,11 +116,17 @@ the key never enters the guest, an image, a log or a screenshot:
   test tarball kept separate in `target/vm-test/dist-linux-live/`). No
   `dev-keys`/`personal` feature is ever enabled. The guest's seeded
   preferences select "OpenCode Go via dev proxy" with consent confirmed.
+  The seed also turns the dev options on (`reader.dev`): that is what lists
+  the proxy provider on a native guest, and a build without the `dev-proxy`
+  feature still runs a saved proxy choice as the mock (X05-03).
 - Spend guard: the guest polls the app's `delu-usage` stderr lines and stops
   the app at 40 calls or ~$0.50 estimated; the host audits
   `out/usage-totals.txt` afterwards (a few in-flight calls may overshoot).
   The app's own daily cap stays on. Per-call model, tokens and latency land
   in `out/usage.jsonl`; the proxy log adds method/path/status only.
+  A `model=mock` row never counts as a call: the poll excludes mock rows,
+  `extract` writes `mock_calls=`, and both the guest guard and the host
+  audit fail on it, so a silent fallback to the mock cannot pass (P3).
 
 Mocked AI remains the default for every run without `--live`.
 

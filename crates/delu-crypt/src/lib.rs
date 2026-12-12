@@ -41,7 +41,9 @@ pub use envelope::{
     SHARE_LABEL, SYNC_LABEL, Sealer, TAG_LEN, open, parse_header, seal,
 };
 pub use error::Error;
-pub use hash::{ContentHash, content_hash, hex_decode, hex_encode, sha256_hex};
+pub use hash::{
+    ContentHash, b64_decode, b64_encode, content_hash, hex_decode, hex_encode, sha256_hex,
+};
 pub use ids::{BlobId, PairingId, VaultId};
 pub use keychain::{
     KEYCHAIN_LABEL, KEYCHAIN_VERSION, KeyChainLink, ROTATION_WRAP_VERSION, VAULT_WRAP_LABEL,

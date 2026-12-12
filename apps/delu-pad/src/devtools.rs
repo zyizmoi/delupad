@@ -2084,8 +2084,8 @@ fn desk_grab(window: &Window, _margin: f64) -> anyhow::Result<(usize, usize, Vec
     // screen are live for the call.
     let (number, frame, screen_h): (isize, CGRect, f64) = unsafe {
         let win: *mut objc::runtime::Object = msg_send![view, window];
-        let list: *mut Object = msg_send![class!(NSScreen), screens];
-        let main: *mut Object = msg_send![list, objectAtIndex: 0usize];
+        let list: *mut objc::runtime::Object = msg_send![class!(NSScreen), screens];
+        let main: *mut objc::runtime::Object = msg_send![list, objectAtIndex: 0usize];
         let screen: CGRect = msg_send![main, frame];
         (
             msg_send![win, windowNumber],

@@ -211,6 +211,51 @@ impl NavHistory {
         }
     }
 
+    /// The Graph entry on screen's stored camera (relative), if it is a
+    /// Graph entry with one: where a landing that never crossed the card
+    /// zoom by steps returns to (graph-zoom slice 4).
+    pub fn graph_cam(&self) -> Option<[f32; 3]> {
+        match &self.at.as_ref()?.pos {
+            Some(Pos::Graph { cam, .. }) => *cam,
+            _ => None,
+        }
+    }
+
+    /// Slice 4 landing retargets the Graph entry behind the current one (or
+    /// the current entry itself, while still on it): the pre-zoom camera and
+    /// the landed note as focus, keeping its mode, mask and edge. The visit
+    /// that opened the note captured the zoomed camera into the Graph entry;
+    /// this puts the entry right after.
+    pub fn set_graph_back_pos(&mut self, cam: [f32; 3], focus: &str) {
+        fn fix(e: &mut Entry, cam: [f32; 3], focus: &str) -> bool {
+            if !e.place.is_graph() {
+                return false;
+            }
+            let (mode, mask, edge) = match &e.pos {
+                Some(Pos::Graph {
+                    mode, mask, edge, ..
+                }) => (*mode, *mask, edge.clone()),
+                _ => (0, crate::delu_graph::ui::scene::ALL_ON, None),
+            };
+            e.pos = Some(Pos::Graph {
+                focus: Some(focus.to_owned()),
+                cam: Some(cam),
+                mode,
+                mask,
+                edge,
+            });
+            true
+        }
+        if self.at.as_mut().is_some_and(|e| fix(e, cam, focus)) {
+            return;
+        }
+        for e in self.back.iter_mut().rev() {
+            if fix(e, cam, focus) {
+                return;
+            }
+        }
+    }
+
     /// `place` is on screen now. After a step to it: that step, and the position to
     /// restore. Else a move, which drops what was ahead; the same place again adds nothing.
     pub fn visit(&mut self, place: Place) -> Option<Pos> {
@@ -1047,6 +1092,21 @@ impl Workspace {
             .unwrap_or_else(|| "Notes".into())
     }
 
+    /// The phone Back chevron's label (owner, 12 Dec 2026): `Some` only when history
+    /// holds a real Back entry to step to, unlike [`Self::back_name`], whose
+    /// no-history fallback names the default page. The phone draws no control at
+    /// all with nothing behind it, where the desktop arrow stays greyed on the
+    /// fallback. The place is named as the desktop arrow names it.
+    pub(crate) fn back_entry_label(&self) -> Option<String> {
+        let place = self.nav.peek(Dir::Back, |p| self.nav_exists(p))?;
+        let title = self.place_title(place);
+        Some(if title.is_empty() {
+            "Back".into()
+        } else {
+            format!("Back to {title}")
+        })
+    }
+
     #[cfg_attr(
         not(any(target_os = "android", test)),
         allow(dead_code, reason = "the Android Back enablement sync reads it")
@@ -1087,7 +1147,54 @@ impl Workspace {
             self.nav_close_layer(window, cx);
             return;
         }
+        // From a note landed by zooming in the Graph, Back reverses the
+        // growth instead of stepping plainly (graph-zoom slice 4).
+        if dir == Dir::Back
+            && self.gx.zoom_landed.is_some()
+            && matches!(self.nav_dest(Dir::Back), Some(Place::Graph))
+        {
+            self.leave_zoomed_note(window, cx);
+            return;
+        }
         self.go_nth(dir, 0, window, cx);
+    }
+
+    /// Leaving a zoom-landed note (graph-zoom slice 4): step Back to the
+    /// Graph entry (which the landing retargeted to the pre-zoom camera with
+    /// this note focused), then play the growth in reverse on its canvas.
+    pub(crate) fn leave_zoomed_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(zl) = self.gx.zoom_landed.take() else {
+            return;
+        };
+        cx.defer_in(window, move |w, window, cx| {
+            w.step(Dir::Back, 0, window, cx);
+            w.begin_zoom_reverse(&zl, cx);
+        });
+    }
+
+    /// Starts the reverse playback on the Graph canvas (slice 4): from the
+    /// landing zoom centred on the note to the pre-zoom camera. Motion Off
+    /// cuts (begin_reverse lands on the restored camera at once).
+    fn begin_zoom_reverse(
+        &mut self,
+        zl: &crate::delu_graph::ui::ZoomLanded,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(canvas), Some(scene), Some(pre)) =
+            (self.gx.canvas.clone(), self.gx.scene.clone(), zl.pre_cam)
+        else {
+            return;
+        };
+        let Some(ix) = scene.by_path.get(&zl.key).copied() else {
+            return;
+        };
+        let pos = scene.pos(ix as usize);
+        let from = crate::delu_graph::ui::scene::Camera {
+            x: pos[0],
+            y: pos[1],
+            zoom: crate::delu_graph::ui::scene::LAND_ZOOM,
+        };
+        canvas.update(cx, |c, cx| c.begin_reverse(&zl.key, from, pre, cx));
     }
 
     /// A step to the `n`th place in `dir` (the history list's rows), deferred to after
@@ -1104,6 +1211,7 @@ impl Workspace {
 
     fn step(&mut self, dir: Dir, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.nav_menu = None;
+        self.gx.zoom_landed = None;
         let entries = &self.entries;
         let target = self.nav.target(dir, n, |p| place_exists(entries, p));
         // the browser's history is the stack on the web: it steps, popstate tells the app. With no

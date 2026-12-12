@@ -93,7 +93,7 @@ const SURFACES: &[Surface] = &[
     Surface {
         name: "phone top bar",
         arrows: Arrows::No(
-            "the phone has no Forward: history is the system back and the entries (spec 6.1)",
+            "the phone has no Forward; its Back is the visible chevron in `chrome::phone_back` when history holds a place (spec 6.1)",
         ),
         bar: true,
         file: "delu_mobile/shell.rs",

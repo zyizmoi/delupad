@@ -672,6 +672,53 @@ pub(crate) struct DrawLabel {
     pub(crate) excerpt_alpha: f32,
 }
 
+/// The zoom-into-a-note card (graph-zoom slice 3, mockup
+/// `design/mockup-graph-zoom.html`): past [`PAGE_ZOOM`] the target note's own dot
+/// opens into the card that carries its first screen. Every field here is a
+/// function of the zoom alone: the hand drives it, nothing plays by itself.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DrawCard {
+    /// The scene node the card belongs to.
+    pub(crate) node: u32,
+    /// The card's rect in canvas coordinates, `[x1, y1, x2, y2]`.
+    pub(crate) rect: [f32; 4],
+    /// Display scale against the page at [`LAND_ZOOM`] (zoom / LAND_ZOOM).
+    #[expect(
+        dead_code,
+        reason = "slice 4 landing reads the display scale (the scale-1 and 85% triggers)"
+    )]
+    pub(crate) scale: f32,
+    /// Where the full-size text's top-left sits, in canvas coordinates.
+    pub(crate) text_origin: [f32; 2],
+    /// The scale the full-size text is drawn at (at most [`DrawCard::scale`]
+    /// while the dot is still opening).
+    pub(crate) text_scale: f32,
+    /// How far the dot has opened into the card (0 at [`PAGE_ZOOM`], 1 at
+    /// [`MORPH_ZOOM`]).
+    pub(crate) morph: f32,
+    /// Corner radius in canvas px: the dot's own radius, rounding to 10.
+    pub(crate) radius: f32,
+    /// Fill mix from the dot's ink to `--raised` (0 to 1 over the morph's first third).
+    pub(crate) fill_mix: f32,
+    /// Opacity of the card-fill veil painted over the text: 1 until morph 0.35,
+    /// 0 from 0.65 (the mockup's text fade; the glyphs stay at full alpha under it).
+    pub(crate) text_fade: f32,
+}
+
+/// What the card stage reads from the canvas (graph-zoom slice 3).
+pub(crate) struct CardParams {
+    /// The canvas's sticky target by scene index, resolved each frame (the
+    /// card stays with its note until the zoom falls under [`PAGE_ZOOM`]);
+    /// `None` picks the drawn note nearest `focus`.
+    pub(crate) target: Option<u32>,
+    /// The zoom focus in canvas coordinates (the last wheel or pinch point,
+    /// the canvas centre until the first zoom).
+    pub(crate) focus: [f32; 2],
+    /// Canvas-local y of the editor pane's top (slice 4): the page rect the
+    /// card grows to starts there, under the Graph's chips row on desktop.
+    pub(crate) page_dy: f32,
+}
+
 /// What is drawn this frame.
 #[derive(Debug, Default)]
 pub(crate) struct Frame {
@@ -694,6 +741,8 @@ pub(crate) struct Frame {
     /// Nodes whose excerpt box passed the declutter this frame, in priority order (at
     /// most [`MAX_EXCERPTS`]): the canvas reads the ones it does not hold yet.
     pub(crate) excerpt_wants: Vec<u32>,
+    /// The zoom card this frame, when the zoom is past [`PAGE_ZOOM`] (slice 3).
+    pub(crate) card: Option<DrawCard>,
 }
 
 /// A path to highlight: notes in order and the edge indexes between them.
@@ -733,6 +782,9 @@ pub(crate) struct Params<'a> {
     /// Close-zoom excerpts (graph-zoom slice 1); `None` turns them off (the preference,
     /// the Table layout, tests that do not exercise them).
     pub(crate) excerpts: Option<ExcerptParams<'a>>,
+    /// The zoom card (slice 3); `None` keeps the stage off (tests and benches
+    /// that do not exercise it). The baseline picture never draws it.
+    pub(crate) zoom_card: Option<CardParams>,
 }
 
 /// A ready excerpt the canvas holds: its two wrapped lines and how far its late fade
@@ -775,6 +827,45 @@ pub(crate) const MAX_EXCERPTS: usize = 12;
 pub(crate) const EXCERPT_W: f32 = super::excerpts::EXCERPT_WIDTH;
 pub(crate) const EXCERPT_H: f32 = 36.;
 pub(crate) const EXCERPT_GAP: f32 = 4.;
+/// Card zoom (graph-zoom slice 3, the approved mockup's own scale): past
+/// [`PAGE_ZOOM`] the target note's dot opens into its card; from
+/// [`MORPH_ZOOM`] on the card is the page at zoom / [`LAND_ZOOM`] of its size,
+/// landing at [`LAND_ZOOM`] (slice 4).
+pub(crate) const PAGE_ZOOM: f32 = 4.0;
+/// The dot has finished opening: the card is the page at zoom / LAND_ZOOM.
+pub(crate) const MORPH_ZOOM: f32 = 6.0;
+/// The landing zoom (slice 4 takes the editor over here).
+pub(crate) const LAND_ZOOM: f32 = 12.0;
+
+/// How far the dot has opened into the card (0 at [`PAGE_ZOOM`], 1 at
+/// [`MORPH_ZOOM`]), log-eased over the band the mockup uses.
+pub(crate) fn morph_of(zoom: f32) -> f32 {
+    ((zoom / PAGE_ZOOM).ln() / (MORPH_ZOOM / PAGE_ZOOM).ln()).clamp(0., 1.)
+}
+
+/// The target note's label (and so its excerpt) fades out as its dot opens:
+/// untouched to morph .25, gone by .55 (the mockup's fade).
+pub(crate) fn card_label_fade(morph: f32) -> f32 {
+    1. - ((morph - 0.25) / 0.3).clamp(0., 1.)
+}
+
+/// The veil over the card text (the mockup's fade): full until morph 0.35,
+/// gone at 0.65, smoothstep between.
+pub(crate) fn card_text_fade(morph: f32) -> f32 {
+    let t = ((morph - 0.35) / 0.3).clamp(0., 1.);
+    1. - t * t * (3. - 2. * t)
+}
+
+/// The card text column inside the page rect: its width, its offset from the
+/// page's left edge, and the full-size padding above the title. The desktop
+/// editor's measure (620) with the mockup's 122 px gutter offset; a phone's
+/// width less its padding.
+pub(crate) fn card_metrics(w: f32) -> (f32, f32, f32) {
+    let col_w = (w - 40.).clamp(240., 620.);
+    let col_off = ((w - col_w) / 2.).clamp(20., 122.);
+    let top_pad = if w >= 1000. { 56. } else { 32. };
+    (col_w, col_off, top_pad)
+}
 /// A note with this many relations or more is a hub: its label arrives at [`HUB_ZOOM`] and it stays at full ink while
 /// leaves thin to faint dots below [`NOTE_ZOOM`].
 const HUB_DEG: u16 = 4;
@@ -1218,6 +1309,86 @@ impl Scene {
             });
         }
         f.lines = f.edges.iter().filter(|e| e.vis).count();
+        // Graph zoom card (slice 3): past PAGE_ZOOM the target note opens from its own dot
+        // into its card, following the zoom (the approved mockup). The dot is not drawn (paint
+        // skips the target), its label and excerpt fade as it opens, and the rect joins the
+        // declutter below, so nothing sits under the card.
+        let zoom_card: Option<DrawCard> = if baseline {
+            None
+        } else {
+            p.zoom_card.as_ref().and_then(|cp| {
+                let z = p.cam.zoom;
+                if z <= PAGE_ZOOM {
+                    return None;
+                }
+                let target = match cp.target {
+                    Some(t)
+                        if self
+                            .nodes
+                            .get(t as usize)
+                            .is_some_and(|n| !n.loose && area_of(n).is_none()) =>
+                    {
+                        Some(t)
+                    }
+                    _ => f
+                        .nodes
+                        .iter()
+                        .filter(|d| !d.style.is_fold())
+                        .min_by(|a, b| {
+                            let da =
+                                (a.p[0] - cp.focus[0]).powi(2) + (a.p[1] - cp.focus[1]).powi(2);
+                            let db =
+                                (b.p[0] - cp.focus[0]).powi(2) + (b.p[1] - cp.focus[1]).powi(2);
+                            da.total_cmp(&db)
+                        })
+                        .map(|d| d.ix),
+                }?;
+                let n = &self.nodes[target as usize];
+                let (dot, r) = f.nodes.iter().find(|d| d.ix == target).map_or_else(
+                    || (sc(self.pos(target as usize)), radius(n.deg)),
+                    |d| (d.p, d.r),
+                );
+                let s = z / LAND_ZOOM;
+                let t = ((z - PAGE_ZOOM) / (LAND_ZOOM - PAGE_ZOOM)).clamp(0., 1.);
+                let m = morph_of(z);
+                let e = 1. - (1. - m) * (1. - m);
+                let d = (2. * r).max(1.);
+                let pg_h = h - cp.page_dy;
+                let cw = d.powf(1. - e) * (w * s).max(1.).powf(e);
+                let ch = d.powf(1. - e) * (pg_h * s).max(1.).powf(e);
+                let c = [
+                    dot[0] + (w / 2. - dot[0]) * t,
+                    dot[1] + ((cp.page_dy + pg_h / 2.) - dot[1]) * t,
+                ];
+                let rect = [
+                    c[0] - cw / 2.,
+                    c[1] - ch / 2.,
+                    c[0] + cw / 2.,
+                    c[1] + ch / 2.,
+                ];
+                let radius = ((d / 2.) + (10. - d / 2.) * (m / 0.6).clamp(0., 1.))
+                    .min(cw / 2.)
+                    .min(ch / 2.);
+                let (col_w, col_off, top_pad) = card_metrics(w);
+                let lerp = |a: f32, b: f32| a + (b - a) * e;
+                let pl = lerp(9f32.min(cw * 0.2), col_off * s);
+                let cs = s.min((cw - pl - 9.).max(1.) / col_w).max(0.01);
+                Some(DrawCard {
+                    node: target,
+                    rect,
+                    scale: s,
+                    text_origin: [
+                        rect[0] + pl - col_off * cs,
+                        rect[1] + lerp(7f32.min(ch * 0.2), top_pad * s) - top_pad * cs,
+                    ],
+                    text_scale: cs,
+                    morph: m,
+                    radius,
+                    fill_mix: (m / 0.35).clamp(0., 1.),
+                    text_fade: card_text_fade(m),
+                })
+            })
+        };
 
         // Labels, ranked: selected, its neighbours, the path, then by degree. One per 120 x 32 cell, at most 80.
         // G5: their stage sets how far each has arrived — a hub's label at HUB_ZOOM, every note's at NOTE_ZOOM, the
@@ -1294,9 +1465,15 @@ impl Scene {
                 _ if f.dim_t > 0.5 && !f.dim_keep.contains(&i) => LabelStyle::NoteDim,
                 _ => LabelStyle::Note,
             };
+            // The card's own label rides at the card's edge as the dot opens
+            // (the mockup), until its fade completes.
+            let lx = match &zoom_card {
+                Some(c) if c.node == i => c.rect[2] + 6.,
+                _ => dn.p[0] + dn.r + 5.,
+            };
             labels.push(DrawLabel {
                 text: short(&n.title),
-                p: [dn.p[0] + dn.r + 5., dn.p[1]],
+                p: [lx, dn.p[1]],
                 style,
                 scoped,
                 alpha: label_alpha(i),
@@ -1335,6 +1512,18 @@ impl Scene {
             occupied.push(card);
         }
 
+        if let Some(c) = &zoom_card {
+            occupied.push(c.rect);
+            let fade = card_label_fade(c.morph);
+            if fade < 1. {
+                for l in &mut f.labels {
+                    if l.node == Some(c.node) {
+                        l.alpha *= fade;
+                    }
+                }
+            }
+            f.card = zoom_card;
+        }
         declutter(&mut f.labels, w, h, &occupied, p.card);
         self.place_excerpts(&mut f, p, &occupied);
         f
@@ -1717,6 +1906,7 @@ mod tests {
             depth: Default::default(),
             card: None,
             excerpts: None,
+            zoom_card: None,
         }
     }
 
@@ -1801,6 +1991,7 @@ mod tests {
             depth: Default::default(),
             card: None,
             excerpts: None,
+            zoom_card: None,
         };
         let f = s.frame(&p);
         for n in &f.nodes {
@@ -2822,7 +3013,138 @@ mod tests {
         assert!(at(&p).iter().all(|a| *a == 0.5));
     }
 
+    fn card_params(zoom: f32, target: Option<u32>) -> Params<'static> {
+        let mut p = params(zoom);
+        p.zoom_card = Some(CardParams {
+            target,
+            focus: [500., 350.],
+            page_dy: 0.,
+        });
+        p
+    }
+
     #[test]
+    fn no_card_at_or_below_page_zoom() {
+        let s = ring_close(6, 0);
+        for z in [1., PAGE_ZOOM] {
+            assert!(
+                s.frame(&card_params(z, None)).card.is_none(),
+                "zoom {z} draws no card"
+            );
+        }
+    }
+
+    #[test]
+    fn the_card_opens_over_the_nearest_note_and_grows_to_the_page() {
+        let s = ring(6, 0);
+        let at = |zoom: f32| {
+            let mut p = card_params(zoom, None);
+            // Node 0 sits at (400, 0): centre it.
+            p.cam = Camera {
+                x: 400.,
+                y: 0.,
+                zoom,
+            };
+            s.frame(&p)
+        };
+        let c5 = at(5.).card.expect("a card past PAGE_ZOOM");
+        assert_eq!(c5.node, 0, "the note at the focus opens");
+        let w5 = c5.rect[2] - c5.rect[0];
+        let c8 = at(8.).card.expect("a card at 8");
+        let w8 = c8.rect[2] - c8.rect[0];
+        assert!(w8 > w5, "the card grows with the zoom: {w5} -> {w8}");
+        assert_eq!(c8.morph, 1., "the dot has finished opening by MORPH_ZOOM");
+        let c12 = at(LAND_ZOOM).card.expect("a card at landing zoom");
+        assert!(
+            (c12.rect[0]).abs() < 0.5
+                && (c12.rect[1]).abs() < 0.5
+                && (c12.rect[2] - 1000.).abs() < 0.5
+                && (c12.rect[3] - 700.).abs() < 0.5,
+            "at LAND_ZOOM the card is the whole page: {:?}",
+            c12.rect
+        );
+    }
+
+    #[test]
+    fn the_card_stays_with_its_sticky_note() {
+        let s = ring(6, 0);
+        let mut p = card_params(8., Some(3));
+        p.cam = Camera {
+            x: 400.,
+            y: 0.,
+            zoom: 8.,
+        };
+        assert_eq!(
+            s.frame(&p).card.expect("a card").node,
+            3,
+            "the sticky target wins over the nearest note"
+        );
+    }
+
+    #[test]
+    fn the_targets_label_fades_as_the_dot_opens() {
+        let s = ring(6, 0);
+        let label_at = |zoom: f32| {
+            let mut p = card_params(zoom, None);
+            p.cam = Camera {
+                x: 400.,
+                y: 0.,
+                zoom,
+            };
+            let f = s.frame(&p);
+            f.labels
+                .iter()
+                .find(|l| l.node == Some(0))
+                .map_or(0., |l| l.alpha)
+        };
+        assert_eq!(label_at(4.3), 1., "early in the morph the label stands");
+        assert_eq!(label_at(5.5), 0., "by morph .79 the label is gone");
+    }
+
+    #[test]
+    fn the_card_text_fade_follows_the_mockup_fade() {
+        let s = ring(6, 0);
+        let fade_at = |zoom: f32| {
+            let mut p = card_params(zoom, None);
+            p.cam = Camera {
+                x: 400.,
+                y: 0.,
+                zoom,
+            };
+            s.frame(&p).card.expect("a card").text_fade
+        };
+        assert_eq!(fade_at(4.3), 1., "before the fade window the veil is full");
+        let mid = fade_at(5.);
+        assert!(
+            mid > 0.2 && mid < 0.32,
+            "mid-fade at morph .55 the veil is mostly lifted: {mid}"
+        );
+        assert_eq!(fade_at(6.), 0., "from morph .65 the veil is gone");
+        assert_eq!(fade_at(8.), 0.);
+    }
+
+    #[test]
+    fn the_card_page_rect_sits_under_the_chips_row() {
+        let s = ring(6, 0);
+        let mut p = card_params(LAND_ZOOM, None);
+        p.cam = Camera {
+            x: 400.,
+            y: 0.,
+            zoom: LAND_ZOOM,
+        };
+        p.zoom_card.as_mut().expect("card params").page_dy = -36.;
+        let c = s.frame(&p).card.expect("a card at landing zoom");
+        assert!(
+            (c.rect[0]).abs() < 0.5
+                && (c.rect[1] + 36.).abs() < 0.5
+                && (c.rect[2] - 1000.).abs() < 0.5
+                && (c.rect[3] - 700.).abs() < 0.5,
+            "at scale 1 the card is the editor pane, chips row included: {:?}",
+            c.rect
+        );
+    }
+    #[test]
+
     fn no_more_than_twelve_excerpts() {
         let s = ring_close(30, 1);
         let ready = excerpt_ready(&(0..30).collect::<Vec<_>>(), 1.);

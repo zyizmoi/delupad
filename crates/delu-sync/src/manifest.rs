@@ -32,14 +32,14 @@ pub enum ManifestError {
 /// Reads only `"v"` first (review M5): a newer format that drops a
 /// required field must still report `UnknownVersion`, not `Json`.
 fn check_version(bytes: &[u8]) -> Result<(), ManifestError> {
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| ManifestError::Json)?;
-    let v = value
-        .get("v")
-        .and_then(Value::as_u64)
-        .ok_or(ManifestError::Json)?;
-    if v != u64::from(MANIFEST_VERSION) {
+    #[derive(serde::Deserialize)]
+    struct VersionOnly {
+        v: u64,
+    }
+    let only: VersionOnly = serde_json::from_slice(bytes).map_err(|_| ManifestError::Json)?;
+    if only.v != u64::from(MANIFEST_VERSION) {
         return Err(ManifestError::UnknownVersion(
-            u32::try_from(v).unwrap_or(u32::MAX),
+            u32::try_from(only.v).unwrap_or(u32::MAX),
         ));
     }
     Ok(())
@@ -113,6 +113,11 @@ pub struct SnapshotManifest {
     pub device: String,
     /// Writer device name (shown in conflicts).
     pub device_name: String,
+    /// Head manifest ids this snapshot replaces (empty only for the
+    /// creation snapshot). Naming them keeps the graph single-headed at
+    /// a snapshot instead of forking it (§7.4 revision).
+    #[serde(default)]
+    pub parents: Vec<String>,
     /// Full path → entry map.
     pub files: BTreeMap<String, ManifestEntry>,
     /// Full device roster (the list rotation wraps go to, §7.2).
@@ -196,6 +201,7 @@ mod tests {
             at: 1_700_000_000_000,
             device: "AAAAAAAAAAAAAAAAAAAAAA".into(),
             device_name: "Laptop".into(),
+            parents: Vec::new(),
             files: BTreeMap::from([(
                 "Essays/Plan.md".into(),
                 ManifestEntry::from_chunks(&[BlobId::from_bytes([3; 16])], b"# Plan\n"),

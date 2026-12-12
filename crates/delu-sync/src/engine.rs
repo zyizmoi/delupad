@@ -1,0 +1,3248 @@
+//! The Delu Sync engine (§7.4, §7.6, round-transaction revision): one sync
+//! round is resend-pending, pull (fetch feed, fold graph, resolve heads,
+//! plan, apply), a pull commit, then push (journaled uploads, one delta
+//! or snapshot manifest as the commit point) and a push commit. A failed
+//! or stopped push never records unpushed state as synced or as a merge
+//! base, and a retry never resends a stale manifest or doubles a
+//! conflict copy.
+//!
+//! Pure logic over ports: local files through [`Vault`], durable engine
+//! state through [`SyncStateStore`], HTTP through [`HttpClient`] (via the
+//! slice-3 [`Client`] signed-call path), keys through `SecretStore` (via
+//! the session), time through [`Clock`], randomness through
+//! [`RandomSource`]. History snapshots are delegated to a
+//! [`HistoryHook`] that returns `Result`: the engine reads and
+//! hash-checks the current bytes at apply time, calls the hook with
+//! exactly those bytes, and only then runs the conditional write —
+//! a refused hook or failed check leaves the file untouched (§7.6).
+//! Triggers, debounce and background flush are app glue (later
+//! slices).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use delu_crypt::{BlobId, Kind, content_hash, device_fingerprint_text};
+use delu_ports::{
+    Clock, HttpClient, HttpMethod, PortError, RandomSource, SecretStore, SyncStateStore, Vault,
+    VaultPath,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::client::{Client, ClientConfig, ClientError, VaultSession, own_roster_entry};
+use crate::graph::{
+    FoldedGraph, GraphManifest, fold, merge_head_entries, reachable_from, snapshot_at,
+};
+use crate::manifest::{DeltaManifest, ManifestEntry, ManifestError, RosterEntry, SnapshotManifest};
+use crate::planner::{
+    FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, Side,
+    TextLoader, plan_paths,
+};
+
+/// Why a sync round failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum EngineError {
+    /// A client ceremony/transport call failed.
+    #[error(transparent)]
+    Client(#[from] ClientError),
+    /// A port call failed.
+    #[error(transparent)]
+    Port(#[from] PortError),
+    /// A manifest would not decode.
+    #[error(transparent)]
+    Manifest(#[from] ManifestError),
+    /// Envelope decryption or a cipher operation failed.
+    #[error(transparent)]
+    Crypto(#[from] delu_crypt::Error),
+    /// The manifest graph is malformed or incomplete.
+    #[error(transparent)]
+    Graph(#[from] crate::graph::GraphError),
+    /// Content planning failed (a JSONL log that will not union).
+    #[error(transparent)]
+    Planner(#[from] PlannerError),
+    /// The pinned head is not reachable from the presented history: the
+    /// server may have rolled back (§7.4). Nothing was applied.
+    #[error("the server history no longer contains the pinned head; refusing to apply it")]
+    Rollback,
+    /// Fetched blob bytes do not hash to their manifest entry.
+    #[error("blob content hash mismatch for {path}")]
+    BlobHashMismatch {
+        /// The path whose entry mismatched.
+        path: String,
+    },
+    /// Stored engine state is malformed.
+    #[error("sync state is malformed")]
+    BadState,
+}
+
+/// Hooks the engine calls when a local overwrite or delete has passed
+/// its hash guard, so the previous content can become a local
+/// version-history snapshot. `old_bytes` are the exact on-disk bytes
+/// the guard hashed, read at apply time — implementations must use
+/// them, not re-read the file. The app wires this to `delu-doc`'s
+/// versions store (the one owner of stamps and pruning — "another
+/// device wrote it" forces a snapshot); tests use a recording double.
+/// Returning `Err` skips the path dirty, untouched: the engine calls
+/// the hook after its hash check and before the conditional write.
+pub trait HistoryHook {
+    /// Called before `path`'s current content is replaced, with the exact bytes the hash check verified.
+    ///
+    /// # Errors
+    /// Returning `Err` skips the path dirty, untouched.
+    fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String>;
+    /// Called before `path` is deleted, with the exact bytes the hash check verified.
+    ///
+    /// # Errors
+    /// Returning `Err` skips the path dirty, untouched.
+    fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String>;
+}
+
+/// A history hook that does nothing (tests and headless runs).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopHistory;
+
+impl HistoryHook for NoopHistory {
+    fn before_overwrite(&mut self, _path: &str, _old_bytes: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+    fn before_remove(&mut self, _path: &str, _old_bytes: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// One locally indexed file (stat-skip: unchanged size+mtime means the
+/// recorded hash stands and the file is not re-read, §7.4 bounded work).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalIndex {
+    /// Hex SHA-256 of the content at index time.
+    pub hash: String,
+    /// Size in bytes at index time.
+    pub size: u64,
+    /// Modification time (Unix ms) at index time.
+    pub modified_ms: i64,
+}
+
+/// Persisted per-vault engine state (`state/<vault>` in the state store).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SyncState {
+    /// State layout version (RC2, decision 4): base texts are keyed by
+    /// content hash from version 2 on. An older/absent version is
+    /// treated as absent state (a fresh first sync); nothing shipped,
+    /// so there is no migration.
+    #[serde(default)]
+    pub version: u32,
+    /// Change-feed cursor, stored verbatim (§7.4: opaque to clients).
+    pub cursor: String,
+    /// Pinned head manifest id (rollback detection, §7.4).
+    pub head: Option<String>,
+    /// Last-synced snapshot map (the merge base).
+    pub snapshot: BTreeMap<String, ManifestEntry>,
+    /// Roster from the newest snapshot manifest folded.
+    pub roster: Vec<RosterEntry>,
+    /// Highest key epoch seen.
+    pub epoch: u16,
+    /// Deltas since the last snapshot (snapshot trigger, §7.4).
+    pub since_snapshot: usize,
+    /// Every manifest blob id ever folded (sealed store keys).
+    pub manifest_ids: Vec<String>,
+    /// Local file index for stat-skip scans.
+    #[serde(default)]
+    pub local_index: BTreeMap<String, LocalIndex>,
+    /// When the last local scan started (racy-timestamp guard, §7.4 revision).
+    #[serde(default)]
+    pub last_scan_ms: i64,
+}
+
+impl Default for SyncState {
+    fn default() -> Self {
+        Self {
+            version: STATE_VERSION,
+            cursor: "0".into(),
+            head: None,
+            snapshot: BTreeMap::new(),
+            roster: Vec::new(),
+            epoch: 0,
+            since_snapshot: 0,
+            manifest_ids: Vec::new(),
+            local_index: BTreeMap::new(),
+            last_scan_ms: 0,
+        }
+    }
+}
+
+/// One journalised upload (`journal/<vault>`), saved before the first
+/// chunk PUT and after every chunk acknowledgement.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JournalUpload {
+    /// Path being uploaded.
+    pub path: String,
+    /// Hex SHA-256 of the plaintext.
+    pub hash: String,
+    /// Blob ids sealed for its chunks, in order.
+    pub blob_ids: Vec<String>,
+    /// Per-chunk acknowledgement flags, aligned with `blob_ids`.
+    pub done_chunks: Vec<bool>,
+}
+
+/// The upload/apply journal mirror (RC6, decision 1): durable state is
+/// an append-only log of small [`JournalRecord`]s (`journal/<vault>/log/<n>`
+/// plus a `journal/<vault>/seq` counter), replayed into this mirror at
+/// round start and compacted whenever the full state is saved. The old
+/// whole-journal key is no longer read; in-flight uploads simply
+/// restart under fresh ids (safe: nothing has shipped).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UploadJournal {
+    /// Data uploads in flight or done-not-yet-committed.
+    pub uploads: Vec<JournalUpload>,
+    /// Sealed manifest blob id awaiting (re)send, when one is prepared.
+    pub sealed_manifest: Option<String>,
+    /// Per-path apply intents (round transaction): recorded before
+    /// writing a path, committed per path, resumed after a crash.
+    #[serde(default)]
+    pub apply_intents: Vec<ApplyIntent>,
+    /// Next journal sequence number (mirror only, never serialized).
+    #[serde(skip)]
+    pub seq: u64,
+    /// Base entries established by commit records, replayed onto the
+    /// loaded base at round start (FM1; mirror only, cleared when the
+    /// journal compacts after a state save that includes them).
+    #[serde(skip)]
+    pub committed_bases: Vec<(String, Option<ManifestEntry>)>,
+    /// First live journal sequence (compaction start marker, FM3;
+    /// mirror only, never serialized).
+    #[serde(skip)]
+    pub base: u64,
+}
+
+/// One durable journal record (RC6 append-only journal): one small
+/// record per intent, commit, upload start/progress, or sealed manifest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+enum JournalRecord {
+    /// An apply intent, recorded before the path is written.
+    Intent(ApplyIntent),
+    /// A per-path commit: base text stored, path applied as one unit.
+    /// `entry` is the base entry the commit establishes (none for a
+    /// delete commit), replayed onto the base after a kill (FM1).
+    Commit {
+        /// The committed path.
+        path: String,
+        /// The base entry established by the commit, if any.
+        entry: Option<ManifestEntry>,
+    },
+    /// An intent dropped without committing (refused or superseded).
+    DropIntent {
+        /// The dropped path.
+        path: String,
+    },
+    /// An upload entry (start, or progress after a chunk ack).
+    Upload(JournalUpload),
+    /// A sealed manifest prepared and about to be PUT.
+    Sealed {
+        /// Its blob id.
+        blob: String,
+    },
+}
+
+impl UploadJournal {
+    /// Applies one replayed (or freshly appended) record to the mirror.
+    fn apply_record(&mut self, record: JournalRecord) {
+        match record {
+            JournalRecord::Intent(intent) => {
+                self.apply_intents.retain(|i| i.path != intent.path);
+                self.apply_intents.push(intent);
+            }
+            JournalRecord::Commit { path, entry } => {
+                if let Some(intent) = self.apply_intents.iter_mut().find(|i| i.path == path) {
+                    intent.committed = true;
+                }
+                self.committed_bases.push((path, entry));
+            }
+            JournalRecord::DropIntent { path } => {
+                self.apply_intents.retain(|i| i.path != path);
+            }
+            JournalRecord::Upload(upload) => {
+                match self
+                    .uploads
+                    .iter_mut()
+                    .find(|u| u.path == upload.path && u.hash == upload.hash)
+                {
+                    Some(existing) => *existing = upload,
+                    None => self.uploads.push(upload),
+                }
+            }
+            JournalRecord::Sealed { blob } => {
+                self.sealed_manifest = Some(blob);
+            }
+        }
+    }
+}
+/// One in-flight apply intent: the resulting content hash the file will
+/// have (empty for a delete), the conflict-copy path when planned, the
+/// remote entry the plan was made against, and the copy's content hash
+/// (RC3). An intent is honoured only against that exact remote entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyIntent {
+    /// The path being applied.
+    pub path: String,
+    /// Hash the file will have after the write (empty for a delete).
+    pub hash: String,
+    /// Conflict-copy path written beside it, when planned.
+    pub copy_path: Option<String>,
+    /// Remote entry the plan was made against (none for a delete).
+    #[serde(default)]
+    pub remote: Option<ManifestEntry>,
+    /// Content hash the conflict copy will have, when planned.
+    #[serde(default)]
+    pub copy_hash: Option<String>,
+    /// The per-path commit record reached the journal (in-memory replay
+    /// flag; the commit record itself is what makes it durable).
+    #[serde(default)]
+    pub committed: bool,
+}
+
+/// One conflict the round produced, for the status line / merge view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictRecord {
+    /// The path.
+    pub path: String,
+    /// What happened.
+    pub kind: PlannedConflict,
+    /// Conflict-copy path written beside it, when one was.
+    pub copy_path: Option<String>,
+}
+
+/// Why a path was skipped this round (FM4): the status line can tell
+/// "retry later" from "this file never syncs".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SkipReason {
+    /// The file changed during the round (hash guard or history-hook
+    /// refusal): left dirty, retried next round.
+    ChangedDuringRound,
+    /// Entry bytes failed size, chunk-count, or hash checks: this
+    /// entry never syncs as-is.
+    BadEntry,
+    /// An unknown envelope/manifest/data version was met (the push
+    /// also stops, §7.3).
+    UnknownVersion,
+    /// The path itself cannot be written here (refused by the vault
+    /// port): skipped with this reason, round continues (FI5).
+    UnwritablePath,
+}
+
+/// One skipped path with its reason (FM4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkipRecord {
+    /// The skipped path.
+    pub path: String,
+    /// Why it was skipped.
+    pub reason: SkipReason,
+}
+
+/// Records one skipped path in both report lists (FM4).
+fn record_skip(
+    skipped_dirty: &mut Vec<String>,
+    skip_reasons: &mut Vec<SkipRecord>,
+    path: &str,
+    reason: SkipReason,
+) {
+    skipped_dirty.push(path.to_string());
+    skip_reasons.push(SkipRecord {
+        path: path.to_string(),
+        reason,
+    });
+}
+/// What one sync round did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RoundReport {
+    /// Change-feed rows processed this round.
+    pub pulled: usize,
+    /// The manifest this round published (or resent), when it published.
+    pub published: Option<BlobId>,
+    /// Conflicts from the merge planner.
+    pub conflicts: Vec<ConflictRecord>,
+    /// Paths skipped because they changed while applying (left dirty).
+    pub skipped_dirty: Vec<String>,
+    /// Every skipped path with why it was skipped (FM4).
+    pub skip_reasons: Vec<SkipRecord>,
+    /// An unknown envelope/manifest version stopped the push (§7.3).
+    pub stopped_unknown_version: bool,
+    /// A sealed manifest is still pending resend (the server refused
+    /// the resend): the pull committed, nothing was published, and the
+    /// status line can show the pending push (RC7, decision 6).
+    pub pending_push: bool,
+    /// Head after the round.
+    pub head: Option<BlobId>,
+}
+
+/// The §1 synced set: everything except the never-synced rows. Paths are
+/// vault-relative with `/` separators.
+#[must_use]
+pub fn is_synced(path: &str) -> bool {
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments.iter().any(|seg| seg.starts_with(".delu-tmp-")) {
+        return false;
+    }
+    // A `.git` segment at any depth is outside the synced set (§1, RC7).
+    if segments.contains(&".git") {
+        return false;
+    }
+    if path.starts_with(".assets/thumbs/") {
+        return false;
+    }
+    if let Some(rest) = path.strip_prefix(".delu/library/") {
+        if matches!(
+            rest,
+            "index.json" | "settings.json" | ".lock" | "index.json.bak"
+        ) {
+            return false;
+        }
+        if rest.starts_with("history/")
+            || rest.starts_with("history-trash/")
+            || rest.starts_with("moving/")
+            || rest.starts_with("removed-assets/")
+            || rest.starts_with("local/")
+            || rest.starts_with("before-folders-")
+            || rest.starts_with("migration.json")
+        {
+            return false;
+        }
+        if rest
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.contains(".corrupt-"))
+        {
+            return false;
+        }
+        if let Some(meta_rest) = rest.strip_prefix("meta/")
+            && (meta_rest.contains(".tmp/") || rest.ends_with(".json.single"))
+        {
+            return false;
+        }
+        if rest.starts_with("trash/index.json") {
+            return false;
+        }
+    }
+    true
+}
+
+fn state_key(vault: delu_crypt::VaultId) -> String {
+    format!("state/{vault}")
+}
+
+fn scan_key(vault: delu_crypt::VaultId) -> String {
+    format!("scan/{vault}")
+}
+
+fn journal_seq_key(vault: delu_crypt::VaultId) -> String {
+    format!("journal/{vault}/seq")
+}
+
+fn journal_log_key(vault: delu_crypt::VaultId, seq: u64) -> String {
+    format!("journal/{vault}/log/{seq:020}")
+}
+
+fn journal_base_key(vault: delu_crypt::VaultId) -> String {
+    format!("journal/{vault}/base")
+}
+
+fn sealed_key(vault: delu_crypt::VaultId, blob: &str) -> String {
+    format!("sealed/{vault}/{blob}")
+}
+
+/// Base-text store key, by content hash (RC2): a base text cannot sit
+/// under the wrong entry, and reads verify the hash before use.
+fn base_key(vault: delu_crypt::VaultId, entry_hash: &str) -> String {
+    format!("base/{vault}/{entry_hash}")
+}
+
+/// Largest file the engine will materialize from manifest chunks (1 GiB).
+const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+/// Chunk size for uploads (1 MiB, §7.4).
+const CHUNK_BYTES: usize = 1024 * 1024;
+/// Most chunks an entry may list (1 GiB at 1 MiB chunks, §7.4 RC7): an
+/// entry over the cap is refused for its path before fetching.
+const MAX_CHUNKS: usize = 1024;
+/// Snapshot trigger: deltas since the last snapshot (§7.4).
+const SNAPSHOT_AFTER_DELTAS: usize = 100;
+
+/// Per-round cap on frontier-walk fetches (I3): past it the fold falls
+/// into the gap refold instead of walking further this round.
+const REFETCH_WALK_CAP: usize = 512;
+
+/// Current persisted-state layout version (see [`SyncState::version`]).
+pub const STATE_VERSION: u32 = 2;
+
+/// Outcome of a refetch batch (prune design A, P4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefetchOutcome {
+    /// Number of manifests fetched and stored.
+    Fetched(usize),
+    /// The server does not hold a named manifest (404): gap rule.
+    Gap,
+}
+
+/// The sync engine: one device's round trips against one vault.
+pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> {
+    http: &'a dyn HttpClient,
+    secrets: &'a dyn SecretStore,
+    vault: &'a V,
+    state_store: &'a dyn SyncStateStore,
+    clock: &'a dyn Clock,
+    rng: &'a mut R,
+    history: H,
+    config: ClientConfig,
+    session: VaultSession,
+    read_only: bool,
+    blob_cache: HashMap<BlobId, Vec<u8>>,
+    /// Any file was read-for-hash during the latest scan (FM12: the
+    /// scan timestamp is persisted only then, so settled idle rounds
+    /// write nothing).
+    scan_rehashed: bool,
+}
+
+impl<'a, V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'a, V, R, H> {
+    /// Builds an engine for an enrolled session. `read_only` is the §2
+    /// data-epoch input: pull and apply still run, nothing is pushed.
+    // Reason: every port and the session are required inputs; a builder would only hide them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        http: &'a dyn HttpClient,
+        secrets: &'a dyn SecretStore,
+        vault: &'a V,
+        state_store: &'a dyn SyncStateStore,
+        clock: &'a dyn Clock,
+        rng: &'a mut R,
+        history: H,
+        config: ClientConfig,
+        session: VaultSession,
+        read_only: bool,
+    ) -> Self {
+        Self {
+            http,
+            secrets,
+            vault,
+            state_store,
+            clock,
+            rng,
+            history,
+            config,
+            session,
+            read_only,
+            blob_cache: HashMap::new(),
+            scan_rehashed: false,
+        }
+    }
+
+    /// The session this engine works for.
+    #[must_use]
+    pub fn session(&self) -> &VaultSession {
+        &self.session
+    }
+
+    fn client(&mut self) -> Result<Client<'_, R>, EngineError> {
+        Ok(Client::try_new(
+            self.http,
+            self.secrets,
+            self.clock,
+            self.config.clone(),
+            self.rng,
+        )?)
+    }
+
+    async fn load_state(&self) -> Result<SyncState, EngineError> {
+        let mut state = match self
+            .state_store
+            .get(&state_key(self.session.vault_id))
+            .await?
+        {
+            Some(bytes) => {
+                let state: SyncState =
+                    serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState)?;
+                // Older layout (RC2 decision 4): treated as absent, a
+                // fresh first sync. Nothing has shipped; no migration.
+                // A NEWER build's state (FM9) is refused, never
+                // overwritten by this older build.
+                match state.version.cmp(&STATE_VERSION) {
+                    std::cmp::Ordering::Greater => Err(EngineError::BadState),
+                    std::cmp::Ordering::Equal => Ok(state),
+                    std::cmp::Ordering::Less => Ok(SyncState::default()),
+                }
+            }
+            None => Ok(SyncState::default()),
+        }?;
+        // FM12: the scan timestamp also lives under its own key, so an
+        // idle round can advance it without rewriting the full state.
+        if let Ok(Some(bytes)) = self.state_store.get(&scan_key(self.session.vault_id)).await
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && let Ok(scan_ms) = text.trim().parse::<i64>()
+        {
+            state.last_scan_ms = state.last_scan_ms.max(scan_ms);
+        }
+        Ok(state)
+    }
+
+    /// Saves the full state, skipping the write when nothing but the
+    /// scan timestamp changed (RC6: idle rounds write nothing).
+    async fn save_state(&mut self, state: &SyncState) -> Result<(), EngineError> {
+        // FM12: persist an advanced scan timestamp under its own key
+        // when this round rehashed files, even when the full state is
+        // unchanged (settled idle rounds write nothing).
+        if self.scan_rehashed && state.last_scan_ms > 0 {
+            let stored_scan = match self.state_store.get(&scan_key(self.session.vault_id)).await {
+                Ok(Some(bytes)) => std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<i64>().ok())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            if state.last_scan_ms > stored_scan {
+                self.state_store
+                    .put(
+                        &scan_key(self.session.vault_id),
+                        state.last_scan_ms.to_string().as_bytes(),
+                    )
+                    .await?;
+                self.scan_rehashed = false;
+            }
+        }
+        let bytes = serde_json::to_vec(state).map_err(|_| EngineError::BadState)?;
+        if let Some(existing) = self
+            .state_store
+            .get(&state_key(self.session.vault_id))
+            .await?
+            && let Ok(mut previous) = serde_json::from_slice::<SyncState>(&existing)
+        {
+            let mut current = state.clone();
+            previous.last_scan_ms = 0;
+            current.last_scan_ms = 0;
+            if previous == current {
+                return Ok(());
+            }
+        }
+        self.state_store
+            .put(&state_key(self.session.vault_id), &bytes)
+            .await?;
+        Ok(())
+    }
+
+    /// Saves state, then compacts the journal to its live records
+    /// (decision 1: kill safety rides on the journal between saves).
+    async fn save_state_and_compact(
+        &mut self,
+        state: &SyncState,
+        journal: &mut UploadJournal,
+    ) -> Result<(), EngineError> {
+        self.save_state(state).await?;
+        self.compact_journal(journal).await
+    }
+
+    /// Replays the append-only journal into its mirror (RC6).
+    async fn load_journal(&self) -> Result<UploadJournal, EngineError> {
+        let mut mirror = UploadJournal::default();
+        // FM2: the journal is advisory — a bad counter or unparseable
+        // record is dropped and the round replans, never a permanent
+        // "sync state is malformed" loop. (A torn tail sits above the
+        // counter by construction; damage below it is skipped here.)
+        let counter = match self
+            .state_store
+            .get(&journal_seq_key(self.session.vault_id))
+            .await?
+        {
+            Some(bytes) => std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|text| text.trim().parse::<u64>().ok())
+                .unwrap_or(0),
+            None => 0,
+        };
+        let base = match self
+            .state_store
+            .get(&journal_base_key(self.session.vault_id))
+            .await?
+        {
+            Some(bytes) => std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|text| text.trim().parse::<u64>().ok())
+                .unwrap_or(0),
+            None => 0,
+        }
+        .min(counter);
+        for seq in base..counter {
+            let Some(bytes) = self
+                .state_store
+                .get(&journal_log_key(self.session.vault_id, seq))
+                .await?
+            else {
+                continue;
+            };
+            if let Ok(record) = serde_json::from_slice::<JournalRecord>(&bytes) {
+                mirror.apply_record(record);
+            }
+        }
+        mirror.base = base;
+        mirror.seq = counter;
+        Ok(mirror)
+    }
+
+    /// Appends one small record to the journal and mirrors it (RC6):
+    /// the record lands at `seq`, then the counter advances past it. A
+    /// crash between the two leaves an orphan the replay ignores.
+    async fn append_journal(
+        &self,
+        journal: &mut UploadJournal,
+        record: JournalRecord,
+    ) -> Result<(), EngineError> {
+        let bytes = serde_json::to_vec(&record).map_err(|_| EngineError::BadState)?;
+        let seq = journal.seq;
+        self.state_store
+            .put(&journal_log_key(self.session.vault_id, seq), &bytes)
+            .await?;
+        journal.apply_record(record);
+        journal.seq = seq + 1;
+        self.state_store
+            .put(
+                &journal_seq_key(self.session.vault_id),
+                journal.seq.to_string().as_bytes(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Compacts the journal after a state save (RC6, decision 1; FM3
+    /// crash-safe order): live records (open intents, in-flight
+    /// uploads, a pending sealed manifest) are appended at fresh
+    /// sequence numbers first, then the start marker (`base`) moves
+    /// past the old range, then the old keys are deleted. A crash in
+    /// any window replays a consistent range: old records plus any
+    /// appended live duplicates (replay is idempotent), or live
+    /// records only — a pending sealed manifest is never lost.
+    async fn compact_journal(&self, journal: &mut UploadJournal) -> Result<(), EngineError> {
+        let live_intents: Vec<ApplyIntent> = journal
+            .apply_intents
+            .iter()
+            .filter(|intent| !intent.committed)
+            .cloned()
+            .collect();
+        let live_uploads = journal.uploads.clone();
+        let live_sealed = journal.sealed_manifest.clone();
+        let old_base = journal.base;
+        let old_end = journal.seq;
+        if old_end == old_base
+            && live_intents.is_empty()
+            && live_uploads.is_empty()
+            && live_sealed.is_none()
+        {
+            return Ok(());
+        }
+        for intent in &live_intents {
+            self.append_journal(journal, JournalRecord::Intent(intent.clone()))
+                .await?;
+        }
+        for upload in &live_uploads {
+            self.append_journal(journal, JournalRecord::Upload(upload.clone()))
+                .await?;
+        }
+        if let Some(blob) = &live_sealed {
+            self.append_journal(journal, JournalRecord::Sealed { blob: blob.clone() })
+                .await?;
+        }
+        journal.apply_intents.retain(|intent| !intent.committed);
+        self.state_store
+            .put(
+                &journal_base_key(self.session.vault_id),
+                old_end.to_string().as_bytes(),
+            )
+            .await?;
+        journal.base = old_end;
+        journal.committed_bases.clear();
+        for seq in old_base..old_end {
+            self.state_store
+                .delete(&journal_log_key(self.session.vault_id, seq))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// One signed GET; success body bytes, server refusals as `ClientError`.
+    async fn signed_get(&mut self, path: &str) -> Result<Vec<u8>, EngineError> {
+        let identity = self.session.identity.cloned();
+        let response = self
+            .client()?
+            .call_for_engine(HttpMethod::Get, path, b"", Some(&identity), false)
+            .await?;
+        Ok(response.body)
+    }
+
+    /// One signed PUT of envelope bytes.
+    async fn signed_put(&mut self, path: &str, body: &[u8]) -> Result<(), EngineError> {
+        let identity = self.session.identity.cloned();
+        self.client()?
+            .call_for_engine(HttpMethod::Put, path, body, Some(&identity), false)
+            .await?;
+        Ok(())
+    }
+
+    /// Fetches, decrypts and returns one blob's plaintext (cached per round).
+    async fn fetch_blob_plain(
+        &mut self,
+        blob_id: BlobId,
+        expected: Kind,
+    ) -> Result<Vec<u8>, EngineError> {
+        if let Some(bytes) = self.blob_cache.get(&blob_id) {
+            let opened = delu_crypt::open(
+                self.session.vault_key.as_bytes(),
+                expected,
+                self.session.vault_id,
+                blob_id,
+                bytes,
+            )?;
+            return Ok(opened.plaintext.to_vec());
+        }
+        let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+        let bytes = self.signed_get(&path).await?;
+        let opened = delu_crypt::open(
+            self.session.vault_key.as_bytes(),
+            expected,
+            self.session.vault_id,
+            blob_id,
+            &bytes,
+        )?;
+        self.blob_cache.insert(blob_id, bytes);
+        Ok(opened.plaintext.to_vec())
+    }
+
+    /// Fetches a manifest entry's full plaintext, verifying size and hash.
+    async fn fetch_entry_text(
+        &mut self,
+        path: &str,
+        entry: &crate::manifest::ManifestEntry,
+    ) -> Result<Vec<u8>, EngineError> {
+        if entry.sz > MAX_FILE_BYTES || entry.b.len() > MAX_CHUNKS {
+            return Err(EngineError::BadState);
+        }
+        let mut plain = Vec::new();
+        for (index, chunk) in entry.b.iter().enumerate() {
+            let blob_id: BlobId = chunk.parse().map_err(|_| EngineError::BadState)?;
+            let part = self.fetch_blob_plain(blob_id, Kind::DataBlob).await?;
+            plain.extend_from_slice(&part);
+            // Streaming bound (RC7/RM5): stop fetching once the running
+            // length reaches `sz` with chunks still listed, or passes
+            // it — a lying entry costs its path, never the round, and
+            // no allocation is sized from `sz` alone.
+            if plain.len() as u64 >= entry.sz && index + 1 < entry.b.len() {
+                return Err(EngineError::BadState);
+            }
+            if plain.len() as u64 > entry.sz {
+                return Err(EngineError::BadState);
+            }
+        }
+        if u64::try_from(plain.len()).unwrap_or(u64::MAX) != entry.sz
+            || content_hash(&plain).to_string() != entry.h
+        {
+            return Err(EngineError::BlobHashMismatch {
+                path: path.to_string(),
+            });
+        }
+        Ok(plain)
+    }
+
+    /// Stored base text for one entry hash, verified against that hash.
+    /// A mismatch is a lost base (`None`), never invented text (RC2).
+    async fn base_text(&self, entry_hash: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        match self
+            .state_store
+            .get(&base_key(self.session.vault_id, entry_hash))
+            .await?
+        {
+            Some(bytes) if content_hash(&bytes).to_string() == entry_hash => Ok(Some(bytes)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Stores a base text inside a commit (RC2): only bytes hashing to
+    /// `entry_hash` are stored, keyed by that hash; an unchanged copy is
+    /// not rewritten. Callers pass bytes from a published/applied entry.
+    async fn store_base_text(&self, entry_hash: &str, bytes: &[u8]) -> Result<(), EngineError> {
+        if content_hash(bytes).to_string() != entry_hash {
+            return Ok(());
+        }
+        if let Ok(Some(existing)) = self.base_text(entry_hash).await
+            && existing == bytes
+        {
+            return Ok(());
+        }
+        self.state_store
+            .put(&base_key(self.session.vault_id, entry_hash), bytes)
+            .await?;
+        Ok(())
+    }
+
+    /// Drops a base text whose entry left the base (RC2 commit cleanup).
+    async fn delete_base_text(&self, entry_hash: &str) -> Result<(), EngineError> {
+        self.state_store
+            .delete(&base_key(self.session.vault_id, entry_hash))
+            .await?;
+        Ok(())
+    }
+
+    /// Drops a base text only when no remaining base entry references
+    /// its hash (FM6): two paths with identical content share one
+    /// record, so one path leaving the base must not delete the
+    /// other's copy.
+    async fn delete_base_text_unref(
+        &self,
+        entry_hash: &str,
+        base: &BTreeMap<String, ManifestEntry>,
+        except: Option<&str>,
+    ) -> Result<(), EngineError> {
+        if base
+            .iter()
+            .any(|(p, e)| Some(p.as_str()) != except && e.h == entry_hash)
+        {
+            return Ok(());
+        }
+        self.delete_base_text(entry_hash).await
+    }
+}
+
+/// One locally scanned file: only its content hash is retained (RC6);
+/// bytes are read on demand, one file at a time, never held whole-vault.
+struct LocalFile {
+    hash: String,
+}
+
+/// Text loader backed by a pre-fetched map (both-changed paths only).
+struct MapTextLoader {
+    texts: HashMap<(Side, String), String>,
+}
+
+impl MapTextLoader {
+    fn insert(&mut self, side: Side, path: &str, text: String) {
+        self.texts.insert((side, path.to_string()), text);
+    }
+}
+
+impl TextLoader for MapTextLoader {
+    fn text(&self, side: Side, path: &str) -> Option<String> {
+        self.texts.get(&(side, path.to_string())).cloned()
+    }
+}
+
+fn placeholder_entry(text: &str) -> ManifestEntry {
+    ManifestEntry {
+        b: Vec::new(),
+        sz: u64::try_from(text.len()).unwrap_or(u64::MAX),
+        h: content_hash(text.as_bytes()).to_string(),
+        extra: serde_json::Map::new(),
+    }
+}
+
+/// Whether two optional remote entries are the same entry for apply
+/// purposes (chunk list, size and content hash — RC3 intent matching).
+fn entries_match(a: Option<&ManifestEntry>, b: Option<&ManifestEntry>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x.b == y.b && x.sz == y.sz && x.h == y.h,
+        _ => false,
+    }
+}
+
+/// The change a resent manifest itself carries (FI4): for a delta its
+/// upserts/deletes; for a snapshot, its difference from the
+/// entry-merge of its parents' snapshots. Applying only this to the
+/// current base never regresses pull-committed intervening changes.
+fn resent_delta(
+    graph: &BTreeMap<String, GraphManifest>,
+    node: &GraphManifest,
+) -> Result<(BTreeMap<String, ManifestEntry>, Vec<String>), EngineError> {
+    if let Some(snapshot) = &node.snapshot {
+        let parent_map = crate::graph::entry_merge_snapshot(graph, &node.parents)?;
+        let mut upserts = BTreeMap::new();
+        for (path, entry) in &snapshot.files {
+            let same = parent_map
+                .get(path)
+                .is_some_and(|old| old.b == entry.b && old.sz == entry.sz && old.h == entry.h);
+            if !same {
+                upserts.insert(path.clone(), entry.clone());
+            }
+        }
+        let deletes = parent_map
+            .keys()
+            .filter(|path| !snapshot.files.contains_key(*path))
+            .cloned()
+            .collect();
+        Ok((upserts, deletes))
+    } else if let Some(delta) = &node.delta {
+        Ok((delta.upserts.clone(), delta.deletes.clone()))
+    } else {
+        Ok((BTreeMap::new(), Vec::new()))
+    }
+}
+
+/// Applies a resent manifest's delta to a base map (FI4).
+fn apply_resent_delta(
+    base: &mut BTreeMap<String, ManifestEntry>,
+    upserts: &BTreeMap<String, ManifestEntry>,
+    deletes: &[String],
+) {
+    for (path, entry) in upserts {
+        base.insert(path.clone(), entry.clone());
+    }
+    for path in deletes {
+        base.remove(path);
+    }
+}
+
+/// `YYYY-MM-DD` for a Unix-ms timestamp (civil-from-days, no clock reads).
+fn today_from_ms(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+    fn today(&self) -> String {
+        today_from_ms(self.clock.now_ms())
+    }
+
+    /// Scans synced local files, stat-skipping unchanged ones by the
+    /// recorded (size, `modified_ms`) index. Bytes are read only for files
+    /// whose stat changed.
+    async fn scan_local(
+        &mut self,
+        index: &BTreeMap<String, LocalIndex>,
+        last_scan_ms: i64,
+    ) -> Result<
+        (
+            BTreeMap<String, LocalFile>,
+            BTreeMap<String, LocalIndex>,
+            i64,
+        ),
+        EngineError,
+    > {
+        let started_ms = self.clock.now_ms();
+        let mut files = BTreeMap::new();
+        let mut new_index = BTreeMap::new();
+        for path in self.vault.list("").await? {
+            let text = path.as_str().to_string();
+            if !is_synced(&text) {
+                continue;
+            }
+            let meta = match self.vault.stat(&path).await {
+                Ok(meta) => meta,
+                Err(PortError::NotFound(_)) => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let indexed = index.get(&text);
+            // Stat-skip only with a safely-old mtime: a file modified
+            // within the filesystem granularity of the last scan is
+            // always rehashed (racy timestamps, §7.4 revision).
+            let hash = match indexed {
+                Some(ix)
+                    if ix.size == meta.len
+                        && ix.modified_ms == meta.modified_ms
+                        && meta.modified_ms < last_scan_ms - 2000 =>
+                {
+                    ix.hash.clone()
+                }
+                _ => {
+                    self.scan_rehashed = true;
+                    match self.vault.read(&path).await {
+                        // Read only to hash; the bytes are dropped at once
+                        // (RC6: the scan never retains file contents). A
+                        // file removed between listing and read is absent.
+                        Ok(bytes) => content_hash(&bytes).to_string(),
+                        Err(PortError::NotFound(_)) => continue,
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            };
+            new_index.insert(
+                text.clone(),
+                LocalIndex {
+                    hash: hash.clone(),
+                    size: meta.len,
+                    modified_ms: meta.modified_ms,
+                },
+            );
+            files.insert(text, LocalFile { hash });
+        }
+        Ok((files, new_index, started_ms))
+    }
+
+    /// Reads one local file's bytes on demand (RC6: one file at a time,
+    /// never from a retained scan copy).
+    async fn local_bytes(&self, path: &str) -> Result<Vec<u8>, EngineError> {
+        let vault_path = VaultPath::new(path).map_err(|_| EngineError::BadState)?;
+        Ok(self.vault.read(&vault_path).await?)
+    }
+
+    /// Decodes one sealed manifest envelope from the feed.
+    fn decode_manifest(
+        &self,
+        blob_id: BlobId,
+        kind_byte: u64,
+        sealed: &[u8],
+    ) -> Result<GraphManifest, EngineError> {
+        let expected = if kind_byte == 3 {
+            Kind::SnapshotManifest
+        } else {
+            Kind::Manifest
+        };
+        let opened = delu_crypt::open(
+            self.session.vault_key.as_bytes(),
+            expected,
+            self.session.vault_id,
+            blob_id,
+            sealed,
+        )?;
+        let node = if kind_byte == 3 {
+            GraphManifest::from_snapshot(SnapshotManifest::decode(&opened.plaintext)?)
+        } else {
+            GraphManifest::from_delta(DeltaManifest::decode(&opened.plaintext)?)
+        };
+        Ok(node)
+    }
+
+    /// Fetches (or reuses) one sealed manifest's bytes in the sealed store.
+    async fn ensure_sealed(&mut self, blob_id: BlobId) -> Result<Vec<u8>, EngineError> {
+        let key = sealed_key(self.session.vault_id, &blob_id.to_string());
+        if let Some(bytes) = self.state_store.get(&key).await? {
+            return Ok(bytes);
+        }
+        let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+        let bytes = self.signed_get(&path).await?;
+        self.state_store.put(&key, &bytes).await?;
+        Ok(bytes)
+    }
+
+    /// Decodes a sealed manifest, refetching by id when the stored bytes
+    /// no longer decode (RC1/RM12). Unknown-version errors are returned
+    /// as-is for the caller's stopped-round handling; a 404 on the
+    /// refetch surfaces as the client's rejection.
+    async fn decode_manifest_refetch(
+        &mut self,
+        blob_id: BlobId,
+        kind_byte: u64,
+        sealed: &[u8],
+    ) -> Result<GraphManifest, EngineError> {
+        match self.decode_manifest(blob_id, kind_byte, sealed) {
+            Ok(node) => Ok(node),
+            Err(
+                e @ (EngineError::Manifest(ManifestError::UnknownVersion(_))
+                | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))),
+            ) => Err(e),
+            Err(_) => {
+                let key = sealed_key(self.session.vault_id, &blob_id.to_string());
+                self.state_store.delete(&key).await?;
+                let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+                let fresh = self.signed_get(&path).await?;
+                self.state_store.put(&key, &fresh).await?;
+                let kind_byte = if matches!(
+                    delu_crypt::parse_header(&fresh),
+                    Ok(h) if h.kind_byte == 3
+                ) {
+                    3
+                } else {
+                    kind_byte
+                };
+                self.decode_manifest(blob_id, kind_byte, &fresh)
+            }
+        }
+    }
+}
+
+impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+    /// Loads known manifests from the sealed store, refetching any whose
+    /// sealed bytes went missing by id. Returns false when a gap cannot be
+    /// refilled (caller resets the cursor and refolds from the feed).
+    async fn load_graph(
+        &mut self,
+        state: &SyncState,
+    ) -> Result<Option<BTreeMap<String, GraphManifest>>, EngineError> {
+        let mut graph: BTreeMap<String, GraphManifest> = BTreeMap::new();
+        for id in &state.manifest_ids {
+            let blob_id: BlobId = id.parse().map_err(|_| EngineError::BadState)?;
+            let bytes = match self.ensure_sealed(blob_id).await {
+                Ok(bytes) => bytes,
+                Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            };
+            let kind_byte = if matches!(delu_crypt::parse_header(&bytes), Ok(h) if h.kind_byte == 3)
+            {
+                3
+            } else {
+                2
+            };
+            match self
+                .decode_manifest_refetch(blob_id, kind_byte, &bytes)
+                .await
+            {
+                Ok(node) => {
+                    graph.insert(id.clone(), node);
+                }
+                Err(
+                    EngineError::Manifest(ManifestError::UnknownVersion(_))
+                    | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_)),
+                ) => {
+                    // A stored manifest from a newer client: keep it out of
+                    // the graph (push stays stopped via the feed pass below
+                    // only if it is also ahead in the feed; locally it is
+                    // simply not folded).
+                }
+                Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
+                    // Refetch found no copy: a gap the caller refills
+                    // from `since=0`.
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Some(graph))
+    }
+
+    /// Fetches absent manifests by id into `graph` and the persisted
+    /// manifest list (prune design A, P4): the sealed store is a cache,
+    /// the server log is the truth. Progress is saved once per batch so
+    /// an aborted round resumes. A 404 is the gap rule's signal.
+    async fn refetch_manifests(
+        &mut self,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+        ids: &[String],
+    ) -> Result<RefetchOutcome, EngineError> {
+        let mut fetched = 0usize;
+        for id in ids {
+            if graph.contains_key(id) {
+                continue;
+            }
+            let Ok(blob_id) = id.parse::<BlobId>() else {
+                return Ok(RefetchOutcome::Gap);
+            };
+            let key = sealed_key(self.session.vault_id, id);
+            // No state saves here (I3): callers persist once per round
+            // (or per batch at loop exit), never per fetched manifest.
+            let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+            let (bytes, was_stored) = match self.state_store.get(&key).await? {
+                Some(bytes) => (bytes, true),
+                None => match self.signed_get(&path).await {
+                    Ok(bytes) => (bytes, false),
+                    Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
+                        return Ok(RefetchOutcome::Gap);
+                    }
+                    Err(error) => return Err(error),
+                },
+            };
+            let kind_of = |bs: &[u8]| {
+                if matches!(delu_crypt::parse_header(bs), Ok(h) if h.kind_byte == 3) {
+                    3
+                } else {
+                    2
+                }
+            };
+            // Decode before storing (m1): undecodable bytes (stored or
+            // freshly fetched) are dropped and refetched once, never
+            // left in the sealed store to fail every later round.
+            let node = if let Ok(node) = self.decode_manifest(blob_id, kind_of(&bytes), &bytes) {
+                if !was_stored {
+                    self.state_store.put(&key, &bytes).await?;
+                }
+                node
+            } else {
+                self.state_store.delete(&key).await?;
+                let fresh = match self.signed_get(&path).await {
+                    Ok(bytes) => bytes,
+                    Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
+                        return Ok(RefetchOutcome::Gap);
+                    }
+                    Err(error) => return Err(error),
+                };
+                let node = self.decode_manifest(blob_id, kind_of(&fresh), &fresh)?;
+                self.state_store.put(&key, &fresh).await?;
+                node
+            };
+            graph.insert(id.clone(), node);
+            if !state.manifest_ids.contains(id) {
+                state.manifest_ids.push(id.clone());
+            }
+            fetched += 1;
+        }
+        Ok(RefetchOutcome::Fetched(fetched))
+    }
+
+    /// Routes a fold-computation error to its refetch (design A, P4).
+    async fn refetch_for_error(
+        &mut self,
+        _site: &str,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+        error: crate::graph::GraphError,
+    ) -> Result<RefetchOutcome, EngineError> {
+        match error {
+            crate::graph::GraphError::MissingParent(id) => {
+                self.refetch_manifests(state, graph, std::slice::from_ref(&id))
+                    .await
+            }
+            crate::graph::GraphError::NeedsRefetch(ids) => {
+                self.refetch_manifests(state, graph, &ids).await
+            }
+            other => Err(other.into()),
+        }
+    }
+
+    /// Pulls the change feed from `cursor`, fetching new manifest blobs.
+    /// Returns (graph, `cursor_to_save`, `stopped_unknown_version`, `pulled`,
+    /// `sealed_acked`): the last reports whether the feed carried the
+    /// journaled sealed manifest's row (FI4 lost-ack acknowledgement).
+    async fn pull_feed(
+        &mut self,
+        state: &mut SyncState,
+        cursor: &str,
+        sealed_pending: Option<&str>,
+    ) -> Result<(BTreeMap<String, GraphManifest>, String, bool, usize, bool), EngineError> {
+        let (mut graph, reset) = match self.load_graph(state).await? {
+            Some(graph) => (graph, false),
+            None => (BTreeMap::new(), true),
+        };
+        if reset {
+            state.manifest_ids.clear();
+        }
+        let start_cursor = if reset {
+            "0".to_string()
+        } else {
+            cursor.to_string()
+        };
+        let mut good_cursor = start_cursor.clone();
+        let mut stopped = false;
+        let mut sealed_acked = false;
+        let mut pulled = 0usize;
+        let mut next_cursor = start_cursor;
+        // Feed guard (RC7/RM11): a page whose next_cursor revisits any
+        // cursor already seen this round (including a two-cycle) fails
+        // the round promptly instead of holding it open.
+        let mut seen_cursors: BTreeSet<String> = BTreeSet::new();
+        'pages: loop {
+            let requested = next_cursor.clone();
+            seen_cursors.insert(requested.clone());
+            let path = format!(
+                "/v1/vaults/{}/changes?since={requested}&limit=500",
+                self.session.vault_id
+            );
+            let body = self.signed_get(&path).await?;
+            let page: serde_json::Value =
+                serde_json::from_slice(&body).map_err(|_| EngineError::BadState)?;
+            let changes = page["changes"].as_array().ok_or(EngineError::BadState)?;
+            if changes.len() > 500 {
+                return Err(EngineError::BadState);
+            }
+            let page_next = page["next_cursor"]
+                .as_str()
+                .ok_or(EngineError::BadState)?
+                .to_string();
+            let has_more = page["has_more"].as_bool() == Some(true);
+            if has_more && (changes.is_empty() || seen_cursors.contains(&page_next)) {
+                return Err(EngineError::BadState);
+            }
+            for change in changes {
+                pulled += 1;
+                let seq = change["seq"].as_u64().ok_or(EngineError::BadState)?;
+                let kind_byte = change["kind"].as_u64().unwrap_or(0);
+                let blob_text = change["blob_id"]
+                    .as_str()
+                    .ok_or(EngineError::BadState)?
+                    .to_string();
+                if sealed_pending == Some(blob_text.as_str()) {
+                    sealed_acked = true;
+                }
+                if kind_byte == 2 || kind_byte == 3 {
+                    let blob_id: BlobId = blob_text.parse().map_err(|_| EngineError::BadState)?;
+                    if !graph.contains_key(&blob_text) {
+                        let sealed = self.ensure_sealed(blob_id).await?;
+                        match self
+                            .decode_manifest_refetch(blob_id, kind_byte, &sealed)
+                            .await
+                        {
+                            Ok(node) => {
+                                graph.insert(blob_text.clone(), node);
+                                if !state.manifest_ids.contains(&blob_text) {
+                                    state.manifest_ids.push(blob_text.clone());
+                                }
+                            }
+                            Err(
+                                EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))
+                                | EngineError::Manifest(ManifestError::UnknownVersion(_)),
+                            ) => {
+                                stopped = true;
+                                break 'pages;
+                            }
+                            Err(e) => {
+                                return Err(e);
+                            }
+                        }
+                    }
+                } else if kind_byte != 1 {
+                    stopped = true;
+                    break 'pages;
+                }
+                good_cursor = seq.to_string();
+            }
+            if stopped {
+                break;
+            }
+            good_cursor.clone_from(&page_next);
+            next_cursor = page_next;
+            if !has_more {
+                break;
+            }
+        }
+        Ok((graph, good_cursor, stopped, pulled, sealed_acked))
+    }
+
+    /// Merges divergent heads at entry level, resolving content conflicts
+    /// through the planner. Returns (merged files, merged texts for
+    /// placeholders, conflicts found).
+    async fn resolve_remote(
+        &mut self,
+        state: &mut SyncState,
+        graph: &mut BTreeMap<String, GraphManifest>,
+        folded: &FoldedGraph,
+    ) -> Result<ResolvedRemote, EngineError> {
+        // Refetch loop (design A, P4): an absent or unsettled ancestor
+        // fetched by id recomputes the whole resolution; fetched ids
+        // persist once at loop exit (I3 batched saves).
+        let mut fetched_total = 0usize;
+        loop {
+            match self.resolve_remote_once(graph, folded).await {
+                Ok(remote) => {
+                    if fetched_total > 0 {
+                        self.save_state(state).await?;
+                    }
+                    return Ok(remote);
+                }
+                Err(EngineError::Graph(
+                    error @ (crate::graph::GraphError::MissingParent(_)
+                    | crate::graph::GraphError::NeedsRefetch(_)),
+                )) => match self
+                    .refetch_for_error("resolve", state, graph, error)
+                    .await?
+                {
+                    // m4: the fold site above already settled this same
+                    // head ancestry this round, so a Gap here should be
+                    // unreachable; BadState surfaces it (progress saved)
+                    // instead of the fold site's cursor reset.
+                    RefetchOutcome::Fetched(0) | RefetchOutcome::Gap => {
+                        if fetched_total > 0 {
+                            self.save_state(state).await?;
+                        }
+                        return Err(EngineError::BadState);
+                    }
+                    RefetchOutcome::Fetched(n) => fetched_total += n,
+                },
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn resolve_remote_once(
+        &mut self,
+        graph: &BTreeMap<String, GraphManifest>,
+        folded: &FoldedGraph,
+    ) -> Result<ResolvedRemote, EngineError> {
+        let mut texts: BTreeMap<String, String> = BTreeMap::new();
+        let mut conflicts: Vec<ConflictRecord> = Vec::new();
+        if folded.heads.len() <= 1 {
+            return Ok(ResolvedRemote {
+                files: folded.files.clone(),
+                roster: folded.roster.clone(),
+                texts,
+                conflicts,
+            });
+        }
+        let ancestor = crate::graph::common_ancestor(graph, &folded.heads);
+        let base_files = match &ancestor {
+            Some(id) => snapshot_at(graph, id)?,
+            None => BTreeMap::new(),
+        };
+        let mut acc = snapshot_at(graph, &folded.heads[0])?;
+        for head in &folded.heads[1..] {
+            let head_files = snapshot_at(graph, head)?;
+            let merged = merge_head_entries(&base_files, &acc, &head_files);
+            acc = merged.files.clone();
+            let their_device = graph
+                .get(head)
+                .and_then(|node| {
+                    node.snapshot
+                        .as_ref()
+                        .map(|s| s.device_name.clone())
+                        .or_else(|| node.delta.as_ref().map(|d| d.device_name.clone()))
+                })
+                .unwrap_or_default();
+            let their_date = today_from_ms(graph.get(head).map_or(0, |node| node.at));
+            for path in &merged.conflicts {
+                self.resolve_entry_conflict(
+                    &base_files,
+                    &head_files,
+                    path,
+                    &their_device,
+                    &their_date,
+                    &mut acc,
+                    &mut texts,
+                    &mut conflicts,
+                )
+                .await?;
+            }
+        }
+        Ok(ResolvedRemote {
+            files: acc,
+            roster: folded.roster.clone(),
+            texts,
+            conflicts,
+        })
+    }
+
+    /// Content-resolves one entry-level head conflict in `acc` via the planner.
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_entry_conflict(
+        &mut self,
+        base_files: &BTreeMap<String, crate::manifest::ManifestEntry>,
+        head_files: &BTreeMap<String, crate::manifest::ManifestEntry>,
+        path: &str,
+        their_device: &str,
+        their_date: &str,
+        acc: &mut BTreeMap<String, crate::manifest::ManifestEntry>,
+        texts: &mut BTreeMap<String, String>,
+        conflicts: &mut Vec<ConflictRecord>,
+    ) -> Result<(), EngineError> {
+        let base_entry = base_files.get(path).cloned();
+        let ours_entry = acc.get(path).cloned();
+        let theirs_entry = head_files.get(path).cloned();
+        let mut loader = MapTextLoader {
+            texts: HashMap::new(),
+        };
+        for (side, entry) in [
+            (Side::Base, &base_entry),
+            (Side::Ours, &ours_entry),
+            (Side::Theirs, &theirs_entry),
+        ] {
+            if let Some(entry) = entry {
+                // A failed fetch while resolving heads aborts the round
+                // before any write (RC7/RM9) — never silently degraded
+                // to keep-both. A bad size/hash costs the path later at
+                // apply time, so those stay missing-text here.
+                match self.fetch_entry_text(path, entry).await {
+                    Ok(bytes) => {
+                        if let Ok(text) = String::from_utf8(bytes) {
+                            loader.insert(side, path, text);
+                        }
+                    }
+                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        let state1 = |entry: &Option<crate::manifest::ManifestEntry>| -> FileStates {
+            match entry {
+                Some(e) => BTreeMap::from([(path.to_string(), FileState::new(e.h.clone()))]),
+                None => BTreeMap::new(),
+            }
+        };
+        let plans = plan_paths(
+            &state1(&base_entry),
+            &state1(&ours_entry),
+            &state1(&theirs_entry),
+            &PlannerNames {
+                their_device,
+                date: their_date,
+            },
+            &loader,
+        )?;
+        for plan in plans {
+            let copy_path = match &plan.action {
+                PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
+                _ => None,
+            };
+            if let Some(kind) = plan.conflict {
+                conflicts.push(ConflictRecord {
+                    path: path.to_string(),
+                    kind,
+                    copy_path,
+                });
+            }
+            match plan.action {
+                PlannedAction::TakeTheirs => match &theirs_entry {
+                    Some(entry) => {
+                        acc.insert(path.to_string(), entry.clone());
+                    }
+                    None => {
+                        acc.remove(path);
+                    }
+                },
+                PlannedAction::Merged(text) => {
+                    acc.insert(path.to_string(), placeholder_entry(&text));
+                    texts.insert(path.to_string(), text);
+                }
+                PlannedAction::ConflictCopy {
+                    merged_text: Some(text),
+                    copy_path,
+                } => {
+                    acc.insert(path.to_string(), placeholder_entry(&text));
+                    texts.insert(path.to_string(), text);
+                    if let Some(entry) = &theirs_entry {
+                        acc.insert(copy_path, entry.clone());
+                    }
+                }
+                PlannedAction::ConflictCopy {
+                    merged_text: None,
+                    copy_path,
+                } => {
+                    if let Some(entry) = &theirs_entry {
+                        acc.insert(copy_path, entry.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The remote snapshot after head merging.
+struct ResolvedRemote {
+    files: BTreeMap<String, crate::manifest::ManifestEntry>,
+    roster: Vec<RosterEntry>,
+    texts: BTreeMap<String, String>,
+    conflicts: Vec<ConflictRecord>,
+}
+
+impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+    /// One conditional local write (§7.6 order, FI1). For an existing
+    /// file the current on-disk bytes are read at apply time and
+    /// hash-checked — never taken from the stat-skip/scan cache. The
+    /// history hook then runs with exactly those bytes, before the
+    /// conditional write; a refused hook (or a failed hash check)
+    /// leaves the file untouched and records nothing. A change landing
+    /// between the check and the conditional write leaves one extra
+    /// version — harmless next to a destroyed unrecorded one. False =
+    /// skipped dirty.
+    async fn write_path(
+        &mut self,
+        path: &str,
+        new_bytes: &[u8],
+        expected_hash: &str,
+        had_old: bool,
+    ) -> Result<Result<(), SkipReason>, EngineError> {
+        let Ok(vault_path) = VaultPath::new(path) else {
+            return Ok(Err(SkipReason::UnwritablePath));
+        };
+        if had_old {
+            let old_bytes = match self.vault.read(&vault_path).await {
+                Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
+                Ok(_) | Err(PortError::NotFound(_)) => {
+                    return Ok(Err(SkipReason::ChangedDuringRound));
+                }
+                Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+            };
+            if self.history.before_overwrite(path, &old_bytes).is_err() {
+                return Ok(Err(SkipReason::ChangedDuringRound));
+            }
+        }
+        match self
+            .vault
+            .write_if_unchanged(&vault_path, expected_hash, new_bytes)
+            .await
+        {
+            Ok(()) => Ok(Ok(())),
+            Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
+            Err(_) => Ok(Err(SkipReason::UnwritablePath)),
+        }
+    }
+
+    /// One conditional local delete (§7.6 order, FI1), same ordering
+    /// as [`Self::write_path`]: apply-time bytes are hash-checked, the
+    /// hook runs with them, then the conditional delete. An
+    /// already-absent file is the goal state (Ok, no hook).
+    async fn remove_path(
+        &mut self,
+        path: &str,
+        expected_hash: &str,
+    ) -> Result<Result<(), SkipReason>, EngineError> {
+        let Ok(vault_path) = VaultPath::new(path) else {
+            return Ok(Err(SkipReason::UnwritablePath));
+        };
+        let old_bytes = match self.vault.read(&vault_path).await {
+            Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
+            Ok(_) => return Ok(Err(SkipReason::ChangedDuringRound)),
+            Err(PortError::NotFound(_)) => return Ok(Ok(())),
+            Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+        };
+        if self.history.before_remove(path, &old_bytes).is_err() {
+            return Ok(Err(SkipReason::ChangedDuringRound));
+        }
+        match self
+            .vault
+            .remove_if_unchanged(&vault_path, expected_hash)
+            .await
+        {
+            Ok(()) => Ok(Ok(())),
+            Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
+            Err(_) => Ok(Err(SkipReason::UnwritablePath)),
+        }
+    }
+
+    /// Bytes for a remote entry: merged text when head merge produced
+    /// one, otherwise its blobs fetched and hash-verified.
+    async fn remote_bytes(
+        &mut self,
+        path: &str,
+        entry: &crate::manifest::ManifestEntry,
+        remote: &ResolvedRemote,
+    ) -> Result<Vec<u8>, EngineError> {
+        if let Some(text) = remote.texts.get(path) {
+            return Ok(text.as_bytes().to_vec());
+        }
+        self.fetch_entry_text(path, entry).await
+    }
+
+    /// Pull-commit base advance for one path (RC2): the base becomes
+    /// `entry` with `entry`'s own bytes as its base text, stored keyed
+    /// by the entry hash. The previous entry's base text is dropped.
+    async fn commit_remote_base(
+        &mut self,
+        working: &mut BTreeMap<String, ManifestEntry>,
+        path: &str,
+        entry: &ManifestEntry,
+        remote: &ResolvedRemote,
+    ) -> Result<(), EngineError> {
+        if let Some(old) = working.get(path)
+            && old.h != entry.h
+        {
+            let old_hash = old.h.clone();
+            self.delete_base_text_unref(&old_hash, working, Some(path))
+                .await?;
+        }
+        working.insert(path.to_string(), entry.clone());
+        // Base copies are kept for notes only (RC6): only `.md` merges
+        // read a base text. A stored copy hashing to the entry is
+        // reused without refetching (kill-resume progress, n7).
+        if crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
+            && self.base_text(&entry.h).await?.is_none()
+        {
+            let bytes = self.remote_bytes(path, entry, remote).await?;
+            self.store_base_text(&entry.h, &bytes).await?;
+        }
+        self.evict_entry(entry);
+        Ok(())
+    }
+
+    /// Drops one entry's blob ids from the per-round cache (RC6): a
+    /// blob leaves the cache when its path commits.
+    fn evict_entry(&mut self, entry: &ManifestEntry) {
+        for chunk in &entry.b {
+            if let Ok(blob_id) = chunk.parse::<BlobId>() {
+                self.blob_cache.remove(&blob_id);
+            }
+        }
+    }
+
+    /// Applies one planner decision. Skipped paths are recorded and keep
+    /// their previous base entry (round transaction, §7.4 revision).
+    // Reason: one match over the four plan actions with per-action skip
+    // recording; splitting it would scatter the failure table (FM4).
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn apply_plan(
+        &mut self,
+        plan: &crate::planner::PathPlan,
+        local: &BTreeMap<String, LocalFile>,
+        remote: &ResolvedRemote,
+        skipped_dirty: &mut Vec<String>,
+        skip_reasons: &mut Vec<SkipRecord>,
+        stopped_unknown_version: &mut bool,
+        skip_copy_write: bool,
+    ) -> Result<(), EngineError> {
+        let path = plan.path.as_str();
+        let old_file = local.get(path);
+        let expected = old_file.map_or_else(String::new, |f| f.hash.clone());
+        let had_old = old_file.is_some();
+        match &plan.action {
+            PlannedAction::KeepOurs => Ok(()),
+            PlannedAction::TakeTheirs => {
+                if let Some(entry) = remote.files.get(path) {
+                    let bytes = match self.remote_bytes(path, entry, remote).await {
+                        Ok(bytes) => bytes,
+                        Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                            record_skip(skipped_dirty, skip_reasons, path, SkipReason::BadEntry);
+                            return Ok(());
+                        }
+                        Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
+                            // Unknown data version (RC7): path skipped
+                            // whole, push stops, rest of pull commits.
+                            *stopped_unknown_version = true;
+                            record_skip(
+                                skipped_dirty,
+                                skip_reasons,
+                                path,
+                                SkipReason::UnknownVersion,
+                            );
+                            return Ok(());
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    match self.write_path(path, &bytes, &expected, had_old).await? {
+                        Ok(()) => {}
+                        Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
+                    }
+                } else if old_file.is_some()
+                    && let Err(reason) = self.remove_path(path, &expected).await?
+                {
+                    record_skip(skipped_dirty, skip_reasons, path, reason);
+                }
+                Ok(())
+            }
+            PlannedAction::Merged(text) => {
+                match self
+                    .write_path(path, text.as_bytes(), &expected, had_old)
+                    .await?
+                {
+                    Ok(()) => {}
+                    Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
+                }
+                Ok(())
+            }
+            PlannedAction::ConflictCopy {
+                merged_text,
+                copy_path,
+            } => {
+                if !skip_copy_write && let Some(entry) = remote.files.get(path) {
+                    let copy_bytes = match self.remote_bytes(path, entry, remote).await {
+                        Ok(bytes) => bytes,
+                        Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {
+                            record_skip(skipped_dirty, skip_reasons, path, SkipReason::BadEntry);
+                            record_skip(
+                                skipped_dirty,
+                                skip_reasons,
+                                copy_path,
+                                SkipReason::BadEntry,
+                            );
+                            return Ok(());
+                        }
+                        Err(EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))) => {
+                            *stopped_unknown_version = true;
+                            record_skip(
+                                skipped_dirty,
+                                skip_reasons,
+                                path,
+                                SkipReason::UnknownVersion,
+                            );
+                            record_skip(
+                                skipped_dirty,
+                                skip_reasons,
+                                copy_path,
+                                SkipReason::UnknownVersion,
+                            );
+                            return Ok(());
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    match self.write_path(copy_path, &copy_bytes, "", false).await? {
+                        Ok(()) => {}
+                        Err(reason) => {
+                            // Refused copy write skips the whole unit (RC7/RM10):
+                            // note and copy are one plan; the note is never
+                            // pushed over the remote version.
+                            record_skip(skipped_dirty, skip_reasons, path, reason);
+                            record_skip(skipped_dirty, skip_reasons, copy_path, reason);
+                            return Ok(());
+                        }
+                    }
+                }
+                if let Some(text) = merged_text {
+                    match self
+                        .write_path(path, text.as_bytes(), &expected, had_old)
+                        .await?
+                    {
+                        Ok(()) => {}
+                        Err(reason) => record_skip(skipped_dirty, skip_reasons, path, reason),
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Seals and uploads every not-yet-done chunk of one file (journal
+    /// saved before the first PUT and after each chunk acknowledgement;
+    /// a 409 on a data blob picks a new blob id and reseals).
+    async fn upload_file(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        journal: &mut UploadJournal,
+    ) -> Result<crate::manifest::ManifestEntry, EngineError> {
+        let hash = content_hash(bytes).to_string();
+        let chunks: Vec<&[u8]> = if bytes.is_empty() {
+            vec![&[][..]]
+        } else {
+            bytes.chunks(CHUNK_BYTES).collect()
+        };
+        let mut entry = match journal
+            .uploads
+            .iter()
+            .find(|u| u.path == path && u.hash == hash)
+        {
+            Some(found) if found.blob_ids.len() == chunks.len() => found.clone(),
+            _ => {
+                let mut blob_ids = Vec::with_capacity(chunks.len());
+                for _ in &chunks {
+                    blob_ids.push(BlobId::generate(self.rng)?.to_string());
+                }
+                JournalUpload {
+                    path: path.to_string(),
+                    hash: hash.clone(),
+                    blob_ids,
+                    done_chunks: vec![false; chunks.len()],
+                }
+            }
+        };
+        if entry.done_chunks.len() != chunks.len() {
+            entry.done_chunks = vec![false; chunks.len()];
+        }
+        // Journal before the first PUT (RC6 append): one small record,
+        // so a crash mid-upload resumes by id.
+        self.append_journal(journal, JournalRecord::Upload(entry.clone()))
+            .await?;
+        for (index, chunk) in chunks.iter().enumerate() {
+            if entry.done_chunks.get(index).copied().unwrap_or(false) {
+                continue;
+            }
+            let mut blob_id: BlobId = entry.blob_ids[index]
+                .parse()
+                .map_err(|_| EngineError::BadState)?;
+            let mut attempts = 0;
+            loop {
+                attempts += 1;
+                let sealed = delu_crypt::seal(
+                    self.rng,
+                    self.session.vault_key.as_bytes(),
+                    Kind::DataBlob,
+                    self.session.epoch,
+                    self.session.vault_id,
+                    blob_id,
+                    chunk,
+                )?;
+                let put_path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+                match self.signed_put(&put_path, &sealed).await {
+                    Ok(()) => break,
+                    Err(EngineError::Client(ClientError::Rejected { status: 409, .. }))
+                        if attempts < 3 =>
+                    {
+                        blob_id = BlobId::generate(self.rng)?;
+                        entry.blob_ids[index] = blob_id.to_string();
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            entry.done_chunks[index] = true;
+            self.append_journal(journal, JournalRecord::Upload(entry.clone()))
+                .await?;
+        }
+        Ok(crate::manifest::ManifestEntry {
+            b: entry.blob_ids,
+            sz: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            h: hash,
+            extra: serde_json::Map::new(),
+        })
+    }
+}
+
+impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+    /// One sync round: resend pending, pull, merge, apply, pull commit,
+    /// push, push commit (§7.4 round transaction revision).
+    ///
+    /// # Errors
+    /// [`EngineError`] on transport, graph, manifest, crypto or planner
+    /// failure, or [`EngineError::Rollback`] when the pinned head is gone.
+    // Reason: one round is one sequence; splitting it would scatter the
+    // pull/apply/publish ordering the seal-once journal depends on.
+    #[allow(clippy::too_many_lines)]
+    pub async fn sync_round(&mut self) -> Result<RoundReport, EngineError> {
+        let mut report = RoundReport::default();
+        self.blob_cache.clear();
+        let mut state = self.load_state().await?;
+        let mut journal = self.load_journal().await?;
+        // FM1: commit records replayed onto the base — a kill inside a
+        // 64-commit batch restores each committed entry before planning.
+        for (path, entry) in journal.committed_bases.clone() {
+            match entry {
+                Some(entry) => {
+                    state.snapshot.insert(path, entry);
+                }
+                None => {
+                    state.snapshot.remove(&path);
+                }
+            }
+        }
+        let mut old_snapshot = state.snapshot.clone();
+        // Resend a sealed-but-unpublished manifest before anything else.
+        if let Some(existing) = journal.sealed_manifest.clone() {
+            let key = sealed_key(self.session.vault_id, &existing);
+            // FM2: missing/unreadable sealed bytes drop the pending
+            // reference (republish fresh this round) instead of
+            // failing every round.
+            let sealed = match self.state_store.get(&key).await {
+                Ok(Some(bytes)) => existing.parse::<BlobId>().ok().map(|id| (bytes, id)),
+                _ => None,
+            };
+            if let Some((bytes, blob_id)) = sealed {
+                let kind_byte = if matches!(delu_crypt::parse_header(&bytes), Ok(h) if h.kind_byte == 3)
+                {
+                    3
+                } else {
+                    2
+                };
+                if let Ok(node) = self.decode_manifest(blob_id, kind_byte, &bytes) {
+                    let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
+                    resend_graph.insert(existing.clone(), node.clone());
+                    // Refetch loop (design A, P4): parents fetched by id
+                    // recompute the delta and fold; a 404 keeps the
+                    // resend pending instead of a stored-base fallback.
+                    let mut fetched_total = 0usize;
+                    let resend_ready = loop {
+                        match resent_delta(&resend_graph, &node) {
+                            Ok(delta) => match fold(&resend_graph) {
+                                Ok(folded) => break Some((delta, Some(folded))),
+                                Err(crate::graph::GraphError::Cycle) => {
+                                    break Some((delta, None));
+                                }
+                                Err(
+                                    error @ (crate::graph::GraphError::MissingParent(_)
+                                    | crate::graph::GraphError::NeedsRefetch(_)),
+                                ) => {
+                                    match self
+                                        .refetch_for_error(
+                                            "resend-fold",
+                                            &mut state,
+                                            &mut resend_graph,
+                                            error,
+                                        )
+                                        .await?
+                                    {
+                                        RefetchOutcome::Fetched(0) => {
+                                            return Err(EngineError::BadState);
+                                        }
+                                        RefetchOutcome::Fetched(n) => fetched_total += n,
+                                        RefetchOutcome::Gap => break None,
+                                    }
+                                }
+                            },
+                            Err(EngineError::Graph(
+                                error @ (crate::graph::GraphError::MissingParent(_)
+                                | crate::graph::GraphError::NeedsRefetch(_)),
+                            )) => {
+                                match self
+                                    .refetch_for_error(
+                                        "resend-delta",
+                                        &mut state,
+                                        &mut resend_graph,
+                                        error,
+                                    )
+                                    .await?
+                                {
+                                    RefetchOutcome::Fetched(0) => {
+                                        return Err(EngineError::BadState);
+                                    }
+                                    RefetchOutcome::Fetched(n) => fetched_total += n,
+                                    RefetchOutcome::Gap => break None,
+                                }
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    };
+                    if fetched_total > 0 {
+                        self.save_state(&state).await?;
+                    }
+                    if let Some(((resent_upserts, resent_deletes), resent_fold)) = resend_ready {
+                        let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
+                        match self.signed_put(&path, &bytes).await {
+                            Ok(()) => {
+                                journal.sealed_manifest = None;
+                                state.head = Some(existing.clone());
+                                apply_resent_delta(
+                                    &mut state.snapshot,
+                                    &resent_upserts,
+                                    &resent_deletes,
+                                );
+                                if !state.manifest_ids.contains(&existing) {
+                                    state.manifest_ids.push(existing.clone());
+                                }
+                                match (&node.snapshot, resent_fold.as_ref()) {
+                                    (Some(snapshot), _) => {
+                                        state.roster = snapshot.roster.clone();
+                                        state.since_snapshot = 0;
+                                        state.epoch = state.epoch.max(node.epoch);
+                                    }
+                                    (None, Some(folded)) if folded.heads.len() == 1 => {
+                                        state.roster = folded.roster.clone();
+                                        state.since_snapshot = folded.since_snapshot;
+                                        state.epoch = state.epoch.max(folded.epoch);
+                                    }
+                                    _ => {}
+                                }
+                                self.save_state_and_compact(&state, &mut journal).await?;
+                                report.published = existing.parse().ok();
+                            }
+                            Err(error) => {
+                                // FM7: transient refusals (429/5xx/transport)
+                                // stay pending; permanent ones (403/413/…)
+                                // surface instead of looping pending forever.
+                                match &error {
+                                    EngineError::Client(ClientError::Rejected {
+                                        status, ..
+                                    }) if *status == 429 || (500..=599).contains(status) => {
+                                        report.pending_push = true;
+                                    }
+                                    EngineError::Client(ClientError::Rejected { .. }) => {
+                                        return Err(error);
+                                    }
+                                    _ => {
+                                        report.pending_push = true;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        report.pending_push = true;
+                    }
+                } else {
+                    journal.sealed_manifest = None;
+                }
+            } else {
+                journal.sealed_manifest = None;
+            }
+        }
+        // Seed the rollback pin from the pairing anchor on first round.
+        if state.head.is_none()
+            && let Some(anchor) = self.session.head_manifest_id
+        {
+            state.head = Some(anchor.to_string());
+        }
+        let cursor0 = state.cursor.clone();
+        let (mut graph, mut last_good_cursor, mut stopped, pulled, sealed_acked) = self
+            .pull_feed(&mut state, &cursor0, journal.sealed_manifest.as_deref())
+            .await?;
+        report.pulled = pulled;
+        report.stopped_unknown_version = stopped;
+        // FI4 lost-ack: the feed carried our sealed manifest, so its PUT
+        // landed despite the refused/failed resend reply. Commit it now
+        // (delta applied to the current base) before planning, so our
+        // own manifest is never replanned as a foreign version.
+        if sealed_acked && let Some(existing) = journal.sealed_manifest.clone() {
+            let key = sealed_key(self.session.vault_id, &existing);
+            if let Ok(Some(bytes)) = self.state_store.get(&key).await
+                && let Ok(blob_id) = existing.parse::<BlobId>()
+            {
+                let kind_byte = if matches!(
+                    delu_crypt::parse_header(&bytes),
+                    Ok(h) if h.kind_byte == 3
+                ) {
+                    3
+                } else {
+                    2
+                };
+                if let Ok(node) = self.decode_manifest(blob_id, kind_byte, &bytes)
+                    && let Ok((upserts, deletes)) = resent_delta(&graph, &node)
+                {
+                    apply_resent_delta(&mut state.snapshot, &upserts, &deletes);
+                    state.head = Some(existing.clone());
+                    journal.sealed_manifest = None;
+                    report.published = existing.parse().ok();
+                    old_snapshot = state.snapshot.clone();
+                }
+            }
+        }
+        // Fold with refetch (design A, P4/I3): an absent parent or an
+        // unsettled frontier fetches by id and refolds; fetched ids are
+        // persisted once after the loop (batched saves), and the walk is
+        // capped per round — past the cap it falls into the gap rule
+        // (cursor reset refold), never an unbounded refetch loop. A 404
+        // repulls from `since=0` once WITHOUT persisting cursor 0 (m2):
+        // if the refold still cannot fill the gap the stored cursor
+        // stays put and the next round retries from it.
+        let mut gap_reset_done = false;
+        let mut fetched_total = 0usize;
+        let folded = loop {
+            match fold(&graph) {
+                Ok(folded) => break folded,
+                Err(
+                    error @ (crate::graph::GraphError::MissingParent(_)
+                    | crate::graph::GraphError::NeedsRefetch(_)),
+                ) => {
+                    let outcome = if fetched_total > REFETCH_WALK_CAP {
+                        RefetchOutcome::Gap
+                    } else {
+                        self.refetch_for_error("fold", &mut state, &mut graph, error)
+                            .await?
+                    };
+                    match outcome {
+                        RefetchOutcome::Fetched(0) => {
+                            if fetched_total > 0 {
+                                self.save_state(&state).await?;
+                            }
+                            return Err(EngineError::BadState);
+                        }
+                        RefetchOutcome::Fetched(n) => fetched_total += n,
+                        RefetchOutcome::Gap => {
+                            if gap_reset_done {
+                                if fetched_total > 0 {
+                                    self.save_state(&state).await?;
+                                }
+                                return Err(EngineError::BadState);
+                            }
+                            gap_reset_done = true;
+                            let (g2, c2, s2, p2, _) = self
+                                .pull_feed(&mut state, "0", journal.sealed_manifest.as_deref())
+                                .await?;
+                            graph = g2;
+                            last_good_cursor = c2;
+                            stopped = stopped || s2;
+                            report.pulled = p2;
+                        }
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
+        if fetched_total > 0 {
+            self.save_state(&state).await?;
+        }
+        // RC1: when the pin falls behind a pruned snapshot it moves to
+        // that snapshot instead of reporting rollback forever.
+        if let Some(pin) = state.head.clone()
+            && !graph.contains_key(&pin)
+        {
+            let reachable = reachable_from(&graph, &folded.heads);
+            if reachable.contains(&pin) {
+                let candidates: Vec<String> = graph
+                    .iter()
+                    .filter(|(id, node)| {
+                        node.snapshot.is_some()
+                            && reachable.contains(*id)
+                            && reachable_from(&graph, std::slice::from_ref(*id)).contains(&pin)
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                let satisfying = candidates.iter().find(|candidate| {
+                    !candidates.iter().any(|other| {
+                        other != *candidate
+                            && reachable_from(&graph, std::slice::from_ref(other))
+                                .contains(candidate.as_str())
+                    })
+                });
+                if let Some(snap_id) = satisfying.cloned() {
+                    state.head = Some(snap_id);
+                    self.save_state(&state).await?;
+                }
+            }
+        }
+        if let Some(pin) = &state.head
+            && !reachable_from(&graph, &folded.heads).contains(pin)
+        {
+            return Err(EngineError::Rollback);
+        }
+        let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
+        report.conflicts.extend(remote.conflicts.iter().cloned());
+        let remote_files: BTreeMap<String, ManifestEntry> = remote
+            .files
+            .iter()
+            .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())
+            .map(|(p, e)| (p.clone(), e.clone()))
+            .collect();
+        let remote = ResolvedRemote {
+            files: remote_files,
+            roster: remote.roster.clone(),
+            texts: remote.texts.clone(),
+            conflicts: Vec::new(),
+        };
+        let (local, new_index, scan1_ms) = self
+            .scan_local(&state.local_index, state.last_scan_ms)
+            .await?;
+        // Planner inputs are hash-only; texts load on demand for paths
+        // both sides changed, through the loader map filled below.
+        let mut base_states: FileStates = BTreeMap::new();
+        let mut ours_states: FileStates = BTreeMap::new();
+        let mut theirs_states: FileStates = BTreeMap::new();
+        let mut loader = MapTextLoader {
+            texts: HashMap::new(),
+        };
+        for (path, entry) in &state.snapshot {
+            base_states.insert(path.clone(), FileState::new(entry.h.clone()));
+        }
+        for (path, file) in &local {
+            ours_states.insert(path.clone(), FileState::new(file.hash.clone()));
+        }
+        for (path, entry) in &remote.files {
+            theirs_states.insert(path.clone(), FileState::new(entry.h.clone()));
+            if let Some(text) = remote.texts.get(path) {
+                loader.insert(Side::Theirs, path, text.clone());
+            }
+        }
+        let all_paths: BTreeSet<String> = base_states
+            .keys()
+            .chain(ours_states.keys())
+            .chain(theirs_states.keys())
+            .cloned()
+            .collect();
+        for path in &all_paths {
+            let (pb, po, pt) = (
+                base_states.get(path),
+                ours_states.get(path),
+                theirs_states.get(path),
+            );
+            let ours_hash = po.map(|s| s.hash.as_str());
+            let theirs_hash = pt.map(|s| s.hash.as_str());
+            let base_hash = pb.map(|s| s.hash.as_str());
+            if ours_hash == theirs_hash || theirs_hash == base_hash || ours_hash == base_hash {
+                continue;
+            }
+            // Ours may be absent (local delete vs remote edit): no ours
+            // text loads then — the planner decides from the hashes.
+            match self.local_bytes(path).await {
+                Ok(ours_bytes) => {
+                    if let Ok(text) = String::from_utf8(ours_bytes) {
+                        loader.insert(Side::Ours, path, text);
+                    }
+                }
+                Err(EngineError::Port(PortError::NotFound(_))) => {}
+                Err(error) => return Err(error),
+            }
+            // Base text (RC2): stored copy checked against its entry
+            // hash; a missing/mismatched copy is refetched by blob id
+            // (hash-verified) — never invented text.
+            let base_entry = state.snapshot.get(path).cloned();
+            let mut have_base = false;
+            if let Some(entry) = &base_entry {
+                if let Some(bytes) = self.base_text(&entry.h).await? {
+                    if let Ok(text) = String::from_utf8(bytes) {
+                        loader.insert(Side::Base, path, text);
+                        have_base = true;
+                    }
+                } else {
+                    match self.fetch_entry_text(path, entry).await {
+                        Ok(bytes) => {
+                            if let Ok(text) = String::from_utf8(bytes) {
+                                loader.insert(Side::Base, path, text);
+                                have_base = true;
+                            }
+                        }
+                        Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+            if !have_base
+                && base_entry.is_some()
+                && crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
+            {
+                // Lost base text: never merge against invented text — drop
+                // theirs from the loader so the planner keeps both (§7.4).
+                loader.texts.remove(&(Side::Theirs, path.clone()));
+            }
+            if !loader.texts.contains_key(&(Side::Theirs, path.clone()))
+                && let Some(entry) = remote.files.get(path)
+                && !entry.b.is_empty()
+            {
+                // Unknown-version / bad-entry fetches leave theirs
+                // unloaded: apply skips the path whole (RC7) instead of
+                // aborting the round here. Transport failures abort.
+                match self.fetch_entry_text(path, entry).await {
+                    Ok(bytes) => {
+                        if let Ok(text) = String::from_utf8(bytes) {
+                            loader.insert(Side::Theirs, path, text);
+                        }
+                    }
+                    Err(
+                        EngineError::BadState
+                        | EngineError::BlobHashMismatch { .. }
+                        | EngineError::Crypto(delu_crypt::Error::UnknownVersion(_)),
+                    ) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        let their_device = folded
+            .heads
+            .first()
+            .and_then(|head| graph.get(head))
+            .and_then(|node| {
+                node.snapshot
+                    .as_ref()
+                    .map(|s| s.device_name.clone())
+                    .or_else(|| node.delta.as_ref().map(|d| d.device_name.clone()))
+            })
+            .unwrap_or_else(|| self.config.device_name.clone());
+        let today = self.today();
+        let names = PlannerNames {
+            their_device: &their_device,
+            date: &today,
+        };
+        let plans = plan_paths(&base_states, &ours_states, &theirs_states, &names, &loader)?;
+        // No header precheck (RC7): an unknown data version is met when
+        // the path is fetched at apply time — the path is skipped whole
+        // (previous base kept), the push stops, the rest commits.
+        let mut working = old_snapshot.clone();
+        for path in old_snapshot.keys() {
+            if !remote.files.contains_key(path) && !local.contains_key(path) {
+                working.remove(path);
+            }
+        }
+        // RC3: intents whose path needs no plan this round are committed
+        // or dropped at once — never carried across a round. A commit
+        // requires the exact recorded remote entry and the file (and
+        // copy) already holding the intended result. State is saved
+        // before the intent is cleared, so a kill in between re-commits
+        // idempotently next round; the journal clear is batched after.
+        {
+            let planned: BTreeSet<&str> = plans.iter().map(|plan| plan.path.as_str()).collect();
+            let pending: Vec<ApplyIntent> = journal
+                .apply_intents
+                .iter()
+                .filter(|intent| !planned.contains(intent.path.as_str()))
+                .cloned()
+                .collect();
+            let mut resolved_any = false;
+            for intent in &pending {
+                let file_done = if intent.hash.is_empty() {
+                    !local.contains_key(&intent.path)
+                } else {
+                    local
+                        .get(&intent.path)
+                        .is_some_and(|file| file.hash == intent.hash)
+                };
+                let copy_done = match &intent.copy_path {
+                    None => true,
+                    Some(copy) => match &intent.copy_hash {
+                        Some(hash) => local.get(copy).is_some_and(|file| file.hash == *hash),
+                        None => local.contains_key(copy),
+                    },
+                };
+                if !(entries_match(intent.remote.as_ref(), remote.files.get(&intent.path))
+                    && file_done
+                    && copy_done)
+                {
+                    continue;
+                }
+                let committed = match &intent.remote {
+                    Some(entry) => {
+                        let entry = entry.clone();
+                        self.commit_remote_base(&mut working, &intent.path, &entry, &remote)
+                            .await
+                    }
+                    None => {
+                        if let Some(old) = working.remove(&intent.path) {
+                            self.delete_base_text_unref(&old.h, &working, None).await
+                        } else {
+                            Ok(())
+                        }
+                    }
+                };
+                match committed {
+                    Ok(()) => {
+                        // Commit record first (RC6 journal): kill safety
+                        // rides on intent+commit until the batched save.
+                        self.append_journal(
+                            &mut journal,
+                            JournalRecord::Commit {
+                                path: intent.path.clone(),
+                                entry: intent.remote.clone(),
+                            },
+                        )
+                        .await?;
+                        resolved_any = true;
+                    }
+                    Err(EngineError::BadState | EngineError::BlobHashMismatch { .. }) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            if resolved_any {
+                state.snapshot = working.clone();
+                self.save_state_and_compact(&state, &mut journal).await?;
+            }
+            // Drop every remaining no-plan intent (remote moved, file
+            // differs, or uncommittable): the planner or the equal-path
+            // rule owns the path from here.
+            for intent in &pending {
+                if journal
+                    .apply_intents
+                    .iter()
+                    .any(|i| i.path == intent.path && !i.committed)
+                {
+                    self.append_journal(
+                        &mut journal,
+                        JournalRecord::DropIntent {
+                            path: intent.path.clone(),
+                        },
+                    )
+                    .await?;
+                }
+            }
+        }
+        let mut commits_since_save = 0usize;
+        for plan in &plans {
+            let copy_path = match &plan.action {
+                PlannedAction::ConflictCopy { copy_path, .. } => Some(copy_path.clone()),
+                _ => None,
+            };
+            if let Some(kind) = plan.conflict
+                && !report
+                    .conflicts
+                    .iter()
+                    .any(|c| c.path == plan.path && c.kind == kind)
+            {
+                report.conflicts.push(ConflictRecord {
+                    path: plan.path.clone(),
+                    kind,
+                    copy_path: copy_path.clone(),
+                });
+            }
+            let resulting_hash = match &plan.action {
+                PlannedAction::TakeTheirs => remote
+                    .files
+                    .get(&plan.path)
+                    .map_or_else(String::new, |e| e.h.clone()),
+                PlannedAction::Merged(text)
+                | PlannedAction::ConflictCopy {
+                    merged_text: Some(text),
+                    ..
+                } => content_hash(text.as_bytes()).to_string(),
+                _ => local
+                    .get(&plan.path)
+                    .map_or_else(String::new, |f| f.hash.clone()),
+            };
+            let existing_intent = journal
+                .apply_intents
+                .iter()
+                .find(|i| i.path == plan.path)
+                .cloned();
+            let path_done = existing_intent.as_ref().is_some_and(|intent| {
+                if intent.hash.is_empty() {
+                    !local.contains_key(&plan.path)
+                } else {
+                    local.get(&plan.path).is_some_and(|f| f.hash == intent.hash)
+                }
+            });
+            let copy_done =
+                existing_intent
+                    .as_ref()
+                    .is_some_and(|intent| match &intent.copy_path {
+                        None => true,
+                        Some(copy) => {
+                            let copy_entry = remote
+                                .files
+                                .get(copy)
+                                .or_else(|| remote.files.get(&plan.path));
+                            local.get(copy).is_some_and(|f| {
+                                // Recorded copy hash decides when present
+                                // (RC3); legacy intents fall back to the
+                                // current remote copy/note entry.
+                                match &intent.copy_hash {
+                                    Some(ch) => f.hash == *ch,
+                                    None => {
+                                        copy_entry.is_some_and(|e| e.h == f.hash || e.b.is_empty())
+                                    }
+                                }
+                            })
+                        }
+                    });
+            // RC3: an intent is honoured only against the exact remote
+            // entry it was written for, with the file (and copy) still
+            // holding its recorded result. The replanned resulting
+            // hash may legitimately differ once `ours` already holds
+            // the applied result (reapplying would double a conflict);
+            // a moved remote entry or a changed file drops the intent
+            // and the path replans (n3).
+            let remote_match = existing_intent.as_ref().is_some_and(|intent| {
+                entries_match(intent.remote.as_ref(), remote.files.get(&plan.path))
+            });
+            // FC4: honouring any part of an intent requires its shape to
+            // match the plan — copy presence and resulting hash. The
+            // hash may differ only when the file already holds the
+            // intent's recorded result (path_done), which is the
+            // kill-after-write resume case; a stale no-copy intent must
+            // never suppress a fresh keep-both copy (X15).
+            let shape_matches = existing_intent.as_ref().is_some_and(|intent| {
+                intent.copy_path.is_some() == copy_path.is_some()
+                    && (intent.hash == resulting_hash || path_done)
+            });
+            let resumed = shape_matches && path_done && copy_done && remote_match;
+            // The copy alone is reusable only when the intent recorded
+            // a copy path, that copy still verifies, the shape matches,
+            // and the remote entry is unchanged — even if the note
+            // write itself was killed (rewriting it under a fresh
+            // counter name would double the copy).
+            let copy_reused = shape_matches
+                && copy_done
+                && remote_match
+                && existing_intent
+                    .as_ref()
+                    .is_some_and(|intent| intent.copy_path.is_some());
+            // A copy already written pre-crash is reused as-is (revision 2):
+            // the planner's fresh copy name must not mint a second copy.
+            // Only a verified intent reuses its copy path.
+            let copy_path = if copy_reused {
+                existing_intent.and_then(|i| i.copy_path).or(copy_path)
+            } else {
+                copy_path
+            };
+            let writes = !matches!(plan.action, PlannedAction::KeepOurs);
+            if !resumed && writes {
+                let copy_hash = copy_path.as_ref().and_then(|cp| {
+                    remote
+                        .files
+                        .get(cp)
+                        .or_else(|| remote.files.get(&plan.path))
+                        .map(|e| e.h.clone())
+                });
+                self.append_journal(
+                    &mut journal,
+                    JournalRecord::Intent(ApplyIntent {
+                        path: plan.path.clone(),
+                        hash: resulting_hash.clone(),
+                        copy_path: copy_path.clone(),
+                        remote: remote.files.get(&plan.path).cloned(),
+                        copy_hash,
+                        committed: false,
+                    }),
+                )
+                .await?;
+                let skipped_before = report.skipped_dirty.len();
+                let reasons_before = report.skip_reasons.len();
+                self.apply_plan(
+                    plan,
+                    &local,
+                    &remote,
+                    &mut report.skipped_dirty,
+                    &mut report.skip_reasons,
+                    &mut report.stopped_unknown_version,
+                    copy_reused,
+                )
+                .await?;
+                if report.skipped_dirty.len() > skipped_before {
+                    // I/O-refused applies keep their intent (FI5): the
+                    // retry reuses a landed copy instead of minting a
+                    // second one. Other refusals drop it and replan.
+                    let io_skip = report.skip_reasons[reasons_before..]
+                        .iter()
+                        .any(|r| r.reason == SkipReason::UnwritablePath);
+                    if !io_skip {
+                        self.append_journal(
+                            &mut journal,
+                            JournalRecord::DropIntent {
+                                path: plan.path.clone(),
+                            },
+                        )
+                        .await?;
+                    }
+                    continue;
+                }
+            }
+            // Per-path pull commit (RC2): base advances only here, only
+            // to a published/applied entry's own bytes.
+            match &plan.action {
+                PlannedAction::TakeTheirs => {
+                    if let Some(entry) = remote.files.get(&plan.path).cloned() {
+                        self.commit_remote_base(&mut working, &plan.path, &entry, &remote)
+                            .await?;
+                    } else if let Some(old) = working.remove(&plan.path) {
+                        self.delete_base_text_unref(&old.h, &working, None).await?;
+                    }
+                }
+                PlannedAction::Merged(_) | PlannedAction::ConflictCopy { .. } => {
+                    // Merged/conflicted note: remote entry and remote
+                    // text become the base, so the applied result reads
+                    // as a local change next round (never re-conflicts).
+                    if let Some(entry) = remote.files.get(&plan.path).cloned() {
+                        self.commit_remote_base(&mut working, &plan.path, &entry, &remote)
+                            .await?;
+                    }
+                    if let Some(copy) = &copy_path
+                        && let Some(old) = working.remove(copy)
+                    {
+                        // No base entry for a conflict copy until a
+                        // manifest carries it.
+                        self.delete_base_text_unref(&old.h, &working, None).await?;
+                    }
+                }
+                PlannedAction::KeepOurs => {}
+            }
+            // Per-path commit record (RC6 journal); the full state is
+            // saved per batch of 64 applied paths (decision 1), with
+            // kill safety between saves riding on intent+commit records.
+            if journal.apply_intents.iter().any(|i| i.path == plan.path) {
+                if shape_matches || writes {
+                    self.append_journal(
+                        &mut journal,
+                        JournalRecord::Commit {
+                            path: plan.path.clone(),
+                            entry: working.get(&plan.path).cloned(),
+                        },
+                    )
+                    .await?;
+                    commits_since_save += 1;
+                    if commits_since_save >= 64 {
+                        state.snapshot = working.clone();
+                        self.save_state_and_compact(&state, &mut journal).await?;
+                        commits_since_save = 0;
+                    }
+                } else {
+                    // Shape-mismatched stale intent (FC4): drop it whole.
+                    self.append_journal(
+                        &mut journal,
+                        JournalRecord::DropIntent {
+                            path: plan.path.clone(),
+                        },
+                    )
+                    .await?;
+                }
+            }
+        }
+        // RC2/RI1: a path whose local hash equals the remote entry gets
+        // the remote entry as its base, plan or no plan (the planner
+        // emits nothing for ours == theirs, e.g. a joining device whose
+        // files already match). Base text from the local bytes, which
+        // hash to the entry by construction here.
+        {
+            for (path, entry) in &remote.files {
+                if report.skipped_dirty.iter().any(|p| p == path) {
+                    continue;
+                }
+                let Some(file) = local.get(path) else {
+                    continue;
+                };
+                if file.hash != entry.h {
+                    continue;
+                }
+                // FI2: a base entry enters the base together with its
+                // text, so an already-equal entry needs neither the
+                // vault read nor the base-text compare — idle rounds
+                // read nothing for equal paths.
+                if working
+                    .get(path)
+                    .is_some_and(|old| old.h == entry.h && old.sz == entry.sz && old.b == entry.b)
+                {
+                    continue;
+                }
+                // FM10: a file removed between scan and this read skips
+                // the path dirty instead of failing the round.
+                let note_bytes = if crate::strategy::classify(path)
+                    == crate::strategy::MergeStrategy::Markdown3Way
+                {
+                    match self.local_bytes(path).await {
+                        Ok(bytes) => Some(bytes),
+                        Err(EngineError::Port(PortError::NotFound(_))) => {
+                            record_skip(
+                                &mut report.skipped_dirty,
+                                &mut report.skip_reasons,
+                                path,
+                                SkipReason::ChangedDuringRound,
+                            );
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    None
+                };
+                if let Some(old) = working.get(path)
+                    && old.h != entry.h
+                {
+                    let old_hash = old.h.clone();
+                    self.delete_base_text_unref(&old_hash, &working, Some(path))
+                        .await?;
+                }
+                working.insert(path.clone(), entry.clone());
+                if let Some(bytes) = &note_bytes {
+                    self.store_base_text(&entry.h, bytes).await?;
+                }
+                self.evict_entry(entry);
+            }
+        }
+        let (post_local, post_index, scan2_ms) = self.scan_local(&new_index, scan1_ms).await?;
+        let pull_snapshot = working;
+        let skipped: BTreeSet<String> = report.skipped_dirty.iter().cloned().collect();
+        // Prune sealed manifests behind a snapshot satisfying design-A
+        // rules 1-3 (dominance, parent closure, pin) over the folded
+        // graph, counting the journaled sealed manifest as stored.
+        // The drop set is every stored strict ancestor of K, all or
+        // nothing; the pin move rides in the pull-commit save below.
+        let prune_stalled;
+        {
+            let pending_node: Option<(String, GraphManifest)> = match &journal.sealed_manifest {
+                Some(pid) => {
+                    let key = sealed_key(self.session.vault_id, pid);
+                    match self.state_store.get(&key).await {
+                        Ok(Some(bytes)) => {
+                            let kind_byte = if matches!(
+                                delu_crypt::parse_header(&bytes),
+                                Ok(h) if h.kind_byte == 3
+                            ) {
+                                3
+                            } else {
+                                2
+                            };
+                            pid.parse::<BlobId>().ok().and_then(|blob_id| {
+                                self.decode_manifest(blob_id, kind_byte, &bytes)
+                                    .ok()
+                                    .map(|node| (pid.clone(), node))
+                            })
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+            let mut owned_graph;
+            let stored: &BTreeMap<String, GraphManifest> = if let Some((pid, pnode)) = &pending_node
+            {
+                owned_graph = graph.clone();
+                owned_graph.insert(pid.clone(), pnode.clone());
+                &owned_graph
+            } else {
+                &graph
+            };
+            let mut stored_ids: BTreeSet<String> = state.manifest_ids.iter().cloned().collect();
+            if let Some((pid, _)) = &pending_node {
+                stored_ids.insert(pid.clone());
+            }
+            // Child map built once (C1): per-candidate ancestor walks
+            // plus forward descendant walks cost O(snapshots x n), not
+            // one reachable set per stored node.
+            let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+            for (id, node) in stored {
+                for parent in &node.parents {
+                    if stored.contains_key(parent) {
+                        children
+                            .entry(parent.as_str())
+                            .or_default()
+                            .push(id.as_str());
+                    }
+                }
+            }
+            let mut best: Option<(usize, String, Vec<String>)> = None;
+            for (cand_id, cand_node) in stored {
+                if cand_node.snapshot.is_none() {
+                    continue;
+                }
+                let reach_k = reachable_from(stored, std::slice::from_ref(cand_id));
+                let drop_ids: Vec<String> = stored_ids
+                    .iter()
+                    .filter(|id| reach_k.contains(*id) && *id != cand_id)
+                    .cloned()
+                    .collect();
+                let drop_set: BTreeSet<&str> = drop_ids.iter().map(String::as_str).collect();
+                // Rule 1 (dominance): every stored node is K, dropped
+                // (ancestor of K), or a descendant of K (forward walk).
+                let mut desc: BTreeSet<&str> = BTreeSet::new();
+                let mut stack: Vec<&str> = vec![cand_id.as_str()];
+                while let Some(id) = stack.pop() {
+                    if desc.insert(id)
+                        && let Some(ch) = children.get(id)
+                    {
+                        stack.extend(ch.iter().copied());
+                    }
+                }
+                let dominates = stored
+                    .keys()
+                    .all(|id| reach_k.contains(id) || desc.contains(id.as_str()));
+                if !dominates {
+                    continue;
+                }
+                // Rule 2 (parent closure): no kept node other than K
+                // names a dropped id as a parent.
+                let closure_ok = stored.iter().all(|(id, node)| {
+                    drop_set.contains(id.as_str())
+                        || id == cand_id
+                        || node.parents.iter().all(|p| !drop_set.contains(p.as_str()))
+                });
+                if !closure_ok {
+                    continue;
+                }
+                // Rule 3 (pin): kept, or a strict ancestor of K by name
+                // (moves to K in this save).
+                let pin_ok = match &state.head {
+                    None => true,
+                    Some(pin) => {
+                        stored.contains_key(pin) && !drop_set.contains(pin.as_str())
+                            || (reach_k.contains(pin) && pin != cand_id)
+                    }
+                };
+                if !pin_ok {
+                    continue;
+                }
+                let key = (reach_k.len(), cand_id.clone());
+                if best
+                    .as_ref()
+                    .is_none_or(|(len, id, _)| key > (*len, id.clone()))
+                {
+                    best = Some((key.0, key.1, drop_ids));
+                }
+            }
+            // Stall (I2): only when pruning makes no progress (best
+            // drop empty) WHILE the stored set has grown past the
+            // window bound (newest snapshot + 100 deltas + fork slack)
+            // — ordinary fork merges above a pruned window stay deltas.
+            prune_stalled = folded.heads.len() > 1
+                && best
+                    .as_ref()
+                    .is_none_or(|(_, _, drop_ids)| drop_ids.is_empty())
+                && stored_ids.len() > SNAPSHOT_AFTER_DELTAS + 32;
+            if let Some((_, snap_id, drop_ids)) = best {
+                let drop_set: BTreeSet<&str> = drop_ids.iter().map(String::as_str).collect();
+                let pin_moves = match &state.head {
+                    Some(pin) => {
+                        drop_set.contains(pin.as_str())
+                            || (!stored.contains_key(pin)
+                                && reachable_from(stored, std::slice::from_ref(&snap_id))
+                                    .contains(pin))
+                    }
+                    None => false,
+                };
+                for id in &drop_ids {
+                    self.state_store
+                        .delete(&sealed_key(self.session.vault_id, id))
+                        .await?;
+                }
+                state.manifest_ids.retain(|id| !drop_ids.contains(id));
+                if pin_moves {
+                    state.head = Some(snap_id);
+                }
+            }
+        }
+        state.cursor = last_good_cursor;
+        if folded.heads.len() == 1 {
+            state.head = folded.heads.first().cloned();
+        }
+        state.snapshot = pull_snapshot.clone();
+        state.roster = remote.roster.clone();
+        state.epoch = state.epoch.max(folded.epoch);
+        state.since_snapshot = folded.since_snapshot;
+        state.local_index = post_index.clone();
+        state.last_scan_ms = scan2_ms;
+        self.save_state_and_compact(&state, &mut journal).await?;
+        if stopped || report.stopped_unknown_version || report.pending_push || self.read_only {
+            report.head = state.head.as_ref().and_then(|h| h.parse().ok());
+            self.blob_cache.clear();
+            return Ok(report);
+        }
+        // Push (RC5): the delta is always the diff between the snapshot
+        // a reader computes without this manifest (the entry-merge of
+        // the folded heads, parents in id order) and the snapshot this
+        // round publishes (resolved remote plus local uploads) — one
+        // code path for one or many parents. Skipped paths are excluded
+        // from the delta: readers keep the entry-merge entry there,
+        // while this device's base keeps the previous entry (RC2).
+        let reader_base_all = loop {
+            match crate::graph::entry_merge_snapshot(&graph, &folded.heads) {
+                Ok(map) => break map,
+                Err(
+                    error @ (crate::graph::GraphError::MissingParent(_)
+                    | crate::graph::GraphError::NeedsRefetch(_)),
+                ) => {
+                    match self
+                        .refetch_for_error("push", &mut state, &mut graph, error)
+                        .await?
+                    {
+                        // m3/m4: Fetched(0) is no progress (BadState, not
+                        // a spin); a Gap here is unreachable in practice
+                        // because the fold site settled this ancestry.
+                        RefetchOutcome::Fetched(0) | RefetchOutcome::Gap => {
+                            return Err(EngineError::BadState);
+                        }
+                        RefetchOutcome::Fetched(_) => {}
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
+        let reader_base: BTreeMap<String, ManifestEntry> = reader_base_all
+            .into_iter()
+            .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())
+            .collect();
+        let mut intended = reader_base.clone();
+        let mut push_skips: Vec<String> = Vec::new();
+        for (path, entry) in &remote.files {
+            intended.insert(path.clone(), entry.clone());
+        }
+        let mut changed: BTreeMap<String, ManifestEntry> = BTreeMap::new();
+        for (path, file) in &post_local {
+            if skipped.contains(path.as_str()) {
+                continue;
+            }
+            let already = intended
+                .get(path)
+                .is_some_and(|e| e.h == file.hash && !e.b.is_empty());
+            if already {
+                continue;
+            }
+            let bytes = match self.local_bytes(path).await {
+                Ok(bytes) => bytes,
+                Err(EngineError::Port(PortError::NotFound(_))) => {
+                    record_skip(
+                        &mut report.skipped_dirty,
+                        &mut report.skip_reasons,
+                        path,
+                        SkipReason::ChangedDuringRound,
+                    );
+                    push_skips.push(path.clone());
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let entry = self.upload_file(path, &bytes, &mut journal).await?;
+            // No base text yet (RC2): it is stored only at the push
+            // commit, after the manifest PUT succeeds.
+            intended.insert(path.clone(), entry.clone());
+            changed.insert(path.clone(), entry);
+        }
+        let deleted: Vec<String> = intended
+            .keys()
+            .filter(|p| {
+                !post_local.contains_key(*p)
+                    && !skipped.contains(p.as_str())
+                    && !push_skips.iter().any(|s| s == *p)
+            })
+            .cloned()
+            .collect();
+        for path in &deleted {
+            intended.remove(path);
+        }
+        // Reader-intended snapshot (what the published manifest folds
+        // to): skipped paths keep the reader base. Pushed base snapshot
+        // (this device's new base after the push commit): skipped paths
+        // keep their previous base entry instead.
+        let mut reader_intended = intended.clone();
+        let mut pushed_snapshot = intended;
+        let skipped_paths: Vec<&str> = skipped
+            .iter()
+            .map(String::as_str)
+            .chain(push_skips.iter().map(String::as_str))
+            .collect();
+        for path in skipped_paths {
+            match reader_base.get(path) {
+                Some(entry) => {
+                    reader_intended.insert(path.to_string(), entry.clone());
+                }
+                None => {
+                    reader_intended.remove(path);
+                }
+            }
+            match pull_snapshot.get(path) {
+                Some(entry) => {
+                    pushed_snapshot.insert(path.to_string(), entry.clone());
+                }
+                None => {
+                    pushed_snapshot.remove(path);
+                }
+            }
+        }
+        let mut delta_upserts: BTreeMap<String, ManifestEntry> = BTreeMap::new();
+        for (path, entry) in &reader_intended {
+            let same = reader_base
+                .get(path)
+                .is_some_and(|base| base.b == entry.b && base.sz == entry.sz && base.h == entry.h);
+            if !same {
+                delta_upserts.insert(path.clone(), entry.clone());
+            }
+        }
+        let delta_deletes: Vec<String> = reader_base
+            .keys()
+            .filter(|p| !reader_intended.contains_key(*p))
+            .cloned()
+            .collect();
+        // Empty-merge rule (RC5/RM3): an empty merge is published only
+        // when the folded heads' snapshots are not all content-equal.
+        let heads_snapshots_equal = {
+            let mut heads_iter = folded.heads.iter();
+            match heads_iter.next() {
+                None => true,
+                Some(first_id) => {
+                    let first = snapshot_at(&graph, first_id)?;
+                    heads_iter.all(|head| {
+                        snapshot_at(&graph, head)
+                            .is_ok_and(|snap| crate::graph::entries_content_equal(&first, &snap))
+                    })
+                }
+            }
+        };
+        let merge_needed = folded.heads.len() > 1 && !heads_snapshots_equal;
+        if !delta_upserts.is_empty() || !delta_deletes.is_empty() || merge_needed {
+            let (published, roster, since) = self
+                .publish_manifest(
+                    &mut journal,
+                    &folded,
+                    &remote,
+                    &reader_intended,
+                    &delta_upserts,
+                    &delta_deletes,
+                    prune_stalled,
+                )
+                .await?;
+            report.published = Some(published);
+            // Push commit (RC2): only now, after the manifest PUT
+            // succeeded, do base texts advance to the published
+            // entries' bytes (re-read and hash-verified on store).
+            for (path, entry) in &changed {
+                if let Some(old) = pull_snapshot.get(path)
+                    && old.h != entry.h
+                {
+                    let old_hash = old.h.clone();
+                    self.delete_base_text_unref(&old_hash, &pushed_snapshot, None)
+                        .await?;
+                }
+                // Notes-only base copies (RC6); a file that vanished
+                // since the upload simply keeps its lazy refetch (FM10).
+                if crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
+                    && let Ok(bytes) = self.local_bytes(path).await
+                {
+                    self.store_base_text(&entry.h, &bytes).await?;
+                }
+            }
+            for path in &deleted {
+                if let Some(old) = pull_snapshot.get(path) {
+                    let old_hash = old.h.clone();
+                    self.delete_base_text_unref(&old_hash, &pushed_snapshot, None)
+                        .await?;
+                }
+            }
+            state.snapshot = pushed_snapshot;
+            state.head = Some(published.to_string());
+            state.roster = roster;
+            state.since_snapshot = since;
+        } else {
+            state.snapshot = pull_snapshot;
+            state.roster = remote.roster.clone();
+            state.since_snapshot = folded.since_snapshot;
+        }
+        state.local_index = post_index;
+        self.save_state_and_compact(&state, &mut journal).await?;
+        report.head = state.head.as_ref().and_then(|h| h.parse().ok());
+        self.blob_cache.clear();
+        Ok(report)
+    }
+}
+
+impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
+    /// Publishes the round's manifest (delta against every folded head, or
+    /// a snapshot past the §7.4 triggers). Sealed bytes are stored and
+    /// journaled before the PUT, so a crash resumes by resend (round start).
+    /// Returns (blob id, roster, `since_snapshot` after publish).
+    #[allow(clippy::too_many_arguments)]
+    async fn publish_manifest(
+        &mut self,
+        journal: &mut UploadJournal,
+        folded: &FoldedGraph,
+        remote: &ResolvedRemote,
+        new_snapshot: &BTreeMap<String, ManifestEntry>,
+        changed: &BTreeMap<String, ManifestEntry>,
+        deleted: &[String],
+        force_snapshot: bool,
+    ) -> Result<(BlobId, Vec<RosterEntry>, usize), EngineError> {
+        let blob_id = BlobId::generate(self.rng)?;
+        let fingerprint = device_fingerprint_text(&self.session.identity.ed_pub());
+        // Stall mitigation (design A): a merged fork whose prune
+        // stalled publishes its merge as a snapshot, which dominates
+        // every stored node and lets the next prune resume.
+        let snapshot_needed = folded.since_snapshot >= SNAPSHOT_AFTER_DELTAS || force_snapshot;
+        let (sealed, roster, since) = if snapshot_needed {
+            // Roster changes ride engine snapshots (RC8): the folded
+            // roster plus every entry this session itself verified
+            // (approvals append joiners there), own entry upserted last.
+            // Only the engine writes snapshots after creation.
+            let mut roster = remote.roster.clone();
+            let own = own_roster_entry(&self.session.identity, &self.config.device_name);
+            for entry in self.session.roster.iter().chain(std::iter::once(&own)) {
+                match roster
+                    .iter_mut()
+                    .find(|r| r.fingerprint == entry.fingerprint)
+                {
+                    Some(existing) => *existing = entry.clone(),
+                    None => roster.push(entry.clone()),
+                }
+            }
+            let snapshot = SnapshotManifest {
+                v: crate::manifest::MANIFEST_VERSION,
+                key_epoch: self.session.epoch,
+                at: self.clock.now_ms(),
+                device: fingerprint,
+                device_name: self.config.device_name.clone(),
+                parents: folded.heads.clone(),
+                files: new_snapshot.clone(),
+                roster: roster.clone(),
+                extra: folded.extra.clone(),
+            };
+            let encoded = snapshot.encode();
+            if encoded.len() > 16 * 1024 * 1024 {
+                return Err(EngineError::BadState);
+            }
+            let sealed = delu_crypt::seal(
+                self.rng,
+                self.session.vault_key.as_bytes(),
+                Kind::SnapshotManifest,
+                self.session.epoch,
+                self.session.vault_id,
+                blob_id,
+                &encoded,
+            )?;
+            (sealed, roster, 0)
+        } else {
+            let delta = DeltaManifest {
+                v: crate::manifest::MANIFEST_VERSION,
+                parents: folded.heads.clone(),
+                key_epoch: self.session.epoch,
+                at: self.clock.now_ms(),
+                device: fingerprint,
+                device_name: self.config.device_name.clone(),
+                upserts: changed.clone(),
+                deletes: deleted.to_vec(),
+                extra: folded.extra.clone(),
+            };
+            let sealed = delu_crypt::seal(
+                self.rng,
+                self.session.vault_key.as_bytes(),
+                Kind::Manifest,
+                self.session.epoch,
+                self.session.vault_id,
+                blob_id,
+                &delta.encode(),
+            )?;
+            (sealed, remote.roster.clone(), folded.since_snapshot + 1)
+        };
+        let key = sealed_key(self.session.vault_id, &blob_id.to_string());
+        self.state_store.put(&key, &sealed).await?;
+        self.append_journal(
+            journal,
+            JournalRecord::Sealed {
+                blob: blob_id.to_string(),
+            },
+        )
+        .await?;
+        let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+        self.signed_put(&path, &sealed).await?;
+        // Published: mirror clears pending state; the final state save
+        // compacts the records away. A crash before that save resends
+        // the sealed bytes (ExistsSame) and replays the uploads.
+        journal.sealed_manifest = None;
+        journal.uploads.clear();
+        Ok((blob_id, roster, since))
+    }
+}
