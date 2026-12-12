@@ -1111,6 +1111,22 @@ impl Workspace {
                 }
             }
             Some(Row::Command(c)) => {
+                // Go back / Go forward is a deliberate move out of the palette:
+                // step while the palette is still open, so `go`'s layer ladder
+                // (which exempts the palette) does not spend the step closing
+                // the tour or another passive layer under the palette, leaving
+                // the chosen row standing on the place it was chosen from
+                // (sanity P4: the row named Start here, Back stayed).
+                let step = match COMMANDS[c].act {
+                    Act::Back => Some(crate::nav_history::Dir::Back),
+                    Act::Forward => Some(crate::nav_history::Dir::Forward),
+                    _ => None,
+                };
+                if let Some(dir) = step {
+                    self.go(dir, window, cx);
+                    self.close_search(window, cx);
+                    return;
+                }
                 self.close_search(window, cx);
                 match COMMANDS[c].act {
                     Act::CheckMe => {
