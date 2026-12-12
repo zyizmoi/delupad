@@ -47,6 +47,28 @@ impl CalloutConflict {
 
 const HEADER: &str = "> [!conflict]";
 
+/// The open token of a clash pair (sync-no-conflicts §3.4).
+pub(crate) const CLASH_OPEN: &str = "<!-- delu-clash -->";
+/// The divider token between a clash pair's two versions.
+pub(crate) const CLASH_ALSO: &str = "<!-- delu-clash-also -->";
+/// The close token of a clash pair.
+pub(crate) const CLASH_CLOSE: &str = "<!-- /delu-clash -->";
+
+/// One clash pair in a note (§3.4): both versions of one unmergeable stretch,
+/// kept between the fixed HTML-comment tokens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClashConflict {
+    /// The version between the open token and the divider. For a frontmatter
+    /// property clash this is the other device's entry lines.
+    pub first: String,
+    /// The version between the divider and the close token. Empty for a
+    /// property clash, which has no divider.
+    pub second: String,
+    /// Byte range of the whole pair in the note, from the open token to the
+    /// end of the close token.
+    pub range: Range<usize>,
+}
+
 /// Strips the quote marker from one callout line.
 fn unquote(line: &str) -> &str {
     let line = line.trim_end_matches('\r');
@@ -58,13 +80,12 @@ fn unquote(line: &str) -> &str {
 /// Every conflict callout in `text`, in order.
 ///
 /// ```
-/// use delu_sync::{find_conflicts, merge_markdown};
+/// use delu_sync::find_conflicts;
 ///
-/// let out = merge_markdown("One.\n", "Ours.\n", "Theirs.\n");
-/// let found = find_conflicts(&out.text);
+/// let text = "> [!conflict] Edited on two devices\n> x\n>\n> **This device**\n>\n> Ours.\n>\n> **Other device**\n>\n> Theirs.\n";
+/// let found = find_conflicts(text);
 /// assert_eq!(found.len(), 1);
 /// assert_eq!((found[0].ours.as_str(), found[0].theirs.as_str()), ("Ours.", "Theirs."));
-/// ```
 pub fn find_conflicts(text: &str) -> Vec<CalloutConflict> {
     let mut found = Vec::new();
     let mut offset = 0;
@@ -140,12 +161,12 @@ fn parse(lines: &[&str], range: Range<usize>) -> CalloutConflict {
 /// left as a plain note.
 ///
 /// ```
-/// use delu_sync::{find_conflicts, merge_markdown, resolve_conflict, Keep};
+/// use delu_sync::{find_conflicts, resolve_conflict, Keep};
 ///
-/// let out = merge_markdown("# T\n\nOne.\n", "# T\n\nOurs.\n", "# T\n\nTheirs.\n");
-/// let c = &find_conflicts(&out.text)[0];
-/// assert_eq!(resolve_conflict(&out.text, c, Keep::OtherDevice), "# T\n\nTheirs.\n");
-/// assert_eq!(resolve_conflict(&out.text, c, Keep::Both), "# T\n\nOurs.\n\nTheirs.\n");
+/// let text = "# T\n\n> [!conflict] Edited on two devices\n> x\n>\n> **This device**\n>\n> Ours.\n>\n> **Other device**\n>\n> Theirs.\n";
+/// let c = &find_conflicts(text)[0];
+/// assert_eq!(resolve_conflict(text, c, Keep::OtherDevice), "# T\n\nTheirs.\n");
+/// assert_eq!(resolve_conflict(text, c, Keep::Both), "# T\n\nOurs.\n\nTheirs.\n");
 /// ```
 pub fn resolve_conflict(text: &str, conflict: &CalloutConflict, keep: Keep) -> String {
     let (Some(head), Some(tail)) = (
@@ -201,10 +222,80 @@ pub fn resolve_conflict(text: &str, conflict: &CalloutConflict, keep: Keep) -> S
     out
 }
 
+/// Every clash pair in `text`, in order: block form, inline (sentence) form and
+/// the frontmatter-property form without a divider. An unpaired token is an
+/// ordinary HTML comment and never an error; a second open or divider token
+/// inside a pair is content, not structure.
+///
+/// ```
+/// use delu_sync::{find_clashes, merge_markdown};
+///
+/// let out = merge_markdown("One two.\n", "One ours!\n", "One theirs?\n", ("laptop", "phone"));
+/// let found = find_clashes(&out.text);
+/// assert_eq!(found.len(), 1);
+/// assert_eq!(
+///     (found[0].first.as_str(), found[0].second.as_str()),
+///     ("One ours!", "One theirs?")
+/// );
+/// ```
+pub fn find_clashes(text: &str) -> Vec<ClashConflict> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(open_at) = text
+        .get(from..)
+        .and_then(|rest| rest.find(CLASH_OPEN))
+        .map(|i| from + i)
+    {
+        let after_open = open_at + CLASH_OPEN.len();
+        let also_at = text
+            .get(after_open..)
+            .and_then(|rest| rest.find(CLASH_ALSO))
+            .map(|i| after_open + i);
+        let close_at = text
+            .get(after_open..)
+            .and_then(|rest| rest.find(CLASH_CLOSE))
+            .map(|i| after_open + i);
+        let trimmed = |range: Range<usize>| {
+            text.get(range)
+                .unwrap_or_default()
+                .trim_matches(['\r', '\n'])
+                .to_string()
+        };
+        match (also_at, close_at) {
+            (_, Some(close)) if also_at.is_none_or(|also| close < also) => {
+                found.push(ClashConflict {
+                    first: trimmed(after_open..close),
+                    second: String::new(),
+                    range: open_at..close + CLASH_CLOSE.len(),
+                });
+                from = close + CLASH_CLOSE.len();
+            }
+            (Some(also), Some(close)) if also < close => {
+                found.push(ClashConflict {
+                    first: trimmed(after_open..also),
+                    second: trimmed(also + CLASH_ALSO.len()..close),
+                    range: open_at..close + CLASH_CLOSE.len(),
+                });
+                from = close + CLASH_CLOSE.len();
+            }
+            _ => from = after_open,
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::merge_markdown;
+
+    /// A legacy callout block as older merges wrote it. New merges write clash
+    /// pairs (covered by the `find_clashes` tests); these keep the legacy
+    /// reader and resolver honest (§6).
+    fn legacy_callout(ours: &str, theirs: &str) -> String {
+        format!(
+            "> [!conflict] Edited on two devices\n> Keep the version you want, then delete the other one and this callout.\n>\n> **This device**\n>\n> {ours}\n>\n> **Other device**\n>\n> {theirs}"
+        )
+    }
 
     #[test]
     fn finds_nothing_in_a_plain_note() {
@@ -213,27 +304,27 @@ mod tests {
 
     #[test]
     fn two_callouts_are_found_in_order_with_their_ranges() {
-        let base = "# T\n\nOne.\n\nMid.\n\nTwo.\n";
-        let ours = "# T\n\nA1.\n\nMid.\n\nA2.\n";
-        let theirs = "# T\n\nB1.\n\nMid.\n\nB2.\n";
-        let out = merge_markdown(base, ours, theirs);
-        let found = find_conflicts(&out.text);
+        let text = format!(
+            "# T\n\n{}\n\nMid.\n\n{}\n",
+            legacy_callout("A1.", "B1."),
+            legacy_callout("A2.", "B2.")
+        );
+        let found = find_conflicts(&text);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].ours, "A1.");
         assert_eq!(found[1].theirs, "B2.");
-        for (f, c) in found.iter().zip(&out.conflicts) {
-            assert_eq!(f.range, c.range);
+        for f in &found {
+            assert!(text[f.range.clone()].starts_with("> [!conflict]"));
         }
     }
 
     #[test]
     fn resolving_both_callouts_gives_a_plain_note() {
-        let out = merge_markdown(
-            "# T\n\nOne.\n\nMid.\n\nTwo.\n",
-            "# T\n\nA1.\n\nMid.\n\nA2.\n",
-            "# T\n\nB1.\n\nMid.\n\nB2.\n",
+        let mut text = format!(
+            "# T\n\n{}\n\nMid.\n\n{}\n",
+            legacy_callout("A1.", "B1."),
+            legacy_callout("A2.", "B2.")
         );
-        let mut text = out.text;
         let mut keeps = [Keep::ThisDevice, Keep::OtherDevice].into_iter();
         while let Some(c) = find_conflicts(&text).into_iter().next() {
             text = resolve_conflict(&text, &c, keeps.next().unwrap_or(Keep::Both));
@@ -243,39 +334,33 @@ mod tests {
 
     #[test]
     fn a_deleted_side_reads_as_empty_and_both_skips_it() {
-        let out = merge_markdown(
-            "# T\n\nOne.\n\nKeep.\n",
-            "# T\n\nKeep.\n",
-            "# T\n\nEdited.\n\nKeep.\n",
+        let text = format!(
+            "# T\n\n{}\n\nKeep.\n",
+            legacy_callout("_Deleted on this device._", "Edited.")
         );
-        let c = &find_conflicts(&out.text)[0];
+        let c = &find_conflicts(&text)[0];
         assert_eq!(c.ours, "");
         assert_eq!(
-            resolve_conflict(&out.text, c, Keep::Both),
+            resolve_conflict(&text, c, Keep::Both),
             "# T\n\nEdited.\n\nKeep.\n"
         );
         assert_eq!(
-            resolve_conflict(&out.text, c, Keep::ThisDevice),
+            resolve_conflict(&text, c, Keep::ThisDevice),
             "# T\n\nKeep.\n"
         );
     }
 
     #[test]
     fn a_property_conflict_is_resolved_in_the_frontmatter() {
-        let base = "---\nmood: calm\n---\n\nBody.\n";
-        let out = merge_markdown(
-            base,
-            "---\nmood: happy\n---\n\nBody.\n",
-            "---\nmood: tired\n---\n\nBody.\n",
-        );
-        let c = &find_conflicts(&out.text)[0];
+        let text = "---\nmood: happy\n---\n> [!conflict] Property `mood` changed on two devices\n> Keep the version you want, then delete the other one and this callout.\n>\n> **This device**\n>\n> mood: happy\n>\n> **Other device**\n>\n> mood: tired\n\nBody.\n";
+        let c = &find_conflicts(text)[0];
         assert_eq!(c.property(), Some("mood"));
-        let mine = resolve_conflict(&out.text, c, Keep::ThisDevice);
+        let mine = resolve_conflict(text, c, Keep::ThisDevice);
         assert!(
             mine.contains("mood: happy") && !mine.contains("[!conflict]"),
             "{mine}"
         );
-        let theirs = resolve_conflict(&out.text, c, Keep::OtherDevice);
+        let theirs = resolve_conflict(text, c, Keep::OtherDevice);
         assert_eq!(
             delu_md::frontmatter_get(&theirs, "mood").as_deref(),
             Some("tired"),
@@ -291,10 +376,10 @@ mod tests {
 
     #[test]
     fn crlf_notes_keep_their_line_endings() {
-        let out = merge_markdown("One.\r\n", "Ours.\r\n", "Theirs.\r\n");
-        let c = &find_conflicts(&out.text)[0];
+        let text = "> [!conflict] Edited on two devices\r\n> x\r\n>\r\n> **This device**\r\n>\r\n> Ours.\r\n>\r\n> **Other device**\r\n>\r\n> Theirs.\r\n";
+        let c = &find_conflicts(text)[0];
         assert_eq!(
-            resolve_conflict(&out.text, c, Keep::Both),
+            resolve_conflict(text, c, Keep::Both),
             "Ours.\r\n\r\nTheirs.\r\n"
         );
     }

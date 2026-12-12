@@ -1008,8 +1008,8 @@ fn copy_paths(vault: &MemoryVault) -> Vec<String> {
         .collect()
 }
 
-fn callout_count(text: &str) -> usize {
-    text.matches("[!conflict]").count()
+fn clash_count(text: &str) -> usize {
+    delu_sync::find_clashes(text).len()
 }
 
 /// True when a callout's two versions are identical (self-conflict).
@@ -1819,10 +1819,10 @@ fn p5_never_synced_paths_never_written() {
     );
 }
 
-/// P6 (I3): conflict applied, manifest PUT fails, retry. Invariant: one
-/// conflict copy and one callout, ever.
+/// P6 (I3): clash applied, manifest PUT fails, retry. Invariant: one
+/// clash pair and no copies, ever.
 #[test]
-fn p6_conflict_then_failed_manifest_put_no_double_copy() {
+fn p6_clash_then_failed_manifest_put_stays_single() {
     let _g = serial();
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
@@ -1873,21 +1873,21 @@ fn p6_conflict_then_failed_manifest_put_no_double_copy() {
     round(&mut eb);
     assert_eq!(
         copy_paths(&vault_b).len(),
-        1,
-        "one copy on B: {:?}",
+        0,
+        "no copies for text on B: {:?}",
         ls(&vault_b)
     );
-    assert_eq!(callout_count(&read_text(&vault_b, "a.md")), 1);
+    assert_eq!(clash_count(&read_text(&vault_b, "a.md")), 1);
     round(&mut ea);
     assert_eq!(read_text(&vault_a, "a.md"), read_text(&vault_b, "a.md"));
-    assert_eq!(copy_paths(&vault_a).len(), 1);
+    assert_eq!(copy_paths(&vault_a).len(), 0);
 }
 
 /// P6b (RI2): conflict applied, then the push fails at a data PUT.
 /// Invariant: the retry does not repeat the conflict (the merged result
 /// was committed as the base at the pull commit).
 #[test]
-fn p6b_conflict_then_failed_data_put_no_double_copy() {
+fn p6b_clash_then_failed_data_put_stays_single() {
     let _g = serial();
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
@@ -1938,14 +1938,14 @@ fn p6b_conflict_then_failed_data_put_no_double_copy() {
     round(&mut eb);
     assert_eq!(
         copy_paths(&vault_b).len(),
-        1,
-        "one copy on B after retry: {:?}",
+        0,
+        "no copies for text on B after retry: {:?}",
         ls(&vault_b)
     );
     assert_eq!(
-        callout_count(&read_text(&vault_b, "a.md")),
+        clash_count(&read_text(&vault_b, "a.md")),
         1,
-        "one callout after retry"
+        "one clash after retry"
     );
     let text = read_text(&vault_b, "a.md");
     assert!(text.contains("from laptop") && text.contains("from phone"));
@@ -4234,7 +4234,7 @@ fn refusing_hook_leaves_files_untouched() {
 
 /// FI1 kill case: a kill between the history hook and the conditional
 /// write records one version (harmless), leaves the file at its old
-/// bytes, and the retry converges with exactly one copy.
+/// bytes, and the retry converges with exactly one clash and no copies.
 #[test]
 fn kill_between_hook_and_write_records_version_and_converges() {
     let _g = serial();
@@ -4283,8 +4283,8 @@ fn kill_between_hook_and_write_records_version_and_converges() {
     seed(&vault_a, "a.md", b"from laptop\n");
     seed(&vault_b.inner, "a.md", b"from phone\n");
     round(&mut ea);
-    // Copy write is mutation 1; the note write (after the hook) is 2.
-    vault_b.arm(2);
+    // The clash note write (after the hook) is the first vault mutation.
+    vault_b.arm(1);
     tick(&h, 5_000);
     let killed = try_round(&mut eb).expect("IO kill between hook and write skips dirty (FI5)");
     assert!(
@@ -4307,8 +4307,8 @@ fn kill_between_hook_and_write_records_version_and_converges() {
     );
     assert_eq!(
         copy_paths(&vault_b.inner).len(),
-        1,
-        "copy landed before the kill"
+        0,
+        "no copy write landed before the kill"
     );
     for _ in 0..3 {
         tick(&h, 5_000);
@@ -4316,12 +4316,8 @@ fn kill_between_hook_and_write_records_version_and_converges() {
     }
     tick(&h, 5_000);
     round(&mut ea);
-    assert_eq!(
-        copy_paths(&vault_b.inner).len(),
-        1,
-        "exactly one copy after retry"
-    );
-    assert_eq!(callout_count(&read_text(&vault_b.inner, "a.md")), 1);
+    assert_eq!(copy_paths(&vault_b.inner).len(), 0, "no copies after retry");
+    assert_eq!(clash_count(&read_text(&vault_b.inner, "a.md")), 1);
     assert_eq!(
         read_text(&vault_a, "a.md"),
         read_text(&vault_b.inner, "a.md")
@@ -4395,10 +4391,10 @@ fn hook_on_merged_overwrite_gets_local_bytes() {
     assert!(copy_paths(&vault_b).is_empty(), "clean merge needs no copy");
 }
 
-/// FI3 deterministic hook coverage: a conflict-callout overwrite
-/// calls the hook with the exact local bytes.
+/// FI3 deterministic hook coverage: a clash overwrite calls the hook with
+/// the exact local bytes.
 #[test]
-fn hook_on_conflict_overwrite_gets_local_bytes() {
+fn hook_on_clash_overwrite_gets_local_bytes() {
     let _g = serial();
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
@@ -4446,16 +4442,16 @@ fn hook_on_conflict_overwrite_gets_local_bytes() {
     seed(&vault_b, "a.md", b"from phone\n");
     let report = round(&mut eb);
     assert!(
-        !report.conflicts.is_empty(),
-        "same-line edits conflict: {report:?}"
+        !report.clashes.is_empty(),
+        "same-line edits clash: {report:?}"
     );
     assert_eq!(
         hist_b.for_path("overwrite", "a.md"),
         vec![b"from phone\n".to_vec()],
-        "conflict overwrite hook got the exact local bytes"
+        "clash overwrite hook got the exact local bytes"
     );
-    assert_eq!(callout_count(&read_text(&vault_b, "a.md")), 1);
-    assert_eq!(copy_paths(&vault_b).len(), 1);
+    assert_eq!(clash_count(&read_text(&vault_b, "a.md")), 1);
+    assert_eq!(copy_paths(&vault_b).len(), 0);
 }
 
 /// RM8: merge parents are taken in id order by every reader, whatever
@@ -4618,7 +4614,8 @@ fn rm9_failed_fetch_during_head_resolution_does_not_degrade_merge() {
 }
 
 /// RM10: a refused conflict-copy write skips the whole conflict plan
-/// (note + copy are one unit); the note is never pushed over the remote.
+/// (note + copy are one unit; here a binary file, whose bytes cannot merge);
+/// the note is never pushed over the remote.
 #[test]
 fn rm10_refused_conflict_copy_write_skips_note() {
     let _g = serial();
@@ -4631,7 +4628,7 @@ fn rm10_refused_conflict_copy_write_skips_note() {
     let vault_b = MemoryVault::new();
     let mut rng_a = LcgRandom::new(11);
     let mut rng_b = LcgRandom::new(22);
-    seed(&vault_a.inner, "a.md", b"line\n");
+    seed(&vault_a.inner, "a.bin", b"line\n");
     let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
     let mut created = create_sync(&mut client_a);
     let session_b = pair_device(
@@ -4665,12 +4662,12 @@ fn rm10_refused_conflict_copy_write_skips_note() {
         session_b,
     );
     round(&mut eb);
-    seed(&vault_a.inner, "a.md", b"from laptop\n");
-    seed(&vault_b, "a.md", b"from phone\n");
+    seed(&vault_a.inner, "a.bin", b"from laptop\n");
+    seed(&vault_b, "a.bin", b"from phone\n");
     round(&mut eb);
     let report = round(&mut ea);
     assert!(
-        report.skipped_dirty.iter().any(|p| p == "a.md"),
+        report.skipped_dirty.iter().any(|p| p == "a.bin"),
         "note itself skipped when its copy write is refused: {report:?}"
     );
     assert!(
@@ -4679,7 +4676,7 @@ fn rm10_refused_conflict_copy_write_skips_note() {
     );
     round(&mut eb);
     assert_eq!(
-        read_text(&vault_b, "a.md"),
+        read_text(&vault_b, "a.bin"),
         "from phone\n",
         "phone text survives on B"
     );
@@ -5165,10 +5162,10 @@ fn ri5_restarted_joiner_rejects_truncated_history() {
     );
 }
 
-/// Spec-check change 2: a kill at each save point during a conflict apply.
-/// For every enumerated put of B's conflict round, fail that put, then run
-/// clean rounds. Invariant (all points): exactly one conflict copy and
-/// one callout, both versions present, devices converged.
+/// Spec-check change 2: a kill at each save point during a clash apply.
+/// For every enumerated put of B's clash round, fail that put, then run
+/// clean rounds. Invariant (all points): no copies, exactly one clash
+/// pair, both versions present, devices converged.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn fault_at_each_save_point_never_doubles_conflict() {
@@ -5230,14 +5227,14 @@ fn fault_at_each_save_point_never_doubles_conflict() {
         let _ = killed;
         assert_eq!(
             copy_paths(&vault_b).len(),
-            1,
-            "kill_at={kill_at}: exactly one copy on B, files={:?}",
+            0,
+            "kill_at={kill_at}: no copies on B, files={:?}",
             ls(&vault_b)
         );
         assert_eq!(
-            callout_count(&read_text(&vault_b, "a.md")),
+            clash_count(&read_text(&vault_b, "a.md")),
             1,
-            "kill_at={kill_at}: exactly one callout"
+            "kill_at={kill_at}: exactly one clash"
         );
         let text_b = read_text(&vault_b, "a.md");
         assert!(
@@ -5488,10 +5485,10 @@ fn x15_stale_intent_without_copy_does_not_suppress_binary_keep_both() {
     }
 }
 
-/// FC4/X15 (note): same stale-intent shape, but a markdown keep-both:
-/// the copy file must exist beside the callout note.
+/// FC4/X15 (note): same stale-intent shape, but a markdown clash: the clash
+/// pair must land in the note even though the interrupted round journaled an intent.
 #[test]
-fn x15_stale_intent_without_copy_does_not_suppress_note_copy() {
+fn x15_stale_intent_without_copy_does_not_suppress_note_clash() {
     let _g = serial();
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
@@ -5555,10 +5552,10 @@ fn x15_stale_intent_without_copy_does_not_suppress_note_copy() {
     let report = round(&mut eb);
     assert!(
         report
-            .conflicts
+            .clashes
             .iter()
-            .any(|c| c.path == "a.md" && c.copy_path.is_some()),
-        "conflict reported with its copy: {report:?}"
+            .any(|c| c.path == "a.md" && c.first.contains("laptop") && c.second.contains("phone")),
+        "clash recorded for the note: {report:?}"
     );
     tick(&h, 5_000);
     round(&mut eb);
@@ -5566,14 +5563,9 @@ fn x15_stale_intent_without_copy_does_not_suppress_note_copy() {
     round(&mut ea);
     for vault in [&vault_a, &vault_b.inner] {
         let copies = copy_paths(vault);
-        assert_eq!(copies.len(), 1, "exactly one conflict copy: {copies:?}");
-        assert_eq!(
-            read_text(vault, &copies[0]),
-            "line one\n\nlaptop\n",
-            "copy holds the other device's version"
-        );
+        assert_eq!(copies.len(), 0, "no copies for text: {copies:?}");
         let text = read_text(vault, "a.md");
-        assert_eq!(callout_count(&text), 1, "one callout: {text:?}");
+        assert_eq!(clash_count(&text), 1, "one clash: {text:?}");
         assert!(
             text.contains("phone") && text.contains("laptop"),
             "both versions in the note: {text:?}"

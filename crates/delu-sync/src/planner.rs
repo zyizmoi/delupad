@@ -56,12 +56,15 @@ impl FileState {
 /// A snapshot: path → state.
 pub type FileStates = BTreeMap<String, FileState>;
 
-/// The names conflict copies are built from.
+/// The device names merges are ordered by, and the date conflict copies are
+/// built from.
 #[derive(Debug, Clone, Copy)]
 pub struct PlannerNames<'a> {
+    /// This device's name ("ours").
+    pub our_device: &'a str,
     /// The device that made the other side's changes.
     pub their_device: &'a str,
-    /// Today, `YYYY-MM-DD`.
+    /// Today, `YYYY-MM-DD` (conflict-copy names for files that do not merge).
     pub date: &'a str,
 }
 
@@ -80,8 +83,6 @@ pub enum PlannerError {
 pub enum PlannedConflict {
     /// One side deleted, the other edited: the edit wins (§4).
     EditedAndDeleted,
-    /// Both sides edited the same text and the three-way merge conflicts.
-    SameTextEdited,
     /// Both sides edited a file that does not merge: ours stays, theirs is copied.
     FileEditedOnBoth,
 }
@@ -217,25 +218,19 @@ pub fn plan_paths(
         match (strategy, texts) {
             (MergeStrategy::Markdown3Way, Some((ours_s, theirs_s))) => {
                 let base_s = loader.text(Side::Base, path).unwrap_or_default();
-                let out = merge_markdown(&base_s, &ours_s, &theirs_s);
-                if out.is_clean() {
-                    plans.push(PathPlan {
-                        path: (*path).to_owned(),
-                        action: PlannedAction::Merged(out.text),
-                        conflict: None,
-                    });
-                } else {
-                    let copy = free_copy_name(path, names, &taken);
-                    new_copies.insert(copy.clone());
-                    plans.push(PathPlan {
-                        path: (*path).to_owned(),
-                        action: PlannedAction::ConflictCopy {
-                            merged_text: Some(out.text),
-                            copy_path: copy.clone(),
-                        },
-                        conflict: Some(PlannedConflict::SameTextEdited),
-                    });
-                }
+                let out = merge_markdown(
+                    &base_s,
+                    &ours_s,
+                    &theirs_s,
+                    (names.our_device, names.their_device),
+                );
+                // Clean or clash-marked, the merged text is the file (§3.4):
+                // text never gets a conflict copy any more.
+                plans.push(PathPlan {
+                    path: (*path).to_owned(),
+                    action: PlannedAction::Merged(out.text),
+                    conflict: None,
+                });
             }
             (MergeStrategy::JsonlUnion, Some((ours_s, theirs_s))) => {
                 let union = merge_annotation_logs(&ours_s, &theirs_s)?;
@@ -291,6 +286,7 @@ mod tests {
 
     fn names() -> PlannerNames<'static> {
         PlannerNames {
+            our_device: "Laptop",
             their_device: "Phone",
             date: "2026-12-11",
         }
@@ -331,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn clean_markdown_merge_and_conflict_copy() {
+    fn clean_markdown_merge_and_clash() {
         let base = map(&[("a.md", st("1"))]);
         let ours = map(&[("a.md", st("2"))]);
         let clean = map(&[("a.md", st("3"))]);
@@ -352,16 +348,13 @@ mod tests {
         ]);
         let clash = map(&[("a.md", st("3"))]);
         let plans = plan_paths(&base, &ours, &clash, &names(), &clash_loader).unwrap();
-        assert_eq!(plans[0].conflict, Some(PlannedConflict::SameTextEdited));
+        assert_eq!(plans[0].conflict, None);
         match &plans[0].action {
-            PlannedAction::ConflictCopy {
-                merged_text,
-                copy_path,
-            } => {
-                assert!(merged_text.is_some());
-                assert!(copy_path.contains("Phone"), "{copy_path}");
+            PlannedAction::Merged(text) => {
+                assert!(text.contains("<!-- delu-clash -->"), "{text}");
+                assert!(text.contains("OURS") && text.contains("THEIRS"), "{text}");
             }
-            other => panic!("expected conflict copy, got {other:?}"),
+            other => panic!("expected clash merge, got {other:?}"),
         }
     }
 

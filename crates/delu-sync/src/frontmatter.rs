@@ -118,14 +118,21 @@ fn merge_list(
         None => Vec::new(),
     };
     let (o, t) = (list_of(ours)?, list_of(theirs)?);
-    let mut merged: Vec<&String> = o
-        .iter()
-        .filter(|i| !base_items.contains(i) || t.contains(i))
-        .collect();
-    merged.extend(
-        t.iter()
-            .filter(|i| !o.contains(i) && !base_items.contains(i)),
-    );
+    // Order (§3.6): base items in base order that neither side removed, then each
+    // side's additions in that side's order. Sides arrive in device-name order
+    // (canonicalised in merge_markdown), so the written list is the same either
+    // way round the caller passed them.
+    let mut merged: Vec<&String> = Vec::new();
+    for i in &base_items {
+        if o.contains(i) && t.contains(i) && !merged.contains(&i) {
+            merged.push(i);
+        }
+    }
+    for i in o.iter().chain(t.iter()) {
+        if !base_items.contains(i) && !merged.contains(&i) {
+            merged.push(i);
+        }
+    }
     let inline = ours
         .text
         .split_once(':')
