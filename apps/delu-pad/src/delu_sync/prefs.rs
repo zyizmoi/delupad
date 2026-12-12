@@ -44,6 +44,10 @@ pub(crate) struct SyncPrefs {
     pub(crate) delu_root: String,
     /// The Delu Sync vault id (Crockford text); empty until created, joined or recovered.
     pub(crate) delu_vault_id: String,
+    /// The origin this vault was created, joined or recovered on. While a
+    /// vault id is bound, every round signs for this origin only — editing
+    /// the server field can never silently repoint a live vault (M3).
+    pub(crate) delu_vault_origin: String,
     /// The person's own Delu Sync server (Advanced); empty means our hosted server.
     pub(crate) delu_server_own: String,
     /// Delu Sync paused for this library because git sync is also on (mockup section 8).
@@ -78,9 +82,15 @@ impl SyncPrefs {
         "https://delu-sync.example.workers.dev"
     }
 
-    /// The Delu Sync server origin in use: the person's own server when one is
-    /// typed under Advanced, otherwise ours.
+    /// The Delu Sync server origin in use. A bound vault always signs for the
+    /// origin it was enrolled on (`delu_vault_origin`), never for whatever the
+    /// server field currently says (M3); before enrolment, the person's own
+    /// server when typed under Advanced, otherwise ours.
     pub(crate) fn delu_server_origin(&self) -> String {
+        let bound = self.delu_vault_origin.trim().trim_end_matches('/');
+        if !bound.is_empty() {
+            return bound.to_owned();
+        }
         let own = self.delu_server_own.trim().trim_end_matches('/');
         if own.is_empty() {
             Self::delu_hosted_origin().to_owned()
@@ -91,7 +101,7 @@ impl SyncPrefs {
 
     /// Whether the origin in use is ours (creation then needs the creation secret).
     pub(crate) fn delu_is_hosted(&self) -> bool {
-        self.delu_server_own.trim().is_empty()
+        self.delu_server_origin() == Self::delu_hosted_origin()
     }
 
     /// The host of the Delu Sync server in use, for copy.

@@ -829,6 +829,27 @@ fn lock_file(path: &Path) -> Result<crate::vfs::File> {
     Ok(f)
 }
 
+/// A held library write lock, from [`library_write_lock`]. Dropped (and the
+/// files unlocked) at scope end, like the lock a store write takes.
+pub struct LibraryWriteGuard(WriteLock);
+
+/// Takes this computer's write lock on the library at `root`: the same lock
+/// files (and order) a store write takes in `begin_write`, waiting for
+/// whoever holds them. For outside writers that must not race an editor
+/// save — Delu Sync's guarded applies (sync-protocol section 7.4 RC4) hold
+/// this across their hash check and rename, so an open editor buffer can
+/// never be overwritten mid-save.
+///
+/// # Errors
+/// Propagates the underlying file/lock error; a failed lock never allows an
+/// unguarded write.
+pub fn library_write_lock(root: &Path) -> Result<LibraryWriteGuard> {
+    Ok(LibraryWriteGuard(WriteLock(vec![
+        lock_file(&lock_path_at(root))?,
+        lock_file(&root.join(INTERNAL).join(".lock"))?,
+    ])))
+}
+
 /// This computer's write lock on the library at `root` (sync.md 1.6): in
 /// local data, as a lock in the top-level folder would only travel to other devices and
 /// lock nothing there. Named by the library id in `format.json`, which goes
