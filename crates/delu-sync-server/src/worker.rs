@@ -65,6 +65,10 @@ const DELETE_GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Retry delay while an R2 purge is incomplete (alarm reschedules
 /// itself until the prefix is empty, I1).
 const PURGE_RETRY_MS: i64 = 60_000;
+/// Pairing-sweep delay, mirroring the handler's pairing TTL (10 minutes)
+/// plus slack: a created session arms the alarm for this long from now
+/// so expired rows are pruned from an idle vault (C02-01 review).
+const PAIRING_SWEEP_MS: i64 = 11 * 60 * 1000;
 
 fn now_ms() -> i64 {
     i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX)
@@ -854,7 +858,28 @@ impl VaultObject {
         {
             self.sync_alarm(&vault_id, &store).await;
         }
+        self.arm_pairing_sweep(&method, &path, &vault_root, response.status)
+            .await;
         Ok(to_worker_response(response))
+    }
+    /// Arms the pairing-sweep alarm after a successful session creation
+    /// (C02-01 review): expired rows are then pruned even if the vault
+    /// goes idle. The handler also prunes on each creation and caps
+    /// live sessions, so this only reclaims abandoned rows. An earlier
+    /// alarm (a pending deletion) stays; `alarm_inner` prunes on every
+    /// firing regardless of why the alarm was set.
+    async fn arm_pairing_sweep(&self, method: &str, path: &str, vault_root: &str, status: u16) {
+        if method != "POST" || path != format!("{vault_root}/pairings") || status != 201 {
+            return;
+        }
+        let storage = self.state.storage();
+        let sweep_at = now_ms().saturating_add(PAIRING_SWEEP_MS);
+        match storage.get_alarm().await.unwrap_or(None) {
+            Some(existing) if existing <= sweep_at => {}
+            _ => {
+                let _ = storage.set_alarm(PAIRING_SWEEP_MS).await;
+            }
+        }
     }
 
     /// After a committed handler phase one: place staged bytes in R2
@@ -958,6 +983,14 @@ impl VaultObject {
             }
             return Response::empty();
         };
+        // Every alarm firing sweeps expired pairing sessions first
+        // (C02-01 review): deletion alarms and pairing-sweep alarms
+        // share this path, and pruning is idempotent.
+        let _ = self.run_tx(
+            &store,
+            move |s| s.prune_expired_pairings(&vault_id, now_ms()),
+            |_, _| false,
+        );
         match record.state {
             VaultState::Active => {
                 let _ = storage.delete_alarm().await;

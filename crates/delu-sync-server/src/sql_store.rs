@@ -765,7 +765,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return Err(StoreError::VaultNotFound);
         }
         if self.pairing(&record.vault_id, &record.pairing_id).is_some() {
-            return Err(StoreError::PairingNotFound);
+            return Err(StoreError::PairingExists);
         }
         self.write_pairing(&record)
     }
@@ -798,6 +798,47 @@ impl<E: SqlExec> Store for SqlStore<E> {
             .loaded
             .borrow_mut()
             .retain(|key| !key.starts_with(&prefix));
+    }
+    fn prune_expired_pairings(&mut self, vault_id: &VaultId, now_ms: i64) -> usize {
+        if !self.schema_ready.get() {
+            return 0;
+        }
+        // Collect the expired ids first, then delete each through
+        // delete_pairing so poll counters die with their session.
+        let rows = self
+            .run(
+                "SELECT pairing_id FROM pairings WHERE vault_id = ? AND expires_ms < ?",
+                vec![text(&vault_id.to_string()), int(now_ms)],
+            )
+            .unwrap_or_default();
+        let mut removed = 0;
+        for row in &rows {
+            let Some(id_text) = row.first().and_then(as_text) else {
+                continue;
+            };
+            let Ok(pairing_id) = id_text.parse::<PairingId>() else {
+                continue;
+            };
+            self.delete_pairing(vault_id, &pairing_id);
+            removed += 1;
+        }
+        removed
+    }
+
+    fn open_pairing_count(&self, vault_id: &VaultId, now_ms: i64) -> usize {
+        if !self.schema_ready.get() {
+            return 0;
+        }
+        let count = self.one(
+            "SELECT COUNT(*) FROM pairings WHERE vault_id = ? AND expires_ms >= ?",
+            vec![text(&vault_id.to_string()), int(now_ms)],
+        );
+        let value = count
+            .as_ref()
+            .and_then(|row| row.first())
+            .and_then(as_int)
+            .unwrap_or(0);
+        usize::try_from(value).unwrap_or(0)
     }
 
     fn record_used_challenge(
@@ -929,6 +970,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             RateClass::Put => "put",
             RateClass::GetBlob => "get_blob",
             RateClass::Changes => "changes",
+            RateClass::Pairing => "pairing",
         };
         let stored = self.stored_count(key, bucket);
         let current = {
