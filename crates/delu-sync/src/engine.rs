@@ -1227,39 +1227,55 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 return Ok(RefetchOutcome::Gap);
             };
             let key = sealed_key(self.session.vault_id, id);
-            let bytes = if let Some(bytes) = self.state_store.get(&key).await? {
-                bytes
-            } else {
-                let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
-                match self.signed_get(&path).await {
-                    Ok(bytes) => {
-                        self.state_store.put(&key, &bytes).await?;
-                        bytes
-                    }
+            // No state saves here (I3): callers persist once per round
+            // (or per batch at loop exit), never per fetched manifest.
+            let path = format!("/v1/vaults/{}/blobs/{blob_id}", self.session.vault_id);
+            let (bytes, was_stored) = match self.state_store.get(&key).await? {
+                Some(bytes) => (bytes, true),
+                None => match self.signed_get(&path).await {
+                    Ok(bytes) => (bytes, false),
                     Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
-                        if fetched > 0 {
-                            self.save_state(state).await?;
-                        }
                         return Ok(RefetchOutcome::Gap);
                     }
                     Err(error) => return Err(error),
+                },
+            };
+            let kind_of = |bs: &[u8]| {
+                if matches!(delu_crypt::parse_header(bs), Ok(h) if h.kind_byte == 3) {
+                    3
+                } else {
+                    2
                 }
             };
-            let kind_byte = if matches!(delu_crypt::parse_header(&bytes), Ok(h) if h.kind_byte == 3)
-            {
-                3
-            } else {
-                2
+            // Decode before storing (m1): undecodable bytes (stored or
+            // freshly fetched) are dropped and refetched once, never
+            // left in the sealed store to fail every later round.
+            let node = match self.decode_manifest(blob_id, kind_of(&bytes), &bytes) {
+                Ok(node) => {
+                    if !was_stored {
+                        self.state_store.put(&key, &bytes).await?;
+                    }
+                    node
+                }
+                Err(_) => {
+                    self.state_store.delete(&key).await?;
+                    let fresh = match self.signed_get(&path).await {
+                        Ok(bytes) => bytes,
+                        Err(EngineError::Client(ClientError::Rejected { status: 404, .. })) => {
+                            return Ok(RefetchOutcome::Gap);
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    let node = self.decode_manifest(blob_id, kind_of(&fresh), &fresh)?;
+                    self.state_store.put(&key, &fresh).await?;
+                    node
+                }
             };
-            let node = self.decode_manifest(blob_id, kind_byte, &bytes)?;
             graph.insert(id.clone(), node);
             if !state.manifest_ids.contains(id) {
                 state.manifest_ids.push(id.clone());
             }
             fetched += 1;
-        }
-        if fetched > 0 {
-            self.save_state(state).await?;
         }
         Ok(RefetchOutcome::Fetched(fetched))
     }
@@ -1402,10 +1418,17 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
         folded: &FoldedGraph,
     ) -> Result<ResolvedRemote, EngineError> {
         // Refetch loop (design A, P4): an absent or unsettled ancestor
-        // fetched by id recomputes the whole resolution.
+        // fetched by id recomputes the whole resolution; fetched ids
+        // persist once at loop exit (I3 batched saves).
+        let mut fetched_total = 0usize;
         loop {
             match self.resolve_remote_once(graph, folded).await {
-                Ok(remote) => return Ok(remote),
+                Ok(remote) => {
+                    if fetched_total > 0 {
+                        self.save_state(state).await?;
+                    }
+                    return Ok(remote);
+                }
                 Err(EngineError::Graph(
                     error @ (crate::graph::GraphError::MissingParent(_)
                     | crate::graph::GraphError::NeedsRefetch(_)),
@@ -1413,10 +1436,17 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     .refetch_for_error("resolve", state, graph, error)
                     .await?
                 {
+                    // m4: the fold site above already settled this same
+                    // head ancestry this round, so a Gap here should be
+                    // unreachable; BadState surfaces it (progress saved)
+                    // instead of the fold site's cursor reset.
                     RefetchOutcome::Fetched(0) | RefetchOutcome::Gap => {
+                        if fetched_total > 0 {
+                            self.save_state(state).await?;
+                        }
                         return Err(EngineError::BadState);
                     }
-                    RefetchOutcome::Fetched(_) => {}
+                    RefetchOutcome::Fetched(n) => fetched_total += n,
                 },
                 Err(error) => return Err(error),
             }
@@ -1985,6 +2015,7 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     // Refetch loop (design A, P4): parents fetched by id
                     // recompute the delta and fold; a 404 keeps the
                     // resend pending instead of a stored-base fallback.
+                    let mut fetched_total = 0usize;
                     let resend_ready = loop {
                         match resent_delta(&resend_graph, &node) {
                             Ok(delta) => match fold(&resend_graph) {
@@ -2005,7 +2036,10 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                                         )
                                         .await?
                                     {
-                                        RefetchOutcome::Fetched(_) => {}
+                                        RefetchOutcome::Fetched(0) => {
+                                            return Err(EngineError::BadState);
+                                        }
+                                        RefetchOutcome::Fetched(n) => fetched_total += n,
                                         RefetchOutcome::Gap => break None,
                                     }
                                 }
@@ -2023,13 +2057,19 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                                     )
                                     .await?
                                 {
-                                    RefetchOutcome::Fetched(_) => {}
+                                    RefetchOutcome::Fetched(0) => {
+                                        return Err(EngineError::BadState);
+                                    }
+                                    RefetchOutcome::Fetched(n) => fetched_total += n,
                                     RefetchOutcome::Gap => break None,
                                 }
                             }
                             Err(error) => return Err(error),
                         }
                     };
+                    if fetched_total > 0 {
+                        self.save_state(&state).await?;
+                    }
                     if let Some(((resent_upserts, resent_deletes), resent_fold)) = resend_ready {
                         let path = format!("/v1/vaults/{}/blobs/{existing}", self.session.vault_id);
                         match self.signed_put(&path, &bytes).await {
@@ -2129,10 +2169,17 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 }
             }
         }
-        // Fold with refetch (design A, P4): an absent parent or an
-        // unsettled frontier fetches by id and refolds; a 404 resets
-        // the cursor to `since=0` and repulls once (the gap rule).
+        // Fold with refetch (design A, P4/I3): an absent parent or an
+        // unsettled frontier fetches by id and refolds; fetched ids are
+        // persisted once after the loop (batched saves), and the walk is
+        // capped per round — past the cap it falls into the gap rule
+        // (cursor reset refold), never an unbounded refetch loop. A 404
+        // repulls from `since=0` once WITHOUT persisting cursor 0 (m2):
+        // if the refold still cannot fill the gap the stored cursor
+        // stays put and the next round retries from it.
         let mut gap_reset_done = false;
+        let mut fetched_total = 0usize;
+        const WALK_CAP: usize = 512;
         let folded = loop {
             match fold(&graph) {
                 Ok(folded) => break folded,
@@ -2140,19 +2187,28 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     error @ (crate::graph::GraphError::MissingParent(_)
                     | crate::graph::GraphError::NeedsRefetch(_)),
                 ) => {
-                    match self
-                        .refetch_for_error("fold", &mut state, &mut graph, error)
-                        .await?
-                    {
-                        RefetchOutcome::Fetched(0) => return Err(EngineError::BadState),
-                        RefetchOutcome::Fetched(_) => {}
+                    let outcome = if fetched_total > WALK_CAP {
+                        RefetchOutcome::Gap
+                    } else {
+                        self.refetch_for_error("fold", &mut state, &mut graph, error)
+                            .await?
+                    };
+                    match outcome {
+                        RefetchOutcome::Fetched(0) => {
+                            if fetched_total > 0 {
+                                self.save_state(&state).await?;
+                            }
+                            return Err(EngineError::BadState);
+                        }
+                        RefetchOutcome::Fetched(n) => fetched_total += n,
                         RefetchOutcome::Gap => {
                             if gap_reset_done {
+                                if fetched_total > 0 {
+                                    self.save_state(&state).await?;
+                                }
                                 return Err(EngineError::BadState);
                             }
                             gap_reset_done = true;
-                            state.cursor = "0".to_string();
-                            self.save_state(&state).await?;
                             let (g2, c2, s2, p2, _) = self
                                 .pull_feed(&mut state, "0", journal.sealed_manifest.as_deref())
                                 .await?;
@@ -2166,6 +2222,9 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                 Err(error) => return Err(error.into()),
             }
         };
+        if fetched_total > 0 {
+            self.save_state(&state).await?;
+        }
         // RC1: when the pin falls behind a pruned snapshot it moves to
         // that snapshot instead of reporting rollback forever.
         if let Some(pin) = state.head.clone()
@@ -2764,18 +2823,26 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
             if let Some((pid, _)) = &pending_node {
                 stored_ids.insert(pid.clone());
             }
-            let reaches: std::collections::HashMap<String, BTreeSet<String>> = stored
-                .keys()
-                .map(|id| (id.clone(), reachable_from(stored, std::slice::from_ref(id))))
-                .collect();
+            // Child map built once (C1): per-candidate ancestor walks
+            // plus forward descendant walks cost O(snapshots x n), not
+            // one reachable set per stored node.
+            let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+            for (id, node) in stored.iter() {
+                for parent in &node.parents {
+                    if stored.contains_key(parent) {
+                        children
+                            .entry(parent.as_str())
+                            .or_default()
+                            .push(id.as_str());
+                    }
+                }
+            }
             let mut best: Option<(usize, String, Vec<String>)> = None;
             for (cand_id, cand_node) in stored {
                 if cand_node.snapshot.is_none() {
                     continue;
                 }
-                let Some(reach_k) = reaches.get(cand_id) else {
-                    continue;
-                };
+                let reach_k = reachable_from(stored, std::slice::from_ref(cand_id));
                 let drop_ids: Vec<String> = stored_ids
                     .iter()
                     .filter(|id| reach_k.contains(*id) && *id != cand_id)
@@ -2783,12 +2850,19 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     .collect();
                 let drop_set: BTreeSet<&str> = drop_ids.iter().map(String::as_str).collect();
                 // Rule 1 (dominance): every stored node is K, dropped
-                // (ancestor of K), or a descendant of K.
-                let dominates = stored.keys().all(|id| {
-                    id == cand_id
-                        || drop_set.contains(id.as_str())
-                        || reaches.get(id).is_some_and(|reach| reach.contains(cand_id))
-                });
+                // (ancestor of K), or a descendant of K (forward walk).
+                let mut desc: BTreeSet<&str> = BTreeSet::new();
+                let mut stack: Vec<&str> = vec![cand_id.as_str()];
+                while let Some(id) = stack.pop() {
+                    if desc.insert(id)
+                        && let Some(ch) = children.get(id)
+                    {
+                        stack.extend(ch.iter().copied());
+                    }
+                }
+                let dominates = stored
+                    .keys()
+                    .all(|id| reach_k.contains(id) || desc.contains(id.as_str()));
                 if !dominates {
                     continue;
                 }
@@ -2822,19 +2896,23 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                     best = Some((key.0, key.1, drop_ids));
                 }
             }
+            // Stall (I2): only when pruning makes no progress (best
+            // drop empty) WHILE the stored set has grown past the
+            // window bound (newest snapshot + 100 deltas + fork slack)
+            // — ordinary fork merges above a pruned window stay deltas.
             prune_stalled = folded.heads.len() > 1
                 && best
                     .as_ref()
-                    .is_none_or(|(_, _, drop_ids)| drop_ids.is_empty());
+                    .is_none_or(|(_, _, drop_ids)| drop_ids.is_empty())
+                && stored_ids.len() > SNAPSHOT_AFTER_DELTAS + 32;
             if let Some((_, snap_id, drop_ids)) = best {
                 let drop_set: BTreeSet<&str> = drop_ids.iter().map(String::as_str).collect();
                 let pin_moves = match &state.head {
                     Some(pin) => {
                         drop_set.contains(pin.as_str())
                             || (!stored.contains_key(pin)
-                                && reaches
-                                    .get(&snap_id)
-                                    .is_some_and(|reach| reach.contains(pin)))
+                                && reachable_from(stored, std::slice::from_ref(&snap_id))
+                                    .contains(pin))
                     }
                     None => false,
                 };
@@ -2883,8 +2961,13 @@ impl<V: Vault + Sync, R: RandomSource, H: HistoryHook> SyncEngine<'_, V, R, H> {
                         .refetch_for_error("push", &mut state, &mut graph, error)
                         .await?
                     {
+                        // m3/m4: Fetched(0) is no progress (BadState, not
+                        // a spin); a Gap here is unreachable in practice
+                        // because the fold site settled this ancestry.
+                        RefetchOutcome::Fetched(0) | RefetchOutcome::Gap => {
+                            return Err(EngineError::BadState);
+                        }
                         RefetchOutcome::Fetched(_) => {}
-                        RefetchOutcome::Gap => return Err(EngineError::BadState),
                     }
                 }
                 Err(error) => return Err(error.into()),
