@@ -2,11 +2,16 @@
   "name": "delu-sync-server",
   "private": true,
   "description": "Delu Sync server core and adapters. Wrangler is a repo-local pinned dev dependency for the Worker deploy tooling (never installed globally).",
+  "engines": {
+    "node": ">=22",
+    "npm": ">=11.19"
+  },
   "devDependencies": {
     "wrangler": "4.156.2"
   },
   "allowScripts": {
     "workerd@1.20261102.1": true,
-    "esbuild@0.28.2": true
+    "esbuild@0.28.2": true,
+    "fsevents": false
   }
 }

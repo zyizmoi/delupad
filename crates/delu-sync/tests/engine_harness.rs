@@ -113,7 +113,7 @@ impl HttpClient for FakeHttp {
             let response = handle(
                 store,
                 config,
-                &delu_sync_server::Request {
+                delu_sync_server::Request {
                     method,
                     path,
                     headers: request.headers,
