@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Pad — History scrub mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* History scrub (docs/plans/history-scrub.md slices 2-3): the version track.
+ * Desktop: track under the History drawer's title. Phone: track full-width in
+ * the compact History banner. Tokens from design-notes.md section 3;
+ * track values from history-scrub.md section 2 (starting values for approval). */
+.th-light{
+  --board:oklch(93.2% 0.012 85);
+  --paper:oklch(97.5% 0.008 85);
+  --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85);
+  --well:oklch(95% 0.010 85);
+  --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85);
+  --rule-2:oklch(80% 0.014 85);
+  --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70);
+  --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75);
+  --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108);
+  --hl-ink:oklch(27% 0.05 108);
+  --banner:oklch(91% 0.17 108 / 0.16);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --bezel:oklch(24% 0.012 70);
+  --prose-w:400;
+}
+.th-dark{
+  --board:oklch(12% 0.008 80);
+  --paper:oklch(18.5% 0.008 80);
+  --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80);
+  --well:oklch(22.5% 0.010 80);
+  --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80);
+  --rule-2:oklch(36% 0.012 80);
+  --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85);
+  --ink-2:oklch(80% 0.008 85);
+  --ink-3:oklch(66% 0.010 85);
+  --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108);
+  --hl-ink:oklch(24% 0.05 108);
+  --banner:oklch(88% 0.16 108 / 0.13);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --bezel:oklch(30% 0.010 80);
+  --prose-w:370;
+}
+:root{
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--board,#ddd8cf);color:#1c1712;font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+body{background:oklch(93.2% 0.012 85)}
+p,h1,h2,h3,figure,ul{margin:0;padding:0}
+ul{list-style:none}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+.board{max-width:1560px;margin:0 auto;padding:48px 32px 72px}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:48px;align-items:end;padding-bottom:32px;border-bottom:1px solid oklch(80% 0.014 85)}
+.wordmark{font-weight:800;font-size:56px;line-height:1;letter-spacing:-0.045em}
+.wordmark mark{background:oklch(91% 0.17 108);color:oklch(27% 0.05 108);padding:0 .12em;border-radius:6px}
+.lede{font-family:var(--font-prose);font-size:21px;line-height:1.45;color:oklch(37% 0.012 70);max-width:52ch;margin-top:16px}
+.decisions{display:grid;gap:8px;font-size:14px;color:oklch(37% 0.012 70)}
+.decisions li{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:baseline;padding:6px 0;border-top:1px solid oklch(89% 0.012 85)}
+.decisions li:first-child{border-top:0}
+.decisions .k{font-weight:650;color:oklch(21% 0.012 70)}
+.shot{margin-top:56px}
+.shot figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:32px;align-items:baseline;margin-bottom:20px}
+.shot h2{font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.pair{display:flex;flex-wrap:wrap;gap:48px;padding:8px}
+.stage{overflow-x:auto;padding-bottom:8px}
+.tag{display:block;font-size:12px;color:var(--ink-3);margin-bottom:8px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+
+/* ---------- window frame ---------- */
+.win{background:var(--paper);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;box-shadow:var(--shadow-note);display:flex;flex-direction:column}
+.winbar{height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--paper-2);border-bottom:1px solid var(--rule)}
+.winbar .dot{width:11px;height:11px;border-radius:50%;background:var(--rule-2)}
+.winbar .wtitle{font-size:12px;color:var(--ink-3);margin-left:8px}
+.winbody{display:flex;min-height:0;flex:1}
+.side{width:248px;flex:none;background:var(--paper-2);border-right:1px solid var(--rule);padding:14px 10px;font-size:13px;color:var(--ink-2)}
+.side .vault{font-weight:650;color:var(--ink);font-size:14px;padding:2px 6px 10px}
+.side .search{border:1px solid var(--rule-2);background:var(--raised);border-radius:6px;padding:6px 10px;color:var(--ink-3);font-size:12.5px;margin-bottom:12px}
+.side .row{display:flex;justify-content:space-between;padding:5px 6px;border-radius:6px}
+.side .row.on{background:var(--paper-3);color:var(--ink)}
+.side .sec{font-size:11px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3);padding:14px 6px 4px}
+.side .n{color:var(--ink-3);font-size:11.5px}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.topbar{height:44px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--rule);font-size:13px;color:var(--ink-2)}
+.topbar .crumb{color:var(--ink-3)}
+.topbar .here{color:var(--ink);font-weight:600}
+.topbar .sp{flex:1}
+.chip{border:1px solid var(--rule-2);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--ink-2);background:var(--raised)}
+.banner{flex:none;display:flex;align-items:center;gap:10px;padding:0 340px 0 16px;height:40px;background:var(--banner);border-bottom:1px solid var(--rule);font-size:12px}
+.banner .t{color:var(--ink);font-weight:600}
+.banner .d{color:var(--ink-3);font-size:11px}
+.banner .sp{flex:1}
+.btn{font:inherit;font-size:12px;border-radius:6px;padding:4px 10px;border:1px solid transparent;cursor:default}
+.btn.ghost{color:var(--ink-2)}
+.btn.ghost.on{background:var(--paper-3);color:var(--ink)}
+.btn.line{border-color:var(--rule-2);background:var(--raised);color:var(--ink)}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.page{padding:36px 56px 48px;overflow:hidden}
+.page .kicker{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);margin-bottom:10px}
+.page h1{font-family:var(--font-prose);font-weight:var(--prose-w);font-size:38px;line-height:1.12;letter-spacing:-0.02em;margin-bottom:14px}
+.page .meta{font-size:12px;color:var(--ink-3);margin-bottom:22px}
+.prose{font-family:var(--font-prose);font-weight:var(--prose-w);font-size:20px;line-height:1.55;max-width:620px}
+.prose p{margin:0 0 18px}
+.prose .added{opacity:.3}
+.prose .cut{opacity:.12}
+.prose .anchor{background:var(--paper-3);border-radius:3px;padding:0 2px}
+
+/* ---------- History drawer ---------- */
+.drawer{position:absolute;top:52px;right:16px;width:300px;max-height:calc(100% - 68px);overflow:hidden;display:flex;flex-direction:column;background:var(--raised);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-pop);color:var(--ink)}
+.drawer .dhead{padding:14px 14px 0}
+.drawer .dtitle{display:flex;align-items:center;gap:8px}
+.drawer .dtitle .name{flex:1;font-size:15px;line-height:22px;font-weight:650}
+.drawer .x{color:var(--ink-3);font-size:15px;line-height:1}
+.dtabs{display:flex;gap:2px;background:var(--paper-2);border:1px solid var(--rule);border-radius:6px;padding:2px;margin-top:10px}
+.dtabs span{flex:1;text-align:center;font-size:12px;padding:3px 0;border-radius:4px;color:var(--ink-2)}
+.dtabs span.on{background:var(--raised);color:var(--ink);font-weight:650;box-shadow:var(--shadow-note)}
+.drows{padding:6px 6px 12px;overflow:hidden}
+.dsec{font-size:12px;font-weight:600;color:var(--ink-3);padding:10px 8px 4px}
+.drow{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:6px;font-size:13px}
+.drow .time{width:40px;flex:none;color:var(--ink-2)}
+.drow .grow{flex:1;min-width:0}
+.drow .lab{font-weight:600;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drow .delta{font-size:12px;line-height:18px;color:var(--ink-3)}
+.drow.on{background:var(--paper-3)}
+.drow.on .time{font-weight:600;color:var(--ink)}
+
+/* ---------- the track ---------- */
+.track{position:relative;height:42px;margin:10px 2px 0}
+.track.touch{height:64px;margin:14px 0 2px}
+.track .rail{position:absolute;left:7px;right:7px;top:62%;height:2px;background:var(--rule-2);transform:translateY(-50%);border-radius:1px}
+.tick{position:absolute;top:62%;width:6px;height:6px;border-radius:50%;background:var(--ink-4);transform:translate(-50%,-50%)}
+.tick.named{background:var(--raised);border:1.5px solid var(--ink-2);width:6px;height:6px}
+.tick.now{background:var(--ink-2)}
+.handle{position:absolute;top:62%;width:14px;height:14px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--raised);transform:translate(-50%,-50%);z-index:2}
+.handlelab{position:absolute;top:0;transform:translateX(-50%);font-size:12px;color:var(--ink-3);white-space:nowrap;z-index:3}
+.endlab{position:absolute;top:calc(62% + 9px);font-size:12px;color:var(--ink-3);white-space:nowrap}
+.endlab.l{left:7px}
+.endlab.r{right:7px;font-weight:600;color:var(--ink-2)}
+
+/* ---------- phone ---------- */
+.phone{width:390px;border:1px solid var(--bezel);border-radius:36px;padding:10px;background:var(--bezel)}
+.scr{background:var(--paper);border-radius:28px;overflow:hidden;display:flex;flex-direction:column;height:760px;color:var(--ink)}
+.ptop{height:48px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--rule);font-size:14px}
+.ptop .back{font-size:20px;color:var(--ink-2);line-height:1}
+.ptop .fold{color:var(--ink-3)}
+.ptop .ttl{font-weight:650}
+.cban{flex:none;background:var(--banner);border-bottom:1px solid var(--rule);padding:8px 16px 10px}
+.cban .btn{white-space:nowrap;flex:none;min-height:44px;display:flex;align-items:center}
+.cban .r1{display:flex;align-items:baseline;gap:10px}
+.cban .t{font-size:12px;font-weight:600}
+.cban .d{font-size:11px;color:var(--ink-3)}
+.cban .r3{display:flex;gap:10px;align-items:center;margin-top:2px}
+.cban .r3 .sp{flex:1}
+.ppage{padding:22px 20px;overflow:hidden}
+.ppage h1{font-family:var(--font-prose);font-weight:var(--prose-w);font-size:29px;line-height:1.15;letter-spacing:-0.02em;margin-bottom:10px}
+.ppage .meta{font-size:11.5px;color:var(--ink-3);margin-bottom:16px}
+.ppage .prose{font-size:17.5px;line-height:1.52}
+.pdock{flex:none;height:48px;border-top:1px solid var(--rule);display:flex;align-items:center;justify-content:space-around;color:var(--ink-3);font-size:12px;background:var(--paper-2)}
+
+/* ---------- states strip ---------- */
+.states{display:flex;gap:20px;flex-wrap:wrap}
+.state{flex:1;min-width:280px;background:var(--raised);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-note);padding:16px 18px 14px;color:var(--ink)}
+.state h3{font-size:13px;font-weight:650;margin-bottom:2px}
+.state p{font-size:12.5px;color:var(--ink-3);line-height:1.45}
+.state .track{margin-top:14px;height:40px}
+.note{font-size:13px;color:oklch(37% 0.012 70);max-width:72ch;margin-top:16px;line-height:1.55}
+.note b{color:oklch(21% 0.012 70)}
+@media (max-width:900px){
+  .board-head{grid-template-columns:1fr}
+  .shot figcaption{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="board-head">
+    <div>
+      <div class="wordmark">History <mark>scrub</mark></div>
+      <p class="lede">One track per note history: evenly spaced ticks, oldest on the left, Now on the right. Dragging blends the two neighbouring versions — cut words fade out first, stayed words slide, added words fade in. The list and the track stay in step.</p>
+    </div>
+    <ul class="decisions">
+      <li><span class="k">Desktop</span><span>Track under the drawer's title, handle label on hover and drag.</span></li>
+      <li><span class="k">Phone</span><span>Track full-width in the compact banner: label zone, rail and 44px buttons. The banner grows from 66px to about 160px.</span></li>
+      <li><span class="k">Ticks</span><span>Evenly spaced, 6px dots; a named version is a ring. Phone with 30 versions: 31 ticks, the handle snaps and the label rides above the thumb.</span></li>
+      <li><span class="k">Handle</span><span>14px ink dot with a raised edge; its label is the version's time, then its name.</span></li>
+    </ul>
+  </div>
+
+  <!-- ============ DESKTOP ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>Desktop scrubbing</h2>
+      <p>The drawer carries the track under its title. Dragging between versions blends the page: at this point the cut word is already gone, the added words are at a third ink, and the anchor paragraph has not moved.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light</span>
+        <div class="win th-light" style="width:1408px;height:760px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
+              <div class="row"><span>Projects</span></div>
+              <div class="row"><span>Daily</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">8 Dec · Before the rewrite</span></div>
+              <div class="banner"><span class="t">Viewing “Before the rewrite” · 8 Dec, 14:05</span><span class="d">+2 −1 lines</span><span class="sp"></span><span class="btn ghost on">Show changes</span><span class="btn line">Back to now</span><span class="btn pri">Restore this version</span></div>
+              <div class="page">
+                <div class="kicker">Essays / draft</div>
+                <h1>A street is a room without a ceiling</h1>
+                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
+                <div class="prose">
+                  <p><span class="anchor">The river path was still in the early morning</span>, and we walked slowly past the old mill, talking about the <span class="added">letters</span> we had folded into the side pocket <span class="added">of the bag</span>.</p>
+                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+                </div>
+              </div>
+              <div class="drawer">
+                <div class="dhead">
+                  <div class="dtitle"><span class="name">Version history</span><span class="x">×</span></div>
+                  <div class="track" role="img" aria-label="Versions">
+                    <div class="rail"></div>
+                    <span class="handlelab" style="left:62%">8 Dec, 14:05 · Before the rewrite</span>
+                    <span class="tick" style="left:0%"></span><span class="tick" style="left:8.3%"></span><span class="tick named" style="left:16.6%"></span><span class="tick" style="left:25%"></span><span class="tick" style="left:33.3%"></span><span class="tick" style="left:41.6%"></span><span class="tick named" style="left:50%"></span><span class="tick" style="left:58.3%"></span><span class="tick" style="left:66.6%"></span><span class="tick" style="left:75%"></span><span class="tick" style="left:83.3%"></span><span class="tick named" style="left:91.6%"></span><span class="tick now" style="left:100%"></span>
+                    <span class="handle" style="left:62%"></span>
+                    <span class="endlab l">5 Dec</span><span class="endlab r">Now</span>
+                  </div>
+                  <div class="dtabs"><span class="on">All 12</span><span>Named 3</span></div>
+                </div>
+                <div class="drows">
+                  <div class="dsec">Mon 8 Dec</div>
+                  <div class="drow on"><span class="time">14:05</span><span class="grow"><div class="lab">Before the rewrite</div><div class="delta">+2 −1 lines</div></span></div>
+                  <div class="drow"><span class="time">11:32</span><span class="grow"><div class="delta">+3 lines</div></span></div>
+                  <div class="drow"><span class="time">09:15</span><span class="grow"><div class="delta">Same length</div></span></div>
+                  <div class="dsec">Sun 7 Dec</div>
+                  <div class="drow"><span class="time">21:44</span><span class="grow"><div class="lab">Second pass</div><div class="delta">+1 line</div></span></div>
+                  <div class="drow"><span class="time">18:02</span><span class="grow"><div class="delta">+4 −2 lines</div></span></div>
+                  <div class="drow"><span class="time">12:47</span><span class="grow"><div class="delta">Earliest</div></span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="tag">Dark</span>
+        <div class="win th-dark" style="width:1408px;height:760px">
+          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
+          <div class="winbody">
+            <div class="side">
+              <div class="vault">Umbrella Notes</div>
+              <div class="search">Search or jump to…&nbsp; ⌘K</div>
+              <div class="row"><span>Today</span><span class="n">3</span></div>
+              <div class="row"><span>Inbox</span><span class="n">16</span></div>
+              <div class="row"><span>Pinned</span></div>
+              <div class="sec">Folders</div>
+              <div class="row"><span>Essays</span><span class="n">14</span></div>
+              <div class="row on"><span>A street is a room…</span></div>
+              <div class="row"><span>Ideas</span><span class="n">59</span></div>
+              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
+              <div class="row"><span>Projects</span></div>
+              <div class="row"><span>Daily</span></div>
+            </div>
+            <div class="main">
+              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">8 Dec · Before the rewrite</span></div>
+              <div class="banner"><span class="t">Viewing “Before the rewrite” · 8 Dec, 14:05</span><span class="d">+2 −1 lines</span><span class="sp"></span><span class="btn ghost on">Show changes</span><span class="btn line">Back to now</span><span class="btn pri">Restore this version</span></div>
+              <div class="page">
+                <div class="kicker">Essays / draft</div>
+                <h1>A street is a room without a ceiling</h1>
+                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
+                <div class="prose">
+                  <p><span class="anchor">The river path was still in the early morning</span>, and we walked slowly past the old mill, talking about the <span class="added">letters</span> we had folded into the side pocket <span class="added">of the bag</span>.</p>
+                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+                </div>
+              </div>
+              <div class="drawer">
+                <div class="dhead">
+                  <div class="dtitle"><span class="name">Version history</span><span class="x">×</span></div>
+                  <div class="track" role="img" aria-label="Versions">
+                    <div class="rail"></div>
+                    <span class="handlelab" style="left:62%">8 Dec, 14:05 · Before the rewrite</span>
+                    <span class="tick" style="left:0%"></span><span class="tick" style="left:8.3%"></span><span class="tick named" style="left:16.6%"></span><span class="tick" style="left:25%"></span><span class="tick" style="left:33.3%"></span><span class="tick" style="left:41.6%"></span><span class="tick named" style="left:50%"></span><span class="tick" style="left:58.3%"></span><span class="tick" style="left:66.6%"></span><span class="tick" style="left:75%"></span><span class="tick" style="left:83.3%"></span><span class="tick named" style="left:91.6%"></span><span class="tick now" style="left:100%"></span>
+                    <span class="handle" style="left:62%"></span>
+                    <span class="endlab l">5 Dec</span><span class="endlab r">Now</span>
+                  </div>
+                  <div class="dtabs"><span class="on">All 12</span><span>Named 3</span></div>
+                </div>
+                <div class="drows">
+                  <div class="dsec">Mon 8 Dec</div>
+                  <div class="drow on"><span class="time">14:05</span><span class="grow"><div class="lab">Before the rewrite</div><div class="delta">+2 −1 lines</div></span></div>
+                  <div class="drow"><span class="time">11:32</span><span class="grow"><div class="delta">+3 lines</div></span></div>
+                  <div class="drow"><span class="time">09:15</span><span class="grow"><div class="delta">Same length</div></span></div>
+                  <div class="dsec">Sun 7 Dec</div>
+                  <div class="drow"><span class="time">21:44</span><span class="grow"><div class="lab">Second pass</div><div class="delta">+1 line</div></span></div>
+                  <div class="drow"><span class="time">18:02</span><span class="grow"><div class="delta">+4 −2 lines</div></span></div>
+                  <div class="drow"><span class="time">12:47</span><span class="grow"><div class="delta">Earliest</div></span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div></div>
+  </figure>
+
+  <!-- ============ PHONE ============ -->
+  <figure class="shot">
+    <figcaption>
+      <h2>Phone track in the compact banner</h2>
+      <p>Full width, 44px touch row. With 30 versions the ticks are 11px apart: drawn dots stay, the handle snaps to the nearest tick and its label rides above the thumb. “Named only” filters the track with the list.</p>
+    </figcaption>
+    <div class="stage"><div class="pair">
+
+      <div>
+        <span class="tag">Light</span>
+        <div class="phone th-light"><div class="scr">
+          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
+          <div class="cban">
+            <div class="r1"><span class="t">Viewing “Before the rewrite” · 8 Dec, 14:05</span><span class="d">+2 −1 lines</span></div>
+            <div class="track touch" role="img" aria-label="Versions">
+              <div class="rail"></div>
+              <span class="handlelab" style="left:62%">8 Dec, 14:05</span>
+              <span class="tick" style="left:0%"></span><span class="tick" style="left:3.4%"></span><span class="tick" style="left:6.9%"></span><span class="tick named" style="left:10.3%"></span><span class="tick" style="left:13.8%"></span><span class="tick" style="left:17.2%"></span><span class="tick" style="left:20.7%"></span><span class="tick" style="left:24.1%"></span><span class="tick" style="left:27.6%"></span><span class="tick" style="left:31%"></span><span class="tick" style="left:34.5%"></span><span class="tick named" style="left:37.9%"></span><span class="tick" style="left:41.4%"></span><span class="tick" style="left:44.8%"></span><span class="tick" style="left:48.3%"></span><span class="tick" style="left:51.7%"></span><span class="tick" style="left:55.2%"></span><span class="tick" style="left:58.6%"></span><span class="tick" style="left:62.1%"></span><span class="tick" style="left:65.5%"></span><span class="tick" style="left:69%"></span><span class="tick named" style="left:72.4%"></span><span class="tick" style="left:75.9%"></span><span class="tick" style="left:79.3%"></span><span class="tick" style="left:82.8%"></span><span class="tick" style="left:86.2%"></span><span class="tick" style="left:89.7%"></span><span class="tick" style="left:93.1%"></span><span class="tick" style="left:96.6%"></span><span class="tick now" style="left:100%"></span>
+              <span class="handle" style="left:62%"></span>
+              <span class="endlab l">5 Dec</span><span class="endlab r">Now</span>
+            </div>
+            <div class="r3"><span class="btn ghost on">Show changes</span><span class="btn line">Back</span><span class="sp"></span><span class="btn pri">Restore</span></div>
+          </div>
+          <div class="ppage">
+            <h1>A street is a room without a ceiling</h1>
+            <div class="meta">draft&nbsp;&nbsp;#cities #walking</div>
+            <div class="prose">
+              <p><span class="anchor">The river path was still in the early morning</span>, and we walked slowly past the old mill, talking about the <span class="added">letters</span> we had folded into the side pocket <span class="added">of the bag</span>.</p>
+              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+            </div>
+          </div>
+          <div style="flex:1"></div>
+          <div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div>
+        </div></div>
+      </div>
+
+      <div>
+        <span class="tag">Dark</span>
+        <div class="phone th-dark"><div class="scr">
+          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
+          <div class="cban">
+            <div class="r1"><span class="t">Viewing “Before the rewrite” · 8 Dec, 14:05</span><span class="d">+2 −1 lines</span></div>
+            <div class="track touch" role="img" aria-label="Versions">
+              <div class="rail"></div>
+              <span class="handlelab" style="left:62%">8 Dec, 14:05</span>
+              <span class="tick" style="left:0%"></span><span class="tick" style="left:3.4%"></span><span class="tick" style="left:6.9%"></span><span class="tick named" style="left:10.3%"></span><span class="tick" style="left:13.8%"></span><span class="tick" style="left:17.2%"></span><span class="tick" style="left:20.7%"></span><span class="tick" style="left:24.1%"></span><span class="tick" style="left:27.6%"></span><span class="tick" style="left:31%"></span><span class="tick" style="left:34.5%"></span><span class="tick named" style="left:37.9%"></span><span class="tick" style="left:41.4%"></span><span class="tick" style="left:44.8%"></span><span class="tick" style="left:48.3%"></span><span class="tick" style="left:51.7%"></span><span class="tick" style="left:55.2%"></span><span class="tick" style="left:58.6%"></span><span class="tick" style="left:62.1%"></span><span class="tick" style="left:65.5%"></span><span class="tick" style="left:69%"></span><span class="tick named" style="left:72.4%"></span><span class="tick" style="left:75.9%"></span><span class="tick" style="left:79.3%"></span><span class="tick" style="left:82.8%"></span><span class="tick" style="left:86.2%"></span><span class="tick" style="left:89.7%"></span><span class="tick" style="left:93.1%"></span><span class="tick" style="left:96.6%"></span><span class="tick now" style="left:100%"></span>
+              <span class="handle" style="left:62%"></span>
+              <span class="endlab l">5 Dec</span><span class="endlab r">Now</span>
+            </div>
+            <div class="r3"><span class="btn ghost on">Show changes</span><span class="btn line">Back</span><span class="sp"></span><span class="btn pri">Restore</span></div>
+          </div>
+          <div class="ppage">
+            <h1>A street is a room without a ceiling</h1>
+            <div class="meta">draft&nbsp;&nbsp;#cities #walking</div>
+            <div class="prose">
+              <p><span class="anchor">The river path was still in the early morning</span>, and we walked slowly past the old mill, talking about the <span class="added">letters</span> we had folded into the side pocket <span class="added">of the bag</span>.</p>
+              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
+            </div>
+          </div>
+          <div style="flex:1"></div>
+          <div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div>
+        </div></div>
+      </div>
+
+    </div></div>
+  </figure>
+
+  <!-- ============ STATES ============ -->
+  <figure class="shot th-light">
+    <figcaption>
+      <h2>The track in its states</h2>
+      <p>Same component, three moments. The handle's label names the tick under the pointer; at rest on Now there is no label, only the end marks.</p>
+    </figcaption>
+    <div class="states">
+      <div class="state">
+        <h3>At rest on Now</h3>
+        <p>History open, nothing chosen. The page is the live note.</p>
+        <div class="track">
+          <div class="rail"></div>
+          <span class="tick" style="left:0%"></span><span class="tick" style="left:16.6%"></span><span class="tick named" style="left:33.3%"></span><span class="tick" style="left:50%"></span><span class="tick" style="left:66.6%"></span><span class="tick named" style="left:83.3%"></span><span class="tick now" style="left:100%"></span>
+          <span class="handle" style="left:100%"></span>
+          <span class="endlab l">5 Dec</span><span class="endlab r">Now</span>
+        </div>
+      </div>
+      <div class="state">
+        <h3>A version chosen</h3>
+        <p>Click a tick, a list row, or ← →. The handle sits on the tick; its row is selected.</p>
+        <div class="track">
+          <div class="rail"></div>
+          <span class="tick" style="left:0%"></span><span class="tick" style="left:16.6%"></span><span class="tick named" style="left:33.3%"></span><span class="tick" style="left:50%"></span><span class="tick" style="left:66.6%"></span><span class="tick named" style="left:83.3%"></span><span class="tick now" style="left:100%"></span>
+          <span class="handle" style="left:83.3%"></span>
+          <span class="endlab l">5 Dec</span><span class="endlab r">Now</span>
+        </div>
+      </div>
+      <div class="state">
+        <h3>Dragging between ticks</h3>
+        <p>The page blends the two neighbours; releasing settles on the nearer tick within 160ms.</p>
+        <div class="track">
+          <div class="rail"></div>
+          <span class="handlelab" style="left:58%">7 Dec, 21:44 · Second pass</span>
+          <span class="tick" style="left:0%"></span><span class="tick" style="left:16.6%"></span><span class="tick named" style="left:33.3%"></span><span class="tick" style="left:50%"></span><span class="tick" style="left:66.6%"></span><span class="tick named" style="left:83.3%"></span><span class="tick now" style="left:100%"></span>
+          <span class="handle" style="left:58%"></span>
+          <span class="endlab l">5 Dec</span><span class="endlab r">Now</span>
+        </div>
+      </div>
+    </div>
+    <p class="note">Decisions in this mockup for approval: (1) the desktop track lives in the drawer under its title and the banner is unchanged (its actions sit left of the drawer reserve); the phone track grows the compact banner from 66px to about 160px (title row, label-and-track row, 44px buttons row with shorter labels). (2) End marks: oldest date at left, “Now” at right; the handle label sits in its own zone above the rail, clear of the title row. (3) Named versions are rings, the failures to read are dimmed ticks, and “Named only” filters both list and track. (4) Values are the spec's starting points: 2px rule-2 rail, 6px ink-4 dots, 14px ink handle with a raised edge, 12px ink-3 labels.</p>
+  </figure>
+</div>
+</body>
+</html>
