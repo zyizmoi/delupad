@@ -42,9 +42,10 @@ use worker::{
 };
 
 use crate::adapter_support::{
-    BAD_SIG_PER_SOURCE_PER_MIN, SourceClass, body_cap_for, canonical_vault_id, header_value,
-    is_creation, known_route, parse_challenge_secret, signature_shape_ok, signed_route, source_key,
-    unauth_class, vault_segment,
+    BAD_SIG_PER_SOURCE_PER_MIN, CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CORS_EXPOSE_HEADERS,
+    SourceClass, body_cap_for, canonical_vault_id, cors_allowed_origin, default_cors_origins,
+    header_value, is_creation, known_route, parse_challenge_secret, parse_cors_origins,
+    signature_shape_ok, signed_route, source_key, unauth_class, vault_segment,
 };
 use crate::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue, StagedBlob};
 use crate::{BlobState, CreationGate, Limits, ServerConfig, Store, VaultState};
@@ -245,14 +246,55 @@ fn declared_too_large(req: &Request, cap: usize) -> bool {
 /// per-source or per-vault limit. Only then is the object called.
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    match fetch_inner(req, &env).await {
-        Ok(response) => Ok(response),
-        Err(_) => Ok(json_response(
-            500,
-            "internal_error",
-            "Something went wrong on the server.",
-        )),
+    // CORS for the web client (slice 6), answered at the entry before any
+    // Durable Object is named: preflights short-circuit here, and every
+    // other answer carries the allow headers when the origin is listed
+    // (the dev-range defaults plus the `DELU_SYNC_CORS_ORIGINS` var).
+    // No credentials; signed requests carry their own authority.
+    let origin = req
+        .headers()
+        .get("origin")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let mut allowlist = default_cors_origins();
+    if let Ok(extra) = env.var("DELU_SYNC_CORS_ORIGINS") {
+        allowlist.extend(parse_cors_origins(&extra.to_string()));
     }
+    let allowed = cors_allowed_origin((!origin.is_empty()).then_some(origin.as_str()), &allowlist)
+        .map(ToOwned::to_owned);
+    let is_preflight = req.method().to_string() == "OPTIONS"
+        && allowed.is_some()
+        && req
+            .headers()
+            .get("access-control-request-method")
+            .is_ok_and(|value| value.is_some());
+    if is_preflight {
+        let mut response = Response::empty()?.with_status(204);
+        if let Some(origin) = &allowed {
+            apply_cors(&mut response, origin)?;
+        }
+        return Ok(response);
+    }
+    let mut response = match fetch_inner(req, &env).await {
+        Ok(response) => response,
+        Err(_) => json_response(500, "internal_error", "Something went wrong on the server."),
+    };
+    if let Some(origin) = &allowed {
+        apply_cors(&mut response, origin)?;
+    }
+    Ok(response)
+}
+
+fn apply_cors(response: &mut Response, origin: &str) -> Result<()> {
+    let headers = response.headers_mut()?;
+    headers.set("access-control-allow-origin", origin)?;
+    headers.set("access-control-allow-methods", CORS_ALLOW_METHODS)?;
+    headers.set("access-control-allow-headers", CORS_ALLOW_HEADERS)?;
+    headers.set("access-control-expose-headers", CORS_EXPOSE_HEADERS)?;
+    headers.set("access-control-max-age", "600")?;
+    headers.set("vary", "Origin")?;
+    Ok(())
 }
 
 async fn fetch_inner(mut req: Request, env: &Env) -> Result<Response> {
