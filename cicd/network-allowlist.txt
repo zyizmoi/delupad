@@ -28,6 +28,10 @@ huggingface.co
 # The redirect target of its model download (observed 2026-12-04; a signed URL, no identifier sent)
 us.aws.cdn.hf.co
 
+# Delu Sync, our hosted server (only when the user turns Delu Sync on; a typed
+# own server needs no row, exactly as a typed git remote does not)
+delu-sync.example.workers.dev
+
 # Not a network call by the app: the user's own browser opens these on a click
 # (link search box in the editor) or the host is placeholder text in a field.
 www.google.com

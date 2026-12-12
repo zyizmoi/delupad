@@ -32,13 +32,84 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// Which Delu Sync sheet (mockup sections 2-9) is open, if any. Sheets draw as
+/// cards inside the Delu Sync group, so Settings itself stays put.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum DeluSheet {
+    #[default]
+    None,
+    Consent,
+    Recovery,
+    Gated,
+    AddDevice,
+    Join,
+    Recover,
+    RemoveDevice,
+    DeleteVault,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum AddPhase {
+    #[default]
+    ShowCode,
+    Approve,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum JoinPhase {
+    #[default]
+    Form,
+    CameraPrompt,
+    Waiting,
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RecoverPhase {
+    #[default]
+    Form,
+    Working,
+    Done,
+    Failed,
+}
+
 /// Settings state that is not saved: the text fields.
 pub(crate) struct SyncUi {
-    remote: Entity<TextField>,
-    user: Entity<TextField>,
-    device: Entity<TextField>,
-    token: Entity<TextField>,
-    editing_token: bool,
+    pub(crate) remote: Entity<TextField>,
+    pub(crate) user: Entity<TextField>,
+    pub(crate) device: Entity<TextField>,
+    pub(crate) token: Entity<TextField>,
+    pub(crate) editing_token: bool,
+    pub(crate) delu_server_own: Entity<TextField>,
+    pub(crate) delu_secret: Entity<TextField>,
+    pub(crate) editing_secret: bool,
+    pub(crate) delu_vault: Entity<TextField>,
+    pub(crate) delu_pairing: Entity<TextField>,
+    pub(crate) delu_code: Entity<TextField>,
+    pub(crate) delu_recovery: Entity<TextField>,
+    pub(crate) delu_delete: Entity<TextField>,
+    pub(crate) advanced_open: bool,
+    pub(crate) sheet: DeluSheet,
+    pub(crate) add_phase: AddPhase,
+    pub(crate) join_phase: JoinPhase,
+    pub(crate) recover_phase: RecoverPhase,
+    pub(crate) kept_recovery: bool,
+    pub(crate) recovery_text: String,
+    pub(crate) manual_code: String,
+    pub(crate) qr_payload: String,
+    pub(crate) invite: Option<delu_sync::qr::PairingInvite>,
+    pub(crate) joiner: Option<delu_sync::client::DeviceIdentity>,
+    pub(crate) manual_join: Option<delu_sync::client::ManualJoinProgress>,
+    pub(crate) join_payload: Option<delu_crypt::JoinPayload>,
+    pub(crate) manual_approver: Option<delu_sync::client::ManualApprover>,
+    pub(crate) manual_key: Option<Vec<u8>>,
+    pub(crate) prepared: Option<delu_sync::client::PreparedVault>,
+    pub(crate) devices: Vec<super::dsync::ServerDevice>,
+    pub(crate) delu_error: Option<String>,
+    pub(crate) busy: bool,
+    pub(crate) poll_gen: u64,
+    pub(crate) remove_target: Option<super::dsync::ServerDevice>,
+    pub(crate) pairing_expiry_ms: i64,
     _subs: Vec<Subscription>,
 }
 
@@ -70,6 +141,13 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         cx,
     );
     let token = make("Paste an access token", "", true, cx);
+    let delu_server_own = make("https://sync.example.com", &p.delu_server_own, true, cx);
+    let delu_secret = make("Creation secret", "", true, cx);
+    let delu_vault = make("Vault ID", "", true, cx);
+    let delu_pairing = make("Pairing ID", "", true, cx);
+    let delu_code = make("8 digits", "", true, cx);
+    let delu_recovery = make("Paste or type it with or without dashes", "", true, cx);
+    let delu_delete = make("Type DELETE to begin", "", true, cx);
     let mut subs = Vec::new();
     subs.push(cx.subscribe(&remote, |w, f, ev: &TextFieldEvent, cx| {
         if matches!(ev, TextFieldEvent::Changed) {
@@ -122,6 +200,36 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         device,
         token,
         editing_token: false,
+        delu_server_own,
+        delu_secret,
+        editing_secret: false,
+        delu_vault,
+        delu_pairing,
+        delu_code,
+        delu_recovery,
+        delu_delete,
+        advanced_open: false,
+        sheet: DeluSheet::None,
+        add_phase: AddPhase::ShowCode,
+        join_phase: JoinPhase::Form,
+        recover_phase: RecoverPhase::Form,
+        kept_recovery: false,
+        recovery_text: String::new(),
+        manual_code: String::new(),
+        qr_payload: String::new(),
+        invite: None,
+        joiner: None,
+        manual_join: None,
+        join_payload: None,
+        manual_approver: None,
+        manual_key: None,
+        prepared: None,
+        devices: Vec::new(),
+        delu_error: None,
+        busy: false,
+        poll_gen: 0,
+        remove_target: None,
+        pairing_expiry_ms: 0,
         _subs: subs,
     });
 }
@@ -135,11 +243,26 @@ fn row(
         .into_any_element()
 }
 
-fn field(id: &'static str, f: &Entity<TextField>, w: f32) -> impl IntoElement {
+pub(crate) fn field(id: &'static str, f: &Entity<TextField>, w: f32) -> impl IntoElement {
     Field::new(id)
         .sized(FieldSize::Sm)
         .w(px(w))
         .child(div().flex_1().min_w_0().child(f.clone()))
+}
+
+/// A settings row with owned title/description text (Delu Sync device rows).
+pub(crate) fn row_pub(
+    title: impl Into<SharedString>,
+    desc: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> AnyElement {
+    crate::settings::row_named(title, Some(desc.into()), control, "sync-row-title")
+        .into_any_element()
+}
+
+/// The wall clock in Unix seconds, for Delu Sync status lines.
+pub(crate) fn now_secs_pub() -> u64 {
+    now_secs()
 }
 
 impl Workspace {
@@ -420,7 +543,7 @@ impl Workspace {
                 )),
             ));
         }
-        vec![
+        let mut groups = vec![
             crate::settings::group("group-sync", Some("Sync"), rows).into_any_element(),
             div()
                 .w_full()
@@ -429,7 +552,9 @@ impl Workspace {
                 .text_color(delu::color(Token::Ink3))
                 .child("Sync copies .delu/ too: margin notes, the relation log and any kept voice transcripts.")
                 .into_any_element(),
-        ]
+        ];
+        groups.push(self.dsync_group(cx));
+        groups
     }
 
     /// The "Earlier-note search" row of Settings > Delu: the switch, and the model's state.

@@ -282,6 +282,26 @@ impl Workspace {
             )
             .into_any_element()])
             .into_any_element(),
+            // Delu Sync in the browser is spec slice 6 (later): the same group desktop
+            // shows, in its coming-soon state. Nothing is uploaded from this tab.
+            crate::settings::group(
+                "group-delu-sync",
+                Some("Delu Sync"),
+                vec![crate::settings::row_named(
+                    "Delu Sync",
+                    Some(
+                        "Coming to the browser soon. On the desktop app and the phone, notes are encrypted on this device first and the encrypted copy is kept on our hosted server (or one of your own). Nothing is uploaded from this tab."
+                            .into(),
+                    ),
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(color(Token::Ink3))
+                        .child("Coming soon"),
+                    "sync-row-title",
+                )
+                .into_any_element()],
+            )
+            .into_any_element(),
         ]
     }
 

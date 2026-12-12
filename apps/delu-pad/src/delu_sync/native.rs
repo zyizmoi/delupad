@@ -26,11 +26,13 @@ use crate::delu_reader::bridge::drive;
 /// failed, say): a retry every second, not a spin.
 const RETRY: Duration = Duration::from_secs(1);
 /// After a sync, our own checkout shows up as edits for a moment; they are not edits.
-const SETTLE_MS: u64 = 3_000;
+pub(crate) const SETTLE_MS: u64 = 3_000;
 
 /// Where the access token lives: the system keychain, or (with no keychain) this session only.
 pub(crate) struct Secrets {
-    store: Box<dyn SecretStore>,
+    // Shared so a Delu Sync round on GPUI's background executor can hold the same
+    // keychain store git sync reads synchronously on the UI thread.
+    store: std::sync::Arc<dyn SecretStore + Send + Sync>,
     /// False when there is no keychain and the token is kept in memory.
     pub(crate) in_keychain: bool,
 }
@@ -40,7 +42,7 @@ impl Secrets {
     pub(crate) fn open() -> Self {
         match delu_native::NativeSecretStore::open("app.delu.pad", None) {
             Ok(s) => Self {
-                store: Box::new(s),
+                store: std::sync::Arc::new(s),
                 in_keychain: true,
             },
             Err(_) => Self::memory(),
@@ -50,7 +52,7 @@ impl Secrets {
     /// Secrets kept in memory (tests, and machines without a keychain).
     pub(crate) fn memory() -> Self {
         Self {
-            store: Box::new(MemorySecretStore::new()),
+            store: std::sync::Arc::new(MemorySecretStore::new()),
             in_keychain: false,
         }
     }
@@ -97,6 +99,38 @@ impl Secrets {
             None => c,
         }
     }
+    /// A cloneable handle to the same store, for a background Delu Sync round.
+    pub(crate) fn store_arc(&self) -> std::sync::Arc<dyn SecretStore + Send + Sync> {
+        self.store.clone()
+    }
+
+    /// A Delu Sync secret by key (synchronous; the store's futures are ready).
+    pub(crate) fn dsync_get(&self, key: &str) -> Option<String> {
+        drive(self.store.get(key))?
+            .ok()?
+            .map(|v| v.expose().to_owned())
+    }
+
+    /// Saves a Delu Sync secret by key; an empty value deletes it.
+    pub(crate) fn dsync_set(&self, key: &str, value: &str) {
+        let _ = if value.is_empty() {
+            drive(self.store.delete(key))
+        } else {
+            drive(self.store.set(key, SecretValue::new(value)))
+        };
+    }
+
+    /// The creation secret saved for `host` (Advanced; mockup section 8).
+    pub(crate) fn creation_secret(&self, host: &str) -> Option<String> {
+        self.dsync_get(&format!("delu-creation-secret:{host}"))
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Saves (or, when empty, deletes) the creation secret for `host`. It is
+    /// sent only to that host, only when a vault is created there.
+    pub(crate) fn set_creation_secret(&self, host: &str, secret: &str) {
+        self.dsync_set(&format!("delu-creation-secret:{host}"), secret.trim());
+    }
 }
 
 /// The native half of [`SyncState`](super::SyncState).
@@ -105,8 +139,8 @@ pub(crate) struct Native {
     watch: Option<LibraryWatch>,
     watch_failed: Option<PathBuf>,
     debounce: CommitDebounce,
-    running: bool,
-    calm_until_ms: u64,
+    pub(crate) running: bool,
+    pub(crate) calm_until_ms: u64,
     started_for: Option<PathBuf>,
     scanning: bool,
     scanned_for: Option<PathBuf>,
@@ -122,6 +156,18 @@ pub(crate) struct Native {
     last_focus_ms: u64,
     /// The note stamps the last scan held, and the focus pass's five-minute window.
     focus: FocusStamps,
+    /// Delu Sync's own debounce (the same 120-second calm shape as git's).
+    pub(crate) delu_debounce: CommitDebounce,
+    /// A Delu Sync round is running on the background executor.
+    pub(crate) delu_running: bool,
+    /// Delu Sync's last failure sentence, shown in the shared status line.
+    pub(crate) delu_failed: Option<String>,
+    /// The ports a Delu Sync round reuses (built on first use).
+    pub(crate) delu_ports: Option<super::dsync::Ports>,
+    /// The library Delu Sync already opened a round for this run.
+    pub(crate) delu_started_for: Option<PathBuf>,
+    /// The server refused this device as removed (mockup section 8 panel).
+    pub(crate) delu_removed: bool,
 }
 
 /// How long the timer may sleep: until the next commit is due, or `None` for "until woken".
@@ -143,6 +189,29 @@ fn next_wait(
         .wait_ms(now_ms)?
         .max(calm_until_ms.saturating_sub(now_ms));
     Some(Duration::from_millis(ms).max(RETRY))
+}
+
+/// The sooner of git's and Delu Sync's waits; `None` when neither can come due.
+fn next_wait_either(
+    git: &CommitDebounce,
+    delu: &CommitDebounce,
+    now_ms: u64,
+    calm_until_ms: u64,
+    running: bool,
+    has_git: bool,
+    has_delu: bool,
+) -> Option<Duration> {
+    if running {
+        return None;
+    }
+    let mut waits: Vec<Duration> = Vec::new();
+    if has_git && let Some(d) = next_wait(git, now_ms, calm_until_ms, false, true) {
+        waits.push(d);
+    }
+    if has_delu && let Some(d) = next_wait(delu, now_ms, calm_until_ms, false, true) {
+        waits.push(d);
+    }
+    waits.into_iter().min()
 }
 
 fn now_secs() -> u64 {
@@ -205,12 +274,14 @@ impl Workspace {
                     w.sync.native.seen_note = w.current.clone();
                     let now_ms = crate::time::now_ms();
                     let n = &w.sync.native;
-                    next_wait(
+                    next_wait_either(
                         &n.debounce,
+                        &n.delu_debounce,
                         now_ms,
                         n.calm_until_ms,
-                        n.running,
+                        n.running || n.delu_running,
                         w.sync_target().is_some(),
+                        w.dsync_effective_root().is_some(),
                     )
                 }) else {
                     break;
@@ -287,6 +358,15 @@ impl Workspace {
         {
             self.sync_run(cx);
         }
+        let n = &self.sync.native;
+        if !n.running
+            && !n.delu_running
+            && now_ms >= n.calm_until_ms
+            && n.delu_debounce.due(now_ms)
+            && self.dsync_effective_root().is_some()
+        {
+            self.dsync_run(cx);
+        }
         self.sync_embed(cx);
     }
 
@@ -337,10 +417,20 @@ impl Workspace {
             && self.sync_root().as_ref() == Some(&root)
             && self.sync_target().is_some()
         {
-            self.sync.native.started_for = Some(root);
+            self.sync.native.started_for = Some(root.clone());
             self.sync
                 .native
                 .debounce
+                .edited(crate::time::now_ms().saturating_sub(COMMIT_IDLE_MS));
+        }
+        // Delu Sync on open: the same one look, for the encrypted remote.
+        if self.sync.native.delu_started_for.is_none()
+            && self.dsync_effective_root().as_ref() == Some(&root)
+        {
+            self.sync.native.delu_started_for = Some(root.clone());
+            self.sync
+                .native
+                .delu_debounce
                 .edited(crate::time::now_ms().saturating_sub(COMMIT_IDLE_MS));
         }
     }
@@ -361,6 +451,11 @@ impl Workspace {
         }
         if now_ms >= self.sync.native.calm_until_ms && self.sync_root().as_ref() == Some(&root) {
             self.sync.native.debounce.edited(now_ms);
+        }
+        if now_ms >= self.sync.native.calm_until_ms
+            && self.dsync_effective_root().as_ref() == Some(&root)
+        {
+            self.sync.native.delu_debounce.edited(now_ms);
         }
         // The open note first: the editor takes in what the other program wrote, which the reader
         // follows (reader_changed), so annotations re-anchor.
@@ -429,6 +524,14 @@ impl Workspace {
             .as_ref()
             .is_some_and(|w| w.last_delivery_ms() <= self.sync.native.last_focus_ms);
         self.sync.native.last_focus_ms = now_ms;
+        // Focus return is a Delu Sync trigger (section 7.6): one look at the remote.
+        if self.dsync_effective_root().is_some() && !self.sync.native.delu_running {
+            self.sync
+                .native
+                .delu_debounce
+                .edited(now_ms.saturating_sub(COMMIT_IDLE_MS));
+            self.sync_poke();
+        }
         if !silent || self.sync.native.scanning {
             return;
         }
@@ -504,7 +607,7 @@ impl Workspace {
         .detach();
     }
 
-    fn sync_refresh_open(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_refresh_open(&mut self, cx: &mut Context<Self>) {
         // Same as the folder watcher's look, but now: a clean editor takes the new text, an unsaved one saves first.
         self.refresh_external(None, cx);
     }
@@ -543,10 +646,23 @@ impl Workspace {
     fn sync_status_refresh(&mut self, now_ms: u64) {
         let p = prefs::get();
         let n = &self.sync.native;
-        let next = if !p.enabled {
-            Status::Off
-        } else if n.running {
+        let delu_on = self.dsync_effective_root().is_some();
+        // One status line for both syncs (section 7.6): a running round wins, then
+        // a Delu failure, then git's ladder, with Delu's own facts when git is off.
+        let next = if n.running || n.delu_running {
             Status::Syncing
+        } else if delu_on && let Some(why) = &n.delu_failed {
+            Status::Failed(why.clone())
+        } else if !p.enabled && !delu_on {
+            Status::Off
+        } else if !p.enabled {
+            if n.delu_debounce.pending() && now_ms >= n.calm_until_ms {
+                Status::Waiting
+            } else if p.delu_last_sync_secs > 0 {
+                Status::Synced(p.delu_last_sync_secs)
+            } else {
+                Status::Waiting
+            }
         } else if p.remote.trim().is_empty() {
             Status::NeedsRemote
         } else if matches!(self.sync.status, Status::Failed(_)) {

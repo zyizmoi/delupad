@@ -38,6 +38,22 @@ pub(crate) struct SyncPrefs {
     pub(crate) last_sync_secs: u64,
     /// Earlier-note search by meaning (a local embedding model, downloaded on first use).
     pub(crate) meaning_search: bool,
+    /// Delu Sync (encrypted sync) of one library folder; see `dsync` in this module.
+    pub(crate) delu_enabled: bool,
+    /// The library folder Delu Sync is on for (absolute path), set when it is turned on.
+    pub(crate) delu_root: String,
+    /// The Delu Sync vault id (Crockford text); empty until created, joined or recovered.
+    pub(crate) delu_vault_id: String,
+    /// The person's own Delu Sync server (Advanced); empty means our hosted server.
+    pub(crate) delu_server_own: String,
+    /// Delu Sync paused for this library because git sync is also on (mockup section 8).
+    pub(crate) delu_paused: bool,
+    /// The person chose "Keep both on" at the git-on warning (mockup section 8).
+    pub(crate) delu_keep_both: bool,
+    /// When the last Delu Sync round worked, Unix seconds (0: never).
+    pub(crate) delu_last_sync_secs: u64,
+    /// The vault on the server is soft-deleting (7-day grace; mockup section 4b).
+    pub(crate) delu_deleting: bool,
 }
 
 impl SyncPrefs {
@@ -55,6 +71,40 @@ impl SyncPrefs {
     pub(crate) fn user_name(&self) -> &str {
         let u = self.user.trim();
         if u.is_empty() { "git" } else { u }
+    }
+    /// Our hosted Delu Sync server (the default until the hosted beta names a
+    /// hostname of its own; sync-protocol section 7.6, deploy section 11 Q4).
+    pub(crate) fn delu_hosted_origin() -> &'static str {
+        "https://delu-sync.example.workers.dev"
+    }
+
+    /// The Delu Sync server origin in use: the person's own server when one is
+    /// typed under Advanced, otherwise ours.
+    pub(crate) fn delu_server_origin(&self) -> String {
+        let own = self.delu_server_own.trim().trim_end_matches('/');
+        if own.is_empty() {
+            Self::delu_hosted_origin().to_owned()
+        } else {
+            own.to_owned()
+        }
+    }
+
+    /// Whether the origin in use is ours (creation then needs the creation secret).
+    pub(crate) fn delu_is_hosted(&self) -> bool {
+        self.delu_server_own.trim().is_empty()
+    }
+
+    /// The host of the Delu Sync server in use, for copy.
+    pub(crate) fn delu_host(&self) -> String {
+        let origin = self.delu_server_origin();
+        origin
+            .split("://")
+            .nth(1)
+            .unwrap_or(&origin)
+            .split('/')
+            .next()
+            .unwrap_or(&origin)
+            .to_owned()
     }
 }
 
