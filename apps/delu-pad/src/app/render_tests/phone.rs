@@ -852,6 +852,67 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(other));
 }
 
+/// The phone note chrome is one set however the note was opened: the drawer button,
+/// title, Links and more in the top bar, search, the notes pill and Check me in the
+/// dock, and the drawer button opens the library over the note (owner change, 5 Dec
+/// 2026). Graph zoom landing (slice 4 of docs/plans/graph-zoom-into-note.md) opens
+/// the note through the same page, so its landing test reruns these assertions
+/// through the Graph path.
+#[gpui::test]
+fn the_phone_note_chrome_leads_back_to_the_library(cx: &mut TestAppContext) {
+    let files: Vec<_> = [
+        ("A", "# A\n\nA note about A.\n"),
+        ("B", "# B\n\nSee [[A]].\n"),
+    ]
+    .iter()
+    .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
+    .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Doc, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    for name in [
+        "sidebar-toggle",
+        "phone-conn",
+        "doc-more",
+        "bb-search",
+        "bb-notes",
+        "bb-check",
+    ] {
+        assert!(
+            cx.debug_bounds(name).is_some(),
+            "{name} drawn on a phone note"
+        );
+    }
+    let here = ws.read_with(cx, |w, _| (w.view, w.current.clone()));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer starts shut"
+    );
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar toggle");
+    let at = point(
+        toggle.origin.x + toggle.size.width / 2.,
+        toggle.origin.y + toggle.size.height / 2.,
+    );
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer button opens the library"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| (w.view, w.current.clone())),
+        here,
+        "the note stays open under the drawer"
+    );
+}
+
 /// Picking a note in the drawer splits the switch across frames: the closing drawer's
 /// first frame draws over the old page alone, and the new editor is created for the next
 /// one, so no single frame pays a closing drawer and a first editor layout together
