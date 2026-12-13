@@ -153,8 +153,6 @@ fn bottom_bar_stills() -> AnyElement {
         speak_up: Rc::new(|_, _| {}),
         listening: false,
         troubled: false,
-        joyride_check: Rc::default(),
-        joyride_search: Rc::default(),
     };
     div()
         .flex()

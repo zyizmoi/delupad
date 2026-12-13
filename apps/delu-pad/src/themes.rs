@@ -1845,6 +1845,22 @@ pub fn all_loaded() -> bool {
 /// Startup reads only the selected theme. The picker requests the full catalog.
 /// Enumerate installed fonts only if a user stylesheet names a concrete family.
 pub fn load(selected: &str, all: bool, font_source: impl FnOnce() -> Vec<String>) {
+    load_inner(selected, all, all, font_source)
+}
+
+/// Getting started's appearance screen: every bundled theme (the four thumbs), the
+/// selected one's user copy if there is one, and no user catalogue scan. The full
+/// catalog still loads lazily, at the Settings picker's first open.
+pub fn load_bundled(selected: &str, font_source: impl FnOnce() -> Vec<String>) {
+    load_inner(selected, true, false, font_source)
+}
+
+fn load_inner(
+    selected: &str,
+    bundled_all: bool,
+    all: bool,
+    font_source: impl FnOnce() -> Vec<String>,
+) {
     let fonts = std::cell::OnceCell::new();
     let mut source = Some(font_source);
     let mut resolve_fonts = || fonts.get_or_init(|| source.take().unwrap()()).as_slice();
@@ -1852,7 +1868,7 @@ pub fn load(selected: &str, all: bool, font_source: impl FnOnce() -> Vec<String>
     for (id, css) in BUNDLED
         .iter()
         .copied()
-        .filter(|(id, _)| all || *id == selected)
+        .filter(|(id, _)| bundled_all || *id == selected)
     {
         match parse(css, &[]) {
             Ok(p) => list.push(theme_of(id.into(), css, None, Some(css), p)),

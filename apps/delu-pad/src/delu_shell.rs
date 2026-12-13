@@ -1177,7 +1177,7 @@ impl Workspace {
                     .text_size(px(14.))
                     .text_color(c(Token::Ink))
                     .child(if lib_name.is_empty() {
-                        "Delu Notes".to_string()
+                        "notes".to_string()
                     } else {
                         lib_name.clone()
                     }),
@@ -1227,9 +1227,6 @@ impl Workspace {
                     .text_color(ink3)
                     .child(crate::shortcuts::keys("\u{2318}K").to_string()),
             )
-            .child(crate::joyride::anchor_marker(
-                self.joyride.anchor_cell(crate::joyride::Anchor::Search),
-            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, window, cx| {
@@ -1302,9 +1299,6 @@ impl Workspace {
                     ))
                     .debug_selector(|| "sidebar-shortcut-graph".into())
             })))
-            .child(crate::joyride::anchor_marker(
-                self.joyride.anchor_cell(crate::joyride::Anchor::Graph),
-            ))
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
             }));
@@ -1492,7 +1486,7 @@ impl Workspace {
         let path = {
             let _ = &lib_path;
             if lib_name.is_empty() {
-                "Delu Notes".to_string()
+                "notes".to_string()
             } else {
                 lib_name.clone()
             }
@@ -1736,7 +1730,7 @@ impl Workspace {
             .as_ref()
             .and_then(|p| self.entries.iter().find(|x| &x.id == p))
             .map(|x| crate::settings::display_title(&x.title))
-            .unwrap_or_else(|| "Notes".to_string());
+            .unwrap_or_else(|| "notes".to_string());
         div()
             .id(SharedString::from(format!("{}-row-{}", kind.slug(), e.id)))
             .debug_selector({
@@ -1889,7 +1883,7 @@ impl Workspace {
             let front = self.store.active_top();
             for (key, name, _, _) in self.store.shown_tops() {
                 let label = if name.is_empty() {
-                    "Delu Notes".to_owned()
+                    "notes".to_owned()
                 } else {
                     name
                 };
@@ -2262,9 +2256,6 @@ impl Workspace {
                             .border_color(c(Token::Rule3)),
                     )
                 })
-                .child(crate::joyride::anchor_marker(
-                    self.joyride.anchor_cell(crate::joyride::Anchor::Links),
-                ))
                 .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)))
         });
         div()
@@ -2439,10 +2430,7 @@ impl Workspace {
                                     )
                                 },
                             ),
-                        )
-                        .child(crate::joyride::anchor_marker(
-                            self.joyride.anchor_cell(crate::joyride::Anchor::CheckMe),
-                        )),
+                        ),
                 )
             })
             .when(self.current.is_some(), |d| {

@@ -177,8 +177,8 @@ mod font_downloads;
 mod fonts;
 #[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
 mod gallery;
+mod getting_started;
 mod hot;
-mod joyride;
 mod loading;
 mod local_files;
 mod local_folders;
@@ -504,6 +504,14 @@ pub(crate) fn init_app(cx: &mut App) {
     startup::mark("app:init-done");
 }
 
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+/// Whether a first launch opens the Demo library: a first launch that is not scripted,
+/// not fixed by `DELU_HOME`, and not a beta build (owner, 13 Dec 2026: beta ships no
+/// demo; dev and alpha keep it, and the web demo is its own path).
+fn first_run_opens_demo(existed: bool, scripted: bool, fixed: bool, beta: bool) -> bool {
+    !existed && !scripted && !fixed && !beta
+}
+
 #[cfg(target_family = "wasm")]
 fn main() {
     web::main()
@@ -552,8 +560,11 @@ fn main() {
         || welcome::seeded(&root).unwrap_or(false);
     // A first launch opens the Demo library, a library of its own (`Demo` in the user's
     // Documents): a library that is there is never touched, merged into or overwritten. A run
-    // given `DELU_HOME` (tests, dev scripts) seeds that folder instead.
-    let first = !existed && !scripted && !fixed;
+    // given `DELU_HOME` (tests, dev scripts) seeds that folder instead. A beta build opens
+    // no demo at all: its first run creates nothing until Getting started is answered.
+    let beta = crate::buildinfo::is_beta();
+    let first = first_run_opens_demo(existed, scripted, fixed, beta);
+    let beta_first = !existed && !scripted && !fixed && beta;
     if first {
         root = store::Store::demo_dir();
     }
@@ -563,7 +574,7 @@ fn main() {
     // top-level folder; the window opens on its first note (`open_start`). That and opening
     // the top-level folders run beside GPUI's own start-up, which takes longer; `start` waits
     // for them.
-    let seed = (fixed || !existed) && (!scripted || selftest::active());
+    let seed = (fixed || !existed) && (!scripted || selftest::active()) && !beta_first;
     let opening = std::thread::spawn(move || {
         if seed && let Err(err) = welcome::initialize(&root) {
             logging::fatal(
@@ -629,4 +640,33 @@ fn main() {
             cx.activate(true);
         }
     });
+}
+
+#[cfg(all(test, not(any(target_family = "wasm", target_os = "android"))))]
+mod first_run_tests {
+    use super::first_run_opens_demo;
+
+    #[test]
+    fn beta_builds_open_no_demo_on_first_run() {
+        assert!(
+            first_run_opens_demo(false, false, false, false),
+            "dev and alpha: demo"
+        );
+        assert!(
+            !first_run_opens_demo(false, false, false, true),
+            "beta: no demo"
+        );
+        assert!(
+            !first_run_opens_demo(true, false, false, false),
+            "not a first run"
+        );
+        assert!(
+            !first_run_opens_demo(false, true, false, false),
+            "scripted run"
+        );
+        assert!(
+            !first_run_opens_demo(false, false, true, false),
+            "DELU_HOME fixed"
+        );
+    }
 }

@@ -27,15 +27,18 @@ pub(crate) fn show_in_files() -> &'static str {
     }
 }
 
-/// Folders to open: the system open panel, or a scripted answer.
-fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>> + use<> {
+/// Folders to open: the system open panel (its message is `prompt_text`), or a scripted answer.
+fn pick_with(
+    cx: &mut App,
+    prompt_text: &'static str,
+) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
     let picked = crate::devtools::take_pick();
     let prompt = picked.is_none().then(|| {
         cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: true,
-            prompt: Some(tr("添加到侧栏", "Add to Sidebar").into()),
+            prompt: Some(prompt_text.into()),
             extensions: None,
         })
     });
@@ -57,6 +60,32 @@ fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>>
         };
         paths
     }
+}
+
+fn pick(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
+    pick_with(cx, tr("添加到侧栏", "Add to Sidebar"))
+}
+
+/// Getting started's folder step: one folder, asked for in plain words.
+pub(crate) fn pick_gs_folder(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
+    pick_with(
+        cx,
+        tr(
+            "选择包含 Markdown 笔记的文件夹",
+            "Choose a folder with Markdown (.md) notes",
+        ),
+    )
+}
+
+/// Getting started's "Choose another place…": one parent folder, asked for in plain words.
+pub(crate) fn pick_gs_parent(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
+    pick_with(
+        cx,
+        tr(
+            "选择创建笔记文件夹的位置",
+            "Choose where your notes folder will be created",
+        ),
+    )
 }
 
 impl Workspace {
@@ -182,7 +211,7 @@ impl Workspace {
         }
     }
 
-    fn folder_added(&mut self, key: &str, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn folder_added(&mut self, key: &str, _window: &mut Window, cx: &mut Context<Self>) {
         self.folded_tops.remove(key);
         if self.store.set_active_top(key) {
             cx.defer(crate::settings::top_switched);
@@ -198,7 +227,7 @@ impl Workspace {
     }
 
     /// A folder that is already open: shown there instead.
-    fn add_failed(&mut self, e: AddError, cx: &mut Context<Self>) {
+    pub(crate) fn add_failed(&mut self, e: AddError, cx: &mut Context<Self>) {
         match e {
             AddError::Open(key) => {
                 self.folded_tops.remove(&key);

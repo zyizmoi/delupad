@@ -428,6 +428,24 @@ Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md), moments M1
 | An error | The surface's content changes to one sentence at once | | Same |
 | Haptics (M8) | One light tick on start, stop, lock and Put it here, where the platform has it. Never required | | Same |
 
+### Getting started
+
+The first-run pop-up (`getting_started.rs`, spec `docs/spec/specs/getting-started.md` §6). No new durations, curves or springs: every move is one the app already plays elsewhere. State changes first; buttons work mid-animation.
+
+| Moment | What moves | Tokens | Reduced (Gentle / Off) |
+|---|---|---|---|
+| Arrive, desktop | The card fades and rises over a flat scrim fade; first run may use the long token | `--dur-long` (first run) or `--dur-medium`, `--shift-m`, `--ease-out` | Gentle: short ease-out. Off: there at once, no frame |
+| Arrive, phone | The sheet rises from the bottom edge by its own height, as other sheets | `--dur-medium`, `--ease-out` | Gentle: short ease-out. Off: there at once |
+| Between screens | The outgoing content fades on the exit token; the incoming slides `--shift-s` along the direction of travel (forward from the right, Back from the left) and fades in. The card frame and height settle once per screen, never per-frame text reflow | `--dur-exit` out, `--dur-short` in, `--shift-s` | Gentle: the slide shrinks. Off: the new screen at once, no frame |
+| Progress dots | The active dot pops to its new place | `--spring-pop` | Gentle/Off: the fill jumps |
+| Screen 2 chips | `#` re-draws the sample with the heading appearing as in the editor; `/` opens the block menu with rows staggered as the slash menu does | `--dur-short`, `--stagger` | Gentle: no stagger. Off: at once |
+| Screen 3 question | The card opens out of the margin; its dashed underline is drawn along the words. "Fair point" ticks with the pop spring and the card closes as a margin card does. Delu nods | `--dur-medium` draw, `--spring-pop` tick | Gentle: fades, Delu still. Off: at once |
+| Screen 4 appearance | Look, page theme, text size and the fog switch use the app's own moves: the theme blink, the switch pop, the fog crossfade | theme `--dur-medium`, fog `--dur-medium` | Gentle: fog jumps. Off: no veil, no frame |
+| Delu on screen 1 | Delu peeks once, rate-limited as always | `--dur-peek` | Gentle/Off: still |
+| Leave (close, Skip or Start writing on the last screen, Esc, Back) | Card and scrim fade; the sheet slides down | `--dur-exit`, `--ease-in` | Off: gone at once |
+
+Nothing loops and nothing moves at rest: when the last move ends the app requests no frames, and idle after arrival asks for none. Tested at Motion Off (`getting_started_no_frames_at_motion_off` in the render tests).
+
 ## 5. Delu
 
 Delu is the pad in the sidebar's library row (and in the phone's library header). It is a little delulu: happily off in its own head until something you do gets its attention. At rest it is the logo exactly: eyes shut over a small round mouth, corner turned down, perfectly still. Each moment below is one finite animation that ends back at rest.

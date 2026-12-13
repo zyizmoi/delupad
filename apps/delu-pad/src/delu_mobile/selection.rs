@@ -222,32 +222,6 @@ pub(crate) fn place_bar(
     }
 }
 
-/// Places a tour card beside its anchor, never over chrome: the same geometry
-/// as [`place_bar`], against the same chrome-cut view. The caller checks the
-/// result does not intersect the anchor itself (a pinned card can, over a tall
-/// anchor) and skips the stop instead of drawing.
-pub(crate) fn place_card(
-    anchor_top: f32,
-    anchor_bottom: f32,
-    head_y: f32,
-    mid_x: f32,
-    card_w: f32,
-    card_h: f32,
-    gap: f32,
-    view: BarView,
-) -> BarPlace {
-    place_bar(
-        anchor_top,
-        anchor_bottom,
-        head_y,
-        mid_x,
-        card_w,
-        card_h,
-        gap,
-        view,
-    )
-}
-
 /// Whether `p` is inside a handle's 44 px hit area centred on `c`.
 pub(crate) fn handle_hit(p: (f32, f32), c: (f32, f32)) -> bool {
     (p.0 - c.0).abs() <= HANDLE_HIT / 2. && (p.1 - c.1).abs() <= HANDLE_HIT / 2.
@@ -418,7 +392,7 @@ mod tests {
         mid_x: f32,
         view: BarView,
     ) -> BarPlace {
-        place_card(
+        place_bar(
             anchor_top,
             anchor_bottom,
             head_y,
@@ -431,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn joyride_place_card_prefers_above_then_flips_below() {
+    fn place_card_prefers_above_then_flips_below() {
         let view = phone_view();
         let above = card_place(400., 440., 400., 200., view);
         assert_eq!(above.y, 400. - 12. - 120.);
@@ -443,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn joyride_place_card_pins_inside_when_neither_side_fits() {
+    fn place_card_pins_inside_when_neither_side_fits() {
         let view = BarView {
             left: 0.,
             right: 390.,
@@ -457,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn joyride_place_card_clamps_inside_the_chrome_cut_view() {
+    fn place_card_clamps_inside_the_chrome_cut_view() {
         // A 320 card on a 390 view keeps 8 px inside; on a narrower desktop column it aligns to that column.
         assert_eq!(card_place(300., 340., 300., 10., phone_view()).x, 8.);
         assert_eq!(

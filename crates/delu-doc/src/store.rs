@@ -1074,8 +1074,13 @@ struct Local {
     window_display: Option<String>,
 }
 
-/// The default library's folder, in the user's Documents (`Store::default_in`).
-pub const DEFAULT_NAME: &str = "Delu Notes";
+/// The default library for someone new: `Delupad/notes` in the user's Documents
+/// (`Store::default_in`, owner decision 13 Dec 2026; getting-started spec section 11.2).
+pub const DEFAULT_PARENT_NAME: &str = "Delupad";
+/// The notes folder inside the parent (`Store::notes_in`).
+pub const DEFAULT_NAME: &str = "notes";
+/// What the default was before that: a library by this name stays the default.
+pub const PREV_DEFAULT_NAME: &str = "Delu Notes";
 /// What builds before 2026-11-26 named it; a library by that name stays the default. The
 /// name on disk does not change with the app's (Delupad since 2026-12-13): it is built
 /// from parts so the old name stays out of the tree (guard brand).
@@ -1087,8 +1092,41 @@ struct Location {
     path: PathBuf,
 }
 
-/// The library this run uses once first launch has picked it.
+/// The library this run uses once first launch has picked it. Process-wide in the app;
+/// per thread under `test-state-root`, where tests run beside each other and one test's
+/// fresh root must not switch another's library mid-save (as the themes look already is).
+#[cfg(not(feature = "test-state-root"))]
 static ROOT: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+#[cfg(feature = "test-state-root")]
+thread_local! {
+    static ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+fn root_get() -> Option<PathBuf> {
+    #[cfg(feature = "test-state-root")]
+    {
+        ROOT.with(|r| r.borrow().clone())
+    }
+    #[cfg(not(feature = "test-state-root"))]
+    {
+        ROOT.read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+fn root_set(root: PathBuf) {
+    #[cfg(feature = "test-state-root")]
+    {
+        ROOT.with(|r| *r.borrow_mut() = Some(root));
+    }
+    #[cfg(not(feature = "test-state-root"))]
+    {
+        *ROOT
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(root);
+    }
+}
 
 /// The web build's library folder name, when it is not the default (a demo library names itself): see `set_web_title`.
 static WEB_TITLE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
@@ -1726,11 +1764,7 @@ impl Store {
     /// and its 画板 files resolve against. Before any is chosen,
     /// the library builds before top-level folders used (`legacy_dir`).
     pub fn active_dir() -> PathBuf {
-        if let Some(p) = ROOT
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-        {
+        if let Some(p) = root_get() {
             return p;
         }
         Self::legacy_dir()
@@ -1746,12 +1780,7 @@ impl Store {
 
     /// Make `root` the one `active_dir` names: the top-level folder of the document in front.
     pub fn set_active_dir(root: &Path) {
-        let mut r = ROOT
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if r.as_deref() != Some(root) {
-            *r = Some(root.to_path_buf());
-        }
+        root_set(root.to_path_buf());
     }
 
     /// The one library of builds before top-level folders: `DELU_HOME`, else the
@@ -1818,17 +1847,41 @@ impl Store {
             .unwrap_or_else(|| PathBuf::from("."))
     }
 
-    /// The default library in `docs` (the user's Documents): `Delu Notes` for someone new
-    /// (the old default name read like a Markdown file in Finder, 2026-11-26); builds before
-    /// that made it under that name wherever it is there, even beside a `Delu Notes`:
-    /// nobody's library is renamed, moved or doubled.
+    /// The default library in `docs` (the user's Documents): `Delupad/notes` for someone
+    /// new. A library under an earlier default name (`PREV_DEFAULT_NAME`, then
+    /// `OLD_DEFAULT_NAME`) stays the default wherever it is there, even beside it:
+    /// nobody's library is renamed, moved or doubled. A folder at any of those paths that
+    /// is not ours (no `.delu/`) is never silently adopted or written into: the next free
+    /// name ("notes 2", …) inside the parent is.
     pub fn default_in(docs: &Path) -> PathBuf {
         let old = docs.join(OLD_DEFAULT_NAME);
-        if old.fs_is_dir() {
-            old
-        } else {
-            docs.join(DEFAULT_NAME)
+        if old.fs_is_dir() && Self::is_library(&old) {
+            return old;
         }
+        let prev = docs.join(PREV_DEFAULT_NAME);
+        if prev.fs_is_dir() && Self::is_library(&prev) {
+            return prev;
+        }
+        // The parent itself taken by a file: the next free parent name holds the notes.
+        let mut parent = docs.join(DEFAULT_PARENT_NAME);
+        let mut n = 2;
+        while parent.fs_exists() && !parent.fs_is_dir() {
+            parent = docs.join(format!("{DEFAULT_PARENT_NAME} {n}"));
+            n += 1;
+        }
+        Self::notes_in(&parent)
+    }
+
+    /// The notes folder to create in `parent`: `notes` when it is free or already ours
+    /// (has `.delu/`), else the next free name a stranger's folder has not taken.
+    pub fn notes_in(parent: &Path) -> PathBuf {
+        let mut candidate = parent.join(DEFAULT_NAME);
+        let mut n = 2;
+        while candidate.fs_exists() && !Self::is_library(&candidate) {
+            candidate = parent.join(format!("{DEFAULT_NAME} {n}"));
+            n += 1;
+        }
+        candidate
     }
 
     /// The first launch's Demo library: `Demo` in the user's Documents, a library of its own
@@ -2337,7 +2390,7 @@ impl Store {
 
     /// Use `root` for the rest of this run, and from now on unless
     /// `DELU_HOME` says otherwise. Only `OLD_DEFAULT_NAME` in Documents needs no pointer: every
-    /// build looks there without one, and every other place is written down, `Delu Notes`
+    /// build looks there without one, and every other place is written down, `Delupad/notes`
     /// too, so an installed earlier build (which reads only this file) follows a rename
     /// rather than starting an empty library where the old one was.
     pub fn remember_dir(root: PathBuf) -> Result<()> {
@@ -2355,9 +2408,7 @@ impl Store {
                 &serde_json::to_vec_pretty(&Location { path: root.clone() })?,
             )?;
         }
-        *ROOT
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(root);
+        root_set(root);
         Ok(())
     }
 
@@ -8068,26 +8119,63 @@ mod tests {
     thread_local!(pub static STAY_5: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
     #[test]
-    fn someone_new_gets_delu_notes_and_an_old_library_stays_the_default() {
-        let docs = crate::vfs::temp_dir().join(format!("fdl-test-docs-{}", uuid::Uuid::new_v4()));
-        crate::vfs::create_dir_all(&docs).unwrap();
+    fn someone_new_gets_delupad_notes_and_earlier_defaults_stay_the_default() {
+        assert_eq!(DEFAULT_PARENT_NAME, "Delupad");
+        assert_eq!(DEFAULT_NAME, "notes", "the folder inside the parent");
         assert_eq!(
             OLD_DEFAULT_NAME,
             concat!("Delu ", "Pad"),
             "the pre-rename default folder keeps its name on disk"
         );
+        let docs = crate::vfs::temp_dir().join(format!("fdl-test-docs-{}", uuid::Uuid::new_v4()));
+        crate::vfs::create_dir_all(&docs).unwrap();
+        let home = docs.join("Delupad").join("notes");
+        assert_eq!(Store::default_in(&docs), home, "a new install");
+        // A stranger's folder at the default path is never silently adopted or written into.
+        crate::vfs::create_dir_all(&home).unwrap();
         assert_eq!(
             Store::default_in(&docs),
-            docs.join("Delu Notes"),
-            "a new install"
+            docs.join("Delupad").join("notes 2"),
+            "someone else's notes folder: the next free name"
         );
+        crate::vfs::create_dir_all(docs.join("Delupad").join("notes 2")).unwrap();
+        assert_eq!(
+            Store::default_in(&docs),
+            docs.join("Delupad").join("notes 3"),
+            "and the next"
+        );
+        // Ours (has .delu/) is the library.
+        crate::vfs::create_dir_all(home.join(INTERNAL)).unwrap();
+        crate::vfs::write(home.join(INTERNAL).join("format.json"), b"{}").unwrap();
+        assert_eq!(
+            Store::default_in(&docs),
+            home,
+            "our notes folder is the library"
+        );
+        // The previous default, when it is a library, stays the default.
+        let prev = docs.join(PREV_DEFAULT_NAME);
+        crate::vfs::create_dir_all(prev.join(INTERNAL)).unwrap();
+        crate::vfs::write(prev.join(INTERNAL).join("format.json"), b"{}").unwrap();
+        assert_eq!(
+            Store::default_in(&docs),
+            prev,
+            "an existing library under the previous name, nothing doubled"
+        );
+        // A folder under the older name that is not a library is just as unadopted.
         crate::vfs::create_dir_all(docs.join(OLD_DEFAULT_NAME)).unwrap();
         assert_eq!(
             Store::default_in(&docs),
-            docs.join(OLD_DEFAULT_NAME),
-            "a library builds before made, at the default place"
+            prev,
+            "a stranger folder under the older name does not become the default"
         );
-        crate::vfs::create_dir_all(docs.join("Delu Notes").join(INTERNAL)).unwrap();
+        crate::vfs::create_dir_all(docs.join(OLD_DEFAULT_NAME).join(INTERNAL)).unwrap();
+        crate::vfs::write(
+            docs.join(OLD_DEFAULT_NAME)
+                .join(INTERNAL)
+                .join("format.json"),
+            b"{}",
+        )
+        .unwrap();
         assert_eq!(
             Store::default_in(&docs),
             docs.join(OLD_DEFAULT_NAME),
@@ -8107,10 +8195,25 @@ mod tests {
         // Earlier builds read only library.json and look in the old default without it: anywhere else is written down.
         assert!(Store::needs_no_pointer(&docs.join(OLD_DEFAULT_NAME), &docs));
         assert!(
-            !Store::needs_no_pointer(&docs.join("Delu Notes"), &docs)
+            !Store::needs_no_pointer(&prev, &docs)
+                && !Store::needs_no_pointer(&home, &docs)
                 && !Store::needs_no_pointer(&elsewhere, &docs)
         );
+        // Choosing another place: the same next-free rule inside the chosen parent.
+        let chosen = docs.join("Chosen");
+        assert_eq!(Store::notes_in(&chosen), chosen.join("notes"));
+        crate::vfs::create_dir_all(chosen.join("notes")).unwrap();
+        assert_eq!(Store::notes_in(&chosen), chosen.join("notes 2"));
+        // The parent name itself taken by a file: the next free parent holds the notes.
+        let docs2 = crate::vfs::temp_dir().join(format!("fdl-test-docs2-{}", uuid::Uuid::new_v4()));
+        crate::vfs::create_dir_all(&docs2).unwrap();
+        crate::vfs::write(docs2.join("Delupad"), b"a file").unwrap();
+        assert_eq!(
+            Store::default_in(&docs2),
+            docs2.join("Delupad 2").join("notes")
+        );
         let _ = crate::vfs::remove_dir_all(&docs);
+        let _ = crate::vfs::remove_dir_all(&docs2);
     }
 
     /// A library in a fresh temporary folder, removed on drop.
