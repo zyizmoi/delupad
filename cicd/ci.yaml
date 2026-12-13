@@ -156,6 +156,7 @@ steps:
       zsh scripts/test-pixel-lock.sh
       scripts/test-clean-agents.sh
       scripts/test-clean-agents-auto.sh
+      scripts/test-beta-host.sh
 
   - name: android-ime-host
     description: the Android IME edit helpers' unit tests on the host (vendor/gpui android/ime_edit.rs via plain rustc, about 2 s; no NDK, no device), including the check that window.rs logs no note text

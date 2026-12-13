@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+# Upload a closed-beta macOS disk image set to the R2 bucket behind
+# beta.example.com (docs/beta/hosting.md). Preparation only until the
+# owner says go: with no flag the script is a dry run and prints the plan.
+#
+#   scripts/beta-upload.sh <unsigned-macos.dmg> [more unsigned .dmg files]
+#   scripts/beta-upload.sh --go <unsigned-macos.dmg> [...]
+#
+# Each disk image must be a beta package from scripts/beta-mac.sh (or
+# scripts/release.sh with SIGNING_IDENTITY=- and DELU_APP_FEATURES=beta):
+# delu-pad-<version>+<stamp>-macos-<arch>-unsigned.dmg, at most one per
+# arch, and its .sha256 sidecar (written by release.sh) must still match.
+# Every image must also be a numbered beta version (0.2.0-beta.1) and pass
+# the key scan below (xtask guard no-dev-keys plus oc_sk_/sk- patterns on the
+# mounted app binaries); the script refuses before uploading anything when
+# either check fails, in dry-run mode too.
+#
+# Uploads, in this order, through the signed-in cf CLI (cf r2 objects put;
+# the cf session for the maintainer-cloudflare-account account is already on this machine):
+#   1. releases/<version>/<dmg>            (immutable objects)
+#   2. tester-guide.md                     (docs/beta/tester-guide.md)
+#   3. SHA256SUMS                          (current set, <sha>  <key> lines)
+#   4. install.sh                          (platforms/beta-host/install.sh)
+# SHA256SUMS and install.sh go last, so a tester can never be pointed at
+# a disk image that is not uploaded yet. No secret is printed or stored
+# by this script: cf uses its own signed-in session (see hosting.md;
+# DELU_BETA_CF_PROFILE selects a cf profile). cf r2 objects put cannot set
+# per-object Cache-Control, so the plan prints the Cache Rules to create
+# once for the hostname (releases: 1 year; install.sh/SHA256SUMS: 60s).
+set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+BUCKET=${DELU_BETA_BUCKET:-delupad-beta}
+GUIDE=docs/beta/tester-guide.md
+INSTALLER=platforms/beta-host/install.sh
+GO=0
+DMGS=()
+
+die() { echo "beta-upload.sh: $*" >&2; exit 1; }
+
+# cf r2 objects put has no per-object Cache-Control flag, so caching for the
+# hostname is set by Cache Rules (create once; see docs/beta/hosting.md for
+# the exact expressions and the API shape). Printed in the plan and after
+# every --go upload so the step is never silently skipped.
+print_cache_rules() {
+  cat <<'EOF'
+beta-upload.sh: Cache Rules to create once for hostname beta.example.com
+  (zone example.com -> Caching -> Cache Rules; docs/beta/hosting.md):
+  - path contains /releases/            -> Edge TTL override 1 year, Browser TTL 1 year
+  - path is /install.sh or /SHA256SUMS   -> Edge TTL override 60 seconds
+  Until these exist, objects are served with Cloudflare's default caching.
+EOF
+}
+
+for arg in "$@"; do
+  case $arg in
+    --go) GO=1 ;;
+    --dry-run) GO=0 ;;
+    -h | --help | help)
+      sed -n '2,/^set -euo pipefail$/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    -*) die "unknown option '$arg' (options: --go, --dry-run)" ;;
+    *) DMGS+=("$arg") ;;
+  esac
+done
+[ ${#DMGS[@]} -gt 0 ] || die "give at least one beta .dmg (unsigned, macos-arm64 or macos-x86_64); nothing was uploaded"
+[ -f "$GUIDE" ] || die "$GUIDE is missing"
+[ -f "$INSTALLER" ] || die "$INSTALLER is missing"
+
+version_of() {
+  # delu-pad-<version>+<build time>... -> <version>
+  local base=${1##*/}
+  base=${base#delu-pad-}
+  printf '%s' "${base%%+*}"
+}
+
+# Scan one disk image for a baked-in owner key before it can be uploaded:
+# mount it read-only and run the release guard (no dev-key reader, no baked
+# personal key, no dev-proxy entries) on both shipped binaries, plus a raw
+# search for oc_sk_ tokens and credential-shaped sk- tokens (a boundary,
+# then at least 20 alphanumerics, so CSS-token lookalikes inside ordinary
+# strings do not match). Returns non-zero when the scan fails.
+scan_dmg() {
+  local dmg=$1 mount="" bin rc=0
+  mount=$(mktemp -d "${TMPDIR:-/tmp}/delu-beta-scan.XXXXXX")
+  if ! hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg" >/dev/null 2>&1; then
+    rm -rf "$mount"
+    echo "beta-upload.sh: could not mount ${dmg##*/} to scan it; refusing to upload an unscanned image" >&2
+    return 1
+  fi
+  for bin in "$mount/Delupad.app/Contents/MacOS/delu-pad" "$mount/Delupad.app/Contents/MacOS/delu"; do
+    if [ ! -f "$bin" ]; then
+      echo "beta-upload.sh: ${dmg##*/} has no executable at ${bin#"$mount"/}; refusing" >&2
+      rc=1
+      continue
+    fi
+    scripts/xtask.sh guard no-dev-keys --no-build "$bin" >/dev/null || rc=1
+    if LC_ALL=C grep -a -q 'oc_sk_' "$bin"; then
+      echo "beta-upload.sh: oc_sk_ key pattern found in ${bin##*/} inside ${dmg##*/}" >&2
+      rc=1
+    fi
+    if LC_ALL=C grep -a -E -q '(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9]{20,}([^A-Za-z0-9_-]|$)' "$bin"; then
+      echo "beta-upload.sh: credential-shaped sk- pattern found in ${bin##*/} inside ${dmg##*/}" >&2
+      rc=1
+    fi
+  done
+  hdiutil detach "$mount" >/dev/null 2>&1 || true
+  rmdir "$mount" 2>/dev/null || rm -rf "$mount"
+  return $rc
+}
+
+VERSION=""
+ARCHES=""
+SUM_LINES=()
+for dmg in "${DMGS[@]}"; do  # nonempty-array
+  [ -f "$dmg" ] || die "$dmg does not exist"
+  base=${dmg##*/}
+  case $base in
+    delu-pad-*-macos-arm64-unsigned.dmg) arch=arm64 ;;
+    delu-pad-*-macos-x86_64-unsigned.dmg) arch=x86_64 ;;
+    *) die "$base is not a beta macOS disk image (want delu-pad-<version>+<stamp>-macos-arm64|x86_64-unsigned.dmg)" ;;
+  esac
+  case " $ARCHES " in
+    *" $arch "*) die "two disk images for $arch; give at most one per arch" ;;
+  esac
+  ARCHES="$ARCHES $arch"
+  v=$(version_of "$base")
+  [ -n "$VERSION" ] || VERSION=$v
+  [ "$v" = "$VERSION" ] || die "disk images disagree on version ($VERSION vs $v); upload one version at a time"
+  sum=$(shasum -a 256 "$dmg" | awk '{print $1}')
+  if [ -f "$dmg.sha256" ]; then
+    sidecar=$(awk '{print $1}' "$dmg.sha256")
+    [ "$sidecar" = "$sum" ] || die "$base does not match its .sha256 sidecar; rebuild the beta package instead of uploading this file"
+  else
+    echo "beta-upload.sh: warning: no .sha256 sidecar beside $base" >&2
+  fi
+  SUM_LINES+=("$sum  releases/$VERSION/$base")
+done
+
+# Only a numbered beta version may be uploaded (0.2.0-beta.1 from the release
+# tag): plain, alpha and unnumbered-beta builds are refused, in dry-run too.
+case $VERSION in
+  *-beta.[0-9]*)
+    ;;
+  *)
+    die "version $VERSION is not a numbered beta version; refusing to upload (build from the v0.2.0-beta.N tag first)" ;;
+esac
+
+# Key scan every image before anything is uploaded, dry-run included: mount
+# each disk image and scan the shipped binaries for a baked-in owner key.
+[ -x "${CARGO_TARGET_DIR:-target}/debug/xtask" ] || cargo build -p xtask --locked >/dev/null
+for dmg in "${DMGS[@]}"; do  # nonempty-array
+  scan_dmg "$dmg" || die "key scan failed for ${dmg##*/}; refusing to upload it"
+  echo "beta-upload.sh: key scan passed for ${dmg##*/}"
+done
+
+# The generated SHA256SUMS, staged under target/ (never in the tree).
+stage="target/beta-host/$VERSION"
+mkdir -p "$stage"
+printf '%s\n' "${SUM_LINES[@]}" >"$stage/SHA256SUMS"  # nonempty-array
+
+puts=()
+for dmg in "${DMGS[@]}"; do  # nonempty-array
+  base=${dmg##*/}
+  puts+=("releases/$VERSION/$base|$dmg|application/octet-stream")
+done
+puts+=("tester-guide.md|$GUIDE|text/markdown; charset=utf-8")
+puts+=("SHA256SUMS|$stage/SHA256SUMS|text/plain; charset=utf-8")
+puts+=("install.sh|$INSTALLER|text/plain; charset=utf-8")
+
+printf 'Delupad beta upload plan\n'
+printf '  bucket:   %s (served at beta.example.com once the owner attaches the domain)\n' "$BUCKET"
+printf '  version:  %s\n' "$VERSION"
+printf '  mode:     %s\n' "$([ "$GO" = 1 ] && echo UPLOAD || echo 'DRY RUN (nothing is uploaded; pass --go to upload)')"
+for row in "${puts[@]}"; do  # nonempty-array
+  key=${row%%|*}
+  rest=${row#*|}
+  src=${rest%%|*}
+  ctype=${rest#*|}
+  printf '  put      cf r2 objects put %s --bucket-name %s --file=%s --content-type=%s\n' "$key" "$BUCKET" "$src" "$ctype"
+done
+printf '  sums file:\n'
+printf '    %s\n' "${SUM_LINES[@]}"  # nonempty-array
+print_cache_rules
+
+if [ "$GO" = 0 ]; then
+  echo "dry run: nothing was uploaded."
+  exit 0
+fi
+
+command -v cf >/dev/null 2>&1 || die "cf CLI not found on PATH; this script uploads through the signed-in cf CLI (see docs/beta/hosting.md)"
+CFARGS=()
+if [ -n "${DELU_BETA_CF_PROFILE:-}" ]; then
+  CFARGS=(--profile "$DELU_BETA_CF_PROFILE")
+fi
+
+for row in "${puts[@]}"; do  # nonempty-array
+  key=${row%%|*}
+  rest=${row#*|}
+  src=${rest%%|*}
+  ctype=${rest#*|}
+  size=$(wc -c <"$src" | tr -d ' ')
+  cf ${CFARGS[@]+"${CFARGS[@]}"} r2 objects put "$key" --bucket-name "$BUCKET" --file="$src" --content-type="$ctype" --content-length="$size"
+done
+printf 'Uploaded %s to %s; testers install with: curl -fsSL https://beta.example.com/install.sh | sh\n' "$VERSION" "$BUCKET"
+print_cache_rules

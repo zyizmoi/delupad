@@ -34,6 +34,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
+export PATH="$HOME/.cargo/bin:$PATH"
 
 die() { echo "release-internal.sh: $*" >&2; exit 1; }
 
