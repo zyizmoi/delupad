@@ -35,6 +35,7 @@ pub mod pins;
 pub mod shown;
 pub mod spacing;
 pub mod store;
+pub mod sync_removed;
 pub mod time;
 pub mod top_folders;
 pub mod versions;
