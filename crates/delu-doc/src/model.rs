@@ -1100,6 +1100,9 @@ pub struct Block {
     /// Collapsed (`folded="true"`): hides children, and for a heading its
     /// section too.
     pub folded: bool,
+    /// The block's id on disk (`^id` in a Markdown file), when something links to the block.
+    /// `None` for every block nothing links to: annotating a note never writes one (BRIEF §4.1).
+    pub md_id: Option<String>,
 }
 
 impl Block {
@@ -1112,6 +1115,7 @@ impl Block {
             bg: None,
             children: vec![],
             folded: false,
+            md_id: None,
         }
     }
 
@@ -1129,6 +1133,7 @@ impl Block {
         let mut b = self.clone();
         fn walk(b: &mut Block) {
             b.id = BlockId::new();
+            b.md_id = None;
             for c in &mut b.children {
                 walk(c);
             }
