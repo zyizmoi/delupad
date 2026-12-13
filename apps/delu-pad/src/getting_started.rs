@@ -119,6 +119,9 @@ pub(crate) struct Flow {
     pub pending_parent: Option<std::path::PathBuf>,
     /// A picked folder with no Markdown notes in its top two levels, awaiting Keep / Pick again.
     pub pending_folder: Option<std::path::PathBuf>,
+    /// Creating the notes folder failed (screen 1's error note); the flow stays up
+    /// on Try again / Choose another place instead of stranding the app library-less.
+    pub create_error: Option<String>,
 }
 
 impl Flow {
@@ -135,6 +138,7 @@ impl Flow {
         self.awaiting_create = false;
         self.materializing = false;
         self.pending_parent = None;
+        self.create_error = None;
         self.folder_will_be = false;
         self.prev_step = None;
         self.prev_at = None;
@@ -335,8 +339,11 @@ impl Workspace {
     /// appearance picks stay made. On a beta first run the notes folder is created first,
     /// so closing the flow still leaves a place to write.
     pub(crate) fn gs_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.getting_started.awaiting_create && !self.getting_started.materializing {
-            self.gs_materialize(window, cx);
+        if self.getting_started.awaiting_create
+            && !self.getting_started.materializing
+            && !self.gs_materialize(window, cx)
+        {
+            return;
         }
         self.getting_started.end();
         self.set_pref(|p| p.getting_started_seen = true, cx);
@@ -354,8 +361,9 @@ impl Workspace {
         if self.getting_started.step == 0
             && self.getting_started.awaiting_create
             && !self.getting_started.materializing
+            && !self.gs_materialize(window, cx)
         {
-            self.gs_materialize(window, cx);
+            return;
         }
         if self.getting_started.next() {
             self.getting_started.prev_at = Some(crate::design::motion::now());
@@ -509,6 +517,7 @@ impl Workspace {
             };
             let _ = this.update_in(cx, |w, _, cx| {
                 w.getting_started.pending_parent = Some(parent);
+                w.getting_started.create_error = None;
                 w.gs_refresh_folder_line();
                 cx.notify();
             });
@@ -520,25 +529,41 @@ impl Workspace {
     /// or the default `Documents/Delupad/notes` (next free if a stranger's folder is
     /// there). Opens it in front and lands in its first note when it has one. Called
     /// only when the user continues past screen 1, picks a folder, or closes the flow.
-    fn gs_materialize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// False when creation failed: `create_error` is set and the caller stays put.
+    fn gs_materialize(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.getting_started.materializing {
-            return;
+            return true;
         }
         self.getting_started.materializing = true;
         let root = match &self.getting_started.pending_parent {
             Some(parent) => crate::store::Store::notes_in(parent),
             None => crate::store::Store::default_dir(),
         };
-        let _ = delu_doc::vfs::create_dir_all(&root);
-        let added = self.store.add_folder(&root);
-        match added {
-            Ok(key) => self.folder_added(&key, window, cx),
+        let added = match delu_doc::vfs::create_dir_all(&root) {
+            Ok(()) => self.store.add_folder(&root),
+            Err(e) => Err(delu_doc::top_folders::AddError::Other(e.to_string())),
+        };
+        let ok = match added {
+            Ok(key) => {
+                self.folder_added(&key, window, cx);
+                true
+            }
             Err(delu_doc::top_folders::AddError::Open(key)) => {
                 self.folder_added(&key, window, cx);
+                true
             }
-            Err(e) => self.add_failed(e, cx),
+            Err(e) => {
+                self.getting_started.materializing = false;
+                self.getting_started.create_error = Some(e.to_string());
+                cx.notify();
+                false
+            }
+        };
+        if !ok {
+            return false;
         }
         self.getting_started.awaiting_create = false;
+        self.getting_started.create_error = None;
         if let Some(id) = self
             .entries
             .iter()
@@ -549,6 +574,7 @@ impl Workspace {
         }
         self.gs_refresh_folder_line();
         cx.notify();
+        true
     }
 
     /// Whether the card is on screen: flow open on a note, with no higher layer over it
@@ -1437,6 +1463,48 @@ impl Workspace {
                     },
                 )),
         );
+        if live && let Some(detail) = &self.getting_started.create_error {
+            let detail = detail.clone();
+            folder = folder.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .mt(px(8.))
+                    .p(px(12.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Well))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .line_height(px(19.))
+                            .font_weight(FontWeight(650.))
+                            .text_color(c(Token::Ink))
+                            .child(tr("无法创建笔记文件夹", "Couldn't create the notes folder")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(18.))
+                            .text_color(c(Token::Ink2))
+                            .child(detail),
+                    )
+                    .child(gs_button(
+                        cx,
+                        "gs-folder-retry",
+                        tr("重试", "Try again"),
+                        0,
+                        36.,
+                        false,
+                        false,
+                        true,
+                        true,
+                        |w, window, cx| w.gs_next(window, cx),
+                    )),
+            );
+        }
         if let Some(pending) = &self.getting_started.pending_folder {
             let name = pending
                 .file_name()
