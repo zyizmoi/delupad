@@ -126,7 +126,11 @@ fn blocks(rng: &mut Rng) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     // A heading: ATX usually, setext sometimes.
     if rng.chance(15) {
-        out.push(format!("{}\n{}", rng.pick(SENTENCES), if rng.chance(50) { "===" } else { "---" }));
+        out.push(format!(
+            "{}\n{}",
+            rng.pick(SENTENCES),
+            if rng.chance(50) { "===" } else { "---" }
+        ));
     } else {
         let level = 1 + rng.below(4);
         out.push(format!("{} {}", "#".repeat(level), rng.pick(SENTENCES)));
@@ -207,7 +211,7 @@ fn note_bytes(i: usize) -> Vec<u8> {
     }
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ (i as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
     let mut text = String::new();
-    if i % 3 == 0 {
+    if i.is_multiple_of(3) {
         text.push_str(&frontmatter(&mut rng));
     }
     if i == 3 {
@@ -230,7 +234,7 @@ fn note_bytes(i: usize) -> Vec<u8> {
         }
     }
     // Trailing spaces on a few lines, tabs before a code-ish line.
-    if i % 5 == 0 {
+    if i.is_multiple_of(5) {
         text = text
             .lines()
             .enumerate()
@@ -248,16 +252,16 @@ fn note_bytes(i: usize) -> Vec<u8> {
     }
     // Strip the final newline before CRLF conversion, so a CRLF note with no
     // trailing newline ends cleanly (never with a lone \r).
-    if i % 4 == 0 {
+    if i.is_multiple_of(4) {
         while text.ends_with('\n') {
             text.pop();
         }
     }
-    if i % 7 == 0 {
+    if i.is_multiple_of(7) {
         text = text.replace('\n', "\r\n");
     }
     let mut bytes = text.into_bytes();
-    if i % 97 == 0 {
+    if i.is_multiple_of(97) {
         // A UTF-8 BOM (i = 0 is empty, so the first BOM note is i = 97… plus this slot).
         let mut bom = vec![0xEF, 0xBB, 0xBF];
         bom.append(&mut bytes);
@@ -339,9 +343,18 @@ fn corpus_covers_every_advertised_feature() {
         .collect();
     let has = |needle: &str| text.iter().filter(|t| t.contains(needle)).count();
     let counts = [
-        ("frontmatter", text.iter().filter(|t| t.starts_with("---")).count()),
-        ("callout", has("[!note]") + has("[!warning]") + has("[!tip]")),
-        ("toggle", has("[!note]-") + has("[!warning]-") + has("[!toggle]-")),
+        (
+            "frontmatter",
+            text.iter().filter(|t| t.starts_with("---")).count(),
+        ),
+        (
+            "callout",
+            has("[!note]") + has("[!warning]") + has("[!tip]"),
+        ),
+        (
+            "toggle",
+            has("[!note]-") + has("[!warning]-") + has("[!toggle]-"),
+        ),
         ("columns", has("[!columns]")),
         ("table", has("| ---")),
         ("code fence", has("```")),
@@ -353,7 +366,12 @@ fn corpus_covers_every_advertised_feature() {
         ("footnote", has("[^a]")),
         ("html block", has("<div")),
         ("crlf", text.iter().filter(|t| t.contains("\r\n")).count()),
-        ("tabs", text.iter().filter(|t| t.contains("\tfn") || t.contains("\n\t")).count()),
+        (
+            "tabs",
+            text.iter()
+                .filter(|t| t.contains("\tfn") || t.contains("\n\t"))
+                .count(),
+        ),
         (
             "trailing spaces",
             text.iter()
@@ -369,8 +387,20 @@ fn corpus_covers_every_advertised_feature() {
                 .count(),
         ),
         ("empty file", text.iter().filter(|t| t.is_empty()).count()),
-        ("bom", corpus.files[..NOTES].iter().filter(|(_, b)| b.starts_with(&[0xEF, 0xBB, 0xBF])).count()),
-        ("no trailing newline", corpus.files[..NOTES].iter().filter(|(_, b)| !b.is_empty() && !b.ends_with(b"\n")).count()),
+        (
+            "bom",
+            corpus.files[..NOTES]
+                .iter()
+                .filter(|(_, b)| b.starts_with(&[0xEF, 0xBB, 0xBF]))
+                .count(),
+        ),
+        (
+            "no trailing newline",
+            corpus.files[..NOTES]
+                .iter()
+                .filter(|(_, b)| !b.is_empty() && !b.ends_with(b"\n"))
+                .count(),
+        ),
     ];
     for (name, n) in &counts {
         assert!(*n > 0, "corpus has no note with {name}");
@@ -450,7 +480,9 @@ fn corpus_1000_notes_open_save_byte_identical() {
     let refused: Vec<&str> = store.not_utf8().iter().map(|f| f.rel.as_str()).collect();
     for (rel, bytes) in &corpus.files[NOTES..] {
         if !refused.contains(&rel.as_str()) {
-            fails.push(format!("{rel}: non-UTF-8 file not refused (refused: {refused:?})"));
+            fails.push(format!(
+                "{rel}: non-UTF-8 file not refused (refused: {refused:?})"
+            ));
         }
         let after = std::fs::read(corpus.dir.join(rel)).expect("read bad back");
         if after != *bytes {
@@ -593,7 +625,7 @@ fn corpus50_fixture_notes_byte_identical() {
             .filter_map(|e| store.file_path(&e.id).map(|p| (p, e.id.clone())))
             .collect();
         let refused: Vec<String> = store.not_utf8().iter().map(|f| f.rel.clone()).collect();
-        for (name, bytes) in &files {
+        for (name, _bytes) in &files {
             let path = dir.join(name);
             if name.starts_with("bad-") {
                 if !refused.iter().any(|r| r == name) {
@@ -662,4 +694,3 @@ fn corpus50_fixtures_match_the_generator() {
         );
     }
 }
-
