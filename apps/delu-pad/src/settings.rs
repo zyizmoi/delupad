@@ -837,6 +837,8 @@ fn apply(p: Preferences) {
     #[cfg(test)]
     TEST_PREFS.with(|t| *t.borrow_mut() = Some(p.clone()));
     set_base(p.feishu);
+    *ZH_LOCALE.write().unwrap_or_else(|e| e.into_inner()) = system_zh();
+    crate::model::set_locale_zh(locale_zh());
     crate::model::set_untitled(localize(crate::model::UNTITLED));
     crate::design::motion::set_level(crate::design::motion::level_of_setting(&p.motion));
     crate::design::paper::set_pref(crate::design::paper::PaperPref::from_setting(&p.paper));
@@ -4346,8 +4348,12 @@ pub fn text(text: &str) -> &str {
     localize(text)
 }
 
-/// The English text of a UI string keyed by its upstream Chinese original; an unknown key is returned as is.
+/// A UI string keyed by its Chinese original, in the interface's language: the key itself
+/// when the locale is Chinese, else its English text; an unknown key is returned as is.
 pub(crate) fn localize(text: &str) -> &str {
+    if locale_zh() {
+        return text;
+    }
     match text {
         "我的文档" => "My library",
         "置顶" => "Pinned",
@@ -5056,19 +5062,32 @@ pub(crate) fn localize(text: &str) -> &str {
     }
 }
 
-/// A formatted UI string. Delupad is English-only: the Chinese template (the upstream key) is
-/// not used, the English one is formatted.
+/// A formatted UI string in the interface's language: the Chinese template, or the
+/// English one, formatted with the same arguments.
 #[macro_export]
 macro_rules! localized_format {
-    ($zh:literal, $en:literal $(, $arg:expr)* $(,)?) => { format!($en $(, $arg)*) };
+    ($zh:literal, $en:literal $(, $arg:expr)* $(,)?) => {{
+        if $crate::settings::locale_zh() {
+            format!($zh $(, $arg)*)
+        } else {
+            format!($en $(, $arg)*)
+        }
+    }};
 }
 
-/// `localized_format!` for a count `n`: `one` when `n` is 1, else `other`.
+/// `localized_format!` for a count `n`: in Chinese the one template serves both numbers;
+/// in English `one` when `n` is 1, else `other`.
 #[macro_export]
 macro_rules! localized_count {
-    ($n:expr, $zh:literal, $one:literal, $other:literal $(, $arg:expr)* $(,)?) => {
-        if $n == 1 { format!($one $(, $arg)*) } else { format!($other $(, $arg)*) }
-    };
+    ($n:expr, $zh:literal, $one:literal, $other:literal $(, $arg:expr)* $(,)?) => {{
+        if $crate::settings::locale_zh() {
+            format!($zh $(, $arg)*)
+        } else if $n == 1 {
+            format!($one $(, $arg)*)
+        } else {
+            format!($other $(, $arg)*)
+        }
+    }};
 }
 
 /// User titles are content, not translation keys.
@@ -5112,6 +5131,11 @@ pub fn diagnostic(message: &str) -> String {
             "That folder already has a page with this ID",
         ),
     ];
+    // In Chinese the core already speaks it (its strings go through its own tr()); the
+    // templates below only translate the messages it still words in Chinese.
+    if locale_zh() {
+        return message.to_string();
+    }
     for (source, target) in TEMPLATES {
         let parts: Vec<_> = source.split("{}").collect();
         let Some(mut rest) = message.strip_prefix(parts[0]) else {
