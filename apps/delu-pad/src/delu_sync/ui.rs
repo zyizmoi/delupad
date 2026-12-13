@@ -398,65 +398,6 @@ impl Workspace {
         .detach();
     }
 
-    /// The top bar's "Sync · synced 3 min ago", when sync is on.
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        expect(
-            dead_code,
-            reason = "web-only: only the browser's shell shows the sync top bar"
-        )
-    )]
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn sync_top_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = prefs::get();
-        let n = self.sync_items().len();
-        let line = self.sync.status.line(
-            now_secs(),
-            p.last_sync_secs,
-            n,
-            self.refused.len(),
-            !self.delu_external_signals().is_empty(),
-        );
-        if line.is_empty() {
-            return None;
-        }
-        let bad = matches!(self.sync.status, Status::Failed(_)) || n > 0;
-        Some(
-            div()
-                .id("sync-status")
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .mr(px(12.))
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .font_family(crate::theme::UI_FONT)
-                .text_size(px(13.))
-                .line_height(px(20.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(delu::color(Token::Ink))
-                        .child("Sync"),
-                )
-                .child(
-                    div()
-                        .text_color(delu::color(if bad { Token::HlInk } else { Token::Ink3 }))
-                        .child(format!("\u{b7} {line}")),
-                )
-                .when(self.sync.outcome.is_some(), |d| {
-                    d.child(div().text_color(delu::color(Token::Ink3)).child(format!(
-                        "\u{b7} {}",
-                        self.sync.outcome.as_deref().unwrap_or_default()
-                    )))
-                })
-                .on_click(cx.listener(move |w, _, window, cx| {
-                    w.sync_review_first_item(window, cx);
-                }))
-                .into_any_element(),
-        )
-    }
-
     /// The sync and earlier-note-search sections of Settings (Vault and files).
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

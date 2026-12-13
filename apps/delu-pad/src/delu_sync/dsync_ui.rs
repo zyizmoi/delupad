@@ -249,9 +249,9 @@ impl Workspace {
         Some(root)
     }
 
-    /// Another sync tool may also write this library (the warning row and
-    /// the status line read this): empty while Delu Sync is off here,
-    /// paused here, or kept both on at the warning.
+    /// Another sync tool may also write this library (the Settings warning
+    /// row reads this): empty while Delu Sync is off here, paused here, or
+    /// kept both on at the warning.
     pub(crate) fn delu_external_signals(&self) -> Vec<super::dsync::ExternalSync> {
         let Some(root) = self.sync_library_root() else {
             return Vec::new();
