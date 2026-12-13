@@ -440,9 +440,12 @@ pub(crate) fn reorder<'a>(
     };
     // a "- Name" line hides that folder from the tree (its notes still count in the footer)
     groups.retain(|g| g.first().is_none_or(|(e, _)| !hidden_by_order(order, e)));
-    // a "Folder/*" line shows only the children listed by name, until the folder says "Show all n"
+    // a "Folder/*" line shows only the notes listed by name, until the folder says "Show all n";
+    // a subfolder always shows: it is structure, "Show all n" counts notes only, so hiding it
+    // would strand a folder the sidebar never mentions (a new one under Essays, QA 39).
     let only = |e: &Entry| {
-        e.meta.rel.rsplit_once('/').is_some_and(|(dir, _)| {
+        e.meta.folder.is_none()
+            && e.meta.rel.rsplit_once('/').is_some_and(|(dir, _)| {
             wildcard_covers(order, dir)
                 && rank(e) == usize::MAX
                 && !e
