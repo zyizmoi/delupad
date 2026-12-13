@@ -3775,7 +3775,16 @@ impl Workspace {
             }
             cx.notify();
         };
-        install(self, cx);
+        // Self-install only when this window shows the file (a voice filing
+        // into a note open only in a peer window reaches here too, L1): the
+        // peer loop below still installs in every window that does show it.
+        if self
+            .current
+            .as_deref()
+            .is_some_and(|c| self.store.same_file(c, id))
+        {
+            install(self, cx);
+        }
         for peer in Self::other_workspaces(cx) {
             // F2 (H1 review): install in every peer showing this file, typing
             // or not. The save baseline is per library, not per window:

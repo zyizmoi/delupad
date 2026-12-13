@@ -781,9 +781,12 @@ impl Workspace {
         doc: crate::model::Document,
         cx: &mut Context<Self>,
     ) {
-        if self.current.as_deref() == Some(id) {
-            self.adopt_external(id, doc, cx);
-        }
+        // Every window showing the note takes the filed text (peers
+        // included, their divergent text kept as a version first):
+        // replace_text made it the shared baseline, so a window left on
+        // its pre-filing text would pass the H1 check on its next save
+        // and write over the filing.
+        self.adopt_external(id, doc, cx);
     }
 
     /// Files the words into the note `rel` at the taken spot. The note is read from and written to
