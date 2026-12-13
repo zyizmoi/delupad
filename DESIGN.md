@@ -27,6 +27,8 @@ Sources, in the order to trust them for detail:
 
 **Earns its pixels.** Every element must be cheap to draw and worth its space. Surfaces are opaque. No blur, translucency, gradients or glows. Shadows only on transient layers. Idle frames are flat quads and text, and idle CPU is 0 %. If a mark does not carry meaning, remove it.
 
+**Let the UI do the talking.** Prefer showing over telling: previews, states, motion and layout carry the meaning, and copy stays short, saying only what the UI cannot. If a control, a preview or a state already says it, delete the words under it.
+
 Three rules carry the visual system ([design-notes §1](design/design-notes.md)):
 
 1. **Typeface tells you who is speaking.** Serif is the writer. Sans is the app and the AI. Mono is the file.
