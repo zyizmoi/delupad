@@ -713,6 +713,174 @@ impl Workspace {
             .map(|r| crate::shared_store::top_row(&r.0))
     }
 
+    /// Put the keys on an empty folder page's "New note" button next frame (see
+    /// `folder_empty_block`): the button marked itself `autofocus` at render, and this
+    /// asks for that mark once it is drawn (creating the handle here would be outside
+    /// layout, where keyed state may not be touched). A callback can land before the
+    /// frame that draws the button, so it retries a few frames. The callback touches
+    /// only the window (it can run nested inside another update, where an entity update
+    /// would fail); `new_folder` suppresses the landing focus at schedule time instead,
+    /// because its rename owns the keys.
+    pub(crate) fn focus_empty_new(&self, window: &mut Window, _cx: &mut Context<Self>) {
+        if self.empty_focus_suppressed {
+            return;
+        }
+        fn step(left: u32, window: &mut Window) {
+            window.on_next_frame(move |window, cx| {
+                if crate::design::focus::marked_focused(window)
+                    || crate::design::focus::focus_marked(window, cx)
+                {
+                    return;
+                }
+                if left > 0 {
+                    step(left - 1, window);
+                }
+            });
+        }
+        step(8, window);
+    }
+
+    /// An empty folder's centred block (docs/spec/specs/empty-states.md §4, Option A,
+    /// DESIGN §7 anatomy): 44 px tile, heading, one line, one filled primary that creates
+    /// a note here directly, ghost "New folder" and "Import…" under it. The header "+" and
+    /// its menu stay as they are for non-empty folders. An empty library (`folder` empty)
+    /// gets the library heading and top-level creates.
+    pub(crate) fn folder_empty_block(
+        &self,
+        folder: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let _ = window;
+        let c = crate::delu_theme::color;
+        let touch = crate::delu_mobile::touch_targets();
+        let size = if touch {
+            crate::design::ButtonSize::Touch
+        } else {
+            crate::design::ButtonSize::Default
+        };
+        let library = folder.is_empty();
+        let parent: Option<String> = (!library).then(|| folder.to_owned());
+        let heading = if library {
+            tr("这个文档库是空的", "This library is empty")
+        } else {
+            tr("这个文件夹还是空的", "This folder is empty")
+        };
+        let body = if library {
+            tr(
+                "添加笔记，或导入一个文件夹。",
+                "Add a note, or import a folder of notes.",
+            )
+        } else {
+            tr(
+                "添加笔记、文件夹，或导入内容。",
+                "Add a note, a folder, or import something.",
+            )
+        };
+        let p1 = parent.clone();
+        let new_note = crate::design::Button::primary("folder-new-note")
+            .debug_name("folder-new-note")
+            .sized(size)
+            .icon("plus")
+            .label(tr("新建笔记", "New note"))
+            .autofocus()
+            .when(!touch, |b| {
+                b.kbd(crate::shortcuts::keys("\u{2318}N").to_string())
+            })
+            .on_click(cx.listener(move |w, _, window, cx| {
+                w.create_doc(true, p1.clone(), window, cx);
+            }));
+        let p2 = parent.clone();
+        let new_folder = crate::design::Button::ghost("folder-empty-new-folder")
+            .debug_name("folder-empty-new-folder")
+            .sized(size)
+            .label(tr("新建文件夹", "New folder"))
+            .on_click(cx.listener(move |w, _, window, cx| {
+                w.new_folder(p2.clone(), window, cx);
+            }));
+        let p3 = parent.clone();
+        let import = crate::design::Button::ghost("folder-empty-import")
+            .debug_name("folder-empty-import")
+            .sized(size)
+            .label(tr("导入…", "Import…"))
+            .child(self.folder_page.track("empty-import"))
+            .on_click(cx.listener(move |w, _, window, cx| {
+                // An empty library has no folder for the create menu to import into: the
+                // plain import (files to the top) is the action there.
+                let Some(parent) = p3.clone() else {
+                    w.open_import(window, cx);
+                    return;
+                };
+                let open = w
+                    .create_menu
+                    .as_ref()
+                    .is_some_and(|m| m.2 == "empty-import");
+                if open {
+                    w.set_create_menu(None, window, cx);
+                    return;
+                }
+                let Some(b) = w.folder_page.anchor("empty-import") else {
+                    return;
+                };
+                let pos = crate::design::hang(b, crate::design::Align::Start, None).0;
+                w.set_create_menu(Some((Some(parent), pos, "empty-import".into())), window, cx);
+                // Land on Import with its submenu open: that row is why the button exists.
+                w.create_nav.sub = true;
+                w.create_nav.sel = Some(Self::create_list().len() - 1);
+                cx.notify();
+            }));
+        let block = div()
+            .debug_selector(|| "folder-empty".into())
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px(px(24.))
+            .pb(px(64.))
+            .child(
+                div()
+                    .w(px(44.))
+                    .h(px(44.))
+                    .rounded(px(10.))
+                    .bg(c(crate::delu_theme::Token::Paper3))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(c(crate::delu_theme::Token::Ink2))
+                    .child(icon("folder", 22., c(crate::delu_theme::Token::Ink2))),
+            )
+            .child(
+                div()
+                    .mt(px(16.))
+                    .text_size(px(19.))
+                    .line_height(px(23.))
+                    .font_weight(FontWeight(700.))
+                    .child(heading),
+            )
+            .child(
+                div()
+                    .mt(px(5.))
+                    .text_size(px(14.))
+                    .line_height(px(21.))
+                    .text_color(c(crate::delu_theme::Token::Ink2))
+                    .child(body),
+            )
+            .child(div().mt(px(18.)).flex().items_center().child(new_note))
+            .child(
+                div()
+                    .mt(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(new_folder)
+                    .child(import),
+            );
+        crate::design::motion::arrive("folder-empty-block", block)
+            .from(0., crate::design::motion::SHIFT_S)
+            .into_any_element()
+    }
+
     /// A folder's page: one header row (the path on the left, the actions on
     /// the right), then its contents in the view picked.
     pub(crate) fn render_folder(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
