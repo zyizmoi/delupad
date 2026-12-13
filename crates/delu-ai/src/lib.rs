@@ -35,6 +35,7 @@
 )]
 
 mod cards;
+mod catalogue;
 mod client;
 mod cost;
 mod engine;
@@ -53,6 +54,7 @@ mod usage;
 mod voice;
 
 pub use cards::{CardStream, wrap_card};
+pub use catalogue::{CatalogueModel, bundled_catalogue};
 pub use client::{
     CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message,
     ModelRef, Part, ProviderKind, Role, SessionKey, SessionKeyError, StreamEvent, StreamSink,
@@ -83,7 +85,7 @@ pub use schema::{
 pub use text::strip_url_schemes;
 pub use tiers::{
     AiTask, GO_BUILTIN_KEY_MODEL, GO_DECISION_MODEL, GO_HEAVY_MODEL, GO_HY4_MODEL, GO_LIGHT_MODEL,
-    ModelTier, TierModel, TierSettings, thinking_headroom, wire_effort,
+    LOCAL_TIER_KINDS, ModelTier, TierModel, TierSettings, thinking_headroom, wire_effort,
 };
 pub use usage::Usage;
 pub use voice::{

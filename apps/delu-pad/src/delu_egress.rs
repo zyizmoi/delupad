@@ -268,8 +268,11 @@ pub(crate) struct Built {
 
 /// Builds the egress for `c`. `bearer` serves the ChatGPT provider.
 pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Built {
+    // The sample-notes mock is not a local model, so its label must not read as one: a local
+    // provider config binds the local-tier kind limit (BRIEF §5.6 tier 1) even through
+    // `MockLlm`, and the samples demonstrate every kind.
     let mock_model = ModelRef {
-        provider: ProviderKind::Ollama,
+        provider: ProviderKind::Anthropic,
         model: "mock".into(),
     };
     let mock = |refusal: Option<String>| Built {
@@ -382,6 +385,13 @@ pub(crate) fn model_http() -> HttpArc {
     Arc::new(Egress::http_only(Arc::new(
         delu_llm::NativeHttp::following_https_redirects_to(MODEL_HOSTS),
     )))
+}
+
+/// The HTTP client for the model picker's live list: a model list sends no user content
+/// (a GET with the provider key the user entered, on picker open), so it rides the raw
+/// no-user-content transport like the sign-in flows.
+pub(crate) fn models_http() -> HttpArc {
+    lazy_http()
 }
 
 /// The web debug probe (`__delu.ai`): one rig call with fixed text, through the one egress module.

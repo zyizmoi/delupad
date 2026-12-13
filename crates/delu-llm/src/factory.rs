@@ -472,4 +472,85 @@ mod tests {
             );
         }
     }
+    /// H2: Ollama is called on its native `/api/chat`, the only wire whose
+    /// `options.num_ctx` the daemon honours (the OpenAI-compatible `/v1` endpoint
+    /// cannot set a context size, per Ollama's compatibility docs). Proven on the
+    /// wire against a loopback listener answering one canned native reply: the
+    /// request line, `options.num_ctx`, `keep_alive` and the parsed reply. A saved
+    /// `/v1` override still lands on `/api/chat`. No live daemon is contacted.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn ollama_calls_native_api_chat_with_num_ctx() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    let n = sock.read(&mut chunk).await.expect("read");
+                    assert!(n > 0, "request closed early");
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break p + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .expect("content-length");
+                while buf.len() < header_end + len {
+                    let n = sock.read(&mut chunk).await.expect("read");
+                    assert!(n > 0, "request closed early");
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                seen.push(String::from_utf8_lossy(&buf).into_owned());
+                let reply = r#"{"model":"m","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"ok"},"done":true,"done_reason":"stop","prompt_eval_count":3,"eval_count":2}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                sock.write_all(resp.as_bytes()).await.expect("write");
+            }
+            seen
+        });
+
+        let call = |base: String| async move {
+            let mut config = ProviderConfig::new(ProviderKind::Ollama, "m");
+            config.base_url = Some(base);
+            let client =
+                client_for(&config, Arc::new(MemorySecretStore::new()), "ua/1").expect("client");
+            let req = CompletionRequest::new(
+                config.model_ref(),
+                "rules",
+                vec![delu_ai::Message::text(delu_ai::Role::User, "hi")],
+            );
+            client.complete(req).await
+        };
+
+        let plain = call(format!("http://{addr}")).await.expect("native reply");
+        assert!(plain.text.contains("ok"), "{}", plain.text);
+        let suffixed = call(format!("http://{addr}/v1"))
+            .await
+            .expect("native reply");
+        assert!(suffixed.text.contains("ok"), "{}", suffixed.text);
+
+        let seen = server.await.expect("server");
+        assert_eq!(seen.len(), 2);
+        for request in &seen {
+            let (head, body) = request.split_once("\r\n\r\n").expect("request");
+            assert!(head.starts_with("POST /api/chat"), "{head}");
+            let json: serde_json::Value = serde_json::from_str(body).expect("json body");
+            assert_eq!(json["options"]["num_ctx"], 8192, "{body}");
+            assert_eq!(json["keep_alive"], "5m", "{body}");
+            assert_eq!(json["model"], "m", "{body}");
+        }
+    }
 }

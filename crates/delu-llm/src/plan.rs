@@ -13,6 +13,7 @@ use rig::completion::{CachePoint, CacheRetention, CompletionRequest, Effort, Mes
 use rig::message::UserContent;
 use rig::operation::Completion;
 use rig::providers::anthropic::AnthropicConfig;
+use rig::providers::ollama::OllamaConfig;
 use rig::providers::openai::extension::OpenAiOptions;
 use rig::providers::openai::wire::{
     Auth as RigAuth, Dialect, OPENCODE_GO, OPENROUTER, OpenAIConfig, Route,
@@ -179,10 +180,10 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
             }
             cfg.connect(http).chat(model_id).into()
         }
+        ProviderKind::Ollama => ollama_model(http, base.as_deref(), key, model_id),
         other => {
             let default = match other {
                 ProviderKind::Google => "https://generativelanguage.googleapis.com/v1beta/openai",
-                ProviderKind::Ollama => "http://localhost:11434/v1",
                 ProviderKind::LmStudio => "http://localhost:1234/v1",
                 ProviderKind::OpenAiCompatible { base_url } => base_url.as_str(),
                 _ => return Err(LlmError::Unsupported(other.to_string())),
@@ -204,6 +205,34 @@ pub(crate) fn build(req: &Ours, auth: &Auth) -> Result<Built, LlmError> {
             breakpoints: planned.breakpoints,
         },
     })
+}
+
+/// The Ollama model on its native wire, not the OpenAI-compatible one: Ollama's docs
+/// say the `/v1` endpoint has no way to set the context size, while `/api/chat`
+/// honours `options.num_ctx` (and top-level `keep_alive`). Our body hook writes
+/// both (see `ollama_num_ctx`).
+fn ollama_model(
+    http: Transport,
+    base: Option<&str>,
+    key: String,
+    model_id: String,
+) -> DynModel<Completion> {
+    let mut cfg = OllamaConfig::new();
+    if let Some(b) = base {
+        cfg = cfg.with_base_url(native_root(b));
+    }
+    if !key.is_empty() {
+        cfg = cfg.with_api_key(key);
+    }
+    cfg.connect(http).native_completion(model_id).into()
+}
+
+/// The daemon root for Ollama's native wire: an override saved with the old
+/// OpenAI-compatible `/v1` suffix loses it, so the path is `/api/chat`, not
+/// `/v1/api/chat`.
+fn native_root(base: &str) -> String {
+    let trimmed = base.trim_end_matches('/');
+    trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_owned()
 }
 
 /// Refuses an endpoint that is not https or a local plain-http server. The endpoint that will really
@@ -243,17 +272,45 @@ fn rewrite_for(
         ProviderKind::Anthropic => Rewrite {
             marks: marks(Layout::Messages, true),
             require_parameters: false,
+            ollama_num_ctx: None,
         },
         ProviderKind::OpenRouter => Rewrite {
             marks: marks(Layout::Chat, takes_block_marks(&req.model.model)),
             require_parameters: true,
+            ollama_num_ctx: None,
         },
         ProviderKind::VercelAiGateway => Rewrite {
             marks: marks(Layout::Chat, takes_block_marks(&req.model.model)),
             require_parameters: false,
+            ollama_num_ctx: None,
+        },
+        ProviderKind::Ollama => Rewrite {
+            marks: None,
+            require_parameters: false,
+            ollama_num_ctx: Some(ollama_num_ctx(req)),
         },
         _ => Rewrite::default(),
     }
+}
+
+/// The Ollama context size for one request (BRIEF §3.2): 8,192 unless the prompt and note
+/// estimate past it, then the estimate rounded up to a whole thousand-and-more block, capped
+/// at 16,384. The estimate is a quarter of the request's characters (the mock's counting)
+/// plus the output budget.
+fn ollama_num_ctx(req: &Ours) -> u32 {
+    let chars = req.system.len()
+        + req
+            .messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .map(|p| p.text.len())
+            .sum::<usize>();
+    let estimate =
+        chars / 4 + usize::try_from(req.max_output_tokens.unwrap_or(1024)).unwrap_or(1024);
+    if estimate <= 8192 {
+        return 8192;
+    }
+    u32::try_from(estimate.div_ceil(1024).saturating_mul(1024).min(16384)).unwrap_or(16384)
 }
 
 fn request(req: &Ours, plan: bool) -> Result<Planned, LlmError> {
@@ -459,6 +516,27 @@ mod tests {
         assert!(build(&req(ProviderKind::Ollama), &none).is_ok());
         assert!(build(&req(ProviderKind::LmStudio), &none).is_ok());
     }
+    #[test]
+    fn ollama_requests_carry_a_num_ctx_sized_to_the_prompt() {
+        let small = request(&req(ProviderKind::Ollama), false).expect("planned");
+        assert_eq!(small.rewrite.ollama_num_ctx, Some(8192));
+        assert_eq!(
+            request(&req(ProviderKind::LmStudio), false)
+                .expect("planned")
+                .rewrite
+                .ollama_num_ctx,
+            None,
+            "only Ollama gets the tuning"
+        );
+        let big = |chars: usize| {
+            let mut r = req(ProviderKind::Ollama);
+            r.system = "x".repeat(chars);
+            request(&r, false).expect("planned").rewrite.ollama_num_ctx
+        };
+        // 40,000 chars ~ 10,000 tokens + 1,024 output -> 11,264.
+        assert_eq!(big(40_000), Some(11264));
+        assert_eq!(big(400_000), Some(16384), "capped");
+    }
 
     #[test]
     fn the_plan_provider_wants_a_bearer_not_an_api_key() {
@@ -467,6 +545,7 @@ mod tests {
             build(&req(ProviderKind::OpenAiChatGpt), &key_only),
             Err(LlmError::Auth)
         ));
+
         let b = build(&req(ProviderKind::OpenAiChatGpt), &Auth::bearer("t")).unwrap();
         assert!(b.stream, "the plan endpoint only speaks SSE");
         assert_eq!(b.request.max_tokens, None);
@@ -506,13 +585,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_anthropic_style_wires_get_a_body_rewrite() {
+    fn anthropic_style_wires_and_ollama_get_a_body_rewrite() {
+        // Ollama's rewrite is not cache marks: it writes `num_ctx` and `keep_alive`.
         for (p, expect) in [
             (ProviderKind::Anthropic, true),
             (ProviderKind::OpenRouter, true),
             (ProviderKind::VercelAiGateway, true),
             (ProviderKind::OpenAi, false),
-            (ProviderKind::Ollama, false),
+            (ProviderKind::Ollama, true),
             (ProviderKind::OpenCodeGo, false),
         ] {
             let planned = request(&req(p.clone()), false).unwrap();

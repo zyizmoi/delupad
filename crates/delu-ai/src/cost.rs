@@ -97,10 +97,29 @@ fn normalise(model: &str) -> String {
 }
 
 impl PriceTable {
-    /// The bundled prices for the models named in the harness research (2026-12-04). Verify
-    /// against the provider before relying on them for billing.
+    /// The bundled prices: the models.dev snapshot first (every model it prices), then the
+    /// curated entries below, which win where they overlap (they carry the cache-write
+    /// split and the harness models the snapshot may not know).
     pub fn bundled() -> Self {
-        let entries = [
+        let mut entries: Vec<(String, ModelPrice)> = Vec::new();
+        for provider in [
+            crate::ProviderKind::Anthropic,
+            crate::ProviderKind::OpenAi,
+            crate::ProviderKind::Google,
+            crate::ProviderKind::OpenRouter,
+            crate::ProviderKind::OpenCodeGo,
+            crate::ProviderKind::VercelAiGateway,
+            crate::ProviderKind::LmStudio,
+        ] {
+            for model in crate::bundled_catalogue(&provider) {
+                if let Some(price) = model.price {
+                    let key = normalise(&model.id);
+                    entries.retain(|(k, _)| *k != key);
+                    entries.push((key, price));
+                }
+            }
+        }
+        let curated = [
             (
                 "claude-haiku-5-5",
                 price(100_000, 500_000, 10_000, 125_000, 200_000),
@@ -130,12 +149,11 @@ impl PriceTable {
             // never be estimated at $0 (the daily cap would never trip for it).
             ("muse-ember-1-1-free", price(0, 0, 0, 0, 0)),
         ];
-        Self {
-            entries: entries
-                .into_iter()
-                .map(|(k, v)| (k.to_owned(), v))
-                .collect(),
+        for (key, p) in curated {
+            entries.retain(|(k, _)| *k != key);
+            entries.push((key.to_owned(), p));
         }
+        Self { entries }
     }
 
     /// Adds or replaces a model's price.
@@ -260,6 +278,20 @@ mod tests {
         let c = t.cost("claude-haiku-5-5", &u);
         // 1200*0.10 + 5300*0.01 + 700*0.50 = 120+53+350 micro-dollars-per-1000 -> 523
         assert_eq!(c, Some(MicroUsd(523)));
+    }
+
+    #[test]
+    fn the_snapshot_prices_models_the_curated_table_does_not_know() {
+        let t = PriceTable::bundled();
+        // claude-opus-4-6 is only in the snapshot ($5 input / $25 output per MTok).
+        let opus = t.price_for("claude-opus-4-6").expect("snapshot price");
+        assert_eq!(opus.input, 5_000_000);
+        assert_eq!(opus.output, 25_000_000);
+        // The curated entry still wins where both know the model: its 1-hour
+        // cache-write is 200_000, the snapshot's single figure is 125_000.
+        let haiku = t.price_for("claude-haiku-5-5").expect("curated price");
+        assert_eq!(haiku.cache_write_1h, 200_000);
+        assert_eq!(haiku.cache_write_5m, 125_000);
     }
 
     #[test]

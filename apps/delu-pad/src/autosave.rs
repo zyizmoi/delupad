@@ -58,7 +58,7 @@ impl Workspace {
         if self.autosave_start(cx) {
             log_main("start", t0);
         } else {
-            self.flush(cx);
+            self.flush_inner(cx);
             log_main("flush", t0);
         }
     }

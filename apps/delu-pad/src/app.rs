@@ -2573,7 +2573,9 @@ impl Workspace {
                 EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
                 EditorEvent::Info(info) => this.set_info_row(*info),
                 EditorEvent::Save => {
-                    if !this.flush(cx) {
+                    if this.flush(cx) {
+                        this.reader_after_save(cx);
+                    } else {
                         this.confirm = Some(Confirm::SaveFailed);
                         cx.notify();
                     }
@@ -3889,6 +3891,13 @@ impl Workspace {
     /// that failed: the changes stay pending (a later save retries them) and
     /// the top bar shows the error.
     pub fn flush(&mut self, cx: &mut Context<Self>) -> bool {
+        self.flush_inner(cx)
+    }
+
+    /// The save itself. The on-save reader trigger (F10) does not live here: it fires
+    /// only from the editor's explicit save (`EditorEvent::Save`), never from the
+    /// flushes sync rounds, note switches and quit share.
+    pub(crate) fn flush_inner(&mut self, cx: &mut Context<Self>) -> bool {
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);
