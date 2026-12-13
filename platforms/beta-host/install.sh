@@ -167,6 +167,7 @@ xattr -dr com.apple.quarantine "$DEST/Delupad.app" >/dev/null 2>&1 || true
 step ""
 step "Delupad is installed in $DEST."
 step "Open Delupad from your Applications folder. The build file was $IMAGE_NAME."
+step "To update later, quit Delupad and run this installer again. There is no in-app updater in this beta."
 }
 
 main "$@"
