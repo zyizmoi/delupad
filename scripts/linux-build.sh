@@ -232,8 +232,14 @@ set -e
 
 # The packaged binaries, not the build tree: no dev-key reader, personal-build marker or dev-proxy entry
 # in what ships (cargo xtask guard no-dev-keys --no-build, as release-native.yaml does for the APK and
-# the .app). A DELU_APP_FEATURES variant is a dev build and is not scanned.
-if [ "$mode" = build ] && [ -z "${DELU_APP_FEATURES:-}" ]; then
+# the .app). A DELU_APP_FEATURES variant is a dev build and is not scanned, except the allow-listed
+# shipping feature `beta` (the closed-beta package, scripts/beta-linux.sh), which is scanned exactly
+# like the plain build: a scan failure here stops the run before the artefacts are handed out.
+scan_ok=0
+case "${DELU_APP_FEATURES:-}" in
+  '' | beta) scan_ok=1 ;;
+esac
+if [ "$mode" = build ] && (( scan_ok )); then
   tarball=$("$root/scripts/version.sh" artifact linux --arch "$arch" --format tar --profile "$profile")
   [ -f "$out/$tarball" ] || die "missing $out/$tarball after the build"
   scan=$(mktemp -d "${TMPDIR:-/tmp}/delu-linux-scan.XXXXXX")
