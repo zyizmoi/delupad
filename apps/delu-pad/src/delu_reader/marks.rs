@@ -22,6 +22,8 @@ pub(crate) struct Mark {
     pub(crate) quote: String,
     /// When the note was made, ms since the epoch (the underline fades in from then).
     pub(crate) at: i64,
+    /// The anchor match was doubtful: grey dashed line.
+    pub(crate) uncertain: bool,
 }
 
 /// How long a new underline takes to fade in (design-notes motion: 160 ms, once).
@@ -83,6 +85,7 @@ pub(crate) fn drawn_part(rects: &[Bounds<Pixels>], drawn: f32) -> Vec<Bounds<Pix
 pub(crate) fn paint_mark_drawn(
     rects: &[Bounds<Pixels>],
     kind: Kind,
+    uncertain: bool,
     active: bool,
     fade: f32,
     drawn: f32,
@@ -91,11 +94,12 @@ pub(crate) fn paint_mark_drawn(
     window: &mut Window,
 ) {
     if drawn >= 1. {
-        return paint_mark(rects, kind, active, fade, lh, font, window);
+        return paint_mark(rects, kind, uncertain, active, fade, lh, font, window);
     }
     paint_mark(
         &drawn_part(rects, drawn),
         kind,
+        uncertain,
         active,
         fade,
         lh,
@@ -210,13 +214,14 @@ pub(crate) fn paint_highlights(
 pub(crate) fn paint_mark(
     rects: &[Bounds<Pixels>],
     kind: Kind,
+    uncertain: bool,
     active: bool,
     fade: f32,
     lh: Pixels,
     font: f32,
     window: &mut Window,
 ) {
-    if kind == Kind::Highlight {
+    if kind == Kind::Highlight && !uncertain {
         // Paper mode: the grey fill alone reads as a selection, so the writer's highlight
         // gains a 1 px ink underline (spec section 4). Outside Paper mode highlights are
         // plain text for the pointer and paint no line.
@@ -244,11 +249,15 @@ pub(crate) fn paint_mark(
         // The author's own margin note: a pear-edge line, the author's colour, not an annotation hue.
         hue.line = crate::delu_theme::color(crate::delu_theme::Token::HlEdge);
     }
+    if uncertain {
+        // Doubtful anchor (BRIEF §4.3): grey dashed line in place of the kind's hue.
+        hue.line = crate::delu_theme::color(crate::delu_theme::Token::Ink4);
+    }
     hue.line.a *= fade;
     for r in rects {
         let font_h = px(font * 1.18);
         let box_top = r.top() + (lh - font_h) / 2.;
-        if active {
+        if active && !uncertain {
             let mut tint = hue.line;
             tint.a = 0.16 * fade;
             window.paint_quad(
@@ -268,7 +277,11 @@ pub(crate) fn paint_mark(
             ));
         };
         let t = st.thickness;
-        match st.underline {
+        match if uncertain {
+            Underline::Dashed
+        } else {
+            st.underline
+        } {
             Underline::None => {}
             Underline::Solid => seg(x0, x1 - x0, y - t / 2., t),
             Underline::Double => {

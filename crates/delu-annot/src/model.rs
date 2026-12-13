@@ -147,8 +147,11 @@ pub enum State {
     Dismissed,
     /// Kept across runs.
     Pinned,
-    /// Anchor found but the surrounding text changed (or match doubtful).
+    /// Anchor found but the surrounding text changed.
     Stale,
+    /// Match doubtful: two places read alike, so the anchor may sit in the wrong one
+    /// (BRIEF §4.3). Shown grey as "not sure where" until the author keeps it here.
+    Uncertain,
     /// Anchor text not found. Kept in a list, never deleted.
     Detached,
 }

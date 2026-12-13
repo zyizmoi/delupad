@@ -394,6 +394,7 @@ fn note_page_offscreen() {
                                 kind,
                                 quote: quote.clone(),
                                 at: 0,
+                                uncertain: false,
                             }],
                         );
                         card = Some((id.0, kind, quote));
@@ -412,6 +413,7 @@ fn note_page_offscreen() {
                             fallacy: None,
                             title: "A margin card".into(),
                             body: "One line beside the text.".into(),
+                            hint: None,
                             question: None,
                             sources: vec![],
                             state: delu_annot::State::Open,

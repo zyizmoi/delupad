@@ -158,6 +158,32 @@ fn lookalike_paragraphs_are_uncertain() {
 }
 
 #[test]
+fn doubtful_match_becomes_uncertain_at_the_best_candidate() {
+    let old = "Cities that banned parking minimums saw cheaper housing across the board.";
+    let p = "Cities that banned parking minimums saw cheaper housing across the country.";
+    let new = format!("{p}\n\n{p}");
+    let a = Anchor::from_range(old, 0, old.chars().count());
+    let Located::Uncertain { start, end, .. } = locate(&new, &a) else {
+        panic!("expected uncertain");
+    };
+    let out = reanchor_all(&[ann("a", old, old)], old, &new);
+    assert_eq!(out[0].state, State::Uncertain);
+    assert_eq!((out[0].anchor.start, out[0].anchor.end), (start, end));
+    assert_eq!(
+        out[0].anchor.exact,
+        new.chars()
+            .skip(start)
+            .take(end - start)
+            .collect::<String>()
+    );
+    // A pinned note keeps its state even when the match is doubtful.
+    let mut pinned = ann("a", old, old);
+    pinned.state = State::Pinned;
+    let out = reanchor_all(&[pinned], old, &new);
+    assert_eq!(out[0].state, State::Pinned);
+}
+
+#[test]
 fn clearly_better_candidate_is_not_uncertain() {
     let old = "Cities that banned parking minimums saw cheaper housing across the board.";
     let a = Anchor::from_range(old, 0, old.chars().count());

@@ -94,7 +94,7 @@ pub fn add_tensions(
         let status = match ann.state {
             State::Dismissed => Status::Dismissed,
             State::Accepted => Status::Confirmed,
-            State::Stale | State::Detached => Status::Stale,
+            State::Stale | State::Uncertain | State::Detached => Status::Stale,
             _ => Status::Live,
         };
         if let Some(existing) = data.edge_mut(&id) {
