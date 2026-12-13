@@ -234,6 +234,7 @@ fn track_h(nominal: f32, thumb: f32, s: f32) -> f32 {
 pub struct Segmented {
     base: Div,
     name: Option<ElementId>,
+    track_h: Option<f32>,
 }
 impl Styled for Segmented {
     fn style(&mut self) -> &mut StyleRefinement {
@@ -255,7 +256,14 @@ impl Segmented {
         Segmented {
             base: div(),
             name: None,
+            track_h: None,
         }
+    }
+    /// The track's height, segments included (a touch target taller than the default
+    /// track: pair with `Segment::h` at the same call site).
+    pub fn h(mut self, h: f32) -> Self {
+        self.track_h = Some(h);
+        self
     }
     /// One tab stop for the track, the arrows moving the pick (Radix's `Tabs`, `focus::Roving`);
     /// needs a name unique among its siblings.
@@ -267,12 +275,12 @@ impl Segmented {
 impl RenderOnce for Segmented {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let g = geo();
+        let track_h = self.track_h.unwrap_or(g.seg_h);
         let mut d = self.base;
         let caller = std::mem::take(d.style());
         let mut d = d
             .flex_none()
-            .h(px(g.seg_h))
-            .p(px(g.seg_pad))
+            .h(px(track_h))
             .rounded(px(g.seg_r))
             .bg(color::muted())
             .flex()
@@ -303,6 +311,7 @@ pub struct Segment {
     selected: bool,
     disabled: bool,
     pick: Option<super::focus::Pick>,
+    h: Option<f32>,
 }
 element!(Segment);
 impl Segment {
@@ -314,7 +323,13 @@ impl Segment {
             selected: false,
             disabled: false,
             pick: None,
+            h: None,
         }
+    }
+    /// This segment's height (a touch target taller than the track's default segment).
+    pub fn h(mut self, h: f32) -> Self {
+        self.h = Some(h);
+        self
     }
     /// Its click, which the arrow keys also run when they move onto it in a named track.
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -348,6 +363,7 @@ impl RenderOnce for Segment {
             self.disabled,
             crate::theme::dark(),
         );
+        let seg_h = self.h.unwrap_or(g.seg_h - 2. * g.seg_pad - 1.);
         let fg = if on {
             color::foreground()
         } else if dark {
@@ -360,7 +376,7 @@ impl RenderOnce for Segment {
             let d = super::focus::member(d, g.button_r, on, off, pick, window, cx);
             let d = d
                 .flex_1()
-                .h(px(g.seg_h - 2. * g.seg_pad - 1.))
+                .h(px(seg_h))
                 .px(px(8.))
                 .flex()
                 .items_center()
