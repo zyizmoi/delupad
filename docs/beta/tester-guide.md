@@ -59,12 +59,18 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
   no account, and this build cannot start a sync round even if an older build
   left sync switched on in your settings. Your notes stay in the folder on
   this device.
-- **Delu runs on mock readings** in tester builds. Nothing you write is sent
-  to an AI provider.
-- **No telemetry and no update check.** The one network fetch a beta build can
-  make is the optional earlier-note search model (about 30 MB, downloaded once
-  from huggingface.co, then used on this device), and only if you turn that
-  search on.
+- **Delu uses mock readings by default.** The beta build ships with no AI
+  provider connected and carries no API keys. If you pick a real provider in
+  Settings → Delu and add your own key or sign in, the paragraphs Delu reads
+  (and, for earlier-note search, up to five matched passages from earlier
+  notes) go to that provider. That is the only way note text leaves this
+  device, and only when you set it up.
+- **No telemetry and no update check.** The other network fetches happen only
+  when you turn them on or click: the earlier-note search model (about
+  30 MB, downloaded once from huggingface.co, then used on this device) and
+  web images in notes (off by default; clicking one loads it).
+  **Settings → General → Network and privacy → Every network path** lists
+  each path in full.
 - Windows, Android and web are not part of this beta package.
 
 ## Things to try
