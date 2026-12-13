@@ -455,6 +455,59 @@ fn a_tap_on_a_graph_area_centres_it(cx: &mut TestAppContext) {
     });
 }
 
+/// S6-1 (review round 4): tapping an idea disc selects the idea AND its note, so the
+/// inspector (with the idea section) is reachable by tap on mouse and touch alike.
+#[gpui::test]
+fn a_tap_on_an_idea_disc_selects_its_note_and_the_idea(cx: &mut TestAppContext) {
+    let files = vec![
+        (
+            "Essays/Parking".to_owned(),
+            "# Parking\n\nParking mandates are a hidden tax on every renter in the city. See [[Kerb]] for the kerb. Minimum lot sizes make housing cost more in every town.\n".to_owned(),
+        ),
+        (
+            "Essays/Kerb".to_owned(),
+            "# Kerb\n\nThe kerb is where the bill lands for everyone who parks there.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    zoom_graph_on(&ws, cx, "Essays/Parking.md", 2.0);
+    draw(cx, &ws, (1440., 900.));
+    cx.run_until_parked();
+    let (at, canvas, want_id) = ws.read_with(cx, |w, _| {
+        let f = w.gx.frame.borrow();
+        let f = f.as_ref().expect("a frame");
+        let scene = w.gx.scene.as_ref().expect("scene");
+        let note_ix = scene.by_path["Essays/Parking.md"];
+        let disc = f
+            .ideas
+            .iter()
+            .find(|i| i.note == note_ix)
+            .expect("an idea disc is drawn past the excerpt zoom");
+        let o = w.gx.origin.get();
+        (
+            [disc.p[0] + o[0], disc.p[1] + o[1]],
+            w.gx.canvas.clone().expect("the canvas"),
+            disc.id.clone(),
+        )
+    });
+    canvas.update(cx, |c, cx| {
+        c.pointer_down(at);
+        c.pointer_up(gpui::point(px(at[0]), px(at[1])), cx);
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.gx.selected.as_deref(),
+            Some("Essays/Parking.md"),
+            "the tap selected the idea's note"
+        );
+        assert_eq!(w.gx.idea_selected, Some(want_id), "and the idea itself");
+    });
+}
+
 /// The Graph's strip says what the scope keeps ("scope: Journal · 1 note"), and "Near this note" has a count.
 #[gpui::test]
 fn the_graph_strip_names_the_scope_and_its_notes(cx: &mut TestAppContext) {

@@ -1021,11 +1021,18 @@ impl GraphCanvas {
         let out = {
             let f = self.cells.frame.borrow();
             let Some(f) = f.as_ref() else { return };
+            let idea_hit = hit_idea(f, l, slop);
             Out::Click {
-                node: hit_node(f, l, slop).or_else(|| hit_excerpt(f, l)),
+                // A disc tap selects its note too (the inspector lives under the
+                // note's selection): the idea's note wins over any other hit.
+                node: idea_hit
+                    .as_ref()
+                    .map(|(n, _)| *n)
+                    .or_else(|| hit_node(f, l, slop))
+                    .or_else(|| hit_excerpt(f, l)),
                 area: hit_area(f, l),
                 edge: hit_edge(f, l, 6.),
-                idea: hit_idea(f, l, slop).map(|(_, id)| id),
+                idea: idea_hit.map(|(_, id)| id),
             }
         };
         self.tell(out, cx);
