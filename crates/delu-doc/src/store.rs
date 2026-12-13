@@ -6123,15 +6123,31 @@ impl Store {
                     .is_ok_and(|d| crate::docxml::serialize(&d) == previous));
         let ext = if xml { "xml" } else { "md" };
         let base = self.history_base();
-        let _ = crate::versions::snapshot_unbudgeted(
-            &base,
-            id,
-            ext,
-            previous.as_bytes(),
-            crate::time::now_ms(),
-            self.settings().history_limit(),
-            force,
-        );
+        // M4: a forced keep is a rescue copy (text an outside change, a
+        // discard or a rewrite is about to replace, often the only copy):
+        // pin it `Overwritten` so later pruning cannot drop it unseen.
+        // Interval keeps stay ordinary snapshots.
+        if force {
+            let _ = crate::versions::snapshot_pinned(
+                &base,
+                id,
+                ext,
+                previous.as_bytes(),
+                crate::time::now_ms(),
+                self.settings().history_limit(),
+                crate::versions::PinReason::Overwritten,
+            );
+        } else {
+            let _ = crate::versions::snapshot_unbudgeted(
+                &base,
+                id,
+                ext,
+                previous.as_bytes(),
+                crate::time::now_ms(),
+                self.settings().history_limit(),
+                force,
+            );
+        }
         if budget {
             crate::versions::fit_budget(&base, crate::time::now_ms());
         }
@@ -6581,17 +6597,43 @@ impl Store {
                 // read (opened, written by another device or program) is always kept (#488).
                 let ours = self.written.borrow().get(id) == Some(&true)
                     && self.loaded.borrow().get(id).is_some_and(|l| l == previous);
-                if let Err(e) = crate::versions::snapshot(
-                    &self.history_base(),
-                    id,
-                    ext,
-                    previous,
-                    crate::time::now_ms(),
-                    limit,
-                    !ours,
-                ) {
-                    self.warnings
-                        .push(format!("Could not save version history: {e}"));
+                // M4: a text this session did not write (an outside change this
+                // save replaces, merged or not) is pinned `Overwritten`: it may
+                // be the only copy, and later saves must not prune it unseen.
+                // F1 note: adopt_merged keeps its text forced before the write,
+                // so this branch's snapshot of the same bytes deduplicates.
+                if ours {
+                    if let Err(e) = crate::versions::snapshot(
+                        &self.history_base(),
+                        id,
+                        ext,
+                        previous,
+                        crate::time::now_ms(),
+                        limit,
+                        !ours,
+                    ) {
+                        self.warnings
+                            .push(format!("Could not save version history: {e}"));
+                    }
+                } else {
+                    match crate::versions::snapshot_pinned(
+                        &self.history_base(),
+                        id,
+                        ext,
+                        previous.as_bytes(),
+                        crate::time::now_ms(),
+                        limit,
+                        crate::versions::PinReason::Overwritten,
+                    ) {
+                        Ok(crate::versions::SnapshotOutcome::Written) => {
+                            crate::versions::fit_budget(&self.history_base(), crate::time::now_ms());
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            self.warnings
+                                .push(format!("Could not save version history: {e}"));
+                        }
+                    }
                 }
             }
         }
@@ -7887,8 +7929,11 @@ impl Store {
         self.save_index()
     }
 
-    /// 版本历史: snapshots of one document, newest first.
+    /// 版本历史: snapshots of one document, newest first. Listing them is
+    /// opening History: the person's seen rescued texts release their M4
+    /// `Overwritten` pins here (pre-sync pins keep their full window).
     pub fn versions(&self, id: &str) -> Vec<crate::versions::Version> {
+        crate::versions::unpin_for_doc(&self.history_base(), id);
         crate::versions::list(&self.history_base(), id, false)
     }
 
@@ -9058,6 +9103,57 @@ mod tests {
         s.adopt_merged(&id, &ours, &written).unwrap();
         let back = crate::vfs::read_to_string(&file).unwrap();
         assert!(back.contains("edited here."), "{back}");
+    }
+
+    /// M4: the outside text a merge replaces is pinned `Overwritten`, so
+    /// later saves cannot prune the only copy unseen; opening History
+    /// (`versions()`) releases the pin and ordinary pruning applies again.
+    #[test]
+    fn overwritten_text_stays_pinned_until_history_opens() {
+        let lib = Lib::new("overwritten-pinned");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("First line.\n\nSecond line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base_text = crate::vfs::read_to_string(&file).unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let outside = base_text.replace("Second line.", "Second, edited outside.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor =
+            crate::markdown::parse_file("First line, edited here.\n\nSecond line.\n", "Note", None);
+        assert!(s.save_editor(&id, &editor).is_err());
+        let ours = s.editor_text(&id, &editor).unwrap();
+        s.keep_unsaved(&id, &editor);
+        let merged =
+            delu_sync::merge_markdown(&base_text, &ours, &outside, ("Delu Pad", "outside")).text;
+        s.adopt_merged(&id, &merged, &outside).unwrap();
+        // Later saves push past a per-document limit of 1 with ordinary
+        // (unpinned) forced snapshots, as another program saving every few
+        // minutes would.
+        let base = s.history_base();
+        let start = crate::time::now_ms();
+        for i in 0..5u64 {
+            crate::versions::snapshot(&base, &id, "md", &format!("later {i}"), start + i, 1, true)
+                .unwrap();
+        }
+        let texts: Vec<String> = crate::versions::list(&base, &id, false)
+            .iter()
+            .map(|v| crate::versions::read(&base, &id, &v.name, false).unwrap())
+            .collect();
+        assert!(
+            texts.iter().any(|t| t == &outside),
+            "pinned outside text survives pruning: {texts:?}"
+        );
+        // Opening History releases the `Overwritten` pins.
+        let _ = s.versions(&id);
+        for i in 5..8u64 {
+            crate::versions::snapshot(&base, &id, "md", &format!("later {i}"), start + i, 1, true)
+                .unwrap();
+        }
+        let gone = crate::versions::list(&base, &id, false)
+            .iter()
+            .all(|v| crate::versions::read(&base, &id, &v.name, false).unwrap() != outside);
+        assert!(gone, "released pin prunes like any snapshot");
     }
 
     /// M5: the note is deleted elsewhere while open (the listing drops its
