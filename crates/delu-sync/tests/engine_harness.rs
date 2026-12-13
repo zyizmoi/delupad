@@ -681,6 +681,75 @@ fn mass_delete_round_is_refused_until_intended_or_restored() {
     );
 }
 
+/// Spec §4 #12 / D2: the empty-scan mass-delete guard's floor is 8 synced
+/// paths: at the floor, deleting everything proceeds; past it, an empty
+/// scan pauses.
+#[test]
+fn mass_delete_guard_floor_boundary() {
+    fn emptied_round_pauses(notes: usize) -> bool {
+        let h = Harness::new();
+        let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+        let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+        let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+        let mut rng_a = LcgRandom::new(11);
+        let mut rng_b = LcgRandom::new(22);
+        for i in 0..notes {
+            seed(
+                &vault_a,
+                &format!("note{i:02}.md"),
+                format!("note {i}\n").as_bytes(),
+            );
+        }
+        let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+        let mut created = create_sync(&mut client_a);
+        let session_b = pair_b(
+            &h,
+            &secrets_a,
+            &secrets_b,
+            &mut rng_a,
+            &mut rng_b,
+            &mut created.session,
+        );
+        let mut ea = engine(
+            &h,
+            &secrets_a,
+            &vault_a,
+            &state_a,
+            &mut rng_a,
+            RecordingHistory::default(),
+            "Laptop",
+            created.session,
+        );
+        round(&mut ea);
+        let mut eb = engine(
+            &h,
+            &secrets_b,
+            &vault_b,
+            &state_b,
+            &mut rng_b,
+            RecordingHistory::default(),
+            "Phone",
+            session_b,
+        );
+        round(&mut eb);
+        for i in 0..notes {
+            futures::executor::block_on(
+                vault_a.remove(&VaultPath::new(format!("note{i:02}.md")).unwrap()),
+            )
+            .expect("remove");
+        }
+        matches!(
+            futures::executor::block_on(ea.sync_round()),
+            Err(delu_sync::engine::EngineError::MassDeletePaused { .. })
+        )
+    }
+    assert!(!emptied_round_pauses(8), "at the floor, emptying proceeds");
+    assert!(
+        emptied_round_pauses(9),
+        "past the floor, an empty scan pauses"
+    );
+}
+
 #[test]
 fn jsonl_union_preserves_unknown_event() {
     let h = Harness::new();
