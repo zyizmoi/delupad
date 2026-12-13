@@ -185,8 +185,9 @@ mod tests {
         root
     }
 
-    /// What `folder` holds after a fresh opening: every note, the first one Welcome, the
-    /// pages in order.
+    /// What `folder` holds after a fresh opening: every note, the tour first,
+    /// then Welcome, the pages in order (pictures beside the notes are files,
+    /// not indexed pages, so they never enter this count).
     fn check(root: &Path, folder: &str) {
         let mut s = Store::open_at(root.to_path_buf()).unwrap();
         let list = s.list();
@@ -197,15 +198,20 @@ mod tests {
             .filter(|e| e.meta.rel.starts_with(&prefix))
             .filter(|e| e.meta.folder.is_none())
             .collect();
-        assert_eq!(docs.len(), FILES.len());
-        // The level's own order: Welcome first, then the folder.
+        assert_eq!(
+            docs.len(),
+            FILES.iter().filter(|(n, _)| n.ends_with(".md")).count()
+        );
+        // The level's own order: the tour first (it sorts before Welcome by
+        // name, by design), then Welcome, then the folder.
         let mut level: Vec<&Entry> = list
             .iter()
             .filter(|e| e.meta.parent.as_deref() == Some(folder))
             .collect();
         level.sort_by_key(|e| e.meta.order);
-        assert_eq!(level[0].title, "Welcome to Delupad");
-        assert!(level[1..].iter().all(|e| e.meta.folder.is_some()));
+        assert_eq!(level[0].title, "A short tour of the editor");
+        assert_eq!(level[1].title, "Welcome to Delupad");
+        assert!(level[2..].iter().all(|e| e.meta.folder.is_some()));
         let learn = list
             .iter()
             .find(|e| e.meta.rel.ends_with("Learn") && e.meta.folder.is_some())

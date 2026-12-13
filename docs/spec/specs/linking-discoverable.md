@@ -186,7 +186,7 @@ renaming "Connections"/"Linked here", or touching the CLI's `[[…]]`
 | Palette commands | Add link / to the selected text | Link to a website / to the selected text; plus Link to a note / insert a link to another note |
 | Picker header (`links.rs:395`) | Link to a note (Wiki kind only) | Link to a note (both kinds) + hint `@ or [[` |
 | Picker footer (new) | — | Desktop: Click a note, or press Enter, to link to it · Esc to cancel. Phone: Tap a note to link to it · tap outside to cancel |
-| Phone toolbar key tooltip | (none) | Link to a note |
+| Phone toolbar key | mono `[[` key, no label | Chain-link icon over a "Link" label. No tooltip: touch keys carry none, and the label is the affordance (owner answer 2; amended after build, review S3) |
 | Selection tooltips/rows | Link (`[[` glyph on touch) | Link to a note · Link to a website |
 
 DESIGN.md mirrors move in the same commit as their code: `:494` example to
@@ -295,3 +295,19 @@ distinguisher); slash-menu-to-picker is one cross-frame inference; the
 phone has no Esc, hence "tap outside to cancel". The `@zon` query wording
 in the first mock (`@zon` with unfiltered rows) was corrected to a bare
 `@` trigger, matching the picker's recent-first list.
+
+Review round (audit-deferred/REVIEW-linking.md, 14 Dec 2026; fixes on top
+of the build): B1 welcome-import tests now count Markdown pages and expect
+the tour first (behaviour was already right). B2 the tour only teaches
+paths the shipped app has: the Delu slash menu's real rows, Table via
+right-click/⌘⌥A, `1.` typing for numbered lists; Columns, Countdown,
+Button and Date reminder sections removed (no shipped path reaches them
+from a Markdown note). B3 palette chips are compact on the phone so all
+four fit on-row at 360 and 390, and the surfaces fit test is back to
+requiring every chip inside the row. S1 getting-started.md now accounts
+for the screen-2 `@` chip as preview text (89/90 budget unchanged). S2
+fixed in code: **Link to a website** is now a shipped Delu slash row, so
+`/link` finds both kinds as §7 requires. S3 amended above. Known edge,
+recorded: picking a folder from a selection-opened picker drops the
+selected words (the folder document link shows the folder title); note
+picks wrap the selection correctly.

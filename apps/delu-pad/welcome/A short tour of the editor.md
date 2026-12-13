@@ -6,7 +6,7 @@ This note is a playground. Everything below is live: type in it, tick the boxes,
 
 ## A smaller heading
 
-Start a line with `#` and a space to make a heading (`##` is smaller). Or type `/` on an empty line and pick Heading. Try changing the heading above.
+Start a line with `#` and a space to make a heading (`##` is smaller). Or type `/` on an empty line and pick Heading 1 or Heading 2. Try changing the heading above.
 
 ## Bold, italic and other marks
 
@@ -25,7 +25,7 @@ Select some words and a small bar appears above them: press **Highlight** to mar
 - [x] Click a box to tick it — this one is done
 - [ ] This one is waiting for you
 
-Start a line with `-` for bullets, `1.` for numbers, or `- [ ]` for a box you can tick. The `/` menu has the same three as **Bulleted list**, **Numbered list** and **To-do**.
+Start a line with `-` for bullets, `1.` for numbers, or `- [ ]` for a box you can tick. The `/` menu has **Bulleted list** and **To-do**; numbers are made the `1.` way.
 
 > [!NOTE]
 > To-dos you tick stay ticked. Untick one anywhere above and watch it change.
@@ -59,43 +59,23 @@ Type three backticks and press Enter. The `/` menu's **Code** does the same.
 | Heading | A line starting with `#` |
 | To-do | A line starting with `- [ ]` |
 
-Pick **Table** in the `/` menu to add a table like this one, then type into its cells.
-
-## Two columns
-
-> [!columns]
-> > [!column]
-> > Left column. Text flows down here.
->
-> > [!column]
-> > Right column. And here.
-
-Pick **Columns** in the `/` menu for two columns side by side. On a phone they stack one above the other.
+Right-click the page and choose **Table** — or press `⌘⌥A` on a Mac (`Ctrl+Alt+A` on Windows and Linux) — then type into its cells.
 
 ## A picture
 
 ![A bench by the water, drawn in a few lines. Click it to see its size and words.](harbour-bench.png)
 
-Drag a picture file onto the page to add one, or pick **Image** in the `/` menu. Click a picture to resize it or add words that describe it.
+Drag a picture file onto the page to add one, or pick **Image or embed** in the `/` menu. Click a picture to resize it or add words that describe it.
 
 ## Linking to another note
 
 To link to another note, type `@` (or `[[`) and pick its title from the list: [[Welcome to Delupad]] is a link made that way. The other note shows your link under **Linked here**.
 
-Three other ways, all opening the same list: type `/` and pick **Link to a note**; select some words, then choose **Link to a note** in the selection bar (your words become the link's text); or press `Cmd+K` and run **Link to a note**. Try one: link this sentence to [[Markdown basics]].
+Three other ways, all opening the same list. Type `/` and pick **Link to a note**. Select some words, then choose **Link to a note** in the selection bar — your words become the link's text. Or press `Cmd+K` (`Ctrl+K` on Windows and Linux) and run **Link to a note**. Try one: link this sentence to [[Markdown basics]].
 
 ## The / menu
 
-On an empty line, type `/` and a list appears: headings, lists, to-dos, quotes, tables, pictures, timers and the rest. Start typing a name to narrow the list, then press Enter.
-
-## Things to try with /
-
-These cannot be baked into a note like the parts above, so make your own:
-
-- **Countdown** — a timer that counts down on the page. Pick it in the `/` menu and set the minutes.
-- **Button** — a tappable button that does one thing when pressed, like opening a link. Pick **Button** in the `/` menu.
-- **Date reminder** — a reminder at a chosen time. Pick it in the `/` menu.
-- **Toggle** — a callout whose body folds away under its title. Pick **Toggle** in the `/` menu.
+On an empty line, type `/` and a list appears: headings, lists, to-dos, quotes, links to notes and websites, callouts, code and pictures. Pick **Toggle** for a callout whose body folds away under its title. Start typing a name to narrow the list, then press Enter.
 
 ## Selecting words
 
