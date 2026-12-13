@@ -1775,12 +1775,16 @@ impl Workspace {
         let step = self.getting_started.step;
         let level = crate::design::motion::level();
         // A finished flight is forgotten; a running one paints this frame (spec §12.2).
+        // The landing frame itself still carries the last explicit-height card report, so
+        // the rest measure below skips it and asks for one more frame (review M1).
+        let mut landed = false;
         let mut flight = self.getting_started.flight;
         if let Some(fl) = flight
             && !frame_of(&fl, level).moving
         {
             self.getting_started.flight = None;
             flight = None;
+            landed = true;
         }
         let frame = flight.map(|fl| frame_of(&fl, level));
         // Screen change, first half: the outgoing screen leaves under the incoming one —
@@ -1930,11 +1934,17 @@ impl Workspace {
                     to_h: Some(to_h),
                     ..fl
                 });
-            } else if f.flight.is_none()
+            } else if !landed
+                && f.flight.is_none()
                 && let (Some(bh), Some(fh), Some(ch)) = (body_h, foot_h, card_h)
             {
+                // `card_h` is the padding box (the reporter canvas sits inside the
+                // card's `border_1`; the phone sheet has no bottom border), while the
+                // flight's explicit `.h()` is the border box — overhead must carry the
+                // borders or every flight starts and ends short by them (review M1).
+                let borders = if compact { 1. } else { 2. };
                 if ch < card_max_h - 0.5 {
-                    f.overhead = ch - pad - bh - fh;
+                    f.overhead = ch - pad - bh - fh + borders;
                 }
                 f.nat_card_h = Some((pad + bh + fh + f.overhead).min(card_max_h));
             }
@@ -1946,10 +1956,11 @@ impl Workspace {
             }
             _ => None,
         };
-        if self
-            .getting_started
-            .flight
-            .is_some_and(|fl| frame_of(&fl, level).moving)
+        if landed
+            || self
+                .getting_started
+                .flight
+                .is_some_and(|fl| frame_of(&fl, level).moving)
         {
             window.request_animation_frame();
         }

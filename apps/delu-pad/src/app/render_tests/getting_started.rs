@@ -1049,9 +1049,20 @@ fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
     let settled1 = card(cx);
     let next1 = cx.debug_bounds("gs-next").expect("the primary control");
     let skip1 = cx.debug_bounds("gs-skip").expect("Skip");
+    // First flight frame (0 ms): the card paints at the settled height before the
+    // press — measured including its border, so no snap at either end (review M1).
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let first = card(cx);
+    assert!(
+        f32::from(first.size.height - settled1.size.height).abs() < 1.,
+        "the first flight frame height {} equals the settled height {}",
+        first.size.height,
+        settled1.size.height
+    );
     // 60 ms in: both screens painted (outgoing under incoming), height part-morphed.
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
-    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
     draw(cx, &ws, (1440., 900.));
     let mid60 = card(cx);
     assert_eq!(
@@ -1067,12 +1078,22 @@ fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
         .debug_bounds("gs-next")
         .expect("the primary control mid-flight");
     let skip_mid = cx.debug_bounds("gs-skip").expect("Skip mid-flight");
+    // Last flight frame (240 ms): the flight's final height is the settled height.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(240)));
+    draw(cx, &ws, (1440., 900.));
+    let last = card(cx);
     // Settled on screen 2.
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (1440., 900.));
     let settled2 = card(cx);
     let next2 = cx.debug_bounds("gs-next").expect("the primary control");
     let skip2 = cx.debug_bounds("gs-skip").expect("Skip");
+    assert!(
+        f32::from(last.size.height - settled2.size.height).abs() < 1.,
+        "the last flight frame height {} equals the settled height {}",
+        last.size.height,
+        settled2.size.height
+    );
     crate::design::motion::freeze(None);
     crate::design::motion::set_test_level(None);
     let (lo, hi) = if settled1.size.height < settled2.size.height {
