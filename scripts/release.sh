@@ -46,13 +46,18 @@ core=$(scripts/version.sh core)
 build_number=$(scripts/version.sh build-number)
 DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
 export DELU_BUILD_NUMBER="$build_number"
+feature_args=()
+if [ -n "${DELU_APP_FEATURES:-}" ]; then
+  feature_args=(--features "$DELU_APP_FEATURES")
+  echo "release.sh: DELU_APP_FEATURES=$DELU_APP_FEATURES (a feature variant, never the signed release)"
+fi
 # The dist profile (root Cargo.toml): LTO, no symbols, line tables in a dSYM.
 binary="${CARGO_TARGET_DIR:-target}/dist/delu-pad"
 if [ -n "${MACOS_TARGET:-}" ]; then
-  cargo build --profile dist --locked --target "$target" -p delu-pad -p delu-cli
+  cargo build --profile dist --locked --target "$target" -p delu-pad -p delu-cli "${feature_args[@]+"${feature_args[@]}"}"
   binary="${CARGO_TARGET_DIR:-target}/$target/dist/delu-pad"
 else
-  cargo build --profile dist --locked -p delu-pad -p delu-cli
+  cargo build --profile dist --locked -p delu-pad -p delu-cli "${feature_args[@]+"${feature_args[@]}"}"
 fi
 # The `delu` command line tool (apps/delu-cli), shipped inside the app.
 cli="$(dirname "$binary")/delu"

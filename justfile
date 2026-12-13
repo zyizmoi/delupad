@@ -100,6 +100,14 @@ linux-flatpak *args:
 linux-personal *args:
     scripts/linux-personal.sh "$@"
 
+# Closed-beta desktop packages (one build each): Mac ad-hoc signed unsigned .dmg (scripts/beta-mac.sh)
+# and Linux AppImage (scripts/beta-linux.sh), both with the beta feature (sync greyed out, "Coming soon").
+beta-mac:
+    scripts/beta-mac.sh
+
+beta-linux *args:
+    scripts/beta-linux.sh "$@"
+
 # Headless VM smoke/screenshots with Tart (scripts/vm-test.sh; docs/development/vm-testing.md):
 # 'just vm-test provision linux', 'just vm-test linux --session hyprland --shots', 'just vm-test macos --shots'.
 vm-test *args:
