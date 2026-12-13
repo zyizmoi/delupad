@@ -279,6 +279,28 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
 .ph-row-item.is-danger{color:var(--destructive);font-weight:650}
 .ph-dock{display:flex;align-items:center;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--paper-2);border-top:1px solid var(--rule)}
 .ph-dock .dock-pill{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:var(--r-pill);border:1px solid var(--rule-2);background:var(--raised);font-size:12.5px;font-weight:650}
+
+/* ---------- zoom sequence (frame 7) ---------- */
+.zseq{display:flex;gap:20px;width:max-content;padding:4px;align-items:flex-start}
+.zfrm{flex:none;width:520px}
+.zfrm .win{overflow:hidden}
+.zcap{display:grid;grid-template-columns:24px minmax(0,1fr);gap:2px 8px;margin-top:10px;align-items:baseline}
+.zcap .zn{font:600 12px var(--font-mono);color:var(--ink-3)}
+.zcap h4{font-size:13.5px;font-weight:700}
+.zcap h4 .zval{font-family:var(--font-mono);font-size:11px;font-weight:500;color:var(--ink-3);margin-left:6px}
+.zcap p{font-size:12.5px;line-height:1.5;color:var(--ink-2);grid-column:2}
+.zcanvas{background:var(--paper);position:relative}
+.zcanvas svg{display:block;width:100%;height:auto}
+.zcard{background:var(--raised);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-note);margin:26px 34px;padding:18px 22px 14px}
+.zcard .zc-fold{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-4);margin-bottom:8px}
+.zcard p,.zpage p{font-family:var(--font-prose);font-size:15.5px;line-height:1.52;margin:0 0 9px;color:var(--ink)}
+.zcard p.dim,.zpage p.dim{color:var(--ink-3)}
+.zpage{padding:16px 22px}
+.zpage h4{font-size:19px;font-weight:700;letter-spacing:-0.01em;margin:2px 0 2px}
+.zpage .folder{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-3)}
+.zstrip{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:max-content;max-width:1180px;margin-top:18px;padding:10px 14px;border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper-2);color:var(--ink-2);font-size:13px}
+.zstrip b{color:var(--ink)}
+.zstrip .arr{color:var(--ink-4)}
 </style>
 </head>
 <body>
@@ -874,11 +896,197 @@ mark.hl{background:var(--hl-mark);color:inherit;border-radius:3px;padding:3px 1p
     </div>
   </figure>
 
+  <!-- 7 · Zooming into an idea -->
+  <figure class="shot">
+    <figcaption>
+      <h2>7 · Zooming into an idea&rsquo;s passage, and back</h2>
+      <p>The approved zoom grows a note disc into its page (<span class="mono">mockup-graph-zoom.html</span>).
+      With an expanded note, the same growth can start from one of its idea discs instead: the idea nearest
+      the zoom focus becomes the target, the card opens at that idea&rsquo;s block rather than the top of the
+      note, and landing is still the normal note page &mdash; scrolled to the range, selected, caret at its
+      start. Back, Esc and the Back swipe reverse the growth to the pre-zoom camera, idea still selected,
+      note still expanded. Zooming to a note disc, not an idea, behaves exactly as today.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="zseq">
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span class="search" style="min-width:120px">Find in graph&hellip;</span><span style="flex:1"></span><span class="mono">zoom 2.4×</span></div>
+            <div class="zcanvas">
+              <svg viewBox="0 0 520 300" role="img" aria-label="Zooming toward the selected idea disc of Parking and the bill">
+                <line x1="352" y1="120" x2="448" y2="86" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <line x1="388" y1="160" x2="448" y2="96" stroke="var(--k-contra)" stroke-width="1.5"/>
+                <line x1="388" y1="172" x2="448" y2="104" stroke="var(--k-contra)" stroke-width="1.5"/>
+                <line x1="150" y1="60" x2="230" y2="120" stroke="var(--rule-2)"/>
+                <line x1="300" y1="240" x2="440" y2="230" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                <circle cx="260" cy="150" r="17" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="260" cy="88" r="7" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="260" cy="88" r="13" fill="none" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="3 3"/>
+                <circle cx="320" cy="112" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="352" cy="150" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="330" cy="205" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="260" cy="224" r="5.5" fill="var(--paper)" stroke="var(--rule-3)"/>
+                <circle cx="196" cy="205" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="172" cy="150" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="448" cy="92" r="8" fill="var(--ink-3)"/>
+                <circle cx="150" cy="60" r="6" fill="var(--rule-2)" stroke="var(--rule-3)"/>
+                <text class="nlbl nlbl--cur" x="260" y="182" text-anchor="middle">Parking and the bill</text>
+                <text class="ilbl ilbl--sel" x="260" y="66" text-anchor="middle">The bill arrives monthly…</text>
+                <text class="ilbl" x="332" y="106">Rent is the honest…</text>
+                <text class="elbl" x="396" y="128">target</text>
+                <text class="count-chip" x="260" y="252" text-anchor="middle">+9 more</text>
+              </svg>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">1</span><h4>Aim at the idea<span class="zval">excerpt zoom 1.6 → PAGE_ZOOM 4.0</span></h4><p>The ring arrives with the excerpt band. The idea disc nearest the zoom focus is the target &mdash; pear, with a dashed target ring. It stays the target until zoom falls below PAGE_ZOOM.</p></div>
+        </div>
+
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span style="flex:1"></span><span class="mono">zoom 6.0× · card growing</span></div>
+            <div class="zcanvas" style="padding-bottom:20px">
+              <div class="zcard">
+                <div class="zc-fold">↑ above: title, section “The bill” — card starts at the idea&rsquo;s block, not ¶1 of the note</div>
+                <p><span class="sel"><span class="caret" style="margin:0 1px 0 0"></span>The bill arrives monthly, and it arrives whether the car moved or not.</span> That fixed shape is the whole problem: the cost does not follow the use, so nothing pushes back when driving stops making sense.</p>
+                <p class="dim">Rent is the honest comparison. A lease you can leave; a car you can also leave, but the resale price punishes the leaving…</p>
+              </div>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">2</span><h4>The card opens at the idea&rsquo;s block<span class="zval">past PAGE_ZOOM 4.0</span></h4><p>The disc grows into its note&rsquo;s card, prepared from the block that holds the idea. The idea&rsquo;s passage carries the selection colour, caret at its start &mdash; exactly where landing will put them.</p></div>
+        </div>
+
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="win-bar" style="border-bottom:1px solid var(--rule)"><span class="tl"><i></i><i></i><i></i></span><span class="crumb">Essays / Parking and the bill</span><span class="grow"></span><span class="mono">landed · zoom 12.0</span></div>
+            <div class="zpage">
+              <div class="folder">Essays</div>
+              <h4>Parking and the bill</h4>
+              <p class="dim" style="margin-top:8px">The bill</p>
+              <p><span class="sel"><span class="caret" style="margin:0 1px 0 0"></span>The bill arrives monthly, and it arrives whether the car moved or not.</span> That fixed shape is the whole problem: the cost does not follow the use, so nothing pushes back when driving stops making sense.</p>
+              <p>Rent is the honest comparison. A lease you can leave; a car you can also leave, but the resale price punishes the leaving.</p>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">3</span><h4>Landing is the normal note page<span class="zval">LAND_ZOOM 12.0</span></h4><p>Same bar, same sidebar, no special chrome &mdash; scrolled so the idea&rsquo;s range is the first screen, the range selected and the caret at its start. Typing replaces from a known state.</p></div>
+        </div>
+      </div>
+
+      <div class="zseq" style="margin-top:26px">
+        <div class="zfrm th-dark">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span style="flex:1"></span><span class="mono">zoom 6.0× · dark</span></div>
+            <div class="zcanvas" style="padding-bottom:20px">
+              <div class="zcard">
+                <div class="zc-fold">↑ above: title, section “The bill”</div>
+                <p><span class="sel"><span class="caret" style="margin:0 1px 0 0"></span>The bill arrives monthly, and it arrives whether the car moved or not.</span> That fixed shape is the whole problem…</p>
+                <p class="dim">Rent is the honest comparison. A lease you can leave…</p>
+              </div>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">2′</span><h4>Same card, dark<span class="zval">past PAGE_ZOOM 4.0</span></h4><p>One step lighter than the canvas, as every raised surface is. The selection colour is the neutral warm grey &mdash; never pear, which means your own highlight.</p></div>
+        </div>
+
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span class="search" style="min-width:120px">Find in graph&hellip;</span><span style="flex:1"></span><span class="mono">back at pre-zoom camera</span></div>
+            <div class="zcanvas">
+              <svg viewBox="0 0 520 300" role="img" aria-label="Back in the graph after leaving the idea, idea still selected">
+                <line x1="320" y1="112" x2="448" y2="86" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <line x1="300" y1="240" x2="440" y2="230" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                <circle cx="260" cy="150" r="17" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="260" cy="88" r="7" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="320" cy="112" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="352" cy="150" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="330" cy="205" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="260" cy="224" r="5.5" fill="var(--paper)" stroke="var(--rule-3)"/>
+                <circle cx="196" cy="205" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="172" cy="150" r="5.5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                <circle cx="448" cy="92" r="8" fill="var(--ink-3)"/>
+                <circle cx="150" cy="60" r="6" fill="var(--rule-2)" stroke="var(--rule-3)"/>
+                <text class="nlbl nlbl--cur" x="260" y="182" text-anchor="middle">Parking and the bill</text>
+                <text class="ilbl ilbl--sel" x="260" y="66" text-anchor="middle">The bill arrives monthly…</text>
+                <text class="count-chip" x="260" y="252" text-anchor="middle">+9 more</text>
+              </svg>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">4</span><h4>Back, Esc or swipe reverses it<span class="zval">no pinch-out</span></h4><p>The page shrinks into its card and the camera returns to where the zoom began &mdash; idea still selected (pear), its note still expanded. The note page&rsquo;s prior selection is restored from history.</p></div>
+        </div>
+
+        <div class="zfrm th-light">
+          <div class="win">
+            <div class="graph-top"><span class="scope">Graph</span><span style="flex:1"></span><span class="mono">zoom 12.0 · landed at top</span></div>
+            <div class="zpage">
+              <div class="folder">Essays</div>
+              <h4>Rent control, honestly</h4>
+              <p style="margin-top:8px">Rent arrives monthly whether anyone sleeps there or not. That is not a bug in the lease; it is the lease. The question is only what the fixed shape buys.</p>
+              <p class="dim">Caps made the honest part easy to say and hard to keep…</p>
+            </div>
+          </div>
+          <div class="zcap"><span class="zn">5</span><h4>Zooming to a note behaves as today<span class="zval">note disc is the target</span></h4><p>Aim at the note disc itself (or at a collapsed note) and nothing changes: the card grows from the top of the note and landing opens at its first lines, no range selected.</p></div>
+        </div>
+      </div>
+
+      <div class="zstrip th-light" style="background:var(--paper-2)">
+        <b>Motion Off</b><span class="mono">same stages, by zoom value</span>
+        <span class="arr">→</span><span><b>1.6</b> ring arrives, target ring drawn</span>
+        <span class="arr">→</span><span><b>4.0</b> card at the idea&rsquo;s block</span>
+        <span class="arr">→</span><span><b>12.0</b> landed, range selected</span>
+        <span class="arr">·</span><span>leaving <b>cuts</b> at once &mdash; no growth, no reverse play</span>
+      </div>
+
+      <div class="zseq" style="margin-top:26px">
+        <div class="th-light" style="flex:none">
+          <div class="phone">
+            <div class="phone-screen">
+              <div class="ph-bar"><svg class="i" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg><span class="tb-title">Graph</span><span class="grow"></span><span class="mono">zoom 3.1×</span></div>
+              <div class="zcanvas">
+                <svg viewBox="0 0 370 300" role="img" aria-label="Phone graph zooming toward an idea disc">
+                  <line x1="250" y1="120" x2="300" y2="84" stroke="var(--ink-3)" stroke-width="1.5"/>
+                  <line x1="228" y1="186" x2="300" y2="190" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="4 3"/>
+                  <circle cx="185" cy="168" r="12" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle cx="185" cy="96" r="6" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle cx="185" cy="96" r="12" fill="none" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="3 3"/>
+                  <circle cx="238" cy="122" r="5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="246" cy="168" r="5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="124" cy="122" r="5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="130" cy="200" r="5" fill="var(--paper)" stroke="var(--ink-3)"/>
+                  <circle cx="185" cy="238" r="5" fill="var(--paper)" stroke="var(--rule-3)"/>
+                  <circle cx="312" cy="78" r="8" fill="var(--ink-3)"/>
+                  <text class="nlbl nlbl--cur" x="185" y="200" text-anchor="middle">Parking and the bill</text>
+                  <text class="ilbl ilbl--sel" x="185" y="74" text-anchor="middle">The bill arrives monthly…</text>
+                  <text class="count-chip" x="185" y="268" text-anchor="middle">+9 more</text>
+                </svg>
+                <div class="zoom-ctl" style="top:16px"><button type="button" aria-label="Zoom in">+</button><button type="button" aria-label="Zoom out">−</button></div>
+              </div>
+              <div class="ph-dock"><span class="dock-pill">Parking · 7 ideas</span><span style="flex:1"></span><span class="mono">1 expanded · 16 max</span></div>
+            </div>
+          </div>
+          <div class="zcap" style="width:390px"><span class="zn">6a</span><h4>Phone: aim at the idea<span class="zval">1.6 → 4.0</span></h4><p>Same rule, one expanded note. The dashed target ring marks the idea; the zoom buttons stay visible, so nothing needs a pinch to start or to leave.</p></div>
+        </div>
+
+        <div class="th-dark" style="flex:none">
+          <div class="phone">
+            <div class="phone-screen">
+              <div class="ph-bar"><svg class="i" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg><span class="tb-title">Parking and the bill</span><span class="grow"></span><span class="mono">12.0 · landed</span></div>
+              <div class="zpage" style="padding:18px 20px 8px">
+                <div class="folder">Essays</div>
+                <p class="dim" style="margin-top:8px;font-size:14px">The bill</p>
+                <p style="font-size:17px"><span class="sel"><span class="caret" style="margin:0 1px 0 0"></span>The bill arrives monthly, and it arrives whether the car moved or not.</span> That fixed shape is the whole problem…</p>
+                <p style="font-size:17px">Rent is the honest comparison. A lease you can leave…</p>
+              </div>
+              <div class="ph-dock"><span class="dock-pill"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="m14 6-6 6 6 6"/></svg>Graph</span><span style="flex:1"></span><span class="mono">Back → idea selected, note expanded</span></div>
+            </div>
+          </div>
+          <div class="zcap" style="width:390px"><span class="zn">6b</span><h4>Phone, landed (dark)<span class="zval">LAND_ZOOM 12.0</span></h4><p>The normal note page at 390: scrolled to the range, selected, caret at its start, keyboard toolbar would sit here. Back or the swipe returns to the graph at the pre-zoom camera.</p></div>
+        </div>
+      </div>
+    </div>
+  </figure>
   <figure class="shot">
     <figcaption><h2>Notes for the build</h2></figcaption>
     <p style="color:var(--ink-2);font-size:15px;max-width:78ch;line-height:1.6">
-      Frames 1&ndash;6 follow <span class="mono">docs/plans/graph-idea-nodes.md</span> §6 and
+      Frames 1&ndash;7 follow <span class="mono">docs/plans/graph-idea-nodes.md</span> §6 and
       <span class="mono">design-notes.md</span> §12: no new hues, serif only for the writer&rsquo;s words, no motion at rest.
+      Frame 7 draws §6.4: zoom landing on an idea, staged as in <span class="mono">mockup-graph-zoom.html</span>.
       Extraction states (frame 2) ride the existing build &mdash; pending, done, failed and stale are words in the
       status surfaces the app already has, not new chrome. Rename stores the writer&rsquo;s own name for an idea;
       merge and reject change the grouping only, never the note text. Caps: 4 expanded notes in the global Graph,
