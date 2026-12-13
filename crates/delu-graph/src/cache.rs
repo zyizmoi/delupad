@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! graph/<vault>/manifest.json   format version, model id, vector size
-//! graph/<vault>/vectors.bin      per note: key, text hash, the note vector (int16) and its blocks (int8), each with a scale
+//! graph/<vault>/vectors.bin      per note: key, text hash, the note vector (int16), its blocks (int8) and its ideas (int8 rows with hash and byte range), each with a scale (format 3)
 //! graph/<vault>/layout.bin      per note: key and position
 //! ```
 //!
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Bumped when a file layout changes. An older cache is ignored.
-pub const CACHE_FORMAT: u32 = 2;
+pub const CACHE_FORMAT: u32 = 3;
 
 /// What the cache was built with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +179,15 @@ impl<'v, V: Vault> GraphCache<'v, V> {
                 put_u32(&mut out, u32::try_from(b.row.len()).unwrap_or(0));
                 out.extend(b.row.iter().map(|x| x.to_le_bytes()[0]));
             }
+            put_u32(&mut out, u32::try_from(n.ideas.len()).unwrap_or(0));
+            for idea in &n.ideas {
+                out.extend_from_slice(&idea.hash.to_le_bytes());
+                put_u32(&mut out, u32::try_from(idea.bytes.start).unwrap_or(0));
+                put_u32(&mut out, u32::try_from(idea.bytes.end).unwrap_or(0));
+                out.extend_from_slice(&idea.scale.to_le_bytes());
+                put_u32(&mut out, u32::try_from(idea.row.len()).unwrap_or(0));
+                out.extend(idea.row.iter().map(|x| x.to_le_bytes()[0]));
+            }
         }
         self.vault.write(&self.path("vectors.bin")?, &out).await?;
         self.vault
@@ -276,11 +285,26 @@ fn decode_vectors(bytes: &[u8]) -> Option<Vec<EmbeddedNote>> {
                 scale: bscale,
             });
         }
+        let ni = r.u32()? as usize;
+        let mut ideas = Vec::with_capacity(ni.min(1 << 16));
+        for _ in 0..ni {
+            let hash = r.u64()?;
+            let (s, e) = (r.u32()? as usize, r.u32()? as usize);
+            let scale = r.f32()?;
+            let n = r.u32()? as usize;
+            ideas.push(crate::EmbeddedIdea {
+                hash,
+                bytes: s..e,
+                row: r.i8s(n)?,
+                scale,
+            });
+        }
         out.push(EmbeddedNote {
             key,
             hash,
             vector,
             blocks,
+            ideas,
         });
     }
     Some(out)

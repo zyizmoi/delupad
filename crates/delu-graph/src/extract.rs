@@ -237,7 +237,11 @@ mod tests {
             ingest(notes, &resolver, &ExtractConfig::default(), 0, &mut data);
             data.edges()
                 .iter()
-                .filter(|e| e.ty == EdgeType::LinksTo)
+                .filter(|e| {
+                    e.ty == EdgeType::LinksTo
+                        && data.note(e.from).is_some()
+                        && data.note(e.to).is_some()
+                })
                 .map(|e| {
                     (
                         data.note(e.from).unwrap().key.as_str().to_owned(),
@@ -310,6 +314,8 @@ pub struct Question {
     pub block: u32,
     /// The sentence, verbatim, as an anchor.
     pub anchor: Anchor,
+    /// Index into the note's ideas of the idea holding this question, when one does.
+    pub idea: Option<usize>,
 }
 
 /// What reading one note produced besides edges.
@@ -414,6 +420,23 @@ fn question_sentences(text: &str) -> Vec<&str> {
 fn urls_and_dois(text: &str) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut urls = BTreeSet::new();
     let mut dois = BTreeSet::new();
+    for (source, _) in url_doi_spans(text) {
+        match source.kind {
+            SourceKind::Url => {
+                urls.insert(source.key);
+            }
+            SourceKind::Doi => {
+                dois.insert(source.key);
+            }
+        }
+    }
+    (urls, dois)
+}
+
+/// Every URL and DOI in the text with the byte span it sits at, normalised the way
+/// [`urls_and_dois`] normalises them.
+fn url_doi_spans(text: &str) -> Vec<(SourceRef, std::ops::Range<usize>)> {
+    let mut out = Vec::new();
     let lower = text.to_ascii_lowercase();
     for scheme in ["https://", "http://"] {
         let mut from = 0;
@@ -436,15 +459,28 @@ fn urls_and_dois(text: &str) -> (BTreeSet<String>, BTreeSet<String>) {
                 continue;
             }
             let (host, path) = after.split_once('/').unwrap_or((after, ""));
+            let span = start..start + raw.len();
             if host.eq_ignore_ascii_case("doi.org") || host.eq_ignore_ascii_case("dx.doi.org") {
-                dois.insert(path.to_lowercase());
+                out.push((
+                    SourceRef {
+                        kind: SourceKind::Doi,
+                        key: path.to_lowercase(),
+                    },
+                    span,
+                ));
             } else {
                 let norm = if path.is_empty() {
                     format!("https://{}", host.to_lowercase())
                 } else {
                     format!("https://{}/{path}", host.to_lowercase())
                 };
-                urls.insert(norm);
+                out.push((
+                    SourceRef {
+                        kind: SourceKind::Url,
+                        key: norm,
+                    },
+                    span,
+                ));
             }
         }
     }
@@ -478,10 +514,16 @@ fn urls_and_dois(text: &str) -> (BTreeSet<String>, BTreeSet<String>) {
             .unwrap_or("")
             .trim_end_matches(['.', ',', ';', ':']);
         if doi.len() > 3 + digits + 1 {
-            dois.insert(doi.to_lowercase());
+            out.push((
+                SourceRef {
+                    kind: SourceKind::Doi,
+                    key: doi.to_lowercase(),
+                },
+                start..start + doi.len(),
+            ));
         }
     }
-    (urls, dois)
+    out
 }
 
 /// Reads every note, adds its node and the relations you wrote to `data`, and returns the
@@ -559,12 +601,27 @@ fn edge(
     now: i64,
     evidence: Option<Evidence>,
 ) -> Edge {
+    authored_edge(ty, from, to, ids, "", now, evidence)
+}
+
+/// An authored edge whose id is scoped by `key` (an idea id for idea-level edges), so the
+/// note-level edge and each idea-level edge keep distinct ids; collapsing the note restores
+/// the note-level picture exactly.
+fn authored_edge(
+    ty: EdgeType,
+    from: NodeId,
+    to: NodeId,
+    ids: (&str, &str),
+    key: &str,
+    now: i64,
+    evidence: Option<Evidence>,
+) -> Edge {
     let mut e = Edge::new(
         ty,
         from,
         to,
         Origin::Authored,
-        EdgeId::derive(ty, ids.0, ids.1, ""),
+        EdgeId::derive(ty, ids.0, ids.1, key),
     );
     e.at = now;
     e.evidence.extend(evidence);
@@ -585,6 +642,51 @@ fn read_note(
     let text = n.text.as_str();
     let doc = delu_md::parse(text);
     let from = n.key.as_str();
+    // Ideas first: authored edges below are also made at idea level when the link, tag or
+    // citation sits inside an idea's range (graph-idea-nodes 4.2).
+    let mut ideas = crate::extract_ideas(text, &doc);
+    crate::finish_drafts(text, &mut ideas);
+    let idea_ids: Vec<IdeaId> = if previous_ideas.is_empty() {
+        ideas
+            .iter()
+            .map(|d| IdeaId::derive(&n.key, d.hash, d.occurrence))
+            .collect()
+    } else {
+        crate::match_idea_ids(&n.key, previous_ideas, text, &ideas).0
+    };
+    let mut idea_nodes: Vec<Option<NodeId>> = Vec::with_capacity(ideas.len());
+    for (d, id) in ideas.iter().zip(&idea_ids) {
+        let added = crate::u32_range(&d.bytes).map(|bytes| {
+            data.add_idea(IdeaNode {
+                id: id.clone(),
+                note: node,
+                bytes,
+                hash: d.hash,
+                heading_block: d.heading_block,
+                list_item: d.list_item,
+            })
+        });
+        idea_nodes.push(added);
+    }
+    let idea_at = |pos: usize| -> Option<(usize, NodeId)> {
+        ideas
+            .iter()
+            .zip(&idea_nodes)
+            .enumerate()
+            .find_map(|(i, (d, nid))| {
+                (d.bytes.start <= pos && pos < d.bytes.end)
+                    .then_some(i)
+                    .zip(*nid)
+            })
+    };
+    let draft_chars: Vec<(usize, usize)> = ideas
+        .iter()
+        .map(|d| {
+            let s = text.get(..d.bytes.start).map_or(0, |t| t.chars().count());
+            let len = text.get(d.bytes.clone()).map_or(0, |t| t.chars().count());
+            (s, s + len)
+        })
+        .collect();
     let mut seen_links: BTreeSet<(bool, NoteKey)> = BTreeSet::new();
     let mut cursor = CharCursor::new();
     for link in delu_md::links(text) {
@@ -594,9 +696,10 @@ fn read_note(
         let Some(target) = resolver.resolve_name(&n.key, &link.target) else {
             continue;
         };
-        if target == n.key || !seen_links.insert((link.embed, target.clone())) {
+        if target == n.key {
             continue;
         }
+        let first = seen_links.insert((link.embed, target.clone()));
         let Some(to) = data.note_id(&target) else {
             continue;
         };
@@ -610,28 +713,54 @@ fn read_note(
             .block_at(link.range.start)
             .and_then(|b| u32::try_from(b).ok())
             .unwrap_or(0);
-        let ev = Evidence {
+        let mk_ev = || Evidence {
             note: n.key.clone(),
             block,
             anchor: Anchor::from_range(text, cs, ce),
             cut: false,
         };
-        data.add_edge(edge(ty, node, to, (from, target.as_str()), now, Some(ev)));
-        if !link.embed && data.note(to).is_some_and(|t| t.is_source) {
-            let ev = Evidence {
-                note: n.key.clone(),
-                block,
-                anchor: Anchor::from_range(text, cs, ce),
-                cut: false,
-            };
+        if first {
             data.add_edge(edge(
-                EdgeType::Cites,
+                ty,
                 node,
                 to,
                 (from, target.as_str()),
                 now,
-                Some(ev),
+                Some(mk_ev()),
             ));
+            if !link.embed && data.note(to).is_some_and(|t| t.is_source) {
+                data.add_edge(edge(
+                    EdgeType::Cites,
+                    node,
+                    to,
+                    (from, target.as_str()),
+                    now,
+                    Some(mk_ev()),
+                ));
+            }
+        }
+        if let Some((i, inode)) = idea_at(link.range.start) {
+            let key = idea_ids.get(i).map_or("", |x| x.as_str());
+            data.add_edge(authored_edge(
+                ty,
+                inode,
+                to,
+                (from, target.as_str()),
+                key,
+                now,
+                Some(mk_ev()),
+            ));
+            if !link.embed && data.note(to).is_some_and(|t| t.is_source) {
+                data.add_edge(authored_edge(
+                    EdgeType::Cites,
+                    inode,
+                    to,
+                    (from, target.as_str()),
+                    key,
+                    now,
+                    Some(mk_ev()),
+                ));
+            }
         }
     }
     let tags: BTreeSet<String> = delu_md::tags(text).into_iter().map(|t| t.name).collect();
@@ -646,12 +775,46 @@ fn read_note(
             None,
         ));
     }
+    for tag in delu_md::tags(text) {
+        if tag.in_frontmatter {
+            continue;
+        }
+        if let Some((i, inode)) = idea_at(tag.range.start) {
+            let key = idea_ids.get(i).map_or("", |x| x.as_str());
+            let to = data.tag_node(&tag.name);
+            data.add_edge(authored_edge(
+                EdgeType::Tagged,
+                inode,
+                to,
+                (from, &format!("#{tag}", tag = tag.name)),
+                key,
+                now,
+                None,
+            ));
+        }
+    }
     let (urls, dois) = urls_and_dois(text);
     for (kind, set) in [(SourceKind::Url, urls), (SourceKind::Doi, dois)] {
         for key in set {
             let name = format!("{kind:?}:{key}").to_lowercase();
             let to = data.source_node(SourceRef { kind, key });
             data.add_edge(edge(EdgeType::Cites, node, to, (from, &name), now, None));
+        }
+    }
+    for (source, span) in url_doi_spans(text) {
+        if let Some((i, inode)) = idea_at(span.start) {
+            let key = idea_ids.get(i).map_or("", |x| x.as_str());
+            let name = format!("{:?}:{}", source.kind, source.key).to_lowercase();
+            let to = data.source_node(source);
+            data.add_edge(authored_edge(
+                EdgeType::Cites,
+                inode,
+                to,
+                (from, &name),
+                key,
+                now,
+                None,
+            ));
         }
     }
     for (key, ty) in cfg.relation_keys.iter() {
@@ -689,31 +852,16 @@ fn read_note(
                 if delu_md::word_count(s) >= cfg.min_question_words
                     && let Some((_, anchor)) = ground(text, &doc, s)
                 {
-                    questions.push(Question { block, anchor });
+                    let idea = draft_chars
+                        .iter()
+                        .position(|&(cs, ce)| cs <= anchor.start && anchor.start < ce);
+                    questions.push(Question {
+                        block,
+                        anchor,
+                        idea,
+                    });
                 }
             }
-        }
-    }
-    let mut ideas = crate::extract_ideas(text, &doc);
-    crate::finish_drafts(text, &mut ideas);
-    let idea_ids: Vec<IdeaId> = if previous_ideas.is_empty() {
-        ideas
-            .iter()
-            .map(|d| IdeaId::derive(&n.key, d.hash, d.occurrence))
-            .collect()
-    } else {
-        crate::match_idea_ids(&n.key, previous_ideas, text, &ideas).0
-    };
-    for (d, id) in ideas.iter().zip(idea_ids) {
-        if let Some(bytes) = crate::u32_range(&d.bytes) {
-            data.add_idea(IdeaNode {
-                id: id.clone(),
-                note: node,
-                bytes,
-                hash: d.hash,
-                heading_block: d.heading_block,
-                list_item: d.list_item,
-            });
         }
     }
     ParsedNote {

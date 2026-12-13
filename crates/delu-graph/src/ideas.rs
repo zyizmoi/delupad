@@ -41,6 +41,8 @@ pub struct IdeaDraft {
     pub block: u32,
     /// Byte range of the idea in the note source (BOM included when present).
     pub bytes: Range<usize>,
+    /// The range's plain text (markup stripped), filled by [`finish_drafts`]; empty before.
+    pub text: String,
     /// Hash of the normalised plain text of the range.
     pub hash: u64,
     /// Block index of the heading above the idea, or `u32::MAX`.
@@ -114,6 +116,7 @@ pub fn extract_ideas(text: &str, doc: &Document) -> Vec<IdeaDraft> {
                 heading_block,
                 list_item: false,
                 occurrence: 0,
+                text: String::new(),
             })
             .collect::<Vec<_>>();
         push_drafts(&mut out, drafts, index, heading_block, false);
@@ -145,6 +148,7 @@ pub fn finish_drafts(text: &str, drafts: &mut [IdeaDraft]) {
         let plain = text
             .get(d.bytes.clone())
             .map_or_else(String::new, plain_text);
+        d.text.clone_from(&plain);
         d.hash = text_hash(&plain);
         let occ = seen.get(&d.hash).copied().unwrap_or(0);
         d.occurrence = occ;
@@ -363,6 +367,7 @@ fn list_ideas(
                 heading_block: u32::MAX,
                 list_item: true,
                 occurrence: 0,
+                text: String::new(),
             }];
         }
         return Vec::new();
@@ -380,6 +385,7 @@ fn list_ideas(
                 heading_block: u32::MAX,
                 list_item: true,
                 occurrence: 0,
+                text: String::new(),
             });
         } else if let Some(last) = drafts.last_mut() {
             // A short item merges into the previous idea; its range extends to include it.
@@ -1045,6 +1051,7 @@ mod tests {
                 heading_block: u32::MAX,
                 list_item: false,
                 occurrence: 0,
+                text: String::new(),
             },
             IdeaDraft {
                 block: 0,
@@ -1053,6 +1060,7 @@ mod tests {
                 heading_block: u32::MAX,
                 list_item: false,
                 occurrence: 0,
+                text: String::new(),
             },
         ];
         finish_drafts(new_text, &mut drafts);

@@ -61,6 +61,21 @@ pub enum Endpoint {
         /// URL or DOI.
         source_kind: SourceKind,
     },
+    /// One idea inside a note. `label` is the idea's first words derived from the note
+    /// text; engine views leave it empty (the engine holds no note text) and callers
+    /// with texts derive it with `idea_label`.
+    Idea {
+        /// Its note's path.
+        path: NoteKey,
+        /// Its note's title.
+        title: String,
+        /// The idea's durable id.
+        id: crate::IdeaId,
+        /// Derived label; empty in engine views (see above).
+        label: String,
+        /// Byte range of the idea in its note.
+        bytes: std::ops::Range<u32>,
+    },
 }
 
 impl Endpoint {
@@ -357,6 +372,8 @@ pub struct NoteView {
     pub loose: bool,
     /// True for source notes.
     pub is_source: bool,
+    /// Ideas inside the note.
+    pub ideas: usize,
 }
 
 /// Counts for the status strip.
@@ -364,6 +381,8 @@ pub struct NoteView {
 pub struct GraphStats {
     /// Notes.
     pub notes: usize,
+    /// Idea nodes.
+    pub ideas: usize,
     /// Tag nodes.
     pub tags: usize,
     /// Cited URLs and DOIs.

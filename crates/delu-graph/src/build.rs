@@ -2,8 +2,9 @@
 
 use crate::{
     AreaConfig, Decisions, EdgeId, EdgeType, EmbeddedNote, ExtractConfig, GraphData, LinkResolver,
-    NodeId, NoteKey, NoteSource, PetGraphEngine, QuestionConfig, SimilarConfig, SimilarityBuilder,
-    Status, TextIndex, add_same_question_edges, add_tensions, detect_areas, embed_notes, ingest,
+    NodeId, NoteKey, NoteSource, NoteTexts, PetGraphEngine, QuestionConfig, SimilarConfig,
+    SimilarityBuilder, Status, TextIndex, add_same_question_edges, add_tensions, detect_areas,
+    embed_notes, ingest,
 };
 use delu_annot::{Annotation, NoteId};
 use delu_embed::Embedder;
@@ -131,6 +132,14 @@ pub fn build_graph_reusing(
                 hashes.get(&b).copied().unwrap_or(0)
             )
         });
+        crate::add_idea_similar_edges(
+            &mut data,
+            &embedded,
+            &index,
+            &cfg.similar,
+            &|k| texts.text(k).map(str::to_owned),
+            input.now,
+        );
         similarity = Some(index);
     }
     input.decisions.apply(&mut data);
