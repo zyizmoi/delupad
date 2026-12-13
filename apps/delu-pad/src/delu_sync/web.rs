@@ -1,8 +1,7 @@
 //! Delu Sync adapters for the web build (slice 6): the platform halves of
 //! the one shared code path in `dsync`/`dsync_ui`. Everything here is input
 //! translation the browser forces — JS `fetch` and clock and entropy from
-//! WebCrypto, the library from the in-memory tree `delu_doc::vfs` journals
-//! to OPFS, engine state in OPFS files, and secrets wrapped by a
+//! WebCrypto, engine state in OPFS files, and secrets wrapped by a
 //! non-extractable WebCrypto key in IndexedDB (the deviation recorded in
 //! sync-protocol section 7.6: the seeds the shared client persists are
 //! stored only as AES-GCM ciphertext, never in plain text anywhere).
@@ -10,12 +9,8 @@
 //! Split from $native because these five ports have no native spelling:
 //! there is no folder to watch, no keychain, and no OS entropy or clock.
 
-use std::future::ready;
-use std::path::PathBuf;
-
 use delu_ports::{
-    Clock, Meta, PortError, PortFuture, RandomSource, SecretStore, SecretValue, SyncStateStore,
-    Vault, VaultPath,
+    Clock, PortError, PortFuture, RandomSource, SecretStore, SecretValue, SyncStateStore,
 };
 use wasm_bindgen::prelude::*;
 
@@ -154,7 +149,7 @@ pub(crate) struct OpfsSyncStateStore;
 impl OpfsSyncStateStore {
     /// Every stored key under `prefix`, sorted (see the native store).
     pub(crate) async fn keys_with_prefix(&self, prefix: &str) -> Vec<String> {
-        let clean = match super::dsync::sanitize_state_key(prefix) {
+        let clean = match super::dsync::sanitize_state_key(super::dsync::state_key_prefix(prefix)) {
             Ok(clean) => clean,
             Err(_) => return Vec::new(),
         };
@@ -202,223 +197,6 @@ impl SyncStateStore for OpfsSyncStateStore {
                 .map_err(|e| js_error(&e))?;
             Ok(())
         })
-    }
-}
-
-// ---------------------------------------------------------------------------
-// The library as a Vault, over the in-memory tree the OPFS saver journals
-// ---------------------------------------------------------------------------
-
-/// [`Vault`] over the current library in `delu_doc::vfs` — the tree the web
-/// build already edits and saves to OPFS (or mirrors to a picked folder),
-/// so a sync apply lands through the same journaled writes as an edit.
-/// The guarded pair compares and writes in one synchronous step: on this
-/// single-threaded build nothing can interleave between the hash check and
-/// the write, which is the atomicity the native adapter gets from its lock.
-#[derive(Debug, Clone)]
-pub(crate) struct VfsVault {
-    root: PathBuf,
-}
-
-impl VfsVault {
-    pub(crate) fn new(root: PathBuf) -> Self {
-        Self { root }
-    }
-
-    fn abs(&self, path: &VaultPath) -> PathBuf {
-        self.root.join(path.as_str())
-    }
-
-    fn port_error(path: &str, e: &std::io::Error) -> PortError {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            PortError::NotFound(path.to_owned())
-        } else {
-            PortError::Io(format!("{path}: {e}"))
-        }
-    }
-
-    fn list_now(&self, prefix: &str) -> Result<Vec<VaultPath>, PortError> {
-        let prefix = prefix.trim_end_matches('/');
-        let start = if prefix.is_empty() {
-            self.root.clone()
-        } else {
-            match VaultPath::new(prefix) {
-                Ok(p) => self.root.join(p.as_str()),
-                Err(e) => return Err(PortError::Io(e.to_string())),
-            }
-        };
-        let mut found = Vec::new();
-        let mut pending = vec![(start, prefix.to_owned())];
-        while let Some((dir, rel)) = pending.pop() {
-            let entries = match delu_doc::vfs::read_dir(&dir) {
-                Ok(entries) => entries,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(Self::port_error(&rel, &e)),
-            };
-            for entry in entries {
-                let entry = entry.map_err(|e| Self::port_error(&rel, &e))?;
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name == ".git" || name.starts_with(".delu-tmp-") {
-                    continue;
-                }
-                let child = if rel.is_empty() {
-                    name
-                } else {
-                    format!("{rel}/{name}")
-                };
-                let Ok(vault_path) = VaultPath::new(&child) else {
-                    continue;
-                };
-                match entry.file_type() {
-                    Ok(kind) if kind.is_dir() => pending.push((entry.path(), child)),
-                    Ok(kind) if kind.is_file() => found.push(vault_path),
-                    _ => {}
-                }
-            }
-        }
-        found.sort();
-        Ok(found)
-    }
-}
-
-impl Vault for VfsVault {
-    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
-        Box::pin(ready(self.list_now(prefix)))
-    }
-
-    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
-        let result =
-            delu_doc::vfs::read(self.abs(path)).map_err(|e| Self::port_error(path.as_str(), &e));
-        Box::pin(ready(result))
-    }
-
-    fn write<'a>(
-        &'a self,
-        path: &'a VaultPath,
-        bytes: &'a [u8],
-    ) -> PortFuture<'a, Result<(), PortError>> {
-        let abs = self.abs(path);
-        if let Some(parent) = abs.parent().filter(|p| !p.as_os_str().is_empty()) {
-            let _ = delu_doc::vfs::create_dir_all(parent);
-        }
-        let result =
-            delu_doc::vfs::write(&abs, bytes).map_err(|e| Self::port_error(path.as_str(), &e));
-        Box::pin(ready(result))
-    }
-
-    fn append<'a>(
-        &'a self,
-        path: &'a VaultPath,
-        bytes: &'a [u8],
-    ) -> PortFuture<'a, Result<(), PortError>> {
-        let abs = self.abs(path);
-        if let Some(parent) = abs.parent().filter(|p| !p.as_os_str().is_empty()) {
-            let _ = delu_doc::vfs::create_dir_all(parent);
-        }
-        let mut data = delu_doc::vfs::read(&abs).unwrap_or_default();
-        data.extend_from_slice(bytes);
-        let result =
-            delu_doc::vfs::write(&abs, &data).map_err(|e| Self::port_error(path.as_str(), &e));
-        Box::pin(ready(result))
-    }
-
-    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
-        let result = delu_doc::vfs::remove_file(self.abs(path))
-            .map_err(|e| Self::port_error(path.as_str(), &e));
-        Box::pin(ready(result))
-    }
-
-    fn rename<'a>(
-        &'a self,
-        from: &'a VaultPath,
-        to: &'a VaultPath,
-    ) -> PortFuture<'a, Result<(), PortError>> {
-        let (from_abs, to_abs) = (self.abs(from), self.abs(to));
-        let result = if delu_doc::vfs::metadata(&to_abs).is_ok() {
-            Err(PortError::AlreadyExists(to.as_str().to_owned()))
-        } else {
-            if let Some(parent) = to_abs.parent().filter(|p| !p.as_os_str().is_empty()) {
-                let _ = delu_doc::vfs::create_dir_all(parent);
-            }
-            delu_doc::vfs::rename(&from_abs, &to_abs)
-                .map_err(|e| Self::port_error(from.as_str(), &e))
-        };
-        Box::pin(ready(result))
-    }
-
-    fn stat<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Meta, PortError>> {
-        let result = delu_doc::vfs::metadata(self.abs(path))
-            .map(|m| {
-                let modified_ms = m
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_millis() as i64);
-                Meta {
-                    len: m.len(),
-                    modified_ms,
-                }
-            })
-            .map_err(|e| Self::port_error(path.as_str(), &e));
-        Box::pin(ready(result))
-    }
-
-    fn write_if_unchanged<'a>(
-        &'a self,
-        path: &'a VaultPath,
-        expected_hash: &'a str,
-        bytes: &'a [u8],
-    ) -> PortFuture<'a, Result<(), PortError>> {
-        // One synchronous check-and-write: on the single web thread no
-        // editor save can land between the hash and the write.
-        let abs = self.abs(path);
-        let result = match delu_doc::vfs::read(&abs) {
-            Ok(current) => {
-                if delu_crypt::sha256_hex(&current) == expected_hash {
-                    if let Some(parent) = abs.parent().filter(|p| !p.as_os_str().is_empty()) {
-                        let _ = delu_doc::vfs::create_dir_all(parent);
-                    }
-                    delu_doc::vfs::write(&abs, bytes)
-                        .map_err(|e| Self::port_error(path.as_str(), &e))
-                } else {
-                    Err(PortError::Changed(path.as_str().to_owned()))
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if expected_hash.is_empty() {
-                    if let Some(parent) = abs.parent().filter(|p| !p.as_os_str().is_empty()) {
-                        let _ = delu_doc::vfs::create_dir_all(parent);
-                    }
-                    delu_doc::vfs::write(&abs, bytes)
-                        .map_err(|e| Self::port_error(path.as_str(), &e))
-                } else {
-                    Err(PortError::Changed(path.as_str().to_owned()))
-                }
-            }
-            Err(e) => Err(Self::port_error(path.as_str(), &e)),
-        };
-        Box::pin(ready(result))
-    }
-
-    fn remove_if_unchanged<'a>(
-        &'a self,
-        path: &'a VaultPath,
-        expected_hash: &'a str,
-    ) -> PortFuture<'a, Result<(), PortError>> {
-        let abs = self.abs(path);
-        let result = match delu_doc::vfs::read(&abs) {
-            Ok(current) => {
-                if delu_crypt::sha256_hex(&current) == expected_hash {
-                    delu_doc::vfs::remove_file(&abs)
-                        .map_err(|e| Self::port_error(path.as_str(), &e))
-                } else {
-                    Err(PortError::Changed(path.as_str().to_owned()))
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(Self::port_error(path.as_str(), &e)),
-        };
-        Box::pin(ready(result))
     }
 }
 

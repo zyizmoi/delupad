@@ -161,6 +161,13 @@ pub(crate) struct Native {
     pub(crate) delu_stopped: bool,
     /// Consecutive failed rounds, for the retry backoff (reset on success).
     pub(crate) delu_failures: u32,
+    /// Web only in effect: edits arriving while a round runs are held
+    /// here and marked when it ends (see `dsync::RoundEditGate`, L1).
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        allow(dead_code, reason = "only the web build's edit gate reads it")
+    )]
+    pub(crate) delu_edit_gate: dsync::RoundEditGate,
     /// The secret store Delu Sync ceremonies use (keychain-backed natively,
     /// wrapped IndexedDB on the web), built on first use.
     pub(crate) delu_secrets: Option<std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync>>,

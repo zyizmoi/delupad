@@ -185,26 +185,39 @@ impl Workspace {
         if self.dsync_effective_root().is_none() {
             return;
         }
+        // Edits arriving while a round runs (including the round's own
+        // writes) are held and marked when it ends, so a pull does not
+        // schedule a second no-op round (L1).
+        if !self
+            .sync
+            .native
+            .delu_edit_gate
+            .on_edit(self.sync.native.delu_running)
+        {
+            return;
+        }
         let now_ms = crate::time::now_ms();
         self.sync.native.delu_debounce.edited(now_ms);
         self.web_arm_debounce(cx);
     }
 
     /// Arms the one wake-up at the debounce deadline (also after a round,
-    /// for its failure retry). Each arm supersedes the previous: the
-    /// generation check keeps a typing burst to one live timer.
+    /// for its failure retry and any edit held during it). One timer is
+    /// live at a time: a burst of edits only moves the deadline, and the
+    /// live timer re-arms once when it fires early (M2). No timer runs
+    /// while nothing is pending.
     pub(crate) fn web_arm_debounce(&mut self, cx: &mut Context<Self>) {
+        if self.sync.native.delu_edit_gate.on_round_end() {
+            let now_ms = crate::time::now_ms();
+            self.sync.native.delu_debounce.edited(now_ms);
+        }
         if !self.sync.native.delu_debounce.pending() {
             return;
         }
         thread_local! {
-            static ARM_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+            /// Unix ms at which the live timer fires (0 = none live).
+            static ARMED_UNTIL: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
         }
-        let generation = ARM_GEN.with(|g| {
-            let next = g.get().wrapping_add(1);
-            g.set(next);
-            next
-        });
         let now_ms = crate::time::now_ms();
         let wait = self
             .sync
@@ -212,18 +225,30 @@ impl Workspace {
             .delu_debounce
             .wait_ms(now_ms)
             .unwrap_or(120_000);
+        let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
+        let deadline = now_i64 + i64::try_from(wait).unwrap_or(i64::MAX);
+        let armed_until = ARMED_UNTIL.with(|a| a.get());
+        if !super::dsync::debounce_arm_needed(armed_until, now_i64, deadline) {
+            return;
+        }
+        ARMED_UNTIL.with(|a| a.set(deadline));
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(wait))
                 .await;
-            if !ARM_GEN.with(|g| g.get() == generation) {
-                return;
-            }
+            ARMED_UNTIL.with(|a| a.set(0));
             let _ = this.update(cx, |w, cx| {
                 let now = crate::time::now_ms();
-                if w.sync.native.delu_debounce.due(now) && !w.sync.native.delu_running {
+                if w.sync.native.delu_running {
+                    return;
+                }
+                if w.sync.native.delu_debounce.due(now) {
                     w.sync.native.delu_debounce.committed();
                     w.dsync_run(cx);
+                } else if w.sync.native.delu_debounce.pending() {
+                    // Edits moved the deadline past this timer: arm once
+                    // for the remaining wait.
+                    w.web_arm_debounce(cx);
                 }
             });
         })
@@ -360,7 +385,7 @@ impl Workspace {
     }
     pub(crate) fn sync_review_merge(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.show_toast(
-            "A clash is marked in the note. Open it to compare, and History keeps both versions.",
+            "A clash is marked in this note. History keeps both versions; resolve it by editing here, or delete the conflict copy.",
             cx,
         );
     }
