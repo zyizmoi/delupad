@@ -1679,6 +1679,72 @@ fn a_failed_check_on_the_library_tells_its_note_on_return(cx: &mut TestAppContex
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// B2 regression: with "Also check when I save" on, switching away and back must not
+/// lose a failed check's error line (F10's flush hook synced and cleared it on the
+/// switch) and must not start another run. The trigger belongs to the explicit save
+/// only (H1); the window is marked active so the on-save gate is genuinely open.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_failed_check_keeps_its_error_after_a_note_switch_with_on_save_on(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities keep copying the same parking quota and everyone always agrees it must be right.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+        ],
+    );
+    draw(cx, &ws, (390., 844.));
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let failed = || {
+        Err(delu_ai::LlmError::Network(
+            "the model could not be reached".into(),
+        ))
+    };
+    let log = recording_bridge_with(
+        &ws,
+        cx,
+        delu_ai::MockLlm::with_results([failed(), failed()]),
+    );
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.on_save_check = true, cx);
+        w.reader.window_active = true;
+        w.reader_check_me(cx);
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.error().is_some(),
+            "the failure is on A's line: {}",
+            reader_line(w)
+        );
+    });
+    // away to B and back: the switch flushes A, which must neither clear the line
+    // nor (with on-save on) start a fresh run
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    settle_reader(&ws, cx);
+    assert_eq!(log.notes().len(), 1, "the switch started no extra run");
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.error().is_some(),
+            "A's failure survived the switch: {}",
+            reader_line(w)
+        );
+        assert!(w.reader.troubled(), "A is marked worried");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Back after the reply has landed (going back both before and after it arrives): the comments
 /// stay on the note through the library and the return, and the check was sent once.
 #[cfg(not(target_family = "wasm"))]
