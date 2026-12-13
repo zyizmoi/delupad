@@ -1040,6 +1040,8 @@ impl Workspace {
 /// touch-height hit row (48 on a phone, 44 on touch tablets, the button's own height with
 /// a pointer). `variant`: 0 primary, 1 ghost, 2 outline. `live` false draws the outgoing
 /// screen's exit fade: same face, inert, with `-prev` ids and no debug selector.
+/// `off` draws the control disabled — no tab stop, no screen-reader stop: the
+/// reserved-but-hidden Back slot on screen 1 (its geometry stays, §12.2).
 #[allow(clippy::too_many_arguments)]
 fn gs_button(
     cx: &mut Context<Workspace>,
@@ -1050,6 +1052,7 @@ fn gs_button(
     autofocus: bool,
     selected: bool,
     small: bool,
+    off: bool,
     live: bool,
     act: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
 ) -> AnyElement {
@@ -1064,14 +1067,18 @@ fn gs_button(
         1 => Button::ghost(bid.clone()),
         _ => Button::outline(bid.clone()),
     };
-    btn = btn.label(label).selected(selected).sized(if small {
-        ButtonSize::Sm
-    } else if h >= 44. {
-        ButtonSize::Lg
-    } else {
-        ButtonSize::Default
-    });
-    if autofocus && live {
+    btn = btn
+        .label(label)
+        .selected(selected)
+        .disabled(off)
+        .sized(if small {
+            ButtonSize::Sm
+        } else if h >= 44. {
+            ButtonSize::Lg
+        } else {
+            ButtonSize::Default
+        });
+    if autofocus && live && !off {
         btn = btn.autofocus();
     }
     let btn = btn.on_click(cx.listener(move |w, _, window, cx| {
@@ -2222,6 +2229,7 @@ impl Workspace {
             false,
             false,
             false,
+            false,
             live,
             |w, window, cx| w.gs_next(window, cx),
         ));
@@ -2234,6 +2242,7 @@ impl Workspace {
             false,
             false,
             false,
+            step == 0,
             live,
             |w, _, cx| w.gs_back(cx),
         );
@@ -2254,6 +2263,7 @@ impl Workspace {
             0,
             btn_h,
             true,
+            false,
             false,
             false,
             live,
@@ -2372,6 +2382,7 @@ impl Workspace {
                     false,
                     false,
                     true,
+                    false,
                     true,
                     |w, window, cx| w.gs_pick_parent(window, cx),
                 ));
@@ -2385,6 +2396,7 @@ impl Workspace {
                 false,
                 false,
                 true,
+                false,
                 true,
                 |w, window, cx| w.gs_pick_folder(window, cx),
             ));
@@ -2445,6 +2457,7 @@ impl Workspace {
                         false,
                         false,
                         true,
+                        false,
                         true,
                         |w, window, cx| w.gs_next(window, cx),
                     )),
@@ -2507,6 +2520,7 @@ impl Workspace {
                             false,
                             false,
                             true,
+                            false,
                             true,
                             |w, window, cx| w.gs_keep_folder(window, cx),
                         ))
@@ -2519,6 +2533,7 @@ impl Workspace {
                             false,
                             false,
                             true,
+                            false,
                             true,
                             |w, window, cx| w.gs_pick_again(window, cx),
                         )),
@@ -2683,6 +2698,7 @@ impl Workspace {
                         false,
                         self.getting_started.heading_on,
                         true,
+                        false,
                         true,
                         |w, _, cx| w.gs_toggle_heading(cx),
                     ))
@@ -2695,6 +2711,7 @@ impl Workspace {
                         false,
                         self.getting_started.menu_on,
                         true,
+                        false,
                         true,
                         |w, _, cx| w.gs_toggle_menu(cx),
                     )),
@@ -2854,6 +2871,7 @@ impl Workspace {
                                 false,
                                 false,
                                 true,
+                                false,
                                 true,
                                 |w, _, cx| w.gs_sample_fair(cx),
                             ))
@@ -2866,6 +2884,7 @@ impl Workspace {
                                 false,
                                 false,
                                 true,
+                                false,
                                 true,
                                 |w, _, cx| w.gs_sample_dismiss(cx),
                             ))
@@ -2878,6 +2897,7 @@ impl Workspace {
                                 false,
                                 false,
                                 true,
+                                false,
                                 true,
                                 |_w, _, _| {},
                             )),

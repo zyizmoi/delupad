@@ -1207,6 +1207,45 @@ fn retarget_mid_flight_keeps_painted_layers(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Review M2 (spec §12.2): the reserved Back slot on screen 1 is invisible *and* out
+/// of the tab order (a disabled button registers no focus control), while on screen 2
+/// Back is a real stop.
+#[gpui::test]
+fn hidden_back_on_screen_1_is_no_tab_stop(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    // Tabs from the primary back to itself, through the scope's stops only: screen 1
+    // has close, the folder button and Skip between the two primary visits — the
+    // reserved Back slot takes no stop (review M2). A phantom stop would make it 4.
+    fn cycle_tabs(cx: &mut VisualTestContext) -> usize {
+        focus_primary(cx);
+        let mut tabs = 0;
+        loop {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            tabs += 1;
+            if primary_focused(cx) || tabs > 12 {
+                return tabs;
+            }
+        }
+    }
+    assert_eq!(
+        cycle_tabs(cx),
+        4,
+        "screen 1: close, folder button, Skip, primary — a phantom Back stop would make it 5"
+    );
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        cycle_tabs(cx),
+        6,
+        "screen 2: close, both chips, Skip, Back, primary"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
