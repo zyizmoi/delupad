@@ -336,7 +336,7 @@ impl Workspace {
                 }
                 Place::Trash => ("bin", String::new()),
                 Place::Settings => ("settings-gear", String::new()),
-                Place::Pinned => ("pin-tack", String::new()),
+                Place::Quick(kind) => (kind.icon(), String::new()),
             };
             let title = self.place_title(place);
             let mut item = MenuItem::new(("nav-row", i))

@@ -1,4 +1,4 @@
-//! Sidebar slide, page measure, crumbs, connections sheet/pill and the Today/Inbox sections.
+//! Sidebar slide, page measure, crumbs, connections sheet/pill and the quick pages.
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
@@ -1156,22 +1156,25 @@ fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppC
         cx.debug_bounds("sb-settings").is_none(),
         "the sidebar starts hidden"
     );
-    // the row the tap will take: a Today section note that is not the open one (the tree's
-    // own rows sit below the sections, under the fold at this height)
+    // the row the tap will take: a tree note that is not the open one (the fixed quick
+    // rows sit at the head; the tree's own rows follow under "Notes")
     let (id, before) = ws.update(cx, |w, cx| {
         let single = w.store.shown_tops().len() <= 1;
         w.sync_sidebar_model(single);
-        let id = w.sidebar_model.quick[0]
+        let id = w
+            .sidebar_model
+            .rows
             .iter()
-            .filter_map(|ix| w.entries.get(*ix))
-            .find(|e| Some(&e.id) != w.current.as_ref())
-            .map(|e| e.id.clone())
-            .expect("another Today note");
+            .find(|r| {
+                !r.folder && r.hidden.is_none() && w.current.as_deref() != Some(r.id.as_str())
+            })
+            .map(|r| r.id.clone())
+            .expect("another tree note");
         let before = w.current.clone();
         let _ = cx;
         (id, before)
     });
-    let sel: &'static str = Box::leak(format!("tr-today-note-{id}").into_boxed_str());
+    let sel: &'static str = Box::leak(format!("tr-doc-{id}").into_boxed_str());
     // open it: the first frame of the move, then a frozen moment a fifth of the way in
     ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
     draw(cx, &ws, (1100., 800.));
@@ -1415,11 +1418,12 @@ fn the_phone_sheet_graph_button_opens_the_graph(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// Ux-simplify slice 9: Today and Inbox are capped sections in the desktop sidebar — a
-/// header (title + count), five note rows, then "Show all" expanding in place. A section
-/// note row opens its note; no page is involved.
+/// The quick rows are fixed navigation (the mockup's sidebar): Today (sun, no count)
+/// and Inbox (tray, count) open their list pages in the main pane, like Pinned always
+/// did. Opening either moves nothing in the sidebar: Pinned's and Graph's row tops
+/// are pinned before and after, and the page lists every note (no cap, no "Show all").
 #[gpui::test]
-fn today_and_inbox_are_capped_sidebar_sections(cx: &mut TestAppContext) {
+fn today_and_inbox_open_pages_and_never_move_pinned_or_graph(cx: &mut TestAppContext) {
     let files: Vec<(String, String)> = (0..7)
         .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
         .collect();
@@ -1429,72 +1433,101 @@ fn today_and_inbox_are_capped_sidebar_sections(cx: &mut TestAppContext) {
         w.sidebar_auto_hidden = false;
         cx.notify();
     });
-    draw(cx, &ws, (1440., 900.));
-    let (today, last_today) = ws.read_with(cx, |w, _| {
+    let last = ws.read_with(cx, |w, _| {
         let today = w.sidebar_model.quick[0].clone();
-        let last = today
-            .get(6)
-            .and_then(|ix| w.entries.get(*ix))
-            .map(|e| e.id.clone())
-            .expect("a seventh Today note");
         assert_eq!(today.len(), 7, "all seven notes were edited today");
         assert_eq!(
             w.sidebar_model.quick[1].len(),
             7,
             "loose notes are the Inbox"
         );
-        (today, last)
+        today
+            .get(6)
+            .and_then(|ix| w.entries.get(*ix))
+            .map(|e| e.id.clone())
+            .expect("a seventh Today note")
     });
-    let _ = today;
-    for ix in 0..5 {
-        assert!(
-            cx.update(|window, _| window.debug_bounds(&format!("dl-quick-today-note-{ix}")))
-                .is_some(),
-            "Today note {ix} under the cap"
-        );
-        assert!(
-            cx.update(|window, _| window.debug_bounds(&format!("dl-quick-inbox-note-{ix}")))
-                .is_some(),
-            "Inbox note {ix} under the cap"
-        );
+    draw(cx, &ws, (1440., 900.));
+    let pinned_y = cx
+        .debug_bounds("dl-quick-Pinned")
+        .expect("the Pinned row")
+        .origin
+        .y;
+    let graph_y = cx
+        .debug_bounds("dl-graph-row")
+        .expect("the Graph row")
+        .origin
+        .y;
+    macro_rules! still {
+        ($what:expr) => {{
+            assert_eq!(
+                cx.debug_bounds("dl-quick-Pinned").expect("Pinned").origin.y,
+                pinned_y,
+                "Pinned did not move when {} opened",
+                $what
+            );
+            assert_eq!(
+                cx.debug_bounds("dl-graph-row").expect("Graph").origin.y,
+                graph_y,
+                "Graph did not move when {} opened",
+                $what
+            );
+        }};
     }
-    assert!(
-        cx.debug_bounds("dl-quick-today-note-5").is_none(),
-        "the sixth Today note waits for Show all"
-    );
-    assert!(cx.debug_bounds("dl-quick-show-all-Today").is_some());
-    assert!(cx.debug_bounds("dl-quick-show-all-Inbox").is_some());
-    // Show all expands the section in place: the note stays open, no page opens
-    let show_all = cx
-        .debug_bounds("dl-quick-show-all-Today")
-        .expect("Show all");
-    cx.simulate_click(show_all.center(), gpui::Modifiers::none());
+    // Today opens its page in the main pane, listing all seven notes.
+    let row = cx.debug_bounds("dl-quick-Today").expect("the Today row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Quick(crate::delu_shell::Quick::Today));
+    });
+    assert!(cx.debug_bounds("today-heading").is_some(), "the Today page");
     assert!(
-        cx.debug_bounds("dl-quick-today-note-5").is_some(),
-        "expanded past the cap"
+        cx.update(|window, _| window.debug_bounds(&format!("today-row-{last}")))
+            .is_some(),
+        "the seventh Today note is on its page, past any sidebar cap"
     );
-    assert!(cx.debug_bounds("dl-quick-today-note-6").is_some());
-    assert!(cx.debug_bounds("dl-quick-show-all-Today").is_none());
-    assert!(ws.read_with(cx, |w, _| w.shell.quick_expanded[0]));
-    // a section note row opens its note
+    still!("Today");
+    // Inbox opens its page the same way, sidebar rows unmoved.
+    let row = cx.debug_bounds("dl-quick-Inbox").expect("the Inbox row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Quick(crate::delu_shell::Quick::Inbox));
+    });
+    assert!(cx.debug_bounds("inbox-heading").is_some(), "the Inbox page");
+    still!("Inbox");
+    // A page row opens its note; Back returns to the Inbox page.
     let row = cx
-        .debug_bounds("dl-quick-today-note-6")
-        .expect("the seventh Today note row");
+        .update(|window, _| window.debug_bounds(&format!("inbox-row-{last}")))
+        .expect("the seventh Inbox note's page row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, _| {
         assert_eq!(w.view, View::Doc);
-        assert_eq!(w.current.as_deref(), Some(last_today.as_str()));
+        assert_eq!(w.current.as_deref(), Some(last.as_str()));
     });
+    still!("a note from the Inbox page");
+    cx.simulate_keystrokes("cmd-[");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.view,
+            View::Quick(crate::delu_shell::Quick::Inbox),
+            "Back returns to Inbox"
+        );
+    });
+    still!("Back to Inbox");
 }
 
-/// Ux-simplify slice 9: the Inbox section is absent at 0 (it teaches filing by vanishing);
-/// Today stays drawn. Filing the last loose note makes Inbox go.
+/// The Inbox row is fixed navigation: it is there at zero notes too (the mockup shows
+/// the row, with its count), and opens an empty Inbox page.
 #[gpui::test]
-fn the_inbox_section_is_absent_at_zero(cx: &mut TestAppContext) {
+fn the_inbox_row_is_there_at_zero_and_opens_its_page(cx: &mut TestAppContext) {
     let files: Vec<(String, String)> = ["Alpha", "Beta"]
         .into_iter()
         .map(|n| (format!("Essays/{n}"), format!("# {n}\n\nWords.\n")))
@@ -1507,21 +1540,25 @@ fn the_inbox_section_is_absent_at_zero(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, _| {
-        assert!(w.sidebar_model.quick[1].is_empty(), "nothing is unfiled");
-        assert!(!w.sidebar_model.quick[0].is_empty(), "Today has the notes");
+        assert!(w.sidebar_model.quick[1].is_empty(), "nothing is unfiled")
+    });
+    let row = cx
+        .debug_bounds("dl-quick-Inbox")
+        .expect("the Inbox row at zero");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Quick(crate::delu_shell::Quick::Inbox));
     });
     assert!(
-        cx.debug_bounds("dl-quick-Inbox").is_none(),
-        "no Inbox section at zero"
-    );
-    assert!(
-        cx.debug_bounds("dl-quick-Today").is_some(),
-        "the Today section stays"
+        cx.debug_bounds("inbox-heading").is_some(),
+        "the empty Inbox page"
     );
 }
 
-/// Ux-simplify slice 9 (F02 regression): Pinned keeps its page — the sidebar row opens it,
-/// its note rows open notes, and Back returns to it.
+/// Pinned keeps its page — the sidebar row opens it, its note rows open notes, and
+/// Back returns to it.
 #[gpui::test]
 fn the_pinned_page_still_opens_from_the_sidebar(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -1537,13 +1574,15 @@ fn the_pinned_page_still_opens_from_the_sidebar(cx: &mut TestAppContext) {
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, _| assert_eq!(w.view, View::Pinned));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Quick(crate::delu_shell::Quick::Pinned));
+    });
     assert!(
         cx.debug_bounds("pinned-heading").is_some(),
         "the Pinned page"
     );
     let note_row = cx
-        .debug_bounds("pinned-row")
+        .update(|window, _| window.debug_bounds(&format!("pinned-row-{note}")))
         .expect("the pinned note's row");
     cx.simulate_click(note_row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
@@ -1556,6 +1595,10 @@ fn the_pinned_page_still_opens_from_the_sidebar(cx: &mut TestAppContext) {
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, _| {
-        assert_eq!(w.view, View::Pinned, "Back returns to Pinned")
+        assert_eq!(
+            w.view,
+            View::Quick(crate::delu_shell::Quick::Pinned),
+            "Back returns to Pinned"
+        )
     });
 }

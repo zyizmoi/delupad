@@ -53,8 +53,8 @@ pub enum Place {
     Trash,
     /// All of Settings is one place; the page is the window's, so Forward reopens the page left.
     Settings,
-    /// Pinned: its page (Today and Inbox are sidebar sections, not places).
-    Pinned,
+    /// A quick list page (Today, Inbox or Pinned), opened in the main pane.
+    Quick(crate::delu_shell::Quick),
 }
 
 impl Place {
@@ -544,7 +544,7 @@ mod mirror {
             Place::Table => json!(["gb"]),
             Place::Trash => json!(["t"]),
             Place::Settings => json!(["s"]),
-            Place::Pinned => json!(["tp"]),
+            Place::Quick(kind) => json!([kind.code()]),
         }
     }
 
@@ -561,9 +561,9 @@ mod mirror {
             "gb" => Place::Table,
             "t" => Place::Trash,
             "s" => Place::Settings,
-            // Today/Inbox were places once; an old mirror's entries land on the library
-            "td" | "ti" => Place::Default,
-            "tp" => Place::Pinned,
+            "td" => Place::Quick(crate::delu_shell::Quick::Today),
+            "ti" => Place::Quick(crate::delu_shell::Quick::Inbox),
+            "tp" => Place::Quick(crate::delu_shell::Quick::Pinned),
             _ => return None,
         })
     }
@@ -755,10 +755,11 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
         (Some("trash"), None) => Route::Open(Place::Trash),
         (Some("settings"), _) => Route::Open(Place::Settings),
         (Some(""), None) => Route::Open(Place::Default),
-        (Some("pinned"), None) => Route::Open(Place::Pinned),
-        // Today/Inbox were pages once; their hashes land on the library now (they are
-        // sidebar sections). `unfiled` is a voice surface, not a place: same landing.
-        (Some("today" | "inbox" | "unfiled"), None) => Route::Open(Place::Default),
+        (Some("today"), None) => Route::Open(Place::Quick(crate::delu_shell::Quick::Today)),
+        (Some("inbox"), None) => Route::Open(Place::Quick(crate::delu_shell::Quick::Inbox)),
+        (Some("pinned"), None) => Route::Open(Place::Quick(crate::delu_shell::Quick::Pinned)),
+        // `unfiled` is a voice surface, not a place: it lands on the library.
+        (Some("unfiled"), None) => Route::Open(Place::Default),
         (Some(_), None) => Route::Missing,
         _ => Route::Missing,
     }
@@ -778,7 +779,7 @@ pub fn hash_for(place: &Place, settings_page: &str) -> String {
         Place::Trash => "#/trash".to_string(),
         Place::Settings if settings_page.is_empty() => "#/settings".to_string(),
         Place::Settings => format!("#/settings/{settings_page}"),
-        Place::Pinned => "#/pinned".to_string(),
+        Place::Quick(kind) => format!("#/{}", kind.slug()),
     }
 }
 
@@ -892,7 +893,7 @@ impl Workspace {
                 crate::delu_graph::ui::Mode::Proposed => Place::Proposed,
                 crate::delu_graph::ui::Mode::Table => Place::Table,
             }),
-            View::Pinned => Some(Place::Pinned),
+            View::Quick(kind) => Some(Place::Quick(kind)),
         }
     }
 
@@ -1116,7 +1117,7 @@ impl Workspace {
             Place::Table => "Table".into(),
             Place::Trash => "Trash".into(),
             Place::Settings => "Settings".into(),
-            Place::Pinned => "Pinned".into(),
+            Place::Quick(kind) => kind.title().into(),
         }
     }
 
@@ -1291,7 +1292,7 @@ impl Workspace {
             Place::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
             Place::Table => self.gx_open(crate::delu_graph::ui::Mode::Table, cx),
             Place::Trash => self.show_view(crate::app::View::Trash, cx),
-            Place::Pinned => self.show_view(crate::app::View::Pinned, cx),
+            Place::Quick(kind) => self.show_view(crate::app::View::Quick(kind), cx),
             Place::Settings => {
                 self.show_view(crate::app::View::Settings, cx);
                 // Forward reopens the page that was left, not the phone's list

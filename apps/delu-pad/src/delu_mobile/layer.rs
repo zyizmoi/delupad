@@ -107,7 +107,7 @@ pub(crate) struct MobileUi {
     /// sub-line, tablet rows do not): a switch re-measures instead of trusting stale heights.
     pub(crate) drawer_list_phone: Option<bool>,
     /// The current note's item index in the drawer list, from the last list built: opening
-    /// reveals it.
+    /// reveals it when it sits below the first screen.
     pub(crate) drawer_active_ix: Option<usize>,
     /// Rows the drawer built in its last frame (tests): the items in view plus overdraw,
     /// never the library.
