@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Delupad — Getting started mockup</title>
+<title>Delupad: Getting started mockup</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -102,7 +102,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 @media (prefers-reduced-motion:reduce){.gstep.on{animation:none}}
 .gs-eyebrow{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-bottom:var(--s3)}
 .gs-title{font-size:30px;font-weight:750;letter-spacing:-0.025em;line-height:1.12;overflow-wrap:anywhere;min-width:0}
-.gs-line{color:var(--ink-2);font-size:16px;margin-top:var(--s2);max-width:46ch}
+.gs-line{color:var(--ink-2);font-size:16px;margin-top:var(--s2);max-width:46ch;text-wrap:balance}
 .gs-foot{display:flex;align-items:center;gap:var(--s3);margin-top:var(--s6);flex-wrap:wrap}
 .dots-step{display:flex;gap:6px;margin-right:auto}
 .dots-step i{width:8px;height:8px;border-radius:50%;background:var(--rule-2);display:block}
@@ -259,7 +259,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <header class="board-head">
     <div>
       <h1 class="wordmark">Getting<br><mark>started</mark></h1>
-      <p class="lede">Four screens. Write first, meet the reader, then make the page yours — fog included. Everything here works live.</p>
+      <p class="lede">Four screens: what Delupad does, how writing works, how the questions work, and how it looks. Every control works.</p>
       <div class="board-tools">
         <div class="seg" role="group" aria-label="Board theme">
           <button type="button" data-board-theme="light" class="on">Light</button>
@@ -270,9 +270,9 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     </div>
     <ul class="head-side">
       <li><span>Screens kept</span><strong>4</strong></li>
-      <li><span>Instructional copy</span><strong>40 words</strong></li>
+      <li><span>Instructional copy</span><strong>49 words</strong></li>
       <li><span>AI calls</span><strong>0</strong></li>
-      <li><span>Appearance groups</span><strong>Look · Page · Text size · Fog</strong></li>
+      <li><span>Appearance groups</span><strong>Look · Page · Text size · Dim other paragraphs</strong></li>
     </ul>
   </header>
 
@@ -280,7 +280,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <figure class="shot">
     <figcaption>
       <h2>Try it</h2>
-      <p class="cap">Walk the pop-up. The chips, the margin card and every appearance control move the sample page they sit beside.</p>
+      <p class="cap">Click through it. The keys, the question card and the appearance controls all change the sample page.</p>
     </figcaption>
     <div class="stage">
       <div class="win" id="heroWin">
@@ -292,13 +292,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="winbody">
           <div class="side">
             <p class="lib">~/notes</p>
-            <ul><li class="on">Start here</li><li>Delu in the margin</li><li>Markdown basics</li><li>Your files</li></ul>
+            <ul><li class="on">Start here</li><li>How the questions work</li><li>Markdown basics</li><li>Your files</li></ul>
           </div>
           <div class="page">
             <h3>Start here</h3>
-            <p>Type in this note, or press <span class="chip-mono">/</span> for the block menu.</p>
-            <p>The park is <span class="hl">yours to highlight</span>; Delu only <span class="u-assume">underlines what it questions</span>.<span class="caret" aria-hidden="true"></span></p>
-            <p>Open [[Delu in the margin]] to meet the reader.</p>
+            <p>Type in this note, or press <span class="chip-mono">/</span> to add more.</p>
+            <p>The park is <span class="hl">yours to highlight</span>; Delupad only <span class="u-assume">underlines what it questions</span>.<span class="caret" aria-hidden="true"></span></p>
+            <p>Open [[How the questions work]] to see an example.</p>
           </div>
           <div class="scrim"></div>
 
@@ -309,11 +309,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <svg class="i" viewBox="0 0 18 18"><path d="M4 4l10 10M14 4L4 14"/></svg>
             </button>
 
-            <!-- 1 Welcome -->
+            <!-- 1 Getting started -->
             <div class="gstep on" data-step="1">
               <p class="gs-eyebrow">1 of 4</p>
               <h3 class="gs-title">Getting started</h3>
-              <p class="gs-line">Write first. Delu reads along.</p>
+              <p class="gs-line">You write. Delupad asks questions.</p>
               <div class="welcome-grid">
                 <div class="mark-wrap" aria-hidden="true">
                   <svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
@@ -332,15 +332,15 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               </div>
             </div>
 
-            <!-- 2 Write -->
+            <!-- 2 Start typing -->
             <div class="gstep" data-step="2">
               <p class="gs-eyebrow">2 of 4</p>
-              <h3 class="gs-title">This page is yours</h3>
-              <p class="gs-line"><span class="chip-mono">#</span> makes a heading. <span class="chip-mono">/</span> makes a block.</p>
+              <h3 class="gs-title">Start typing</h3>
+              <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
               <div class="mini-page">
                 <p class="demo-heading" id="demoHeading">A heading, from one key</p>
                 <p>Type here. The page keeps up<span class="caret" aria-hidden="true"></span></p>
-                <p>Press a chip — nothing here touches your notes.</p>
+                <p>This is a sample. Your notes stay as they are.</p>
                 <ul class="demo-menu" id="demoMenu">
                   <li class="on"><span class="tile">T</span> Text</li>
                   <li><span class="tile">H1</span> Heading</li>
@@ -349,7 +349,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </ul>
                 <div class="try-row">
                   <button type="button" class="try-chip" data-demo="heading" aria-pressed="false"># heading</button>
-                  <button type="button" class="try-chip" data-demo="menu" aria-pressed="false">/ block menu</button>
+                  <button type="button" class="try-chip" data-demo="menu" aria-pressed="false">/ add more</button>
                 </div>
                 <p class="filechip"><span class="chip-mono">first-note.md</span></p>
               </div>
@@ -361,15 +361,14 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               </div>
             </div>
 
-            <!-- 3 Delu asks -->
+            <!-- 3 It asks, you answer -->
             <div class="gstep" data-step="3">
               <p class="gs-eyebrow">3 of 4</p>
-              <h3 class="gs-title">Delu asks in the margin</h3>
-              <p class="gs-line">It never writes your words.</p>
+              <h3 class="gs-title">It asks, you answer</h3>
+              <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
               <div class="margin-demo">
                 <div class="mini-page">
-                  <p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span> — <span class="u-assume">if demand alone carries the cost</span>.</p>
-                  <p>Your fill is pear. Delu's mark is only a line.</p>
+                  <p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p>
                   <div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span></div>
                 </div>
                 <div class="mnote" id="heroNote">
@@ -391,11 +390,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               </div>
             </div>
 
-            <!-- 4 Make it yours -->
+            <!-- 4 How it looks -->
             <div class="gstep" data-step="4">
               <p class="gs-eyebrow">4 of 4</p>
-              <h3 class="gs-title">Make it yours</h3>
-              <p class="gs-line">Tried here, kept everywhere. Settings keeps every choice.</p>
+              <h3 class="gs-title">How it looks</h3>
+              <p class="gs-line">Change any of these later in Settings.</p>
               <div class="appr">
                 <div class="appr-groups">
                   <div class="group">
@@ -432,10 +431,10 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                   <div class="ppage fog-on" id="heroSample" data-page="delu">
                     <h4>Notes on the rebuild</h4>
                     <p>The river path turns toward the water before the bridge.</p>
-                    <p class="cur">Fog lifts here because this is the paragraph being written — the rest recedes.</p>
+                    <p class="cur">This paragraph stays clear while you write it. The others fade.</p>
                     <p>The mill reopened in spring, smaller than anyone remembered.</p>
                   </div>
-                  <p class="ppage-cap" id="heroCap">document theme Delu · text size default · fog on</p>
+                  <p class="ppage-cap" id="heroCap">document theme Delu · text size default · dim&nbsp;other&nbsp;paragraphs&nbsp;on</p>
                 </div>
               </div>
               <div class="gs-foot">
@@ -456,18 +455,18 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <figure class="shot">
     <figcaption>
       <h2>All four, desktop</h2>
-      <p class="cap">One centred pop-up over the working window. Screen 4 puts the controls beside the page they change.</p>
+      <p class="cap">One pop-up, centred over the app. On screen 4 the controls sit beside the page they change.</p>
     </figcaption>
     <div class="grid4">
 
       <div>
-        <div class="figcap"><h3>1 · Welcome</h3><span>desktop</span></div>
+        <div class="figcap"><h3>1 · Getting started</h3><span>desktop</span></div>
         <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / for the block menu.</div>
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
             <p class="gs-eyebrow">1 of 4</p>
             <h3 class="gs-title">Getting started</h3>
-            <p class="gs-line">Write first. Delu reads along.</p>
+            <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><div class="lines"><i></i><i></i><i></i></div></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-primary">Begin</span></div>
           </div>
@@ -475,13 +474,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
 
       <div>
-        <div class="figcap"><h3>2 · Write</h3><span>desktop</span></div>
+        <div class="figcap"><h3>2 · Start typing</h3><span>desktop</span></div>
         <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / for the block menu.</div>
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
             <p class="gs-eyebrow">2 of 4</p>
-            <h3 class="gs-title">This page is yours</h3>
-            <p class="gs-line"><span class="chip-mono">#</span> makes a heading. <span class="chip-mono">/</span> makes a block.</p>
+            <h3 class="gs-title">Start typing</h3>
+            <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
             <div class="mini-page">
               <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
               <p>Type here. The page keeps up</p>
@@ -498,15 +497,15 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
 
       <div>
-        <div class="figcap"><h3>3 · Delu asks</h3><span>desktop</span></div>
+        <div class="figcap"><h3>3 · It asks, you answer</h3><span>desktop</span></div>
         <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / for the block menu.</div>
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
             <p class="gs-eyebrow">3 of 4</p>
-            <h3 class="gs-title">Delu asks in the margin</h3>
-            <p class="gs-line">It never writes your words.</p>
+            <h3 class="gs-title">It asks, you answer</h3>
+            <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
             <div class="margin-demo" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
-              <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span> — <span class="u-assume">if demand alone carries the cost</span>.</p></div>
+              <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p></div>
               <div class="mnote">
                 <p class="kind">Unstated assumption</p>
                 <p class="q">Who carries the cost?</p>
@@ -520,13 +519,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
 
       <div>
-        <div class="figcap"><h3>4 · Make it yours</h3><span>desktop · fog on</span></div>
+        <div class="figcap"><h3>4 · How it looks</h3><span>desktop · dim on</span></div>
         <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / for the block menu.</div>
+          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
           <div class="gs-mini">
             <p class="gs-eyebrow">4 of 4</p>
-            <h3 class="gs-title">Make it yours</h3>
-            <p class="gs-line">Tried here, kept everywhere. Settings keeps every choice.</p>
+            <h3 class="gs-title">How it looks</h3>
+            <p class="gs-line">Change any of these later in Settings.</p>
             <div class="appr">
               <div class="appr-groups" style="gap:var(--s4)">
                 <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
@@ -545,10 +544,10 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <div class="ppage fog-on" data-page="delu">
                   <h4>Notes on the rebuild</h4>
                   <p>The river path turns toward the water before the bridge.</p>
-                  <p class="cur">Fog lifts here — this paragraph is being written.</p>
+                  <p class="cur">This paragraph stays clear. The others fade.</p>
                   <p>The mill reopened in spring, smaller than remembered.</p>
                 </div>
-                <p class="ppage-cap">document theme Delu · text size default · fog on</p>
+                <p class="ppage-cap">document theme Delu · text size default · dim&nbsp;other&nbsp;paragraphs&nbsp;on</p>
               </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
@@ -563,18 +562,18 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <figure class="shot">
     <figcaption>
       <h2>All four, phone</h2>
-      <p class="cap">The same flow as a bottom sheet at 390 px. Controls stack under the sample; targets grow to 48 px.</p>
+      <p class="cap">The same flow as a bottom sheet at 390 px wide. Controls go under the sample, with 48 px touch targets.</p>
     </figcaption>
     <div class="phones">
 
       <div class="phone">
-        <div class="figcap"><h3>1 · Welcome</h3><span>390</span></div>
+        <div class="figcap"><h3>1 · Getting started</h3><span>390</span></div>
         <div class="phone-frame" aria-hidden="true">
           <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + for the block menu.</p></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
           <div class="gs-mini">
             <h3 class="gs-title">Getting started</h3>
-            <p class="gs-line">Write first. Delu reads along.</p>
+            <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Not now</span><span class="btn btn-primary">Begin</span></div>
           </div>
@@ -582,13 +581,13 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
 
       <div class="phone">
-        <div class="figcap"><h3>2 · Write</h3><span>390</span></div>
+        <div class="figcap"><h3>2 · Start typing</h3><span>390</span></div>
         <div class="phone-frame" aria-hidden="true">
           <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + for the block menu.</p></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
           <div class="gs-mini">
-            <h3 class="gs-title">This page is yours</h3>
-            <p class="gs-line"><span class="chip-mono">#</span> makes a heading. <span class="chip-mono">+</span> makes a block.</p>
+            <h3 class="gs-title">Start typing</h3>
+            <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
             <div class="mini-page">
               <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
               <p>Type here. The page keeps up</p>
@@ -600,14 +599,14 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
 
       <div class="phone">
-        <div class="figcap"><h3>3 · Delu asks</h3><span>390</span></div>
+        <div class="figcap"><h3>3 · It asks, you answer</h3><span>390</span></div>
         <div class="phone-frame" aria-hidden="true">
           <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + for the block menu.</p></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
           <div class="gs-mini">
-            <h3 class="gs-title">Delu asks in the margin</h3>
-            <p class="gs-line">It never writes your words.</p>
-            <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span> — <span class="u-assume">if demand alone carries the cost</span>.</p></div>
+            <h3 class="gs-title">It asks, you answer</h3>
+            <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
+          <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p></div>
             <div class="mnote">
               <p class="kind">Unstated assumption</p>
               <p class="q">Who carries the cost?</p>
@@ -620,22 +619,22 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
 
       <div class="phone">
-        <div class="figcap"><h3>4 · Make it yours</h3><span>390 · fog on</span></div>
+        <div class="figcap"><h3>4 · How it looks</h3><span>390 · dim on</span></div>
         <div class="phone-frame" aria-hidden="true">
           <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + for the block menu.</p></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
           <div class="gs-mini">
-            <h3 class="gs-title">Make it yours</h3>
-            <p class="gs-line">Tried here, kept everywhere. Settings keeps every choice.</p>
+            <h3 class="gs-title">How it looks</h3>
+            <p class="gs-line">Change any of these later in Settings.</p>
             <div class="appr">
               <div>
                 <div class="ppage fog-on" data-page="delu">
                   <h4>Notes on the rebuild</h4>
                   <p>The river path turns toward the water before the bridge.</p>
-                  <p class="cur">Fog lifts here — this paragraph is being written.</p>
+                  <p class="cur">This paragraph stays clear. The others fade.</p>
                   <p>The mill reopened in spring, smaller than remembered.</p>
                 </div>
-                <p class="ppage-cap">document theme Delu · text size default · fog on</p>
+                <p class="ppage-cap">document theme Delu · text size default · dim&nbsp;other&nbsp;paragraphs&nbsp;on</p>
               </div>
               <div class="appr-groups" style="gap:var(--s4)">
                 <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
@@ -663,17 +662,17 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     <div>
       <h3>Kept</h3>
       <ul>
-        <li>Write — blocks, `#` and `/`</li>
-        <li>Delu asks, never writes</li>
-        <li>Look, Page, Text size, Dim other paragraphs</li>
+        <li>Headings, lists and more with # and /</li>
+        <li>Delupad asks questions, never writes for you</li>
+        <li>Look, page theme, text size, dim other paragraphs</li>
       </ul>
     </div>
     <div>
-      <h3>Cut, deliberately</h3>
+      <h3>Left out</h3>
       <ul>
-        <li>Links, search, Graph, shortcuts list — taught in place later</li>
-        <li>Font pickers, Paper mode, Motion levels, width, theme CSS</li>
-        <li>Provider, key, sync and voice — their own moments own them</li>
+        <li>Links, search, Graph and shortcuts (taught where they appear)</li>
+        <li>Font pickers, Paper mode, motion, page width, theme CSS</li>
+        <li>AI provider, key, sync and voice (set up when first used)</li>
       </ul>
       <p style="margin-top:var(--s3)"><a href="../docs/spec/specs/getting-started.md">docs/spec/specs/getting-started.md</a></p>
     </div>
@@ -744,11 +743,12 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   var sample=document.getElementById("heroSample"), cap=document.getElementById("heroCap"), wrap=document.getElementById("heroSampleWrap");
   var state={page:"Delu",size:"default",fog:true};
   function caption(){
-    cap.textContent="document theme "+state.page+" · text size "+state.size+" · fog "+(state.fog?"on":"off");
+    cap.textContent="document theme "+state.page+" · text size "+state.size+" · dim other paragraphs "+(state.fog?"on":"off");
   }
   var currentLook="system";
   function applyLook(v){
     currentLook=v;
+    if(!wrap) return;
     var dark = v==="dark" || (v==="system" && root.getAttribute("data-theme")==="dark");
     wrap.classList.toggle("look-dark",dark);
     wrap.parentNode.classList.toggle("look-dark",dark);

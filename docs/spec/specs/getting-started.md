@@ -18,10 +18,10 @@ writes Settings already uses, so skipping keeps what was already picked.
 
 | # | Screen | Idea it teaches | Live preview |
 |---|---|---|---|
-| 1 | Welcome | Delu reads along while you write | The pad mark beside six lines of page, one phrase underlined |
-| 2 | Write | The page is blocks; `#` and `/` are the doors | Tappable `#` / `/` chips change the sample page |
-| 3 | Delu asks in the margin | The reader underlines and asks; it never writes | A margin card on a dashed underline, your pear fill beside it |
-| 4 | Make it yours | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
+| 1 | Getting started | Delupad asks questions while you write | The pad mark beside six lines of page, one phrase underlined |
+| 2 | Start typing | The page is blocks; `#` and `/` are the doors | Tappable `#` / `/` chips change the sample page |
+| 3 | It asks, you answer | The reader underlines and asks; it never writes | A margin card on a dashed underline, your pear fill beside it |
+| 4 | How it looks | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
 
 Controls on every screen: a close affordance, **Not now** (skip, ghost),
 **Back** (outline, absent on screen 1) and one primary control — Begin,
@@ -99,43 +99,40 @@ questionnaire Delupad does not have.
 
 ## 3. The four screens
 
-Copy budget, hard limits: title ≤ 6 words; one line ≤ 12 words, only
-where the line carries a fact the preview cannot show; ≤ 45 words of
+Copy budget, hard limits: title ≤ 6 words; one line ≤ 15 words, only
+where the line carries a fact the preview cannot show; ≤ 50 words of
 instructional copy in the whole flow. Sample text inside previews does
 not count, and stays under 30 words per preview. Tone follows DESIGN.md
 §2: sentence case, plain, a little dreamy, no exclamation marks, no
 full stop on titles or labels. English only in this flow (open
-question 3). The shipped copy is 40 words in total:
+question 3). The shipped copy is 49 words in total (titles and lines; `#` and `/` each count as a word):
 
 | Screen | Title | Line | Why the line earns its place |
 |---|---|---|---|
-| 1 Welcome | Getting started | Write first. Delu reads along. | The order of operations — writing before reading — is the one fact the cover image only implies |
-| 2 Write | This page is yours | `#` makes a heading. `/` makes a block. | The two invisible keystrokes; the preview shows the keys, the line says what they make |
-| 3 Delu asks in the margin | Delu asks in the margin | It never writes your words. | Promise 3 (BRIEF §1). The preview shows underlines; it cannot show the absence of a write path |
-| 4 Make it yours | Make it yours | Tried here, kept everywhere. Settings keeps every choice. | Picking applies immediately and Settings remains the home — a plumbing fact the controls cannot state |
+| 1 Getting started | Getting started | You write. Delupad asks questions. | The order of operations — writing before questions — is the one fact the cover image only implies |
+| 2 Start typing | Start typing | Type # for a heading, or / to add a list, a to-do and more. | The two invisible keystrokes; the preview shows the keys, the line says what they make |
+| 3 It asks, you answer | It asks, you answer | Delupad asks questions about your writing. It never writes for you. | Promise 3 (BRIEF §1). The preview shows underlines; it cannot show the absence of a write path |
+| 4 How it looks | How it looks | Change any of these later in Settings. | Picking applies immediately and Settings remains the home — a plumbing fact the controls cannot state |
 
 What each preview shows, and why no more words are needed:
 
-1. **Welcome.** The Delu mark over a small page: six serif lines, one
+1. **Getting started.** The Delu mark over a small page: six serif lines, one
    phrase dashed-underlined, one glyph in the margin. No feature list.
    The cover's job is a rate, not a syllabus: this is calm, start when
    ready.
-2. **Write.** A live sample page. Two chips sit in the sample itself —
+2. **Start typing.** A live sample page. Two chips sit in the sample itself —
    `#` and `/` — and pressing one re-draws the sample (a heading
    appears; the block menu opens a thumb's height). A mono file chip,
    `first-note.md`, sits at the sample's foot: notes are plain files,
-   shown, not said. (Phone copy keeps the same words; the `/` chip is
-   labelled with a `+` beside it on Compact, because the block handle,
-   not the keyboard, is the phone's menu key — the one copy split,
-   justified by input, as in the joyride.)
-3. **Delu asks in the margin.** One paragraph, two marks: your words
+   shown, not said. (Phone copy keeps the same words.)
+3. **It asks, you answer.** One paragraph, two marks: your words
    carry a pear fill, Delu's question hangs on a dashed underline with
    its card in the margin — kind label, one question, and the three
    action chips (Fair point, Dismiss, Argue back) drawn as they ship.
    Tapping Fair point in the sample ticks and closes the card, still
    inside the sample. Typeface tells you who is speaking (DESIGN.md
    §1): the question is sans, your text serif, even here.
-4. **Make it yours.** §4.
+4. **How it looks.** §4.
 
 There is no final "that's everything" screen. Screen 4's primary
 control, **Start writing**, is the ending.
@@ -258,7 +255,7 @@ same layout the shell already resolved, adding no threshold.
 | Form | Centred card, ≤ 720 px wide, pop shadow, radius 10–14 | Centred card, ≤ 640 px | Bottom sheet, top radius 22, max 92% of viewport height |
 | Screen 4 layout | Controls left, sample page right | Sample on top, controls below | Sample on top, controls below, sheet scrolls |
 | Controls | 28 px pointer height | 44 px touch rows | 48 px hit rows |
-| Key hints | Palette key via `shortcuts::hint` where shown | Same | None shown; tap wording (`+` chip, §3) |
+| Key hints | Palette key via `shortcuts::hint` where shown | Same | None shown; tap wording (§3) |
 | Back | Esc closes (skip semantics) | Esc | System Back closes, same semantics |
 
 Screens 1–3 previews centre under the title at every width; only
