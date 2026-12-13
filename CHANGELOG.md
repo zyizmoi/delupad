@@ -30,6 +30,16 @@ time. Please include it in every bug report.*
   (Lucide), replacing the previous licensed set.
 - **One-line install on the Mac.** Testers can install or update with a single
   command (below) that checks the download before installing it.
+- **New in empty folders.** Start a note straight from an empty folder.
+- **Command panel trigger.** A handy trigger opens the command panel.
+- **Connections settings.** Manage connections in Settings, with a screen to
+  search for and download what you need.
+- **Back to note.** Leave a side view and return to your note in one step.
+- **Appearance previews.** See appearance choices before you pick them.
+- **Linking and a tutorial note.** Link notes to each other more easily, and
+  find a short tutorial note to try it with.
+- **Neater segmented controls.** Segmented settings now sit evenly inset in
+  their tracks.
 
 ### How to install (Mac)
 
