@@ -1,3 +1,5 @@
+# shellcheck shell=sh
+# shellcheck disable=SC2034 # sourced config: both variables are read by the scripts that source this file
 # Template for the untracked release-feed config. Copy it to the repo root as
 # `.release-feed-local.sh` (git-ignored; never commit the copy):
 #
