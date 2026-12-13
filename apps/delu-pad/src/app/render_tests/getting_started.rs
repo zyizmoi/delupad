@@ -430,23 +430,74 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
         cx.debug_bounds("gs-next").is_some(),
         "the primary control is there"
     );
-    // Enter walks the screens; no folder choice gates Begin on screen 1.
+    // Real key dispatch, as the browser sends it: Enter on the focused primary walks
+    // the screens (no folder choice gates Begin on screen 1), and on screen 4 the
+    // focused Start writing button takes Enter itself.
     for expected in [1usize, 2, 3] {
-        ws.update_in(cx, |w, window, cx| {
-            assert!(w.gs_key("enter", window, cx), "Enter drives the card");
-        });
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
         assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), expected);
         draw(cx, &ws, (1440., 900.));
-        assert!(cx.debug_bounds("gs-card").is_some());
     }
-    // On screen 4 Enter belongs to a focused button; Start writing is activated as a
-    // button press is.
-    click(cx, "gs-next");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     assert!(
         !ws.read_with(cx, |w, _| w.getting_started.open),
-        "Start writing ends it"
+        "Enter on Start writing ends the flow"
     );
-    assert!(seen(), "completion writes seen");
+    assert!(seen(), "keyboard completion writes seen");
+
+    // Screen 4's controls from the keyboard: arrows move and pick in the segmented
+    // groups, Space works the switch, all with real key dispatch.
+    open_flow(&ws, cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    // Clicking a segment picks it but (by design, `focus::control`) does not take the
+    // focus; Tab does. Probe with Tab + Right until the arrow lands in the group:
+    // Right on the stops before it (close, buttons) does nothing on this screen.
+    ws.update(cx, |w, cx| w.gs_set_look(1, cx));
+    for _ in 0..10 {
+        cx.simulate_keystrokes("tab");
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        if crate::settings::prefs().appearance == "dark" {
+            break;
+        }
+    }
+    assert_eq!(
+        crate::settings::prefs().appearance,
+        "dark",
+        "Right in the group picks Dark"
+    );
+    cx.simulate_keystrokes("left");
+    cx.run_until_parked();
+    assert_eq!(
+        crate::settings::prefs().appearance,
+        "light",
+        "Left picks back"
+    );
+    // The fog switch: Tab on until Space toggles it (Space on a segment only re-picks
+    // it; the switch comes before the footer stops, so the probe stops there). GPUI
+    // activates a focused control on the key release, which the test platform's
+    // keystroke dispatch does not send, so release Space by hand after its press.
+    let before = crate::settings::paragraph_focus();
+    for _ in 0..10 {
+        cx.simulate_keystrokes("tab");
+        cx.simulate_keystrokes("space");
+        let keystroke = gpui::Keystroke::parse("space").expect("space parses");
+        cx.update(|window, cx| {
+            use gpui::InputEvent as _;
+            window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+        });
+        cx.run_until_parked();
+        if crate::settings::paragraph_focus() != before {
+            break;
+        }
+    }
+    assert_ne!(
+        crate::settings::paragraph_focus(),
+        before,
+        "Space on the focused switch toggles it"
+    );
     crate::design::motion::set_test_level(None);
 }
 
