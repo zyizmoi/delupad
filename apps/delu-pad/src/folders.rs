@@ -1099,6 +1099,32 @@ impl Workspace {
                                         })),
                                 )
                             })
+                            .when(
+                                page && crate::delu_mobile::metrics::current().phone(),
+                                |d| {
+                                    d.child(crate::design::MenuSeparator::new())
+                                        .child(
+                                            row("fr-view-grid", "view-grid", tr("宫格", "Grid"))
+                                                .checked(self.folder_page.grid)
+                                                .on_click(cx.listener(|w, _, _, cx| {
+                                                    w.row_menu = None;
+                                                    w.folder_page.grid = true;
+                                                    w.save_page_view(cx);
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            row("fr-view-list", "view-list", tr("列表", "List"))
+                                                .checked(!self.folder_page.grid)
+                                                .on_click(cx.listener(|w, _, _, cx| {
+                                                    w.row_menu = None;
+                                                    w.folder_page.grid = false;
+                                                    w.save_page_view(cx);
+                                                    cx.notify();
+                                                })),
+                                        )
+                                },
+                            )
                             .when(create, |d| {
                                 d.child(
                                     row("fr-new-doc", "doc", tr("新建文档", "New note")).on_click(

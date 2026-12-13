@@ -150,33 +150,38 @@ impl Workspace {
                         .into_any_element()
                 }
             });
-        let display = icon_btn(
-            "page-view",
-            if self.folder_page.grid {
-                "view-grid"
-            } else {
-                "view-list"
-            },
-        )
-        .relative()
-        .has_popup()
-        .selected(view_open)
-        .child(self.folder_page.track("page-view"))
-        .when(!view_open, |d| d.tip(tr("显示", "View"), None))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |w, _, _, cx| {
-                cx.stop_propagation();
-                w.folder_page.view_menu = !w.folder_page.view_menu;
-                cx.notify();
-            }),
-        )
-        .on_click(crate::design::focus::keyboard_click(cx.listener(
-            move |w, _, _, cx| {
-                w.folder_page.view_menu = !w.folder_page.view_menu;
-                cx.notify();
-            },
-        )));
+        // Below the batch-bar width the header drops this icon too: at phone widths the
+        // breadcrumb name wins the room (QA 45/46), and Grid/List move into the "…" menu
+        // (`folder_row_menu`), so nothing is lost.
+        let display = (main >= crate::delu_mobile::size_class::BATCH_BAR_MIN).then(|| {
+            icon_btn(
+                "page-view",
+                if self.folder_page.grid {
+                    "view-grid"
+                } else {
+                    "view-list"
+                },
+            )
+            .relative()
+            .has_popup()
+            .selected(view_open)
+            .child(self.folder_page.track("page-view"))
+            .when(!view_open, |d| d.tip(tr("显示", "View"), None))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |w, _, _, cx| {
+                    cx.stop_propagation();
+                    w.folder_page.view_menu = !w.folder_page.view_menu;
+                    cx.notify();
+                }),
+            )
+            .on_click(crate::design::focus::keyboard_click(cx.listener(
+                move |w, _, _, cx| {
+                    w.folder_page.view_menu = !w.folder_page.view_menu;
+                    cx.notify();
+                },
+            )))
+        });
         // the folder's "…": its sidebar row's menu (`folder_row_menu`), 批量管理 first
         let more = {
             let (id, open) = (
