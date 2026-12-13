@@ -339,6 +339,38 @@ impl Provider {
         }
     }
 
+    /// The picker menu for this provider: the curated models first, then the live
+    /// `/models` feed when it answered, then the bundled models.dev snapshot. Capped
+    /// so an aggregator's hundreds of models cannot flood the menu; the saved model
+    /// always survives the cap.
+    #[must_use]
+    pub fn effective_models(self, live: Option<&[String]>, saved: &str) -> Vec<String> {
+        let mut out: Vec<String> = self.models().iter().map(|s| (*s).to_owned()).collect();
+        let mut push = |id: &str| {
+            if !id.is_empty() && !out.iter().any(|x| x == id) {
+                out.push(id.to_owned());
+            }
+        };
+        if let Some(ids) = live {
+            for id in ids {
+                push(id);
+            }
+        }
+        let kind = self
+            .kind()
+            .or_else(|| self.proxy_for().and_then(|p| p.kind()));
+        if let Some(kind) = kind {
+            for model in delu_ai::bundled_catalogue(&kind) {
+                push(&model.id);
+            }
+        }
+        out.truncate(24);
+        if !saved.is_empty() && !out.iter().any(|x| x == saved) {
+            out.push(saved.to_owned());
+        }
+        out
+    }
+
     /// A model's name for people (the menu and the field); other ids show as they are.
     #[must_use]
     pub fn model_label(id: &str) -> &str {
@@ -725,6 +757,16 @@ impl ReaderPrefs {
             .find(|m| *m == self.model)
             .or_else(|| list.first().copied())
             .unwrap_or("")
+    }
+
+    /// The model in use from a picker list (`Provider::effective_models`): the saved one
+    /// when the list has it, else the list's first.
+    #[must_use]
+    pub fn model_in<'a>(&'a self, list: &'a [String]) -> &'a str {
+        if !self.model.is_empty() && list.iter().any(|m| m == &self.model) {
+            return &self.model;
+        }
+        list.first().map_or("", |s| s.as_str())
     }
 
     /// Changes provider; the model starts over at that provider's first.
@@ -1284,6 +1326,14 @@ fn uses_builtin_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
     secret_of(secrets, p).is_none() && builtin::present(p)
 }
 
+/// The live `/models` ids already fetched for `provider` this session, if any.
+fn live_models_for(cx: &App, provider: Provider) -> Option<Vec<String>> {
+    if !cx.has_global::<ReaderUi>() {
+        return None;
+    }
+    cx.global::<ReaderUi>().live_models.get(&provider).cloned()
+}
+
 /// What the reader should run on now: the saved provider and model, and its key from the store.
 /// The store is not touched for providers that need no key (the mock, local servers).
 pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
@@ -1295,9 +1345,10 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
         .then(|| resolve_key(&secrets(cx), p))
         .flatten();
     let chatgpt = p.caps().auth == Auth::SignIn && signin_account(&secrets(cx)).is_some();
+    let list = p.effective_models(live_models_for(cx, p).as_deref(), &prefs.model);
     crate::delu_reader::provider::Choice {
         provider: p,
-        model: prefs.model().to_owned(),
+        model: prefs.model_in(&list).to_owned(),
         key,
         chatgpt,
         builtin_key,
@@ -1356,6 +1407,10 @@ pub(crate) struct ReaderUi {
     /// Why the last sign-in failed.
     signin_error: Option<String>,
     model_open: bool,
+    /// Live `/models` ids per provider, fetched on picker open (session-only).
+    live_models: std::collections::HashMap<Provider, Vec<String>>,
+    /// Providers whose live list is on its way.
+    live_pending: std::collections::HashSet<Provider>,
     /// The Delu page's Advanced disclosure is open (session-only, closed by
     /// default; ux-simplify slice 10). Tier 1 stays on screen either way.
     advanced_open: bool,
@@ -1536,6 +1591,8 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         signin_error: None,
         model_open: false,
         advanced_open: false,
+        live_models: std::collections::HashMap::new(),
+        live_pending: std::collections::HashSet::new(),
         model_bounds: Default::default(),
         _sub: sub,
     });
@@ -3043,11 +3100,56 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Fetches the provider's live model list once per session, when the picker opens
+    /// (F16): one GET to the picked provider with the saved key, no note text. Failure
+    /// leaves the bundled snapshot standing.
+    fn reader_fetch_models(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        if provider.is_dev_proxy() {
+            return;
+        }
+        let Some(kind) = provider.kind() else {
+            return;
+        };
+        if matches!(kind, delu_ai::ProviderKind::OpenAiChatGpt) {
+            return;
+        }
+        {
+            let ui = cx.global_mut::<ReaderUi>();
+            if ui.live_models.contains_key(&provider) || !ui.live_pending.insert(provider) {
+                return;
+            }
+        }
+        let choice = reader_choice(cx);
+        let needs_key = matches!(provider.caps().auth, Auth::ApiKey);
+        if needs_key && (choice.provider != provider || choice.key.is_none()) {
+            cx.global_mut::<ReaderUi>().live_pending.remove(&provider);
+            return;
+        }
+        let mut auth = delu_llm::Auth::default();
+        auth.api_key = choice.key;
+        let config =
+            delu_ai::ProviderConfig::new(kind, provider.models().first().copied().unwrap_or(""));
+        let http = crate::delu_egress::models_http();
+        cx.spawn(async move |this, cx| {
+            let result = delu_llm::list_models(&*http, &config, &auth).await;
+            let _ = this.update(cx, |_, cx| {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.live_pending.remove(&provider);
+                if let Ok(ids) = result {
+                    ui.live_models.insert(provider, ids);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn model_field(&self, prefs: &ReaderPrefs, open: bool, cx: &mut Context<Self>) -> AnyElement {
         use crate::design::{MenuItem, Popover};
         let provider = prefs.provider;
-        let list = provider.models();
-        let current = prefs.model();
+        let list =
+            provider.effective_models(live_models_for(cx, provider).as_deref(), &prefs.model);
+        let current = prefs.model_in(&list).to_owned();
         let bounds = cx.global::<ReaderUi>().model_bounds.clone();
         let record = bounds.clone();
         let face = input_face("reader-model")
@@ -3056,9 +3158,9 @@ impl Workspace {
             .child(div().flex_1().min_w_0().child(if current.is_empty() {
                 "No models yet".to_owned()
             } else if provider == Provider::Mock {
-                format!("{} \u{b7} Default", Provider::model_label(current))
+                format!("{} \u{b7} Default", Provider::model_label(&current))
             } else {
-                Provider::model_label(current).to_owned()
+                Provider::model_label(&current).to_owned()
             }))
             .child(glyph("chevron-down", 16., ink(Token::Ink3)))
             .child(
@@ -3066,9 +3168,12 @@ impl Workspace {
                     .absolute()
                     .inset_0(),
             )
-            .on_click(cx.listener(|_, _, _, cx| {
+            .on_click(cx.listener(move |w, _, _, cx| {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.model_open = !ui.model_open;
+                if ui.model_open {
+                    w.reader_fetch_models(provider, cx);
+                }
                 cx.notify();
             }));
         let menu = bounds.get().filter(|_| open && !list.is_empty()).map(|at| {
@@ -3083,15 +3188,16 @@ impl Workspace {
                 // the field toggles the menu itself
                 .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
                 .keyboard(crate::docmenu::on_ws(cx, close));
-            for &m in list {
+            for m in list {
+                let note = provider.model_note(&m);
                 let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
-                    .label(Provider::model_label(m).to_owned())
+                    .label(Provider::model_label(&m).to_owned())
                     .checked(m == current)
                     .on_click(cx.listener(move |w, _, _, cx| {
                         cx.global_mut::<ReaderUi>().model_open = false;
-                        w.set_pref(|p| p.reader.model = m.to_owned(), cx);
+                        w.set_pref(|p| p.reader.model = m.clone(), cx);
                     }));
-                if let Some(n) = provider.model_note(m) {
+                if let Some(n) = note {
                     item = item.description(n);
                 }
                 menu = menu.child(item);

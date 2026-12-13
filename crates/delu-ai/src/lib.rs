@@ -35,6 +35,7 @@
 )]
 
 mod cards;
+mod catalogue;
 mod client;
 mod cost;
 mod engine;
@@ -53,6 +54,7 @@ mod usage;
 mod voice;
 
 pub use cards::{CardStream, wrap_card};
+pub use catalogue::{CatalogueModel, bundled_catalogue};
 pub use client::{
     CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message,
     ModelRef, Part, ProviderKind, Role, SessionKey, SessionKeyError, StreamEvent, StreamSink,

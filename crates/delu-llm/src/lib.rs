@@ -32,6 +32,7 @@ mod factory;
 mod fetch_http;
 #[cfg(not(target_family = "wasm"))]
 mod http_port;
+mod models;
 mod plan;
 mod transport;
 mod usage;
@@ -54,6 +55,7 @@ pub use factory::{
 pub use fetch_http::FetchHttp;
 #[cfg(not(target_family = "wasm"))]
 pub use http_port::NativeHttp;
+pub use models::list_models;
 
 /// Per-call timeout. (Not on wasm: tokio has no timer in the browser; the page's `fetch` and the
 /// user's cancel button are the limits there.)
