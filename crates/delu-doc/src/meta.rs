@@ -1638,12 +1638,15 @@ pub(super) fn retire(
     gone: &str,
     warnings: &mut Vec<String>,
 ) -> Result<Merged> {
-    anyhow::ensure!(gone != me.id, "The current device can't be removed");
+    anyhow::ensure!(
+        gone != me.id,
+        crate::model::tr("不能移除当前设备", "The current device can't be removed")
+    );
     let all = load(root, &me.id, warnings);
     let files = device_files(root);
     anyhow::ensure!(
         files.iter().any(|(_, f)| f.device.id == gone),
-        "No such device"
+        crate::model::tr("没有这台设备", "No such device")
     );
     // Every file but `gone`'s, as `load` reads them (this device's own may come from its `.bak`).
     let mine = own_items(root, &me.id, warnings);

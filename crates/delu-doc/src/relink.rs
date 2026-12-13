@@ -940,8 +940,11 @@ impl Store {
         #[cfg(unix)]
         for dir in &prog.synced {
             if let Err(e) = crate::vfs::File::open(dir).and_then(|f| f.sync_all()) {
-                self.warnings
-                    .push(format!("The folder could not be synced: {e}"));
+                self.warnings.push(crate::localized_format!(
+                    "未能同步文件夹：{}",
+                    "The folder could not be synced: {}",
+                    e
+                ));
             }
         }
         if prog.kept {

@@ -8332,7 +8332,10 @@ impl Core {
             let n = blocks.len();
             blocks.retain(|b| !matches!(b.kind, BlockKind::Table(_)));
             if blocks.len() < n {
-                self.notice = Some("Tables can't be pasted here");
+                self.notice = Some(crate::model::tr(
+                    "当前位置不支持粘贴表格",
+                    "Tables can't be pasted here",
+                ));
             }
             if blocks.is_empty() {
                 return None;

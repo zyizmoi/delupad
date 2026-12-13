@@ -192,15 +192,21 @@ impl Store {
             let exists = self.index_has(&c.id);
             anyhow::ensure!(
                 exists == from.is_some(),
-                "The file changed, so nothing was undone or redone: {}",
-                c.id
+                crate::localized_format!(
+                    "文件状态已改变，未执行撤销或重做：{}",
+                    "The file changed, so nothing was undone or redone: {}",
+                    c.id
+                )
             );
             if let Some(expected) = from {
                 let m = &self.index[&c.id];
                 if to.as_ref().is_none_or(|t| t.place() != expected.place()) {
                     anyhow::ensure!(
                         (&m.parent, m.order, m.top_order) == expected.place(),
-                        "The file's position has changed; refresh first"
+                        crate::model::tr(
+                            "文件位置已被其他操作改变，请先刷新",
+                            "The file's position has changed; refresh first"
+                        )
                     );
                 }
                 if let Some(target) = to
@@ -213,7 +219,10 @@ impl Store {
                     };
                     anyhow::ensure!(
                         title == expected.title,
-                        "The title has changed; the new title was not written"
+                        crate::model::tr(
+                            "标题已被其他操作改变，未覆盖新标题",
+                            "The title has changed; the new title was not written"
+                        )
                     );
                 }
             }
@@ -222,7 +231,10 @@ impl Store {
                     anyhow::ensure!(
                         !self.trash.contains_key(&c.id)
                             && !self.trash_path(&c.id).fs_try_exists()?,
-                        "The Trash has a conflict; nothing was overwritten"
+                        crate::model::tr(
+                            "回收站存在冲突，未覆盖",
+                            "The Trash has a conflict; nothing was overwritten"
+                        )
                     );
                     projected.remove(&c.id);
                 }
@@ -230,10 +242,13 @@ impl Store {
                     let saved = self
                         .trash
                         .get(&c.id)
-                        .ok_or_else(|| anyhow::anyhow!("The restored content is no longer in the Trash, so it can't be redone or undone"))?;
+                        .ok_or_else(|| anyhow::anyhow!(crate::model::tr("恢复内容已不在回收站，无法重做或撤销", "The restored content is no longer in the Trash, so it can't be redone or undone")))?;
                     anyhow::ensure!(
                         target.folder || self.trash_path(&c.id).fs_is_file(),
-                        "The restored content is no longer in the Trash, so it can't be redone or undone"
+                        crate::model::tr(
+                            "恢复内容已不在回收站，无法重做或撤销",
+                            "The restored content is no longer in the Trash, so it can't be redone or undone"
+                        )
                     );
                     let mut meta = saved.meta.clone();
                     meta.parent = target.parent.clone();
@@ -262,7 +277,10 @@ impl Store {
                     .iter()
                     .any(|(id, m)| m.parent.as_deref() == Some(&c.id)
                         && !deleted.contains(id.as_str())),
-                "The folder has newer content, so creating it can't be undone"
+                crate::model::tr(
+                    "文件夹里有后来新增的内容，不能撤销创建",
+                    "The folder has newer content, so creating it can't be undone"
+                )
             );
         }
         // Validate what this gesture moves before touching files (including
@@ -276,14 +294,18 @@ impl Store {
             let mut seen = HashSet::from([id.as_str()]);
             let mut parent = meta.parent.as_deref();
             while let Some(p) = parent {
-                anyhow::ensure!(seen.insert(p), "The target hierarchy contains a cycle");
+                anyhow::ensure!(
+                    seen.insert(p),
+                    crate::model::tr("目标层级包含循环", "The target hierarchy contains a cycle")
+                );
                 let m = projected
                     .get(p)
                     .filter(|m| m.folder.is_some())
                     .ok_or_else(|| {
-                        anyhow::anyhow!(
+                        anyhow::anyhow!(crate::model::tr(
+                            "原文件夹已不存在，未改变层级",
                             "The original folder no longer exists; the hierarchy was not changed"
-                        )
+                        ))
                     })?;
                 parent = m.parent.as_deref();
             }
@@ -383,6 +405,12 @@ impl Store {
             self.parsed.remove(&c.id);
             self.loaded.borrow_mut().remove(&c.id);
         }
-        result.map_err(|e| anyhow::anyhow!("{e}; the finished part stays in the library"))
+        result.map_err(|e| {
+            anyhow::anyhow!(crate::localized_format!(
+                "{}；已完成的部分保留在文档库",
+                "{}; the finished part stays in the library",
+                e
+            ))
+        })
     }
 }

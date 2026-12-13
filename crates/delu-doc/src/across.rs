@@ -164,7 +164,10 @@ impl Store {
         parent: Option<&str>,
         place: Place,
     ) -> Result<()> {
-        anyhow::ensure!(self.top_dir != to.top_dir, "Already in this folder");
+        anyhow::ensure!(
+            self.top_dir != to.top_dir,
+            crate::model::tr("已在这个文件夹里", "Already in this folder")
+        );
         // Two libraries locked in one order on every computer and window, so two moves the other way never wait on each other.
         let (_a, _b) = if self.top_dir < to.top_dir {
             let a = self.begin_write()?;
@@ -175,13 +178,25 @@ impl Store {
         };
         anyhow::ensure!(
             !self.flat && !to.flat,
-            "Move the library to real folders first"
+            crate::model::tr(
+                "旧格式的文档库没有真实文件夹",
+                "Move the library to real folders first"
+            )
         );
-        anyhow::ensure!(self.index_has(id), "This page or folder is no longer here");
+        anyhow::ensure!(
+            self.index_has(id),
+            crate::model::tr(
+                "文档或文件夹不存在",
+                "This page or folder is no longer here"
+            )
+        );
         let m = self.index[id].clone();
         anyhow::ensure!(
             !m.local(),
-            "A file opened on its own is copied into a folder, not moved"
+            crate::model::tr(
+                "单独打开的文件只能复制进文件夹",
+                "A file opened on its own is copied into a folder, not moved"
+            )
         );
         to.validate_folder(None, parent)?;
         if let Place::Before(Some(anchor)) = &place {
@@ -190,7 +205,7 @@ impl Store {
                     .get(anchor)
                     .is_some_and(|m| m.parent.as_deref() == parent)
                     && to.index_has(anchor),
-                "The folder changed. Try again."
+                crate::model::tr("目标位置已改变，请重试", "The folder changed. Try again.")
             );
         }
         // Nested top-level folders (one inside the other) share their files: where it would go
@@ -214,11 +229,14 @@ impl Store {
         );
         anyhow::ensure!(
             here != there || here.as_os_str().is_empty(),
-            "Already in this folder"
+            crate::model::tr("已在这个文件夹里", "Already in this folder")
         );
         anyhow::ensure!(
             m.folder.is_none() || !there.starts_with(here.join(base_name(&m.rel))),
-            "A folder can't move into itself or a folder inside it"
+            crate::model::tr(
+                "不能移动到自身或后代文件夹中",
+                "A folder can't move into itself or a folder inside it"
+            )
         );
         self.clear_moving();
         to.clear_moving();
@@ -234,7 +252,10 @@ impl Store {
             .collect();
         anyhow::ensure!(
             ids.iter().all(|k| !to.index.contains_key(k)),
-            "That folder already has a page with this ID"
+            crate::model::tr(
+                "目标文件夹里已有相同编号的文档",
+                "That folder already has a page with this ID"
+            )
         );
         let rel = to.rel_for(&m, parent);
         let new_rel: HashMap<String, String> = ids
@@ -450,7 +471,11 @@ impl Store {
             }
             anyhow::ensure!(
                 dest.fs_symlink_metadata().is_err(),
-                "A file with this name is already there: {rel}"
+                crate::localized_format!(
+                    "已存在同名文件：{}",
+                    "A file with this name is already there: {}",
+                    rel
+                )
             );
             if !same_disk {
                 stage(&staged)?;

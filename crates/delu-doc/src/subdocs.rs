@@ -127,7 +127,7 @@ impl Store {
     pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> {
         anyhow::ensure!(
             self.can_have_children(id),
-            "A sub-note can't be created here"
+            crate::model::tr("不能在这里新建子文档", "A sub-note can't be created here")
         );
         let folder = match self.index.get(id) {
             Some(m) if m.folder.is_some() => id.to_string(),
@@ -148,7 +148,9 @@ impl Store {
             .get(id)
             .filter(|m| m.folder.is_none() && !m.local() && !m.markdown && m.kind.is_doc())
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("The note does not exist"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!(crate::model::tr("文档不存在", "The note does not exist"))
+            })?;
         let previous = self.index.clone();
         let dir = parent_rel(&m.rel).to_string();
         let name = self.free_name(&dir, stem_of(base_name(&m.rel)), None, None);

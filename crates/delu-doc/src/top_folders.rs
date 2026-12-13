@@ -85,9 +85,29 @@ pub enum AddError {
 impl std::fmt::Display for AddError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AddError::Open(_) => write!(f, "This folder is already open"),
-            AddError::TooBroad => write!(f, "Add folders such as Documents or Desktop separately"),
-            AddError::System => write!(f, "Add the folder that holds your notes"),
+            AddError::Open(_) => write!(
+                f,
+                "{}",
+                crate::model::tr("这个文件夹已经打开", "This folder is already open")
+            ),
+            AddError::TooBroad => {
+                write!(
+                    f,
+                    "{}",
+                    crate::model::tr(
+                        "请分别添加文稿、桌面等文件夹",
+                        "Add folders such as Documents or Desktop separately"
+                    )
+                )
+            }
+            AddError::System => write!(
+                f,
+                "{}",
+                crate::model::tr(
+                    "请添加存放笔记的文件夹",
+                    "Add the folder that holds your notes"
+                )
+            ),
             AddError::Other(e) => write!(f, "{e}"),
         }
     }
