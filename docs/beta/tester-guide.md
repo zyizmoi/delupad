@@ -5,9 +5,10 @@ Windows is paused for this round. The builds are unsigned tester builds
 (ad-hoc signed on Mac, not notarized), so the first launch needs one extra
 click — that is expected, and it is the only unusual step.
 
-Your build stamp looks like `0.1.0-beta+20261213T0602Z.c688364` (version,
-build time, commit), with the `beta` marker every beta build carries. You
-will find it in **Settings → About**. Please include it in every bug report.
+Your build stamp looks like `0.2.0-beta.1+20261213T0602Z` (a numbered beta
+release: version, build time; a build straight from the tree also carries
+the commit). You will find it in **Settings → About**. Please include it in
+every bug report.
 
 ## Before you start
 
@@ -18,19 +19,21 @@ will find it in **Settings → About**. Please include it in every bug report.
 
 ## Getting a newer build
 
-There is no in-app updater in this beta, and no download page yet: until the
-beta channel feed exists, new builds arrive the same way this one did —
-sent by the person running the beta, by the same message or shared folder.
-Beta builds carry a `beta` marker in their build stamp (for example
-`0.1.0-beta+20261213T0602Z.c688364`; numbered beta releases look like
-`0.2.0-beta.1`, `0.2.0-beta.2`, and so on). To update: check the stamp in
-**Settings → About**, then replace the app in Applications with the new one
-(Mac), or replace the AppImage file and make it executable again (Linux).
+Beta builds are numbered releases on the beta channel — the closed-beta
+channel in the versioning scheme (`0.2.0-beta.1`, `0.2.0-beta.2`, and so
+on) — hosted through the release feed once a build is posted there. There
+is no in-app updater in this beta, so until a build appears on the feed,
+the person running the beta sends it directly, by the same message or
+shared folder as this one. Builds made straight from the tree, like the
+ad-hoc packages behind this guide, carry a `beta` marker in the stamp
+(for example `0.1.0-beta+20261213T0602Z.<commit>`). To update: check the
+stamp in **Settings → About**, then replace the app in Applications with
+the new one (Mac), or replace the AppImage file and make it executable
+again (Linux).
 
 ## Install on macOS (unsigned .dmg)
 
-1. Open the `.dmg` and drag the app into **Applications**. (In this build the
-   app file still reads `Delu Pad.app`; the app itself is Delupad.) The
+1. Open the `.dmg` and drag **Delupad** into **Applications**. The
    download's file name says which arch it is: `macos-arm64` for Apple
    silicon, `macos-x86_64` for Intel Macs.
 2. Try to open Delupad once (double-click it in Applications). macOS will
