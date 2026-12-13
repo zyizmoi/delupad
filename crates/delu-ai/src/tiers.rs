@@ -389,6 +389,31 @@ mod tests {
     }
 
     #[test]
+    fn opencode_picked_model_stands_and_go_only_never_reads() {
+        let k = ProviderKind::OpenCode;
+        // A picked paid model stands as picked (no tier override).
+        assert!(
+            k.tier_model_for(ModelTier::Light, "deepseek-v4.1-flash", false)
+                .is_none()
+        );
+        // A Go-plan-only pick falls back to the paid default for reads.
+        let go = k
+            .tier_model_for(ModelTier::Light, "hy4-flash", false)
+            .unwrap();
+        assert_eq!(go.model, "deepseek-v4.1-flash");
+        // The built-in alpha key always runs Ember at high; decisions ride Jev.
+        let muse = k
+            .tier_model_for(ModelTier::Heavy, "deepseek-v4.1-flash", true)
+            .unwrap();
+        assert_eq!(
+            (muse.model, muse.thinking),
+            ("muse-ember-1.1-free", Thinking::High)
+        );
+        let decision = k.tier_model_for(ModelTier::Decision, "", false).unwrap();
+        assert_eq!(decision.model, crate::jev::DEFAULT_MODEL);
+    }
+
+    #[test]
     fn effort_follows_the_listed_efforts() {
         assert_eq!(
             wire_effort("deepseek-v4.1-flash", Thinking::High),

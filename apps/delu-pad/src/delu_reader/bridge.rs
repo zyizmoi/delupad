@@ -270,6 +270,7 @@ impl Bridge {
                 model: "mock".into(),
                 key: None,
                 chatgpt: false,
+                chatgpt_free: false,
                 builtin_key: false,
             },
             None,

@@ -42,6 +42,10 @@ pub enum Provider {
     OpenRouter,
     /// OpenCode Go (opt-in, with a warning about its terms).
     OpenCodeGo,
+    /// OpenCode: the user's own Console API key (`oc_sk_…`); one option, model list read
+    /// from the key. In internal alpha builds it arrives connected with the owner's
+    /// built-in Go key instead (see [`builtin`]).
+    OpenCode,
     /// The Vercel AI Gateway.
     VercelGateway,
     /// A local Ollama server.
@@ -107,7 +111,7 @@ pub struct Caps {
 impl Provider {
     /// Every provider, in list order.
     #[cfg(not(feature = "dev-proxy"))]
-    pub const ALL: [Provider; 11] = [
+    pub const ALL: [Provider; 12] = [
         Provider::Mock,
         Provider::Anthropic,
         Provider::OpenAi,
@@ -115,13 +119,14 @@ impl Provider {
         Provider::Google,
         Provider::OpenRouter,
         Provider::OpenCodeGo,
+        Provider::OpenCode,
         Provider::VercelGateway,
         Provider::Ollama,
         Provider::LmStudio,
         Provider::LocalFake,
     ];
     #[cfg(feature = "dev-proxy")]
-    pub const ALL: [Provider; 16] = [
+    pub const ALL: [Provider; 17] = [
         Provider::Mock,
         Provider::Anthropic,
         Provider::OpenAi,
@@ -129,6 +134,7 @@ impl Provider {
         Provider::Google,
         Provider::OpenRouter,
         Provider::OpenCodeGo,
+        Provider::OpenCode,
         Provider::VercelGateway,
         Provider::Ollama,
         Provider::LmStudio,
@@ -147,10 +153,11 @@ impl Provider {
             Provider::Mock => "Sample notes",
             Provider::Anthropic => "Anthropic",
             Provider::OpenAi => "OpenAI",
-            Provider::ChatGpt => "ChatGPT subscription",
+            Provider::ChatGpt => "ChatGPT",
             Provider::Google => "Google",
             Provider::OpenRouter => "OpenRouter",
             Provider::OpenCodeGo => "OpenCode Go",
+            Provider::OpenCode => "OpenCode",
             Provider::VercelGateway => "Vercel AI Gateway",
             Provider::Ollama => "Ollama",
             Provider::LmStudio => "LM Studio",
@@ -179,6 +186,7 @@ impl Provider {
             Provider::Google => "G",
             Provider::OpenRouter => "R",
             Provider::OpenCodeGo => "Oc",
+            Provider::OpenCode => "Oc",
             Provider::VercelGateway => "V",
             Provider::Ollama => "L",
             Provider::LmStudio => "S",
@@ -239,6 +247,7 @@ impl Provider {
             Provider::Google => K::Google,
             Provider::OpenRouter => K::OpenRouter,
             Provider::OpenCodeGo => K::OpenCodeGo,
+            Provider::OpenCode => K::OpenCode,
             Provider::VercelGateway => K::VercelAiGateway,
             Provider::Ollama => K::Ollama,
             Provider::LmStudio => K::LmStudio,
@@ -280,17 +289,47 @@ impl Provider {
         self.caps().runs == Where::Everywhere || !cfg!(target_family = "wasm")
     }
 
-    /// The providers this build lists: the ones that cannot run here are hidden, and the dev
-    /// fake server is hidden unless `dev` (see [`dev_options`]). The "via dev proxy" entries are
-    /// listed under the dev options on every platform: the web build has no keychain of its
-    /// own, and a native VM guest reaches the proxy with no key ever entering the guest
-    /// (docs/development/vm-testing.md). A build without the `dev-proxy` feature has no such
-    /// variants and `dev_options` is false there, so a saved dev-proxy choice read by a
-    /// release build still runs as the mock (X05-03).
+    /// The providers this build lists, in order: the three ways to connect (ChatGPT,
+    /// OpenAI, OpenCode), each only where it can run here (ChatGPT is hidden on the web
+    /// build; OpenCode is hidden there until its inference CORS check passes), then the
+    /// dev-only rows under the dev options (see [`dev_options`]). Every other provider
+    /// is hidden from the list for now; its code, key and tests stay, and a saved hidden
+    /// provider still appears as one extra row on the page (see `saved_hidden_row`), so
+    /// existing libraries keep reading. The "via dev proxy" entries are listed under the
+    /// dev options on every platform: the web build has no keychain of its own, and a
+    /// native VM guest reaches the proxy with no key ever entering the guest
+    /// (docs/development/vm-testing.md). A build without the `dev-proxy` feature has no
+    /// such variants and `dev_options` is false there, so a saved dev-proxy choice read
+    /// by a release build still runs as the mock (X05-03).
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
-        Provider::ALL.into_iter().filter(move |p| {
-            p.available() && (dev || *p != Provider::LocalFake) && (!p.is_dev_proxy() || dev)
-        })
+        const SHOWN: [Provider; 3] = [Provider::ChatGpt, Provider::OpenAi, Provider::OpenCode];
+        SHOWN
+            .into_iter()
+            .filter(|p| p.available())
+            .chain(Provider::ALL.into_iter().filter(move |p| {
+                dev && p.available() && (*p == Provider::LocalFake || p.is_dev_proxy())
+            }))
+    }
+
+    /// The extra row for a saved provider the list hides: a library saved on a hidden
+    /// provider keeps reading with it, and its row still appears after the three so the
+    /// user can see what is connected and switch away deliberately. `None` when there is
+    /// no selection (the mock), when the saved provider is already listed, when it cannot
+    /// run in this build (ChatGPT on the web stays hidden), or when it is a dev-only row
+    /// outside the dev options.
+    #[must_use]
+    pub fn saved_hidden_row(prefs: &ReaderPrefs, listed: &[Provider]) -> Option<Provider> {
+        let p = prefs.provider;
+        let dev_only = p == Provider::LocalFake || p.is_dev_proxy();
+        if p == Provider::Mock
+            || listed.contains(&p)
+            || !p.available()
+            || (dev_only && !dev_options(prefs))
+        {
+            None
+        } else {
+            Some(p)
+        }
     }
 
     /// Local servers need no key.
@@ -320,6 +359,11 @@ impl Provider {
             Provider::OpenRouter => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
             // Both answer the light tier; the heavy and decision tiers are fixed (`delu_ai::tiers`).
             Provider::OpenCodeGo => &[delu_ai::GO_LIGHT_MODEL, delu_ai::GO_HY4_MODEL],
+            Provider::OpenCode => &[
+                delu_ai::OPENCODE_DEFAULT_MODEL,
+                delu_ai::OPENCODE_FREE_FLASH_MODEL,
+                delu_ai::OPENCODE_PAID_FALLBACK_MODEL,
+            ],
             Provider::VercelGateway => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
             Provider::Ollama => &["llama3.1:8b", "qwen2.5:7b", "mistral:7b"],
             Provider::LmStudio => &[],
@@ -379,13 +423,21 @@ impl Provider {
             delu_ai::GO_HEAVY_MODEL => "DeepSeek V4.1 Flash",
             delu_ai::GO_HY4_MODEL => "Hy4 Flash",
             delu_ai::GO_DECISION_MODEL => "Jev 1.14",
+            delu_ai::OPENCODE_DEFAULT_MODEL => "Muse Ember 1.1 Free",
+            delu_ai::OPENCODE_FREE_FLASH_MODEL => "DeepSeek V4.1 Flash Free",
+            "gpt-6.1-terra" => "GPT-6.1 Terra",
             _ => id,
         }
     }
 
     /// OpenCode Go, direct or through the dev proxy: the providers with a tier map.
     fn is_go(self) -> bool {
-        self.models().contains(&delu_ai::GO_LIGHT_MODEL)
+        match self {
+            Provider::OpenCodeGo => true,
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenCodeGo => true,
+            _ => false,
+        }
     }
 
     /// A short line under a model in the menu: which jobs it answers.
@@ -413,6 +465,7 @@ impl Provider {
             Provider::Google => "reader.google",
             Provider::OpenRouter => "reader.openrouter",
             Provider::OpenCodeGo => "reader.opencode-go",
+            Provider::OpenCode => "reader.opencode",
             Provider::VercelGateway => "reader.vercel-ai-gateway",
             Provider::Ollama => "reader.ollama",
             Provider::LmStudio => "reader.lm-studio",
@@ -446,6 +499,7 @@ impl Provider {
             Provider::Google => "generativelanguage.googleapis.com",
             Provider::OpenRouter => "openrouter.ai",
             Provider::OpenCodeGo => "opencode.ai",
+            Provider::OpenCode => "opencode.ai",
             Provider::VercelGateway => "ai-gateway.vercel.sh",
             Provider::Mock | Provider::Ollama | Provider::LmStudio | Provider::LocalFake => "",
             #[cfg(feature = "dev-proxy")]
@@ -482,7 +536,10 @@ impl Provider {
         }
         if !matches!(
             self,
-            Provider::OpenRouter | Provider::VercelGateway | Provider::OpenCodeGo
+            Provider::OpenRouter
+                | Provider::VercelGateway
+                | Provider::OpenCodeGo
+                | Provider::OpenCode
         ) {
             return None;
         }
@@ -495,6 +552,13 @@ impl Provider {
         }
         if self == Provider::OpenCodeGo {
             return Some("OpenCode Go passes the request to its model provider.".to_owned());
+        }
+        if self == Provider::OpenCode {
+            let vendor = vendor_name(model).map_or_else(
+                || "the maker of the model you pick".to_owned(),
+                |v| v.to_owned(),
+            );
+            return Some(format!("OpenCode passes the request to {vendor}."));
         }
         let vendor = vendor_name(model).map_or_else(
             || "the maker of the model you pick".to_owned(),
@@ -687,6 +751,10 @@ pub struct ReaderPrefs {
     pub kinds: [bool; 5],
     /// True while the user accepted the OpenCode Go terms warning.
     pub opencode_terms: bool,
+    /// ChatGPT accounts that have seen the first-use "You're using your ChatGPT plan"
+    /// confirmation (by account name), so it shows once per signed-in account.
+    #[serde(default)]
+    pub chatgpt_confirmed: Vec<String>,
     /// The consent sheet's answer, asked once ever for this library (ux-simplify slice 13):
     /// switching provider or note, or crossing the daily cap, never re-asks. Stored with the
     /// other local preferences; removing a key or “Forget consent” clears it.
@@ -720,6 +788,7 @@ impl Default for ReaderPrefs {
             max_notes: 3,
             kinds: [true; 5],
             opencode_terms: false,
+            chatgpt_confirmed: Vec::new(),
             consent_once: false,
             confirmed: Vec::new(),
             daily_cap_cents: 100,
@@ -822,6 +891,19 @@ impl ReaderPrefs {
     /// Records the sheet's answer.
     pub fn confirm(&mut self) {
         self.consent_once = true;
+    }
+
+    /// Whether `account` has seen the ChatGPT first-use confirmation.
+    #[must_use]
+    pub fn chatgpt_plan_confirmed(&self, account: &str) -> bool {
+        self.chatgpt_confirmed.iter().any(|a| a == account)
+    }
+
+    /// Records the ChatGPT first-use confirmation for `account` (once per account).
+    pub fn confirm_chatgpt_plan(&mut self, account: &str) {
+        if !self.chatgpt_plan_confirmed(account) {
+            self.chatgpt_confirmed.push(account.to_owned());
+        }
     }
 
     /// The key was removed, or the user asked to answer again: the sheet returns.
@@ -1158,7 +1240,7 @@ pub(crate) mod builtin {
             return "Built into this personal build";
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
-        if chain::present(p) {
+        if chain::present(p) || (p == Provider::OpenCode && chain::present(Provider::OpenCodeGo)) {
             return "From dev keychain";
         }
         ""
@@ -1167,8 +1249,11 @@ pub(crate) mod builtin {
     /// Whether the baked key belongs to this provider.
     #[cfg(feature = "personal")]
     fn personal(p: Provider) -> bool {
-        p.kind()
-            .is_some_and(|k| delu_llm::credential_id(&k) == personal_key::PROVIDER_ID)
+        let belongs = |q: Provider| {
+            q.kind()
+                .is_some_and(|k| delu_llm::credential_id(&k) == personal_key::PROVIDER_ID)
+        };
+        belongs(p) || (p == Provider::OpenCode && belongs(Provider::OpenCodeGo))
     }
 
     /// Whether a built-in key exists for `p`. Reading a personal key costs nothing.
@@ -1178,7 +1263,11 @@ pub(crate) mod builtin {
             return true;
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
-        return chain::present(p);
+        {
+            // The alpha built-in form runs on the owner's Go key (`opencode-go`).
+            return chain::present(p)
+                || (p == Provider::OpenCode && chain::present(Provider::OpenCodeGo));
+        }
         #[cfg(not(all(feature = "dev-keys", debug_assertions)))]
         false
     }
@@ -1190,7 +1279,11 @@ pub(crate) mod builtin {
             return Some(delu_ports::SecretValue::new(personal_key::key()));
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
-        return chain::key(p);
+        {
+            return chain::key(p).or_else(|| {
+                (p == Provider::OpenCode).then(|| chain::key(Provider::OpenCodeGo))?
+            });
+        }
         #[cfg(not(all(feature = "dev-keys", debug_assertions)))]
         None
     }
@@ -1334,6 +1427,50 @@ fn live_models_for(cx: &App, provider: Provider) -> Option<Vec<String>> {
     cx.global::<ReaderUi>().live_models.get(&provider).cloned()
 }
 
+/// The OpenCode Go-list ids fetched this session, if any.
+fn live_go_models_for(cx: &App) -> Option<Vec<String>> {
+    if !cx.has_global::<ReaderUi>() {
+        return None;
+    }
+    cx.global::<ReaderUi>().live_go_models.clone()
+}
+
+/// The OpenCode free model this key could not use, if a read said so this session.
+pub(crate) fn opencode_unavailable_model(cx: &App) -> Option<String> {
+    if !cx.has_global::<ReaderUi>() {
+        return None;
+    }
+    cx.global::<ReaderUi>().opencode_unavailable.clone()
+}
+
+/// Records the Not available state for `model` (a free model this key cannot use), so
+/// the settings detail shows its card and tags the picker row. Called from the reader's
+/// trouble path when a read is refused for the picked free model.
+pub(crate) fn note_opencode_unavailable(cx: &mut App, model: String) {
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().opencode_unavailable = Some(model);
+    }
+}
+
+/// Clears the Not available state (the paid fallback was picked, or the key changed).
+pub(crate) fn clear_opencode_unavailable(cx: &mut App) {
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().opencode_unavailable = None;
+    }
+}
+
+/// Whether the signed-in ChatGPT account is a Free identity-only sign-in (no plan usage
+/// to share). Native only: the web build cannot sign in.
+pub(crate) fn chatgpt_plan_is_free(secrets: &Secrets) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    return crate::delu_reader::chatgpt::is_free_plan(secrets);
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = secrets;
+        false
+    }
+}
+
 /// What the reader should run on now: the saved provider and model, and its key from the store.
 /// The store is not touched for providers that need no key (the mock, local servers).
 pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
@@ -1344,13 +1481,17 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     let key = (p.caps().auth == Auth::ApiKey)
         .then(|| resolve_key(&secrets(cx), p))
         .flatten();
-    let chatgpt = p.caps().auth == Auth::SignIn && signin_account(&secrets(cx)).is_some();
+    let signed_in = p.caps().auth == Auth::SignIn && signin_account(&secrets(cx)).is_some();
+    // A Free identity-only sign-in has no plan usage: no plan request is ever attempted.
+    let chatgpt_free = signed_in && chatgpt_plan_is_free(&secrets(cx));
+    let chatgpt = signed_in && !chatgpt_free;
     let list = p.effective_models(live_models_for(cx, p).as_deref(), &prefs.model);
     crate::delu_reader::provider::Choice {
         provider: p,
         model: prefs.model_in(&list).to_owned(),
         key,
         chatgpt,
+        chatgpt_free,
         builtin_key,
     }
 }
@@ -1411,6 +1552,11 @@ pub(crate) struct ReaderUi {
     live_models: std::collections::HashMap<Provider, Vec<String>>,
     /// Providers whose live list is on its way.
     live_pending: std::collections::HashSet<Provider>,
+    /// OpenCode Go-list ids fetched with the Console list (session-only): a chat model
+    /// only there rides a Go plan and may serve decision calls only under a user's key.
+    live_go_models: Option<Vec<String>>,
+    /// The OpenCode free model this key could not use (Not available state, session-only).
+    opencode_unavailable: Option<String>,
     /// The Delu page's Advanced disclosure is open (session-only, closed by
     /// default; ux-simplify slice 10). Tier 1 stays on screen either way.
     advanced_open: bool,
@@ -1563,6 +1709,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
                 return;
             }
             if !text.is_empty() {
+                clear_opencode_unavailable(cx);
                 crate::delu_consent::key_saved(w, cx);
                 w.reader_apply_prefs(cx);
             }
@@ -1593,6 +1740,8 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         advanced_open: false,
         live_models: std::collections::HashMap::new(),
         live_pending: std::collections::HashSet::new(),
+        live_go_models: None,
+        opencode_unavailable: None,
         model_bounds: Default::default(),
         _sub: sub,
     });
@@ -1704,8 +1853,9 @@ pub(crate) fn kbd(text: impl Into<SharedString>) -> Div {
     .child(text.into())
 }
 
-fn button(id: &'static str, label: &'static str, h: f32) -> Stateful<Div> {
+fn button(id: &'static str, label: impl Into<SharedString>, h: f32) -> Stateful<Div> {
     let t = td();
+    let label: SharedString = label.into();
     div()
         .id(id)
         .flex_none()
@@ -1795,6 +1945,81 @@ fn input_face(id: &'static str) -> Stateful<Div> {
         .text_color(ink(Token::Ink))
 }
 
+/// Where a ChatGPT plan user manages plan usage (SIWC condition, spec §4.1).
+pub(crate) const MANAGE_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
+
+/// ChatGPT tier-1 privacy note (spec §4.1, `provider-terms.md` §14 consequence).
+pub(crate) const CHATGPT_PRIVACY_NOTE: &str = "On personal plans, OpenAI may use what you send to improve its models unless you turn that off in ChatGPT data controls. ChatGPT and API billing are separate.";
+/// OpenAI tier-1 privacy note (spec §4.2).
+pub(crate) const OPENAI_PRIVACY_NOTE: &str = "Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.";
+/// OpenCode tier-1 privacy note (spec §4.3, §8.4 shortened).
+pub(crate) const OPENCODE_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode and the model maker keep what you send depends on the model. Check the note beside each model.";
+
+/// The short per-provider privacy note shown under the connection control in tier 1.
+fn provider_privacy_note(p: Provider) -> Option<&'static str> {
+    match p {
+        Provider::ChatGpt => Some(CHATGPT_PRIVACY_NOTE),
+        Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
+        Provider::OpenCode => Some(OPENCODE_PRIVACY_NOTE),
+        _ => None,
+    }
+}
+
+/// The full per-provider privacy text for the More block. ChatGPT's is the §15.4 form;
+/// OpenCode's is the §8.4 paragraph updated to the one OpenCode option (spec §4.3).
+fn provider_privacy_full(p: Provider) -> Option<&'static str> {
+    match p {
+        Provider::ChatGpt => Some(
+            "Delupad talks to OpenAI directly from this device; your sign-in tokens stay in your device keychain and are never sent to us. Delupad never asks for your ChatGPT password.",
+        ),
+        Provider::OpenCode => Some(
+            "OpenCode \u{2014} you bring your own OpenCode Console API key. Delupad stores it in your device keychain and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes.",
+        ),
+        Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
+        _ => None,
+    }
+}
+
+/// The plan-limit fact (spec §4.1): rendered as this sentence, the Manage usage link,
+/// then "in ChatGPT settings."
+fn chatgpt_limit_copy() -> &'static str {
+    "ChatGPT plan limit reached."
+}
+
+/// The static model line for ChatGPT (spec §4.1): the plan indicator rides beside the
+/// model exactly while ChatGPT is chosen, connected and plan-eligible. A Free
+/// identity-only sign-in and every other provider show no indicator.
+fn chatgpt_model_line(provider: Provider, signed_in: bool, free: bool, label: &str) -> String {
+    if provider == Provider::ChatGpt && signed_in && !free {
+        format!("{label} \u{b7} Using ChatGPT plan")
+    } else {
+        label.to_owned()
+    }
+}
+
+/// Whether the OpenCode detail takes the alpha built-in form: only where the build
+/// supplies the owner's key. Beta and release builds never have it (their `builtin`
+/// stub always answers false), and the web build lists no OpenCode row to show it on.
+fn opencode_builtin_form(p: Provider, builtin_present: bool) -> bool {
+    p == Provider::OpenCode && builtin_present
+}
+
+/// Whether a failed OpenCode read (spec §4.3 Not available state) is the picked free
+/// model being refused for this key: a free model, an auth-shaped refusal.
+pub(crate) fn opencode_refused_free_model(provider: Provider, model: &str, why: &str) -> bool {
+    if provider != Provider::OpenCode {
+        return false;
+    }
+    let free =
+        model == delu_ai::OPENCODE_DEFAULT_MODEL || model == delu_ai::OPENCODE_FREE_FLASH_MODEL;
+    let w = why.to_ascii_lowercase();
+    free && (w.contains("auth")
+        || w.contains("403")
+        || w.contains("forbidden")
+        || w.contains("unavailable")
+        || w.contains("not available"))
+}
+
 /// A provider tile's descriptor (under its name) and state (at its right): the copy pass's
 /// four states. Sample notes needs no network, so it says so as a fact in the fixed
 /// vocabulary ("On this device, no network"), never as a fault; a ChatGPT sign-in is not a
@@ -1821,7 +2046,9 @@ fn provider_tile_copy(
                 first.to_owned()
             }
         }
-        Provider::ChatGpt => "Sign in with ChatGPT".into(),
+        Provider::ChatGpt => "Sign in with your ChatGPT plan".into(),
+        Provider::OpenAi if !keyed => "Your own API key".into(),
+        Provider::OpenCode if !keyed && !builtin::present(q) => "Your own Console key".into(),
         _ if keyed && !first.is_empty() => {
             if on {
                 model.to_owned()
@@ -1840,6 +2067,7 @@ fn provider_tile_copy(
         Provider::Ollama | Provider::LmStudio => "Not running",
         Provider::ChatGpt if signed_in => "Saved, not tested",
         Provider::ChatGpt => "Sign in",
+        Provider::OpenCode if builtin::present(q) => "Built in \u{b7} not tested",
         _ if builtin::present(q) => "Saved, not tested",
         _ if keyed => "Saved, not tested",
         _ => "No key yet",
@@ -2300,7 +2528,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The "Delu" page body.
+    /// The "Delu AI" page body.
     pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
@@ -2335,7 +2563,7 @@ impl Workspace {
                     .text_size(px(if compact { 26. } else { 28. }))
                     .line_height(px(if compact { 28.6 } else { 30.8 }))
                     .text_color(ink(Token::Ink))
-                    .child("Delu"),
+                    .child(crate::settings::Page::Reader.title_en()),
             )
             .child(
                 div()
@@ -2344,10 +2572,14 @@ impl Workspace {
                     .text_size(px(14.5))
                     .line_height(px(20.3))
                     .text_color(ink(Token::Ink2))
-                    .child("Reads your draft, writes only in the margin, never in your text."),
+                    .child("Delupad asks questions about your writing. It never writes for you."),
             );
         // touch layouts list the key providers first, as the design does; the mock and dev ones follow
         let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
+        // A saved hidden provider still shows its row after the three (spec §5).
+        if let Some(hidden) = Provider::saved_hidden_row(&prefs, &order) {
+            order.push(hidden);
+        }
         if td() {
             order.sort_by_key(|q| {
                 matches!(q, Provider::Mock | Provider::LocalFake) || q.is_dev_proxy()
@@ -2370,7 +2602,7 @@ impl Workspace {
             .child(self.privacy_line(&prefs, &secrets, held, cx))
             .into_any_element();
         let privacy = advanced.then(|| self.privacy_block(&prefs, &secrets, held, cx));
-        let daily_line = self.daily_line();
+        let daily_line = self.daily_line(&prefs, cx);
         let advanced_row = self.advanced_row(cx);
         let key = self.key_field(
             p, &prefs, &secrets, editing, test, removing, &field, window, cx,
@@ -2383,6 +2615,8 @@ impl Workspace {
         let when = self.when_it_reads(&prefs, held, keyed, cx);
         let caps = advanced.then(|| self.reader_caps(&prefs, cx));
         let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed, cx));
+        // Earlier-note search sits under More (a Sync-owned row, spec §2).
+        let search = advanced.then(|| self.sync_search_row(cx));
         let reader_scroll = crate::design::scroll::handle("reader-page");
         let page = div()
             .id("reader-page")
@@ -2415,7 +2649,7 @@ impl Workspace {
                 .pt(px(3.))
                 .pb(px(24.))
                 .child(heading)
-                .child(gap(div()).child(label("Provider").mb(px(9.))).child(grid))
+                .child(gap(div()).child(label("Connect").mb(px(9.))).child(grid))
                 .child(gap(div()).child(key))
                 .child(gap(div()).child(model))
                 .children(
@@ -2431,6 +2665,7 @@ impl Workspace {
                 .child(gap(div()).child(advanced_row))
                 .children(caps)
                 .children(looks.map(|l| gap(div()).child(l).into_any_element()))
+                .children(search.map(|s| gap(div()).child(s).into_any_element()))
                 .children(privacy)
                 .into_any_element();
         }
@@ -2444,7 +2679,7 @@ impl Workspace {
         let left = div()
             .w(px(side))
             .flex_none()
-            .child(label("Provider").mb(px(8.)))
+            .child(label("Connect").mb(px(8.)))
             .child(div().flex().flex_col().gap(px(2.)).children(rows))
             .child(match privacy {
                 Some(block) => block,
@@ -2463,7 +2698,8 @@ impl Workspace {
             .child(daily_line)
             .child(advanced_row)
             .children(caps)
-            .children(looks);
+            .children(looks)
+            .children(search);
         page.px(px(px_))
             .pt(px(top))
             .pb(px(24.))
@@ -2576,6 +2812,7 @@ impl Workspace {
             .child(first)
             .children(goes)
             .children(key_line)
+            .children(provider_privacy_full(p))
             .child("Delu never sends margin notes, highlights, the search index or the graph.")
             .child(
                 div()
@@ -2792,11 +3029,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let caps = p.caps();
-        let title: String = match caps.auth {
-            Auth::Local => format!("{} server", p.name()),
-            Auth::None => p.name().to_owned(),
-            Auth::SignIn => p.name().to_owned(),
-            Auth::ApiKey => format!("{} API key", p.name()),
+        let alpha_builtin = opencode_builtin_form(p, builtin::present(p)) && !has_key(secrets, p);
+        let title: String = if alpha_builtin {
+            "OpenCode".to_owned()
+        } else {
+            match caps.auth {
+                Auth::Local => format!("{} server", p.name()),
+                Auth::None => p.name().to_owned(),
+                Auth::SignIn => p.name().to_owned(),
+                Auth::ApiKey => format!("{} API key", p.name()),
+            }
         };
         let signed_in = signin_account(secrets).is_some();
         let keyed = has_key(secrets, p)
@@ -2854,7 +3096,13 @@ impl Workspace {
             })
         };
         // Opt-in providers show their warning first; nothing can be pasted until it is accepted.
-        if let Some(terms) = caps.opt_in
+        // The alpha built-in form keeps the Go terms box before first use (spec §4.3).
+        let opt_in = if alpha_builtin {
+            Some(delu_ai::GO_WARNING)
+        } else {
+            caps.opt_in
+        };
+        if let Some(terms) = opt_in
             && !prefs.opencode_terms
         {
             return div()
@@ -2887,10 +3135,15 @@ impl Workspace {
                 (ui.account.clone(), ui.waiting, ui.signin_error.clone())
             };
             let desktop = cfg!(not(target_family = "wasm"));
+            let free = account.is_some() && chatgpt_plan_is_free(secrets);
+            let confirmed = account
+                .as_ref()
+                .is_some_and(|a| prefs.chatgpt_plan_confirmed(a));
+            let show_card = account.is_some() && !free && !confirmed;
             let text: &'static str = match (&account, waiting) {
                 (Some(_), _) => "Sign out",
                 (None, true) => "Waiting for the browser\u{2026}",
-                (None, false) => "Sign in with ChatGPT",
+                (None, false) => "Continue with ChatGPT",
             };
             let mut action = button("reader-signin", text, 34.);
             if desktop && !waiting {
@@ -2903,6 +3156,62 @@ impl Workspace {
                     }
                 }));
             }
+            let who_card = account.clone();
+            let card = show_card.then(|| {
+                div()
+                    .id("reader-chatgpt-confirm")
+                    .debug_selector(|| "reader-chatgpt-confirm".into())
+                    .p(px(12.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(ink(Token::Rule2))
+                    .bg(ink(Token::Paper2))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight(650.))
+                            .text_color(ink(Token::Ink))
+                            .child("You're using your ChatGPT plan in Delupad"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(18.))
+                            .text_color(ink(Token::Ink2))
+                            .child("Delupad sends paragraphs it reads \u{2014} automatically, or when you press Check me \u{2014} only after you confirm where they go. Plan limits from ChatGPT apply."),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                button("reader-chatgpt-gotit", "Got it", 34.).on_click(
+                                    cx.listener(move |w, _, _, cx| {
+                                        let who = who_card.clone().unwrap_or_default();
+                                        w.set_pref(
+                                            |p| p.reader.confirm_chatgpt_plan(&who),
+                                            cx,
+                                        );
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                button("reader-chatgpt-notnow", "Not now", 34.).on_click(
+                                    cx.listener(|w, _, _, cx| w.chatgpt_sign_out(cx)),
+                                ),
+                            ),
+                    )
+                    .into_any_element()
+            });
+            let limit_line = failed.as_ref().is_some_and(|e| {
+                let e = e.to_ascii_lowercase();
+                e.contains("limit") || e.contains("429")
+            });
             return div()
                 .flex()
                 .flex_col()
@@ -2919,13 +3228,94 @@ impl Workspace {
                             .child(glyph("check", 14., ink(Token::Ink)))
                             .child(format!("Signed in as {who}")),
                     )
+                    .when(free, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.5))
+                                .line_height(px(18.))
+                                .text_color(ink(Token::Ink3))
+                                .child("A Free plan has no plan usage to share in Delupad."),
+                        )
+                    })
                 })
-                .child(div().flex().items_center().gap(px(8.)).child(action))
-                .when_some(failed, |d, e| d.child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(e)))
+                .children(card)
+                .children(free.then(|| {
+                    div().flex().child(
+                        button(
+                            "reader-chatgpt-use-api-key",
+                            "Use your own OpenAI API key instead",
+                            34.,
+                        )
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.set_pref(|p| p.reader.pick_provider(Provider::OpenAi), cx);
+                            cx.notify();
+                        })),
+                    )
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(action)
+                        .children((account.is_some() && !free).then(|| {
+                            div()
+                                .id("reader-manage-usage")
+                                .debug_selector(|| "reader-manage-usage".into())
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight(650.))
+                                .text_color(ink(Token::Ink))
+                                .cursor_pointer()
+                                .child("Manage usage")
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.open_url(MANAGE_USAGE_URL)),
+                                )
+                                .into_any_element()
+                        })),
+                )
+                .when_some(failed.clone(), |d, e| {
+                    if limit_line {
+                        d.child(
+                            div()
+                                .id("reader-chatgpt-limit")
+                                .debug_selector(|| "reader-chatgpt-limit".into())
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_size(px(12.5))
+                                .text_color(ink(Token::Ink3))
+                                .child(chatgpt_limit_copy())
+                                .child(
+                                    div()
+                                        .id("reader-chatgpt-limit-link")
+                                        .font_weight(FontWeight(650.))
+                                        .text_color(ink(Token::Ink))
+                                        .cursor_pointer()
+                                        .child("Manage usage")
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.open_url(MANAGE_USAGE_URL)
+                                        })),
+                                )
+                                .child("in ChatGPT settings."),
+                        )
+                    } else {
+                        d.child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(e))
+                    }
+                })
                 .child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(if desktop {
-                    "Uses your ChatGPT plan. Tokens stay in this device's keychain."
+                    "Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain."
                 } else {
                     "Uses your ChatGPT plan. Desktop and Android only; the web build cannot sign in."
+                }))
+                .children(provider_privacy_note(p).map(|note| {
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(18.))
+                        .text_color(ink(Token::Ink3))
+                        .child(note)
+                        .into_any_element()
                 }))
                 .into_any_element();
         }
@@ -3024,7 +3414,13 @@ impl Workspace {
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(match shown {
                     Some(s) => div().child(s),
-                    None => div().text_color(ink(Token::Ink3)).child("Paste your key"),
+                    None => div()
+                        .text_color(ink(Token::Ink3))
+                        .child(if p == Provider::OpenCode {
+                            "Paste your oc_sk_ key"
+                        } else {
+                            "Paste your key"
+                        }),
                 })
                 .on_click(cx.listener(|_, _, window, cx| {
                     let f = {
@@ -3042,7 +3438,7 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .child(face);
-        if !p.is_local() {
+        if !p.is_local() && !alpha_builtin {
             row = row.child(button("reader-paste", "Paste", 34.).on_click(cx.listener(
                 move |w, _, _, cx| {
                     if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
@@ -3054,6 +3450,7 @@ impl Workspace {
                                 cx.notify();
                                 return;
                             }
+                            clear_opencode_unavailable(cx);
                             crate::delu_consent::key_saved(w, cx);
                             w.reader_apply_prefs(cx);
                             let ui = cx.global_mut::<ReaderUi>();
@@ -3065,23 +3462,25 @@ impl Workspace {
                 },
             )));
         }
-        row = row.child(button("reader-test", "Test key", 34.).on_click(cx.listener(
-            move |_, _, _, cx| {
-                let secrets = cx.global::<ReaderUi>().secrets.clone();
-                let result = if p == Provider::Ollama {
-                    Test::Found
-                } else if p == Provider::LmStudio {
-                    Test::Down
-                } else if has_key(&secrets, p) || builtin::present(p) {
-                    Test::Mock
-                } else {
-                    Test::NoKey
-                };
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.test = Some(result);
-                cx.notify();
-            },
-        )));
+        if !alpha_builtin {
+            row = row.child(button("reader-test", "Test key", 34.).on_click(cx.listener(
+                move |_, _, _, cx| {
+                    let secrets = cx.global::<ReaderUi>().secrets.clone();
+                    let result = if p == Provider::Ollama {
+                        Test::Found
+                    } else if p == Provider::LmStudio {
+                        Test::Down
+                    } else if has_key(&secrets, p) || builtin::present(p) {
+                        Test::Mock
+                    } else {
+                        Test::NoKey
+                    };
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.test = Some(result);
+                    cx.notify();
+                },
+            )));
+        }
         if keyed && !p.is_local() && !from_builtin {
             row = row.child(button("reader-remove", "Remove", 34.).on_click(cx.listener(
                 |_, _, _, cx| {
@@ -3090,13 +3489,82 @@ impl Workspace {
                 },
             )));
         }
+        let steer = (p == Provider::OpenCode && !alpha_builtin).then(|| {
+            div()
+                .text_size(px(12.5))
+                .line_height(px(18.))
+                .text_color(ink(Token::Ink3))
+                .child("Use a personal Console API key with Models access.")
+                .into_any_element()
+        });
+        let help: Option<String> = match p {
+            Provider::OpenCode => Some(format!(
+                "Delupad reads the models your key can use. {OPENCODE_PRIVACY_NOTE}"
+            )),
+            Provider::OpenAi => Some(format!("{} {OPENAI_PRIVACY_NOTE}", p.key_line())),
+            _ => provider_privacy_note(p).map(str::to_owned),
+        };
+        let unavailable_card = (p == Provider::OpenCode)
+            .then(|| opencode_unavailable_model(cx))
+            .flatten()
+            .filter(|m| m == prefs.model())
+            .map(|m| {
+                let (card_title, body, action) =
+                    delu_ai::opencode_not_available_copy(Provider::model_label(&m));
+                div()
+                    .id("reader-opencode-unavailable")
+                    .debug_selector(|| "reader-opencode-unavailable".into())
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight(650.))
+                            .text_color(ink(Token::Ink))
+                            .child(card_title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(18.))
+                            .text_color(ink(Token::Ink2))
+                            .child(body),
+                    )
+                    .child(div().flex().child(
+                        button("reader-opencode-fallback", action, 34.).on_click(cx.listener(
+                            |w, _, _, cx| {
+                                cx.global_mut::<ReaderUi>().opencode_unavailable = None;
+                                w.set_pref(
+                                    |prefs| {
+                                        prefs.reader.model =
+                                            delu_ai::OPENCODE_PAID_FALLBACK_MODEL.to_owned();
+                                    },
+                                    cx,
+                                );
+                                cx.notify();
+                            },
+                        )),
+                    ))
+                    .into_any_element()
+            });
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(label(title))
+            .children(steer)
             .child(row)
+            .children(unavailable_card)
             .children(status(line))
+            .children(help.map(|h| {
+                div()
+                    .text_size(px(12.5))
+                    .line_height(px(18.))
+                    .text_color(ink(Token::Ink3))
+                    .child(h)
+                    .into_any_element()
+            }))
             .into_any_element()
     }
 
@@ -3132,11 +3600,21 @@ impl Workspace {
         let http = crate::delu_egress::models_http();
         cx.spawn(async move |this, cx| {
             let result = delu_llm::list_models(&*http, &config, &auth).await;
+            // OpenCode reads both lists with the one key (spec §4.3): models only on
+            // the Go list ride a Go plan. A key without Go simply gets no Go list.
+            let go_result = if provider == Provider::OpenCode {
+                delu_llm::list_opencode_go_models(&*http, &auth).await.ok()
+            } else {
+                None
+            };
             let _ = this.update(cx, |_, cx| {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.live_pending.remove(&provider);
                 if let Ok(ids) = result {
                     ui.live_models.insert(provider, ids);
+                }
+                if provider == Provider::OpenCode {
+                    ui.live_go_models = go_result;
                 }
                 cx.notify();
             });
@@ -3147,21 +3625,74 @@ impl Workspace {
     fn model_field(&self, prefs: &ReaderPrefs, open: bool, cx: &mut Context<Self>) -> AnyElement {
         use crate::design::{MenuItem, Popover};
         let provider = prefs.provider;
-        let list =
-            provider.effective_models(live_models_for(cx, provider).as_deref(), &prefs.model);
-        let current = prefs.model_in(&list).to_owned();
+        let secrets = cx.global::<ReaderUi>().secrets.clone();
+        let signed_in = signin_account(&secrets).is_some();
+        let free = signed_in && chatgpt_plan_is_free(&secrets);
+        let alpha = opencode_builtin_form(provider, builtin::present(provider))
+            && !has_key(&secrets, provider);
+        // A provider listing one model gets a static line, no menu (spec §2); only
+        // OpenCode (and the hidden multi-model providers) keep a picker.
+        let static_line: Option<String> = if alpha {
+            Some("Muse Ember 1.1 Free \u{b7} high".to_owned())
+        } else if provider == Provider::OpenCode {
+            None
+        } else if provider.models().len() == 1 {
+            let id = provider.models().first().copied().unwrap_or("");
+            let label = Provider::model_label(id);
+            Some(if provider == Provider::Mock {
+                format!("{label} \u{b7} Default")
+            } else {
+                chatgpt_model_line(provider, signed_in, free, label)
+            })
+        } else {
+            None
+        };
+        if let Some(line) = static_line {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(label("Model"))
+                .child(input_face("reader-model").child(line))
+                .into_any_element();
+        }
+        let unavailable = opencode_unavailable_model(cx);
+        let pending = cx.global::<ReaderUi>().live_pending.contains(&provider);
+        let rows: Vec<delu_ai::OpenCodePickerRow> = if provider == Provider::OpenCode {
+            delu_ai::opencode_picker_rows(
+                live_models_for(cx, provider).as_deref().unwrap_or(&[]),
+                live_go_models_for(cx).as_deref().unwrap_or(&[]),
+            )
+        } else {
+            Vec::new()
+        };
+        let list: Vec<String> = if provider == Provider::OpenCode {
+            rows.iter().map(|r| r.id.clone()).collect()
+        } else {
+            provider.effective_models(live_models_for(cx, provider).as_deref(), &prefs.model)
+        };
+        let current = if provider == Provider::OpenCode && prefs.model.is_empty() {
+            delu_ai::OPENCODE_DEFAULT_MODEL.to_owned()
+        } else {
+            prefs.model_in(&list).to_owned()
+        };
         let bounds = cx.global::<ReaderUi>().model_bounds.clone();
         let record = bounds.clone();
-        let face = input_face("reader-model")
-            .relative()
-            .when(!list.is_empty(), |d| d.cursor_pointer())
-            .child(div().flex_1().min_w_0().child(if current.is_empty() {
+        let face_text =
+            if provider == Provider::OpenCode && pending && live_models_for(cx, provider).is_none()
+            {
+                "Reading your key\u{2019}s models\u{2026}".to_owned()
+            } else if current.is_empty() {
                 "No models yet".to_owned()
             } else if provider == Provider::Mock {
                 format!("{} \u{b7} Default", Provider::model_label(&current))
             } else {
-                Provider::model_label(&current).to_owned()
-            }))
+                chatgpt_model_line(provider, signed_in, free, Provider::model_label(&current))
+            };
+        let face = input_face("reader-model")
+            .relative()
+            .when(!list.is_empty(), |d| d.cursor_pointer())
+            .child(div().flex_1().min_w_0().child(face_text))
             .child(glyph("chevron-down", 16., ink(Token::Ink3)))
             .child(
                 canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
@@ -3188,19 +3719,52 @@ impl Workspace {
                 // the field toggles the menu itself
                 .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
                 .keyboard(crate::docmenu::on_ws(cx, close));
-            for m in list {
-                let note = provider.model_note(&m);
-                let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
-                    .label(Provider::model_label(&m).to_owned())
-                    .checked(m == current)
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        cx.global_mut::<ReaderUi>().model_open = false;
-                        w.set_pref(|p| p.reader.model = m.clone(), cx);
-                    }));
-                if let Some(n) = note {
-                    item = item.description(n);
+            if provider == Provider::OpenCode {
+                for row in &rows {
+                    let mut desc = row.tag.clone();
+                    if unavailable.as_deref() == Some(row.id.as_str()) {
+                        desc = if desc.is_empty() {
+                            "Not available with this key".to_owned()
+                        } else {
+                            format!("{desc} \u{b7} Not available with this key")
+                        };
+                    }
+                    let mut item =
+                        MenuItem::new(SharedString::from(format!("reader-model-{}", row.id)))
+                            .label(row.name.clone())
+                            .checked(row.id == current)
+                            .description(desc);
+                    if row.go_only {
+                        // Go-plan chat models may serve decision calls only under a
+                        // user's own key: never a read pick (spec §4.3).
+                        item = item.disabled(true);
+                    } else {
+                        let id = row.id.clone();
+                        item = item.on_click(cx.listener(move |w, _, _, cx| {
+                            cx.global_mut::<ReaderUi>().model_open = false;
+                            if id == delu_ai::OPENCODE_PAID_FALLBACK_MODEL {
+                                cx.global_mut::<ReaderUi>().opencode_unavailable = None;
+                            }
+                            w.set_pref(|p| p.reader.model = id.clone(), cx);
+                        }));
+                    }
+                    menu = menu.child(item);
                 }
-                menu = menu.child(item);
+            } else {
+                for m in list {
+                    let note = provider.model_note(&m);
+                    let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
+                        .label(Provider::model_label(&m).to_owned())
+                        .checked(m == current)
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            cx.global_mut::<ReaderUi>().model_open = false;
+                            w.set_pref(|p| p.reader.model = m.clone(), cx);
+                        }));
+                    if let Some(n) = note {
+                        item = item.description(n);
+                    }
+                    menu = menu.child(item);
+                }
             }
             let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
             deferred(
@@ -3225,7 +3789,6 @@ impl Workspace {
                     .child(face)
                     .children(menu),
             )
-            .children((!td()).then(|| self.sync_search_row(cx)))
             .into_any_element()
     }
 
@@ -3367,13 +3930,11 @@ impl Workspace {
                         }
                     }))
             }));
-        // on touch layouts the earlier-note search sits with the reader's choices, as in the design
-        let sync_el = t.then(|| self.sync_search_row(cx));
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(label("When Delu reads"))
+            .child(label("When it reads"))
             .child(seg)
             .child(hint)
             .child(
@@ -3393,7 +3954,6 @@ impl Workspace {
                             })),
                     ),
             )
-            .children(sync_el)
             .into_any_element()
     }
 
@@ -3516,9 +4076,10 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Tier 1's daily-limit line (ux-simplify slice 10): spend today against
-    /// the cap, text only. The stepper is `daily_limit`, behind Advanced.
-    fn daily_line(&self) -> AnyElement {
+    /// Tier 1's daily line: spend today against the cap, text only, with the ChatGPT
+    /// Manage usage link beside it when ChatGPT is chosen (spec §4.1). The stepper is
+    /// `daily_limit`, behind More.
+    fn daily_line(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
         let usage = self
             .reader
             .spend
@@ -3527,10 +4088,25 @@ impl Workspace {
         div()
             .id("reader-usage-line")
             .debug_selector(|| "reader-usage-line".into())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
             .text_size(px(12.))
             .line_height(px(17.))
             .text_color(ink(Token::Ink3))
             .child(usage)
+            .children((prefs.provider == Provider::ChatGpt).then(|| {
+                div()
+                    .id("reader-manage-usage-daily")
+                    .debug_selector(|| "reader-manage-usage-daily".into())
+                    .font_weight(FontWeight(650.))
+                    .text_color(ink(Token::Ink))
+                    .cursor_pointer()
+                    .child("Manage usage")
+                    .on_click(cx.listener(|_, _, _, cx| cx.open_url(MANAGE_USAGE_URL)))
+                    .into_any_element()
+            }))
             .into_any_element()
     }
 
@@ -3561,7 +4137,7 @@ impl Workspace {
                     .text_size(px(if t { 15. } else { 13. }))
                     .font_weight(FontWeight(650.))
                     .text_color(ink(Token::Ink))
-                    .child("Advanced"),
+                    .child("More"),
             )
             .on_click(cx.listener(|_, _, _, cx| {
                 let ui = cx.global_mut::<ReaderUi>();
@@ -3990,6 +4566,7 @@ mod tests {
             model: "claude-haiku-5-5".into(),
             key: key.then(|| SecretValue::new("sk-test")),
             chatgpt: false,
+            chatgpt_free: false,
             builtin_key: false,
         };
         assert!(
@@ -4369,18 +4946,17 @@ mod tests {
                 && Provider::LmStudio.is_local()
                 && !Provider::OpenAi.is_local()
         );
-        // The web build hides what delu-ai says a browser cannot reach; the dev server is hidden
-        // unless the debug flag is on.
+        // The list is the three connect choices where they can run (the web build
+        // hides ChatGPT, and OpenCode until its inference CORS check passes); the dev
+        // server and proxy entries stay behind the dev options.
         assert_eq!(
             Provider::listed(false).count(),
-            if cfg!(target_family = "wasm") { 7 } else { 10 }
+            if cfg!(target_family = "wasm") { 1 } else { 3 }
         );
-        // The proxy entries are for the web build only.
-        let proxies = if cfg!(all(target_family = "wasm", feature = "dev-proxy")) {
-            4
-        } else {
-            0
-        };
+        let proxies = Provider::ALL
+            .iter()
+            .filter(|p| p.is_dev_proxy() && p.available())
+            .count();
         assert_eq!(
             Provider::listed(true).count(),
             Provider::listed(false).count() + 1 + proxies
@@ -4467,12 +5043,19 @@ mod tests {
     fn keychain_names_are_frozen_and_unique() {
         let mut seen = std::collections::HashSet::new();
         for p in Provider::ALL {
-            if p != Provider::Mock {
+            // ChatGpt's display name dropped "subscription" in the Delu AI rename; its
+            // stored name stays frozen so existing sign-ins still read (A06-12).
+            if p != Provider::Mock && p != Provider::ChatGpt {
                 let derived = format!("reader.{}", p.name().to_lowercase().replace(' ', "-"));
                 assert_eq!(p.secret_key(), derived, "{p:?}");
             }
             assert!(seen.insert(p.secret_key()), "{p:?}");
         }
+        assert_eq!(
+            Provider::ChatGpt.secret_key(),
+            "reader.chatgpt-subscription"
+        );
+        assert_eq!(Provider::OpenCode.secret_key(), "reader.opencode");
     }
 
     #[test]
@@ -4502,7 +5085,7 @@ mod tests {
         assert_eq!(sub, "On this device, no network");
         assert_eq!(state, "");
         let (sub, state) = provider_tile_copy(Provider::ChatGpt, false, false, false, "gpt");
-        assert_eq!(sub, "Sign in with ChatGPT");
+        assert_eq!(sub, "Sign in with your ChatGPT plan");
         assert_eq!(state, "Sign in");
         let (_, state) = provider_tile_copy(Provider::ChatGpt, false, true, true, "gpt-x");
         assert_eq!(state, "Saved, not tested");
@@ -4511,5 +5094,198 @@ mod tests {
         let (sub, state) = provider_tile_copy(Provider::Anthropic, false, false, false, "c");
         assert_eq!(sub, "No key yet");
         assert_eq!(state, "No key yet");
+    }
+
+    /// Spec §9.1: the user-facing list is the three connect choices (web drops
+    /// ChatGPT, and OpenCode until its CORS check passes); dev rows stay dev-gated.
+    #[test]
+    fn shown_rows_are_the_three() {
+        let listed: Vec<Provider> = Provider::listed(false).collect();
+        if cfg!(target_family = "wasm") {
+            assert_eq!(listed, [Provider::OpenAi]);
+        } else {
+            assert_eq!(
+                listed,
+                [Provider::ChatGpt, Provider::OpenAi, Provider::OpenCode]
+            );
+        }
+        assert!(
+            !listed.contains(&Provider::Mock),
+            "no selection is the mock's shape"
+        );
+        assert!(
+            !listed.contains(&Provider::Anthropic),
+            "hidden for now, code kept"
+        );
+        assert!(Provider::listed(true).any(|p| p == Provider::LocalFake));
+    }
+
+    /// Spec §9.2/§5: a saved hidden provider keeps running and shows its extra row.
+    #[test]
+    fn hidden_provider_code_still_runs() {
+        for hidden in [Provider::Anthropic, Provider::Ollama, Provider::OpenCodeGo] {
+            let prefs = ReaderPrefs {
+                provider: hidden,
+                ..ReaderPrefs::default()
+            };
+            assert_eq!(effective_provider(&prefs), hidden, "{hidden:?}");
+            let listed: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
+            assert_eq!(
+                Provider::saved_hidden_row(&prefs, &listed),
+                Some(hidden),
+                "{hidden:?} shows one extra row after the three"
+            );
+        }
+        let mock = ReaderPrefs::default();
+        let listed: Vec<Provider> = Provider::listed(false).collect();
+        assert_eq!(Provider::saved_hidden_row(&mock, &listed), None);
+        let openai = ReaderPrefs {
+            provider: Provider::OpenAi,
+            ..ReaderPrefs::default()
+        };
+        assert_eq!(Provider::saved_hidden_row(&openai, &listed), None);
+    }
+
+    /// Spec §9.3: the ChatGPT first-use confirmation is once per account.
+    #[test]
+    fn chatgpt_first_use_confirmation_once() {
+        let mut p = ReaderPrefs::default();
+        assert!(!p.chatgpt_plan_confirmed("ada@example.test"));
+        p.confirm_chatgpt_plan("ada@example.test");
+        assert!(p.chatgpt_plan_confirmed("ada@example.test"));
+        p.confirm_chatgpt_plan("ada@example.test");
+        assert_eq!(
+            p.chatgpt_confirmed.len(),
+            1,
+            "confirming again stores nothing new"
+        );
+        assert!(!p.chatgpt_plan_confirmed("grace@example.test"));
+        let declined = ReaderPrefs::default();
+        assert!(!declined.chatgpt_plan_confirmed("ada@example.test"));
+    }
+
+    /// Spec §9.4: the plan indicator follows the connected, plan-eligible state only.
+    #[test]
+    fn using_plan_indicator_follows_state() {
+        assert_eq!(
+            chatgpt_model_line(Provider::ChatGpt, true, false, "GPT-6.1 Terra"),
+            "GPT-6.1 Terra \u{b7} Using ChatGPT plan"
+        );
+        assert_eq!(
+            chatgpt_model_line(Provider::ChatGpt, true, true, "GPT-6.1 Terra"),
+            "GPT-6.1 Terra",
+            "a Free identity-only sign-in shows no indicator"
+        );
+        assert_eq!(
+            chatgpt_model_line(Provider::ChatGpt, false, false, "GPT-6.1 Terra"),
+            "GPT-6.1 Terra"
+        );
+        assert_eq!(
+            chatgpt_model_line(Provider::OpenAi, true, false, "GPT-6.1 Terra"),
+            "GPT-6.1 Terra",
+            "no other provider shows one"
+        );
+    }
+
+    /// Spec §9.5/§9.6: the Free state offers the API key path; the limit copy leads
+    /// with Manage usage at the SIWC URL.
+    #[test]
+    fn free_identity_only_offers_api_key_and_limit_leads_with_manage_usage() {
+        assert_eq!(MANAGE_USAGE_URL, "https://chatgpt.com/settings/usage");
+        assert_eq!(
+            format!("{} Manage usage in ChatGPT settings.", chatgpt_limit_copy()),
+            "ChatGPT plan limit reached. Manage usage in ChatGPT settings."
+        );
+        assert_eq!(Provider::OpenAi.name(), "OpenAI");
+    }
+
+    /// Spec §9.8: a free model this key cannot use lands in the Not available state.
+    #[test]
+    fn opencode_not_available_state_detection() {
+        assert!(opencode_refused_free_model(
+            Provider::OpenCode,
+            "muse-ember-1.1-free",
+            "Authentication failed (403)"
+        ));
+        assert!(opencode_refused_free_model(
+            Provider::OpenCode,
+            "deepseek-v4.1-flash-free",
+            "model not available"
+        ));
+        assert!(!opencode_refused_free_model(
+            Provider::OpenCode,
+            "deepseek-v4.1-flash",
+            "Authentication failed (403)"
+        ));
+        assert!(!opencode_refused_free_model(
+            Provider::OpenCode,
+            "muse-ember-1.1-free",
+            "request timed out"
+        ));
+        assert!(!opencode_refused_free_model(
+            Provider::OpenCodeGo,
+            "muse-ember-1.1-free",
+            "Authentication failed (403)"
+        ));
+        let (title, body, button) = delu_ai::opencode_not_available_copy("Muse Ember 1.1 Free");
+        assert_eq!(title, "Muse Ember 1.1 Free doesn't work with this key");
+        assert!(body.contains("only allows its free models in its own app"));
+        assert_eq!(button, "Use DeepSeek V4.1 Flash instead");
+    }
+
+    /// Spec §9.9: the alpha built-in form exists only where the build supplies a key.
+    #[test]
+    fn opencode_alpha_builtin_only_in_alpha_builds() {
+        assert!(!opencode_builtin_form(Provider::OpenCode, false));
+        assert!(opencode_builtin_form(Provider::OpenCode, true));
+        assert!(!opencode_builtin_form(Provider::OpenCodeGo, true));
+        assert!(!opencode_builtin_form(Provider::OpenAi, true));
+        #[cfg(not(any(all(feature = "dev-keys", debug_assertions), feature = "personal")))]
+        assert!(!builtin::present(Provider::OpenCode));
+    }
+
+    /// Spec §9.10: the section reads "Delu AI" at its one rename point.
+    #[test]
+    fn rename_reads_delu_ai_everywhere() {
+        assert_eq!(crate::settings::Page::Reader.title_en(), "Delu AI");
+        assert_eq!(
+            crate::settings::Page::Reader.intro_en(),
+            "Delupad asks questions about your writing. It never writes for you."
+        );
+    }
+
+    /// Spec §9.11: consent still holds each shown provider ready to send.
+    #[test]
+    fn consent_still_holds_all_three() {
+        let secrets = Secrets::Memory(MemorySecretStore::new());
+        for p in [Provider::OpenAi, Provider::OpenCode] {
+            let mut prefs = ReaderPrefs {
+                provider: p,
+                ..ReaderPrefs::default()
+            };
+            assert!(
+                !settings_consent_held(&prefs, &secrets, false),
+                "{p:?} no key yet"
+            );
+            put_key(&secrets, p, "sk-test").unwrap();
+            assert!(settings_consent_held(&prefs, &secrets, false), "{p:?} held");
+            prefs.confirm();
+            assert!(
+                !settings_consent_held(&prefs, &secrets, false),
+                "{p:?} confirmed"
+            );
+        }
+        let prefs = ReaderPrefs {
+            provider: Provider::ChatGpt,
+            ..ReaderPrefs::default()
+        };
+        assert!(
+            settings_consent_held(&prefs, &secrets, true),
+            "ChatGPT held"
+        );
+        assert!(
+            !settings_consent_held(&prefs, &secrets, false),
+            "signed out: not ready"
+        );
     }
 }

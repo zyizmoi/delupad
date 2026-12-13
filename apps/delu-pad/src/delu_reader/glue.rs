@@ -1839,7 +1839,19 @@ impl Workspace {
     /// The same, kept on the note the failure belongs to: it is there when that note is opened.
     /// The worried face and the phone's mark change only while that note is on screen.
     fn reader_trouble_at(&mut self, key: &str, why: String, cx: &mut Context<Self>) {
-        self.reader.set_trouble_at(key, why);
+        self.reader.set_trouble_at(key, why.clone());
+        // OpenCode Not available state (spec §4.3): a picked free model refused for
+        // this key is remembered so Settings tags its picker row and shows its card.
+        {
+            let choice = crate::delu_settings::reader_choice(cx);
+            if crate::delu_settings::opencode_refused_free_model(
+                choice.provider,
+                &choice.model,
+                &why,
+            ) {
+                crate::delu_settings::note_opencode_unavailable(cx, choice.model.clone());
+            }
+        }
         if self.note_is_open(key) {
             crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
             self.mobile_check_sync(cx);
