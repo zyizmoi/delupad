@@ -357,17 +357,23 @@ impl Editor {
                 if excerpt.is_empty() {
                     return None;
                 }
-                let md_id = it
+                let predicted = it
                     .block
                     .md_id
                     .clone()
                     .unwrap_or_else(|| format!("b{}", it.block.id.0));
                 if !q.is_empty()
                     && !excerpt.to_lowercase().contains(&q)
-                    && !md_id.to_lowercase().contains(&q)
+                    && !predicted.to_lowercase().contains(&q)
                 {
                     return None;
                 }
+                // The slug must be the id `pick_block_anchor` will mint (uniquified
+                // against the ids already in the note).
+                let md_id =
+                    it.block.md_id.clone().unwrap_or_else(|| {
+                        crate::markdown::fresh_md_id(&self.core.doc, it.block.id)
+                    });
                 Some((it.block.id, 0, excerpt, format!("^{md_id}")))
             })
             .take(8)
@@ -387,7 +393,10 @@ impl Editor {
         let Some(b) = self.core.block(target) else {
             return;
         };
-        let md_id = b.md_id.clone().unwrap_or_else(|| format!("b{}", target.0));
+        let md_id = b
+            .md_id
+            .clone()
+            .unwrap_or_else(|| crate::markdown::fresh_md_id(&self.core.doc, target));
         let only_link = matches!(
             self.menu,
             Some(Menu::Link {
