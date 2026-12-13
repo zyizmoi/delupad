@@ -10,6 +10,10 @@
 # scripts/release.sh with SIGNING_IDENTITY=- and DELU_APP_FEATURES=beta):
 # delu-pad-<version>+<stamp>-macos-<arch>-unsigned.dmg, at most one per
 # arch, and its .sha256 sidecar (written by release.sh) must still match.
+# Every image must also be a numbered beta version (0.2.0-beta.1) and pass
+# the key scan below (xtask guard no-dev-keys plus oc_sk_/sk- patterns on the
+# mounted app binaries); the script refuses before uploading anything when
+# either check fails, in dry-run mode too.
 #
 # Uploads, in this order, with the repo-local pinned Wrangler only
 # (platforms/beta-host/node_modules, or the delu-sync-server copy; never a
@@ -58,6 +62,41 @@ version_of() {
   printf '%s' "${base%%+*}"
 }
 
+# Scan one disk image for a baked-in owner key before it can be uploaded:
+# mount it read-only and run the release guard (no dev-key reader, no baked
+# personal key, no dev-proxy entries) on both shipped binaries, plus a raw
+# search for oc_sk_ tokens and credential-shaped sk- tokens (a boundary,
+# then at least 20 alphanumerics, so CSS-token lookalikes inside ordinary
+# strings do not match). Returns non-zero when the scan fails.
+scan_dmg() {
+  local dmg=$1 mount="" bin rc=0
+  mount=$(mktemp -d "${TMPDIR:-/tmp}/delu-beta-scan.XXXXXX")
+  if ! hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg" >/dev/null 2>&1; then
+    rm -rf "$mount"
+    echo "beta-upload.sh: could not mount ${dmg##*/} to scan it; refusing to upload an unscanned image" >&2
+    return 1
+  fi
+  for bin in "$mount/Delupad.app/Contents/MacOS/delu-pad" "$mount/Delupad.app/Contents/MacOS/delu"; do
+    if [ ! -f "$bin" ]; then
+      echo "beta-upload.sh: ${dmg##*/} has no executable at ${bin#"$mount"/}; refusing" >&2
+      rc=1
+      continue
+    fi
+    scripts/xtask.sh guard no-dev-keys --no-build "$bin" >/dev/null || rc=1
+    if LC_ALL=C grep -a -q 'oc_sk_' "$bin"; then
+      echo "beta-upload.sh: oc_sk_ key pattern found in ${bin##*/} inside ${dmg##*/}" >&2
+      rc=1
+    fi
+    if LC_ALL=C grep -a -E -q '(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9]{20,}([^A-Za-z0-9_-]|$)' "$bin"; then
+      echo "beta-upload.sh: credential-shaped sk- pattern found in ${bin##*/} inside ${dmg##*/}" >&2
+      rc=1
+    fi
+  done
+  hdiutil detach "$mount" >/dev/null 2>&1 || true
+  rmdir "$mount" 2>/dev/null || rm -rf "$mount"
+  return $rc
+}
+
 VERSION=""
 ARCHES=""
 SUM_LINES=()
@@ -84,6 +123,23 @@ for dmg in "${DMGS[@]}"; do  # nonempty-array
     echo "beta-upload.sh: warning: no .sha256 sidecar beside $base" >&2
   fi
   SUM_LINES+=("$sum  releases/$VERSION/$base")
+done
+
+# Only a numbered beta version may be uploaded (0.2.0-beta.1 from the release
+# tag): plain, alpha and unnumbered-beta builds are refused, in dry-run too.
+case $VERSION in
+  *-beta.[0-9]*)
+    ;;
+  *)
+    die "version $VERSION is not a numbered beta version; refusing to upload (build from the v0.2.0-beta.N tag first)" ;;
+esac
+
+# Key scan every image before anything is uploaded, dry-run included: mount
+# each disk image and scan the shipped binaries for a baked-in owner key.
+[ -x "${CARGO_TARGET_DIR:-target}/debug/xtask" ] || cargo build -p xtask --locked >/dev/null
+for dmg in "${DMGS[@]}"; do  # nonempty-array
+  scan_dmg "$dmg" || die "key scan failed for ${dmg##*/}; refusing to upload it"
+  echo "beta-upload.sh: key scan passed for ${dmg##*/}"
 done
 
 # The generated SHA256SUMS, staged under target/ (never in the tree).

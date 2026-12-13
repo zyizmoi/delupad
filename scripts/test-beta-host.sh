@@ -32,6 +32,8 @@ trap cleanup EXIT INT TERM
 APP="$WORK/fixture/Delupad.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp /bin/sleep "$APP/Contents/MacOS/delu-pad"
+cp /bin/sleep "$APP/Contents/MacOS/delu"
+chmod +x "$APP/Contents/MacOS/delu"
 chmod +x "$APP/Contents/MacOS/delu-pad"
 cat >"$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -194,5 +196,44 @@ stub_case 0.2.0-beta.1 beta.1 beta.1
 stub_case 0.1.0 "<unset>" beta
 stub_case 0.1.0 beta.1 beta.1
 pass "beta-mac keeps a numbered prerelease and still marks plain versions as beta"
+
+# --- upload script gates: numbered beta version + key scan -------------------
+UP="$WORK/upload-cases"
+mkdir -p "$UP"
+make_sidecar() { (cd "$(dirname "$1")" && shasum -a 256 "$(basename "$1")" >"$(basename "$1").sha256"); }
+make_sidecar "$SRV/$NAME_HOST"
+OUT=$(scripts/beta-upload.sh "$SRV/$NAME_HOST" 2>&1) || fail "clean numbered-beta upload dry run failed: $OUT"
+printf '%s' "$OUT" | grep -q "key scan passed" || fail "clean upload dry run did not report the key scan: $OUT"
+pass "upload dry run accepts a clean numbered beta image after the key scan"
+
+cp "$SRV/$NAME_HOST" "$UP/delu-pad-0.2.0+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
+make_sidecar "$UP/delu-pad-0.2.0+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
+if OUT=$(scripts/beta-upload.sh "$UP/delu-pad-0.2.0+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" 2>&1); then fail "plain-version upload unexpectedly accepted: $OUT"; fi
+printf '%s' "$OUT" | grep -q "not a numbered beta" || fail "plain-version refusal gave the wrong message: $OUT"
+
+cp "$SRV/$NAME_HOST" "$UP/delu-pad-0.2.0-beta+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
+make_sidecar "$UP/delu-pad-0.2.0-beta+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
+if OUT=$(scripts/beta-upload.sh "$UP/delu-pad-0.2.0-beta+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" 2>&1); then fail "unnumbered-beta upload unexpectedly accepted: $OUT"; fi
+printf '%s' "$OUT" | grep -q "not a numbered beta" || fail "unnumbered-beta refusal gave the wrong message: $OUT"
+pass "upload refuses plain and unnumbered-beta versions"
+
+planted_dmg() {
+  # $1 = token appended to the app binary, $2 = dmg path
+  local stage2="$WORK/stage-planted"
+  rm -rf "$stage2"
+  mkdir -p "$stage2"
+  ditto "$APP" "$stage2/Delupad.app"
+  printf '"%s"' "$1" >>"$stage2/Delupad.app/Contents/MacOS/delu-pad"
+  hdiutil create -volname Delupad -srcfolder "$stage2" -ov -format UDZO "$2" >/dev/null 2>&1 || return 1
+  make_sidecar "$2"
+}
+planted_dmg 'oc_sk_testtoken1234567890' "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" || fail "could not build planted oc_sk_ image"
+if OUT=$(scripts/beta-upload.sh "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" 2>&1); then fail "oc_sk_-planted upload unexpectedly accepted: $OUT"; fi
+printf '%s' "$OUT" | grep -q "oc_sk_" || fail "oc_sk_ refusal gave the wrong message: $OUT"
+
+planted_dmg 'sk-fakeAAAAAAAAAAAAAAAAAAAAAAAAAAAA' "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" || fail "could not rebuild planted sk- image"
+if OUT=$(scripts/beta-upload.sh "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" 2>&1); then fail "sk--planted upload unexpectedly accepted: $OUT"; fi
+printf '%s' "$OUT" | grep -q "sk- pattern" || fail "sk- refusal gave the wrong message: $OUT"
+pass "upload key scan refuses planted oc_sk_ and credential-shaped sk- tokens"
 
 echo "test-beta-host: all cases passed"
