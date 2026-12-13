@@ -202,7 +202,7 @@ Zed showed this works. In 2026 it shipped Delta, its app for working with agents
 
 The web build is the "try it in a browser" version and the development preview. The desktop apps stay the main product.
 
-**Development loop.** `scripts/web-dev.sh` builds a debug wasm and serves it on `127.0.0.1:8787`. The page is checked through the Orca CLI's built-in browser (`orca tab create`, `orca screenshot`, `orca console`). The native macOS build is only compiled, never launched, during development.
+**Development loop.** `scripts/web-dev.sh` builds a debug wasm and serves it on `127.0.0.1:8791`. The page is checked through the Orca CLI's built-in browser (`orca tab create`, `orca screenshot`, `orca console`). The native macOS build is only compiled, never launched, during development.
 
 ### 3.4 Repo layout
 
@@ -300,7 +300,7 @@ Everything is plain files in a documented layout, so any sync method works and n
 |---|---|---|
 | **v1, external** | Any folder sync: Syncthing, iCloud, Dropbox, OneDrive, or git you run yourself. The app watches the folder and handles conflicts | None |
 | **v1, built-in git** (phase 5) | An optional switch. The app commits after 2 minutes idle and on quit, then pulls and pushes to any remote you choose (GitHub, Gitea, Forgejo, your own server). Same code on desktop and Android | Only your git host's |
-| **Later: Delu Sync** | Optional end-to-end encrypted sync with an open protocol and a self-hostable server (spec below) | None. Devices pair with each other |
+| **Delu Sync** (built) | Optional end-to-end encrypted sync with an open protocol and a self-hostable server (spec below). Ships in native desktop and Android builds, off in the web build, and greyed out in the closed beta | None. Devices pair with each other |
 | **Only if needed** | CRDT (a structure that merges simultaneous edits; `loro` 1.19, MIT), for live collaboration | n/a |
 
 **Conflict rules, the same for every method:**
@@ -316,7 +316,7 @@ Built-in git never shows git terms to the user: no "rebase", no conflict markers
 
 **Android files.** Android's shared-folder access (the Storage Access Framework) doesn't support file watching. So Android offers two vault modes: app storage synced by built-in git (recommended), or a shared folder for Syncthing users, rescanned whenever the app opens.
 
-#### Delu Sync (later, optional)
+#### Delu Sync (built, optional)
 
 ```mermaid
 flowchart LR
@@ -328,9 +328,9 @@ flowchart LR
 
 - **The server sees** only random blob IDs, sizes and times: no file names and no text.
 - **Encryption:** XChaCha20-Poly1305, with the key derived from a vault passphrase by Argon2id (RustCrypto's `chacha20poly1305` and `argon2` crates). If you lose the passphrase you lose the cloud copy. Local files are unaffected.
-- **Identity:** each device has its own key pair. A new device joins by scanning a QR code on a device already in the vault. No email and no password on the server.
+- **Identity:** each device has its own key pair. A new device joins by typing a pairing code shown on a device already in the vault. No email and no password on the server.
 - **API:** `PUT /v1/blobs/{id}`, `GET /v1/blobs/{id}`, `GET /v1/changes?since={cursor}`, and an optional WebSocket nudge. The protocol is documented in `docs/spec/sync-protocol.md` so anyone can write a client or server.
-- **Server:** one Rust binary (`axum`, SQLite for metadata, local disk or S3-compatible storage for blobs). A hosted instance could come later and would be the only paid part.
+- **Server:** one Rust binary (`axum`, SQLite for metadata, local disk or S3-compatible storage for blobs). Delupad's hosted instance is the default server in Settings, and anyone can point the app at their own.
 - **Merging** happens on the devices, using the rules above.
 - **Don't double up:** the app warns if it detects another sync tool on a folder that uses Delu Sync.
 
@@ -599,7 +599,7 @@ gantt
 | **4. Contradictions** | Local embeddings, "contradicts your note from 14 March", meaning-based dedupe, weekly "what changed in my thinking" view | Finds planted contradictions in the eval set |
 | **5. Git sync + Android** | Built-in git sync on desktop and Android. The full app on phones and tablets: responsive layouts and touch first in the web build, then the same GPUI app natively on Android, keys in Android Keystore | Your real vault syncs between your desktop and your Android phone |
 | **6. Idea graph and AI relations** | Near-term, and built as one delivery: Connections, the Graph, Tensions, the reader's relation proposals with Confirm writing to frontmatter, the `GraphEngine` trait with petgraph as the core and relate as an optional Cypher adapter, typed graph tools for the AI. Plan: [specs/idea-visualisation.md](specs/idea-visualisation.md) §12 | A proposal can be confirmed, seen in Obsidian as a linked property, and undone to the original bytes; the Graph of 2,000 notes opens in under 1 s |
-| **7. Later** | Delu Sync (§4.4), "I used to think X, now Y" chains, "what rests on this premise?", argument maps, a CLI and an MCP server (Model Context Protocol) for AI agents, exposing the same read-only graph tools | |
+| **7. Later** | "I used to think X, now Y" chains, "what rests on this premise?", argument maps, a CLI and an MCP server (Model Context Protocol) for AI agents, exposing the same read-only graph tools | |
 
 **Parity.** All logic lives in `delu-core`, and every platform runs the same GPUI UI with responsive layouts. `docs/spec/parity.md` lists every feature with its status on macOS, Windows, Linux, web and Android. A feature isn't done until each platform either has it or has an issue filed for it.
 
@@ -641,7 +641,7 @@ gantt
 | Platforms | macOS, Windows, Linux, web (GPUI compiled to WebAssembly, as Zed did for Delta) and Android. iOS is not planned |
 | Mobile | The full app on phones and tablets (changed 4 Dec 2026; the companion is scrapped): web build first, then native Android with GPUI |
 | Where annotations live | In the vault (`.delu/`). Platform-agnostic formats are a core principle |
-| Sync | Works with any external tool, plus optional built-in git. A cloud option (Delu Sync) is specced for later, with no account required |
+| Sync | Works with any external tool, plus optional built-in git and optional Delu Sync (native builds; off on web and in the closed beta), with no account required |
 | Languages at launch | English only |
 | AI suggesting wording | Undecided. v1 ships with "never" |
 | Idea graph timing | The AI relations (v2) are near-term: v1 and v2 of the idea graph are planned and built together |
