@@ -66,27 +66,31 @@ impl ReaderError {
 ///
 /// ```
 /// use delu_reader::friendly_llm;
-/// assert!(friendly_llm(&delu_ai::LlmError::Auth).contains("Add a key in Settings"));
+/// assert!(friendly_llm(&delu_ai::LlmError::Auth).contains("Settings \u{203a} Delu AI"));
+/// assert!(friendly_llm(&delu_ai::LlmError::ModelRefused { model: "m".into() }).contains("Pick another"));
 /// ```
 pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
     use delu_ai::LlmError as E;
     match e {
         E::Auth => {
-            "Delu couldn't sign in to the model. Add a key in Settings \u{203a} Delu.".into()
+            "Delu couldn't sign in to the model. Add a key, or continue with ChatGPT, in Settings \u{203a} Delu AI.".into()
+        }
+        E::ModelRefused { .. } => {
+            "Delu couldn't use that model with this key. Pick another in Settings \u{203a} Delu AI.".into()
         }
         E::Network(_) => {
             "Delu couldn't reach the model. Check your connection and try again.".into()
         }
         E::Unavailable { .. } => "The model is busy right now. Try again in a minute.".into(),
         E::QuotaExceeded(_) => {
-            "The model's limit was reached. Check your plan in Settings \u{203a} Delu.".into()
+            "The model's limit was reached. Check your plan in Settings \u{203a} Delu AI.".into()
         }
         E::RateLimited { .. } => "The model asked Delu to slow down. Try again in a moment.".into(),
         E::Truncated | E::InvalidResponse(_) => {
             "The model's answer didn't come through. Try again.".into()
         }
         E::Unsupported(_) => {
-            "This model can't do that. Pick another in Settings \u{203a} Delu.".into()
+            "This model can't do that. Pick another in Settings \u{203a} Delu AI.".into()
         }
         _ => "The model call failed. Try again.".into(),
     }

@@ -1,6 +1,6 @@
 //! rig errors and replies to the delu-ai vocabulary.
 
-use delu_ai::{CompletionResponse, LlmError};
+use delu_ai::{CompletionResponse, LlmError, ProviderKind};
 use rig::completion::FinishReason;
 use rig::error::ProviderError;
 use rig_core as rig;
@@ -95,6 +95,27 @@ pub(crate) fn model_unavailable(e: &ProviderError, model: &str) -> bool {
         ]
         .iter()
         .any(|w| body.contains(w))
+}
+
+/// True when an OpenCode (one Console key) call was refused for the named model
+/// itself: the entitlement answer Settings turns into its Not available state
+/// (spec §4.3). Decided from the HTTP status and the model name in the body —
+/// the same facts [`model_unavailable`] uses — never from friendly text, and
+/// never for a bare 401 (a wrong key) or a 5xx (a busy provider).
+pub(crate) fn model_refused(e: &ProviderError, provider: &ProviderKind, model: &str) -> bool {
+    matches!(provider, ProviderKind::OpenCode) && model_unavailable(e, model)
+}
+
+/// [`map`] with the refused-model signal kept typed: an OpenCode refusal becomes
+/// [`LlmError::ModelRefused`] instead of the generic auth error a 403 maps to.
+pub(crate) fn map_model(e: &ProviderError, provider: &ProviderKind, model: &str) -> LlmError {
+    if model_refused(e, provider, model) {
+        LlmError::ModelRefused {
+            model: model.to_owned(),
+        }
+    } else {
+        map(e)
+    }
 }
 
 pub(crate) fn finish(
