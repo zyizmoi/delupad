@@ -456,6 +456,10 @@ pub struct Preferences {
     /// local only: never in a note or `.delu/`, so a library moved to a new device tours again.
     #[serde(default)]
     pub joyride_seen: bool,
+    /// Getting started was finished or skipped on this device (getting_started.rs). Per device
+    /// and local only, like the tour's flag was.
+    #[serde(default)]
+    pub getting_started_seen: bool,
     /// Motion (design/motion.md): "off" is Off, "low" is Gentle, and empty (the default) or the
     /// older "high" are Playful. The OS reduced-motion setting overrides all three with Off.
     pub motion: String,
@@ -609,6 +613,7 @@ impl Default for Preferences {
             appearance: String::new(),
             seen_version: String::new(),
             joyride_seen: false,
+            getting_started_seen: false,
             motion: String::new(),
             paper: String::new(),
             dark_style: String::new(),
@@ -2017,7 +2022,7 @@ thread_local! {
 }
 
 /// A segmented control, each segment `(id, i)`.
-fn segmented(
+pub(crate) fn segmented(
     id: &'static str,
     labels: &[&'static str],
     selected: usize,
@@ -2606,7 +2611,7 @@ fn popup_button(id: impl Into<ElementId>, label: impl Into<SharedString>, open: 
         .child(div().min_w_0().truncate().child(ui::ui_text(label.into())))
 }
 
-fn apply_theme(w: &mut Workspace, id: String, cx: &mut Context<Workspace>) {
+pub(crate) fn apply_theme(w: &mut Workspace, id: String, cx: &mut Context<Workspace>) {
     let feishu = themes::themes()
         .iter()
         .find(|t| t.id == id)
@@ -3728,6 +3733,8 @@ impl Workspace {
                     self.select("quick-new", vec![tr("记住上次", "Last used"), tr("文档", "Note"), "Markdown"], sel,
                         |w, i, cx| w.set_pref(|p| p.new_default = ["", "doc", "markdown"][i].into(), cx), cx)
                 }).into_any_element(),
+                row(tr("开始使用", "Getting started"), desc(tr("再看一遍简短介绍。", "See the short introduction again.")),
+                    button("getting-started", tr("打开", "Open")).on_click(cx.listener(|w, _, window, cx| w.gs_reopen(window, cx)))).into_any_element(),
                 row(tr("开始导览", "Take the tour"), desc(tr("再看一遍简短导览。", "Watch the short tour again.")),
                     button("take-tour", tr("开始", "Start")).on_click(cx.listener(|w, _, window, cx| w.joyride_replay(window, cx)))).into_any_element(),
             ]))

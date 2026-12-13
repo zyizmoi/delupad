@@ -91,6 +91,8 @@ pub(crate) enum Act {
     Forward,
     /// Replay the first-run tour (joyride.rs).
     Tour,
+    /// The getting-started flow (getting_started.rs), from screen 2.
+    GettingStarted,
     /// Review this merge: the open note's first clash pair or legacy callout, in History.
     ReviewMerge,
 }
@@ -460,6 +462,14 @@ pub(crate) const COMMANDS: [Cmd; 41] = [
         icon: "dl-route",
         keys: &[],
         act: Act::Tour,
+        action: None,
+    },
+    Cmd {
+        title: "Getting started",
+        sub: Some("four short screens"),
+        icon: "delu-mark",
+        keys: &[],
+        act: Act::GettingStarted,
         action: None,
     },
     Cmd {
@@ -1241,6 +1251,7 @@ impl Workspace {
                     Act::Back => self.go(crate::nav_history::Dir::Back, window, cx),
                     Act::Forward => self.go(crate::nav_history::Dir::Forward, window, cx),
                     Act::Tour => self.joyride_replay(window, cx),
+                    Act::GettingStarted => self.gs_reopen(window, cx),
                     Act::ReviewMerge => self.sync_review_merge(window, cx),
                 }
             }

@@ -876,6 +876,10 @@ impl Workspace {
         let _ = cx;
         #[cfg(not(test))]
         {
+            // Getting started supersedes the tour's auto-start; the tour comes out next.
+            if true {
+                return;
+            }
             if self.joyride.open || prefs().joyride_seen {
                 return;
             }
