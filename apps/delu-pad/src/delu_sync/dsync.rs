@@ -594,12 +594,20 @@ impl Vault for VfsVault {
 /// Snapshots the outgoing bytes into History as a protected pre-sync
 /// version before the engine overwrites or deletes them, at the
 /// library's own history limit (the same store git sync's clash
-/// snapshots use). A snapshot that cannot be taken refuses the write
-/// (the path stays dirty) instead of letting the change land with no
-/// copy kept.
+/// snapshots use).
+///
+/// The refusal rule (B1): never apply a destructive sync write
+/// without a backup when this folder is a Delu library — a snapshot
+/// that cannot be taken (broken History folder, full disk, a library
+/// store that will not open) refuses the write. Two cases do not
+/// block: empty bytes (there is no on-device version to lose), and a
+/// folder that is not a Delu library at all (no `.delu/library/`, no
+/// `index.json`): History is unavailable there by design, so the
+/// refusal would stop every sync of a plain git folder forever —
+/// surface it in the log and proceed instead.
 #[derive(Clone)]
 pub(crate) struct AppHistory {
-    store: Option<std::sync::Arc<std::sync::Mutex<delu_doc::store::Store>>>,
+    store: HistoryStore,
     internal: PathBuf,
     /// This device's name (the engine's `our_device`), for clash pairs.
     device: String,
@@ -609,20 +617,35 @@ pub(crate) struct AppHistory {
     clash_local_done: Option<(String, Vec<u8>)>,
 }
 
+/// What [`AppHistory::open`] found at the library root.
+#[derive(Clone)]
+enum HistoryStore {
+    /// The library store opened.
+    Ready(std::sync::Arc<std::sync::Mutex<delu_doc::store::Store>>),
+    /// No `.delu/library/` and no `index.json`: not a Delu library, so
+    /// History is unavailable by design (see [`AppHistory`]).
+    NoLibrary,
+    /// A library is here but its store would not open: refuse sync
+    /// writes (with the cause) rather than lose the only copy.
+    Broken(String),
+}
+
 impl AppHistory {
     pub(crate) fn open(root: &Path, device: String) -> Self {
         let internal = root.join(delu_doc::store::INTERNAL);
         #[cfg(not(target_family = "wasm"))]
-        let has_store = internal.is_dir() || root.join("index.json").is_file();
+        let has_library = internal.is_dir() || root.join("index.json").is_file();
         #[cfg(target_family = "wasm")]
-        let has_store = delu_doc::vfs::metadata(&internal).is_ok_and(|m| m.is_dir())
+        let has_library = delu_doc::vfs::metadata(&internal).is_ok_and(|m| m.is_dir())
             || delu_doc::vfs::metadata(root.join("index.json")).is_ok_and(|m| m.is_file());
-        let store = has_store
-            .then(|| delu_doc::store::Store::open_library(root.to_path_buf()))
-            .transpose()
-            .ok()
-            .flatten()
-            .map(|s| std::sync::Arc::new(std::sync::Mutex::new(s)));
+        let store = if !has_library {
+            HistoryStore::NoLibrary
+        } else {
+            match delu_doc::store::Store::open_library(root.to_path_buf()) {
+                Ok(s) => HistoryStore::Ready(std::sync::Arc::new(std::sync::Mutex::new(s))),
+                Err(e) => HistoryStore::Broken(e.to_string()),
+            }
+        };
         Self {
             store,
             internal,
@@ -637,14 +660,36 @@ impl AppHistory {
     /// per-note History shows them; every other file — a note the store
     /// has not indexed yet, a `.delu/` sidecar, an attachment — goes
     /// under an id derived from its path, in the same History store.
-    /// Content-equal bytes dedupe inside `snapshot_presync`.
+    /// Content-equal bytes dedupe inside `snapshot_presync`. Empty
+    /// bytes never block (nothing to lose), and a folder that is not a
+    /// Delu library proceeds without a snapshot, surfaced in the log
+    /// (see the rule on [`AppHistory`]).
+    #[allow(clippy::print_stderr)]
     pub(crate) fn snapshot_presync_path(&self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
-        let Some(store) = &self.store else {
-            return Err(format!("no library store for {path}"));
+        if old_bytes.is_empty() {
+            return Ok(());
+        }
+        let store = match &self.store {
+            HistoryStore::Ready(store) => store,
+            HistoryStore::NoLibrary => {
+                eprintln!(
+                    "[delu-sync] no Delu library at this folder: applying the change to {path} \
+                     without a History snapshot (History is unavailable by design here)"
+                );
+                return Ok(());
+            }
+            HistoryStore::Broken(detail) => {
+                let msg = format!(
+                    "couldn't open the library store for {path} ({detail}); \
+                     fix the library folder, then sync again"
+                );
+                eprintln!("[delu-sync] pre-sync snapshot refused for {path}: {msg}");
+                return Err(msg);
+            }
         };
         let store = store
             .lock()
-            .map_err(|_| format!("library store locked for {path}"))?;
+            .map_err(|_| format!("the library store is locked for {path}"))?;
         let limit = store.settings().history_limit();
         let (id, ext) = if path.ends_with(".md") {
             match store.ids_at(path).into_iter().next() {
@@ -657,7 +702,14 @@ impl AppHistory {
         let now = delu_doc::time::now_ms();
         delu_doc::versions::snapshot_presync(&self.internal, &id, &ext, old_bytes, now, limit)
             .map(|_| ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| {
+                let msg = format!(
+                    "couldn't save a backup copy of {path} to History ({e}); \
+                     free disk space or fix the History folder, then sync again"
+                );
+                eprintln!("[delu-sync] pre-sync snapshot refused for {path}: {msg}");
+                msg
+            })
     }
 
     /// Bring the library's History back under its budget once, after a
@@ -1478,16 +1530,32 @@ mod tests {
             .expect("pin again");
         assert_eq!(delu_doc::versions::list(&internal, &id, false).len(), 1);
         std::fs::remove_dir_all(&dir).expect("cleanup");
-        // Without a library store the snapshot refuses, so a sync round
-        // blocks instead of applying its change unsnapshotted.
+        // B1 rule: a folder that is not a Delu library at all has no
+        // History by design — the snapshot proceeds without one
+        // (surfaced in the log) instead of blocking every sync; and
+        // empty bytes never had content to lose, so they never block
+        // either, library or not.
         let bare = std::env::temp_dir().join(format!("delu-sidecar-bare-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&bare).expect("bare dir");
-        assert!(
-            AppHistory::open(&bare)
-                .snapshot_presync_path(sidecar, bytes)
-                .is_err()
-        );
+        AppHistory::open(&bare)
+            .snapshot_presync_path(sidecar, bytes)
+            .expect("no library by design: proceed without a snapshot");
+        AppHistory::open(&bare)
+            .snapshot_presync_path(sidecar, b"")
+            .expect("empty bytes: nothing to lose");
         std::fs::remove_dir_all(&bare).expect("cleanup");
+        // But a real library whose History folder is broken refuses:
+        // a file where the snapshot directory belongs.
+        let broken =
+            std::env::temp_dir().join(format!("delu-sidecar-broken-{}", uuid::Uuid::new_v4()));
+        let hist_dir = broken.join(delu_doc::store::INTERNAL).join("history");
+        std::fs::create_dir_all(&hist_dir).expect("history dir");
+        std::fs::write(hist_dir.join(&derived_id(sidecar)), b"not a dir").expect("sabotage");
+        let refusal = AppHistory::open(&broken).snapshot_presync_path(sidecar, bytes);
+        let refusal = refusal.expect_err("broken History folder refuses the sync write");
+        assert!(refusal.contains(sidecar), "{refusal}");
+        assert!(refusal.contains("then sync again"), "{refusal}");
+        std::fs::remove_dir_all(&broken).expect("cleanup");
     }
 
     #[test]
