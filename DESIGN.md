@@ -427,7 +427,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - A privacy line with a lock icon sits under the provider list and names where the key lives.
 - Do: put cost-related settings beside the key. The Delu AI page is two tiers (owner, ux-simplify slice 10; three connect choices — ChatGPT, OpenAI, OpenCode — and the "More" disclosure renamed 13 Dec 2026, see `docs/spec/specs/delu-ai-settings.md`): connect choices, key or sign-in, model where a choice exists, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one More disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
 
-<a href="design/settings.png"><img src="design/settings.png" width="420" alt="Delu settings"></a>
+<a href="design/settings.png"><img src="design/settings.png" width="420" alt="Delu AI settings"></a>
 
 **Every settings page is flat rows** (decided 4 Dec 2026, audit 30). No page puts a group of rows in a card or a box. The page is `--paper`, a hairline is the only divider, and every page opens with the 28/750 heading and one line of intro. Frames: [settings-general](design/settings-general.png), [settings-editor](design/settings-editor.png), [settings-appearance](design/settings-appearance.png). They show the page pane, 964 × 776; the section column and the top bar are in `settings.png`.
 
