@@ -228,16 +228,6 @@ pub(crate) fn shared_for(
     model
 }
 
-/// The layout's seed: the notes' own paths (they are in node order, which is sorted), so one library gives one layout.
-fn layout_seed(notes: &[(usize, NoteKey)]) -> u64 {
-    let mut text = String::new();
-    for (_, k) in notes {
-        text.push_str(k.as_str());
-        text.push('\n');
-    }
-    delu_graph::content_hash(&text)
-}
-
 /// What a layout was made for: the notes, their lines and their areas. The same shape needs no new layout.
 fn layout_shape(n: usize, edges: &[(u32, u32, f32)], area_of: &[Option<u32>]) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -805,38 +795,27 @@ impl GraphModel {
             self.layout_pending = true;
             return;
         }
+        // A build in flight lays out nothing yet: the install that follows re-asks
+        // (`after_install`), so deferring only waits for the complete graph.
+        if !tidy && self.building {
+            self.layout_pending = true;
+            return;
+        }
         self.layout_pending = false;
         let Some(core) = &self.core else { return };
         let Some(pg) = core.petgraph() else { return };
         let data = pg.data();
+        // Note-level layout rows (compact indexes): idea, tag and source nodes never enter
+        // the layout, so ideas cannot move a note (graph-idea-nodes 4.1/4.5).
         let notes: Vec<(usize, NoteKey)> = data
             .note_nodes()
-            .map(|(id, n)| (id.index(), n.key.clone()))
+            .enumerate()
+            .map(|(i, (_, n))| (i, n.key.clone()))
             .collect();
-        let n = data.node_count();
-        let mut saved: Vec<Option<Point>> = vec![None; n];
-        let mut area_of: Vec<Option<u32>> = vec![None; n];
-        for (i, k) in &notes {
-            if let Some(s) = saved.get_mut(*i) {
-                *s = self.saved.get(k).copied();
-            }
-            if let Some(a) = area_of.get_mut(*i) {
-                *a = pg.area_of(k).map(|a| a.0);
-            }
-        }
-        let edges: Vec<(u32, u32, f32)> = data
-            .edges()
-            .iter()
-            .filter(|e| e.status.is_visible())
-            .map(|e| {
-                (
-                    u32::try_from(e.from.index()).unwrap_or(0),
-                    u32::try_from(e.to.index()).unwrap_or(0),
-                    e.weight.get(),
-                )
-            })
-            .collect();
-        let shape = layout_shape(n, &edges, &area_of);
+        let mut layout_data =
+            delu_graph::layout_data_for(data, &|k| pg.area_of(k), &|k| self.saved.get(k).copied());
+        let n = layout_data.n;
+        let shape = layout_shape(n, &layout_data.edges, &layout_data.area_of);
         // The shape of the layout in the cache: its places are the answer, whatever was laid out since (a graph read
         // before its ties were found has another shape, and laying that out must not change what this one gets).
         let kept = if tidy {
@@ -849,15 +828,25 @@ impl GraphModel {
         };
         if let Some(at) = kept {
             for (i, k) in &notes {
-                if let Some(s) = saved.get_mut(*i) {
+                if let Some(s) = layout_data.saved.get_mut(*i) {
                     *s = at.get(k).copied();
                 }
             }
             self.layout_shape = Some(shape);
-        } else if !delu_graph::saved_fit_areas(&saved, &area_of, &LayoutConfig::default()) {
+        } else if !delu_graph::saved_fit_areas(
+            &layout_data.saved,
+            &layout_data.area_of,
+            &LayoutConfig::default(),
+        ) {
             // Places saved for other areas (the graph was built with other ties since) are not started from: the
             // same library gives the same layout whatever came before.
-            saved = vec![None; n];
+            layout_data.saved = vec![None; n];
+            self.layout_shape = None;
+        } else if !tidy && self.layout_shape.is_some() && self.layout_shape != Some(shape) {
+            // The graph changed since the last layout (ties found, notes added): places
+            // warmed from the old graph land somewhere a fresh load never goes, so this
+            // load starts cold — the same graph gives the same layout whatever came before.
+            layout_data.saved = vec![None; n];
             self.layout_shape = None;
         }
         let fraction = if notes.is_empty() {
@@ -865,7 +854,7 @@ impl GraphModel {
         } else {
             notes
                 .iter()
-                .filter(|(i, _)| saved.get(*i).is_some_and(Option::is_some))
+                .filter(|(i, _)| layout_data.saved.get(*i).is_some_and(Option::is_some))
                 .count() as f32
                 / notes.len() as f32
         };
@@ -875,14 +864,7 @@ impl GraphModel {
             Power::Normal
         };
         let cfg = LayoutConfig::default();
-        let input = LayoutInput {
-            n,
-            edges: &edges,
-            area_of: &area_of,
-            saved: &saved,
-            // from the notes themselves, not from where the library lives: a copy of it lays out the same
-            seed: layout_seed(&notes),
-        };
+        let input = layout_data.input();
         // every note has its place and the lines are the ones it was made for: nothing to settle
         let plan = if !tidy && fraction >= 1.0 && self.layout_shape == Some(shape) {
             LayoutPlan::Keep

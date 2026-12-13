@@ -279,3 +279,37 @@ fn cache_format_2_is_a_miss_and_format_3_round_trips() {
     let miss = block_on(cache.read_vectors(&m2)).expect("read old");
     assert!(miss.is_empty());
 }
+
+/// B1 (review round 1): layout stays note-level. The layout data built from a graph
+/// with idea nodes and idea edges is exactly the data built from the same graph with
+/// every idea edge dropped: ideas cannot move a note.
+#[test]
+fn layout_data_ignores_idea_nodes_and_edges() {
+    let notes = vec![
+        NoteSource::new(
+            k("a.md"),
+            "# A\n\nSee [[b]] for the rent argument and keep reading this paragraph carefully.\n\nAnother paragraph about orchards and cider harvests in autumn.\n",
+        ),
+        NoteSource::new(
+            k("b.md"),
+            "# B\n\nRent argument lives here in full with orchards and cider.\n\nSee [[a]] back.\n",
+        ),
+        NoteSource::new(
+            k("c.md"),
+            "# C\n\nRailway platforms timetables signals junctions buffers sidings now.\n",
+        ),
+    ];
+    let resolver = StemResolver::new(notes.iter().map(|n| &n.key));
+    let mut g = GraphData::default();
+    let _ = ingest(&notes, &resolver, &ExtractConfig::default(), 0, &mut g);
+    assert!(g.idea_count() > 0);
+    let with_ideas = delu_graph::layout_data_for(&g, &|_| None, &|_| None);
+    let mut stripped = g.clone();
+    let note_ids: std::collections::HashSet<delu_graph::NodeId> =
+        stripped.note_nodes().map(|(id, _)| id).collect();
+    stripped.retain_edges(|e| note_ids.contains(&e.from) && note_ids.contains(&e.to));
+    let without_ideas = delu_graph::layout_data_for(&stripped, &|_| None, &|_| None);
+    assert_eq!(with_ideas.n, 3);
+    assert_eq!(with_ideas, without_ideas);
+    assert!(with_ideas.edges.iter().all(|&(a, b, _)| a < 3 && b < 3));
+}

@@ -97,8 +97,9 @@ pub use ideas::{
 pub use ids::{AreaId, EdgeId, IdeaId, MAX_REASON_CHARS, NodeId, NoteKey, Reason, Weight};
 pub use label::{c_tf_idf, hub_note, hub_of, shared_keywords, term_counts, words_grounded_in};
 pub use layout::{
-    Layout, LayoutConfig, LayoutInput, LayoutPlan, Point, Power, Progress as LayoutProgress,
-    compass_layout, decode_positions, encode_positions, pack_areas, plan_layout, saved_fit_areas,
+    Layout, LayoutConfig, LayoutData, LayoutInput, LayoutPlan, Point, Power,
+    Progress as LayoutProgress, compass_layout, decode_positions, encode_positions,
+    layout_data_for, pack_areas, plan_layout, saved_fit_areas,
 };
 pub use leiden::{LeidenConfig, Partition, WeightedGraph, leiden};
 pub use model::{
