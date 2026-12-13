@@ -1424,7 +1424,7 @@ impl Workspace {
                                 .text_ellipsis()
                                 .child(lib_name.clone()),
                         )
-                        .when(super::env(cx).size.0 >= 360., |d| {
+                        .when(super::env(cx).size.0 >= 400., |d| {
                             d.child(icon("dl-chev-d", 18., ink3))
                         }),
                     cx,
@@ -1473,7 +1473,13 @@ impl Workspace {
                 cx.stop_propagation();
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             });
-        let footer = self.phone_library_footer(&lib_name, files, safe.bottom, true, cx);
+        let footer = self.phone_library_footer(
+            &lib_name,
+            files,
+            safe.bottom,
+            super::env(cx).size.0 >= 380.,
+            cx,
+        );
         let _ = window;
         div()
             .size_full()
@@ -1638,7 +1644,10 @@ impl Workspace {
                 }),
             );
         let foot = if compact {
-            self.phone_library_footer(&lib_name, files, env.safe.bottom, width >= 340., cx)
+            // At a 390px phone's 320px drawer the name still gets a readable share beside
+            // the count (the test above); below that width it folds away and the count
+            // stays whole instead of clipping (QA 47 at 360).
+            self.phone_library_footer(&lib_name, files, env.safe.bottom, width >= 315., cx)
         } else {
             div()
                 .flex_none()
