@@ -1748,11 +1748,17 @@ fn ext_of(m: &Meta) -> &str {
 /// was taken; the caller clears its picks and starts again against the new
 /// text (history-scrub spec section 1.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChangedOnDisk;
+pub struct ChangedOnDisk(&'static str);
+
+impl ChangedOnDisk {
+    pub(crate) fn new(message: &'static str) -> Self {
+        Self(message)
+    }
+}
 
 impl std::fmt::Display for ChangedOnDisk {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the note changed on disk")
+        f.write_str(self.0)
     }
 }
 
@@ -6134,6 +6140,53 @@ impl Store {
         }
     }
 
+    /// The text `id`'s editor loaded (its save baseline), if one is held. The base
+    /// of a three-way merge when a save refuses with [`ChangedOnDisk`] (H1).
+    pub fn baseline_text(&self, id: &str) -> Option<String> {
+        self.loaded.borrow().get(id).cloned()
+    }
+
+    /// `id`'s file as it is on disk now.
+    pub fn disk_text(&self, id: &str) -> Result<String> {
+        self.read_doc_text(id)
+    }
+
+    /// What saving `doc` would write, spliced onto the baseline the editor loaded:
+    /// the editor's side of a three-way merge, without another writer's change.
+    pub fn editor_text(&self, id: &str, doc: &Document) -> Result<String> {
+        let base = self
+            .loaded
+            .borrow()
+            .get(id)
+            .cloned()
+            .or_else(|| self.read_doc_text(id).ok());
+        Ok(self.serialize_doc(id, doc, base.as_deref()))
+    }
+
+    /// Writes a merged text (H1) in place of the outside change a refused save
+    /// found, keeping that change as a version first (as every save does).
+    /// Refuses with [`ChangedOnDisk`] when the file moved on since `expected_disk`
+    /// was read, so a merge never lands over a third change. The caller keeps the
+    /// editor's own text as a version first (`keep_unsaved`), so both sides of
+    /// the merge survive in History.
+    pub fn adopt_merged(&mut self, id: &str, merged: &str, expected_disk: &str) -> Result<Meta> {
+        let _lock = self.begin_write()?;
+        let disk = self.read_doc_text(id)?;
+        if disk != expected_disk {
+            let message = if self.index.get(id).is_some_and(Meta::local) {
+                "The file was changed elsewhere; the version on disk was not overwritten. Save a copy or reopen the file"
+            } else {
+                "Another instance changed this note; the version on disk was not overwritten. Save a copy or reload the version on disk"
+            };
+            return Err(ChangedOnDisk::new(message).into());
+        }
+        self.loaded
+            .borrow_mut()
+            .insert(id.to_string(), disk.clone());
+        let doc = self.parse_doc(id, merged)?;
+        self.write_doc_against(id, &doc, Some(disk), false)
+    }
+
     pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> {
         let _lock = self.begin_write()?;
         self.save_now(id, doc)
@@ -6175,7 +6228,7 @@ impl Store {
         self.follow_relinks(id).map(|r| r.files)
     }
 
-    /// A live Markdown editor writes its current body even after an external save.
+    /// A live Markdown editor saves against the text it loaded, as every save does:
     ///
     /// Saves of one file go one at a time and in the order their text was taken (`save_order`): one
     /// overtaken by a newer save, written by another window meanwhile, writes nothing and returns
@@ -6225,9 +6278,18 @@ impl Store {
             let mut followed = doc.clone();
             relinks.apply(&mut followed);
             self.relinked.set(id, relinks);
-            return self.write_doc_against(id, &followed, Some(disk), true);
+            // The rewrite changed only links (`Relinks::between` found nothing else):
+            // it is the baseline now, so the editor's own edits still go through the
+            // on-disk check in `write_doc_against` instead of writing over the file.
+            self.loaded
+                .borrow_mut()
+                .insert(id.to_string(), disk.clone());
+            return self.write_doc_against(id, &followed, Some(disk), false);
         }
-        self.write_doc_against(id, doc, Some(disk), true)
+        // H1: a Markdown editor save checks the disk against the baseline it loaded, as
+        // `save` does. A mismatch refuses with `ChangedOnDisk`; the caller merges or
+        // reloads rather than writing over the outside change.
+        self.write_doc_against(id, doc, Some(disk), false)
     }
 
     /// What a rewrite of `id`'s file (a move, `relocate`) changed that its editor has yet to follow: what the
@@ -6413,7 +6475,9 @@ impl Store {
             } else {
                 "Another instance changed this note; the version on disk was not overwritten. Save a copy or reload the version on disk"
             };
-            anyhow::ensure!(disk == previous || disk == xml, "{message}");
+            if disk != previous.as_str() && disk != xml {
+                return Err(ChangedOnDisk::new(message).into());
+            }
         }
         // A Markdown file whose content did not change is left alone: its
         // formatting is the user's.
@@ -7899,7 +7963,7 @@ impl Store {
         anyhow::ensure!(self.kind(id) == DocKind::Doc, "This entry is not a note");
         let current = self.read_doc_text_or_empty(id)?;
         if current != expect_current {
-            return Err(ChangedOnDisk.into());
+            return Err(ChangedOnDisk::new("the note changed on disk").into());
         }
         let doc = self.parse_doc(id, text)?;
         if text == current {
@@ -8797,6 +8861,87 @@ mod tests {
             "Edited elsewhere.\n"
         );
         assert!(s.versions(&id).is_empty(), "nothing written, no snapshot");
+    }
+
+    /// H1 (data-safety audit probe P1): a Markdown editor save must not silently
+    /// write over a change another program made while the note was open.
+    #[test]
+    fn markdown_editor_save_refuses_an_outside_change() {
+        let lib = Lib::new("editor-outside-refused");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Base line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let outside = base.replace("Base line.", "External edit by another app.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor = crate::markdown::parse_file("Locally typed.\n", "Note", None);
+        let err = s.save_editor(&id, &editor).unwrap_err();
+        assert!(
+            err.downcast_ref::<ChangedOnDisk>().is_some(),
+            "refusal is ChangedOnDisk: {err:?}"
+        );
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), outside);
+    }
+
+    /// H1: with no local edits the save still refuses; the caller reloads or
+    /// merges instead of writing the loaded text back over the outside change.
+    #[test]
+    fn markdown_editor_save_of_unedited_text_refuses_an_outside_change() {
+        let lib = Lib::new("editor-clean-outside");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Base line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        let loaded = s.load_for_edit(&id, false).unwrap();
+        let outside = base.replace("Base line.", "External edit by another app.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let err = s.save_editor(&id, &loaded).unwrap_err();
+        assert!(
+            err.downcast_ref::<ChangedOnDisk>().is_some(),
+            "refusal is ChangedOnDisk: {err:?}"
+        );
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), outside);
+    }
+
+    /// H1: the merge a refused editor save hands to the caller lands whole, the
+    /// outside text and the editor's text are both in History first, and a merge
+    /// computed against a disk that has since moved on is refused.
+    #[test]
+    fn adopt_merged_writes_the_merge_and_keeps_both_sides() {
+        let lib = Lib::new("editor-adopt-merged");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("First line.\n\nSecond line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let outside = base.replace("Second line.", "Second, edited outside.");
+        crate::vfs::write(&file, &outside).unwrap();
+        let editor =
+            crate::markdown::parse_file("First line, edited here.\n\nSecond line.\n", "Note", None);
+        assert!(s.save_editor(&id, &editor).is_err());
+        let ours = s.editor_text(&id, &editor).unwrap();
+        s.keep_unsaved(&id, &editor);
+        let merged =
+            delu_sync::merge_markdown(&base, &ours, &outside, ("Delu Pad", "outside")).text;
+        s.adopt_merged(&id, &merged, &outside).unwrap();
+        let landed = crate::vfs::read_to_string(&file).unwrap();
+        assert!(landed.contains("First line, edited here."), "{landed}");
+        assert!(landed.contains("Second, edited outside."), "{landed}");
+        assert!(kept(&s, &id).contains(&outside), "{:?}", kept(&s, &id));
+        assert!(kept(&s, &id).contains(&ours), "{:?}", kept(&s, &id));
+        // The disk moves on again: the same merge is now stale and refused.
+        let later = landed.replace("Second, edited outside.", "Second, edited later.");
+        crate::vfs::write(&file, &later).unwrap();
+        let err = s.adopt_merged(&id, &merged, &outside).unwrap_err();
+        assert!(
+            err.downcast_ref::<ChangedOnDisk>().is_some(),
+            "refusal is ChangedOnDisk: {err:?}"
+        );
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), later);
     }
 
     /// C04-06: a save replaces the note's file but keeps the mode the user gave it.
@@ -9968,6 +10113,9 @@ mod tests {
         assert_eq!(poll(), empty);
     }
 
+    /// H1: a local Markdown file's editor save refuses over an outside change
+    /// like any other note's (it pins the old silent overwrite); the caller
+    /// merges instead, and both texts survive in the merged file.
     #[test]
     fn markdown_editor_uses_the_last_saved_body() {
         let lib = Lib::new("markdown-external-save");
@@ -9978,11 +10126,24 @@ mod tests {
         let mut editor = s.load_for_edit(&id, false).unwrap();
         editor.blocks = vec![crate::model::Block::text("from the editor")];
         crate::vfs::write(&file, "from another app\n").unwrap();
-        s.save_editor(&id, &editor).unwrap();
+        let err = s.save_editor(&id, &editor).unwrap_err();
+        assert!(err.downcast_ref::<ChangedOnDisk>().is_some(), "{err:?}");
         assert_eq!(
             crate::vfs::read_to_string(&file).unwrap(),
-            "from the editor\n"
+            "from another app\n"
         );
+        let ours = s.editor_text(&id, &editor).unwrap();
+        let merged = delu_sync::merge_markdown(
+            "original\n",
+            &ours,
+            "from another app\n",
+            ("Delu Pad", "outside"),
+        )
+        .text;
+        s.adopt_merged(&id, &merged, "from another app\n").unwrap();
+        let landed = crate::vfs::read_to_string(&file).unwrap();
+        assert!(landed.contains("from the editor"), "{landed}");
+        assert!(landed.contains("from another app"), "{landed}");
         assert!(s.refresh_external(&id).unwrap().is_none());
         crate::vfs::write(&file, "saved after the editor\n").unwrap();
         let refreshed = s.refresh_external(&id).unwrap().unwrap();
