@@ -832,7 +832,7 @@ const setKeep = () => `<div class="grp"><div class="sec-label">Recordings and hi
   ${opt('Keep recordings', 'Recordings are saved in your notes folder, next to your notes. They sync like any file.', sw(false))}
   ${opt('Keep filed voice notes for', 'So you can see what you said or take one back out. With git sync, deleted files stay in your history.', seg(['1 day', '30 days', 'Forever'], 1))}</div>`;
 const setHead = '<div class="set-h"><h3>Voice</h3><p>Speak a note from anywhere. What you said goes in as you said it; Delu only suggests where.</p></div>';
-const setNav = (act = 'Voice') => `<nav class="sb" aria-label="Settings"><div class="sb-top"><span class="wc"><i></i><i></i><i></i></span>${ic('i-sidebar')}</div><div class="vault">${ic('i-chev-l')}<span style="margin-left:-2px">Settings</span></div><ul class="sb-list set-nav" style="padding:0 8px">${[['i-gear', 'General'], ['i-compose', 'Editor'], ['i-delu', 'Delu'], ['i-mic', 'Voice'], ['i-graph', 'Connections'], ['i-folder', 'Library and sync'], ['i-kbd', 'Shortcuts']].map(([i, t]) => `<li class="sb-item${t === act ? ' is-active' : ''}">${ic(i)}<span class="t">${t}</span></li>`).join('')}</ul><div class="sb-foot"><span>delu pad 0.1.0</span></div></nav>`;
+const setNav = (act = 'Voice') => `<nav class="sb" aria-label="Settings"><div class="sb-top"><span class="wc"><i></i><i></i><i></i></span>${ic('i-sidebar')}</div><div class="vault">${ic('i-chev-l')}<span style="margin-left:-2px">Settings</span></div><ul class="sb-list set-nav" style="padding:0 8px">${[['i-gear', 'General'], ['i-compose', 'Editor'], ['i-delu', 'Delu'], ['i-mic', 'Voice'], ['i-graph', 'Connections'], ['i-folder', 'Library and sync'], ['i-kbd', 'Shortcuts']].map(([i, t]) => `<li class="sb-item${t === act ? ' is-active' : ''}">${ic(i)}<span class="t">${t}</span></li>`).join('')}</ul><div class="sb-foot"><span>Delupad 0.1.0</span></div></nav>`;
 
 // ---------- the block menu on a spoken paragraph ----------
 const provMenu = (style = '', o = {}) => `<div class="vn-menu" style="width:264px;${style}" role="menu"><div class="mh">Spoken 4 Dec 14.32 · ${o.where || 'on this Mac'}</div>
@@ -1211,7 +1211,7 @@ const page = () => `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Delu Pad — voice capture mockup</title>
+<title>Delupad — voice capture mockup</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">

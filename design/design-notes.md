@@ -1,4 +1,4 @@
-# Delu Pad: design notes
+# Delupad: design notes
 
 Rationale for `mockup.html` and the PNGs beside it. Working name; nothing here depends on it.
 

@@ -396,14 +396,14 @@ const phoneStates = () => B('phone-back-states', 3, [
   cell('from the Graph', pbar('Graph'), 'A view is a place like any other.'),
 ]);
 const LOGO = '<svg class="logo" aria-hidden="true"><use href="#i-logo-s"/></svg>';
-const addr = (hash) => `<div><span class="nv-tab">${LOGO}Delu Pad</span><div class="nv-url">${ic('i-lock')}<span>localhost:8080/<b>${hash}</b></span></div></div>`;
+const addr = (hash) => `<div><span class="nv-tab">${LOGO}Delupad</span><div class="nv-url">${ic('i-lock')}<span>localhost:8080/<b>${hash}</b></span></div></div>`;
 const webAddress = () => B('web-address', 3, [
   cell('a note', addr('#/n/7f3a9c2e'), 'The note’s hidden id. Never its title, never its path.'),
   cell('a folder', addr('#/f/2b81d0c4'), 'A folder’s key, the same way.'),
   cell('today', addr('#/today')),
   cell('the graph', addr('#/graph')),
   cell('a settings page', addr('#/settings/delu')),
-  cell('trash', addr('#/trash'), 'The tab says “Delu Pad” on every page. Browser history is often synced; titles are private.'),
+  cell('trash', addr('#/trash'), 'The tab says “Delupad” on every page. Browser history is often synced; titles are private.'),
 ]);
 const commands = () => B('commands', 2, [
   cell('command palette', `<div class="pal"><div class="pal-in">${ic('i-search')}<span>go<span class="caret"></span></span></div><div class="pal-sec">Commands</div><div class="pal-list">${GO_ROWS(true)}</div></div>`, 'Both commands name where they go. On a phone this is where Forward lives.'),
@@ -497,7 +497,7 @@ const playFig = `
     <div class="nv-read">
       <div><b>History</b><ol id="pl-trail"></ol></div>
       <div><b>On a phone the bar would say</b><div class="dev nv-pbar" style="margin-top:8px"><header class="mbar">${PH_HEAD}<span id="pl-phone">Notes</span></span><span class="end"><span class="ib">${ic('i-more')}</span></span></header></div></div>
-      <div><b>On the web the address would be</b><div style="margin-top:8px"><span class="nv-tab">${LOGO}Delu Pad</span><div class="nv-url">${ic('i-lock')}<span>localhost:8080/<b id="pl-url">#/n/7f3a9c2e</b></span></div></div>
+      <div><b>On the web the address would be</b><div style="margin-top:8px"><span class="nv-tab">${LOGO}Delupad</span><div class="nv-url">${ic('i-lock')}<span>localhost:8080/<b id="pl-url">#/n/7f3a9c2e</b></span></div></div>
         <label style="display:flex;gap:8px;align-items:center;margin-top:16px;font-size:13px;color:var(--ink-2)"><input type="checkbox" id="pl-reduced"> Reduced motion</label>
         <button class="btn" id="pl-reset" style="margin-top:10px">Start again with a fresh window</button></div>
     </div>
@@ -610,7 +610,7 @@ const page = () => `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Delu Pad — navigation mockup</title>
+<title>Delupad — navigation mockup</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
