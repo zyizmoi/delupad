@@ -3922,7 +3922,7 @@ impl Workspace {
         self.sort();
     }
 
-    /// H1: a save refused because the file changed outside Delu Pad while the
+    /// H1: a save refused because the file changed outside Delupad while the
     /// note was open. Merge the editor's text with the disk text (the sync
     /// merge: a clash pair on overlap), both sides in History first, adopt
     /// the result in every window showing the file (F2: the shared baseline
@@ -3949,7 +3949,7 @@ impl Workspace {
         let Ok((true, Some(base), Some(disk), Some(ours))) = got else {
             return false;
         };
-        let merged = delu_sync::merge_markdown(&base, &ours, &disk, ("Delu Pad", "outside")).text;
+        let merged = delu_sync::merge_markdown(&base, &ours, &disk, ("Delupad", "outside")).text;
         let landed = self.store.with(Some(id), |s| {
             s.keep_unsaved(id, &doc);
             s.adopt_merged(id, &merged, &disk)
@@ -3969,8 +3969,8 @@ impl Workspace {
             let t = crate::design::Toast::new(
                 ToastKind::Success,
                 crate::settings::tr(
-                    "在 Delu Pad 外的更改已合并",
-                    "Merged changes made outside Delu Pad",
+                    "在 Delupad 外的更改已合并",
+                    "Merged changes made outside Delupad",
                 ),
             )
             .action(crate::settings::tr("撤销", "Undo"), move |_window, cx| {

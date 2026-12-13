@@ -1372,7 +1372,11 @@ pub(crate) async fn run_round(
                 // The outcome sentence counts true deletes the pass
                 // trashed, not every removed path (a rename's old path
                 // is not a deletion).
-                trashed = report.trashed.iter().map(|(_, path)| path.clone()).collect();
+                trashed = report
+                    .trashed
+                    .iter()
+                    .map(|(_, path)| path.clone())
+                    .collect();
                 for (id, why) in &report.failed {
                     eprintln!("[delu-sync] sync-removed pass failed for {id}: {why}");
                 }
@@ -1421,7 +1425,7 @@ pub(crate) async fn restore_base_copy(
     #[cfg(target_family = "wasm")]
     let vault = VfsVault::new(root.to_path_buf());
     let state = platform_state_store();
-    let history = AppHistory::open(root);
+    let history = AppHistory::open(root, prefs.device_name());
     let mut engine = SyncEngine::new(
         ports.http.as_ref(),
         secrets,
@@ -2169,7 +2173,6 @@ mod tests {
             b"merged"
         );
     }
-
 
     /// H1: a purged vault's `vault_not_found` is a typed outcome, never the
     /// generic refusal (the substring check it replaces never matched).

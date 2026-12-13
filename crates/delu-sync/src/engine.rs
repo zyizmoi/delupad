@@ -458,7 +458,6 @@ pub struct RoundReport {
     pub remote_deletes: Vec<String>,
 }
 
-
 /// The §1 synced set: everything except the never-synced rows. Paths are
 /// vault-relative with `/` separators.
 #[must_use]
@@ -635,7 +634,6 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
     pub fn session(&self) -> &VaultSession {
         &self.session
     }
-
 
     fn client(&mut self) -> Result<Client<'_, R>, EngineError> {
         Ok(Client::try_new(
