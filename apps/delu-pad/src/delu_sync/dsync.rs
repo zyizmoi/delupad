@@ -1,15 +1,14 @@
 //! Delu Sync in the app (sync-protocol sections 7.2, 7.6): the `delu-sync`
 //! client engine and ceremonies wired over the app's ports, beside git sync.
 //!
-//! One code path for desktop and Android: the vault is the library folder
-//! (`FsVault`, whose guarded writes are hash-then-rename), HTTP is the shared
-//! `FetchHttp`, secrets are the keychain store git sync already uses, time is
-//! `SystemClock`, entropy is `OsRandomSource`, and engine state (cursor,
-//! base texts, journal, sealed manifests) lives in app data under
-//! `delu-sync-state/`, never in the notes folder (section 7.4).
-//!
-//! The web build does not compile this module: its stub shows the same
-//! Settings group in a "coming to the browser soon" state (slice 6 later).
+//! One code path on desktop, Android and web (slice 6): the vault is the
+//! library (`FsVault` natively, whose guarded writes are hash-then-rename;
+//! `VfsVault` in the browser), HTTP is the shared fetch transport,
+//! secrets are the keychain store git sync already uses natively and the
+//! wrapped IndexedDB store on the web, time and entropy are the platform
+//! adapters, and engine state (cursor, base texts, journal, sealed
+//! manifests) lives outside the notes folder — app-data files natively,
+//! OPFS files in the browser (section 7.4).
 //!
 //! Background flush: rounds run on start, focus return, edit settling and
 //! window deactivation (the phone going to the background flushes pending
@@ -24,6 +23,7 @@ use delu_crypt::{
     BlobId, RecoveryKey, VaultId, b64_encode, canonical_request, device_fingerprint_text,
     nonce_text, sign_request,
 };
+#[cfg(not(target_family = "wasm"))]
 use delu_native::{FsVault, OsRandomSource, SystemClock};
 use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, Meta, PortError, PortFuture, RandomSource,
@@ -31,13 +31,138 @@ use delu_ports::{
 };
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
 use delu_sync::engine::{HistoryHook, RoundReport, SyncEngine};
+#[cfg(any(target_family = "wasm", test))]
+use std::future::ready;
 
 use super::prefs;
+
+/// The platform's entropy source: OS RNG natively, WebCrypto in the browser.
+/// The one place the shared ceremonies name a concrete random source.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type PlatformRandom = OsRandomSource;
+#[cfg(target_family = "wasm")]
+pub(crate) type PlatformRandom = super::web::WebRandomSource;
+
+/// The platform clock behind [`Ports`].
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type PlatformClock = SystemClock;
+#[cfg(target_family = "wasm")]
+pub(crate) type PlatformClock = super::web::WebClock;
+
+/// The platform engine-state store (app-data files natively, OPFS on web).
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type PlatformStateStore = FileSyncStateStore;
+#[cfg(target_family = "wasm")]
+pub(crate) type PlatformStateStore = super::web::OpfsSyncStateStore;
+
+/// A fresh platform entropy source for one ceremony or round.
+pub(crate) fn platform_random() -> PlatformRandom {
+    PlatformRandom::default()
+}
+
+/// The platform engine-state store, empty of any cross-platform state.
+pub(crate) fn platform_state_store() -> PlatformStateStore {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        FileSyncStateStore::new()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        PlatformStateStore::default()
+    }
+}
+
+/// One engine-state key as a safe relative path: each `/` segment keeps
+/// alphanumerics and `.-_`, everything else becomes `_`, and empty, `.` or
+/// `..` segments are refused. Shared by the file store (folder levels) and
+/// the OPFS store (file paths), so neither backend can be escaped.
+pub(crate) fn sanitize_state_key(key: &str) -> Result<String, PortError> {
+    let mut parts: Vec<String> = Vec::new();
+    for segment in key.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(PortError::Unsupported("sync state key".into()));
+        }
+        let clean: String = segment
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if clean.is_empty() {
+            return Err(PortError::Unsupported("sync state key".into()));
+        }
+        parts.push(clean);
+    }
+    Ok(parts.join("/"))
+}
+
+/// A state-store listing prefix with any trailing `/` removed: the
+/// engine's clear prefixes end in `/` (`journal/<vault>/`), and both
+/// stores list by the trimmed folder (M1).
+pub(crate) fn state_key_prefix(prefix: &str) -> &str {
+    prefix.trim_end_matches('/')
+}
+
+/// Whether the web debounce must arm a timer for `deadline_ms` (Unix ms):
+/// when no timer is live (`armed_until_ms` already past) or the live one
+/// fires after the deadline. A live timer firing at or before the
+/// deadline covers it — when it fires and the debounce is not yet due
+/// (edits moved the deadline), the fire handler re-arms once (M2).
+#[cfg_attr(
+    not(target_family = "wasm"),
+    allow(dead_code, reason = "only the web build's debounce arm reads it")
+)]
+pub(crate) fn debounce_arm_needed(armed_until_ms: i64, now_ms: i64, deadline_ms: i64) -> bool {
+    armed_until_ms <= now_ms || armed_until_ms > deadline_ms
+}
+
+/// Holds edits that arrive while a round runs, so a sync's own writes do
+/// not mark a fresh edit (which would schedule a second, no-op round),
+/// while a real edit mid-round is marked once when the round ends (L1).
+/// Native needs no gate (its watcher filters `.delu` and the settle
+/// window covers the rest); the field rides in the shared state unused
+/// there.
+#[cfg_attr(
+    not(target_family = "wasm"),
+    allow(dead_code, reason = "only the web build's edit gate reads it")
+)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RoundEditGate {
+    pending_after_round: bool,
+}
+
+#[cfg_attr(
+    not(target_family = "wasm"),
+    allow(dead_code, reason = "only the web build's edit gate reads it")
+)]
+impl RoundEditGate {
+    /// An edit at `running`: mark now (`true`) unless a round is running,
+    /// in which case it is held until `on_round_end`.
+    pub(crate) fn on_edit(&mut self, running: bool) -> bool {
+        if running {
+            self.pending_after_round = true;
+            false
+        } else {
+            true
+        }
+    }
+
+    /// The round ended: mark now if an edit was held (`true`, once).
+    pub(crate) fn on_round_end(&mut self) -> bool {
+        let pending = self.pending_after_round;
+        self.pending_after_round = false;
+        pending
+    }
+}
 
 // ---------------------------------------------------------------------------
 // File-backed SyncStateStore (app data, outside the library)
 // ---------------------------------------------------------------------------
-
+#[cfg(not(target_family = "wasm"))]
 /// Engine state as files under `delu-sync-state/` in the settings folder.
 /// Keys are the engine's (`state/<vault>`, `journal-log/<vault>/<seq>`,
 /// `base/<vault>/<hash>`, `sealed/<vault>/<blob>`, ...); each `/` segment
@@ -46,6 +171,7 @@ pub(crate) struct FileSyncStateStore {
     root: PathBuf,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl FileSyncStateStore {
     pub(crate) fn new() -> Self {
         Self {
@@ -62,7 +188,7 @@ impl FileSyncStateStore {
     /// or a folder prefix like `sealed/<vault>/`), sorted. Used to clear one
     /// dead vault's state without touching other vaults' (H5).
     pub(crate) fn keys_with_prefix(&self, prefix: &str) -> Vec<String> {
-        let trimmed = prefix.trim_end_matches('/');
+        let trimmed = state_key_prefix(prefix);
         let Ok(base) = self.path_for(trimmed) else {
             return Vec::new();
         };
@@ -91,30 +217,16 @@ impl FileSyncStateStore {
     }
 
     fn path_for(&self, key: &str) -> Result<PathBuf, PortError> {
+        let clean = sanitize_state_key(key)?;
         let mut path = self.root.clone();
-        for segment in key.split('/') {
-            if segment.is_empty() || segment == "." || segment == ".." {
-                return Err(PortError::Unsupported("sync state key".into()));
-            }
-            let clean: String = segment
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            if clean.is_empty() {
-                return Err(PortError::Unsupported("sync state key".into()));
-            }
-            path.push(clean);
+        for segment in clean.split('/') {
+            path.push(segment);
         }
         Ok(path)
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl SyncStateStore for FileSyncStateStore {
     fn get<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<Option<Vec<u8>>, PortError>> {
         let result = self
@@ -158,6 +270,7 @@ impl SyncStateStore for FileSyncStateStore {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The library folders as a [`Vault`] whose guarded writes hold the editor's
 /// write lock (sync-protocol section 7.4 RC4): the hash check and the rename
 /// happen inside `delu_doc::store::library_write_lock`, the same lock files
@@ -170,6 +283,7 @@ pub(crate) struct EditorLockedVault {
     root: PathBuf,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl EditorLockedVault {
     pub(crate) fn new(inner: FsVault, root: PathBuf) -> Self {
         Self { inner, root }
@@ -180,6 +294,7 @@ impl EditorLockedVault {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Vault for EditorLockedVault {
     fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
         self.inner.list(prefix)
@@ -254,6 +369,225 @@ impl Vault for EditorLockedVault {
 }
 
 // ---------------------------------------------------------------------------
+// The library as a Vault, over the in-memory tree the OPFS saver journals
+// ---------------------------------------------------------------------------
+
+#[cfg(any(target_family = "wasm", test))]
+/// [`Vault`] over the current library in `delu_doc::vfs` — the tree the web
+/// build already edits and saves to OPFS (or mirrors to a picked folder),
+/// so a sync apply lands through the same journaled writes as an edit.
+/// The guarded pair compares and writes in one synchronous step: on this
+/// single-threaded build nothing can interleave between the hash check and
+/// the write, which is the atomicity the native adapter gets from its lock.
+#[derive(Debug, Clone)]
+pub(crate) struct VfsVault {
+    root: PathBuf,
+}
+
+#[cfg(any(target_family = "wasm", test))]
+impl VfsVault {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    fn abs(&self, path: &VaultPath) -> PathBuf {
+        self.root.join(path.as_str())
+    }
+
+    fn port_error(path: &str, e: &std::io::Error) -> PortError {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            PortError::NotFound(path.to_owned())
+        } else {
+            PortError::Io(format!("{path}: {e}"))
+        }
+    }
+
+    fn list_now(&self, prefix: &str) -> Result<Vec<VaultPath>, PortError> {
+        let prefix = prefix.trim_end_matches('/');
+        let start = if prefix.is_empty() {
+            self.root.clone()
+        } else {
+            match VaultPath::new(prefix) {
+                Ok(p) => self.root.join(p.as_str()),
+                Err(e) => return Err(PortError::Io(e.to_string())),
+            }
+        };
+        let mut found = Vec::new();
+        let mut pending = vec![(start, prefix.to_owned())];
+        while let Some((dir, rel)) = pending.pop() {
+            let entries = match delu_doc::vfs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(Self::port_error(&rel, &e)),
+            };
+            for entry in entries {
+                let entry = entry.map_err(|e| Self::port_error(&rel, &e))?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name == ".git" || name.starts_with(".delu-tmp-") {
+                    continue;
+                }
+                let child = if rel.is_empty() {
+                    name
+                } else {
+                    format!("{rel}/{name}")
+                };
+                let Ok(vault_path) = VaultPath::new(&child) else {
+                    continue;
+                };
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => pending.push((entry.path(), child)),
+                    Ok(kind) if kind.is_file() => found.push(vault_path),
+                    _ => {}
+                }
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+}
+
+#[cfg(any(target_family = "wasm", test))]
+impl Vault for VfsVault {
+    fn list<'a>(&'a self, prefix: &'a str) -> PortFuture<'a, Result<Vec<VaultPath>, PortError>> {
+        Box::pin(ready(self.list_now(prefix)))
+    }
+
+    fn read<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Vec<u8>, PortError>> {
+        let result =
+            delu_doc::vfs::read(self.abs(path)).map_err(|e| Self::port_error(path.as_str(), &e));
+        Box::pin(ready(result))
+    }
+
+    fn write<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        let abs = self.abs(path);
+        if let Some(parent) = abs.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let _ = delu_doc::vfs::create_dir_all(parent);
+        }
+        let result =
+            delu_doc::vfs::write(&abs, bytes).map_err(|e| Self::port_error(path.as_str(), &e));
+        Box::pin(ready(result))
+    }
+
+    fn append<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        let abs = self.abs(path);
+        if let Some(parent) = abs.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let _ = delu_doc::vfs::create_dir_all(parent);
+        }
+        let mut data = delu_doc::vfs::read(&abs).unwrap_or_default();
+        data.extend_from_slice(bytes);
+        let result =
+            delu_doc::vfs::write(&abs, &data).map_err(|e| Self::port_error(path.as_str(), &e));
+        Box::pin(ready(result))
+    }
+
+    fn remove<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<(), PortError>> {
+        let result = delu_doc::vfs::remove_file(self.abs(path))
+            .map_err(|e| Self::port_error(path.as_str(), &e));
+        Box::pin(ready(result))
+    }
+
+    fn rename<'a>(
+        &'a self,
+        from: &'a VaultPath,
+        to: &'a VaultPath,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        let (from_abs, to_abs) = (self.abs(from), self.abs(to));
+        let result = if delu_doc::vfs::metadata(&to_abs).is_ok() {
+            Err(PortError::AlreadyExists(to.as_str().to_owned()))
+        } else {
+            if let Some(parent) = to_abs.parent().filter(|p| !p.as_os_str().is_empty()) {
+                let _ = delu_doc::vfs::create_dir_all(parent);
+            }
+            delu_doc::vfs::rename(&from_abs, &to_abs)
+                .map_err(|e| Self::port_error(from.as_str(), &e))
+        };
+        Box::pin(ready(result))
+    }
+
+    fn stat<'a>(&'a self, path: &'a VaultPath) -> PortFuture<'a, Result<Meta, PortError>> {
+        let result = delu_doc::vfs::metadata(self.abs(path))
+            .map(|m| {
+                let modified_ms = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_millis() as i64);
+                Meta {
+                    len: m.len(),
+                    modified_ms,
+                }
+            })
+            .map_err(|e| Self::port_error(path.as_str(), &e));
+        Box::pin(ready(result))
+    }
+
+    fn write_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+        bytes: &'a [u8],
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        // One synchronous check-and-write: on the single web thread no
+        // editor save can land between the hash and the write.
+        let abs = self.abs(path);
+        let result = match delu_doc::vfs::read(&abs) {
+            Ok(current) => {
+                if delu_crypt::sha256_hex(&current) == expected_hash {
+                    if let Some(parent) = abs.parent().filter(|p| !p.as_os_str().is_empty()) {
+                        let _ = delu_doc::vfs::create_dir_all(parent);
+                    }
+                    delu_doc::vfs::write(&abs, bytes)
+                        .map_err(|e| Self::port_error(path.as_str(), &e))
+                } else {
+                    Err(PortError::Changed(path.as_str().to_owned()))
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if expected_hash.is_empty() {
+                    if let Some(parent) = abs.parent().filter(|p| !p.as_os_str().is_empty()) {
+                        let _ = delu_doc::vfs::create_dir_all(parent);
+                    }
+                    delu_doc::vfs::write(&abs, bytes)
+                        .map_err(|e| Self::port_error(path.as_str(), &e))
+                } else {
+                    Err(PortError::Changed(path.as_str().to_owned()))
+                }
+            }
+            Err(e) => Err(Self::port_error(path.as_str(), &e)),
+        };
+        Box::pin(ready(result))
+    }
+
+    fn remove_if_unchanged<'a>(
+        &'a self,
+        path: &'a VaultPath,
+        expected_hash: &'a str,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        let abs = self.abs(path);
+        let result = match delu_doc::vfs::read(&abs) {
+            Ok(current) => {
+                if delu_crypt::sha256_hex(&current) == expected_hash {
+                    delu_doc::vfs::remove_file(&abs)
+                        .map_err(|e| Self::port_error(path.as_str(), &e))
+                } else {
+                    Err(PortError::Changed(path.as_str().to_owned()))
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(Self::port_error(path.as_str(), &e)),
+        };
+        Box::pin(ready(result))
+    }
+}
+// ---------------------------------------------------------------------------
 // History hook: a replaced or removed note becomes a local version first
 // ---------------------------------------------------------------------------
 
@@ -270,7 +604,11 @@ pub(crate) struct AppHistory {
 impl AppHistory {
     pub(crate) fn open(root: &Path) -> Self {
         let internal = root.join(delu_doc::store::INTERNAL);
+        #[cfg(not(target_family = "wasm"))]
         let has_store = internal.is_dir() || root.join("index.json").is_file();
+        #[cfg(target_family = "wasm")]
+        let has_store = delu_doc::vfs::metadata(&internal).is_ok_and(|m| m.is_dir())
+            || delu_doc::vfs::metadata(root.join("index.json")).is_ok_and(|m| m.is_file());
         let store = has_store
             .then(|| delu_doc::store::Store::open_library(root.to_path_buf()))
             .transpose()
@@ -319,14 +657,18 @@ impl HistoryHook for AppHistory {
 #[derive(Clone)]
 pub(crate) struct Ports {
     pub(crate) http: Arc<dyn HttpClient + Send + Sync>,
-    pub(crate) clock: SystemClock,
+    pub(crate) clock: PlatformClock,
 }
 
 impl Default for Ports {
     fn default() -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        let http = crate::delu_egress::sync_http();
+        #[cfg(target_family = "wasm")]
+        let http = crate::delu_egress::sync_http_web();
         Self {
-            http: crate::delu_egress::sync_http(),
-            clock: SystemClock,
+            http,
+            clock: PlatformClock::default(),
         }
     }
 }
@@ -554,7 +896,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
 /// Deletes every sync-state key belonging to `vault_id` (cursor, scan,
 /// journal, sealed manifests, base texts). Returns how many were removed.
 /// Never touches library files.
-pub(crate) async fn clear_vault_state(store: &FileSyncStateStore, vault_id: VaultId) -> usize {
+pub(crate) async fn clear_vault_state(store: &PlatformStateStore, vault_id: VaultId) -> usize {
     let mut removed = 0;
     for prefix in [
         format!("state/{vault_id}"),
@@ -563,7 +905,11 @@ pub(crate) async fn clear_vault_state(store: &FileSyncStateStore, vault_id: Vaul
         format!("sealed/{vault_id}/"),
         format!("base/{vault_id}/"),
     ] {
-        for key in store.keys_with_prefix(&prefix) {
+        #[cfg(not(target_family = "wasm"))]
+        let keys = store.keys_with_prefix(&prefix);
+        #[cfg(target_family = "wasm")]
+        let keys = store.keys_with_prefix(&prefix).await;
+        for key in keys {
             if store.delete(&key).await.is_ok() {
                 removed += 1;
             }
@@ -586,7 +932,7 @@ pub(crate) async fn run_round(
     root: &Path,
     vault_id: VaultId,
 ) -> Result<RoundReport, delu_sync::engine::EngineError> {
-    let mut rng = OsRandomSource;
+    let mut rng = platform_random();
     let config = client_config(prefs, None);
     let mut client = Client::try_new(
         ports.http.as_ref(),
@@ -601,12 +947,15 @@ pub(crate) async fn run_round(
         .ok()
         .flatten()
         .ok_or(delu_sync::engine::EngineError::BadState)?;
+    #[cfg(not(target_family = "wasm"))]
     let vault = EditorLockedVault::new(
         FsVault::open(root)
             .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?,
         root.to_path_buf(),
     );
-    let state = FileSyncStateStore::new();
+    #[cfg(target_family = "wasm")]
+    let vault = VfsVault::new(root.to_path_buf());
+    let state = platform_state_store();
     let history = AppHistory::open(root);
     let mut engine = SyncEngine::new(
         ports.http.as_ref(),
@@ -636,7 +985,7 @@ async fn signed_call(
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), DeluFailure> {
     let origin = config.server_origin.trim_end_matches('/');
-    let mut rng = OsRandomSource;
+    let mut rng = platform_random();
     let mut nonce = [0u8; 16];
     rng.fill(&mut nonce).map_err(|_| DeluFailure::Unreachable)?;
     let now_ms = ports.clock.now_ms();
@@ -2891,5 +3240,119 @@ mod flow_tests {
             Some("# Plan\n\nFirst version.\n"),
             "library files are never touched by the clear"
         );
+    }
+
+    #[test]
+    fn state_prefix_trims_trailing_slash_on_both_stores() {
+        // The engine's clear prefixes end in '/'; both stores must list
+        // with them (M1: the web store returned nothing).
+        assert_eq!(super::state_key_prefix("sealed/V/"), "sealed/V");
+        assert_eq!(super::state_key_prefix("journal/V/"), "journal/V");
+        assert_eq!(super::state_key_prefix("state/V"), "state/V");
+        let dir = std::env::temp_dir().join(format!("delu-prefix-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = super::FileSyncStateStore::in_dir(dir.clone());
+        futures::executor::block_on(store.put("sealed/V/blob1", b"one")).expect("put");
+        futures::executor::block_on(store.put("sealed/V/blob2", b"two")).expect("put");
+        assert_eq!(
+            store.keys_with_prefix("sealed/V/"),
+            ["sealed/V/blob1", "sealed/V/blob2"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn debounce_burst_arms_one_timer_at_a_time() {
+        // Typing burst: an edit every 200 ms for 60 s under a 120 s idle
+        // debounce arms exactly one timer; it fires once at the deadline
+        // (M2: previously one 120 s timer per tick).
+        let idle = 120_000_i64;
+        let mut armed_until = 0_i64;
+        let mut arms = 0_u32;
+        let mut fires = 0_u32;
+        let mut now = 0_i64;
+        while now <= 60_000 {
+            if armed_until > 0 && armed_until <= now {
+                fires += 1;
+                armed_until = 0;
+            }
+            let deadline = now + idle;
+            if super::debounce_arm_needed(armed_until, now, deadline) {
+                arms += 1;
+                armed_until = deadline;
+            }
+            now += 200;
+        }
+        assert_eq!(arms, 1, "one timer for the whole burst");
+        assert_eq!(fires, 0);
+        // A retry re-arm with an earlier deadline (edited below now)
+        // supersedes a live later timer.
+        assert!(super::debounce_arm_needed(armed_until, now, now));
+        // No live timer always arms.
+        assert!(super::debounce_arm_needed(0, now, now + idle));
+    }
+
+    #[test]
+    fn edits_during_a_round_mark_once_at_round_end() {
+        // L1: sync's own writes during a round must not mark edits (no
+        // second round ~2 min later), but a real edit during the round
+        // must not be lost either.
+        let mut gate = super::RoundEditGate::default();
+        assert!(gate.on_edit(false), "idle edit marks now");
+        assert!(!gate.on_round_end());
+        assert!(!gate.on_edit(true), "edit mid-round is held");
+        assert!(!gate.on_edit(true));
+        assert!(gate.on_round_end(), "held edit marks at round end");
+        assert!(!gate.on_round_end(), "only once");
+    }
+
+    #[test]
+    fn vfs_vault_guarded_writes_compare_hashes() {
+        use delu_ports::Vault as _;
+
+        let dir = std::env::temp_dir().join(format!("delu-vfs-vault-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp vault");
+        let vault = super::VfsVault::new(dir.clone());
+        let path = delu_ports::VaultPath::new("Essays/Plan.md").expect("path");
+        let block_on = futures::executor::block_on::<
+            std::pin::Pin<
+                Box<dyn futures::Future<Output = Result<(), delu_ports::PortError>> + Send>,
+            >,
+        >;
+        block_on(vault.write(&path, b"one")).expect("write");
+        let one = delu_crypt::sha256_hex(b"one");
+        block_on(vault.write_if_unchanged(&path, &one, b"two")).expect("fresh write lands");
+        let stale = block_on(vault.write_if_unchanged(&path, &one, b"three"))
+            .expect_err("stale write refused");
+        assert!(
+            matches!(stale, delu_ports::PortError::Changed(_)),
+            "{stale:?}"
+        );
+        assert_eq!(
+            futures::executor::block_on(vault.read(&path)).expect("read"),
+            b"two"
+        );
+        let fresh = delu_ports::VaultPath::new("Fresh.md").expect("path");
+        block_on(vault.write_if_unchanged(&fresh, "", b"new"))
+            .expect("create guarded by empty hash");
+        let other = delu_ports::VaultPath::new("Other.md").expect("path");
+        assert!(
+            matches!(
+                block_on(vault.write_if_unchanged(&other, &one, b"x")),
+                Err(delu_ports::PortError::Changed(_))
+            ),
+            "missing file with a hash refuses"
+        );
+        let two = delu_crypt::sha256_hex(b"two");
+        assert!(matches!(
+            block_on(vault.remove_if_unchanged(&path, &one)),
+            Err(delu_ports::PortError::Changed(_))
+        ));
+        block_on(vault.remove_if_unchanged(&path, &two)).expect("fresh remove lands");
+        block_on(vault.remove_if_unchanged(&path, &two)).expect("missing remove is ok");
+        let listed = futures::executor::block_on(vault.list("")).expect("list");
+        assert_eq!(listed.len(), 1, "only Fresh.md remains: {listed:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

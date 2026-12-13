@@ -15,7 +15,7 @@ use gpui::Context;
 use super::EmbedPhase;
 use super::embed::{self, HttpFetch, MODEL_FILES};
 use super::engine::{self, Target};
-use super::focus::{CatchUp, FocusStamps, Stamps};
+use super::focus::{CatchUp, Stamps};
 use super::model::{Item, ItemKind, Status, notices_from};
 use super::prefs;
 use super::watch::LibraryWatch;
@@ -131,50 +131,6 @@ impl Secrets {
     pub(crate) fn set_creation_secret(&self, host: &str, secret: &str) {
         self.dsync_set(&format!("delu-creation-secret:{host}"), secret.trim());
     }
-}
-
-/// The native half of [`SyncState`](super::SyncState).
-#[derive(Default)]
-pub(crate) struct Native {
-    watch: Option<LibraryWatch>,
-    watch_failed: Option<PathBuf>,
-    debounce: CommitDebounce,
-    pub(crate) running: bool,
-    pub(crate) calm_until_ms: u64,
-    started_for: Option<PathBuf>,
-    scanning: bool,
-    scanned_for: Option<PathBuf>,
-    embedder: Option<Arc<dyn delu_embed::Embedder>>,
-    pub(crate) secrets: Option<Secrets>,
-    /// Wakes the timer loop. Sent to by the watcher, a finished sync or download, and a changed
-    /// setting; the loop sleeps until one arrives or the next commit is due.
-    wake: Option<mpsc::Sender<()>>,
-    /// The open note when the loop last looked: a different one may be in another library.
-    seen_note: Option<String>,
-    /// The app's clock at the previous focus. A library batch after it proves the stream works;
-    /// none means a calm library or a silent stream, and only a rescan can tell.
-    last_focus_ms: u64,
-    /// The note stamps the last scan held, and the focus pass's five-minute window.
-    focus: FocusStamps,
-    /// Delu Sync's own debounce (the same 120-second calm shape as git's).
-    pub(crate) delu_debounce: CommitDebounce,
-    /// A Delu Sync round is running on the background executor.
-    pub(crate) delu_running: bool,
-    /// Delu Sync's last failure sentence, shown in the shared status line.
-    pub(crate) delu_failed: Option<String>,
-    /// The ports a Delu Sync round reuses (built on first use).
-    pub(crate) delu_ports: Option<super::dsync::Ports>,
-    /// The library Delu Sync already opened a round for this run.
-    pub(crate) delu_started_for: Option<PathBuf>,
-    /// The server refused this device as removed (mockup section 8 panel).
-    pub(crate) delu_removed: bool,
-    /// Terminal stop until the person toggles Delu Sync off and on: set when
-    /// the server reports this device removed, or the vault's version is
-    /// newer than this build understands. No rounds (and no signed requests)
-    /// run while set (M2).
-    pub(crate) delu_stopped: bool,
-    /// Consecutive failed rounds, for the retry backoff (reset on success).
-    pub(crate) delu_failures: u32,
 }
 
 /// How long the timer may sleep: until the next commit is due, or `None` for "until woken".

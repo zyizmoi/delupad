@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder, px,
 };
 
 use super::{EmbedPhase, embed};
@@ -122,59 +122,308 @@ async fn load_web_model(
 }
 
 impl Workspace {
-    pub(crate) fn sync_start(_cx: &mut Context<Self>) {}
-    pub(crate) fn sync_catch_up_on_focus(&mut self, _now_ms: u64, _cx: &mut Context<Self>) {}
+    /// Web start (slice 6): the shared Delu Sync UI state, the creation-secret
+    /// mirror seeded from the wrapped store, and the page lifecycle listeners
+    /// the spec names — hidden flushes, visible/focus/online catch up. No
+    /// timer runs at rest: the workspace is woken by the events themselves
+    /// (and by the storage saver's change tick, via `web::vfs_changed`).
+    pub(crate) fn sync_start(cx: &mut Context<Self>) {
+        super::ui::ensure_ui(cx);
+        super::web::note_workspace(cx.weak_entity(), cx.to_async());
+        // Seed the "creation secret saved" mirror from the wrapped store, so
+        // the gated check after a reload reads the same answer as desktop's
+        // keychain cache.
+        cx.spawn(async move |this, cx| {
+            let seeded = this.update(cx, |w, _cx| {
+                let secrets = w.dsync_secrets_arc();
+                let origin = crate::delu_sync::prefs::get().delu_server_origin();
+                let known = super::dsync::host_of(&origin)
+                    .is_some_and(|host| w.sync.native.delu_creation_saved.contains(&host));
+                (secrets, origin, known)
+            });
+            let Ok((secrets, origin, known)) = seeded else {
+                return;
+            };
+            if known {
+                return;
+            }
+            if let Some(secret) = super::dsync::creation_secret_for(secrets.as_ref(), &origin).await
+                && !secret.is_empty()
+                && let Some(host) = super::dsync::host_of(&origin)
+            {
+                let _ = this.update(cx, |w, _cx| {
+                    w.sync.native.delu_creation_saved.insert(host);
+                });
+            }
+        })
+        .detach();
+        super::web::install_lifecycle(cx.weak_entity(), cx.to_async());
+    }
+
+    /// Focus/visible/online catch-up: one round when edits are pending, or at
+    /// most one per five minutes (the native focus window), never a poll.
+    pub(crate) fn sync_catch_up_on_focus(&mut self, now_ms: u64, cx: &mut Context<Self>) {
+        if self.sync.native.delu_running || self.dsync_effective_root().is_none() {
+            return;
+        }
+        thread_local! {
+            static LAST_FOCUS_ROUND: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+        }
+        let pending = self.sync.native.delu_debounce.pending();
+        let due = LAST_FOCUS_ROUND.with(|c| now_ms as i64 - c.get() >= 300_000);
+        if pending || due {
+            LAST_FOCUS_ROUND.with(|c| c.set(now_ms as i64));
+            self.sync.native.delu_debounce.committed();
+            self.dsync_run(cx);
+        }
+    }
+
+    /// A library change reached the debounced round: mark the edit and arm
+    /// the one wake-up at the debounce deadline (the native timer loop's
+    /// shape, without its loop).
+    pub(crate) fn web_dsync_edited(&mut self, cx: &mut Context<Self>) {
+        if self.dsync_effective_root().is_none() {
+            return;
+        }
+        // Edits arriving while a round runs (including the round's own
+        // writes) are held and marked when it ends, so a pull does not
+        // schedule a second no-op round (L1).
+        if !self
+            .sync
+            .native
+            .delu_edit_gate
+            .on_edit(self.sync.native.delu_running)
+        {
+            return;
+        }
+        let now_ms = crate::time::now_ms();
+        self.sync.native.delu_debounce.edited(now_ms);
+        self.web_arm_debounce(cx);
+    }
+
+    /// Arms the one wake-up at the debounce deadline (also after a round,
+    /// for its failure retry and any edit held during it). One timer is
+    /// live at a time: a burst of edits only moves the deadline, and the
+    /// live timer re-arms once when it fires early (M2). No timer runs
+    /// while nothing is pending.
+    pub(crate) fn web_arm_debounce(&mut self, cx: &mut Context<Self>) {
+        if self.sync.native.delu_edit_gate.on_round_end() {
+            let now_ms = crate::time::now_ms();
+            self.sync.native.delu_debounce.edited(now_ms);
+        }
+        if !self.sync.native.delu_debounce.pending() {
+            return;
+        }
+        thread_local! {
+            /// Unix ms at which the live timer fires (0 = none live).
+            static ARMED_UNTIL: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+        }
+        let now_ms = crate::time::now_ms();
+        let wait = self
+            .sync
+            .native
+            .delu_debounce
+            .wait_ms(now_ms)
+            .unwrap_or(120_000);
+        let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
+        let deadline = now_i64 + i64::try_from(wait).unwrap_or(i64::MAX);
+        let armed_until = ARMED_UNTIL.with(|a| a.get());
+        if !super::dsync::debounce_arm_needed(armed_until, now_i64, deadline) {
+            return;
+        }
+        ARMED_UNTIL.with(|a| a.set(deadline));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(wait))
+                .await;
+            ARMED_UNTIL.with(|a| a.set(0));
+            let _ = this.update(cx, |w, cx| {
+                let now = crate::time::now_ms();
+                if w.sync.native.delu_running {
+                    return;
+                }
+                if w.sync.native.delu_debounce.due(now) {
+                    w.sync.native.delu_debounce.committed();
+                    w.dsync_run(cx);
+                } else if w.sync.native.delu_debounce.pending() {
+                    // Edits moved the deadline past this timer: arm once
+                    // for the remaining wait.
+                    w.web_arm_debounce(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// First library open of the run: kick the round the native watcher
+    /// would start (called beside `web_embed_kick` at library open).
+    pub(crate) fn web_dsync_kick(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.dsync_effective_root() else {
+            return;
+        };
+        if self.sync.native.delu_started_for.as_ref() == Some(&root) {
+            return;
+        }
+        self.sync.native.delu_started_for = Some(root);
+        self.dsync_run(cx);
+    }
+
+    pub(crate) fn sync_poke(&mut self) {}
+
+    /// Same as native: a clean editor takes the synced text, an unsaved one
+    /// saves first (`refresh_external` is shared app code).
+    pub(crate) fn sync_refresh_open(&mut self, cx: &mut Context<Self>) {
+        self.refresh_external(None, cx);
+    }
+
+    /// The web spelling of the native library scan (`scan.rs` over `std::fs`):
+    /// the same items (conflict copies beside their original, notes carrying
+    /// conflict callouts) found by walking the in-memory tree the OPFS saver
+    /// journals. Runs on round completion only, like native.
+    pub(crate) fn sync_rescan(&mut self, _cx: &mut Context<Self>) {
+        let Some(root) = self.sync_library_root() else {
+            return;
+        };
+        const MAX_NOTE_BYTES: usize = 2 * 1024 * 1024;
+        let mut items: Vec<super::model::Item> = Vec::new();
+        let mut pending = vec![(root.clone(), String::new())];
+        while let Some((dir, rel)) = pending.pop() {
+            let Ok(entries) = delu_doc::vfs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let child = if rel.is_empty() {
+                    name
+                } else {
+                    format!("{rel}/{name}")
+                };
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    pending.push((entry.path(), child));
+                    continue;
+                }
+                if !kind.is_file() {
+                    continue;
+                }
+                let abs = entry.path();
+                if let Some(copy) = delu_sync::detect_conflict_copy(&child) {
+                    let original = root.join(&copy.original);
+                    if delu_doc::vfs::metadata(&original).is_ok() {
+                        let len = delu_doc::vfs::metadata(&original).map_or(0, |m| m.len());
+                        let is_text = delu_doc::vfs::read(&original).map_or(true, |bytes| {
+                            let head = &bytes[..bytes.len().min(MAX_NOTE_BYTES)];
+                            match std::str::from_utf8(head) {
+                                Ok(_) => true,
+                                Err(e) => len as usize > MAX_NOTE_BYTES && e.error_len().is_none(),
+                            }
+                        });
+                        items.push(super::model::Item {
+                            path: copy.original,
+                            kind: if is_text {
+                                super::model::ItemKind::Copy { copy: child }
+                            } else {
+                                super::model::ItemKind::NotUtf8 { copy: child }
+                            },
+                        });
+                    }
+                    continue;
+                }
+                if child.ends_with(".md")
+                    && delu_doc::vfs::metadata(&abs).map_or(0, |m| m.len()) <= MAX_NOTE_BYTES as u64
+                    && delu_doc::vfs::read_to_string(&abs)
+                        .is_ok_and(|t| !delu_sync::find_conflicts(&t).is_empty())
+                {
+                    items.push(super::model::Item {
+                        path: child,
+                        kind: super::model::ItemKind::Callouts,
+                    });
+                }
+            }
+        }
+        items.sort_by(|a, b| a.path.cmp(&b.path));
+        items.dedup();
+        if self.sync.items != items {
+            self.sync.items = items;
+        }
+    }
     pub(crate) fn sync_on_quit(&mut self) {}
     pub(crate) fn sync_top_bar(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
         None
     }
-    /// Delu Sync dialogs are native-only for now (the web slice is later);
-    /// the debug-api QA preview below draws its own instead.
-    pub(crate) fn dsync_overlay(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.dsync_qa_overlay(window, cx)
-    }
-    pub(crate) fn dsync_sheet_is_open(&self, _cx: &App) -> bool {
-        #[cfg(feature = "debug-api")]
-        {
-            super::qa_preview::is_open()
-        }
-        #[cfg(not(feature = "debug-api"))]
-        {
-            false
-        }
-    }
-    /// The QA preview overlay (debug-api builds only; see `QA_PREVIEW`).
-    #[cfg(feature = "debug-api")]
-    pub(crate) fn dsync_qa_overlay(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        super::qa_preview::overlay(self, window, cx)
-    }
-    #[cfg(not(feature = "debug-api"))]
-    pub(crate) fn dsync_qa_overlay(
-        &self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        None
-    }
-    /// `__delu.dsyncOpen(name)`: shows one native Delu Sync screen in the web
-    /// build for pixel checks (quick builds only, never release).
+    /// `__delu.dsyncOpen(name)`: shows one Delu Sync screen in the web build
+    /// for pixel checks (quick builds only, never release), through the same
+    /// shared sheets the desktop draws.
     #[cfg(feature = "debug-api")]
     pub(crate) fn dsync_qa_open(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        super::qa_preview::open(self, name, cx)
+        let which = match name {
+            "consent" => 0,
+            "recovery" => 1,
+            "gated" => 2,
+            "add" => 3,
+            "approve" => 4,
+            "join" => 5,
+            "join-waiting" => 7,
+            "join-done" => 8,
+            "recover" => 9,
+            "recover-working" => 10,
+            "recover-done" => 11,
+            "remove" => 12,
+            "delete" => 13,
+            "on-advanced" => 16,
+            "on" => 17,
+            "off" => 16,
+            _ => return false,
+        };
+        self.dsync_show_for_test(cx, which);
+        true
     }
     pub(crate) fn sync_review_merge(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.show_toast("Review is not available in the web build yet.", cx);
+        self.show_toast(
+            "A clash is marked in this note. History keeps both versions; resolve it by editing here, or delete the conflict copy.",
+            cx,
+        );
     }
-    pub(crate) fn sync_review_first_item(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.show_toast("Review is not available in the web build yet.", cx);
+    fn web_open_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(root) = self.sync_library_root() else {
+            return false;
+        };
+        let Some(id) = self
+            .entries
+            .iter()
+            .find(|e| {
+                self.store
+                    .file_path(&e.id)
+                    .and_then(|p| {
+                        p.strip_prefix(&root)
+                            .ok()
+                            .map(|r| r.to_string_lossy() == path)
+                    })
+                    .unwrap_or(false)
+            })
+            .map(|e| e.id.clone())
+        else {
+            return false;
+        };
+        self.open(&id, window, cx);
+        true
+    }
+    pub(crate) fn sync_review_first_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.flush(cx) {
+            return;
+        }
+        if let Some(path) = self.sync.last_clash_paths.first().cloned()
+            && self.web_open_path(&path, window, cx)
+        {
+            self.sync_review_merge(window, cx);
+            return;
+        }
+        self.dsync_run(cx);
     }
     /// The reader bridge stays word-based in the browser (its index syncs all at
     /// once, with no slicing); the graph gets the model through
@@ -303,47 +552,36 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The sync and search sections of Settings, in their web state.
-    pub(crate) fn sync_groups(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let row = |title: &'static str, text: &'static str| {
-            crate::settings::row_named(
-                title,
-                Some(text.into()),
-                div()
-                    .text_size(px(12.5))
-                    .text_color(color(Token::Ink3))
-                    .child("Desktop app only"),
-                "sync-row-title",
-            )
-            .into_any_element()
-        };
+    /// The sync sections of Settings, in their web state: git sync stays
+    /// desktop-only (no CORS, no folder watching in a page); Delu Sync is the
+    /// shared group, over this build's OPFS and wrapped-secret adapters.
+    pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        super::ui::ensure_ui(cx);
+        // A reload that lands on Settings never opens a document, so the
+        // library-open kick may not have fired: try it here too (guarded
+        // inside by the started-for root, so renders do not re-run it).
+        if self.sync.native.delu_started_for.is_none() && self.dsync_effective_root().is_some() {
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |w, cx| w.web_dsync_kick(cx));
+            })
+            .detach();
+        }
+        let row = crate::settings::row_named(
+            "Sync with a remote",
+            Some(
+                "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab. A library in the browser is synced by Delu Sync below."
+                    .into(),
+            ),
+            div()
+                .text_size(px(12.5))
+                .text_color(color(Token::Ink3))
+                .child("Desktop app only"),
+            "sync-row-title",
+        )
+        .into_any_element();
         vec![
-            crate::settings::group("group-sync", Some("Sync"), vec![row(
-                "Sync with a remote",
-                "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab. A library in the browser is synced by the folder you opened it from.",
-            )
-            .into_any_element()])
-            .into_any_element(),
-            // Delu Sync in the browser is spec slice 6 (later): the same group desktop
-            // shows, in its coming-soon state. Nothing is uploaded from this tab.
-            crate::settings::group(
-                "group-delu-sync",
-                Some("Delu Sync"),
-                vec![crate::settings::row_named(
-                    "Delu Sync",
-                    Some(
-                        "Coming to the browser soon. On the desktop app and the phone, notes are encrypted on this device first and the encrypted copy is kept on our hosted server (or one of your own). Nothing is uploaded from this tab."
-                            .into(),
-                    ),
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(color(Token::Ink3))
-                        .child("Coming soon"),
-                    "sync-row-title",
-                )
-                .into_any_element()],
-            )
-            .into_any_element(),
+            crate::settings::group("group-sync", Some("Sync"), vec![row]).into_any_element(),
+            self.dsync_group(cx),
         ]
     }
 

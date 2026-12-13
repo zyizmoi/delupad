@@ -75,4 +75,9 @@ period = 60
 # secret are secret bindings (wrangler secret put), never values in
 # this file. DELU_SYNC_ORIGIN may be set here once the public hostname
 # exists; unset means the request scheme+host.
+# CORS for the web client (slice 6): comma-separated origins appended to
+# the built-in dev-range defaults (localhost/127.0.0.1 on ports
+# 8840-8860). Set DELU_SYNC_CORS_ORIGINS here once the hosted web origin
+# is named (slice 7); unset keeps only the defaults. Code only in
+# slice 6 — nothing deploys from this file until the owner says so.
 [vars]
