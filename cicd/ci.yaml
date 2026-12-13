@@ -201,6 +201,16 @@ steps:
     timeout_sec: 600
     run: 'cargo test -p delu-native --features watch-live --test watch_live --locked -- --test-threads=1 --nocapture'
 
+  # Audit F62 (crates/delu-doc/tests/corpus_roundtrip.rs): the generator's 1,000-note library
+  # opens and saves byte-identical through Store, one typed edit touches one block, and the
+  # committed corpus50 fixtures still match the generator. Generated libraries land in the
+  # system temp dir (TMPDIR) and are deleted; nothing generated is committed.
+  - name: roundtrip-corpus
+    description: delu-doc's 1,000-note corpus round trip (ignored tests) plus the corpus50 fixture match
+    depends: clippy
+    timeout_sec: 1800
+    run: 'cargo test -p delu-doc --test corpus_roundtrip --locked -- --ignored --nocapture'
+
   - name: wasm32
     description: the core crates (workspace.metadata.delu.core) build for wasm32-unknown-unknown
     depends: clippy
