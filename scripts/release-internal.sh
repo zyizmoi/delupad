@@ -27,6 +27,9 @@
 # only through the separate release-feed step, never by this script). Build from the tag
 # afterwards: the stamp there is the clean version (0.2.0-alpha.1+<build time>, no commit)
 # and artefact names carry it.
+# No build runs here (changelog, version rewrite, commit, tag), so this script is not a queue
+# task; the builds from the tag queue themselves (scripts/beta-mac.sh, scripts/release.sh;
+# docs/development/build-queue.md).
 #
 # GIT_CLIFF names the git-cliff binary (default: git-cliff on PATH). Point it at a missing path
 # to force the built-in parser; scripts/test-version.sh does.

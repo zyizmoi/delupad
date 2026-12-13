@@ -3,7 +3,7 @@
 #
 #   scripts/test-queue.sh        (or: just test-queue)
 #
-# Five queue properties:
+# Six queue properties:
 #   1. A call from inside a queued task must not create a second task, even when the runner rebuilt the
 #      environment and DELU_QUEUED is gone (Dagu does that to DAG steps). Queueing there would wait on
 #      the slot the outer task holds.
@@ -19,6 +19,12 @@
 #      priority file, a missing file/name/value and a bad value mean 0, and `gate` always gets 0.
 #      Checked with --print-group (no daemon), with a stub pueue capturing the `add` arguments,
 #      and on the priorities recorded for scratch-group tasks by the real daemon.
+#   6. The macOS release packaging queues whole: release.sh, beta-mac.sh, beta-linux.sh and
+#      mac-app.sh classify `heavy` (--print-group), and beta-mac.sh reaches release.sh through
+#      exactly one queue call (stub queue.sh in a stub repo: label `beta-mac 0.2.0-beta.1`,
+#      DELU_QUEUE_PRIORITY passed through, the nested release.sh queues no second task,
+#      DELU_NO_QUEUE=1 bypasses, exit 7 comes back; mac-app.sh likewise queues itself once and
+#      returns the task's exit). queue.sh itself exits with the queued task's exit code.
 # And the lane choice, checked with --print-group before any daemon call: `gate` for the coordinator's
 # gate and main CI worktrees (and anything under them), otherwise the lane the command belongs to
 # (`heavy` for release builds, full delu-pad tests and clippy-all-targets, the web/Android/Linux
@@ -157,6 +163,11 @@ expect_lane "android-build.sh" plain "$qg_heavy" "$qg_tmp/plain/scripts/android-
 expect_lane "android-check.sh" plain "$qg_light" "$qg_tmp/plain/scripts/android-check.sh"
 expect_lane "the web build (zsh …/platforms/web/build.sh)" plain "$qg_heavy" zsh "$qg_tmp/plain/platforms/web/build.sh"
 expect_lane "linux-build.sh" plain "$qg_heavy" "$qg_tmp/plain/scripts/linux-build.sh"
+expect_lane "release.sh" plain "$qg_heavy" "$qg_tmp/plain/scripts/release.sh"
+expect_lane "beta-mac.sh" plain "$qg_heavy" "$qg_tmp/plain/scripts/beta-mac.sh"
+expect_lane "beta-linux.sh" plain "$qg_heavy" "$qg_tmp/plain/scripts/beta-linux.sh"
+expect_lane "mac-app.sh" plain "$qg_heavy" "$qg_tmp/plain/scripts/mac-app.sh"
+expect_lane "mac-app.sh via zsh" plain "$qg_heavy" zsh "$qg_tmp/plain/scripts/mac-app.sh"
 expect_lane "an opaque sh -c" plain "$qg_heavy" sh -c 'cargo check -p delu-md'
 expect_lane "an unknown command" plain "$qg_heavy" /usr/bin/some-tool run
 expect_lane "cargo check in the gate worktree (gate wins over the lane)" internal-worktrees/gate "$qg_gate" \
@@ -233,6 +244,83 @@ qg_direct=$(cd "$qg_tmp/plain" && env -u DELU_QUEUE_GROUP -u DELU_QUEUE_LANE -u 
   || qg_direct=failed
 case $qg_direct in *fallback-ran*) qg_rc=0 ;; *) qg_rc=1 ;; esac
 check "an unreachable pueued runs directly (got '$qg_direct')" "$qg_rc"
+
+# The release packaging guard, with a stub queue.sh for the daemon client: it records its arguments
+# and environment, then runs the command the way a queued task would (DELU_QUEUED=1), or (mode
+# fail) exits with a chosen code without running it. beta-mac.sh in a stub repo must reach
+# release.sh through exactly one queue call, labelled "beta-mac 0.2.0-beta.1" with
+# DELU_QUEUE_PRIORITY passed through untouched; the nested release.sh queues no second task, and
+# its exit code (7) reaches beta-mac's caller. mac-app.sh must queue itself once, labelled
+# "mac-app <version>", and return the task's exit.
+rq_tmp=$(mktemp -d /tmp/delu-release-queue.XXXXXX) || {
+  echo "test-queue: cannot create a temp dir" >&2
+  exit 1
+}
+mkdir -p "$rq_tmp/scripts"
+cp "$root/scripts/beta-mac.sh" "$rq_tmp/scripts/beta-mac.sh"
+cp "$root/scripts/mac-app.sh" "$rq_tmp/scripts/mac-app.sh"
+printf '#!/bin/sh\nif [ "${1:-}" = print ]; then printf "%%s\\n" "${STUB_VERSION:-0.2.0-beta.1}"; fi\n' \
+  > "$rq_tmp/scripts/version.sh"
+cat > "$rq_tmp/scripts/release.sh" <<'EOF'
+#!/bin/sh
+if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
+  exec "$(dirname "$0")/queue.sh" "$0" "$@"
+fi
+printf 'release-ran queued=%s label=%s priority=%s prerelease=%s\n' \
+  "${DELU_QUEUED:-0}" "${DELU_QUEUE_LABEL:-}" "${DELU_QUEUE_PRIORITY:-}" "${DELU_PRERELEASE-<unset>}"
+exit "${STUB_EXIT:-0}"
+EOF
+cat > "$rq_tmp/scripts/queue.sh" <<'EOF'
+#!/bin/sh
+printf 'queue-call label=%s priority=%s cmd=%s\n' "${DELU_QUEUE_LABEL:-}" "${DELU_QUEUE_PRIORITY:-}" "$*" >> "$QUEUE_STUB_LOG"
+case ${STUB_QUEUE_MODE:-exec} in
+  exec)
+    DELU_QUEUED=1
+    export DELU_QUEUED
+    exec "$@"
+    ;;
+  fail) exit "${STUB_QUEUE_EXIT:-9}" ;;
+esac
+EOF
+chmod +x "$rq_tmp/scripts/version.sh" "$rq_tmp/scripts/release.sh" "$rq_tmp/scripts/queue.sh"
+rq_log=$rq_tmp/queue.log
+: > "$rq_log"
+rq_rc=0
+rq_out=$(env -u DELU_QUEUED -u DELU_NO_QUEUE -u DELU_QUEUE_LABEL -u DELU_PRERELEASE \
+  STUB_VERSION=0.2.0-beta.1 STUB_EXIT=7 DELU_QUEUE_PRIORITY=50 QUEUE_STUB_LOG="$rq_log" \
+  bash "$rq_tmp/scripts/beta-mac.sh" 2>&1) || rq_rc=$?
+rq_calls=$(wc -l < "$rq_log" | tr -d ' ')
+if [ "$rq_rc" = 7 ] && [ "$rq_calls" = 1 ]; then rq_ok=0; else rq_ok=1; fi
+check "beta-mac queues release.sh once and returns its exit 7 (rc=$rq_rc calls=$rq_calls, stub log: $(tr '\n' ';' < "$rq_log"))" "$rq_ok"
+case $rq_out in
+  *"release-ran queued=1 label=beta-mac 0.2.0-beta.1 priority=50 prerelease=<unset>"*) rq_ok=0 ;;
+  *) rq_ok=1 ;;
+esac
+check "the nested release.sh ran inside the one task, labelled beta-mac 0.2.0-beta.1 with priority 50 (got '$rq_out')" "$rq_ok"
+: > "$rq_log"
+rq_rc=0
+rq_out=$(env -u DELU_QUEUED -u DELU_QUEUE_LABEL -u DELU_PRERELEASE \
+  STUB_VERSION=0.2.0-beta.1 STUB_EXIT=0 DELU_NO_QUEUE=1 DELU_QUEUE_PRIORITY=50 QUEUE_STUB_LOG="$rq_log" \
+  bash "$rq_tmp/scripts/beta-mac.sh" 2>&1) || rq_rc=$?
+rq_calls=$(wc -l < "$rq_log" | tr -d ' ')
+if [ "$rq_rc" = 0 ] && [ "$rq_calls" = 0 ]; then rq_ok=0; else rq_ok=1; fi
+check "DELU_NO_QUEUE=1 bypasses the beta-mac queue (rc=$rq_rc calls=$rq_calls, got '$rq_out')" "$rq_ok"
+if command -v zsh > /dev/null 2>&1; then
+  : > "$rq_log"
+  rq_rc=0
+  rq_out=$(env -u DELU_QUEUED -u DELU_NO_QUEUE -u DELU_QUEUE_LABEL -u DELU_QUEUE_PRIORITY \
+    STUB_VERSION=0.1.0 STUB_QUEUE_MODE=fail STUB_QUEUE_EXIT=9 QUEUE_STUB_LOG="$rq_log" \
+    zsh "$rq_tmp/scripts/mac-app.sh" 2>&1) || rq_rc=$?
+  rq_calls=$(wc -l < "$rq_log" | tr -d ' ')
+  if [ "$rq_rc" = 9 ] && [ "$rq_calls" = 1 ]; then rq_ok=0; else rq_ok=1; fi
+  check "mac-app.sh queues itself once and returns the task exit 9 (rc=$rq_rc calls=$rq_calls, stub log: $(tr '\n' ';' < "$rq_log"))" "$rq_ok"
+  case $(cat "$rq_log") in
+    *"label=mac-app 0.1.0"*"mac-app.sh"*) rq_ok=0 ;;
+    *) rq_ok=1 ;;
+  esac
+  check "mac-app.sh's queued task is labelled mac-app 0.1.0 (stub log: $(tr '\n' ';' < "$rq_log"))" "$rq_ok"
+fi
+rm -rf "$rq_tmp"
 rm -rf "$qg_tmp"
 if [ "$fail" -ne 0 ]; then
   echo "test-queue: FAILED" >&2
@@ -544,6 +632,14 @@ prio_rc=$?
 grep -q -- '--priority=50' "$prio_log" || prio_rc=1
 check "pueue add passes --priority=50 from the file (stub log: $(tr '\n' ';' < "$prio_log"))" "$prio_rc"
 : > "$prio_log"
+(cd "$prio_tmp/plain" && env -u DELU_QUEUE_GROUP -u DELU_QUEUE_LANE -u DELU_QUEUED \
+  -u DELU_NO_QUEUE -u DELU_QUEUE_PRIORITY PATH="$prio_tmp/fakebin:$PATH" FAKE_PUEUE_LOG="$prio_log" \
+  DELU_QUEUE_PRIORITY_FILE="$prio_tmp/priority.txt" DELU_QUEUE_LABEL='beta-mac 0.2.0-beta.1' \
+  "$root/scripts/queue.sh" true > /dev/null 2>&1)
+prio_rc=$?
+grep -qF -- '--label plain/main: beta-mac 0.2.0-beta.1' "$prio_log" || prio_rc=1
+check "pueue add passes the caller's --label beta-mac 0.2.0-beta.1 (stub log: $(tr '\n' ';' < "$prio_log"))" "$prio_rc"
+: > "$prio_log"
 (cd "$prio_tmp/internal-worktrees/gate" && env -u DELU_QUEUE_GROUP -u DELU_QUEUE_LANE -u DELU_QUEUED \
   -u DELU_NO_QUEUE PATH="$prio_tmp/fakebin:$PATH" FAKE_PUEUE_LOG="$prio_log" \
   DELU_QUEUE_PRIORITY_FILE="$prio_tmp/priority.txt" DELU_QUEUE_PRIORITY=99 \
@@ -569,6 +665,12 @@ print(" ".join(values))
 case " $prio_seen " in *" -10 "*) ;; *) prio_rc=1 ;; esac
 case " $prio_seen " in *" 50 "*) ;; *) prio_rc=1 ;; esac
 check "enqueued tasks record --priority -10 (DELU_QUEUE_PRIORITY) and 50 (the file) (got '$prio_seen')" "$prio_rc"
+
+# The client's exit code is the task's own, so an exec'd packaging script returns its build's code.
+exit_rc=0
+DELU_QUEUE_GROUP=$prio_group "$root/scripts/queue.sh" sh -c 'exit 7' > /dev/null 2>&1 || exit_rc=$?
+if [ "$exit_rc" = 7 ]; then exit_ok=0; else exit_ok=1; fi
+check "queue.sh exits with the queued task's exit code 7 (got $exit_rc)" "$exit_ok"
 
 if [ "$fail" -ne 0 ]; then
   echo "test-queue: FAILED" >&2

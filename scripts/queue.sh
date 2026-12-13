@@ -73,7 +73,8 @@ in_pueue_task() {
 #     3 min in the history); it stays light on purpose: capped at 3 jobs it occupies one of three
 #     light slots (six while no heavy task is pending), while a heavy slot would queue it behind
 #     web/APK builds for longer.
-#   - the web, Android, Linux and mac-hot scripts: heavy; android-check.sh: light (a check)
+#   - the web, Android, Linux and mac-hot scripts and the macOS release scripts (release.sh,
+#     beta-mac.sh, beta-linux.sh, mac-app.sh): heavy; android-check.sh: light (a check)
 # No package on the command line is read from the working directory's path (crates/<name>,
 # apps/<name>), which is how a cargo run inside a crate directory names its crate.
 lane_for() {
@@ -107,7 +108,8 @@ lane_for() {
   case $lf_base in
     android-check.sh) printf '%s\n' light; return ;;
     android-build.sh | linux-build.sh | linux-personal.sh | linux-flatpak.sh | linux-distro-matrix.sh | \
-      web-build.sh | mac-hot.sh | ci-local.sh | dagu.sh) printf '%s\n' heavy; return ;;
+      web-build.sh | mac-hot.sh | ci-local.sh | dagu.sh | release.sh | mac-app.sh | \
+      beta-mac.sh | beta-linux.sh) printf '%s\n' heavy; return ;;
   esac
   [ "$lf_base" = cargo ] || { printf '%s\n' heavy; return; }
   shift
