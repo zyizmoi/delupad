@@ -107,6 +107,35 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .dots-step{display:flex;gap:6px;margin-right:auto}
 .dots-step i{width:8px;height:8px;border-radius:50%;background:var(--rule-2);display:block}
 .dots-step i.on{background:var(--ink)}
+/* ---------- motion proposal player (spec §12) ---------- */
+.mp-tools{display:flex;gap:var(--s3);align-items:center;flex-wrap:wrap;margin-bottom:var(--s4)}
+.mp-read{font-family:var(--font-mono);font-size:12px;color:var(--ink-3);margin-bottom:var(--s4);min-height:1.4em}
+.mp-stage{position:relative;height:620px;border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--paper);overflow:hidden;box-shadow:var(--shadow-pop)}
+.mp-stage.phone{max-width:390px;margin:0 auto;height:700px}
+.mp-ghost{position:absolute;inset:0;padding:52px;font-family:var(--font-prose);font-size:19px;line-height:1.55;color:var(--ink-2)}
+.mp-ghost h4{font-family:var(--font-ui);font-size:26px;font-weight:750;color:var(--ink);margin-bottom:12px}
+.mp-scrim{position:absolute;inset:0;background:var(--scrim)}
+.mp-card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(720px,92%);background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-lg);box-shadow:var(--shadow-pop);display:flex;flex-direction:column;overflow:hidden}
+.mp-stage.phone .mp-card{left:10px;right:10px;bottom:0;top:auto;transform:none;width:auto;border-radius:22px 22px 0 0;border-bottom:0}
+.mp-view{position:relative;overflow:hidden;flex:1 1 auto;min-height:0}
+.mp-screen{position:absolute;top:0;left:0;right:0;padding:24px 24px 12px;visibility:hidden;opacity:0}
+.mp-screen.on{visibility:visible;opacity:1}
+.mp-screen.leaving{visibility:visible}
+.mp-foot{display:flex;align-items:center;gap:8px;padding:14px 24px 24px;flex:none}
+.mp-foot .dots-step i{transition:background 160ms ease-out}
+.mp-backslot{visibility:hidden}
+.mp-backslot.show{visibility:visible}
+.mp-sample{border:1px solid var(--rule);border-radius:var(--r-md);background:var(--paper);padding:14px 16px;font-family:var(--font-prose);font-size:16px;line-height:1.5;color:var(--ink);margin-top:16px}
+.mp-sample p{margin:0 0 10px}
+.mp-sample p:last-child{margin-bottom:0}
+.mp-row{display:flex;align-items:center;gap:10px;border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--raised);padding:12px 14px;margin-top:10px;font-weight:600;font-size:14px}
+.mp-row span{margin-left:auto;color:var(--ink-3);font-weight:500;font-size:13px}
+.mp-discs .d{transform-box:fill-box}
+.mp-screen.settle .mp-discs .d{animation:mpSettle 520ms cubic-bezier(0.16,1,0.3,1) both}
+@keyframes mpSettle{from{transform:translate(3px,6px);opacity:0}to{transform:none;opacity:1}}
+.mp-done{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--raised);border:1px solid var(--rule-2);border-radius:var(--r-pill);padding:10px 18px;font-weight:650;box-shadow:var(--shadow-pop);display:none}
+.mp-stage.finished .mp-card,.mp-stage.finished .mp-scrim{display:none}
+.mp-stage.finished .mp-done{display:block}
 .btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:7px 16px;border-radius:var(--r-sm);font-weight:650;font-size:13.5px;border:1px solid transparent}
 .btn-primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .btn-outline{border-color:var(--rule-2);color:var(--ink);background:var(--raised)}
@@ -588,6 +617,88 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
           </section>
         </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- ============ MOTION PROPOSAL PLAYER (spec §12) ============ -->
+  <figure class="shot" id="motionProposal">
+    <figcaption>
+      <h2>Motion proposal: one transition, played</h2>
+      <p class="cap">Spec §12. The outgoing screen exits first (120 ms, easing out of the way), the incoming one follows 40 ms later and lands by 240 ms, the card or sheet height morphs between the two heights on <span class="mono">ease-move</span>, and the dots and buttons never move. Drive it with the in-card controls: Begin, Continue, Skip, Back — then switch form and level. Gentle drops the travel; Off cuts. The Graph discs settle once, on first entry only. Awaiting owner approval; nothing here is built.</p>
+    </figcaption>
+    <div class="mp-tools">
+      <div class="seg" role="group" aria-label="Form">
+        <button type="button" data-mp-form="card" class="on">Desktop card</button>
+        <button type="button" data-mp-form="phone">Phone sheet</button>
+      </div>
+      <div class="seg" role="group" aria-label="Motion level">
+        <button type="button" data-mp-level="playful" class="on">Playful</button>
+        <button type="button" data-mp-level="gentle">Gentle</button>
+        <button type="button" data-mp-level="off">Off</button>
+      </div>
+      <span class="hint mono" id="mpHint">240 ms total · out 120 · in at 40</span>
+    </div>
+    <p class="mp-read" id="mpRead" aria-live="polite">step 1 of 6 · card at rest</p>
+    <div class="stage">
+      <div class="mp-stage" id="mpStage">
+        <div class="mp-ghost" aria-hidden="true"><h4>Start here</h4><p>Type in this note, or press <span class="chip-mono">/</span> to add more.</p><p>The park is yours to highlight; Delupad only underlines what it questions.</p></div>
+        <div class="mp-scrim"></div>
+        <section class="mp-card" id="mpCard" aria-label="Getting started motion prototype">
+          <div class="mp-view" id="mpView">
+            <div class="mp-screen on" data-mp="1">
+              <p class="gs-eyebrow">1 of 6</p><h3 class="gs-title">Getting started</h3>
+              <p class="gs-line">You write. Delupad asks questions.</p>
+              <div class="mp-sample"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><p>The samples are small, but they are data.</p></div>
+              <p class="folder-line" style="margin-top:14px">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p>
+            </div>
+            <div class="mp-screen" data-mp="2">
+              <p class="gs-eyebrow">2 of 6</p><h3 class="gs-title">Start typing</h3>
+              <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
+              <div class="mp-sample"><p style="font-family:var(--font-ui);font-weight:700">A heading, from one key</p><p>Type here. The page keeps up<span class="caret" aria-hidden="true"></span></p><p>This is a sample. Your notes stay as they are.</p><p><span class="chip-mono">first-note.md</span></p></div>
+            </div>
+            <div class="mp-screen" data-mp="3">
+              <p class="gs-eyebrow">3 of 6</p><h3 class="gs-title">It asks, you answer</h3>
+              <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
+              <div class="mp-sample"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p><p>Who carries the cost? — Delu, in the margin, underlining only.</p></div>
+            </div>
+            <div class="mp-screen" data-mp="4">
+              <p class="gs-eyebrow">4 of 6</p><h3 class="gs-title">Your notes, connected</h3>
+              <p class="gs-line">Your notes and their ideas, drawn in your own words.</p>
+              <svg class="mp-discs" viewBox="0 0 640 200" width="100%" height="200" aria-hidden="true">
+                <circle class="d" cx="200" cy="100" r="22" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle class="d" cx="320" cy="40" r="16" fill="var(--paper)" stroke="var(--ink-3)" stroke-width="1.5" style="animation-delay:45ms"/>
+                <circle class="d" cx="440" cy="70" r="16" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5" style="animation-delay:90ms"/>
+                <circle class="d" cx="120" cy="150" r="15" fill="var(--paper)" stroke="var(--ink-3)" stroke-width="1.5" style="animation-delay:135ms"/>
+                <circle class="d" cx="500" cy="150" r="15" fill="var(--paper)" stroke="var(--ink-3)" stroke-width="1.5" style="animation-delay:180ms"/>
+                <path d="M222 100 L304 52" stroke="var(--ink-3)" stroke-width="1.5"/>
+                <path d="M222 100 L424 80" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="5 4"/>
+              </svg>
+            </div>
+            <div class="mp-screen" data-mp="5">
+              <p class="gs-eyebrow">5 of 6</p><h3 class="gs-title">Add AI</h3>
+              <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+              <div class="mp-row">ChatGPT <span>Continue with ChatGPT</span></div>
+              <div class="mp-row">OpenAI <span>API key</span></div>
+              <div class="mp-row">OpenCode <span>API key</span></div>
+            </div>
+            <div class="mp-screen" data-mp="6">
+              <p class="gs-eyebrow">6 of 6</p><h3 class="gs-title">How it looks</h3>
+              <p class="gs-line">Change any of these later in Settings.</p>
+              <div class="mp-row">Look <span>System · Light · Dark</span></div>
+              <div class="mp-row">Page <span>Delu · Craft · Notion · Obsidian</span></div>
+              <div class="mp-row">Text size <span>Small · Default · Large</span></div>
+              <div class="mp-sample"><p>The sample page re-draws as each control moves. The middle paragraph stays at full ink; the others take the fog.</p><p>Picking applies at once, exactly as in Settings.</p></div>
+            </div>
+          </div>
+          <div class="mp-foot">
+            <span class="dots-step" id="mpDots"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span>
+            <button type="button" class="btn btn-ghost" id="mpSkip">Skip</button>
+            <span class="mp-backslot" id="mpBackSlot"><button type="button" class="btn btn-outline" id="mpBack">Back</button></span>
+            <button type="button" class="btn btn-primary" id="mpPrimary">Begin</button>
+          </div>
+        </section>
+        <button type="button" class="mp-done" id="mpDone">Getting started again</button>
       </div>
     </div>
   </figure>
@@ -1095,6 +1206,125 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     state.fog=on; caption();
   });
   caption();
+})();
+</script>
+<script>
+(function(){
+  var stage=document.getElementById("mpStage"), card=document.getElementById("mpCard"),
+      foot=card.querySelector(".mp-foot"), read=document.getElementById("mpRead"),
+      hint=document.getElementById("mpHint"), primary=document.getElementById("mpPrimary"),
+      backBtn=document.getElementById("mpBack"), backSlot=document.getElementById("mpBackSlot"),
+      skipBtn=document.getElementById("mpSkip"), doneBtn=document.getElementById("mpDone"),
+      dots=Array.prototype.slice.call(document.querySelectorAll("#mpDots i")),
+      screens=Array.prototype.slice.call(document.querySelectorAll(".mp-screen")),
+      labels=["Begin","Continue","Continue","Continue","Continue","Start writing"];
+  var step=1, level="playful", graphSeen=false, timer=null;
+  if(window.matchMedia("(prefers-reduced-motion: reduce)").matches){
+    level="off";
+    document.querySelectorAll("[data-mp-level]").forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-mp-level")==="off"); });
+  }
+  function natH(i){ return screens[i-1].offsetHeight + foot.offsetHeight; }
+  function curDx(el){
+    var t=getComputedStyle(el).transform;
+    if(!t||t==="none") return 0;
+    var m=t.match(/matrix\(([^)]+)\)/); if(!m) return 0;
+    return parseFloat(m[1].split(",")[4])||0;
+  }
+  function syncFooter(){
+    dots.forEach(function(d,i){ d.classList.toggle("on", i===step-1); });
+    primary.textContent=labels[step-1];
+    backSlot.classList.toggle("show", step>1);
+    backBtn.disabled = step<=1;
+  }
+  function say(s){ read.textContent=s; }
+  function maybeGraph(){
+    if(step===4 && !graphSeen){
+      graphSeen=true;
+      if(level==="playful") screens[3].classList.add("settle");
+    }
+  }
+  function place(n, dir){
+    var from=screens[step-1], to=screens[n-1];
+    var fromH=card.offsetHeight, toH=natH(n);
+    clearTimeout(timer);
+    screens.forEach(function(s){ s.getAnimations().forEach(function(a){ a.cancel(); }); });
+    card.getAnimations().forEach(function(a){ a.cancel(); });
+    step=n; syncFooter(); maybeGraph();
+    if(level==="off"){
+      from.classList.remove("on","leaving"); to.classList.add("on");
+      card.style.height=toH+"px";
+      say("step "+n+" of 6 · cut (Off) · height "+Math.round(fromH)+"→"+toH+"px at the press");
+      return;
+    }
+    var travel = level==="playful" ? 8 : 0;
+    var outEase = level==="playful" ? "cubic-bezier(0.7,0,0.84,0)" : "cubic-bezier(0.16,1,0.3,1)";
+    var total = level==="playful" ? 240 : 160;
+    from.classList.add("leaving");
+    to.classList.add("on");
+    from.style.zIndex="1"; to.style.zIndex="2";
+    from.animate(
+      [{opacity:parseFloat(getComputedStyle(from).opacity), transform:"translateX("+curDx(from)+"px)"},
+       {opacity:0, transform:"translateX("+(-dir*travel)+"px)"}],
+      {duration:120, easing:outEase, fill:"forwards"});
+    to.animate(
+      [{opacity:0, transform:"translateX("+(dir*travel)+"px)"},
+       {opacity:1, transform:"translateX(0px)"}],
+      {duration: level==="playful" ? 200 : 120, delay:40, easing:"cubic-bezier(0.16,1,0.3,1)", fill:"backwards"});
+    card.animate([{height:fromH+"px"},{height:toH+"px"}],
+      {duration:total, easing: level==="playful" ? "cubic-bezier(0.65,0,0.35,1)" : "cubic-bezier(0.16,1,0.3,1)", fill:"forwards"});
+    timer=setTimeout(function(){
+      from.classList.remove("on","leaving");
+      from.getAnimations().forEach(function(a){ a.cancel(); });
+      card.style.height=toH+"px";
+    }, total+30);
+    if(level==="playful"){
+      say("step "+n+" of 6 · "+(dir>0?"forward":"back")+" · out 0–120ms ease-in "+(dir>0?"to −8px":"to +8px")+" · in 40–240ms ease-out "+(dir>0?"+8px":"−8px")+"→0 · height "+Math.round(fromH)+"→"+toH+"px 240ms ease-move · footer still");
+    } else {
+      say("step "+n+" of 6 · "+(dir>0?"forward":"back")+" · Gentle: opacity only, out 0–120ms · in 40–160ms · height "+Math.round(fromH)+"→"+toH+"px 160ms ease-out · footer still");
+    }
+  }
+  function forward(){
+    if(step>=6){
+      stage.classList.add("finished"); graphSeen=false;
+      say("finished (Start writing / Skip on screen 6) · leaving is --dur-exit 120ms in the app");
+      return;
+    }
+    place(step+1, 1);
+  }
+  primary.addEventListener("click", forward);
+  skipBtn.addEventListener("click", forward);
+  backBtn.addEventListener("click", function(){ if(step>1) place(step-1, -1); });
+  doneBtn.addEventListener("click", function(){
+    stage.classList.remove("finished");
+    screens.forEach(function(s){ s.classList.remove("on","leaving","settle"); s.getAnimations().forEach(function(a){ a.cancel(); }); });
+    step=1; screens[0].classList.add("on"); syncFooter();
+    card.style.height=natH(1)+"px";
+    card.animate([{opacity:0},{opacity:1}],{duration:400, easing:"cubic-bezier(0.16,1,0.3,1)"});
+    say("step 1 of 6 · arrival 400ms (--dur-long, first run only)");
+  });
+  document.querySelectorAll("[data-mp-level]").forEach(function(b){
+    b.addEventListener("click", function(){
+      level=b.getAttribute("data-mp-level");
+      document.querySelectorAll("[data-mp-level]").forEach(function(x){ x.classList.toggle("on", x===b); });
+      hint.textContent = level==="playful" ? "240 ms total · out 120 · in at 40"
+        : level==="gentle" ? "160 ms total · opacity only · height morphs"
+        : "cut · final height at the press · no frames";
+      say("step "+step+" of 6 · level "+level);
+    });
+  });
+  document.querySelectorAll("[data-mp-form]").forEach(function(b){
+    b.addEventListener("click", function(){
+      var phone=b.getAttribute("data-mp-form")==="phone";
+      document.querySelectorAll("[data-mp-form]").forEach(function(x){ x.classList.toggle("on", x===b); });
+      stage.classList.toggle("phone", phone);
+      screens.forEach(function(s){ s.getAnimations().forEach(function(a){ a.cancel(); }); });
+      card.getAnimations().forEach(function(a){ a.cancel(); });
+      card.style.height=natH(step)+"px";
+      say("step "+step+" of 6 · "+(phone?"phone sheet: height grows upward from the bottom edge":"desktop card: height morphs about the centre"));
+    });
+  });
+  card.style.height=natH(1)+"px";
+  syncFooter();
 })();
 </script>
 </body>
