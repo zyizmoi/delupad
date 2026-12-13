@@ -1,6 +1,6 @@
 //! The in-memory graph data: a node table, an edge list and the indexes to find them.
 
-use crate::{Edge, EdgeId, Node, NodeData, NodeId, NoteKey, NoteNode, SourceRef};
+use crate::{Edge, EdgeId, IdeaId, IdeaNode, Node, NodeData, NodeId, NoteKey, NoteNode, SourceRef};
 use std::collections::HashMap;
 
 /// Nodes and edges of the idea graph, before an engine indexes them.
@@ -23,6 +23,7 @@ pub struct GraphData {
     notes: HashMap<NoteKey, NodeId>,
     tags: HashMap<String, NodeId>,
     sources: HashMap<SourceRef, NodeId>,
+    ideas: HashMap<IdeaId, NodeId>,
     by_id: HashMap<EdgeId, usize>,
 }
 
@@ -144,6 +145,55 @@ impl GraphData {
         let id = self.push(NodeData::Source(source.clone()));
         self.sources.insert(source, id);
         id
+    }
+
+    /// Adds an idea node under its parent note (or returns the existing one for the same
+    /// durable id). The parent link is structural, not an edge.
+    pub fn add_idea(&mut self, idea: IdeaNode) -> NodeId {
+        if let Some(id) = self.ideas.get(&idea.id) {
+            return *id;
+        }
+        let key = idea.id.clone();
+        let id = self.push(NodeData::Idea(idea));
+        self.ideas.insert(key, id);
+        id
+    }
+
+    /// The node of an idea, by its durable id.
+    #[must_use]
+    pub fn idea_id(&self, id: &IdeaId) -> Option<NodeId> {
+        self.ideas.get(id).copied()
+    }
+
+    /// The idea behind a node id, if it is one.
+    #[must_use]
+    pub fn idea(&self, id: NodeId) -> Option<&IdeaNode> {
+        match self.node(id).map(|n| &n.data) {
+            Some(NodeData::Idea(i)) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// The ideas inside one note, in reading order (the order they were added).
+    pub fn ideas_of(&self, note: NodeId) -> impl Iterator<Item = (NodeId, &IdeaNode)> {
+        self.nodes.iter().filter_map(move |n| match &n.data {
+            NodeData::Idea(i) if i.note == note => Some((n.id, i)),
+            _ => None,
+        })
+    }
+
+    /// Number of idea nodes.
+    #[must_use]
+    pub fn idea_count(&self) -> usize {
+        self.ideas.len()
+    }
+
+    /// All idea nodes, in the order they were added.
+    pub fn idea_nodes(&self) -> impl Iterator<Item = (NodeId, &IdeaNode)> {
+        self.nodes.iter().filter_map(|n| match &n.data {
+            NodeData::Idea(i) => Some((n.id, i)),
+            _ => None,
+        })
     }
 
     /// Adds an edge unless one with the same id exists. Returns whether it was added.

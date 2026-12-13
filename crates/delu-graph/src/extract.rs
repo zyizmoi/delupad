@@ -1,8 +1,8 @@
 //! Relations you wrote, read from the notes: links, embeds, tags, citations and frontmatter keys.
 
 use crate::{
-    Edge, EdgeId, EdgeType, Evidence, GraphData, NodeId, NoteKey, Origin, RelationKeys, SourceKind,
-    SourceRef,
+    Edge, EdgeId, EdgeType, Evidence, GraphData, IdeaDraft, IdeaId, IdeaNode, NodeId, NoteKey,
+    Origin, RelationKeys, SourceKind, SourceRef,
 };
 use delu_annot::{Anchor, quote_in_text};
 use delu_core::{WikiLink, Workspace};
@@ -325,6 +325,8 @@ pub struct ParsedNote {
     pub passages: Vec<Passage>,
     /// Question sentences.
     pub questions: Vec<Question>,
+    /// Ideas inside the note, in reading order.
+    pub ideas: Vec<IdeaDraft>,
 }
 
 /// FNV-1a over the bytes of `s`: a quick change detector, not a security hash.
@@ -669,12 +671,27 @@ fn read_note(
             }
         }
     }
+    let mut ideas = crate::extract_ideas(text, &doc);
+    crate::finish_drafts(text, &mut ideas);
+    for d in &ideas {
+        if let Some(bytes) = crate::u32_range(&d.bytes) {
+            data.add_idea(IdeaNode {
+                id: IdeaId::derive(&n.key, d.hash, d.occurrence),
+                note: node,
+                bytes,
+                hash: d.hash,
+                heading_block: d.heading_block,
+                list_item: d.list_item,
+            });
+        }
+    }
     ParsedNote {
         key: n.key.clone(),
         node,
         hash: content_hash(text),
         passages,
         questions,
+        ideas,
     }
 }
 

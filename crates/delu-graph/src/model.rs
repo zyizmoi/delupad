@@ -1,6 +1,6 @@
 //! The typed property graph: nodes, edges and what an edge must say about where it came from.
 
-use crate::{EdgeId, NodeId, NoteKey, Reason, Weight};
+use crate::{EdgeId, IdeaId, NodeId, NoteKey, Reason, Weight};
 use delu_annot::Anchor;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -344,6 +344,45 @@ pub struct NoteNode {
     pub is_source: bool,
 }
 
+/// One idea inside a note: a range of the note's prose that makes one point
+/// (`docs/plans/graph-idea-nodes.md` 1.2, 5.1). The label is not stored: it is derived from
+/// the note text and this range when shown, so it can never drift from the user's words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct IdeaNode {
+    /// The durable id (`IdeaId::derive` over note key, text hash and occurrence).
+    pub id: IdeaId,
+    /// The parent note node this idea sits in.
+    pub note: NodeId,
+    /// Byte range of the idea in the note source.
+    pub bytes: std::ops::Range<u32>,
+    /// Hash of the idea's normalised plain text (whitespace collapsed, ends trimmed).
+    pub hash: u64,
+    /// Block index of the heading the idea sits under, or `u32::MAX` when none.
+    pub heading_block: u32,
+    /// True when the idea came from a list item.
+    pub list_item: bool,
+}
+
+/// The durable record of an idea, as stored in decision-log events: which idea a decision
+/// was about, and where it sat when the decision was made. The heading is the user's words,
+/// copied for the record and never written back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdeaRef {
+    /// The idea's note.
+    pub note: NoteKey,
+    /// The idea's durable id.
+    pub id: IdeaId,
+    /// The text hash the decision was made from.
+    pub hash: u64,
+    /// Anchor over the idea range: char offsets in the note, the first 200 chars of plain
+    /// text as `exact`, 32 chars of source context each side.
+    pub anchor: Anchor,
+    /// Heading text the idea sat under, verbatim; empty when none.
+    #[serde(default)]
+    pub heading: String,
+}
+
 /// What a node is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -354,6 +393,8 @@ pub enum NodeData {
     Tag(String),
     /// A URL or DOI.
     Source(SourceRef),
+    /// One idea inside a note.
+    Idea(IdeaNode),
 }
 
 /// One node of the graph.
@@ -383,6 +424,7 @@ impl Node {
             NodeData::Note(n) => &n.title,
             NodeData::Tag(t) => t,
             NodeData::Source(s) => &s.key,
+            NodeData::Idea(_) => "",
         }
     }
 }
