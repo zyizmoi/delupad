@@ -158,7 +158,7 @@ build() {
   local log="$pool/build-$WEB_DEV_INSTANCE.log" rc
   # PERF_HUD: every quick web build is a dev build and carries the Perf HUD (platforms/web/build.sh
   # adds the feature only for FAST builds that ask). CI's FAST build never sets it.
-  FAST=1 PERF_HUD=1 "$build_script" "$stage" 2>&1 | tee "$log"
+  FAST=1 PERF_HUD=1 UPDATER=1 "$build_script" "$stage" 2>&1 | tee "$log"
   rc=${pipestatus[1]}
   if [ "$rc" -eq 0 ] && [ -f "$stage/delu_pad.js" ] && [ -f "$stage/delu_pad_bg.wasm" ]; then
     if [ "${WATCH:-0}" = 1 ]; then inject_reload "$stage"; fi

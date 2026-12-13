@@ -28,6 +28,13 @@
 # per-object Cache-Control, so the plan prints the cache headers the beta
 # downloads Worker sets per response (releases: 1 year immutable;
 # install.sh/SHA256SUMS/tester-guide.md: 60s). No Cache Rules to create.
+# With --feed-dir <staging> (from scripts/release-feed.sh --go), the same call also
+# uploads the signed update archives (releases/<version>/<zip|delta|AppImage>), then
+# appcast.xml, the notes page and beta.json last-but-one (install.sh stays last):
+# artifacts land before any pointer moves, so no client can discover a release whose
+# files are not there yet. The feed dir's version must match the disk images', every
+# macOS archive's arch must be among them, and the appcast must carry an enclosure
+# signature. Dry-run validates all of it and uploads nothing.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -36,6 +43,7 @@ BUCKET=${DELU_BETA_BUCKET:-delupad-beta}
 GUIDE=docs/beta/tester-guide.md
 INSTALLER=platforms/beta-host/install.sh
 GO=0
+FEED_DIR=""
 DMGS=()
 
 die() { echo "beta-upload.sh: $*" >&2; exit 1; }
@@ -50,21 +58,29 @@ beta-upload.sh: caching is set by the beta downloads Worker per response
   (platforms/beta-host/worker/, docs/beta/hosting.md):
   - /releases/<version>/<dmg>                              -> Cache-Control: public, max-age=31536000, immutable
   - /install.sh, /SHA256SUMS, /tester-guide.md             -> Cache-Control: public, max-age=60
+  - /beta/appcast.xml, /beta/beta.json, /notes/<version>.html -> Cache-Control: public, max-age=60
 No Cache Rules to create for beta.example.com.
 EOF
 }
 
-for arg in "$@"; do
+while [ $# -gt 0 ]; do
+  arg=$1
   case $arg in
     --go) GO=1 ;;
     --dry-run) GO=0 ;;
+    --feed-dir)
+      [ $# -ge 2 ] || die "--feed-dir needs a staging directory (scripts/release-feed.sh --go)"
+      FEED_DIR=$2
+      shift
+      ;;
     -h | --help | help)
       sed -n '2,/^set -euo pipefail$/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
       exit 0
       ;;
-    -*) die "unknown option '$arg' (options: --go, --dry-run)" ;;
+    -*) die "unknown option '$arg' (options: --go, --dry-run, --feed-dir <dir>)" ;;
     *) DMGS+=("$arg") ;;
   esac
+  shift
 done
 [ ${#DMGS[@]} -gt 0 ] || die "give at least one beta .dmg (unsigned, macos-arm64 or macos-x86_64); nothing was uploaded"
 [ -f "$GUIDE" ] || die "$GUIDE is missing"
@@ -157,6 +173,50 @@ for dmg in "${DMGS[@]}"; do  # nonempty-array
   echo "beta-upload.sh: key scan passed for ${dmg##*/}"
 done
 
+# The optional feed staging tree (scripts/release-feed.sh --go): validate it whole
+# before anything uploads, dry-run included. Artifacts first, pointers after.
+FEED_ARTIFACT_PUTS=()
+FEED_POINTER_PUTS=()
+if [ -n "$FEED_DIR" ]; then
+  [ -d "$FEED_DIR" ] || die "--feed-dir $FEED_DIR is not a directory (run scripts/release-feed.sh --go first)"
+  [ -f "$FEED_DIR/appcast.xml" ] || die "$FEED_DIR has no appcast.xml (run scripts/release-feed.sh --go first)"
+  [ -f "$FEED_DIR/beta.json" ] || die "$FEED_DIR has no beta.json (run scripts/release-feed.sh --go first)"
+  grep -q 'edSignature' "$FEED_DIR/appcast.xml" || die "$FEED_DIR/appcast.xml has no enclosure signature; refusing an unsigned feed"
+  python3 - "$FEED_DIR/beta.json" <<'PY' || die "$FEED_DIR/beta.json is not a {payload, signature} envelope; refusing it"
+import json, pathlib, sys
+env = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert isinstance(env.get("payload"), str) and isinstance(env.get("signature"), str)
+PY
+  release_dir="$FEED_DIR/releases/$VERSION"
+  [ -d "$release_dir" ] || die "$FEED_DIR/releases/$VERSION is missing; the feed version must match the disk images"
+  shopt -s nullglob
+  feed_files=("$release_dir"/*)
+  shopt -u nullglob
+  [ ${#feed_files[@]} -gt 0 ] || die "no update artifacts in $release_dir"
+  for f in "${feed_files[@]}"; do  # nonempty-array
+    base=${f##*/}
+    case $base in
+      *"$VERSION"* | *.delta) ;;
+      *) die "$base does not belong to $VERSION; refusing to upload a mixed feed" ;;
+    esac
+    case $base in
+      *-macos-arm64*)
+        case " $ARCHES " in *" arm64 "*) ;; *) die "$base is arm64 but no arm64 disk image is being uploaded" ;; esac
+        ;;
+      *-macos-x86_64*)
+        case " $ARCHES " in *" x86_64 "*) ;; *) die "$base is x86_64 but no x86_64 disk image is being uploaded" ;; esac
+        ;;
+    esac
+    FEED_ARTIFACT_PUTS+=("releases/$VERSION/$base|$f|application/octet-stream")
+  done
+  FEED_POINTER_PUTS+=("appcast.xml|$FEED_DIR/appcast.xml|application/xml; charset=utf-8")
+  if [ -f "$FEED_DIR/notes/$VERSION.html" ]; then
+    FEED_POINTER_PUTS+=("notes/$VERSION.html|$FEED_DIR/notes/$VERSION.html|text/html; charset=utf-8")
+  fi
+  FEED_POINTER_PUTS+=("beta.json|$FEED_DIR/beta.json|application/json; charset=utf-8")
+  echo "beta-upload.sh: feed staging passed for $VERSION (${#FEED_ARTIFACT_PUTS[@]} artifact(s), appcast + manifest)"
+fi
+
 # The generated SHA256SUMS, staged under target/ (never in the tree).
 stage="target/beta-host/$VERSION"
 mkdir -p "$stage"
@@ -167,8 +227,10 @@ for dmg in "${DMGS[@]}"; do  # nonempty-array
   base=${dmg##*/}
   puts+=("releases/$VERSION/$base|$dmg|application/octet-stream")
 done
+for row in ${FEED_ARTIFACT_PUTS[@]+"${FEED_ARTIFACT_PUTS[@]}"}; do puts+=("$row"); done
 puts+=("tester-guide.md|$GUIDE|text/markdown; charset=utf-8")
 puts+=("SHA256SUMS|$stage/SHA256SUMS|text/plain; charset=utf-8")
+for row in ${FEED_POINTER_PUTS[@]+"${FEED_POINTER_PUTS[@]}"}; do puts+=("$row"); done
 puts+=("install.sh|$INSTALLER|text/plain; charset=utf-8")
 
 printf 'Delupad beta upload plan\n'

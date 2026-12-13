@@ -1,0 +1,25 @@
+# Template for the untracked release-feed config. Copy it to the repo root as
+# `.release-feed-local.sh` (git-ignored; never commit the copy):
+#
+#   cp scripts/release-feed.local.example.sh .release-feed-local.sh
+#
+# then replace both placeholders. `scripts/release.sh` (WITH_UPDATER=1 dev builds),
+# `scripts/mac-dev.sh` and `scripts/release-feed.sh` source it. Nothing in tracked
+# code names the real feed host: it lives only in that untracked copy until the
+# repo is published as open source.
+#
+# DELU_FEED_BASE: the beta host's feed directory (no trailing slash), e.g.
+#   https://<beta-host>/beta
+# The appcast is $DELU_FEED_BASE/appcast.xml, the signed manifest is
+# $DELU_FEED_BASE/beta.json, and update archives live under
+# $DELU_FEED_BASE/../releases/<version>/ (see docs/beta/hosting.md).
+DELU_FEED_BASE="https://<beta-host>/beta"
+
+# DELU_RELEASE_PUBKEY_B64: the Ed25519 public key of the Sparkle signing keypair
+# (44 base64 chars). The private key never leaves the macOS keychain: run
+# `vendor/sparkle/bin/generate_keys` once on the release Mac (it stores the
+# private key in the login keychain and prints this public key; running it
+# again prints the same key). The public key is not secret, but it is pinned
+# from this untracked config, not from tracked sources, for the same reason
+# as the feed URL above.
+DELU_RELEASE_PUBKEY_B64="<44-char-base64-public-key>"
