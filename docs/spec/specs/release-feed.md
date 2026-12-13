@@ -121,7 +121,7 @@ One feed (§6), five mechanisms. The client picks by install type, not by prefer
 
 ### 5.1 macOS
 
-`release.sh` already emits the updater's package: a zip of `Delu Pad.app` made with symlink-preserving archiving. The updater downloads it to a staging folder, verifies size + SHA-256 + Ed25519 signature against the manifest (§7), verifies the bundle's code signature when one exists, then — at quit or on "Restart to update" — swaps the bundles: move the running `.app` aside, move the staged one in, launch it, and keep the old bundle until the new one reports a healthy first run (About stamp + self-test), after which the aside copy is deleted. A failed first run leaves the old bundle restorable by hand; §15 tests the drill.
+`release.sh` already emits the updater's package: a zip of `Delupad.app` made with symlink-preserving archiving. The updater downloads it to a staging folder, verifies size + SHA-256 + Ed25519 signature against the manifest (§7), verifies the bundle's code signature when one exists, then — at quit or on "Restart to update" — swaps the bundles: move the running `.app` aside, move the staged one in, launch it, and keep the old bundle until the new one reports a healthy first run (About stamp + self-test), after which the aside copy is deleted. A failed first run leaves the old bundle restorable by hand; §15 tests the drill.
 
 Beta reality check: ad-hoc signed builds trigger Gatekeeper's "unidentified developer" path on first launch (right-click → Open, documented on the download page, §11.3). The updater does not make this worse — a replaced bundle keeps its ad-hoc signature — and Developer ID + notarisation removes it (§13, phase 2).
 
