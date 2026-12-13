@@ -364,6 +364,28 @@ pub struct IdeaNode {
     pub list_item: bool,
 }
 
+impl IdeaNode {
+    /// A new idea node under `note`.
+    #[must_use]
+    pub fn new(
+        id: IdeaId,
+        note: NodeId,
+        bytes: std::ops::Range<u32>,
+        hash: u64,
+        heading_block: u32,
+        list_item: bool,
+    ) -> Self {
+        Self {
+            id,
+            note,
+            bytes,
+            hash,
+            heading_block,
+            list_item,
+        }
+    }
+}
+
 /// The durable record of an idea, as stored in decision-log events: which idea a decision
 /// was about, and where it sat when the decision was made. The heading is the user's words,
 /// copied for the record and never written back.

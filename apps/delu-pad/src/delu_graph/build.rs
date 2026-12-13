@@ -941,7 +941,7 @@ impl UpdateJob {
         // copies). Surplus tombstone slots are included, so nothing points at them.
         let edited_ideas: HashSet<NodeId> = edited
             .iter()
-            .flat_map(|n| parts.data.ideas_of(*n).map(|(id, _)| id))
+            .flat_map(|n| parts.data.idea_slot_ids(*n))
             .collect();
         if !edited_ideas.is_empty() {
             parts.data.retain_edges(|e| {
@@ -996,7 +996,7 @@ impl UpdateJob {
             // ones touching their (replaced) ideas, then recompute gated pairs.
             let stale: HashSet<NodeId> = edited
                 .iter()
-                .flat_map(|n| parts.data.ideas_of(*n).map(|(id, _)| id))
+                .flat_map(|n| parts.data.idea_slot_ids(*n))
                 .collect();
             parts.data.retain_edges(|e| {
                 !(e.ty == EdgeType::SimilarTo
