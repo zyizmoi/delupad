@@ -308,13 +308,16 @@ models answer 403 to third-party clients on a pay-as-you-go key,
 while our live alpha test got 200 for Ember 1.1 Free on a Go key
 over the Responses API. Delupad therefore never promises a free
 model before trying: when a call answers that this key cannot use
-the picked free model, the detail shows, in place of an error
-code: "This model is free inside OpenCode. Your key cannot use it
-here yet." plus the model's terms line again, plus button "Use
-{paid model} instead" (the current paid default). One press reaches
-a working model, and the picker row gains the tag "Not available
-with this key". The same state covers a Go-plan chat model under a
-key without Go. Listing is never entitlement
+the picked free model, the detail shows a card in place of an
+error code: title "Muse Ember 1.1 Free doesn't work with this
+key" (the actual model's name, in this pattern), body "OpenCode
+only allows its free models in its own app. Pick another model, or
+use a Go subscription key.", button "Use DeepSeek V4.1 Flash
+instead" (the actual paid default's name). The model's terms line
+stays in its picker row and is not repeated in the card. One press
+reaches a working model, and the picker row gains the tag "Not
+available with this key". The same state covers a Go-plan chat
+model under a key without Go. Listing is never entitlement
 (`provider-terms.md` §5); this state is how the UI says so.
 
 **Alpha builds (built-in key, no field).** Only where the build
@@ -507,9 +510,11 @@ excluded by name where it appears.
    "Decision calls only" and cannot become the read model.
 8. `opencode_not_available_state` — a free model whose call answers
    that this key cannot use it lands in the Not available state
-   (plain copy, terms line, "Use {paid} instead" button), tags its
-   picker row "Not available with this key", and never leaves the
-   failed pick stored as usable; the offered paid pick clears it.
+   (owner copy: "{Model} doesn't work with this key" title, the
+   plain body in §4.3, "Use {paid} instead" button; the terms line
+   stays in the picker row), tags its picker row "Not available
+   with this key", and never leaves the failed pick stored as
+   usable; the offered paid pick clears it.
 9. `opencode_alpha_builtin_only_in_alpha_builds` — without a
    built-in key the user-key field shows; with one (dev/personal
    shapes) OpenCode shows connected, the built-in label, the Ember

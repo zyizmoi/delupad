@@ -185,7 +185,7 @@ svg.i.sm{width:13px;height:13px}
 .statecell{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--raised);box-shadow:var(--shadow-note);padding:var(--s4);display:grid;gap:10px;align-content:start;min-height:168px}
 .statecell .st-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .statecell .st-name{font-weight:700;font-size:14px}
-.statechip{font-family:var(--font-mono);font-size:10.5px;border:1px solid var(--rule-2);background:var(--paper-2);border-radius:var(--r-pill);padding:2px 8px;color:var(--ink-2);white-space:nowrap}
+.statechip{font-family:var(--font-mono);font-size:10.5px;border:1px dashed var(--rule-3);background:var(--paper-2);border-radius:var(--r-pill);padding:2px 8px;color:var(--ink-2);white-space:nowrap}
 .statecell .mini-note{font-size:12px;color:var(--ink-3);line-height:1.45}
 .duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s5)}
 .confirmcard{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);box-shadow:var(--shadow-pop);padding:var(--s5);display:grid;gap:10px}
@@ -411,7 +411,7 @@ svg.i.sm{width:13px;height:13px}
   <figure class="shot">
     <figcaption>
       <h2>Every provider, every state</h2>
-      <p class="cap">Detail panes only, cropped the same way. Saving a key is local and instant, and the test button makes no network call. ChatGPT waits on the browser sign-in; OpenCode waits only to read your key's model list.</p>
+      <p class="cap">Detail panes only, cropped the same way. Saving a key is local and instant, and the test button makes no network call. ChatGPT waits on the browser sign-in; OpenCode waits only to read your key's model list. Corner labels ("desktop", "this key", "alpha only") and the dashed state badges on each card are mockup annotations, not product UI.</p>
     </figcaption>
     <div class="matrix">
 
@@ -525,8 +525,8 @@ svg.i.sm{width:13px;height:13px}
         <div class="figcap"><h3>OpenCode — not available</h3><span>this key</span></div>
         <div class="statecell">
           <div class="st-head"><span class="st-name">OpenCode API key</span><span class="statechip">Error or limit</span></div>
-          <p class="mini-note" style="color:var(--ink-2)">This model is free inside OpenCode. Your key cannot use it here yet.</p>
-          <p class="mini-note">Muse Ember 1.1 Free · Free for a limited time · No training · Retained 30 days · Some regions · Daily limit</p>
+          <p style="font-weight:650;font-size:15px;line-height:1.35">Muse Ember 1.1 Free doesn't work with this key</p>
+          <p class="mini-note" style="color:var(--ink-2)">OpenCode only allows its free models in its own app. Pick another model, or use a Go subscription key.</p>
           <div style="display:flex;gap:8px"><button type="button" class="btn">Use DeepSeek V4.1 Flash instead</button></div>
         </div>
       </div>
